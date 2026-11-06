@@ -28,6 +28,7 @@ mod declined;
 mod kind;
 mod limits;
 mod merge;
+mod needs;
 mod numbering;
 mod patch;
 mod rename;
@@ -413,6 +414,21 @@ pub fn prepare(
     {
         return Err(Refusal::ServerWritten { key });
     }
+    // A need is written from the consumer's end. Until release 10 takes the
+    // input's end, a stored needed_by would sit beside the one a read computes.
+    if request.route == Route::Verb
+        && request
+            .fields
+            .keys()
+            .any(|key| key.trim() == memory::readiness::NEEDED_BY)
+    {
+        return Err(Refusal::Malformed(format!(
+            "{} is read from {} and not written: write {} on the thing that needs this one. Release 10 takes this end.",
+            memory::readiness::NEEDED_BY,
+            memory::readiness::DEPENDS_ON,
+            memory::readiness::DEPENDS_ON,
+        )));
+    }
     // The claim's own inputs, in the order the store reads them: the receipt,
     // then the subject as a place to write, the words, the span, the fields and
     // the source an observation names.
@@ -606,6 +622,10 @@ pub fn prepare(
     // reads it.
     if let Some(refused) = kind::refuses_a_kind_misfit(state, declared, &home, request, &classes) {
         return Err(Refusal::BreaksKind(refused));
+    }
+    // A need that closes a loop of needs (rule 768).
+    if let Some(refused) = needs::refuses_a_loop(state, &home, request, &targets) {
+        return Err(refused);
     }
 
     let draft = &request.draft;

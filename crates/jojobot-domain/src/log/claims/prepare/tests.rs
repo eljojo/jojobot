@@ -3105,3 +3105,113 @@ fn a_write_to_a_thing_in_a_merge_loop_is_refused_and_one_outside_it_lands() {
         "a write outside the loop lands: {outside:?}"
     );
 }
+
+/// Three works and an edge: `needing` needs `needed` (the record `n1` holds the
+/// write of `depends_on` on `needing`, naming `needed`).
+fn works_and_a_need(needing: &str, needed: &str) -> State {
+    crate::memory::kinds::load_shipped();
+    let mut events = Vec::new();
+    for id in ["work:phi", "work:sigma", "work:tau"] {
+        events.push(ClaimEvent::ObjectCreated {
+            object: object(id),
+            body: body("work", id),
+        });
+        events.push(ClaimEvent::AddressBound {
+            object: object(id),
+            address: id.to_string(),
+        });
+    }
+    events.push(created("n1", claim("f1", needing, "needs", 1)));
+    events.push(ClaimEvent::FieldWritten {
+        record: record("n1"),
+        subject: object(needing),
+        key: super::super::tests::key("depends_on"),
+        ordinal: 1,
+        class: crate::memory::WriteClass::Sets,
+        write: super::super::FieldValue::Set(needed.to_string()),
+        targets: vec![object(needed)],
+    });
+    replay(&events)
+}
+
+/// **A write of `depends_on` that would close a loop is refused, naming the
+/// things in it**, and a write that does not close one lands.
+#[test]
+fn a_write_of_needs_that_closes_a_loop_is_refused() {
+    let state = works_and_a_need("work:phi", "work:sigma");
+    let refusal = prepare(
+        &state,
+        &[],
+        &setting("work:sigma", "depends_on", "work:phi"),
+    )
+    .expect_err("b needing a closes the loop a, b, a");
+    let Refusal::Malformed(words) = refusal else {
+        panic!("a loop is told as a malformed write, got {refusal:?}");
+    };
+    assert!(
+        words.contains("work:phi") && words.contains("work:sigma"),
+        "{words}"
+    );
+    let label = CaptureRequest {
+        sets: BTreeSet::new(),
+        ..setting("work:sigma", "depends_on", "work:phi")
+    };
+    assert!(
+        prepare(&state, &[], &label).is_ok(),
+        "a label on the claim sets no need on its subject"
+    );
+    assert!(
+        prepare(&state, &[], &setting("work:tau", "depends_on", "work:phi")).is_ok(),
+        "c needing a joins the chain and closes nothing"
+    );
+    assert!(
+        prepare(
+            &state,
+            &[],
+            &setting("work:sigma", "depends_on", "work:tau")
+        )
+        .is_ok(),
+        "b needing c closes nothing"
+    );
+}
+
+/// **A write of `needed_by` is refused on the verb and names the route**, which
+/// is `depends_on` on the other thing; the engine's own routes are not held to it.
+/// The key's spelling is stored and served, so the literal is pinned here.
+#[test]
+fn a_write_of_needed_by_is_refused_on_the_verb_and_names_the_route() {
+    let state = works_and_a_need("work:phi", "work:sigma");
+    let sent = setting("work:sigma", "needed_by", "work:phi");
+    let Err(Refusal::Malformed(words)) = prepare(&state, &[], &sent) else {
+        panic!("the verb may not write needed_by");
+    };
+    assert!(words.contains("depends_on"), "{words}");
+    let engine = CaptureRequest {
+        route: Route::Engine,
+        ..sent
+    };
+    assert!(prepare(&state, &[], &engine).is_ok());
+}
+
+/// **A loop closed through a merged thing is a loop**: the survivor answers for
+/// the folded thing on both ends.
+#[test]
+fn a_loop_through_a_merged_thing_is_refused() {
+    let mut state = works_and_a_need("work:phi", "work:sigma");
+    apply(
+        &mut state,
+        &ClaimEvent::ObjectsMerged {
+            folded: object("work:sigma"),
+            survivor: object("work:tau"),
+            records: Vec::new(),
+            writes: Vec::new(),
+        },
+    );
+    assert!(
+        matches!(
+            prepare(&state, &[], &setting("work:tau", "depends_on", "work:phi")),
+            Err(Refusal::Malformed(_))
+        ),
+        "c is b now, and a needs b"
+    );
+}

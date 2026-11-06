@@ -1331,6 +1331,72 @@ fn a_clear_by_a_claim_that_does_not_hold_the_key_keeps_the_links() {
     );
 }
 
+/// **A thing's links are read under one key**, and the reverse read follows the
+/// key too. `o0` points at `o1` under `owner` and at `o2` under `needs`; `o3`
+/// points at `o1` under `needs`. Each key answers its own pointers only, a key
+/// nobody wrote answers none, and a clear takes the one key off and leaves the other.
+#[test]
+fn links_are_read_under_one_key_both_ways() {
+    let write = |record_id: &str, subject: &str, key_name: &str, ordinal: u64, target: &str| {
+        ClaimEvent::FieldWritten {
+            record: record(record_id),
+            subject: object(subject),
+            key: key(key_name),
+            ordinal,
+            class: crate::memory::WriteClass::Sets,
+            write: FieldValue::Set(target.to_string()),
+            targets: vec![object(target)],
+        }
+    };
+    let events = vec![
+        thing("o0", None),
+        thing("o1", None),
+        thing("o2", None),
+        thing("o3", None),
+        created("r1", claim("f1", "o0", "c", 1)),
+        write("r1", "o0", "owner", 1, "o1"),
+        write("r1", "o0", "needs", 2, "o2"),
+        created("r2", claim("f2", "o3", "c", 1)),
+        write("r2", "o3", "needs", 1, "o1"),
+    ];
+    let held = state(&events);
+    assert_eq!(
+        held.links_from_key(&object("o0"), &key("owner")),
+        BTreeSet::from([object("o1")])
+    );
+    assert_eq!(
+        held.links_from_key(&object("o0"), &key("needs")),
+        BTreeSet::from([object("o2")])
+    );
+    assert!(
+        held.links_from_key(&object("o0"), &key("nobody-wrote-this"))
+            .is_empty()
+    );
+    assert_eq!(
+        held.links_into_key(&object("o1"), &key("needs")),
+        BTreeSet::from([object("o3")]),
+        "o0 points at o1 under owner, so it is not among those that need it"
+    );
+    assert_eq!(
+        held.links_into_key(&object("o1"), &key("owner")),
+        BTreeSet::from([object("o0")])
+    );
+    assert_eq!(
+        held.links_into(&object("o1")),
+        BTreeSet::from([object("o0"), object("o3")]),
+        "the unkeyed read still answers under any key"
+    );
+
+    let mut cleared = events;
+    cleared.push(clear("r1", "o0", "needs", 3));
+    let cleared = state(&cleared);
+    assert!(cleared.links_from_key(&object("o0"), &key("needs")).is_empty());
+    assert_eq!(
+        cleared.links_from_key(&object("o0"), &key("owner")),
+        BTreeSet::from([object("o1")])
+    );
+}
+
 /// **A stored removal takes the key off the thing whichever claim held it**
 /// (rule 677), and the value, the backing and the links agree on it. Two claims
 /// write `owner`; the older then has a removal stored. Control: a live clear by

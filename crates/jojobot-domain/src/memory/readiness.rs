@@ -18,6 +18,10 @@ use super::types::list_items;
 /// The key a piece of work holds the things it needs finished first under.
 pub const DEPENDS_ON: &str = "depends_on";
 
+/// The key a thing is read to hold what needs it under: `depends_on` seen from
+/// the input's end. Nothing writes it before release 10.
+pub const NEEDED_BY: &str = "needed_by";
+
 /// The key a piece of work holds what it is waiting on under.
 pub const WAITING_ON: &str = "waiting_on";
 
@@ -150,6 +154,54 @@ pub fn blocked_by(subject: &Subject<'_>, lookup: &dyn Lookup) -> Vec<Blocker> {
 /// read it as unfinished and startable.
 pub fn is_ready(subject: &Subject<'_>, lookup: &dyn Lookup) -> bool {
     !subject.archived && tree().holds_in(subject, lookup)
+}
+
+/// **The loop a write of needs would close**, or none. `forward` answers what
+/// a thing needs under a key now; the write adds `subject` needing each of
+/// `targets`. The answer is the shortest loop, from `subject` through the
+/// things between and back to `subject`. It walks the answers of `forward` and
+/// nothing else, so it asks no store (rule 767). The key is handed to
+/// `forward` so a relation other than `depends_on` can use the same function.
+pub fn closes_a_loop<N: Clone + Ord>(
+    key: &str,
+    subject: &N,
+    targets: &[N],
+    forward: impl Fn(&N, &str) -> std::collections::BTreeSet<N>,
+) -> Option<Vec<N>> {
+    use std::collections::{BTreeMap, VecDeque};
+    // Each thing reached, with the thing it was reached from. A target has no
+    // parent: the walk starts there.
+    let mut came_from: BTreeMap<N, Option<N>> = BTreeMap::new();
+    let mut queue: VecDeque<N> = VecDeque::new();
+    for target in targets {
+        if target == subject {
+            return Some(vec![subject.clone(), subject.clone()]);
+        }
+        if came_from.insert(target.clone(), None).is_none() {
+            queue.push_back(target.clone());
+        }
+    }
+    while let Some(thing) = queue.pop_front() {
+        for needed in forward(&thing, key) {
+            if &needed == subject {
+                let mut path = vec![subject.clone()];
+                let mut at = Some(thing.clone());
+                let mut walked = Vec::new();
+                while let Some(step) = at {
+                    at = came_from.get(&step).cloned().flatten();
+                    walked.push(step);
+                }
+                path.extend(walked.into_iter().rev());
+                path.push(subject.clone());
+                return Some(path);
+            }
+            if !came_from.contains_key(&needed) {
+                came_from.insert(needed.clone(), Some(thing.clone()));
+                queue.push_back(needed);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

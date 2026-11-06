@@ -295,3 +295,80 @@ fn an_asks_word_names_its_ask() {
     assert_eq!(Ask::named(ASK_PLAN), Some(Ask::Plan));
     assert_eq!(Ask::named("overdue"), None);
 }
+
+/// What each thing needs under each key, from a table of `(key, from, to)`.
+fn needs<'a>(
+    edges: &'a [(&'a str, &'a str, &'a str)],
+) -> impl Fn(&&'a str, &str) -> std::collections::BTreeSet<&'a str> {
+    move |thing, key| {
+        edges
+            .iter()
+            .filter(|(held, from, _)| *held == key && from == thing)
+            .map(|(_, _, to)| *to)
+            .collect()
+    }
+}
+
+type Edges<'a> = &'a [(&'a str, &'a str, &'a str)];
+
+/// A row of the loop table: the name, what is needed now, the subject, what the
+/// write names, and the loop it closes.
+type LoopRow<'a> = (
+    &'a str,
+    Edges<'a>,
+    &'a str,
+    &'a [&'a str],
+    Option<Vec<&'a str>>,
+);
+
+/// **A write that closes a loop of needs is told the loop**, from the thing
+/// written back to itself; a write that only joins two chains is not a loop.
+#[test]
+fn a_write_of_needs_is_told_the_loop_it_would_close() {
+    let rows: [LoopRow; 6] = [
+        ("a self-loop", &[], "a", &["a"], Some(vec!["a", "a"])),
+        (
+            "two things",
+            &[("depends_on", "b", "a")],
+            "a",
+            &["b"],
+            Some(vec!["a", "b", "a"]),
+        ),
+        (
+            "a long loop",
+            &[
+                ("depends_on", "b", "c"),
+                ("depends_on", "c", "d"),
+                ("depends_on", "d", "a"),
+            ],
+            "a",
+            &["b"],
+            Some(vec!["a", "b", "c", "d", "a"]),
+        ),
+        (
+            "a shared join is not a loop",
+            &[("depends_on", "b", "d"), ("depends_on", "c", "d")],
+            "a",
+            &["b", "c"],
+            None,
+        ),
+        (
+            "another key is not a need",
+            &[("waiting_on", "b", "a")],
+            "a",
+            &["b"],
+            None,
+        ),
+        (
+            "nothing written",
+            &[("depends_on", "b", "a")],
+            "a",
+            &[],
+            None,
+        ),
+    ];
+    for (name, edges, subject, targets, want) in rows {
+        let got = closes_a_loop(DEPENDS_ON, &subject, targets, needs(edges));
+        assert_eq!(got, want, "{name}");
+    }
+}

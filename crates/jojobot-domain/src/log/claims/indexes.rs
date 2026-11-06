@@ -911,6 +911,29 @@ impl State {
             .unwrap_or_default()
     }
 
+    /// **The objects a thing points at under one key now**, as merge survivors.
+    /// Read from the one stream the key names, so it costs one lookup and no walk.
+    pub fn links_from_key(&self, subject: &ObjectId, key: &KeyId) -> BTreeSet<ObjectId> {
+        let subject = self.survivor(subject).clone();
+        self.streams
+            .get(&(subject, key.clone()))
+            .and_then(|stream| self.holding_write(stream))
+            .map(|write| self.survivors_of(&write.targets).into_iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// **The things that point at an object under one key now.** The links map
+    /// names who points at the object under any key; each of those is asked
+    /// for the one key, so the cost follows the pointers to the object and not
+    /// the size of the State.
+    pub fn links_into_key(&self, target: &ObjectId, key: &KeyId) -> BTreeSet<ObjectId> {
+        let target = self.survivor(target);
+        self.links_into(target)
+            .into_iter()
+            .filter(|subject| self.links_from_key(subject, key).contains(target))
+            .collect()
+    }
+
     // Seats: who holds which number under which container.
 
     /// What the fold gives one key of an object. The declared types are not in
