@@ -26,7 +26,10 @@ async fn dolt_keeps_a_retracted_members_number_issued_across_a_restart() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    memory::a_retracted_members_number_is_never_issued_again(&DoltMemory::open(pool.clone())).await;
+    memory::a_retracted_members_number_is_never_issued_again(
+        &jojobot_adapters::testing::writer_over(&pool).await,
+    )
+    .await;
 
     let restarted = Folded::new(Arc::new(DoltMemory::open(pool)));
     restarted.rebuild().await.expect("the image fills");

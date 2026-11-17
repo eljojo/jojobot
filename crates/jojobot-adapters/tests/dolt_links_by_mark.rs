@@ -900,8 +900,10 @@ async fn unmarked_handle_text_is_served_as_written_and_follows_no_rename() {
 /// edit, the merge and the bare id each decide their links as the fake does.
 #[tokio::test]
 async fn the_link_contract_runs_on_the_real_store() {
-    let (_pool, store_memory, _) = shared_world("links-by-mark-contract").await;
-    memory::run_all_link_at_write(&store_memory).await;
+    let (pool, _, _) = shared_world("links-by-mark-contract").await;
+    // The contract archives, which is decided over the claims State a writer holds.
+    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    memory::run_all_link_at_write(&writer).await;
 }
 
 #[tokio::test]

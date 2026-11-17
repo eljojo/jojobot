@@ -230,8 +230,9 @@ async fn written(label: &str) -> Written {
             .written()
             .expect("the rename lands");
     }
-    // An archive.
-    memory
+    // An archive, decided over the claims State a writer holds.
+    jojobot_adapters::testing::writer_over(&pool)
+        .await
         .archive_entity(&krusty, "off the air", None)
         .await
         .expect("the archive lands");

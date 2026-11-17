@@ -1878,9 +1878,9 @@ async fn dolt_follows_a_chain_of_replacements_to_its_bound_and_no_further() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    memory::a_chain_of_replacements_is_followed_to_its_bound_and_no_further(&DoltMemory::open(
-        pool,
-    ))
+    memory::a_chain_of_replacements_is_followed_to_its_bound_and_no_further(
+        &jojobot_adapters::testing::writer_over(&pool).await,
+    )
     .await;
 }
 
@@ -1977,7 +1977,7 @@ async fn dolt_satisfies_the_receipt_contract() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    memory::run_all_receipt(&DoltMemory::open(pool)).await;
+    memory::run_all_receipt(&jojobot_adapters::testing::writer_over(&pool).await).await;
 }
 
 /// **The receipt's own contract, through the fold.** The fold image answers a
@@ -2119,7 +2119,7 @@ async fn dolt_satisfies_the_numbered_collection_contract() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    memory::run_all_numbered(&DoltMemory::open(pool)).await;
+    memory::run_all_numbered(&jojobot_adapters::testing::writer_over(&pool).await).await;
 }
 
 /// **The same specs, through the fold**: the image answers a handle and a
@@ -2407,11 +2407,14 @@ async fn the_dolt_store_keeps_a_mention_as_a_badge_and_serves_it_as_a_handle() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    let bare: Arc<dyn Memory> = Arc::new(DoltMemory::open(pool.clone()));
+    // The case archives a thing it moved, which is decided over the claims State a
+    // writer holds, so the handle moves through that writer too.
+    let writer = Arc::new(jojobot_adapters::testing::writer_over(&pool).await);
+    let bare: Arc<dyn Memory> = writer.clone();
     memory::run_all_mentioning(
         &jojobot_domain::memory::mention::Mentioning::new(bare.clone()),
         &*bare,
-        &DoltRehandles(pool.clone()),
+        &DoltRehandles(writer),
     )
     .await;
 }
@@ -2423,31 +2426,28 @@ async fn the_dolt_store_keeps_a_mention_as_a_badge_and_serves_it_as_a_handle() {
 /// claims is that text survives a handle moving, and the only way that state
 /// arises today is an edit made outside jojobot — so that is how the case
 /// produces it.
-struct DoltRehandles(sqlx::MySqlPool);
+struct DoltRehandles(Arc<jojobot_adapters::fold::Folded>);
 
 #[async_trait::async_trait]
 impl memory::Rehandles for DoltRehandles {
     async fn rehandle(&self, from: &EntityId, to: &EntityId) {
-        sqlx::query("UPDATE entity SET id = ?, kind = ? WHERE id = ?")
-            .bind(to.as_str())
-            .bind(to.kind_token())
-            .bind(from.as_str())
-            .execute(&self.0)
+        self.0
+            .rename_entity(
+                from,
+                to,
+                None,
+                date(2026, 3, 9),
+                jojobot_domain::memory::Override::none(),
+                None,
+            )
             .await
-            .expect("the row moves");
+            .expect("the rename answers")
+            .written()
+            .expect("the rename lands");
     }
 
-    async fn note_former_handle(&self, event: FormerHandle) {
-        sqlx::query(
-            "INSERT INTO entity_former_handle (former_handle, badge, changed_at) VALUES (?, ?, ?)",
-        )
-        .bind(event.former.as_str())
-        .bind(&event.badge)
-        .bind(event.changed_at.to_string())
-        .execute(&self.0)
-        .await
-        .expect("the rename event is recorded");
-    }
+    /// The rename itself leaves the former handle behind.
+    async fn note_former_handle(&self, _event: FormerHandle) {}
 }
 
 /// TEMPORARY(9.3.5) kept witness: W: Stored/Supplied guard mount (Dolt).
@@ -2486,14 +2486,21 @@ async fn dolt_satisfies_the_supplied_record_guard_contract() {
         },
         std::collections::BTreeMap::new(),
     )]);
-    let known = DoltMemory::open(pool.clone()).knowing(supplied);
-    let bare = DoltMemory::open(pool);
+    let known = DoltMemory::open(pool.clone()).knowing(supplied.clone());
+    let bare = DoltMemory::open(pool.clone());
+    // An archive is decided over the claims State a writer holds, which holds the
+    // supplied record under its supply identity.
+    jojobot_adapters::testing::import_claims_supplying(&pool, &supplied).await;
+    let serving = Folded::new(Arc::new(
+        DoltMemory::open(pool.clone()).journaled().knowing(supplied),
+    ));
+    serving.rebuild().await.expect("the image fills");
 
     memory::add_entity_guards_hold_for_stored_and_supplied(&bare, &known).await;
     memory::a_claim_on_a_supplied_record_reads_back(&known).await;
     memory::a_companion_claim_for_a_supplied_record_is_written_and_no_row_appears(&known).await;
     memory::a_rename_of_a_supplied_handle_is_refused_not_a_silent_no_op(&known).await;
-    memory::an_archive_of_a_supplied_handle_is_refused_not_a_silent_no_op(&known).await;
+    memory::an_archive_of_a_supplied_handle_is_refused_not_a_silent_no_op(&serving).await;
     memory::a_merge_naming_a_supplied_handle_is_refused_not_a_silent_no_op(&known).await;
 
     store.stop().await;
@@ -5204,7 +5211,7 @@ async fn write_summary_answers_the_real_store() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool);
+    let memory = DoltMemory::open(pool.clone());
 
     let empty = memory
         .write_summary()
@@ -5326,7 +5333,9 @@ async fn write_summary_answers_the_real_store() {
         .await
         .expect("write_summary ok")
         .expect("the signal");
-    memory
+    // Decided over the claims State a writer holds, which now knows the thing.
+    jojobot_adapters::testing::writer_over(&pool)
+        .await
         .archive_entity(&alpha, "a mistaken write", None)
         .await
         .expect("archive_entity ok");
@@ -7985,9 +7994,9 @@ async fn dolt_keeps_the_session_that_wrote_a_claim_and_holds_a_rewrite_to_it() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    memory::a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it(&DoltMemory::open(
-        pool.clone(),
-    ))
+    memory::a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it(
+        &jojobot_adapters::testing::writer_over(&pool).await,
+    )
     .await;
 
     let badge = badge_of(&pool, "person:contract-session-rewrite").await;

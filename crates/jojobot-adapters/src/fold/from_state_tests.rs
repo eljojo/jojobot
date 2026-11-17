@@ -230,7 +230,14 @@ async fn compare(merged: bool) {
             .written()
             .expect("the rename lands");
     }
-    memory
+    // An archive is decided over the claims State a writer holds, so it is made
+    // through the fold of a store whose claims are imported.
+    crate::testing::import_claims_now(&pool).await;
+    let writing = crate::fold::Folded::new(std::sync::Arc::new(
+        DoltMemory::open(pool.clone()).journaled(),
+    ));
+    writing.rebuild().await.expect("the image fills");
+    writing
         .archive_entity(&krusty, "off the air", None)
         .await
         .expect("the archive lands");

@@ -92,11 +92,11 @@ fn an_archive_is_refused_by_the_first_guard_it_meets() {
         &archive("session:alpha", ""),
         at()
     )));
-    assert!(invalid(prepare_archive(
-        &state,
-        &archive("not a handle", "why"),
-        at()
-    )));
+    // A spelling that names no kind this process knows is left to the lookup.
+    assert!(matches!(
+        prepare_archive(&state, &archive("not a handle", "why"), at()),
+        Err(EntityRefusal::Unknown(..))
+    ));
     // 1. The reason is judged before the thing is looked up.
     assert!(invalid(prepare_archive(
         &state,

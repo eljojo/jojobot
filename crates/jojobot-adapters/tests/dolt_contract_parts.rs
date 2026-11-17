@@ -67,7 +67,12 @@ fn the_parts_of_every_contract_family_cover_every_case() {
 async fn memory_contract_part(part: usize) {
     let expected = memory::part_share(memory::case_count(), part);
     one_part_of_the_contract("memory", part, expected, move |pool| async move {
-        memory::run_part(&DoltMemory::open(pool), part, memory::PARTS).await
+        // Entity writes are decided over the claims State a writer holds, so the
+        // store is served through a writer with its claims imported.
+        jojobot_adapters::testing::import_claims_now(&pool).await;
+        let folded = Folded::new(Arc::new(DoltMemory::open(pool).journaled()));
+        folded.rebuild().await.expect("the image fills");
+        memory::run_part(&folded, part, memory::PARTS).await
     })
     .await;
 }
@@ -142,8 +147,11 @@ async fn scan_entity_part(part: usize) {
     // its own cases made.
     let expected = memory::part_share(memory::case_count(), part);
     one_part_of_the_contract("scan-entity", part, expected, move |pool| async move {
-        let memory = DoltMemory::open(pool);
-        let ran = memory::run_part(&memory, part, memory::PARTS).await;
+        jojobot_adapters::testing::import_claims_now(&pool).await;
+        let memory = Arc::new(DoltMemory::open(pool).journaled());
+        let folded = Folded::new(memory.clone());
+        folded.rebuild().await.expect("the image fills");
+        let ran = memory::run_part(&folded, part, memory::PARTS).await;
 
         let whole = memory.scan().await.expect("the full scan answers");
         // The floor of the whole run was fifty documents; each part holds its

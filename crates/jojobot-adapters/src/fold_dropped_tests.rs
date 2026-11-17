@@ -885,7 +885,21 @@ mod over_the_real_store {
             .expect("the store comes up");
         let pool = database(&server, "dropped_memory").await;
         jojobot_domain::memory::kinds::load_shipped();
-        every_memory_write_dropped(Arc::new(DoltMemory::open(pool))).await;
+        crate::testing::import_claims_now(&pool).await;
+        let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
+        // The State holds the declarations the store holds, as a boot leaves it.
+        crate::claims_import::reconcile_supply_list_once(
+            &crate::writer::Writer::default(),
+            &pool,
+            &jojobot_domain::memory::owned::Provisions::default(),
+            &store.declared_types().await.expect("the types read"),
+            &[],
+            jiff::Timestamp::from_second(1_700_000_100).expect("a moment"),
+            jiff::civil::date(2026, 3, 9),
+        )
+        .await
+        .expect("the declarations are appended");
+        every_memory_write_dropped(store).await;
         server.stop().await;
     }
 

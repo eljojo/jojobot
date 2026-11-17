@@ -283,6 +283,19 @@ pub async fn import_claims_now(pool: &sqlx::MySqlPool) {
     import_claims_supplying(pool, &jojobot_domain::memory::owned::Provisions::default()).await;
 }
 
+/// **A writer over a database whose rows a case wrote bare**, for the writes that
+/// are decided over the claims State (an archive, a restore): the claims are
+/// imported now, and the fold answers a write through the writer that holds them.
+/// A case calls this after it has written what the State must know.
+pub async fn writer_over(pool: &sqlx::MySqlPool) -> crate::fold::Folded {
+    import_claims_now(pool).await;
+    let folded = crate::fold::Folded::new(std::sync::Arc::new(
+        crate::dolt::memory::DoltMemory::open(pool.clone()).journaled(),
+    ));
+    folded.rebuild().await.expect("the image fills");
+    folded
+}
+
 /// **The claims import with the build's supplied records**, as the boot runs it: the
 /// State holds each one under its supply identity, bound to its handle. A case that
 /// serves a supplied record through the fold imports with this, or the State has never

@@ -7,7 +7,8 @@
 //! **The order of refusal is part of the rule.** A request with two faults is
 //! told the first:
 //!
-//! 1. the spelling as a place to write, then the reason (archive only);
+//! 1. the spelling as a place to write (a kind this process knows), then the
+//!    reason (archive only);
 //! 2. the thing: a build-supplied record, then a name nothing holds, then a thing
 //!    folded into another;
 //! 3. the state the write needs: not archived yet (archive), archived (restore).
@@ -88,7 +89,10 @@ fn named<'a>(state: &'a State, spelling: &str) -> Option<&'a ObjectId> {
     let numbered = || {
         let (collection, number) =
             memory::numbered::numbered_handle(&EntityId(spelling.to_string()))?;
-        let container = state.resolve(collection.as_str())?;
+        // The collection may itself be a number a member holds: a nested address.
+        let container = state
+            .resolve(collection.as_str())
+            .or_else(|| named(state, collection.as_str()))?;
         let key = state.numbers_by(container)?;
         state.numbered_member(container, &key, number)
     };
@@ -126,6 +130,18 @@ fn locate<'a>(state: &'a State, spelling: &str) -> Result<Found<'a>, EntityRefus
     })
 }
 
+/// **A spelling that names a kind this process knows is judged as a place to
+/// write.** A spelling with no known kind is left to the lookup: the store that
+/// declares the kind judged it before the decision, and a kind only the store
+/// holds is not the process's to refuse.
+fn unwritable(spelling: &str) -> Result<(), EntityRefusal> {
+    let id = EntityId(spelling.to_string());
+    match id.kind() {
+        Some(_) => memory::validate_write_subject(&id).map_err(EntityRefusal::Invalid),
+        None => Ok(()),
+    }
+}
+
 /// **Decide an archive.** The object is rewritten archived, with the reason and
 /// the moment; nothing else of it changes.
 pub fn prepare_archive(
@@ -133,8 +149,7 @@ pub fn prepare_archive(
     request: &ArchiveRequest,
     at: Timestamp,
 ) -> Result<Vec<ClaimEvent>, EntityRefusal> {
-    memory::validate_write_subject(&EntityId(request.handle.clone()))
-        .map_err(EntityRefusal::Invalid)?;
+    unwritable(&request.handle)?;
     memory::validate_field("reason", &request.reason).map_err(EntityRefusal::Invalid)?;
     let found = locate(state, &request.handle)?;
     if found.body.archived {
@@ -158,8 +173,7 @@ pub fn prepare_restore(
     state: &State,
     handle: &str,
 ) -> Result<(Vec<ClaimEvent>, Archived), EntityRefusal> {
-    memory::validate_write_subject(&EntityId(handle.to_string()))
-        .map_err(EntityRefusal::Invalid)?;
+    unwritable(handle)?;
     let found = locate(state, handle)?;
     if !found.body.archived {
         return Err(EntityRefusal::NotArchived(found.handle.to_string()));

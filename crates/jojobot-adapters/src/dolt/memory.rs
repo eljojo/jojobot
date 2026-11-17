@@ -51,9 +51,8 @@ use jojobot_domain::memory::{
         DeclaredType, Displaced, Field, Fold, HeldKindKey, Origin, ValueType, guard_replacement,
         plan_kind_keys, validate_type,
     },
-    validate_edge, validate_entity, validate_field, validate_kind_declaration,
-    validate_new_fact_in, validate_prose, validate_subject_in, validate_write_subject_in,
-    writes_of,
+    validate_edge, validate_entity, validate_kind_declaration, validate_new_fact_in,
+    validate_prose, validate_subject_in, validate_write_subject_in, writes_of,
 };
 use sqlx::{AssertSqlSafe, MySql, MySqlPool, Row, Transaction};
 
@@ -5834,61 +5833,7 @@ impl Memory for DoltMemory {
         reason: &str,
         session: Option<&str>,
     ) -> Result<Entity, MemoryError> {
-        validate_write_subject_in(&self.own_kinds().await?, id)?;
-        validate_field("reason", reason)?;
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        // **A row, never a supplied record** — the same exception
-        // `update_entity` reads off: this mutates a stored row, and a
-        // build-shipped record has none to mutate.
-        let rows = self.index(&mut tx).await?;
-        let id = &self.row_handle(&mut tx, id).await?;
-        let Some(mut entity) = rows.iter().find(|e| &e.id == id).cloned() else {
-            if self.supplied.record_for(id).is_some() {
-                return Err(MemoryError::SuppliedHandle {
-                    attempted: id.to_string(),
-                });
-            }
-            return Err(MemoryError::UnknownEntity {
-                attempted: id.to_string(),
-                nearest: self.nearest(&mut tx, id, &rows).await?,
-            });
-        };
-        // A forwarding row is not a thing to archive, for the same reason it
-        // is not a side to fold or a survivor to fold into.
-        if let Some(into) = &entity.merged_into {
-            return Err(MemoryError::AlreadyMerged {
-                attempted: id.to_string(),
-                into: into.to_string(),
-            });
-        }
-        if entity.archived.is_some() {
-            return Err(MemoryError::AlreadyArchived {
-                attempted: id.to_string(),
-            });
-        }
-        entity.archived = Some(jojobot_domain::memory::Archived {
-            reason: reason.trim().to_string(),
-            at: self.clock.now(),
-        });
-        // **The badge rides on the record this edit was read from**, exactly
-        // as `update_entity` carries it — no name changed, so there is
-        // nothing for the guard to screen.
-        let stored = self.stored_form(&mut tx, &entity).await?;
-        write_entity(
-            &mut tx,
-            &self.draw,
-            &stored,
-            &self.clock,
-            self.journal(),
-            session,
-        )
-        .await?;
-        super::requests::commit(tx, &self.clock, || {
-            serde_json::json!({ "handle": id.to_string() }).to_string()
-        })
-        .await
-        .map_err(store)?;
-        Ok(entity)
+        self.archive_on_the_log(id, reason, session).await
     }
 
     async fn restore_entity(
@@ -5896,59 +5841,7 @@ impl Memory for DoltMemory {
         id: &EntityId,
         session: Option<&str>,
     ) -> Result<(Entity, Archived), MemoryError> {
-        validate_write_subject_in(&self.own_kinds().await?, id)?;
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        // **A row, never a supplied record**, for the reason archiving reads
-        // the same way: a build-shipped record has no row to change.
-        let rows = self.index(&mut tx).await?;
-        let id = &self.row_handle(&mut tx, id).await?;
-        let Some(mut entity) = rows.iter().find(|e| &e.id == id).cloned() else {
-            if self.supplied.record_for(id).is_some() {
-                return Err(MemoryError::SuppliedHandle {
-                    attempted: id.to_string(),
-                });
-            }
-            return Err(MemoryError::UnknownEntity {
-                attempted: id.to_string(),
-                nearest: self.nearest(&mut tx, id, &rows).await?,
-            });
-        };
-        if let Some(into) = &entity.merged_into {
-            return Err(MemoryError::AlreadyMerged {
-                attempted: id.to_string(),
-                into: into.to_string(),
-            });
-        }
-        let Some(was) = entity.archived.take() else {
-            return Err(MemoryError::NotArchived {
-                attempted: id.to_string(),
-            });
-        };
-        // The parent rides as the key the row stores, exactly as archiving
-        // writes it back.
-        let stored = self.stored_form(&mut tx, &entity).await?;
-        write_entity(
-            &mut tx,
-            &self.draw,
-            &stored,
-            &self.clock,
-            self.journal(),
-            session,
-        )
-        .await?;
-        // **What the restore cleared is part of what it returned**, because the
-        // row no longer says it and the claim that records the restore needs it.
-        super::requests::commit(tx, &self.clock, || {
-            serde_json::json!({
-                "handle": id.to_string(),
-                "archived_at": was.at.to_string(),
-                "archived_reason": was.reason.clone(),
-            })
-            .to_string()
-        })
-        .await
-        .map_err(store)?;
-        Ok((entity, was))
+        self.restore_on_the_log(id, session).await
     }
 
     async fn rename_entity(
@@ -8529,6 +8422,7 @@ mod adopt;
 mod ages;
 mod assembly;
 mod claim_events;
+mod entity_admit;
 mod entity_events;
 #[cfg(test)]
 mod entity_events_tests;

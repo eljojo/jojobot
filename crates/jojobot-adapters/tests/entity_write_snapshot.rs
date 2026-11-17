@@ -106,11 +106,12 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
         .set_prose(&handcart, "A two-wheeled cart.", Some("mk04"))
         .await
         .expect("a prose edit");
-    memory
+    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    writer
         .archive_entity(&handcart, "sold", Some("mk05"))
         .await
         .expect("an archive");
-    memory
+    writer
         .restore_entity(&handcart, Some("mk06"))
         .await
         .expect("a restore");
@@ -185,8 +186,10 @@ async fn the_history_of_an_entity_follows_its_handle_and_marks_what_an_older_bui
     let memory = DoltMemory::open(pool.clone());
     kinds::seed(&memory).await.expect("the kinds are seeded");
 
-    contract::an_entity_history_returns_each_earlier_value_in_order_naming_its_session(&memory)
-        .await;
+    contract::an_entity_history_returns_each_earlier_value_in_order_naming_its_session(
+        &jojobot_adapters::testing::writer_over(&pool).await,
+    )
+    .await;
 
     let lisa = EntityId("person:lisa".into());
     memory

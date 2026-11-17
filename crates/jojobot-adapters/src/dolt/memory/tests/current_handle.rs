@@ -63,9 +63,14 @@ async fn compared_with_entity_wearing(
 /// **One part of the contract, then the comparison over what that part left.**
 async fn current_handle_after_part(part: usize) {
     let pool = a_store_of_its_own(&format!("part{part}")).await;
-    let memory = DoltMemory::open(pool.clone());
+    // Entity writes are decided over the claims State a writer holds, so the
+    // contract runs through the fold of a journaled store with its claims imported.
+    crate::testing::import_claims_now(&pool).await;
+    let memory = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let folded = crate::fold::Folded::new(memory.clone());
+    folded.rebuild().await.expect("the image fills");
     let expected = contract::part_share(contract::case_count(), part);
-    let ran = contract::run_part(&memory, part, contract::PARTS).await;
+    let ran = contract::run_part(&folded, part, contract::PARTS).await;
     contract::assert_part_ran("current_handle", part, ran, expected);
 
     let (checked, known) = compared_with_entity_wearing(&memory, &pool).await;

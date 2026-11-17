@@ -1,0 +1,202 @@
+//! **Archive and restore, decided over the claims State the writer holds.** The
+//! domain decides ([`jojobot_domain::log::claims::entity_write`]); what it admits
+//! joins the transaction's batch, and the entity row is written from the object
+//! the event carries, so the row is a projection of the event and nothing here
+//! chooses a value.
+//!
+//! **A write that reaches this store with no writer job is refused**, because
+//! the decision has no State to read.
+
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use jojobot_domain::log::ObjectId;
+use jojobot_domain::log::claims::entity_write::{
+    ArchiveRequest, EntityRefusal, prepare_archive, prepare_restore,
+};
+use jojobot_domain::log::claims::import::live;
+use jojobot_domain::log::claims::{ClaimEvent, ObjectBody};
+
+use super::*;
+use crate::ledger_seam::Seam;
+
+impl DoltMemory {
+    /// The seam of the writer this call runs in, caught up to the log.
+    async fn entity_seam(&self) -> Result<Arc<Seam>, MemoryError> {
+        let seam = crate::writer::Writer::current()
+            .and_then(|writer| writer.seam())
+            .ok_or_else(|| {
+                MemoryError::Store("the event log is not open on this writer".to_string())
+            })?;
+        seam.settle()
+            .await
+            .map_err(|why| MemoryError::Store(why.to_string()))?;
+        seam.settle_claims()
+            .await
+            .map_err(|why| MemoryError::Store(why.to_string()))?;
+        Ok(seam)
+    }
+
+    /// **Write the rows of the revisions a decision admitted and add the events to
+    /// the batch.** A revision of an object rewrites its entity row from the body
+    /// it carries.
+    async fn write_entity_events(
+        &self,
+        tx: &mut Transaction<'_, MySql>,
+        seam: &Arc<Seam>,
+        events: Vec<ClaimEvent>,
+        at: Timestamp,
+        session: Option<&str>,
+    ) -> Result<(), MemoryError> {
+        // **The events carry the stamp the write's own version row took**, so the
+        // State and the store date one write alike.
+        let mut at = at;
+        for event in &events {
+            if let ClaimEvent::ObjectRevised { object, body } = event {
+                let entity = seam
+                    .read_claims(|state| row_of(state.handle(object), body))
+                    .ok_or_else(|| {
+                        MemoryError::Store("an admitted object wears no handle".to_string())
+                    })?;
+                write_entity_row(tx, &self.draw, &entity, &self.clock, session).await?;
+                let stamped: Option<String> = sqlx::query_scalar(
+                    "SELECT written_at FROM entity_write WHERE entity = ? \
+                     ORDER BY ordinal DESC LIMIT 1",
+                )
+                .bind(entity.id.as_str())
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(store)?;
+                if let Some(stamp) = stamped.and_then(|stamp| stamp.parse::<Timestamp>().ok()) {
+                    at = stamp;
+                }
+            }
+        }
+        let events = events
+            .into_iter()
+            .map(|payload| live(payload, at, session.map(str::to_string)))
+            .collect();
+        crate::writer::sql::emit(events).map_err(store)
+    }
+
+    /// **The thing as the State lists it after the commit applied the batch**, with
+    /// the names of what was folded into it, which only a listing names.
+    fn entity_after(seam: &Arc<Seam>, handle: &EntityId) -> Result<Entity, MemoryError> {
+        seam.read_claims(|state| state.listing().into_iter().find(|row| &row.id == handle))
+            .ok_or_else(|| {
+                MemoryError::Store("the write committed and its thing is not held".to_string())
+            })
+    }
+
+    pub(super) async fn archive_on_the_log(
+        &self,
+        id: &EntityId,
+        reason: &str,
+        session: Option<&str>,
+    ) -> Result<Entity, MemoryError> {
+        validate_write_subject_in(&self.own_kinds().await?, id)?;
+        let mut tx = self.pool.begin().await.map_err(store)?;
+        let seam = self.entity_seam().await?;
+        let at = self.clock.now();
+        let request = ArchiveRequest {
+            handle: id.to_string(),
+            reason: reason.to_string(),
+        };
+        let (handle, events) = seam
+            .read_claims(|state| {
+                prepare_archive(state, &request, at)
+                    .map(|events| (handle_of_revision(state, &events), events))
+            })
+            .map_err(EntityRefusal::error)?;
+        let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
+        self.write_entity_events(&mut tx, &seam, events, at, session)
+            .await?;
+        super::super::requests::commit(tx, &self.clock, || {
+            serde_json::json!({ "handle": handle.to_string() }).to_string()
+        })
+        .await
+        .map_err(store)?;
+        Self::entity_after(&seam, &handle)
+    }
+
+    pub(super) async fn restore_on_the_log(
+        &self,
+        id: &EntityId,
+        session: Option<&str>,
+    ) -> Result<(Entity, Archived), MemoryError> {
+        validate_write_subject_in(&self.own_kinds().await?, id)?;
+        let mut tx = self.pool.begin().await.map_err(store)?;
+        let seam = self.entity_seam().await?;
+        let at = self.clock.now();
+        let ((events, was), handle) = seam
+            .read_claims(|state| {
+                prepare_restore(state, id.as_str()).map(|decided| {
+                    let handle = handle_of_revision(state, &decided.0);
+                    (decided, handle)
+                })
+            })
+            .map_err(EntityRefusal::error)?;
+        let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
+        self.write_entity_events(&mut tx, &seam, events, at, session)
+            .await?;
+        // **What the restore cleared is part of what it returned**, because the
+        // row no longer says it and the claim that records the restore needs it.
+        super::super::requests::commit(tx, &self.clock, || {
+            serde_json::json!({
+                "handle": handle.to_string(),
+                "archived_at": was.at.to_string(),
+                "archived_reason": was.reason.clone(),
+            })
+            .to_string()
+        })
+        .await
+        .map_err(store)?;
+        Ok((Self::entity_after(&seam, &handle)?, was))
+    }
+}
+
+/// The handle the revised object wears now.
+fn handle_of_revision(
+    state: &jojobot_domain::log::claims::State,
+    events: &[ClaimEvent],
+) -> Option<EntityId> {
+    events.iter().find_map(|event| match event {
+        ClaimEvent::ObjectRevised { object, .. } => state.handle(object),
+        _ => None,
+    })
+}
+
+/// **The row an object body stands for**, under the handle the object wears.
+/// The parent is the permanent key the row stores. `None` for an object whose
+/// kind or handle the process does not know.
+fn row_of(handle: Option<EntityId>, body: &ObjectBody) -> Option<Entity> {
+    let archived = body.archived.then(|| Archived {
+        reason: body
+            .metadata
+            .get("archived_reason")
+            .cloned()
+            .unwrap_or_default(),
+        at: body
+            .metadata
+            .get("archived_at")
+            .and_then(|at| at.parse().ok())
+            .unwrap_or(Timestamp::UNIX_EPOCH),
+    });
+    Some(Entity {
+        id: handle?,
+        merged_into: None,
+        kind: EntityKind::from_token(&body.kind.0)?,
+        name: body.name.clone(),
+        aliases: body.aliases.clone(),
+        folded_names: Vec::new(),
+        source: body.source.clone(),
+        crm: body.metadata.get("crm").cloned(),
+        parent: body
+            .parent
+            .as_ref()
+            .map(|parent: &ObjectId| EntityId(parent.0.clone())),
+        boot: jojobot_domain::memory::Boot::from_token(body.boot.as_deref().unwrap_or_default()),
+        badge: body.metadata.get("badge").cloned(),
+        archived,
+    })
+}
