@@ -119,11 +119,16 @@ impl Limits {
             if line.starts_with('[') {
                 return Err(format!("line {number}: unknown table {line}"));
             }
+            // Everything below a series table is the series reader's, a list's
+            // continuation lines included.
+            if in_series {
+                continue;
+            }
             let Some((key, value)) = line.split_once('=') else {
                 return Err(format!("line {number}: not a key = value line: {line}"));
             };
             let (key, value) = (key.trim(), value.trim());
-            if skipping || in_series {
+            if skipping {
                 continue;
             }
             match key {
@@ -863,6 +868,10 @@ pub fn phase(summary: &mut Summary) {
     for line in render_net(rev, &net_by_area(changes)) {
         summary.note(&format!("  {line}"));
     }
+    // The series block follows the net table wherever that prints. It refuses nothing.
+    for line in series::notes(Path::new("."), RATCHET_FILE, &files) {
+        summary.note(&format!("  {line}"));
+    }
     // Printed for the architect to judge, like growth: it refuses nothing.
     for line in crate::benchmark::report(Path::new("."), "HEAD") {
         summary.note(&format!("  {line}"));
@@ -887,21 +896,6 @@ pub fn phase(summary: &mut Summary) {
                 }
             }
             Err(refusal) => summary.note(&format!("  marker distance not read: {refusal}")),
-        }
-        let series = std::fs::read_to_string(RATCHET_FILE)
-            .map_err(|e| format!("{RATCHET_FILE}: {e}"))
-            .and_then(|text| series::parse(&text));
-        match series {
-            Ok(Some(series)) => match series::report(Path::new("."), &files, &series) {
-                Ok(block) => {
-                    for line in block {
-                        summary.note(&format!("  {line}"));
-                    }
-                }
-                Err(refusal) => summary.note(&format!("  series net not read: {refusal}")),
-            },
-            Ok(None) => {}
-            Err(refusal) => summary.note(&format!("  series net not read: {refusal}")),
         }
     }
 }
@@ -1131,6 +1125,10 @@ mod tests {
         assert!(limits.test_file_bytes <= 100_000);
         // The series tables are not limits: the same text reads on both halves.
         Limits::parse_base(text).expect("the base half skips the series tables too");
+        // A list that runs over several lines is the series reader's to refuse, never the limits'.
+        let wide = "cap = 5000\n\n[series]\nbase = \"x\"\n[[retirement]]\npaths = [\n  \"a\",\n  \"b\",\n]\nstep = \"9.3.5\"\nfate = \"delete\"\n";
+        assert_eq!(Limits::parse(wide).unwrap().cap, 5000);
+        assert!(series::parse(wide).is_err());
         let series = series::parse(text)
             .expect("the shipped series tables parse")
             .expect("the shipped file names a series");

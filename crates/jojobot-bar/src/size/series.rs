@@ -194,13 +194,10 @@ pub fn production_lines(path: &str, text: &str) -> usize {
         return 0;
     }
     let lines: Vec<&str> = text.lines().collect();
-    if !path.ends_with(".rs") {
-        return lines.len();
-    }
     let mut kept = 0;
     let mut at = 0;
     while at < lines.len() {
-        if lines[at].trim() == "#[cfg(test)]"
+        if is_test_gate(lines[at])
             && let Some(end) = test_module_end(&lines, at)
         {
             at = end + 1;
@@ -329,8 +326,93 @@ pub fn render(series: &Series, now: &Held, then: &Held) -> Vec<String> {
     lines
 }
 
+/// **The paths a file declares test-only**: a `mod name;` whose attribute gates it
+/// to tests or the `testing` feature. Each is the module's file and, ending in `/`,
+/// its directory.
+pub fn gated_test_paths(path: &str, text: &str) -> Vec<String> {
+    let (parent, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let dir = match file {
+        "lib.rs" | "main.rs" | "mod.rs" => parent.to_string(),
+        _ => format!("{parent}/{}", file.trim_end_matches(".rs")),
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let mut found = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        if !is_test_gate(line) {
+            continue;
+        }
+        let Some(head) = (at + 1..lines.len()).find(|&i| !lines[i].trim_start().starts_with("#["))
+        else {
+            continue;
+        };
+        let declared = lines[head].trim();
+        let Some(name) = module_name(declared).filter(|_| declared.ends_with(';')) else {
+            continue;
+        };
+        found.push(format!("{dir}/{name}.rs"));
+        found.push(format!("{dir}/{name}/"));
+    }
+    found
+}
+
+/// The name in a `mod name` item, with any `pub` or `pub(...)` before it.
+fn module_name(item: &str) -> Option<&str> {
+    let mut words = item;
+    if let Some(rest) = words.strip_prefix("pub") {
+        words = rest.trim_start();
+        if words.starts_with('(') {
+            words = words.split_once(')').map_or(words, |(_, rest)| rest);
+        }
+    }
+    let name = words.trim_start().strip_prefix("mod ")?;
+    Some(name.trim_end_matches(['{', ';', ' ']))
+}
+
+/// **The production lines of each file in `texts`**, with the test-only modules
+/// its declarations name left out.
+pub fn held_from(texts: &[(String, String)]) -> Held {
+    let gated: Vec<String> = texts
+        .iter()
+        .filter(|(path, _)| candidate(path))
+        .flat_map(|(path, text)| gated_test_paths(path, text))
+        .collect();
+    let mut held = Held::new();
+    for (path, text) in texts.iter().filter(|(path, _)| candidate(path)) {
+        let test_only = gated.iter().any(|gate| {
+            if gate.ends_with('/') {
+                path.starts_with(gate.as_str())
+            } else {
+                path == gate
+            }
+        });
+        let lines = if test_only {
+            0
+        } else {
+            production_lines(path, text)
+        };
+        if lines > 0 {
+            held.insert(path.clone(), lines);
+        }
+    }
+    held
+}
+
+/// Whether a line is an attribute that gates the item after it to tests or to the
+/// `testing` feature. A `not(test)` gate is not one.
+fn is_test_gate(line: &str) -> bool {
+    let line = line.trim();
+    if !line.starts_with("#[cfg(") {
+        return false;
+    }
+    let words: Vec<&str> = line
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+        .collect();
+    !words.contains(&"not") && (words.contains(&"test") || line.contains("feature = \"testing\""))
+}
+
 fn candidate(path: &str) -> bool {
-    path.starts_with("crates/") && kind_of(path) == Kind::Source
+    path.starts_with("crates/") && path.ends_with(".rs") && kind_of(path) == Kind::Source
 }
 
 fn git_in(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -377,7 +459,7 @@ fn held_at(root: &Path, base: &str) -> Result<Held, String> {
         _ => return Err("git cat-file gave no pipes".into()),
     };
     let mut reader = BufReader::new(stdout);
-    let mut held = Held::new();
+    let mut texts: Vec<(String, String)> = Vec::new();
     for path in paths {
         writeln!(stdin, "{base}:{path}").map_err(|e| format!("{path}: {e}"))?;
         let mut header = String::new();
@@ -394,14 +476,11 @@ fn held_at(root: &Path, base: &str) -> Result<Held, String> {
             .read_exact(&mut body)
             .map_err(|e| format!("{path}: {e}"))?;
         body.pop();
-        let lines = production_lines(&path, &String::from_utf8_lossy(&body));
-        if lines > 0 {
-            held.insert(path, lines);
-        }
+        texts.push((path, String::from_utf8_lossy(&body).into_owned()));
     }
     drop(stdin);
     let _ = child.wait();
-    Ok(held)
+    Ok(held_from(&texts))
 }
 
 /// **The block for the ready line.** The base is read with `git` in `root`; the
@@ -411,16 +490,32 @@ pub fn report(root: &Path, files: &[Measured], series: &Series) -> Result<Vec<St
     git_in(root, &["rev-parse", "--verify", "--quiet", &named])
         .map_err(|_| format!("{} is not a revision git knows here", series.base))?;
     let then = held_at(root, &series.base)?;
-    let mut now = Held::new();
+    let mut texts: Vec<(String, String)> = Vec::new();
     for file in files.iter().filter(|f| candidate(&f.path)) {
         let bytes = std::fs::read(root.join(&file.path))
             .map_err(|e| format!("{}: could not be read: {e}", file.path))?;
-        let lines = production_lines(&file.path, &String::from_utf8_lossy(&bytes));
-        if lines > 0 {
-            now.insert(file.path.clone(), lines);
-        }
+        texts.push((
+            file.path.clone(),
+            String::from_utf8_lossy(&bytes).into_owned(),
+        ));
     }
-    Ok(render(series, &now, &then))
+    Ok(render(series, &held_from(&texts), &then))
+}
+
+/// **The lines the phase prints for the series**, from the ratchet file at
+/// `root`/`ratchet`: the block, a note that says why it could not be read, or
+/// nothing when the file holds no `[series]` table. A fault in these tables is a
+/// note and never a failure of the phase.
+pub fn notes(root: &Path, ratchet: &str, files: &[Measured]) -> Vec<String> {
+    let series = std::fs::read_to_string(root.join(ratchet))
+        .map_err(|e| format!("{ratchet}: {e}"))
+        .and_then(|text| parse(&text));
+    match series {
+        Ok(Some(series)) => report(root, files, &series)
+            .unwrap_or_else(|why| vec![format!("series net not read: {why}")]),
+        Ok(None) => Vec::new(),
+        Err(why) => vec![format!("series net not read: {why}")],
+    }
 }
 
 #[cfg(test)]
@@ -569,12 +664,107 @@ mod inner {
         assert_eq!(production_lines("crates/a/src/testing/fake.rs", text), 0);
         assert_eq!(production_lines("crates/a/src/x_tests.rs", text), 0);
         assert_eq!(production_lines("scripts/x.py", text), 0);
+        assert_eq!(production_lines("crates/a/src/x.py", text), 0);
+        assert_eq!(production_lines("crates/a/flake.nix", text), 0);
         assert_eq!(production_lines("crates/a/README.md", text), 0);
         assert_eq!(production_lines("crates/a/src/x.rs", text), 2);
     }
 
     fn held(rows: &[(&str, usize)]) -> Held {
         rows.iter().map(|&(p, n)| (p.to_string(), n)).collect()
+    }
+
+    #[test]
+    fn a_gated_module_declaration_names_the_files_that_are_test_only() {
+        let text = "\
+#[cfg(any(test, feature = \"testing\"))]
+pub mod testing;
+#[cfg(test)]
+mod fixtures;
+#[cfg(not(test))]
+mod real;
+mod plain;
+#[cfg(feature = \"other\")]
+mod optional;
+";
+        let mut found = gated_test_paths("crates/a/src/mailbox.rs", text);
+        found.sort();
+        assert_eq!(
+            found,
+            vec![
+                "crates/a/src/mailbox/fixtures.rs",
+                "crates/a/src/mailbox/fixtures/",
+                "crates/a/src/mailbox/testing.rs",
+                "crates/a/src/mailbox/testing/",
+            ]
+        );
+        // A crate root and a `mod.rs` hold their children beside them.
+        let root = gated_test_paths("crates/a/src/lib.rs", "#[cfg(test)]\nmod t;\n");
+        assert_eq!(root, vec!["crates/a/src/t.rs", "crates/a/src/t/"]);
+        let modrs = gated_test_paths("crates/a/src/m/mod.rs", "#[cfg(test)]\nmod t;\n");
+        assert_eq!(modrs, vec!["crates/a/src/m/t.rs", "crates/a/src/m/t/"]);
+    }
+
+    #[test]
+    fn a_file_a_gated_declaration_names_counts_for_nothing() {
+        let text = |s: &str| s.to_string();
+        let texts = vec![
+            (
+                text("crates/a/src/lib.rs"),
+                text("#[cfg(any(test, feature = \"testing\"))]\npub mod battery;\nmod real;\n"),
+            ),
+            (
+                text("crates/a/src/battery.rs"),
+                text("fn a() {}\nfn b() {}\n"),
+            ),
+            (text("crates/a/src/battery/more.rs"), text("fn c() {}\n")),
+            (text("crates/a/src/real.rs"), text("fn d() {}\n")),
+        ];
+        let found = held_from(&texts);
+        // `lib.rs` keeps `mod real;` only: the gated declaration is test code too.
+        assert_eq!(
+            found,
+            held(&[("crates/a/src/lib.rs", 1), ("crates/a/src/real.rs", 1)])
+        );
+    }
+
+    /// The shipped globs and fates, read from the shipped file and applied to
+    /// paths in each pool, so an edit of a glob moves a number here.
+    #[test]
+    fn the_shipped_entries_hold_the_lines_of_their_pools() {
+        let text = include_str!("../../../../size-ratchet.toml");
+        let series = parse(text).unwrap().unwrap();
+        let a = "crates/jojobot-adapters/src";
+        let now = held(&[
+            (&format!("{a}/dolt/memory/import_rows.rs"), 7),
+            (&format!("{a}/dolt/memory.rs"), 100),
+            (&format!("{a}/dolt/memory/writer.rs"), 30),
+            (&format!("{a}/dolt/mailboxes.rs"), 5),
+            (&format!("{a}/dolt/mailboxes/push_rows.rs"), 4),
+            (&format!("{a}/dolt/sessions.rs"), 3),
+            (&format!("{a}/dolt/requests.rs"), 2),
+            ("crates/jojobot-domain/src/mailbox/testing.rs", 11),
+            (
+                "crates/jojobot-domain/src/memory/testing/contract/app.rs",
+                6,
+            ),
+            ("crates/jojobot-adapters/tests/dolt_x.rs", 8),
+            (&format!("{a}/fold.rs"), 2),
+            (&format!("{a}/fold_battery.rs"), 3),
+            (&format!("{a}/fold/x.rs"), 4),
+            (&format!("{a}/provisioned.rs"), 5),
+            (&format!("{a}/observe/memory.rs"), 6),
+            (&format!("{a}/counted.rs"), 7),
+            (&format!("{a}/search/decorators.rs"), 1),
+            ("crates/jojobot-forward/src/lib.rs", 20),
+            (&format!("{a}/dolt/ids.rs"), 99),
+        ]);
+        assert_eq!(
+            held_by_entry(&series, &now),
+            vec![7, 130, 9, 5, 11, 6, 8, 9, 5, 13, 21]
+        );
+        let fates: Vec<Fate> = series.retirements.iter().map(|e| e.fate).collect();
+        assert!(fates.iter().all(|fate| *fate == Fate::Delete));
     }
 
     #[test]
@@ -677,6 +867,8 @@ mod inner {
         git(&["init", "-q"]);
         write("crates/a/src/x.rs", "fn a() {}\n");
         write("crates/a/tests/t.rs", "fn t() {}\n");
+        write("crates/a/src/lib.rs", "#[cfg(test)]\nmod helper;\n");
+        write("crates/a/src/helper.rs", "fn h() {}\n");
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "base"]);
         git(&["tag", "base-tag"]);
@@ -685,9 +877,21 @@ mod inner {
             "fn a() {}\nfn b() {}\nfn c() {}\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n",
         );
         write("crates/a/tests/t.rs", "fn t() {}\nfn u() {}\nfn v() {}\n");
+        write(
+            "crates/a/src/helper.rs",
+            "fn h() {}\nfn i() {}\nfn j() {}\n",
+        );
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "head"]);
         let files = vec![
+            Measured {
+                path: "crates/a/src/lib.rs".into(),
+                lines: 2,
+            },
+            Measured {
+                path: "crates/a/src/helper.rs".into(),
+                lines: 3,
+            },
             Measured {
                 path: "crates/a/src/x.rs".into(),
                 lines: 7,
@@ -706,11 +910,24 @@ mod inner {
             }],
         };
         let block = report(&root, &files, &series).unwrap().join("\n");
-        let _ = std::fs::remove_dir_all(&root);
         // Production went from 1 line to 3: +2. The entry holds 3, so the plan reads -1.
         assert!(block.contains("crates/a/x"), "{block}");
         assert!(block.contains("2  total"), "{block}");
         assert!(block.contains("plan -1"), "{block}");
+        // The phase's entry reads the ratchet file in the repository and prints the
+        // same block, with no release set.
+        write(
+            "size-ratchet.toml",
+            "cap = 5000\n[series]\nbase = \"base-tag\"\n",
+        );
+        let printed = notes(&root, "size-ratchet.toml", &files).join("\n");
+        assert!(printed.contains("2  total"), "{printed}");
+        write("size-ratchet.toml", "cap = 5000\n[series]\n[oops]\n");
+        let bad = notes(&root, "size-ratchet.toml", &files);
+        assert!(bad[0].starts_with("series net not read"), "{bad:?}");
+        write("size-ratchet.toml", "cap = 5000\n");
+        assert!(notes(&root, "size-ratchet.toml", &files).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
         let missing = Series {
             base: "no-such-tag".into(),
             retirements: Vec::new(),
