@@ -62,41 +62,7 @@ fn the_parts_of_every_contract_family_cover_every_case() {
     memory::searchable_parts_cover_every_case(memory::PARTS);
 }
 
-/// **The memory contract, against the real store.** One test per part; see
-/// [`one_part_of_the_contract`] for what that holds.
-async fn memory_contract_part(part: usize) {
-    let expected = memory::part_share(memory::case_count(), part);
-    one_part_of_the_contract("memory", part, expected, move |pool| async move {
-        // Entity writes are decided over the claims State a writer holds, so the
-        // store is served through a writer with its claims imported.
-        jojobot_adapters::testing::import_claims_now(&pool).await;
-        let folded = Folded::new(Arc::new(DoltMemory::open(pool).journaled()));
-        folded.rebuild().await.expect("the image fills");
-        memory::run_part(&folded, part, memory::PARTS).await
-    })
-    .await;
-}
-
-jojobot_domain::contract_parts!(tokio::test(flavor = "multi_thread", worker_threads = 4), memory_contract_part:
-    dolt_satisfies_the_memory_contract_part_00 = 0,
-    dolt_satisfies_the_memory_contract_part_01 = 1,
-    dolt_satisfies_the_memory_contract_part_02 = 2,
-    dolt_satisfies_the_memory_contract_part_03 = 3,
-    dolt_satisfies_the_memory_contract_part_04 = 4,
-    dolt_satisfies_the_memory_contract_part_05 = 5,
-    dolt_satisfies_the_memory_contract_part_06 = 6,
-    dolt_satisfies_the_memory_contract_part_07 = 7,
-    dolt_satisfies_the_memory_contract_part_08 = 8,
-    dolt_satisfies_the_memory_contract_part_09 = 9,
-    dolt_satisfies_the_memory_contract_part_10 = 10,
-    dolt_satisfies_the_memory_contract_part_11 = 11,
-    dolt_satisfies_the_memory_contract_part_12 = 12,
-    dolt_satisfies_the_memory_contract_part_13 = 13,
-    dolt_satisfies_the_memory_contract_part_14 = 14,
-    dolt_satisfies_the_memory_contract_part_15 = 15,
-);
-
-/// **The same contract, wrapped in a fold, against the real store.** `Folded`
+/// **The memory contract, wrapped in a fold, against the real store.** `Folded`
 /// forwards every guard, every read and every write it does not itself
 /// refresh straight to Dolt, so this is the regression test for that claim
 /// against the store the fold exists to spare, not only against the fake. One
