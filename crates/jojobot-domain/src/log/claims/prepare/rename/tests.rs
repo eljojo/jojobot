@@ -143,3 +143,38 @@ fn a_rename_is_refused_for_each_fault_it_meets() {
         Err(Declined::Blocked { attempted, .. }) if attempted == id("project:alpha")
     ));
 }
+
+/// **A same-handle call moves only when the parent differs**, and a parent the
+/// thing already has is no move whatever spelling names it.
+#[test]
+fn a_same_handle_call_is_a_move_only_to_another_parent() {
+    let mut state = world();
+    let mut child = body("person", "Bart");
+    child.parent = Some(object("k-homer"));
+    apply(
+        &mut state,
+        &ClaimEvent::ObjectCreated {
+            object: object("k-bart"),
+            body: child,
+        },
+    );
+    apply(
+        &mut state,
+        &ClaimEvent::AddressBound {
+            object: object("k-bart"),
+            address: "person:bart".into(),
+        },
+    );
+    let under = |parent: &str| RenameRequest {
+        parent: Some(id(parent)),
+        ..rename("person:bart", "person:bart")
+    };
+    assert_eq!(
+        refused(&state, &under("person:homer")),
+        MemoryError::NothingToRename {
+            attempted: "person:bart".into()
+        }
+    );
+    let moved = prepare_rename(&state, &[], &under("person:lisa")).expect("another parent moves");
+    assert_eq!(shapes(&moved), ["revised"]);
+}
