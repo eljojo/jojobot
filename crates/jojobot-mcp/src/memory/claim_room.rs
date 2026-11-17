@@ -526,6 +526,10 @@ pub fn stored_records_over_the_ceiling(
             continue;
         }
         for fact in &doc.facts {
+            // A default read omits archived records, and they cannot be edited.
+            if fact.status == FactStatus::Archived {
+                continue;
+            }
             found.measured += 1;
             let measured = measure_record(fact, entity, doc.fields.clone(), now, false);
             if measured.size > measured.room {

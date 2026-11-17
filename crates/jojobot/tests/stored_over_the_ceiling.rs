@@ -13,7 +13,9 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database, start_unhurried};
 use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::memory::{EntityId, Guarded, Memory, NewEntity, NewFact};
+use jojobot_domain::memory::{
+    EntityId, FactPatch, FactStatus, Guarded, Memory, NewEntity, NewFact,
+};
 use jojobot_domain::text::ANSWER_CEILING;
 use jojobot_mcp::memory::claim_room::stored_records_over_the_ceiling;
 
@@ -115,6 +117,50 @@ async fn a_store_holding_none_reports_none(memory: &dyn Memory) {
 #[tokio::test]
 async fn over_the_fake_the_scan_names_exactly_the_record_over_the_ceiling() {
     the_scan_names_exactly_the_record_over_the_ceiling(&InMemoryMemory::booted()).await;
+}
+
+#[tokio::test]
+async fn the_scan_names_only_the_active_record_over_the_ceiling() {
+    let memory = InMemoryMemory::booted();
+    let (active, thing) = seeded_with_one_over(&memory).await;
+    let subject = EntityId(thing);
+    let mut old = NewFact::about(subject.clone(), "an old note", date(2026, 10, 1));
+    old.details = Some(text(ANSWER_CEILING + 2_000));
+    let Guarded::Written(old) = memory.capture(old).await.expect("the record lands") else {
+        panic!("the direct store accepts the old record");
+    };
+    let archived = memory
+        .update_fact(
+            &old.address(),
+            FactPatch {
+                status: Some(FactStatus::Archived),
+                ..Default::default()
+            },
+            &subject,
+        )
+        .await
+        .expect("the record archives");
+    assert!(matches!(archived, Guarded::Written(_)), "{archived:?}");
+    let scan = memory.scan().await.expect("the store scans");
+    assert!(
+        scan.iter()
+            .flat_map(|doc| &doc.facts)
+            .any(|fact| { fact.address() == old.address() && fact.status == FactStatus::Archived })
+    );
+    let found = stored_records_over_the_ceiling(&scan, jiff::Timestamp::now());
+    assert_eq!(
+        found
+            .over
+            .iter()
+            .map(|over| over.address.as_str())
+            .collect::<Vec<_>>(),
+        [active.as_str()],
+        "{found:?}"
+    );
+    assert_eq!(
+        found.measured,
+        scan.iter().map(|doc| doc.facts.len()).sum::<usize>() - 1
+    );
 }
 
 #[tokio::test]
