@@ -143,7 +143,7 @@ pub struct Finding {
     pub ids: Vec<String>,
 }
 
-/// A store that cannot be read for the check. The boot warns and goes on.
+/// A store that cannot be read for the check. The importing boot stops and the next boot checks again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageCheckError(pub String);
 

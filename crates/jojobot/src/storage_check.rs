@@ -2,14 +2,30 @@
 //! itself is [`jojobot_domain::storage_check::StorageCheck`]; this reports each
 //! class it counted. A class that found something is a warning with its count
 //! and up to twenty ids. A store with none says so in one line that names every
-//! class checked, so silence is never read as a pass that did not run. The pass
-//! never stops a boot.
+//! class checked, so silence is never read as a pass that did not run. Damage it
+//! finds never stops a boot; a check that could not read the store stops the
+//! importing boot, so the next boot checks again.
 
 use jojobot_domain::storage_check::{StorageCheck, StorageClass};
 
-/// Run the check once and log what it found. The boot calls it only when it
-/// imports the old rows onto the log.
-pub async fn report_storage_damage(check: &dyn StorageCheck) {
+/// **The check the importing boot owes before it imports.** The import marks the
+/// old rows done, and no later boot runs the check, so a check that could not read
+/// the store must stop this boot: the next boot is then an importing boot again and
+/// repeats it.
+pub async fn check_before_the_import(check: &dyn StorageCheck) -> anyhow::Result<()> {
+    match report_storage_damage(check).await {
+        true => Ok(()),
+        false => anyhow::bail!(
+            "the storage check could not read the store; the boot stops before the import so the \
+             next boot checks again"
+        ),
+    }
+}
+
+/// Run the check once and log what it found. Returns whether it ran: `false` when
+/// the store could not be read. The boot calls it only when it imports the old rows
+/// onto the log.
+pub async fn report_storage_damage(check: &dyn StorageCheck) -> bool {
     let started = std::time::Instant::now();
     let found = match check.check_storage().await {
         Ok(found) => found,
@@ -17,9 +33,10 @@ pub async fn report_storage_damage(check: &dyn StorageCheck) {
             tracing::warn!(
                 error = %e,
                 "STORAGE CHECK NOT RUN — the store could not be read, so nothing is known about \
-                 damage a cut-off write left. The server starts; a restart repeats the check."
+                 damage a cut-off write left. The boot that imports the old rows stops here, and a \
+                 restart repeats the check."
             );
-            return;
+            return false;
         }
     };
     let elapsed_ms = started.elapsed().as_millis() as u64;
@@ -66,12 +83,13 @@ pub async fn report_storage_damage(check: &dyn StorageCheck) {
             "storage check: finished"
         );
     }
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jojobot_domain::storage_check::{IDS_SHOWN, SeededStorage, StorageCheckError};
+    use jojobot_domain::storage_check::{Finding, IDS_SHOWN, SeededStorage, StorageCheckError};
     use std::sync::{Arc, Mutex};
 
     #[derive(Clone, Default)]
@@ -212,5 +230,41 @@ mod tests {
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].contains("WARN") && lines[0].contains("NOT RUN"));
         assert!(!lines[0].contains("none found"));
+    }
+
+    /// A store that cannot be read on the first call and can on the second: the
+    /// transient failure a restart heals.
+    struct FailsOnce(std::sync::atomic::AtomicBool);
+
+    #[async_trait::async_trait]
+    impl StorageCheck for FailsOnce {
+        async fn check_storage(&self) -> Result<Vec<Finding>, StorageCheckError> {
+            if self.0.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return Err(StorageCheckError("the store went away".into()));
+            }
+            SeededStorage::default().check_storage().await
+        }
+    }
+
+    /// **The importing boot stops on a check that could not run, and the next boot
+    /// can run it.** The import marks the old rows done and no later boot checks, so a
+    /// failure that let the boot go on would leave the damage never checked.
+    #[tokio::test]
+    async fn a_check_that_could_not_run_stops_the_importing_boot_and_the_next_one_runs_it() {
+        let (kept, _guard) = capture();
+        let store = FailsOnce(std::sync::atomic::AtomicBool::new(true));
+        let first = check_before_the_import(&store).await;
+        assert!(first.is_err(), "the failed check let the boot go on");
+        let second = check_before_the_import(&store).await;
+        assert!(second.is_ok(), "{second:?}");
+        let lines = kept.lines();
+        assert!(
+            lines.iter().any(|l| l.contains("NOT RUN")),
+            "the failure is named: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("none found")),
+            "the second boot's check ran: {lines:?}"
+        );
     }
 }

@@ -812,20 +812,22 @@ pub async fn boot_store_observed(
 
     // **The storage check: one read-only pass over the old rows for the damage a
     // cut-off write leaves, after every migration above and before the fold is
-    // filled.** It repairs nothing and never stops the boot. **It runs only on the
-    // boot that imports those rows onto the log.** After the import every write puts
-    // its rows and its event in one transaction, so the damage it names is data from
-    // before the import, and a scan of every table at each boot finds nothing new.
+    // filled.** It repairs nothing. **It runs only on the boot that imports those rows
+    // onto the log.** After the import every write puts its rows and its event in one
+    // transaction, so the damage it names is data from before the import, and a scan
+    // of every table at each boot finds nothing new. **A check that could not read the
+    // store stops this boot before the import**: the import marks the rows done and no
+    // later boot checks, so the next boot must be an importing boot again.
     if !import_done {
         timed(
             "storage-check",
-            crate::storage_check::report_storage_damage(
+            crate::storage_check::check_before_the_import(
                 &jojobot_adapters::dolt::storage_check::DoltStorageCheck::open(
                     store.pool().clone(),
                 ),
             ),
         )
-        .await;
+        .await?;
     }
 
     // **Wrapped in the decorators the story harness shares too** — see this
