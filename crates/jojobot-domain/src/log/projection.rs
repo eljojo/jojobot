@@ -15,9 +15,9 @@ pub struct State {
     /// the claims interpreter, which the adapter wraps to warn on a repaired duplicate handle,
     /// so it is not a member of [`State::apply`].
     pub claims: crate::log::claims::State,
-    /// **The log holds a ledger event.** The ledger State evicts, so it cannot say, and the
-    /// ledgers are filled once from the old tables only into a log that holds none. A State
-    /// read back from a snapshot has to carry it.
+    /// **The log holds a ledger event.** The ledger State evicts, so it cannot say. A State
+    /// read back from a snapshot carries it. Nothing reads it now that no import follows a
+    /// boot; it stays because the snapshot shape holds it.
     pub ledger_seen: bool,
 }
 

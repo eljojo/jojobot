@@ -167,6 +167,9 @@ const ALL_VERSIONS: &[&str] = &[
     "0124_field_write_live_clear",
     "0125_log_snapshot",
     "0126_event_log_snapshots_leave",
+    "0127_request_receipt_leaves",
+    "0128_request_part_leaves",
+    "0129_app_write_leaves",
 ];
 
 /// **The versions a start on a fresh store records and does not issue.** An

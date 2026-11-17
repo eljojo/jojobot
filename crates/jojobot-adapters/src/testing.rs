@@ -567,33 +567,60 @@ pub async fn wait_for_serving_line(
 pub async fn ledger_events(
     pool: &sqlx::MySqlPool,
 ) -> Vec<jojobot_domain::request::events::LedgerEvent> {
-    let payloads: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT payload FROM event_log WHERE first_position IS NOT NULL ORDER BY first_position",
+    crate::ledger_log::read_events(pool)
+        .await
+        .expect("the log is readable")
+}
+
+/// **Append one ledger event to the log as the ledger's own writer would**, in a
+/// batch of its own. `name` makes the batch's id, so one database can hold several.
+/// The answer is the position the event took.
+pub async fn plant_ledger_event(
+    pool: &sqlx::MySqlPool,
+    name: &str,
+    event: &jojobot_domain::request::events::LedgerEvent,
+) -> u64 {
+    plant_member(pool, name, crate::ledger_log::codec::encode(event)).await
+}
+
+/// **Append one live receipt to the ledger through the log's own write path**: a
+/// committed request of the bot `actor` (its badge) under the id `id`, kept for the
+/// whole window from now. The answer is the value a lookup of it must return.
+pub async fn plant_a_live_receipt(
+    pool: &sqlx::MySqlPool,
+    actor: &str,
+    id: &str,
+) -> jojobot_domain::request::Stored {
+    use jojobot_domain::log::{ObjectId, RequestId};
+    use jojobot_domain::request::events::{Commit, LedgerEvent, Request, RequestKey};
+    let now = jiff::Timestamp::now();
+    let commit = Commit {
+        request: Request {
+            key: RequestKey {
+                actor: ObjectId(actor.into()),
+                id: RequestId(id.into()),
+                generation: 1,
+            },
+            verb: "capture".into(),
+            digest: "digest-live-receipt".into(),
+        },
+        landed: "{\"live\":\"landed\"}".into(),
+        receipt: Some("{\"live\":\"receipt\"}".into()),
+        written_at: now,
+        expires_at: now + jojobot_domain::request::KEPT_FOR,
+    };
+    plant_ledger_event(
+        pool,
+        &format!("receipt-{id}"),
+        &LedgerEvent::RequestCommitted(commit.clone()),
     )
-    .fetch_all(pool)
-    .await
-    .expect("the log is readable");
-    let mut events = Vec::new();
-    for payload in payloads {
-        // A stored batch is a tuple whose last element is its members, each a byte
-        // array.
-        let batch: serde_json::Value = serde_json::from_slice(&payload).expect("a stored batch");
-        let members = batch[5].as_array().expect("a batch holds its members");
-        for member in members {
-            let bytes: Vec<u8> = member
-                .as_array()
-                .expect("a member is bytes")
-                .iter()
-                .map(|byte| byte.as_u64().expect("a byte") as u8)
-                .collect();
-            if let Some(event) =
-                crate::ledger_log::codec::decode_own(&bytes).expect("a ledger event reads")
-            {
-                events.push(event);
-            }
-        }
+    .await;
+    jojobot_domain::request::Stored {
+        verb: commit.request.verb,
+        digest: commit.request.digest,
+        landed: commit.landed,
+        receipt: commit.receipt,
     }
-    events
 }
 
 /// **Append a member of another family behind whatever the log holds**, as that

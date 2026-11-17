@@ -147,8 +147,7 @@ fn ledger_failed(e: LedgerError) -> RequestError {
 
 impl DoltRequests {
     /// **The ledger, open and settled.** Opened on the first call as a job of the
-    /// writer (a replay of the log, and the import of the old tables into a log
-    /// that holds no ledger event), and brought up to the log again when a commit
+    /// writer (a replay of the log), and brought up to the log again when a commit
     /// left its outcome unknown. Identity reads still use the store until d.
     async fn seam(&self) -> Result<Arc<Seam>, RequestError> {
         if let Some(seam) = self.writer.seam()

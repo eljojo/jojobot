@@ -930,6 +930,21 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0126_event_log_snapshots_leave.sql"),
         leaves: Leaves::NoRows("event_log", "slot LIKE 'snapshot:%'"),
     },
+    Migration {
+        version: "0127_request_receipt_leaves",
+        sql: include_str!("../../migrations/0127_request_receipt_leaves.sql"),
+        leaves: Leaves::NoTable("request_receipt"),
+    },
+    Migration {
+        version: "0128_request_part_leaves",
+        sql: include_str!("../../migrations/0128_request_part_leaves.sql"),
+        leaves: Leaves::NoTable("request_part"),
+    },
+    Migration {
+        version: "0129_app_write_leaves",
+        sql: include_str!("../../migrations/0129_app_write_leaves.sql"),
+        leaves: Leaves::NoTable("app_write"),
+    },
 ];
 
 /// **The tables derived from the log**, which no commit holds. The runner names each in
@@ -1205,6 +1220,10 @@ async fn account_of_apply(pool: &MySqlPool, migrations: &[Migration]) -> Result<
             continue;
         }
 
+        // A drop of a ledger table is refused, before any marker, when the log does
+        // not hold the rows it would erase.
+        ledger_drop::refuse_unless_the_log_holds_the_rows(pool, version).await?;
+
         // Otherwise it is applied. A marker already there is the interrupted
         // case where the change did NOT land; re-marking it would collide with
         // itself, and it already says what it needs to say.
@@ -1410,6 +1429,9 @@ fn failure(version: &str, e: sqlx::Error) -> MigrateError {
     }
 }
 
+mod ledger_drop;
+#[cfg(test)]
+mod ledger_drop_tests;
 #[cfg(test)]
 mod lints;
 #[cfg(test)]

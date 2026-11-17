@@ -23,9 +23,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use jiff::Timestamp;
 use jojobot_domain::log::claims::ClaimEvent;
-use jojobot_domain::log::{BatchId, Event, ObjectId, Position, RequestId, SealedBatch};
-use jojobot_domain::request::events::{LedgerEvent, LegacyRow, State};
-use sqlx::{MySql, Row, Transaction};
+use jojobot_domain::log::{BatchId, Event, Position, SealedBatch};
+use jojobot_domain::request::events::{LedgerEvent, State};
+use sqlx::{MySql, Transaction};
 
 use crate::dolt_log::{DoltLog, Staged};
 use crate::ledger_log::{
@@ -57,10 +57,6 @@ mod kind_set_tests;
 #[cfg(test)]
 mod two_families_tests;
 
-/// The generation the import gives every retained row. The old tables hold one
-/// row per id, so they never held two attempts under one key.
-const IMPORTED_GENERATION: u64 = 1;
-
 /// **The batch id prefix of the claims import.** A log that holds a batch with
 /// this prefix holds a completed import; until it does, no claims event is staged
 /// (see [`Seam::stage_with`]).
@@ -89,9 +85,6 @@ struct Held {
     /// A commit's outcome was not known: the log may hold a batch `state` has not
     /// applied.
     behind: bool,
-    /// The log holds a ledger event. The state cannot say, because it evicts, and
-    /// the import runs only into a log that holds none.
-    seen: bool,
     /// **The log holds a completed claims import**: a batch whose id has the
     /// [`CLAIMS_IMPORT_PREFIX`]. A claims event staged before it would make the
     /// import skip the history it covers, so none is staged until this is set.
@@ -257,8 +250,6 @@ impl Pending {
             }
             held.claims_applied = self.last;
         }
-        // Only a ledger event says the log holds one.
-        held.seen |= !self.events.is_empty();
         held.applied = self.last;
     }
 
@@ -290,9 +281,6 @@ impl Seam {
         settled.map_err(refused)?;
         let seam = Box::pin(Self::booted(log, pool, writer.boot_migrations())).await?;
         seam.catch_up().await?;
-        if !seam.lock().seen {
-            seam.import(pool).await?;
-        }
         crate::claims_log::report_replay(&seam.lock().claims);
         Ok(seam)
     }
@@ -326,7 +314,7 @@ impl Seam {
             teaching,
             ledger,
             claims,
-            ledger_seen,
+            ledger_seen: _,
         } = booted;
         // **The import is known from its event**: a State restored from a snapshot that covers
         // it holds the completed import, and a replay reads the event.
@@ -340,7 +328,6 @@ impl Seam {
                 claims_applied,
                 claims_unreadable,
                 behind: false,
-                seen: ledger_seen,
                 claims_import,
             }),
             teaching: Mutex::new(Some((teaching, position))),
@@ -417,7 +404,6 @@ impl Seam {
                     held.state
                         .apply(&event)
                         .map_err(|error| LedgerError::Store(error.to_string()))?;
-                    held.seen = true;
                 }
                 held.take_claims(
                     batch.range().last,
@@ -427,58 +413,6 @@ impl Seam {
                     },
                 );
                 held.applied = batch.range().last;
-            }
-        }
-    }
-
-    /// **The one-time import of the old tables.** Each readable row becomes an
-    /// `Imported` event with its source time, when the log holds no ledger event
-    /// yet. A log that holds one is never imported into again.
-    ///
-    /// **The events go in batches of at most [`READ_BOUND`], all in one
-    /// transaction.** The old `app_write` table is never pruned, so the import can
-    /// be large, and a batch is one stored row. One transaction keeps the import
-    /// whole: a failure leaves the log with no ledger event, so the next write
-    /// imports again, and no half of it is ever taken for all of it.
-    async fn import(self: &Arc<Self>, pool: &sql::Pool) -> Result<(), LedgerError> {
-        let rows = legacy_rows(pool).await?;
-        if rows.is_empty() {
-            return Ok(());
-        }
-        let mut chunks: Vec<Vec<LedgerEvent>> = Vec::new();
-        for row in rows {
-            let event = row.into_event(IMPORTED_GENERATION);
-            match chunks.last_mut() {
-                Some(chunk) if chunk.len() < READ_BOUND => chunk.push(event),
-                _ => chunks.push(vec![event]),
-            }
-        }
-        let at = Timestamp::now();
-        let mut tx = pool
-            .writer()
-            .begin()
-            .await
-            .map_err(|e| LedgerError::Store(sql::why(&e)))?;
-        let mut pending: Vec<Pending> = Vec::new();
-        for chunk in chunks {
-            let next = match pending.last() {
-                None => self.stage(&mut tx, chunk, at).await?,
-                Some(previous) => self.stage_after(&mut tx, previous.last, chunk, at).await?,
-            };
-            pending.push(next);
-        }
-        match sql::commit(tx).await {
-            Ok(()) => {
-                for staged in pending {
-                    staged.committed();
-                }
-                Ok(())
-            }
-            Err(error) => {
-                for staged in pending {
-                    staged.unknown();
-                }
-                Err(sql::store_error::<LedgerError>(error))
             }
         }
     }
@@ -626,33 +560,6 @@ impl Seam {
             .map_err(|error| LedgerError::Refused(error.to_string()))?;
         Ok(claims)
     }
-
-    /// Stage `events` as one more batch in `tx`, after the batch this transaction
-    /// staged last, which ended at `after`. The import stages its chunks this way.
-    async fn stage_after(
-        self: &Arc<Self>,
-        tx: &mut Transaction<'_, MySql>,
-        after: Position,
-        events: Vec<LedgerEvent>,
-        at: Timestamp,
-    ) -> Result<Pending, LedgerError> {
-        let batch = Self::seal(after.0, &events, &[], at, None)?;
-        let staged = self
-            .log
-            .stage_after(tx, after, &batch)
-            .await
-            .map_err(refused)?;
-        Ok(Pending {
-            seam: Arc::clone(self),
-            staged,
-            events,
-            claims: Vec::new(),
-            claims_from: 0,
-            imported: false,
-            last: batch.range().last,
-        })
-    }
-
     fn seal(
         head: u64,
         events: &[LedgerEvent],
@@ -849,107 +756,4 @@ impl Seam {
 
 fn is_claims_import(batch: &SealedBatch) -> bool {
     batch.header().batch_id.0.starts_with(CLAIMS_IMPORT_PREFIX)
-}
-
-/// Every retained row of the three old tables, as the events that import them.
-async fn legacy_rows(pool: &sql::Pool) -> Result<Vec<LegacyRow>, LedgerError> {
-    let store = |e: sqlx::Error| LedgerError::Store(e.to_string());
-    // **A row whose stamp cannot be read is named and left out.** The columns are
-    // plain text, and one such row must not stop the import, and with it every
-    // write of the writer.
-    let time = |table: &str, key: String, text: String| match text.parse::<Timestamp>() {
-        Ok(at) => Some(at),
-        Err(error) => {
-            tracing::warn!(
-                table,
-                key,
-                %error,
-                "an old ledger row has an unreadable time and is not imported"
-            );
-            None
-        }
-    };
-    let mut rows = Vec::new();
-    for row in sqlx::query(
-        "SELECT bot_key, request_id, verb, args_digest, landed, receipt, written_at \
-         FROM request_receipt ORDER BY written_at, bot_key, request_id",
-    )
-    .fetch_all(&**pool)
-    .await
-    .map_err(store)?
-    {
-        let bot_key: String = row.try_get("bot_key").map_err(store)?;
-        let request_id: String = row.try_get("request_id").map_err(store)?;
-        let Some(written_at) = time(
-            "request_receipt",
-            format!("{bot_key}/{request_id}"),
-            row.try_get("written_at").map_err(store)?,
-        ) else {
-            continue;
-        };
-        rows.push(LegacyRow::RequestReceipt {
-            bot_key: ObjectId(bot_key),
-            request_id: RequestId(request_id),
-            verb: row.try_get("verb").map_err(store)?,
-            args_digest: row.try_get("args_digest").map_err(store)?,
-            landed: row.try_get("landed").map_err(store)?,
-            receipt: row.try_get("receipt").map_err(store)?,
-            written_at,
-        });
-    }
-    for row in sqlx::query(
-        "SELECT bot_key, request_id, part, verb, args_digest, landed, note, written_at \
-         FROM request_part ORDER BY written_at, bot_key, request_id, part",
-    )
-    .fetch_all(&**pool)
-    .await
-    .map_err(store)?
-    {
-        let bot_key: String = row.try_get("bot_key").map_err(store)?;
-        let request_id: String = row.try_get("request_id").map_err(store)?;
-        let part: String = row.try_get("part").map_err(store)?;
-        let Some(written_at) = time(
-            "request_part",
-            format!("{bot_key}/{request_id}/{part}"),
-            row.try_get("written_at").map_err(store)?,
-        ) else {
-            continue;
-        };
-        rows.push(LegacyRow::RequestPart {
-            bot_key: ObjectId(bot_key),
-            request_id: RequestId(request_id),
-            part,
-            verb: row.try_get("verb").map_err(store)?,
-            args_digest: row.try_get("args_digest").map_err(store)?,
-            landed: row.try_get("landed").map_err(store)?,
-            note: row.try_get("note").map_err(store)?,
-            written_at,
-        });
-    }
-    for row in sqlx::query(
-        "SELECT app_id, event_key, digest, landed, written_at FROM app_write \
-         ORDER BY written_at, app_id, event_key",
-    )
-    .fetch_all(&**pool)
-    .await
-    .map_err(store)?
-    {
-        let app_id: String = row.try_get("app_id").map_err(store)?;
-        let event_key: String = row.try_get("event_key").map_err(store)?;
-        let Some(written_at) = time(
-            "app_write",
-            format!("{app_id}/{event_key}"),
-            row.try_get("written_at").map_err(store)?,
-        ) else {
-            continue;
-        };
-        rows.push(LegacyRow::AppWrite {
-            app_id,
-            event_key,
-            digest: row.try_get("digest").map_err(store)?,
-            landed: row.try_get("landed").map_err(store)?,
-            written_at,
-        });
-    }
-    Ok(rows)
 }

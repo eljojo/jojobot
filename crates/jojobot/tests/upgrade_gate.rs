@@ -63,6 +63,7 @@ async fn the_current_binary_boots_quiet_over_the_recording_with_its_log_and_snap
         held_before,
         ..
     } = restore_a_fixture_keeping_the_log(&fixture_dir(), "log-and-snapshot").await;
+    let logged = read_the_ledger_the_log_holds(&state_dir, store_port, &git_ref).await;
     let booted = boot_current(&state_dir, store_port, &git_ref).await;
     assert!(
         booted
@@ -86,6 +87,7 @@ async fn the_current_binary_boots_quiet_over_the_recording_with_its_log_and_snap
     assert_every_thing_holds_what_it_held(&surface, &git_ref, &held_before).await;
     surface.finish().await;
     booted.stop().await;
+    assert_the_log_alone_answers_the_old_ledger(&state_dir, store_port, &git_ref, &logged).await;
     drop(scratch);
 }
 #[tokio::test]
@@ -657,12 +659,6 @@ async fn restore_a_fixture_as(
             .unwrap_or_else(|e| panic!("a recorded moment {applied:?} does not parse: {e}"))
     };
     let recorded_at = first_migration(restoring.pool().clone()).await;
-    // **A live row of each old ledger table goes in BEFORE the ageing**, because the
-    // ageing opens the event log to age it, and that first open imports the old
-    // tables once: a row put in after it is never read. The rows are dated the
-    // ageing's own hours ahead, so the ageing moves them back to now and they are
-    // inside the keep window when the gate asks for them.
-    plant_a_live_ledger(restoring.pool(), &git_ref, earlier_hours).await;
     age_the_recording(restoring.pool(), earlier_hours).await;
     // **Stated, so an ageing that moved nothing cannot pass for one that did.**
     let aged_to = first_migration(restoring.pool().clone()).await;
@@ -855,19 +851,12 @@ async fn boots_on_a_restored_store(fixture_dir: &str, restored: Restored) {
     // boot, and no read of the store would say so. The store is stopped and
     // dumped after each boot, before anything reads it, because a read through
     // the surface is itself attributed.
-    let old_ledger = read_the_old_ledger(&state_dir, store_port, &git_ref).await;
     let first = boot_current(&state_dir, store_port, &git_ref).await;
     first.stop().await;
     assert_the_ledger_ends_whole(&state_dir, &git_ref).await;
     assert_the_legacy_snapshots_are_gone(&state_dir, &git_ref).await;
     assert_the_teaching_marks_cover_the_rows(&state_dir, store_port, &git_ref).await;
-    assert_the_import_answers_what_the_old_tables_answered(
-        &state_dir,
-        store_port,
-        &git_ref,
-        &old_ledger,
-    )
-    .await;
+    assert_the_retired_ledger_tables_are_gone(&state_dir, store_port, &git_ref).await;
     let after_first = dump_store(&state_dir).await;
     // The first boot reported the recording's handle; the passes are marked, so the
     // next boots report nothing.
@@ -1633,8 +1622,7 @@ fn without_the_log(dump: &str) -> String {
 /// **After a boot the event log holds no snapshot row of the old format, and still holds its
 /// identity row.** Migration 0126 is what removes them, and its recovery check reads a
 /// predicate, so a store with no such row at the start cannot tell a migration that removed
-/// them from one that did nothing. The identity count proves only existence after boot;
-/// the death pair separately compares the original validity identity and batch bytes.
+/// them from one that did nothing. The identity count proves only existence after boot.
 /// Read with the store's own tool, no server over it.
 async fn assert_the_legacy_snapshots_are_gone(state_dir: &std::path::Path, git_ref: &str) {
     let read = |query: &'static str| async move {
@@ -1926,323 +1914,181 @@ async fn assert_the_teaching_marks_cover_the_rows(
     store.stop().await;
 }
 
-/// What the old ledger tables held, one line each, so two reads compare by equality:
-/// `receipt|bot|id|digest|landed`, `part|bot|id|part|digest|landed` and
-/// `app|app|key|digest|landed`.
-async fn old_ledger_lines(pool: &sqlx::MySqlPool) -> std::collections::BTreeSet<String> {
-    use sqlx::Row;
-    let mut lines = std::collections::BTreeSet::new();
-    for row in sqlx::query("SELECT bot_key, request_id, args_digest, landed FROM request_receipt")
-        .fetch_all(pool)
-        .await
-        .expect("the receipts read")
-    {
-        lines.insert(format!(
-            "receipt|{}|{}|{}|{}",
-            row.get::<String, _>("bot_key"),
-            row.get::<String, _>("request_id"),
-            row.get::<String, _>("args_digest"),
-            row.get::<String, _>("landed")
-        ));
-    }
-    for row in
-        sqlx::query("SELECT bot_key, request_id, part, args_digest, landed FROM request_part")
-            .fetch_all(pool)
-            .await
-            .expect("the parts read")
-    {
-        lines.insert(format!(
-            "part|{}|{}|{}|{}|{}",
-            row.get::<String, _>("bot_key"),
-            row.get::<String, _>("request_id"),
-            row.get::<String, _>("part"),
-            row.get::<String, _>("args_digest"),
-            row.get::<String, _>("landed")
-        ));
-    }
-    for row in sqlx::query("SELECT app_id, event_key, digest, landed FROM app_write")
-        .fetch_all(pool)
-        .await
-        .expect("the app attempts read")
-    {
-        lines.insert(format!(
-            "app|{}|{}|{}|{}",
-            row.get::<String, _>("app_id"),
-            row.get::<String, _>("event_key"),
-            row.get::<String, _>("digest"),
-            row.get::<String, _>("landed")
-        ));
-    }
-    lines
-}
+/// The three tables the ledger lived in before the event log held it.
+const RETIRED_LEDGER_TABLES: [&str; 3] = ["request_receipt", "request_part", "app_write"];
 
-/// **The ledger events the first boot's import wrote**, one line each in the form
-/// [`old_ledger_lines`] reads the old tables in.
-async fn imported_ledger_lines(pool: &sqlx::MySqlPool) -> std::collections::BTreeSet<String> {
-    use jojobot_domain::request::events::{LedgerEvent, LegacyRow};
-    jojobot_adapters::testing::ledger_events(pool)
-        .await
-        .into_iter()
-        .filter_map(|event| match event {
-            LedgerEvent::Imported { row, .. } => Some(match row {
-                LegacyRow::RequestReceipt {
-                    bot_key,
-                    request_id,
-                    args_digest,
-                    landed,
-                    ..
-                } => format!(
-                    "receipt|{}|{}|{args_digest}|{landed}",
-                    bot_key.0, request_id.0
-                ),
-                LegacyRow::RequestPart {
-                    bot_key,
-                    request_id,
-                    part,
-                    args_digest,
-                    landed,
-                    ..
-                } => format!(
-                    "part|{}|{}|{part}|{args_digest}|{landed}",
-                    bot_key.0, request_id.0
-                ),
-                LegacyRow::AppWrite {
-                    app_id,
-                    event_key,
-                    digest,
-                    landed,
-                    ..
-                } => format!("app|{app_id}|{event_key}|{digest}|{landed}"),
-            }),
-            _ => None,
-        })
-        .collect()
-}
-
-/// **What the old ledger tables held for the recorded store, read before the
-/// first boot.** The gate's restore opens the log once, and that open imports the
-/// old tables into it (once: a log that holds a ledger event is never imported
-/// into again), so the rows the tables hold at the first boot are the rows the log
-/// is compared with: the recording's own and the live ones the restore planted
-/// ([`plant_a_live_ledger`]) before that open. A row written after that open is
-/// never read.
-struct OldLedger {
-    lines: std::collections::BTreeSet<String>,
-    /// Each receipt as the old lookup knew it: its bot's badge, its id and the
-    /// moment it was written.
-    receipts: Vec<(String, String, jiff::Timestamp)>,
-}
-
-async fn read_the_old_ledger(
+/// **After the boot, none of the three retired ledger tables stands.**
+async fn assert_the_retired_ledger_tables_are_gone(
     state_dir: &std::path::Path,
     store_port: u16,
     git_ref: &str,
-) -> OldLedger {
+) {
+    let mut store = open_the_store(state_dir, store_port).await;
+    for table in RETIRED_LEDGER_TABLES {
+        let standing: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM information_schema.tables \
+             WHERE table_schema = DATABASE() AND table_name = ?",
+        )
+        .bind(table)
+        .fetch_one(store.pool())
+        .await
+        .expect("the table list reads");
+        assert_eq!(
+            standing, 0,
+            "{table} still stands after the boot over the store recorded at {git_ref}"
+        );
+    }
+    store.stop().await;
+}
+
+/// The id of the live receipt the gate appends to the log before the boot.
+const PLANTED_RECEIPT_ID: &str = "gate-live-receipt";
+
+/// What the log held of the ledger before the boot: every ledger event as one line,
+/// every receipt it held as `(bot badge, request id, the moment the ledger stops
+/// keeping it)`, native and imported alike, and the live receipt the gate appended.
+struct LoggedLedger {
+    events: std::collections::BTreeSet<String>,
+    receipts: Vec<(String, String, jiff::Timestamp)>,
+    planted: (String, jojobot_domain::request::Stored),
+}
+
+async fn read_the_ledger_the_log_holds(
+    state_dir: &std::path::Path,
+    store_port: u16,
+    git_ref: &str,
+) -> LoggedLedger {
+    use jojobot_domain::request::KEPT_FOR;
+    use jojobot_domain::request::events::{LedgerEvent, LegacyRow};
     use sqlx::Row;
     let mut store = open_the_store(state_dir, store_port).await;
-    let pool = store.pool().clone();
-    let lines = old_ledger_lines(&pool).await;
-    let receipts: Vec<(String, String, jiff::Timestamp)> =
-        sqlx::query("SELECT bot_key, request_id, written_at FROM request_receipt")
-            .fetch_all(&pool)
-            .await
-            .expect("the receipts read")
-            .into_iter()
-            .map(|row| {
-                (
-                    row.get::<String, _>("bot_key"),
-                    row.get::<String, _>("request_id"),
-                    row.get::<String, _>("written_at")
-                        .parse()
-                        .expect("a receipt time parses"),
-                )
-            })
-            .collect();
-    // **Not empty, so the equality after the boot can fail.** The recording holds
-    // retained receipts and parts of its own.
-    assert!(
-        lines.iter().any(|line| line.starts_with("receipt|"))
-            && lines.iter().any(|line| line.starts_with("part|")),
-        "the store recorded at {git_ref} holds no retained receipt and part in its old ledger tables: {lines:?}"
-    );
+    let badge: String = sqlx::query(
+        "SELECT badge FROM entity WHERE kind = 'bot' AND badge IS NOT NULL ORDER BY id LIMIT 1",
+    )
+    .fetch_one(store.pool())
+    .await
+    .unwrap_or_else(|e| panic!("the store recorded at {git_ref} holds a bot with a badge: {e}"))
+    .get("badge");
+    // **One LIVE receipt, appended through the log's own write path before the boot**, so the
+    // check after it has a receipt that must answer: the recording's own receipts may all be
+    // outside the keep window, and a lookup that answered nothing would pass over them.
+    let stored =
+        jojobot_adapters::testing::plant_a_live_receipt(store.pool(), &badge, PLANTED_RECEIPT_ID)
+            .await;
+    let events = jojobot_adapters::testing::ledger_events(store.pool()).await;
+    let lines = events.iter().map(|event| format!("{event:?}")).collect();
+    let receipts = events
+        .into_iter()
+        .filter_map(|event| match event {
+            LedgerEvent::RequestCommitted(commit)
+            | LedgerEvent::RequestCompleted { commit, .. } => Some((
+                commit.request.key.actor.0,
+                commit.request.key.id.0,
+                commit.expires_at,
+            )),
+            LedgerEvent::Imported {
+                row:
+                    LegacyRow::RequestReceipt {
+                        bot_key,
+                        request_id,
+                        written_at,
+                        ..
+                    },
+                ..
+            } => Some((bot_key.0, request_id.0, written_at + KEPT_FOR)),
+            _ => None,
+        })
+        .collect();
     store.stop().await;
-    OldLedger { lines, receipts }
+    LoggedLedger {
+        events: lines,
+        receipts,
+        planted: (badge, stored),
+    }
 }
 
-/// **The import answers what the old tables answered, and leaves them as they
-/// were.** Every row the old tables held is an imported ledger event after the
-/// first boot, line for line; the old tables hold the same rows they held before
-/// the boot; and the ledger the writer opens over the log answers each receipt as
-/// the old lookup did: found while the row is inside the keep window, not found
-/// once it is outside it.
-async fn assert_the_import_answers_what_the_old_tables_answered(
+/// **The log alone answers the ledger.** The three tables are gone, every ledger event the
+/// log held is still there, the live receipt the gate appended answers with its complete
+/// stored value, and each other receipt answers as the keep window says: found while it is
+/// inside it, not found once it is outside it.
+async fn assert_the_log_alone_answers_the_old_ledger(
     state_dir: &std::path::Path,
     store_port: u16,
     git_ref: &str,
-    old: &OldLedger,
+    before: &LoggedLedger,
 ) {
     use jojobot_adapters::dolt::memory::DoltMemory;
     use jojobot_adapters::dolt::requests::DoltRequests;
     use jojobot_adapters::fold::Folded;
-    use jojobot_domain::request::{KEPT_FOR, RequestId, Requests};
+    use jojobot_domain::request::{RequestId, Requests};
     use sqlx::Row;
+    assert_the_retired_ledger_tables_are_gone(state_dir, store_port, git_ref).await;
     let mut store = open_the_store(state_dir, store_port).await;
     let pool = store.pool().clone();
-    assert_eq!(
-        old_ledger_lines(&pool).await,
-        old.lines,
-        "the first boot over the store recorded at {git_ref} changed a row of the old ledger tables"
-    );
-    assert_eq!(
-        imported_ledger_lines(&pool).await,
-        old.lines,
-        "the ledger events the first boot imported differ from the rows of the old tables recorded at {git_ref}"
+    let after: std::collections::BTreeSet<String> = jojobot_adapters::testing::ledger_events(&pool)
+        .await
+        .iter()
+        .map(|event| format!("{event:?}"))
+        .collect();
+    let lost: Vec<_> = before.events.difference(&after).collect();
+    assert!(
+        lost.is_empty(),
+        "the boot over the store recorded at {git_ref} lost ledger events the log held: {lost:?}"
     );
     let memory = Folded::new(std::sync::Arc::new(DoltMemory::open(pool.clone())));
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let handle_of = |badge: String| {
+        let pool = pool.clone();
+        async move {
+            let handle: String = sqlx::query("SELECT id FROM entity WHERE badge = ?")
+                .bind(&badge)
+                .fetch_one(&pool)
+                .await
+                .unwrap_or_else(|e| panic!("the bot {badge} is held at {git_ref}: {e}"))
+                .get("id");
+            jojobot_domain::memory::EntityId(handle)
+        }
+    };
+    let (badge, expected) = &before.planted;
+    let planted = ledger
+        .lookup(
+            &handle_of(badge.clone()).await,
+            &RequestId::parse(PLANTED_RECEIPT_ID).expect("a good id"),
+        )
+        .await
+        .expect("the ledger reads");
+    assert_eq!(
+        planted.as_ref(),
+        Some(expected),
+        "the live receipt appended to the log before the boot does not answer with its stored value at {git_ref}"
+    );
     let now = jiff::Timestamp::now();
     let margin = jiff::SignedDuration::from_secs(120);
-    let mut asked = 0_usize;
-    let mut found = std::collections::BTreeSet::<String>::new();
-    for (badge, id, written_at) in &old.receipts {
-        let age_left = KEPT_FOR - now.duration_since(*written_at);
-        // A row within two minutes of the edge of the window is not asked: the
-        // two answers may fall either side of it.
-        if age_left.abs() < margin {
+    for (badge, id, deadline) in &before.receipts {
+        // A key held twice has no one deadline, and a row within two minutes of the edge of
+        // the window may fall either side of it: neither is asked.
+        let twice = before
+            .receipts
+            .iter()
+            .filter(|(b, i, _)| b == badge && i == id)
+            .count()
+            > 1;
+        let left = deadline.duration_since(now);
+        if twice || left.abs() < margin || id == PLANTED_RECEIPT_ID {
             continue;
         }
-        let handle: String = sqlx::query("SELECT id FROM entity WHERE badge = ?")
-            .bind(badge)
-            .fetch_one(&pool)
-            .await
-            .unwrap_or_else(|e| panic!("the bot {badge} of receipt {id} is held at {git_ref}: {e}"))
-            .get("id");
-        let bot = jojobot_domain::memory::EntityId(handle);
         let request = RequestId::parse(id).expect("a good id");
         let answer = ledger
-            .lookup(&bot, &request)
+            .lookup(&handle_of(badge.clone()).await, &request)
             .await
             .expect("the ledger reads");
-        asked += 1;
-        if answer.is_some() {
-            found.insert(id.clone());
-        }
-        if id == PLANTED_PARTS_ID && answer.is_some() {
-            let parts = ledger
-                .parts(&bot, &request)
-                .await
-                .expect("the ledger reads");
-            assert_eq!(
-                parts
-                    .iter()
-                    .map(|part| (part.part.as_str(), part.digest.as_str()))
-                    .collect::<Vec<_>>(),
-                [("entry", "digest-gate-part")],
-                "the planted part answers as the old row held it"
-            );
-        }
         assert_eq!(
             answer.is_some(),
-            age_left.is_positive(),
-            "receipt {id} of {badge} written at {written_at}: the old lookup answered {} for a row {} the window, the imported ledger answered {answer:?}",
-            if age_left.is_positive() {
-                "found"
-            } else {
-                "not found"
-            },
-            if age_left.is_positive() {
-                "inside"
-            } else {
-                "outside"
-            },
-        );
-    }
-    // **The positive control.** The recording may be older than the keep window, so
-    // every one of its receipts is rightly not found, and a ledger that answered
-    // nothing at all would pass the loop above. The two live receipts the restore
-    // planted are inside the window, so they are asked, and each must be found.
-    assert!(
-        asked >= 2,
-        "only {asked} receipts were asked at {git_ref}: the planted ones are missing"
-    );
-    for planted in [PLANTED_RECEIPT_ID, PLANTED_PARTS_ID] {
-        assert!(
-            found.contains(planted),
-            "the live receipt {planted} planted before the import is not found in the imported ledger at {git_ref}: found {found:?}"
+            left.is_positive(),
+            "receipt {id} of {badge} is kept until {deadline}: the log answered {answer:?}"
         );
     }
     store.stop().await;
-}
-
-/// The ids of the live rows the restore plants in the old ledger tables.
-const PLANTED_RECEIPT_ID: &str = "gate-receipt";
-const PLANTED_PARTS_ID: &str = "gate-parts";
-
-/// **A live row of each old ledger table, put in before the log is first opened.**
-/// The first open of the log imports the old tables once, so a row has to be in
-/// them by then to be imported, and the recording's own rows may all be older than
-/// the keep window. When the recording is aged, the ageing is the first open: the
-/// rows are dated `earlier_hours` ahead so that the ageing, which moves every
-/// moment in the store back by that much, leaves them at now. Each row is one a
-/// finished write leaves: a receipt, a part with the receipt that finishes its
-/// request, and an app attempt.
-async fn plant_a_live_ledger(pool: &sqlx::MySqlPool, git_ref: &str, earlier_hours: i64) {
-    use sqlx::Row;
-    let bot = sqlx::query(
-        "SELECT badge FROM entity WHERE kind = 'bot' AND badge IS NOT NULL ORDER BY id LIMIT 1",
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap_or_else(|e| panic!("the store recorded at {git_ref} holds a bot with a badge: {e}"));
-    let badge: String = bot.get("badge");
-    let now =
-        (jiff::Timestamp::now() + jiff::SignedDuration::from_hours(earlier_hours)).to_string();
-    for (id, verb, digest, landed) in [
-        (
-            PLANTED_RECEIPT_ID,
-            "capture",
-            "digest-gate-receipt",
-            "{\"gate\":\"receipt\"}",
-        ),
-        (
-            PLANTED_PARTS_ID,
-            "journal",
-            "digest-gate-part",
-            "{\"gate\":\"finished\"}",
-        ),
-    ] {
-        sqlx::query(
-            "INSERT INTO request_receipt (bot_key, request_id, verb, args_digest, landed, written_at) \
-             VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&badge)
-        .bind(id)
-        .bind(verb)
-        .bind(digest)
-        .bind(landed)
-        .bind(&now)
-        .execute(pool)
-        .await
-        .expect("a planted receipt");
-    }
-    sqlx::query(
-        "INSERT INTO request_part (bot_key, request_id, part, verb, args_digest, landed, written_at) \
-         VALUES (?, ?, 'entry', 'journal', 'digest-gate-part', '{\"gate\":\"part\"}', ?)",
-    )
-    .bind(&badge)
-    .bind(PLANTED_PARTS_ID)
-    .bind(&now)
-    .execute(pool)
-    .await
-    .expect("a planted part");
-    sqlx::query(
-        "INSERT INTO app_write (app_id, event_key, digest, landed, written_at) \
-         VALUES ('gate-app', 'attempt-1', 'digest-gate-app', '{\"gate\":\"app\"}', ?)",
-    )
-    .bind(&now)
-    .execute(pool)
-    .await
-    .expect("a planted app attempt");
 }
 
 /// **A lease on a role object survives a restart, and a renewal past the renewal
