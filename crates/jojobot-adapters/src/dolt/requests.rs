@@ -28,11 +28,6 @@ use jojobot_domain::request::{
 };
 use sqlx::{MySql, MySqlConnection, MySqlPool, Row, Transaction};
 
-fn store(e: sqlx::Error) -> RequestError {
-    tracing::error!(error = %e, "the request store failed");
-    crate::writer::sql::store_error(e)
-}
-
 /// **A call under an id that another call spent first.** The ledger holds one
 /// row for an id, so a call that inserts a second is refused by the store as a
 /// key held twice. That is not a rule the caller broke: the id is spent, and the
@@ -148,7 +143,7 @@ fn ledger_failed(e: LedgerError) -> RequestError {
 impl DoltRequests {
     /// **The ledger, open and settled.** Opened on the first call as a job of the
     /// writer (a replay of the log), and brought up to the log again when a commit
-    /// left its outcome unknown. Identity reads still use the store until d.
+    /// left its outcome unknown.
     async fn seam(&self) -> Result<Arc<Seam>, RequestError> {
         if let Some(seam) = self.writer.seam()
             && !seam.behind()
@@ -166,11 +161,25 @@ impl DoltRequests {
             .map_err(ledger_failed)
     }
 
-    /// The identity a handle answers to, read from the entity tables.
-    /// TEMPORARY(9.3.5) `q-934-request-ledger-identity-from-state`: d's read side moves this lookup into the State.
+    /// The identity a handle answers to, read from the claims State the seam holds:
+    /// the object that answers to the handle now, else the newest one that wore it,
+    /// and `None` for a handle nothing ever wore. A merge is not followed: ledger
+    /// rows stay filed under the object that spent the id, and the write path reads
+    /// the same identity from the entity rows. No read goes to the store.
     async fn actor(&self, bot: &EntityId) -> Result<Option<ObjectId>, RequestError> {
-        let mut conn = self.pool.acquire().await.map_err(store)?;
-        Ok(bot_key(&mut conn, bot).await.map_err(store)?.map(ObjectId))
+        let seam = self.seam().await?;
+        let mut answered = None;
+        let readable = seam.read_claims_served(&mut |claims| {
+            answered = claims
+                .wearer_of(bot.as_str())
+                .map(|object| ObjectId(object.0.clone()));
+        });
+        if !readable {
+            return Err(RequestError::Store(
+                "the claims state is not readable, so a bot's identity cannot be served".into(),
+            ));
+        }
+        Ok(answered)
     }
 
     /// Append events to the log as a batch of their own, in a job of the writer.

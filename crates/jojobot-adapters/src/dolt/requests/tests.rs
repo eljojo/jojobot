@@ -140,6 +140,7 @@ async fn a_late_finish_does_not_complete_an_expired_part() {
             .written()
             .unwrap();
     }
+    crate::testing::import_claims_now(&pool).await;
     let memory = Folded::new(Arc::new(memory));
     let ledger = DoltRequests::new(pool.clone())
         .with_writer(memory.writer())
@@ -198,6 +199,110 @@ async fn a_late_finish_does_not_complete_an_expired_part() {
             .iter()
             .any(|event| matches!(event, LedgerEvent::RequestCompleted { .. })),
         "finish must not write a completion for an expired part"
+    );
+    store.stop().await;
+}
+
+/// The identity a handle answers to is served from the State: with the entity
+/// tables out of reach, a bot the State holds still answers its object id, and a
+/// handle nothing ever wore answers `None`.
+#[tokio::test]
+async fn a_bots_identity_is_served_from_the_state_with_the_entity_tables_unreachable() {
+    let scratch = Scratch::new("actor-state");
+    let mut store = start_unhurried(&scratch.0, free_port()).await.unwrap();
+    let pool = migrated_database(&store, "actor_state").await.unwrap();
+    let memory = DoltMemory::open(pool.clone());
+    jojobot_domain::memory::kinds::seed(&memory).await.unwrap();
+    let bot = EntityId("bot:alpha".into());
+    memory
+        .add_entity(NewEntity::new(bot.clone(), "Alpha", "fixture"))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    crate::testing::import_claims_now(&pool).await;
+    let memory = Folded::new(Arc::new(memory));
+    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    ledger.seam().await.unwrap();
+    let key = {
+        let mut conn = pool.acquire().await.unwrap();
+        bot_key(&mut conn, &bot)
+            .await
+            .unwrap()
+            .expect("the store knows the bot")
+    };
+    sqlx::query(
+        "RENAME TABLE entity TO entity_out_of_reach, entity_former_handle TO former_out_of_reach",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(ledger.actor(&bot).await.unwrap(), Some(ObjectId(key)));
+    assert_eq!(
+        ledger.actor(&EntityId("bot:lisa".into())).await.unwrap(),
+        None
+    );
+    store.stop().await;
+}
+
+/// A thing folded into another keeps the identity it had: ledger rows stay filed
+/// under the object that spent the id, and the write path reads that same
+/// identity from the entity rows. The State must answer the same one.
+#[tokio::test]
+async fn a_folded_thing_keeps_its_own_identity_in_the_ledger() {
+    let scratch = Scratch::new("actor-folded");
+    let mut store = start_unhurried(&scratch.0, free_port()).await.unwrap();
+    let pool = migrated_database(&store, "actor_folded").await.unwrap();
+    let memory = DoltMemory::open(pool.clone());
+    jojobot_domain::memory::kinds::seed(&memory).await.unwrap();
+    let handles = ["person:lisa", "person:nelson", "bot:sigma"];
+    for (handle, name) in handles.into_iter().zip(["Lisa", "Nelson", "Sigma"]) {
+        memory
+            .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    crate::testing::import_claims_now(&pool).await;
+    let (folded, survivor, caller) = (
+        EntityId(handles[0].into()),
+        EntityId(handles[1].into()),
+        EntityId(handles[2].into()),
+    );
+    let memory = Folded::new(Arc::new(memory.journaled()));
+    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    memory
+        .merge(
+            &folded,
+            &survivor,
+            None,
+            jiff::civil::date(2026, 11, 5),
+            &caller,
+            None,
+        )
+        .await
+        .unwrap();
+    let seam = ledger.seam().await.unwrap();
+    assert!(
+        seam.read_claims(|state| state.resolve(folded.as_str()) == state.resolve(survivor.as_str())),
+        "the State follows the merge, so a read that followed it would answer the survivor"
+    );
+    let (folded_key, survivor_key) = {
+        let mut conn = pool.acquire().await.unwrap();
+        (
+            bot_key(&mut conn, &folded).await.unwrap().unwrap(),
+            bot_key(&mut conn, &survivor).await.unwrap().unwrap(),
+        )
+    };
+    assert_ne!(folded_key, survivor_key);
+    assert_eq!(
+        ledger.actor(&folded).await.unwrap(),
+        Some(ObjectId(folded_key))
+    );
+    assert_eq!(
+        ledger.actor(&survivor).await.unwrap(),
+        Some(ObjectId(survivor_key))
     );
     store.stop().await;
 }

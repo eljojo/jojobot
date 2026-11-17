@@ -281,6 +281,9 @@ impl Pool {
         self.writer().begin().await
     }
 
+    /// A connection on the writer's side, in the phase bookkeeping a commit
+    /// reports through. Only the lost-connection cases call it.
+    #[cfg(test)]
     pub(crate) async fn acquire(&self) -> Result<sqlx::pool::PoolConnection<MySql>, sqlx::Error> {
         if READING.try_with(|()| ()).is_ok() {
             return self.reader().acquire().await;

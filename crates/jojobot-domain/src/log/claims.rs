@@ -1237,6 +1237,16 @@ impl State {
             .map(|object| self.survivor(object))
     }
 
+    /// **The object that wore a spelling, merge not followed**: the object that
+    /// answers to it now, else the one that wore it last. A record filed under the
+    /// object that wrote it, such as a ledger row, is found under this identity
+    /// after the object is folded into another.
+    pub fn wearer_of(&self, spelling: &str) -> Option<&ObjectId> {
+        self.addresses
+            .get(spelling)
+            .or_else(|| self.retired_addresses.get(spelling))
+    }
+
     /// The object an identity stands for now: itself, or its merge survivor.
     pub fn survivor<'a>(&'a self, object: &'a ObjectId) -> &'a ObjectId {
         let mut at = object;
