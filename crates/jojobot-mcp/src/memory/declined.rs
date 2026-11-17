@@ -475,7 +475,7 @@ pub(crate) fn blocked_result(
              Display names are not unique and never have to be; the handle is what has to be.",
         ),
     };
-    // TEMPORARY(9.3.5) the card-number advice, which retires with the lookup above.
+    // TEMPORARY(9.3.8) the card-number advice, which retires with the lookup above.
     if let Some(number) = attempted.as_str().strip_prefix("work:q-") {
         for card in candidates
             .iter()

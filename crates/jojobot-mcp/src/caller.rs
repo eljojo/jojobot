@@ -453,7 +453,7 @@ impl Jojobot {
     /// has nothing to check — and a store read that fails refuses the write
     /// with `retry`, because a wrapped run whose window the clock ended would
     /// otherwise take it.
-    // TEMPORARY(9.3.7): off the composer, write-auth clients.
+    // TEMPORARY(9.3.8): off the composer, write-auth clients.
     async fn write_refused_if_wrapped(&self, caller: &Caller) -> Option<CallToolResult> {
         let card = caller.card.as_ref()?;
         // **A wrapped run whose wrap window is open takes writes**, exactly as
@@ -546,7 +546,7 @@ impl Jojobot {
     /// what you sent, and a handle that arrived upcased, truncated or quoted
     /// still addresses a live session once the string is fixed. Answering that
     /// one `gone` abandons a run the caller could have walked back into.
-    // TEMPORARY(9.3.7): off the composer, start_here/ping.
+    // TEMPORARY(9.3.8): off the composer, start_here/ping.
     pub(crate) async fn standing(&self, sid: Option<&str>) -> serde_json::Value {
         let Some(raw) = sid.map(str::trim).filter(|s| !s.is_empty()) else {
             return serde_json::Value::Null;
@@ -593,7 +593,7 @@ impl Jojobot {
     /// answer to an offer ships none: the offering call did, at the moment of
     /// the offer, and an answer that carries no live offer code has no moment
     /// at all. A run never handed the charter is not stamped as if it had been.
-    // TEMPORARY(9.3.7): off the composer, start_here.
+    // TEMPORARY(9.3.8): off the composer, start_here.
     pub(crate) fn mint_or_say_why(
         &self,
         bot: &EntityId,

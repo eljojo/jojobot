@@ -204,7 +204,7 @@ fn rekey_kept_list(column: &str, cell: &str, handle: &str, badge: &str) -> Optio
 #[derive(Clone)]
 pub struct DoltMemory {
     pool: crate::writer::sql::Pool,
-    /// TEMPORARY(9.3.4) own_fields_reach. **Whether a key sent as an own field reaches its thing**, as it did
+    /// TEMPORARY(9.3.6) own_fields_reach. **Whether a key sent as an own field reaches its thing**, as it did
     /// before own fields stayed on their record — see [`WriteClass::Stays`].
     /// Off, as the deployed store is: an own field stays.
     own_fields_reach: bool,
@@ -606,7 +606,7 @@ impl DoltMemory {
     /// resolved as it stands.** That needs [`Self::knowing`]; a store not told
     /// reads such a pointer as naming nothing.
     ///
-    /// TEMPORARY(9.3.4) `q-933-delete-w13-w16`: W16 goes, with W15, in
+    /// TEMPORARY(9.3.5) `q-933-delete-w13-w16`: W16 goes, with W15, in
     /// the change that moves the reads from the rows to the State; until then it
     /// finishes the adoption W15 begins.
     ///
@@ -3215,7 +3215,7 @@ impl DoltMemory {
             };
         // **The rows are still read until the reads come from the State**, so the
         // rows the events stand for are written in the same transaction.
-        // TEMPORARY(9.3.8): the bots' read path is the claim rows' last reader, and
+        // TEMPORARY(9.3.5): the bots' read path is the claim rows' last reader, and
         // this goes with it.
         self.write_admitted(&mut tx, &seam, &admitted.events, &admitted.places)
             .await?;

@@ -876,7 +876,7 @@ impl Difference {
 /// on the write that needed it. The key is absent rather than empty for the
 /// same reason a reader must never infer withheld from missing — here there is
 /// nothing withheld to tell them about.
-// TEMPORARY(9.3.6): off the composer, memory writes/mark_processed.
+// TEMPORARY(9.3.8): off the composer, memory writes/mark_processed.
 pub(crate) fn note_delta(body: &mut serde_json::Value, differences: Vec<Difference>) {
     if differences.is_empty() {
         return;
@@ -927,7 +927,7 @@ const TEXT_EDIT_SHOWN_BYTES: usize = 240;
 /// The words are cut at [`TEXT_EDIT_SHOWN_BYTES`] on a character boundary, and a
 /// cut is marked with `removed_cut` (or `inserted_cut`) and the full length
 /// beside it. A cut that marked nothing would read as the whole.
-// TEMPORARY(9.3.4): off the composer, update_fact/update_entity.
+// TEMPORARY(9.3.8): off the composer, update_fact/update_entity.
 pub(crate) fn note_text_edit(
     body: &mut serde_json::Value,
     edited: &jojobot_domain::memory::text_edit::TextEdited,
@@ -962,7 +962,7 @@ pub(crate) fn note_text_edit(
 /// from. A different question from [`note_delta`]: that one is about what
 /// the STORE kept versus what was sent; this is about the caller's own
 /// argument versus the frame their run is already working in.
-// TEMPORARY(9.3.4): off the composer, capture/update_fact.
+// TEMPORARY(9.3.8): off the composer, capture/update_fact.
 pub(crate) fn note_recorded_at_mismatch(
     body: &mut serde_json::Value,
     run_day: jiff::civil::Date,
@@ -987,7 +987,7 @@ pub(crate) fn note_recorded_at_mismatch(
 /// what the coincidence means. Silent when nothing echoes, which is every
 /// ordinary call: most fields have no shipped default to echo, and most
 /// callers are not sending one back.
-// TEMPORARY(9.3.4): off the composer, capture/update_fact.
+// TEMPORARY(9.3.8): off the composer, capture/update_fact.
 pub(crate) fn note_echoes_defaults(body: &mut serde_json::Value, keys: &[String]) {
     if keys.is_empty() {
         return;
@@ -1054,7 +1054,7 @@ pub(crate) fn note_reach(body: &mut serde_json::Value, reached: Vec<String>, sta
 /// The key's name sorts before every other key of a receipt, so the sentence is
 /// the first thing in the text a reader gets: paid runs read the lists of keys
 /// that stayed 465 to 790 characters in and kept going. One sentence per key.
-// TEMPORARY(9.3.4): off the composer, capture/update_fact.
+// TEMPORARY(9.3.8): off the composer, capture/update_fact.
 pub(crate) fn note_keys_stayed_off_the_thing(
     body: &mut serde_json::Value,
     thing: &jojobot_domain::memory::EntityId,
@@ -1085,7 +1085,7 @@ pub(crate) fn note_keys_stayed_off_the_thing(
 /// that took the due moment off says nothing either**: that move also covers a
 /// schedule that cannot be read, and a thing whose schedule cannot be read is
 /// owed, so "nothing is owed" would be false there.
-// TEMPORARY(9.3.4): off the composer, capture/update_fact/update_entity.
+// TEMPORARY(9.3.8): off the composer, capture/update_fact/update_entity.
 pub(crate) fn falls_due_sentence(
     thing: &jojobot_domain::memory::EntityId,
     moved: jojobot_domain::attention::DueMove,
@@ -1126,7 +1126,7 @@ pub(crate) fn note_hint(body: &mut serde_json::Value, hint: String) {
 /// **Never [`Behind::Unscanned`].** [`jojobot_domain::memory::MemoryError::FoldBehind`]
 /// is raised only after a write already landed, which is the write-path
 /// route into [`Behind::Stale`] alone — that type's own doc names it.
-// TEMPORARY(9.3.5): off the composer, memory writes.
+// TEMPORARY(9.3.8): off the composer, memory writes.
 pub(crate) fn note_fold_behind(body: &mut serde_json::Value, behind: Behind) {
     let Some(fields) = body.as_object_mut() else {
         return;
@@ -1153,7 +1153,7 @@ pub(crate) fn note_fold_behind(body: &mut serde_json::Value, behind: Behind) {
 /// its own.** A call that states its own day answers in that frame and needs
 /// no note — this is for the caller who sent nothing and would otherwise
 /// have no way to tell "the run already has a day" from "nothing has a day."
-// TEMPORARY(9.3.7): off the composer, start_here.
+// TEMPORARY(9.3.8): off the composer, start_here.
 pub(crate) fn note_resumed_day(
     body: &mut serde_json::Value,
     started_on: Option<jiff::civil::Date>,

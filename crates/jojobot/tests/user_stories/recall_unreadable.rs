@@ -28,7 +28,7 @@ async fn a_recall_over_a_kind_names_the_card_it_cannot_read_and_serves_the_rest(
     // one the claims State leaves to the store; the store's record of it is then
     // damaged. A read of the State cannot fail for one thing, so only a thing a
     // merge touched meets the store, where the damage is.
-    // TEMPORARY(9.3.4), owner card `q-934-merge-version-row-in-state`: the case and
+    // TEMPORARY(9.3.5), owner card `q-934-merge-version-row-in-state`: the case and
     // the memory side of the unreadable path go when the State serves the merge's
     // own version row.
     s.add("work:sigma", "Paint the fence").await;

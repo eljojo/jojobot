@@ -75,7 +75,7 @@ pub fn retired_handles() -> Vec<jojobot_domain::memory::EntityId> {
     Vec::new()
 }
 
-/// TEMPORARY(9.3.4) `q-933-delete-w13-w16`: it goes with W15, the boot's
+/// TEMPORARY(9.3.5) `q-933-delete-w13-w16`: it goes with W15, the boot's
 /// adoption pass: while W15 lives a build must retire no supplied handle, because
 /// W15 would give the handle a row of its own key beside the identity the log
 /// already holds for it. Delete W15 before this build retires a supplied handle.
@@ -554,7 +554,7 @@ pub(crate) const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// **What the server tells a client at connection**: the written instructions,
 /// then the keys that make a thing fall due, built from the shipped carriers.
-// TEMPORARY(9.3.5): off the composer, initialize.
+// TEMPORARY(9.3.8): off the composer, initialize.
 pub(crate) fn instructions() -> String {
     let carriers = jojobot_domain::attention::shipped();
     let carriers: Vec<&dyn jojobot_domain::attention::Carrier> =
@@ -745,7 +745,7 @@ impl ServerHandler for Jojobot {
     /// **Raise the cap when the SDK serves the newer revision, never before.**
     /// What the current cap requires of a served answer is pinned by
     /// `the_newest_revision_is_served_whole_and_not_merely_agreed`.
-    // TEMPORARY(9.3.5): off the composer, initialize.
+    // TEMPORARY(9.3.8): off the composer, initialize.
     fn initialize(
         &self,
         request: InitializeRequestParams,

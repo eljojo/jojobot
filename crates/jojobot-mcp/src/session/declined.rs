@@ -11,7 +11,7 @@ pub(crate) use codes::{SESSION_REFUSAL_CODES, session_refusal_code};
 
 /// An amend on a session that has not begun. Refused rather than turned into a
 /// first entry.
-// TEMPORARY(9.3.7): off the composer, amend_journal.
+// TEMPORARY(9.3.8): off the composer, amend_journal.
 pub(crate) fn session_nothing_to_amend() -> CallToolResult {
     // True of both ways to get here: a bot with no session at all has
     // nothing written yet; a bot whose last session was wrapped or swept

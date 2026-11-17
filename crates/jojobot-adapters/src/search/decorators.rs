@@ -804,7 +804,7 @@ impl IndexedSessions {
     }
 }
 
-/// TEMPORARY(9.3.8) the session refresh. A read-path catch-up, not a write reaction: search as a subscriber and a query replaces it in 9.3.8.
+/// TEMPORARY(9.3.7) the session refresh. A read-path catch-up, not a write reaction: search as a subscriber and a query replaces it in 9.3.8.
 #[async_trait]
 impl Refresh for IndexedSessions {
     async fn refresh(&self) {
@@ -817,7 +817,7 @@ impl Refresh for IndexedSessions {
     }
 }
 
-/// TEMPORARY(9.3.8) the mail refresh. A read-path catch-up, not a write reaction: search as a subscriber and a query replaces it in 9.3.8.
+/// TEMPORARY(9.3.6) the mail refresh. A read-path catch-up, not a write reaction: search as a subscriber and a query replaces it in 9.3.8.
 #[async_trait]
 impl Refresh for IndexedMailboxes {
     /// **`scan_messages`, never a delivering read.** Reading IS delivery on the

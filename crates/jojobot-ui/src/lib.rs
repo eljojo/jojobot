@@ -150,7 +150,7 @@ mod tests {
     /// until it is listed, so the boundary cannot fall behind the domain.
     #[test]
     fn every_public_domain_trait_is_forbidden_to_a_page_or_named_as_no_store() {
-        // A trait that sends or helps and holds no store. TEMPORARY(9.3.8) with the list.
+        // A trait that sends or helps and holds no store. TEMPORARY(9.3.6) with the list.
         const NO_STORE: [&str; 5] = ["Carrier", "Nudge", "Notifier", "Lookup", "ServedWrite"];
         fn traits_in(dir: &std::path::Path, found: &mut Vec<String>) {
             for entry in std::fs::read_dir(dir).expect("the domain source reads") {

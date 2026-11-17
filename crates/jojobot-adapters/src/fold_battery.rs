@@ -45,7 +45,7 @@ impl Probe<'_> {
     /// read may reach it: a thing a merge touched, folded or survivor, a child a
     /// merge moved, and a role.
     /// The State keeps neither a merge's own row nor a lease's heartbeats yet.
-    /// TEMPORARY(9.3.4) `q-934-merge-version-row-in-state` and
+    /// TEMPORARY(9.3.5) `q-934-merge-version-row-in-state` and
     /// `q-934-role-lease-read-from-heartbeat-home`. The subject is read as a
     /// handle, or as the first word of an address (`handle#label`).
     async fn store_answers(&self, subject: &str) -> bool {

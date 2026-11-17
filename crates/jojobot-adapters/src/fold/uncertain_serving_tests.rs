@@ -71,7 +71,7 @@ async fn a_read_the_state_does_not_serve_is_refused_while_the_rail_is_uncertain(
 /// **A scan that lists a thing the State declines is refused whole while the rail
 /// is uncertain** (architect #f56): it never crosses the rail for that one thing,
 /// and the things the State does serve are not returned beside the refusal. The
-/// loss is named by the TEMPORARY(9.3.4) markers on the declines.
+/// loss is named by the TEMPORARY(9.3.5) markers on the declines.
 #[tokio::test]
 async fn a_scan_listing_a_declined_thing_is_refused_whole_while_the_rail_is_uncertain() {
     let (folded, counted, _, _role) = uncertain_fold().await;

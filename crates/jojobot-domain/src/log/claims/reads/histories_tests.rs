@@ -437,7 +437,7 @@ fn a_lineage_follows_the_label_a_merge_gave_the_claim() {
 /// of the child for the move, which the State does not hold yet, so a read of the
 /// child's versions and ages is the store's. A child of a thing no merge folded,
 /// and the survivor's other holders, are not touched.
-/// TEMPORARY(9.3.4) `q-934-merge-version-row-in-state`.
+/// TEMPORARY(9.3.5) `q-934-merge-version-row-in-state`.
 #[test]
 fn a_child_of_a_folded_thing_is_a_merge_touched_thing() {
     let mut state = State::default();

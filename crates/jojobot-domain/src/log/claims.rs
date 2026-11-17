@@ -1257,7 +1257,7 @@ impl State {
     /// something was folded into it, or its own row, at any version the State
     /// holds, names a folded thing as its parent. The store appends a version of
     /// such a child for the move, naming the survivor, which the State does not
-    /// hold yet. TEMPORARY(9.3.4) `q-934-merge-version-row-in-state`.
+    /// hold yet. TEMPORARY(9.3.5) `q-934-merge-version-row-in-state`.
     pub fn was_merged(&self, object: &ObjectId) -> bool {
         let survivor = self.survivor(object);
         survivor != object

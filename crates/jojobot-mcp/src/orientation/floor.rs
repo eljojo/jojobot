@@ -145,7 +145,7 @@ pub(crate) fn ways_down(subject: &str) -> String {
 /// The ceiling is a property of the answer, so the answer says so: any entity
 /// grows every bot's snapshot, and no write that cannot be refused should be
 /// refused for it. The sizes are the refusals' own.
-// TEMPORARY(9.3.7): off the composer, start_here.
+// TEMPORARY(9.3.8): off the composer, start_here.
 pub(crate) fn over_the_ceiling(
     bot: &EntityId,
     total: usize,
@@ -581,7 +581,7 @@ impl Jojobot {
     /// rule or names a seat count on a bot has one. A boot that cannot be read has
     /// none, and is named on the answer through `reads`.
     ///
-    /// Reads the box and writes nothing. TEMPORARY(9.3.7): it retires when the
+    /// Reads the box and writes nothing. TEMPORARY(9.3.5): it retires when the
     /// boot renders from the State.
     pub(crate) async fn boot_floor_measure_for_capture(
         &self,

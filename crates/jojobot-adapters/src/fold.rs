@@ -70,7 +70,7 @@ pub struct Folded {
     kinds: Arc<RwLock<Option<HeldKinds>>>,
     /// **Set while the boot's repair passes write, before the claims import.** The
     /// log holds no State then, so a refresh after such a write reads the store, as
-    /// every refresh did. TEMPORARY(9.3.8), architect #f9 item 3, rule 682: the
+    /// every refresh did. TEMPORARY(9.3.10), architect #f9 item 3, rule 682: the
     /// import's own boot keeps the flag, and both modes go with `DoltMemory`.
     before_the_import: Arc<AtomicBool>,
     /// **How many times the image has changed**, bumped under the same lock
@@ -444,8 +444,8 @@ impl Folded {
     /// the handle it wears now, one it wore, or a number under a collection. `None`
     /// sends the read to the store, which answers it as it always did: no image or
     /// no State, a spelling nothing answers to, and the two declines the State
-    /// does not serve. TEMPORARY(9.3.4) `q-934-merge-version-row-in-state` for a
-    /// thing a merge touched, and TEMPORARY(9.3.4)
+    /// does not serve. TEMPORARY(9.3.5) `q-934-merge-version-row-in-state` for a
+    /// thing a merge touched, and TEMPORARY(9.3.5)
     /// `q-934-role-lease-read-from-heartbeat-home` for a role.
     fn stated<T>(
         &self,
@@ -580,7 +580,7 @@ fn fold_behind(landed: Landed, source: MemoryError) -> MemoryError {
 /// fold.
 pub struct SharedFold(pub Arc<Folded>);
 
-// TEMPORARY(9.3.8) `deploy-9-3-8`: a forwarder of the `Memory` port, which rule 682 removes at 9.3.8.
+// TEMPORARY(9.3.6) `deploy-9-3-8`: a forwarder of the `Memory` port, which rule 682 removes at 9.3.8.
 #[jojobot_domain::forward(jojobot_domain::forward_memory, via = 0)]
 impl Memory for SharedFold {}
 
@@ -1016,7 +1016,7 @@ impl Memory for Folded {
     /// **The writes of a claim, answered from the claims State.** An address from
     /// before a merge, and a claim on a thing a merge touched, are the store's:
     /// it keeps the merge's own version rows, which the State does not hold yet.
-    /// TEMPORARY(9.3.4) `q-934-merge-version-row-in-state`.
+    /// TEMPORARY(9.3.5) `q-934-merge-version-row-in-state`.
     async fn claim_history(&self, address: &FactAddress) -> Result<Vec<ClaimWrite>, MemoryError> {
         self.readable()?;
         if let Some(answer) = self.chain_of(address) {
@@ -1042,7 +1042,7 @@ impl Memory for Folded {
 
     /// **Answered from the claims State**: the versions of one thing's own row.
     /// A child a merge moved is the store's, which holds the version the move
-    /// appended. TEMPORARY(9.3.4) `q-934-merge-version-row-in-state`.
+    /// appended. TEMPORARY(9.3.5) `q-934-merge-version-row-in-state`.
     async fn entity_history(
         &self,
         entity: &EntityId,
@@ -1443,7 +1443,7 @@ impl Memory for Folded {
         self.readable()?;
         // **Each listed thing's document is its own scan**, built from the State
         // and not held; a thing the State declines is read from the store, as its
-        // own scan reads it. TEMPORARY(9.3.4) `q-934-merge-version-row-in-state` and
+        // own scan reads it. TEMPORARY(9.3.5) `q-934-merge-version-row-in-state` and
         // `q-934-role-lease-read-from-heartbeat-home`: **the loss is that a scan which
         // lists such a thing is refused whole while the rail is uncertain**, since the
         // one read for it may not cross the rail (pinned by
@@ -1721,7 +1721,7 @@ impl Memory for Folded {
                 // touched, which may carry a role's value onto the survivor. Each is read
                 // through the fields the fold serves for it, which come from the store and
                 // refuse while the rail is uncertain. The State answers for every other
-                // thing. TEMPORARY(9.3.4) `q-934-role-lease-read-from-heartbeat-home` and
+                // thing. TEMPORARY(9.3.5) `q-934-role-lease-read-from-heartbeat-home` and
                 // `q-934-merge-version-row-in-state`, which end the declines.
                 if !declined.is_empty() {
                     let leaf = jojobot_domain::memory::filter::Filter::leaf(

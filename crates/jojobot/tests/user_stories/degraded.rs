@@ -20,7 +20,7 @@ use super::dsl::Story;
 /// scan of the corpus meets the store: when the store goes away that scan fails, the
 /// index keeps what it read, and the answer says `stale` and not `unscanned`. `recall`
 /// of a person is served from the State and still answers while the store is away.
-/// TEMPORARY(9.3.4), owner card `q-934-role-lease-read-from-heartbeat-home`: the
+/// TEMPORARY(9.3.5), owner card `q-934-role-lease-read-from-heartbeat-home`: the
 /// staging goes with the decline that sends a role's read to the store. The
 /// `unscanned` half is gone: a boot cannot complete without the store, so no production
 /// server starts with its corpus unread. **Staging, not production**: the story writes

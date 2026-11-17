@@ -2218,7 +2218,7 @@ mod tests {
     /// come from a real walk of a store holding two lists, so the row is the shape
     /// a page is handed. **Paired**: the row beside it is no list's, and its cells
     /// stay empty, so the word is not written into every row.
-    // TEMPORARY(9.3.8): seeds the in-memory store through the `Memory` port; the port
+    // TEMPORARY(9.3.6): seeds the in-memory store through the `Memory` port; the port
     // leaves with 9.3.8, and so does this allow.
     #[allow(clippy::disallowed_types)]
     #[tokio::test]

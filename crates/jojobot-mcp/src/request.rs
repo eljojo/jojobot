@@ -402,7 +402,7 @@ fn without_resume_marks(result: &mut CallToolResult) {
 /// The answer is marked as a repeat and names the parts that were already
 /// written, so a caller reads that this call finished the write rather than
 /// made it. Returns whether any part was skipped.
-// TEMPORARY(9.3.7): off the composer, partially committed writes.
+// TEMPORARY(9.3.8): off the composer, partially committed writes.
 pub(crate) fn note_resumed(body: &mut Value) -> bool {
     let skipped = jojobot_domain::request::skipped();
     if skipped.is_empty() {

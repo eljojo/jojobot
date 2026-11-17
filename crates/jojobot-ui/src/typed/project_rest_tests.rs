@@ -1,6 +1,6 @@
 //! The rest of a project's page: what it is, what happened lately, what sits in it.
 
-// TEMPORARY(9.3.8): this case seeds the in-memory store through the `Memory` port to
+// TEMPORARY(9.3.6): this case seeds the in-memory store through the `Memory` port to
 // get the records a page is handed. The port leaves with 9.3.8, and so does this allow.
 #![allow(clippy::disallowed_types)]
 
