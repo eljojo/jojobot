@@ -857,6 +857,9 @@ pub fn phase(summary: &mut Summary) {
         summary.note(&format!("  {line}"));
     }
     // Printed for the architect to judge, like growth: it refuses nothing.
+    for line in crate::benchmark::report(Path::new("."), "HEAD") {
+        summary.note(&format!("  {line}"));
+    }
     if let Some(release) = &release {
         // A path the base lacks is none; a base git cannot read is an error, so it
         // is never read as every marker added.

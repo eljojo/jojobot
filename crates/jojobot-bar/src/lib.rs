@@ -10,6 +10,7 @@
 //! anywhere in it is a summary of a workspace that did not compile, not one
 //! that compiled and passed everything.
 
+pub mod benchmark;
 pub mod binary_allowlist;
 pub mod bundle;
 mod calls;

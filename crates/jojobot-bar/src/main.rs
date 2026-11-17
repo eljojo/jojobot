@@ -127,6 +127,14 @@ fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         Some("size") => jojobot_bar::size::run(&args[1..]),
+        // The one-field benchmark read at a commit; it refuses nothing. `--patch`
+        // replays another patch, which is how the baseline is read again.
+        Some("benchmark") => {
+            for line in jojobot_bar::benchmark::run(&args[1..]) {
+                println!("{line}");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         Some("static") => jojobot_bar::static_checks::run(&args[1..]),
         Some("bundle") => run_bundle(&args[1..]),
         Some("call") => run_call(&args[1..]),
@@ -134,7 +142,7 @@ fn main() -> ExitCode {
             eprintln!(
                 "usage: bar check | bar report | bar dev | bar narrow --crate <name> [--filter <substring>] \
                  | bar rooms [--lane <name>] [--all-features] --test <name> [--test <name> ...] \
-                 | bar size [--write | --init] | bar static | bar bundle [--room <name> ...] | bar call ..."
+                 | bar size [--write | --init] | bar benchmark [<rev>] [--patch <file>] | bar static | bar bundle [--room <name> ...] | bar call ..."
             );
             return ExitCode::from(2);
         }
