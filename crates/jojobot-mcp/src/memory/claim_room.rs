@@ -526,7 +526,7 @@ pub fn stored_records_over_the_ceiling(
             continue;
         }
         for fact in &doc.facts {
-            // A default read omits archived records, and they cannot be edited.
+            // Archived records cannot be edited to shorten them.
             if fact.status == FactStatus::Archived {
                 continue;
             }
