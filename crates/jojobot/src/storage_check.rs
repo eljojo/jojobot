@@ -7,7 +7,8 @@
 
 use jojobot_domain::storage_check::{StorageCheck, StorageClass};
 
-/// Run the check once and log what it found.
+/// Run the check once and log what it found. The boot calls it only when it
+/// imports the old rows onto the log.
 pub async fn report_storage_damage(check: &dyn StorageCheck) {
     let started = std::time::Instant::now();
     let found = match check.check_storage().await {

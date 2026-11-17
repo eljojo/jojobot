@@ -66,19 +66,11 @@ async fn the_current_binary_boots_quiet_over_the_recording_with_its_log_and_snap
     let logged = read_the_ledger_the_log_holds(&state_dir, store_port, &git_ref).await;
     let booted = boot_current(&state_dir, store_port, &git_ref).await;
     assert!(
-        booted
-            .log
-            .iter()
-            .any(|line| line.contains("storage check:")),
-        "the boot over the kept log did not report the storage check: {:?}",
-        booted.log
-    );
-    assert!(
         !booted
             .log
             .iter()
-            .any(|line| line.contains("STORAGE CHECK NOT RUN") || line.contains("STORAGE DAMAGE")),
-        "the storage check found damage or did not run over the kept log: {:?}",
+            .any(|line| line.contains("storage check:")),
+        "the boot over the kept log imports nothing and ran the storage check: {:?}",
         booted.log
     );
     let surface = Surface::connect(&format!("http://127.0.0.1:{}/mcp", booted.http_port))
@@ -852,6 +844,25 @@ async fn boots_on_a_restored_store(fixture_dir: &str, restored: Restored) {
     // dumped after each boot, before anything reads it, because a read through
     // the surface is itself attributed.
     let first = boot_current(&state_dir, store_port, &git_ref).await;
+    // **The first boot imports the recording's rows, so it checked the store for the
+    // damage a cut-off write leaves, found none, and said so**: a boot that logged
+    // nothing here would be a check that did not run. A store older than merge events
+    // holds merges with no event on purpose, and the check counts those without
+    // calling them damage. The second boot's equal dump below is the proof that the
+    // check wrote nothing.
+    assert!(
+        first.log.iter().any(|line| line.contains("storage check:")),
+        "the importing boot of a store recorded at {git_ref} did not report the storage check: {:?}",
+        first.log
+    );
+    assert!(
+        !first
+            .log
+            .iter()
+            .any(|line| line.contains("STORAGE CHECK NOT RUN") || line.contains("STORAGE DAMAGE")),
+        "the storage check found damage or did not run on the store recorded at {git_ref}: {:?}",
+        first.log
+    );
     first.stop().await;
     assert_the_ledger_ends_whole(&state_dir, &git_ref).await;
     assert_the_legacy_snapshots_are_gone(&state_dir, &git_ref).await;
@@ -893,22 +904,11 @@ async fn boots_on_a_restored_store(fixture_dir: &str, restored: Restored) {
         "the boot of a store recorded at {git_ref} did not say it measured the stored records: {:?}",
         third.log
     );
-    // **The boot checked the store for the damage a cut-off write leaves, found
-    // none, and said so**: a boot that logged nothing here would be a check that
-    // did not run. A store older than merge events holds merges with no event on
-    // purpose, and the check counts those without calling them damage. The second boot's equal dump above is the
-    // proof that the check wrote nothing.
+    // **Only the boot that imports checks the store**: the third boot has nothing to
+    // import, so it ran no scan and logged no storage-check line.
     assert!(
-        third.log.iter().any(|line| line.contains("storage check:")),
-        "the boot of a store recorded at {git_ref} did not report the storage check: {:?}",
-        third.log
-    );
-    assert!(
-        !third
-            .log
-            .iter()
-            .any(|line| line.contains("STORAGE CHECK NOT RUN") || line.contains("STORAGE DAMAGE")),
-        "the storage check found damage or did not run on the store recorded at {git_ref}: {:?}",
+        !third.log.iter().any(|line| line.contains("storage check:")),
+        "the third boot of a store recorded at {git_ref} ran the storage check: {:?}",
         third.log
     );
     let surface = Surface::connect(&format!("http://127.0.0.1:{}/mcp", third.http_port))

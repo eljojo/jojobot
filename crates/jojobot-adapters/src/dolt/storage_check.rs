@@ -1,4 +1,4 @@
-//! **The queries behind the boot's storage check.** One connection, one read
+//! **The queries behind the storage check the importing boot runs.** One connection, one read
 //! transaction: the pass sees one state of the store and writes nothing. It does
 //! not use the fold's load width.
 //!

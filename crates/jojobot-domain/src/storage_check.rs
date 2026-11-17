@@ -2,9 +2,11 @@
 //!
 //! A write that was cut or refused half way can leave rows
 //! that disagree with each other. The schema has no foreign keys by design, so
-//! the store itself never says so. At every boot, after migrations and before
-//! the fold is filled, one pass counts each class of damage and the boot logs
-//! what it found. The pass writes nothing and repairs nothing.
+//! the store itself never says so. On the boot that imports the rows onto the
+//! log, after migrations and before the fold is filled, one pass counts each class
+//! of damage and the boot logs what it found. An ordinary boot runs no pass: every
+//! write after the import puts its rows and its event in one transaction. The pass
+//! writes nothing and repairs nothing.
 //!
 //! **The classes are one list** ([`StorageClass::ALL`]). A class added to it is
 //! checked by every store that implements [`StorageCheck`] and reported by the
