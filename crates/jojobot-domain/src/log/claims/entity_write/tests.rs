@@ -1,0 +1,259 @@
+//! The guard order of the entity writes, pinned at their decider: one row for
+//! each refusal, and a request with two faults is told the first.
+
+use jiff::Timestamp;
+
+use super::super::tests::{apply, body, claim, created, object, replay, write};
+use super::super::{ClaimEvent, ObjectBody, State};
+use super::{ArchiveRequest, EntityRefusal, prepare_archive, prepare_restore};
+use crate::memory::numbered::NUMBERS_BY;
+use crate::memory::{Archived, MemoryError};
+
+fn at() -> Timestamp {
+    "2026-03-09T12:00:00Z".parse().expect("a moment")
+}
+
+fn thing(id: &str, handle: &str) -> Vec<ClaimEvent> {
+    vec![
+        ClaimEvent::ObjectCreated {
+            object: object(id),
+            body: body("person", "Marge"),
+        },
+        ClaimEvent::AddressBound {
+            object: object(id),
+            address: handle.to_string(),
+        },
+    ]
+}
+
+/// `person:marge` (archived or not), `person:lisa` folded into `person:homer`,
+/// a build-supplied `view:loops`, and `person:bart`, who once wore `person:milhouse`.
+fn world() -> State {
+    crate::memory::kinds::load_shipped();
+    let mut state = replay(
+        &[
+            thing("k-marge", "person:marge"),
+            thing("k-lisa", "person:lisa"),
+            thing("k-homer", "person:homer"),
+            thing("supplied/view:loops", "view:loops"),
+            thing("k-bart", "person:milhouse"),
+        ]
+        .concat(),
+    );
+    for event in [
+        ClaimEvent::ObjectsMerged {
+            folded: object("k-lisa"),
+            survivor: object("k-homer"),
+            records: Vec::new(),
+            writes: Vec::new(),
+        },
+        ClaimEvent::AddressRetired {
+            object: object("k-bart"),
+            address: "person:milhouse".into(),
+            day: jiff::civil::date(2026, 3, 1),
+        },
+        ClaimEvent::AddressBound {
+            object: object("k-bart"),
+            address: "person:bart".into(),
+        },
+    ] {
+        apply(&mut state, &event);
+    }
+    state
+}
+
+fn archive(handle: &str, reason: &str) -> ArchiveRequest {
+    ArchiveRequest {
+        handle: handle.into(),
+        reason: reason.into(),
+    }
+}
+
+fn archived_world() -> State {
+    let mut state = world();
+    let events = prepare_archive(&state, &archive("person:marge", "  moved away  "), at())
+        .expect("an archive is admitted");
+    for event in &events {
+        apply(&mut state, event);
+    }
+    state
+}
+
+/// The refusal of each guard, in the order the rule keeps; the second column of
+/// a row with two faults proves the first is the one told.
+#[test]
+fn an_archive_is_refused_by_the_first_guard_it_meets() {
+    let state = world();
+    let invalid =
+        |refusal: Result<_, EntityRefusal>| matches!(refusal, Err(EntityRefusal::Invalid(_)));
+    // 1. The spelling is judged before the reason and before any lookup.
+    assert!(invalid(prepare_archive(
+        &state,
+        &archive("session:alpha", ""),
+        at()
+    )));
+    assert!(invalid(prepare_archive(
+        &state,
+        &archive("not a handle", "why"),
+        at()
+    )));
+    // 1. The reason is judged before the thing is looked up.
+    assert!(invalid(prepare_archive(
+        &state,
+        &archive("person:maggie", ""),
+        at()
+    )));
+    assert!(invalid(prepare_archive(
+        &state,
+        &archive("person:marge", "two\nlines"),
+        at()
+    )));
+    // 2. A record the build supplies has no row, before it is asked to be unarchived.
+    assert_eq!(
+        prepare_archive(&state, &archive("view:loops", "why"), at()),
+        Err(EntityRefusal::Supplied("view:loops".into()))
+    );
+    // 2. A name nothing holds.
+    assert!(matches!(
+        prepare_archive(&state, &archive("person:maggie", "why"), at()),
+        Err(EntityRefusal::Unknown(name, _)) if name == "person:maggie"
+    ));
+    // 2. A thing folded into another names where it went.
+    assert_eq!(
+        prepare_archive(&state, &archive("person:lisa", "why"), at()),
+        Err(EntityRefusal::AlreadyMerged {
+            attempted: "person:lisa".into(),
+            into: "person:homer".into(),
+        })
+    );
+    // 3. A second archive is refused, and keeps the first reason.
+    let again = prepare_archive(&archived_world(), &archive("person:marge", "why"), at());
+    assert_eq!(
+        again,
+        Err(EntityRefusal::AlreadyArchived("person:marge".into()))
+    );
+}
+
+#[test]
+fn a_restore_is_refused_by_the_first_guard_it_meets() {
+    let state = world();
+    assert!(matches!(
+        prepare_restore(&state, "session:alpha"),
+        Err(EntityRefusal::Invalid(MemoryError::InvalidSubject(_)))
+    ));
+    assert_eq!(
+        prepare_restore(&state, "view:loops"),
+        Err(EntityRefusal::Supplied("view:loops".into()))
+    );
+    assert!(matches!(
+        prepare_restore(&state, "person:maggie"),
+        Err(EntityRefusal::Unknown(name, _)) if name == "person:maggie"
+    ));
+    assert!(matches!(
+        prepare_restore(&state, "person:lisa"),
+        Err(EntityRefusal::AlreadyMerged { into, .. }) if into == "person:homer"
+    ));
+    assert_eq!(
+        prepare_restore(&state, "person:marge"),
+        Err(EntityRefusal::NotArchived("person:marge".into()))
+    );
+}
+
+/// An archive writes the object with the reason, trimmed, and the moment, and
+/// changes nothing else of it; a restore writes it back and hands back what it
+/// cleared.
+#[test]
+fn an_archive_and_a_restore_rewrite_only_the_archive_of_the_object() {
+    let before = world();
+    let events = prepare_archive(&before, &archive("person:marge", "  moved away  "), at())
+        .expect("an archive is admitted");
+    let [ClaimEvent::ObjectRevised { object: key, body }] = events.as_slice() else {
+        panic!("an archive is one revision of the object: {events:?}");
+    };
+    assert_eq!(key, &object("k-marge"));
+    assert!(body.archived);
+    assert_eq!(body.metadata["archived_reason"], "moved away");
+    assert_eq!(body.metadata["archived_at"], at().to_string());
+    let unarchived = super::super::tests::body("person", "Marge");
+    assert_eq!(
+        (
+            &body.kind,
+            &body.name,
+            &body.source,
+            &body.parent,
+            &body.aliases,
+            &body.boot
+        ),
+        (
+            &unarchived.kind,
+            &unarchived.name,
+            &unarchived.source,
+            &unarchived.parent,
+            &unarchived.aliases,
+            &unarchived.boot
+        )
+    );
+
+    let (restored, cleared) =
+        prepare_restore(&archived_world(), "person:marge").expect("a restore is admitted");
+    assert_eq!(
+        cleared,
+        Archived {
+            reason: "moved away".into(),
+            at: at()
+        }
+    );
+    let [ClaimEvent::ObjectRevised { body, .. }] = restored.as_slice() else {
+        panic!("a restore is one revision of the object: {restored:?}");
+    };
+    assert_eq!(body, &unarchived);
+}
+
+/// A handle a thing no longer wears names nothing to these writes, and a number
+/// a member holds names the member.
+#[test]
+fn a_former_handle_is_refused_and_a_held_number_names_its_member() {
+    assert!(matches!(
+        prepare_archive(&world(), &archive("person:milhouse", "why"), at()),
+        Err(EntityRefusal::Unknown(name, _)) if name == "person:milhouse"
+    ));
+
+    let mut numbered = world();
+    let held = |record_id: &str, subject: &str, key: &str, value: &str| {
+        [
+            created(record_id, claim(&format!("f{record_id}"), subject, "c", 1)),
+            write(record_id, subject, key, 1, value),
+        ]
+    };
+    let seat = [
+        ClaimEvent::ObjectCreated {
+            object: object("k-seat"),
+            body: ObjectBody {
+                parent: Some(object("k-marge")),
+                ..body("thing", "Seat")
+            },
+        },
+        ClaimEvent::AddressBound {
+            object: object("k-seat"),
+            address: "thing:alpha".into(),
+        },
+    ];
+    let events: Vec<ClaimEvent> = seat
+        .into_iter()
+        .chain(held("c1", "k-marge", NUMBERS_BY, "num"))
+        .chain(held("n1", "k-seat", "num", "7"))
+        .collect();
+    for event in &events {
+        apply(&mut numbered, event);
+    }
+    let by_number = prepare_archive(&numbered, &archive("person:marge/7", "why"), at())
+        .expect("a number a member holds names the member");
+    assert!(matches!(
+        by_number.as_slice(),
+        [ClaimEvent::ObjectRevised { object: key, .. }] if key == &object("k-seat")
+    ));
+    assert!(matches!(
+        prepare_archive(&numbered, &archive("person:marge/8", "why"), at()),
+        Err(EntityRefusal::Unknown(name, _)) if name == "person:marge/8"
+    ));
+}

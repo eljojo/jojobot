@@ -1755,6 +1755,7 @@ impl State {
 
 pub mod emit;
 pub mod entity_change;
+pub mod entity_write;
 mod generation;
 mod history_entries;
 pub mod import;

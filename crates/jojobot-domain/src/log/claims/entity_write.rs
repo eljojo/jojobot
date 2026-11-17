@@ -1,0 +1,185 @@
+//! **The entity writes, decided from the State alone.** [`prepare_archive`] and
+//! [`prepare_restore`] read a request and the [`State`] and answer with the
+//! events the write makes or the one refusal it meets. Pure: no store, no clock
+//! (the caller hands the moment in), nothing emitted, and the State is not
+//! changed.
+//!
+//! **The order of refusal is part of the rule.** A request with two faults is
+//! told the first:
+//!
+//! 1. the spelling as a place to write, then the reason (archive only);
+//! 2. the thing: a build-supplied record, then a name nothing holds, then a thing
+//!    folded into another;
+//! 3. the state the write needs: not archived yet (archive), archived (restore).
+
+use jiff::Timestamp;
+
+use super::import::SUPPLY_PREFIX;
+use super::prepare::candidates;
+use super::{ClaimEvent, ObjectBody, ObjectId, State};
+use crate::memory::guard::EntityMatch;
+use crate::memory::{self, Archived, EntityId, MemoryError};
+
+/// **The metadata keys an archive sets on the object**, which the rows keep as
+/// the reason and the moment of the archive.
+const ARCHIVED_REASON: &str = "archived_reason";
+const ARCHIVED_AT: &str = "archived_at";
+
+/// **One archive, as the caller asks it.** `handle` is the spelling the caller
+/// typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveRequest {
+    pub handle: String,
+    pub reason: String,
+}
+
+/// **The one answer a refused entity write gets.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntityRefusal {
+    /// The spelling or the reason is no place or no words to write.
+    Invalid(MemoryError),
+    /// The record is built, not stored: it has no row to change.
+    Supplied(String),
+    /// A name nothing holds, and the names it resembles.
+    Unknown(String, Vec<EntityMatch>),
+    /// The thing was folded into another, which is the one to write.
+    AlreadyMerged {
+        attempted: String,
+        into: String,
+    },
+    AlreadyArchived(String),
+    NotArchived(String),
+}
+
+impl EntityRefusal {
+    /// This refusal as the error the caller reads.
+    pub fn error(self) -> MemoryError {
+        match self {
+            EntityRefusal::Invalid(error) => error,
+            EntityRefusal::Supplied(attempted) => MemoryError::SuppliedHandle { attempted },
+            EntityRefusal::Unknown(attempted, nearest) => {
+                MemoryError::UnknownEntity { attempted, nearest }
+            }
+            EntityRefusal::AlreadyMerged { attempted, into } => {
+                MemoryError::AlreadyMerged { attempted, into }
+            }
+            EntityRefusal::AlreadyArchived(attempted) => MemoryError::AlreadyArchived { attempted },
+            EntityRefusal::NotArchived(attempted) => MemoryError::NotArchived { attempted },
+        }
+    }
+}
+
+/// The object a write names, the handle it answers to and its body.
+struct Found<'a> {
+    object: ObjectId,
+    handle: EntityId,
+    body: &'a ObjectBody,
+}
+
+/// **The object a spelling names, as these writes read it**: a number a member
+/// holds names that member, and every other spelling is kept as sent. A former
+/// handle names nothing here, so a caller is not told a thing was written under
+/// a name it no longer wears.
+fn named<'a>(state: &'a State, spelling: &str) -> Option<&'a ObjectId> {
+    let own = state
+        .addresses
+        .get(spelling)
+        .filter(|object| state.objects.contains_key(*object));
+    let numbered = || {
+        let (collection, number) =
+            memory::numbered::numbered_handle(&EntityId(spelling.to_string()))?;
+        let container = state.resolve(collection.as_str())?;
+        let key = state.numbers_by(container)?;
+        state.numbered_member(container, &key, number)
+    };
+    own.or_else(numbered)
+}
+
+/// **Find the thing a write names.** A stored thing only: a record the build
+/// supplies has no row, and a thing folded into another is not written.
+fn locate<'a>(state: &'a State, spelling: &str) -> Result<Found<'a>, EntityRefusal> {
+    let Some(object) = named(state, spelling) else {
+        return Err(EntityRefusal::Unknown(
+            spelling.to_string(),
+            candidates::of(state, spelling),
+        ));
+    };
+    let handle = state
+        .own_handle_of(object)
+        .unwrap_or_else(|| EntityId(spelling.to_string()));
+    if object.0.starts_with(SUPPLY_PREFIX) {
+        return Err(EntityRefusal::Supplied(handle.to_string()));
+    }
+    if let Some(survivor) = state.redirects.get(object) {
+        return Err(EntityRefusal::AlreadyMerged {
+            attempted: handle.to_string(),
+            into: state
+                .handle_of(survivor)
+                .map_or_else(|| survivor.0.clone(), |handle| handle.0),
+        });
+    }
+    let body = &state.objects[object];
+    Ok(Found {
+        object: object.clone(),
+        handle,
+        body,
+    })
+}
+
+/// **Decide an archive.** The object is rewritten archived, with the reason and
+/// the moment; nothing else of it changes.
+pub fn prepare_archive(
+    state: &State,
+    request: &ArchiveRequest,
+    at: Timestamp,
+) -> Result<Vec<ClaimEvent>, EntityRefusal> {
+    memory::validate_write_subject(&EntityId(request.handle.clone()))
+        .map_err(EntityRefusal::Invalid)?;
+    memory::validate_field("reason", &request.reason).map_err(EntityRefusal::Invalid)?;
+    let found = locate(state, &request.handle)?;
+    if found.body.archived {
+        return Err(EntityRefusal::AlreadyArchived(found.handle.to_string()));
+    }
+    let mut body = found.body.clone();
+    body.archived = true;
+    body.metadata
+        .insert(ARCHIVED_REASON.into(), request.reason.trim().to_string());
+    body.metadata.insert(ARCHIVED_AT.into(), at.to_string());
+    Ok(vec![ClaimEvent::ObjectRevised {
+        object: found.object,
+        body,
+    }])
+}
+
+/// **Decide a restore.** The object is rewritten not archived, and the archive
+/// it cleared is handed back: the row no longer says it, and the claim that
+/// records the restore needs it.
+pub fn prepare_restore(
+    state: &State,
+    handle: &str,
+) -> Result<(Vec<ClaimEvent>, Archived), EntityRefusal> {
+    memory::validate_write_subject(&EntityId(handle.to_string()))
+        .map_err(EntityRefusal::Invalid)?;
+    let found = locate(state, handle)?;
+    if !found.body.archived {
+        return Err(EntityRefusal::NotArchived(found.handle.to_string()));
+    }
+    let mut body = found.body.clone();
+    body.archived = false;
+    let reason = body.metadata.remove(ARCHIVED_REASON).unwrap_or_default();
+    let at = body
+        .metadata
+        .remove(ARCHIVED_AT)
+        .and_then(|at| at.parse().ok())
+        .unwrap_or(Timestamp::UNIX_EPOCH);
+    Ok((
+        vec![ClaimEvent::ObjectRevised {
+            object: found.object,
+            body,
+        }],
+        Archived { reason, at },
+    ))
+}
+
+#[cfg(test)]
+mod tests;

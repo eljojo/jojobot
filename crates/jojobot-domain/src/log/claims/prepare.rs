@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::Date;
 
-mod candidates;
+pub(in crate::log::claims) mod candidates;
 mod chart;
 mod declined;
 mod kind;
