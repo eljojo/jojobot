@@ -88,9 +88,33 @@ pub(super) fn refuses(
     home: &ObjectId,
     request: &CaptureRequest,
 ) -> Option<Refusal> {
-    let subject = handle(state, home);
     let held = state.fields(home, declared);
     let (after, written) = after_the_write(&held, request);
+    judged(state, declared, home, &held, &after, &written)
+}
+
+/// **The refusal the numbering decision gives an edit**, over the thing's fold as
+/// the edit leaves it and the fields the patch sets.
+pub(super) fn refuses_an_edit(
+    state: &State,
+    declared: &[DeclaredType],
+    home: &ObjectId,
+    after: &BTreeMap<String, String>,
+    patch: &crate::memory::FactPatch,
+) -> Option<Refusal> {
+    let held = state.fields(home, declared);
+    judged(state, declared, home, &held, after, &patch.fields)
+}
+
+fn judged(
+    state: &State,
+    declared: &[DeclaredType],
+    home: &ObjectId,
+    held: &BTreeMap<String, String>,
+    after: &BTreeMap<String, String>,
+    written: &BTreeMap<String, String>,
+) -> Option<Refusal> {
+    let subject = handle(state, home);
     let mut reach = Reach::default();
     for (container, key) in state.numbering_scopes(home) {
         reach
@@ -101,7 +125,7 @@ pub(super) fn refuses(
     let old = now
         .as_ref()
         .map(|key| collection(state, declared, home, key));
-    match numbering_change(Some(&held), &after) {
+    match numbering_change(Some(held), after) {
         Some(KeyChange::By(key)) => reach.founded.push(Founding {
             old,
             new: Some(collection(state, declared, home, &key)),
@@ -109,7 +133,7 @@ pub(super) fn refuses(
         Some(KeyChange::Off) => reach.founded.push(Founding { old, new: None }),
         None => {}
     }
-    let change = Change::of_capture(&subject, &after, &written);
+    let change = Change::of_capture(&subject, after, written);
     let refused = reach.refuses(&change)?;
     let container_of = |name: &str| {
         state

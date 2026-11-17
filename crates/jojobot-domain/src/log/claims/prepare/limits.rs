@@ -250,22 +250,71 @@ pub(super) fn refuses_over_the_ceiling(
 
 /// **Whether another bot wrote a claim already in the state**: the bot its first
 /// write names, else the bot its run belongs to, when that bot is not the thing.
-fn record_by_another(
+pub(super) fn record_by_another(
     state: &State,
     home: &ObjectId,
     record: &super::super::Record,
-    request: &CaptureRequest,
+    runs: &std::collections::BTreeMap<super::super::RunId, memory::EntityId>,
 ) -> bool {
     let writer = match &record.first_writer {
         Some(Actor::Bot(bot)) => Some(bot),
-        _ => record
-            .first_run
-            .as_ref()
-            .and_then(|run| request.door.runs.get(run)),
+        _ => record.first_run.as_ref().and_then(|run| runs.get(run)),
     };
     writer
         .and_then(|bot| state.resolve(bot.as_str()))
         .is_some_and(|bot| bot != state.survivor(home))
+}
+
+/// **The thoughts a thing keeps that count against its room**: live claims that
+/// draw a `connection` edge, no other bot wrote, and have not gone quiet since
+/// `aged_before`, with how many have. `except` is a claim the caller is editing.
+fn counted_room(
+    state: &State,
+    home: &ObjectId,
+    door: &super::Door,
+    aged_before: Option<jiff::Timestamp>,
+    except: Option<&RecordId>,
+) -> (Vec<HeldRecord>, usize) {
+    let nominal: Vec<HeldRecord> =
+        state
+            .live_records(home)
+            .into_iter()
+            .filter(|held| Some(&held.record) != except)
+            .filter(|held| {
+                state.record(&held.record).is_some_and(|record| {
+                    record.claim.edge.as_ref().is_some_and(|(shape, _)| {
+                        *shape == memory::EdgeShape::Connection.to_string()
+                    }) && !record_by_another(state, home, record, &door.runs)
+                })
+            })
+            .collect();
+    let (aged, live): (Vec<HeldRecord>, Vec<HeldRecord>) = nominal
+        .into_iter()
+        .partition(|held| memory::is_quiet(state.last_touched(&held.record), aged_before));
+    (live, aged.len())
+}
+
+/// **A thought joining a full room is refused** when the edit that makes it one
+/// names nothing to give up. The room counts the other thoughts the thing keeps
+/// that have not gone quiet.
+pub(super) fn room_is_full(
+    state: &State,
+    home: &ObjectId,
+    door: &super::Door,
+    aged_before: Option<jiff::Timestamp>,
+    capacity: usize,
+    joining: &RecordId,
+) -> Option<Refusal> {
+    let (live, aged_out) = counted_room(state, home, door, aged_before, Some(joining));
+    (live.len() >= capacity).then(|| Refusal::RoomFull {
+        subject: state
+            .handle_of(home)
+            .map_or_else(String::new, |handle| handle.to_string()),
+        live: live.len(),
+        capacity,
+        aged_out,
+        room: live,
+    })
 }
 
 /// **A thought joining a full room gives up one the write names, or spends the
@@ -292,7 +341,7 @@ pub(super) fn room_for_a_thought(
                 state.record(&held.record).is_some_and(|record| {
                     record.claim.edge.as_ref().is_some_and(|(shape, _)| {
                         *shape == memory::EdgeShape::Connection.to_string()
-                    }) && !record_by_another(state, home, record, request)
+                    }) && !record_by_another(state, home, record, &request.door.runs)
                 })
             })
             .collect();

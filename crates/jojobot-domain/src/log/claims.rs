@@ -1770,8 +1770,8 @@ pub mod type_change;
 pub use history_entries::{HistoryEntries, KeyWriteEntry};
 pub use indexes::Located;
 pub use prepare::{
-    Admitted, BootFloor, CaptureRequest, ClaimSize, Declined, Door, Draft, Measures, Refusal,
-    Route, prepare, server_written_error, server_written_key,
+    Admitted, BootFloor, CaptureRequest, ClaimSize, Declined, Door, Draft, Measures, PatchRequest,
+    Refusal, Route, prepare, prepare_patch, server_written_error, server_written_key,
 };
 pub use rules::{HeldRecord, StarredRule};
 

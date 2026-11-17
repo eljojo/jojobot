@@ -28,6 +28,7 @@ mod declined;
 mod kind;
 mod limits;
 mod numbering;
+mod patch;
 mod request;
 
 use super::{
@@ -44,6 +45,7 @@ use crate::memory::{
 };
 pub use declined::Declined;
 pub use limits::{BootFloor, ClaimSize, Measures};
+pub use patch::{PatchRequest, prepare_patch};
 
 /// **Which door the request came through.** The verb is the caller-facing
 /// surface; the engine writes its own records, and some of them carry keys the
@@ -252,6 +254,54 @@ fn marked_value(state: &State, value: &str, reference: bool) -> String {
         .join(", ")
 }
 
+/// The reference keys of a write's fields, and the objects each key points at.
+type FieldLinks = (BTreeSet<String>, BTreeMap<String, Vec<ObjectId>>);
+
+/// **The link decision (rule 646) over the fields a write sends**: a lone name
+/// under a reference key must be the badge of a thing, and any other value names a
+/// thing only through the handles it holds, whatever its key. Prose names nothing.
+/// Answers the reference keys and the objects each key's value points at.
+fn field_links(
+    state: &State,
+    declared: &[DeclaredType],
+    fields: &BTreeMap<String, String>,
+) -> Result<FieldLinks, Refusal> {
+    for (name, refusal) in memory::lone_reference_names(fields, declared) {
+        if state.resolve(name).is_none() {
+            return Err(Refusal::Malformed(match refusal {
+                MemoryError::InvalidFact(words) => words,
+                other => other.to_string(),
+            }));
+        }
+    }
+    let reference_keys: BTreeSet<String> = memory::reference_field_values(fields, declared)
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    let mut targets: BTreeMap<String, Vec<ObjectId>> = BTreeMap::new();
+    for (key, value) in fields {
+        let mut named: Vec<String> = memory::handles_in_value(value)
+            .into_iter()
+            .map(|handle| handle.to_string())
+            .collect();
+        // A reference key also takes the badge of a thing it holds.
+        if reference_keys.contains(key) && named.is_empty() {
+            named = value
+                .split(',')
+                .map(|item| item.trim().to_string())
+                .filter(|item| state.resolve(item).is_some())
+                .collect();
+        }
+        for item in named {
+            let object = state
+                .resolve(&item)
+                .ok_or_else(|| Refusal::UnknownFieldTarget(item.clone()))?;
+            targets.entry(key.clone()).or_default().push(object.clone());
+        }
+    }
+    Ok((reference_keys, targets))
+}
+
 /// **The key a verb's capture sends that jojobot writes itself**, if it sends one:
 /// the stored due moment or a bookkeeping key. A key the verb computed rides as
 /// `derived` and is the verb's, not the caller's. The one place that says which
@@ -435,43 +485,7 @@ pub fn prepare(
             .ok_or_else(|| Refusal::UnknownRef(name.clone(), candidates::of(state, name)))?;
         refs.push(object.clone());
     }
-    // The link decision (rule 646): a lone name under a reference key must be the
-    // badge of a thing, and any other value names a thing only through the
-    // handles it holds, whatever its key. Prose names nothing.
-    for (name, refusal) in memory::lone_reference_names(&request.fields, declared) {
-        if state.resolve(name).is_none() {
-            return Err(Refusal::Malformed(match refusal {
-                MemoryError::InvalidFact(words) => words,
-                other => other.to_string(),
-            }));
-        }
-    }
-    let reference_keys: BTreeSet<String> =
-        memory::reference_field_values(&request.fields, declared)
-            .into_iter()
-            .map(|(key, _)| key)
-            .collect();
-    let mut targets: BTreeMap<String, Vec<ObjectId>> = BTreeMap::new();
-    for (key, value) in &request.fields {
-        let mut named: Vec<String> = memory::handles_in_value(value)
-            .into_iter()
-            .map(|handle| handle.to_string())
-            .collect();
-        // A reference key also takes the badge of a thing it holds.
-        if reference_keys.contains(key) && named.is_empty() {
-            named = value
-                .split(',')
-                .map(|item| item.trim().to_string())
-                .filter(|item| state.resolve(item).is_some())
-                .collect();
-        }
-        for item in named {
-            let object = state
-                .resolve(&item)
-                .ok_or_else(|| Refusal::UnknownFieldTarget(item.clone()))?;
-            targets.entry(key.clone()).or_default().push(object.clone());
-        }
-    }
+    let (reference_keys, targets) = field_links(state, declared, &request.fields)?;
     let derived_from = match &request.derived_from {
         Some(address) => Some(
             state
@@ -577,5 +591,7 @@ pub fn prepare(
 
 #[cfg(test)]
 mod differential;
+#[cfg(test)]
+mod patch_tests;
 #[cfg(test)]
 mod tests;
