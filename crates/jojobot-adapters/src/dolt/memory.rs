@@ -5202,6 +5202,12 @@ impl Memory for DoltMemory {
         resemblance: jojobot_domain::memory::Override<'_>,
         session: Option<&str>,
     ) -> Result<Guarded<Entity>, MemoryError> {
+        // A call on a writer that holds the claims State is decided over it.
+        if let Some(seam) = crate::writer::Writer::current().and_then(|writer| writer.seam()) {
+            return self
+                .rename_on_the_log(&seam, from, to, parent, date, resemblance, session)
+                .await;
+        }
         validate_write_subject_in(&self.own_kinds().await?, from)?;
         let mut tx = self.pool.begin().await.map_err(store)?;
         let from = &self.row_handle(&mut tx, from).await?;
@@ -5376,97 +5382,16 @@ impl Memory for DoltMemory {
             ),
             None => None,
         };
-        // **Which forwarding rows meant this thing is decided before its handle
-        // moves**, while it still wears the handle the rows name and the thing that
-        // wore it before has not yet been told apart from it by a rename. A row
-        // that meant a thing that wore the handle before, or that cannot be told,
-        // is left naming it.
-        let mut carried: Vec<String> = Vec::new();
-        if from != to {
-            let forwards_here: Vec<(String, Option<String>)> =
-                sqlx::query_as("SELECT id, badge FROM entity WHERE merged_into = ?")
-                    .bind(from.as_str())
-                    .fetch_all(&mut *tx)
-                    .await
-                    .map_err(store)?;
-            for (row, row_badge) in forwards_here {
-                let key = row_badge.unwrap_or_else(|| row.clone());
-                match Self::wearer_of_folded_handle(&mut tx, &row, &key, from.as_str()).await? {
-                    Wearer::Placed(wearer) if wearer == badge => carried.push(row),
-                    Wearer::Placed(_) | Wearer::NeverWorn => {}
-                    Wearer::Undecidable(why) => self.warn_once(&row, || {
-                        tracing::warn!(
-                            "store: {row} forwards to {from}: {why}; the rename leaves it \
-                             naming that handle"
-                        )
-                    }),
-                }
-            }
-        }
-        // **A straight primary-key rewrite, never delete-then-insert.**
-        // Every other column — the badge above all — rides along untouched:
-        // nothing here asks "what was this row's badge" the way
-        // `project_entity_row`'s REPLACE would if handed a row that already
-        // carries the new id, which is exactly the shape that would mint a
-        // fresh one and sever it from everything the old one wore.
-        sqlx::query("UPDATE entity SET id = ?, kind = ?, parent = ? WHERE id = ?")
-            .bind(to.as_str())
-            .bind(to.kind_token())
-            .bind(stored_parent.as_ref().map(EntityId::as_str))
-            .bind(from.as_str())
-            .execute(&mut *tx)
-            .await
-            .map_err(store)?;
-        // **A forwarding row names the survivor by the handle it wears now.** A
-        // fold stores the handle as it stood, and this rename moves it, so every
-        // row that forwards here and meant this thing is brought along in the same
-        // transaction.
-        for row in &carried {
-            sqlx::query("UPDATE entity SET merged_into = ? WHERE id = ?")
-                .bind(to.as_str())
-                .bind(row)
-                .execute(&mut *tx)
-                .await
-                .map_err(store)?;
-        }
-        // **Nothing else needs to move.** A parent pointer is a badge now;
-        // the badge this row wears never changes across a rename, so a
-        // child naming it as `parent` needs no sweep — the former,
-        // handle-rewriting version of this statement touched every other
-        // entity's `parent` column for exactly the reason this no longer
-        // does.
-        //
-        // **This former handle may already carry an event** — nothing
-        // reserves a handle a rename vacates, so it may have been claimed by
-        // something else and renamed away in turn, and a rename may return
-        // a handle to one it already left — so the ordinal is this former
-        // handle's own next one, the same [`Self::append_writes`] pattern,
-        // never an assumption that this is its first.
-        //
-        // **A same-handle reparent is not a former handle of itself** — the
-        // handle never moved, so there is nothing here for a later resolve
-        // to walk back through.
-        if from != to {
-            let ordinal = ordinal::next(
-                &mut tx,
-                "entity_former_handle",
-                &[("former_handle", from.as_str())],
-            )
-            .await
-            .map_err(store)?;
-            sqlx::query(
-                "INSERT INTO entity_former_handle (former_handle, badge, changed_at, ordinal) \
-                 VALUES (?, ?, ?, ?)",
-            )
-            .bind(from.as_str())
-            .bind(&badge)
-            .bind(date.to_string())
-            .bind(ordinal)
-            .execute(&mut *tx)
-            .await
-            .map_err(store)?;
-        }
-        append_entity_write(&mut tx, to, &self.clock, session).await?;
+        self.write_rename_rows(
+            &mut tx,
+            from,
+            to,
+            &badge,
+            stored_parent.as_ref(),
+            date,
+            session,
+        )
+        .await?;
         let change = if from == to {
             entity_events::Change::Revised
         } else {
@@ -7679,11 +7604,14 @@ mod entity_events_tests;
 pub mod import_rows;
 mod key_trails;
 #[cfg(test)]
+mod rename_rows_tests;
+#[cfg(test)]
 mod row_writer_tests;
 use key_trails::trails_from;
 mod held_kinds;
 mod link_rule;
 mod numbered;
+mod rename_rows;
 mod repair;
 mod row_writer;
 mod scans;
