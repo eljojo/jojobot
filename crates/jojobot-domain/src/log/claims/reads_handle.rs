@@ -124,9 +124,7 @@ impl Reads {
         self.at(|state| {
             let found = state.resolved_entity(entity)?;
             let object = state.resolve(&found.id.0)?;
-            if (state.holds_a_lease(object) && key != crate::session::ROLE_HOLDER)
-                || state.in_merge_damage(object)
-            {
+            if state.in_merge_damage(object) {
                 return None;
             }
             Some(

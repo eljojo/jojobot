@@ -1,0 +1,97 @@
+//! **A role's lease as its renewals keep it**, beside the State and off the log
+//! (rule 743). A renewal is a heartbeat: the holder is alive and only the moment
+//! changes, so no event records it. The writer sets the overlay when a renewal
+//! lands and loads it from the heartbeat home when the fold fills. A read of a
+//! role's `claimed_at` takes the overlay's moment when there is one. A claim or a
+//! release writes `claimed_at` as an event and drops it, as it clears the home.
+//! It is runtime data: replay, snapshots and the shape fingerprint never hold it.
+
+use std::collections::BTreeMap;
+use std::sync::RwLock;
+
+use jiff::Timestamp;
+
+use super::State;
+use crate::log::ObjectId;
+use crate::session::ROLE_CLAIMED_AT;
+
+/// The last renewal of each role: its moment and when the heartbeat was kept.
+#[derive(Debug, Default)]
+pub(super) struct LeaseOverlay(RwLock<BTreeMap<ObjectId, (String, Timestamp)>>);
+
+impl Clone for LeaseOverlay {
+    fn clone(&self) -> Self {
+        Self(RwLock::new(
+            self.0.read().expect("lease overlay lock").clone(),
+        ))
+    }
+}
+
+/// The overlay is no part of what a State is, so two States are equal without it.
+impl PartialEq for LeaseOverlay {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for LeaseOverlay {}
+
+impl State {
+    /// **Keep a role's renewal.** `false` when no thing answers to `role`.
+    pub fn note_lease(&self, role: &str, moment: &str, kept_at: Timestamp) -> bool {
+        let Some(object) = self.resolve(role) else {
+            return false;
+        };
+        self.leases
+            .0
+            .write()
+            .expect("lease overlay lock")
+            .insert(object.clone(), (moment.to_string(), kept_at));
+        true
+    }
+
+    /// **Drop every renewal held** and keep `rows` instead, for the fold's fill. A
+    /// row naming no thing is skipped.
+    pub fn load_leases<'a>(&self, rows: impl IntoIterator<Item = (&'a str, &'a str, Timestamp)>) {
+        self.leases.0.write().expect("lease overlay lock").clear();
+        for (role, moment, kept_at) in rows {
+            self.note_lease(role, moment, kept_at);
+        }
+    }
+
+    /// The thing's renewal, when it holds one.
+    pub(super) fn lease_of(&self, subject: &ObjectId) -> Option<(String, Timestamp)> {
+        self.leases
+            .0
+            .read()
+            .expect("lease overlay lock")
+            .get(self.survivor(subject))
+            .cloned()
+    }
+
+    /// A write of `claimed_at` is a claim, a release or a renewal that carries
+    /// more than the lease, and it supersedes the renewal held.
+    pub(super) fn drop_lease_on(&self, subject: &ObjectId, key: &str) {
+        if key == ROLE_CLAIMED_AT {
+            self.leases
+                .0
+                .write()
+                .expect("lease overlay lock")
+                .remove(self.survivor(subject));
+        }
+    }
+
+    /// **The fields a thing holds, with its renewal laid over `claimed_at`.**
+    pub(super) fn with_lease(
+        &self,
+        subject: &ObjectId,
+        mut fields: BTreeMap<String, String>,
+    ) -> BTreeMap<String, String> {
+        if fields.contains_key(ROLE_CLAIMED_AT)
+            && let Some((moment, _)) = self.lease_of(subject)
+        {
+            fields.insert(ROLE_CLAIMED_AT.to_string(), moment);
+        }
+        fields
+    }
+}

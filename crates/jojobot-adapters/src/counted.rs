@@ -292,6 +292,12 @@ impl Memory for Counted {
     fn claims_lender(&self) -> Option<Arc<dyn jojobot_domain::log::claims::ClaimsLender>> {
         self.inner.claims_lender()
     }
+    async fn lease_renewals(
+        &self,
+        only: Option<&EntityId>,
+    ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
+        self.inner.lease_renewals(only).await
+    }
     async fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
         self.hit("thought_writers");
         self.inner.thought_writers(thread).await

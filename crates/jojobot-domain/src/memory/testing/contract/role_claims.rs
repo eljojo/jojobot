@@ -1159,6 +1159,99 @@ pub async fn many_renewals_leave_the_lease_moment_at_one_write<M: Memory>(store:
     assert_eq!(history[1].run.as_deref(), Some("epsilon"));
 }
 
+/// **A renewal never edits the write a claim made.** The claim's `claimed_at`
+/// write keeps the moment the claim carried, and the lease a reader sees is the
+/// renewal's, kept off the history in the heartbeat home. A takeover after the
+/// renewed lease lapses appends a second write; the first stays as the claim made it.
+pub async fn a_renewal_leaves_the_claims_own_write_as_it_was<M: Memory>(store: &M) {
+    let seat = a_seat(
+        store,
+        "bot:contract-role-claim-write",
+        "role:contract-claim-write",
+    )
+    .await;
+    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let claimed = capture(
+        store,
+        computed(NewFact {
+            fields: role_fields("delta", t0),
+            session: Some("delta".into()),
+            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+        }),
+    )
+    .await;
+    let renewed_at = t0 + jiff::SignedDuration::from_mins(5);
+    let renewed = store
+        .update_fact(
+            &claimed.address(),
+            computed_patch(FactPatch {
+                fields: role_fields("delta", renewed_at),
+                role_move: Some(crate::session::RoleMove {
+                    kind: crate::session::RoleMoveKind::Renew,
+                    role: seat.name.clone(),
+                    claimant: "delta".to_string(),
+                }),
+                ..FactPatch::default()
+            }),
+            &seat.bot,
+        )
+        .await;
+    assert!(
+        matches!(renewed, Ok(Guarded::Written(_))),
+        "the renewal must land: {renewed:?}"
+    );
+
+    let writes = store
+        .history(&seat.role, crate::session::ROLE_CLAIMED_AT)
+        .await
+        .expect("history is readable");
+    assert_eq!(writes.len(), 1, "a renewal appends nothing: {writes:?}");
+    assert_eq!(
+        writes[0].value.as_deref(),
+        Some(t0.to_string().as_str()),
+        "the claim's write keeps the moment the claim made: {writes:?}"
+    );
+    let fields = folded_fields_of(store, &seat.role).await;
+    assert_eq!(
+        fields.get(crate::session::ROLE_CLAIMED_AT),
+        Some(&renewed_at.to_string()),
+        "the lease a reader sees is the renewal's: {fields:?}"
+    );
+
+    // The lease is the renewal's: a rival inside it is refused, one past it
+    // takes over, and the takeover is an appended write.
+    let rival = |at| {
+        computed_patch(FactPatch {
+            fields: role_fields("epsilon", at),
+            session: Some("epsilon".into()),
+            ..FactPatch::default()
+        })
+    };
+    let inside = t0 + crate::session::LEASE_FRESHNESS + jiff::SignedDuration::from_secs(1);
+    let refused = store
+        .update_fact(&claimed.address(), rival(inside), &seat.bot)
+        .await;
+    assert!(
+        matches!(refused, Err(MemoryError::RoleTaken { ref holder, .. }) if holder == "delta"),
+        "the renewed lease refuses a rival: {refused:?}"
+    );
+    let past = renewed_at + crate::session::LEASE_FRESHNESS + jiff::SignedDuration::from_secs(1);
+    let taken = store
+        .update_fact(&claimed.address(), rival(past), &seat.bot)
+        .await;
+    assert!(
+        matches!(taken, Ok(Guarded::Written(_))),
+        "a lapsed lease is takeable: {taken:?}"
+    );
+    let writes = store
+        .history(&seat.role, crate::session::ROLE_CLAIMED_AT)
+        .await
+        .expect("history is readable");
+    assert_eq!(writes.len(), 2, "a takeover appends: {writes:?}");
+    assert_eq!(writes[0].value.as_deref(), Some(t0.to_string().as_str()));
+    assert_eq!(writes[1].value.as_deref(), Some(past.to_string().as_str()));
+}
+
 /// **A renewal restamps the moment it overwrites.** The renewal replaces the
 /// value of the lease moment in place, and the age of that key is the age of the
 /// write holding it, so it has to read as the renewal and not as the claim. A
@@ -1950,6 +2043,7 @@ pub async fn run_all_role_claims<M: Memory>(store: &M) {
     p1_release_clears_its_agent(store).await;
     many_renewals_leave_the_lease_moment_at_one_write(store).await;
     a_renewal_restamps_the_lease_moment_it_overwrites(store).await;
+    a_renewal_leaves_the_claims_own_write_as_it_was(store).await;
     a_renewal_is_a_write_on_the_thing(store).await;
     only_a_renewals_moment_is_overwritten(store).await;
     a_pass_carries_a_role_claimed_in_the_old_shape_onto_its_object(store).await;

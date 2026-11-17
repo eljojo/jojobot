@@ -637,13 +637,13 @@ async fn a_role_live_at_the_upgrade_keeps_its_lease_and_gets_its_heartbeat_row_a
     .expect("the lease moment after the renewal");
     store.stop().await;
     assert_eq!(
-        rows,
-        vec![(moment.clone(),)],
-        "recorded at {git_ref}: the renewal left one heartbeat row holding the lease moment"
-    );
-    assert_ne!(
         moment, aged,
-        "recorded at {git_ref}: the renewal moved the moment"
+        "recorded at {git_ref}: the renewal changed a write of the claim"
+    );
+    assert_eq!(rows.len(), 1, "recorded at {git_ref}: one heartbeat row");
+    assert_ne!(
+        rows[0].0, aged,
+        "recorded at {git_ref}: the renewal moved the moment in the heartbeat home"
     );
     drop(scratch);
 }

@@ -41,51 +41,6 @@ pub struct Probe<'a> {
 }
 
 impl Probe<'_> {
-    /// **Whether the store answers a read of this subject by design**: a role
-    /// whose lease moment is still read from the heartbeat home.
-    /// TEMPORARY(9.3.5) `q-934-role-lease-read-from-heartbeat-home`.
-    /// The subject is a handle or the first word of an address (`handle#label`).
-    async fn store_answers(&self, subject: &str) -> bool {
-        let asked = subject.split(['#', ',']).next().unwrap_or(subject);
-        let listed = self
-            .direct
-            .list_entities(None)
-            .await
-            .expect("the store lists");
-        // A handle the thing wore before a rename answers for the thing.
-        let badges: Vec<String> = self
-            .direct
-            .former_handles()
-            .await
-            .expect("the store lists renames")
-            .into_iter()
-            .filter(|former| former.former.as_str() == asked)
-            .map(|former| former.badge)
-            .collect();
-        let named: Vec<&jojobot_domain::memory::Entity> = listed
-            .iter()
-            .filter(|e| {
-                e.id.as_str() == asked || e.badge.as_ref().is_some_and(|b| badges.contains(b))
-            })
-            .collect();
-        named.iter().any(|entity| entity.kind == EntityKind::ROLE)
-    }
-
-    /// Whether the store answers for any thing it lists.
-    async fn any_store_answers(&self) -> bool {
-        let listed = self
-            .direct
-            .list_entities(None)
-            .await
-            .expect("the store lists");
-        for entity in listed {
-            if self.store_answers(entity.id.as_str()).await {
-                return true;
-            }
-        }
-        false
-    }
-
     /// One read, asked of both, compared as bytes.
     async fn check<T, A, B>(
         &self,
@@ -108,14 +63,7 @@ impl Probe<'_> {
             from_fold, from_store,
             "{when}: {name}({subject}) answered differently from the fold than from the store"
         );
-        // The whole scan is each listed thing's own scan, so it reaches the store
-        // for any thing the store answers for.
-        let from_the_store = if name == "scan" {
-            self.any_store_answers().await
-        } else {
-            self.store_answers(subject).await
-        };
-        if self.switched.contains(&name) && !from_the_store {
+        if self.switched.contains(&name) {
             assert_eq!(
                 made, 0,
                 "{when}: {name}({subject}) reached the store {made} time(s): {seen:?}"

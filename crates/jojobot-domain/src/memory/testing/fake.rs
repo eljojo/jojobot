@@ -45,7 +45,7 @@ struct ActRows {
     entity_versions: Vec<(EntityId, super::super::EntityVersion)>,
     merges: Vec<StoredMerge>,
     claims: crate::log::claims::State,
-    heartbeats: std::collections::BTreeMap<EntityId, String>,
+    heartbeats: std::collections::BTreeMap<EntityId, (String, jiff::Timestamp)>,
 }
 
 /// An in-memory [`Memory`] adapter for tests. Holds entities and facts in `Vec`s
@@ -285,7 +285,7 @@ pub struct InMemoryMemory {
     /// **Each role's lease moment as its renewal keeps it in the heartbeat
     /// home**, replaced in place and never a claim write. The real store keeps one
     /// row per role in `role_lease_heartbeat`.
-    lease_heartbeats: Mutex<std::collections::BTreeMap<EntityId, String>>,
+    lease_heartbeats: Mutex<std::collections::BTreeMap<EntityId, (String, jiff::Timestamp)>>,
     /// The type declarations, one per name. A `Vec` rather than a map because
     /// the real store keeps them as rows and the order they were declared in
     /// is part of what each one says.
@@ -1924,7 +1924,9 @@ impl InMemoryMemory {
     /// disagree about what a thing is.
     fn held(&self, entity: &EntityId) -> std::collections::BTreeMap<String, String> {
         let facts = self.facts_view();
-        super::super::folded_fields(&self.writes_on(entity, &facts), &self.declarations())
+        let folded =
+            super::super::folded_fields(&self.writes_on(entity, &facts), &self.declarations());
+        self.with_heartbeat(entity, folded)
     }
 
     /// **The chart around a write**, read from the records the write holds: the
@@ -2159,56 +2161,69 @@ impl InMemoryMemory {
             Some(badge) => EntityId(badge.clone()),
             None => entity.id.clone(),
         };
-        let child =
-            super::super::folded_fields(&self.writes_on(&stored_as, facts), &self.declarations());
+        let child = self.with_heartbeat(
+            &stored_as,
+            super::super::folded_fields(&self.writes_on(&stored_as, facts), &self.declarations()),
+        );
         let state = crate::session::role_state(Some(&child));
         Some((role, state))
     }
 
-    /// **The one place a write of the fake's field substrate is changed after
-    /// it was made, and the only key it may change.** A role's lease moment is
-    /// machine state: the holder is alive, and what changes is when. Appending a
-    /// write per renewal grew the claim for as long as the role was held, and
-    /// nothing reads those writes back. So a renewal replaces the value of the
-    /// newest `claimed_at` write on the role and adds nothing. A claim and a
-    /// release still append, and so does every other key, which is what the
-    /// contract's second role case holds.
+    /// **A plain renewal's moment goes to the heartbeat home and nowhere else**
+    /// (rule 743): no write of the role's field substrate is added or changed,
+    /// and every read of the lease takes the home's moment over the claim's. A
+    /// claim and a release still append and clear the home, as does every other
+    /// key.
     ///
-    /// `false` when the role has no live moment to overwrite (a role whose object
-    /// holds no moment yet, whose first renewal is an append): the caller
-    /// then writes as it always did.
-    ///
-    /// TEMPORARY(9.3.4) `q-934-role-lease-read-from-heartbeat-home`: this
-    /// overwrite stays until role reads come from the heartbeat home instead of
-    /// the `claimed_at` write; then it goes.
-    fn overwrite_lease_moment(&self, home: &EntityId, moment: &str) -> bool {
+    /// `false` when the role holds no moment yet (its first renewal is an
+    /// append): the caller then writes as it always did.
+    fn keep_renewal_in_home(&self, home: &EntityId, handle: &EntityId, moment: &str) -> bool {
         let now = self.clock().now();
         self.edits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let mut writes = self.writes.lock().expect("fake mutex poisoned");
-        let newest = writes
-            .iter_mut()
+        let holds_a_moment = self
+            .writes
+            .lock()
+            .expect("fake mutex poisoned")
+            .iter()
             .filter(|w| &w.entity == home && w.key == crate::session::ROLE_CLAIMED_AT)
-            .max_by_key(|w| w.ordinal);
-        match newest {
-            Some(write) if write.value.is_some() => {
-                self.lease_heartbeats
-                    .lock()
-                    .expect("fake mutex poisoned")
-                    .insert(home.clone(), moment.to_string());
-                write.value = Some(moment.to_string());
-                // **Restamped with the value**, as the real store does: the age
-                // of a key is the age of the write holding it, and this write
-                // is the renewal now.
-                write.written_at = Some(now);
-                true
-            }
-            _ => false,
+            .max_by_key(|w| w.ordinal)
+            .is_some_and(|w| w.value.is_some());
+        if holds_a_moment {
+            self.lease_heartbeats
+                .lock()
+                .expect("fake mutex poisoned")
+                .insert(home.clone(), (moment.to_string(), now));
+            // The State the admission reads holds no event of a renewal.
+            self.claims.lock().expect("fake mutex poisoned").note_lease(
+                handle.as_str(),
+                moment,
+                now,
+            );
         }
+        holds_a_moment
+    }
+
+    /// **A thing's fields with its heartbeat laid over `claimed_at`.**
+    fn with_heartbeat(
+        &self,
+        key: &EntityId,
+        mut fields: std::collections::BTreeMap<String, String>,
+    ) -> std::collections::BTreeMap<String, String> {
+        if fields.contains_key(crate::session::ROLE_CLAIMED_AT)
+            && let Some((moment, _)) = self
+                .lease_heartbeats
+                .lock()
+                .expect("fake mutex poisoned")
+                .get(key)
+        {
+            fields.insert(crate::session::ROLE_CLAIMED_AT.to_string(), moment.clone());
+        }
+        fields
     }
 
     /// **The heartbeat home as it stands**, kept by every act that writes the lease
     /// and may be taken back.
-    fn heartbeats_now(&self) -> std::collections::BTreeMap<EntityId, String> {
+    fn heartbeats_now(&self) -> std::collections::BTreeMap<EntityId, (String, jiff::Timestamp)> {
         self.lease_heartbeats
             .lock()
             .expect("fake mutex poisoned")
@@ -2216,7 +2231,10 @@ impl InMemoryMemory {
     }
 
     /// Put the heartbeat home back as [`Self::heartbeats_now`] kept it.
-    fn put_heartbeats_back(&self, before: &std::collections::BTreeMap<EntityId, String>) {
+    fn put_heartbeats_back(
+        &self,
+        before: &std::collections::BTreeMap<EntityId, (String, jiff::Timestamp)>,
+    ) {
         *self.lease_heartbeats.lock().expect("fake mutex poisoned") = before.clone();
     }
 
@@ -2283,7 +2301,7 @@ impl InMemoryMemory {
         let mut hearts = self.lease_heartbeats.lock().expect("fake mutex poisoned");
         match kind {
             Some(crate::session::RoleMoveKind::Renew) => {
-                hearts.insert(home.clone(), moment.to_string());
+                hearts.insert(home.clone(), (moment.to_string(), self.clock().now()));
             }
             _ => {
                 hearts.remove(home);
@@ -2382,6 +2400,26 @@ impl Memory for InMemoryMemory {
     /// no log lets it fall behind.
     fn claims_lender(&self) -> Option<std::sync::Arc<dyn crate::log::claims::ClaimsLender>> {
         Some(self.claims.clone())
+    }
+
+    async fn lease_renewals(
+        &self,
+        only: Option<&EntityId>,
+    ) -> Result<Vec<crate::session::LeaseRenewal>, MemoryError> {
+        let wanted = only.and_then(|role| self.storage_key(role));
+        let hearts = self.heartbeats_now();
+        Ok(hearts
+            .into_iter()
+            .filter(|(key, _)| wanted.as_ref().is_none_or(|wanted| wanted == key))
+            .filter_map(|(key, (moment, kept_at))| {
+                let (_, handle) = self.resolve(&key)?;
+                Some(crate::session::LeaseRenewal {
+                    role: handle,
+                    moment,
+                    kept_at,
+                })
+            })
+            .collect())
     }
 
     fn image_field(&self, entity: &EntityId, key: &str) -> Option<Option<String>> {
@@ -4019,7 +4057,18 @@ impl Memory for InMemoryMemory {
         let key = self.key_of(entity)?;
         let facts = self.facts_view();
         let writes = self.writes_on(&key, &facts);
-        let keys = super::super::folded_ages(&writes, &self.declarations());
+        let mut keys = super::super::folded_ages(&writes, &self.declarations());
+        // **The age of the lease moment is the renewal's**, the write holding the
+        // value a read serves.
+        if keys.contains_key(crate::session::ROLE_CLAIMED_AT)
+            && let Some((_, kept_at)) = self
+                .lease_heartbeats
+                .lock()
+                .expect("fake mutex poisoned")
+                .get(&key)
+        {
+            keys.insert(crate::session::ROLE_CLAIMED_AT.to_string(), *kept_at);
+        }
         // The newest write of any kind: field writes of any status, and the
         // writes of the thing's records.
         let claims = self.claim_writes_view();
@@ -4476,13 +4525,13 @@ impl Memory for InMemoryMemory {
         {
             return Err(refused);
         }
-        // **A renewal overwrites the lease moment and appends nothing.** See
-        // [`Self::overwrite_lease_moment`] for the one exception this is, and
+        // **A renewal keeps its moment in the heartbeat home and appends nothing.** See
+        // [`Self::keep_renewal_in_home`] for the one exception this is, and
         // the real store's identical step.
         if role_state.is_some()
             && super::super::is_a_plain_renewal(&patch)
             && let Some(moment) = patch.fields.get(crate::session::ROLE_CLAIMED_AT)
-            && self.overwrite_lease_moment(&fact.home, moment)
+            && self.keep_renewal_in_home(&fact.home, &handle, moment)
         {
             // The signal the real store files so that the thing reads as written
             // although no claim write was added.
@@ -5838,7 +5887,7 @@ impl super::contract::LeaseHeartbeat for InMemoryMemory {
             .lock()
             .expect("fake mutex poisoned")
             .get(&key)
-            .cloned()
+            .map(|(moment, _)| moment.clone())
     }
 }
 

@@ -10,15 +10,16 @@ use jiff::civil::date;
 use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::memory::{NewEntity, NewFact};
 
-/// A fold over a counted store, with a thing and a claim, a role, and the rail
+/// A fold over a counted store, with a thing and a claim, a merge survivor, and the rail
 /// then made uncertain.
 async fn uncertain_fold() -> (Folded, Arc<Counted>, EntityId, EntityId) {
     let counted = Arc::new(Counted::new(Arc::new(InMemoryMemory::booted())));
     let folded = Folded::new(counted.clone());
     folded.rebuild().await.expect("the fold loads");
     let thing = EntityId::person("person:alpha");
-    let role = EntityId("role:kappa".to_string());
-    for (id, name) in [(&thing, "Alpha"), (&role, "Kappa")] {
+    let role = EntityId::person("person:kappa");
+    let gone = EntityId::person("person:beta");
+    for (id, name) in [(&thing, "Alpha"), (&role, "Kappa"), (&gone, "Beta")] {
         folded
             .add_entity(NewEntity::new(id.clone(), name, "user-named"))
             .await
@@ -36,6 +37,17 @@ async fn uncertain_fold() -> (Folded, Arc<Counted>, EntityId, EntityId) {
         .expect("captured")
         .written()
         .expect("not blocked");
+    folded
+        .merge(
+            &gone,
+            &role,
+            Some("filed twice"),
+            date(2026, 9, 3),
+            &EntityId("bot:sigma".to_string()),
+            None,
+        )
+        .await
+        .expect("the merge lands");
     folded.writer().mark_uncertain("memory");
     counted.reset();
     (folded, counted, thing, role)
@@ -78,7 +90,7 @@ async fn a_scan_listing_a_declined_thing_is_refused_whole_while_the_rail_is_unce
     let refused = folded.scan().await;
     assert!(
         matches!(&refused, Err(MemoryError::Store(why)) if why.contains("uncertain")),
-        "a scan listing a role went on: {refused:?}"
+        "a scan listing a merge survivor went on: {refused:?}"
     );
     assert_eq!(counted.calls(), 0, "the refused scan crossed the rail");
 }
@@ -105,7 +117,7 @@ async fn a_scan_listing_no_declined_thing_is_served_from_the_state_while_the_rai
 }
 
 /// **A holder query that must read a declined thing is refused while the rail is
-/// uncertain**, as a scan listing one is: the State does not decide a role or a thing a
+/// uncertain**, as a scan listing one is: the State does not decide a thing a
 /// merge touched, and the store beyond the rail is not read for it.
 #[tokio::test]
 async fn a_holder_query_over_a_declined_thing_is_refused_while_the_rail_is_uncertain() {
@@ -115,7 +127,7 @@ async fn a_holder_query_over_a_declined_thing_is_refused_while_the_rail_is_uncer
         let refused = folded.keys_holding(key, &test, None).await;
         assert!(
             matches!(&refused, Err(MemoryError::Store(why)) if why.contains("uncertain")),
-            "a holder query of {key} over a role went on: {refused:?}"
+            "a holder query of {key} over a merge survivor went on: {refused:?}"
         );
         assert_eq!(counted.calls(), 0, "the refused query crossed the rail");
     }
@@ -261,6 +273,99 @@ async fn an_address_the_state_cannot_follow_is_refused_while_the_rail_is_uncerta
         matches!(&refused, Err(MemoryError::Store(why)) if why.contains("uncertain")),
         "the address read went on: {refused:?}"
     );
+    assert_eq!(
+        counted.calls(),
+        0,
+        "the read crossed the rail: {:?}",
+        counted.seen()
+    );
+}
+
+/// **A role's renewal is served from the State**, which holds it beside the log
+/// (rule 743): the role reads as renewed with the rail uncertain and the store asked
+/// nothing, and a holder query over `claimed_at` finds the renewed moment and not the
+/// claim's.
+#[tokio::test]
+async fn a_role_renewed_is_read_from_the_state_while_the_rail_is_uncertain() {
+    use jojobot_domain::memory::{FactPatch, filter::Test};
+    use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
+
+    let counted = Arc::new(Counted::new(Arc::new(InMemoryMemory::booted())));
+    let folded = Folded::new(counted.clone());
+    folded.rebuild().await.expect("the fold loads");
+    let (bot, role) = (
+        EntityId("bot:sigma".to_string()),
+        EntityId("role:kappa".to_string()),
+    );
+    folded
+        .add_entity(NewEntity::new(bot.clone(), "Sigma", "user-named"))
+        .await
+        .expect("added")
+        .written()
+        .expect("not blocked");
+    folded
+        .add_entity(NewEntity {
+            parent: Some(bot.clone()),
+            ..NewEntity::new(role.clone(), "kappa", "user-named")
+        })
+        .await
+        .expect("added")
+        .written()
+        .expect("not blocked");
+    let claimed_at: jiff::Timestamp = "2026-05-28T20:27:40Z".parse().expect("a moment");
+    let renewed_at: jiff::Timestamp = "2026-05-28T20:32:40Z".parse().expect("a moment");
+    let lease = |at: jiff::Timestamp| {
+        std::collections::BTreeMap::from([
+            (ROLE_HOLDER.to_string(), "delta".to_string()),
+            (ROLE_CLAIMED_AT.to_string(), at.to_string()),
+        ])
+    };
+    let mut claim = NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1));
+    claim.fields = lease(claimed_at);
+    claim.derived = claim.fields.keys().cloned().collect();
+    claim.session = Some("delta".into());
+    let claimed = folded
+        .capture(claim)
+        .await
+        .expect("captured")
+        .written()
+        .expect("not blocked");
+    let mut renewal = FactPatch {
+        fields: lease(renewed_at),
+        role_move: Some(RoleMove {
+            kind: RoleMoveKind::Renew,
+            role: "kappa".into(),
+            claimant: "delta".into(),
+        }),
+        ..FactPatch::default()
+    };
+    renewal.derived = renewal.fields.keys().cloned().collect();
+    folded
+        .update_fact(&claimed.address(), renewal, &bot)
+        .await
+        .expect("renewed")
+        .written()
+        .expect("not blocked");
+
+    folded.writer().mark_uncertain("memory");
+    counted.reset();
+    let fields = folded.fields(&role).await.expect("served from the State");
+    assert_eq!(
+        fields.get(ROLE_CLAIMED_AT),
+        Some(&renewed_at.to_string()),
+        "{fields:?}"
+    );
+    let held = |moment: jiff::Timestamp| Test::Equals(moment.to_string());
+    let renewed = folded
+        .keys_holding(ROLE_CLAIMED_AT, &held(renewed_at), None)
+        .await
+        .expect("served from the State");
+    assert_eq!(renewed, vec![role.clone()]);
+    let claimed = folded
+        .keys_holding(ROLE_CLAIMED_AT, &held(claimed_at), None)
+        .await
+        .expect("served from the State");
+    assert!(claimed.is_empty(), "{claimed:?}");
     assert_eq!(
         counted.calls(),
         0,

@@ -218,6 +218,18 @@ impl Folded {
         (!kinds.is_empty()).then_some(kinds)
     }
 
+    /// **A renewal is no event**, so the State is told of it here, from the moment
+    /// the heartbeat home kept (rule 743). A read that cannot reach the home leaves
+    /// the State as it was: the next fill lays the home over it again.
+    async fn tell_the_state_of_a_renewal(&self, role: &EntityId) {
+        if let Ok(kept) = self.inner.lease_renewals(Some(role)).await
+            && let Some(kept) = kept.first()
+        {
+            let _ = self
+                .claims(|state| state.note_lease(kept.role.as_str(), &kept.moment, kept.kept_at));
+        }
+    }
+
     /// Answer when the fold is filled; `None` sends the read to the store.
     fn held(&self) -> Option<()> {
         self.filled.load(Ordering::SeqCst).then_some(())
@@ -389,9 +401,7 @@ impl Folded {
     /// **One thing's read from the claims State**, the thing a spelling answers to:
     /// the handle it wears now, one it wore, or a number under a collection. `None`
     /// sends the read to the store, which answers it as it always did: no image or
-    /// no State, a spelling nothing answers to, or a role whose heartbeat is
-    /// still read from the store. TEMPORARY(9.3.5)
-    /// `q-934-role-lease-read-from-heartbeat-home`.
+    /// no State, a spelling nothing answers to, or a thing a merge loop damaged.
     fn stated<T>(
         &self,
         id: &EntityId,
@@ -543,10 +553,7 @@ impl Memory for Folded {
                 return Some(None);
             }
             let object = state.resolve(&found.id.0)?;
-            // A role's holder is logged; its lease moment changes on unlogged heartbeats.
-            if (state.holds_a_lease(object) && key != jojobot_domain::session::ROLE_HOLDER)
-                || state.in_merge_damage(object)
-            {
+            if state.in_merge_damage(object) {
                 return None;
             }
             Some(
@@ -1109,12 +1116,19 @@ impl Memory for Folded {
             [address = address.clone(), caller = caller.clone()],
             this.update_fact(&address, patch, &caller).await
         );
+        let renewed = jojobot_domain::memory::is_a_plain_renewal(&patch);
         self.scoped(async {
             match self.inner.update_fact(address, patch, caller).await? {
-                Guarded::Written(fact) => match self.refresh_claims(&fact.home).await {
-                    Ok(()) => Ok(Guarded::Written(fact)),
-                    Err(source) => Err(fold_behind(Landed::Fact(Box::new(fact)), source)),
-                },
+                Guarded::Written(fact) => {
+                    if renewed {
+                        self.tell_the_state_of_a_renewal(&fact.home).await;
+                    }
+                    let refreshed = self.refresh_claims(&fact.home).await;
+                    match refreshed {
+                        Ok(()) => Ok(Guarded::Written(fact)),
+                        Err(source) => Err(fold_behind(Landed::Fact(Box::new(fact)), source)),
+                    }
+                }
                 blocked => Ok(blocked),
             }
         })
@@ -1434,10 +1448,9 @@ impl Memory for Folded {
         self.readable()?;
         // **Each listed thing's document is its own scan**, built from the State
         // and not held; a thing the State declines is read from the store, as its
-        // own scan reads it. TEMPORARY(9.3.5)
-        // `q-934-role-lease-read-from-heartbeat-home`: **the loss is that a scan which
-        // lists such a thing is refused whole while the rail is uncertain**, since the
-        // one read for it may not cross the rail (pinned by
+        // own scan reads it. **The loss is that a scan which lists such a thing is
+        // refused whole while the rail is uncertain**, since the one read for it may
+        // not cross the rail (pinned by
         // `a_scan_listing_a_declined_thing_is_refused_whole_while_the_rail_is_uncertain`).
         let listed = match self.held() {
             Some(()) => match self.claims(|state| state.stored_listing()) {
@@ -1672,6 +1685,13 @@ impl Memory for Folded {
     fn claims_lender(&self) -> Option<Arc<dyn jojobot_domain::log::claims::ClaimsLender>> {
         self.inner.claims_lender()
     }
+    /// **Straight through**: the heartbeat home is the inner store's.
+    async fn lease_renewals(
+        &self,
+        only: Option<&EntityId>,
+    ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
+        self.inner.lease_renewals(only).await
+    }
     /// **Answered from the claims State**, which holds each bot's records with
     /// their edges. The store's own check inside a ceiling write is its own and
     /// does not pass here.
@@ -1709,11 +1729,10 @@ impl Memory for Folded {
         }) {
             Ok((mut held, declined)) => {
                 // **A thing the State declines is read from the store**, by the one
-                // predicate every read of the fold shares: a role whose plain renewal
-                // overwrites the lease moment without an event. Each is read
-                // through the fields the fold serves for it, which come from the store and
-                // refuse while the rail is uncertain. The State answers for every other
-                // thing. TEMPORARY(9.3.5) `q-934-role-lease-read-from-heartbeat-home`.
+                // predicate every read of the fold shares: a thing a merge loop damaged,
+                // which only the store answers. Each is read through the fields the fold
+                // serves for it, which come from the store and refuse while the rail is
+                // uncertain. The State answers for every other thing.
                 if !declined.is_empty() {
                     let leaf = jojobot_domain::memory::filter::Filter::leaf(
                         Some(key.trim()),

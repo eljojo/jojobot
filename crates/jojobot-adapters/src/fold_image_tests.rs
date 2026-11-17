@@ -586,14 +586,12 @@ async fn the_history_of_a_claim_with_no_mention_reads_no_roster() {
     }
 }
 
-/// **A holder query reads the things the State declines from the store.** A role's
-/// plain renewal overwrites its lease moment without a log event, and the survivor of a
-/// merged role carries that value, so the State's held fields for
-/// either can be a value the store has moved past. Each is read through the fields the
-/// fold serves for it, which come from the store; the State answers for every other
-/// thing. Only filtered reads ask a holder query once no roster does.
+/// **A holder query serves every thing from the State.** A role's renewal is held in
+/// the State and a merged thing is read from it too, so no thing is read from the store:
+/// a store that cannot read the fields of one thing does not refuse the query. Only
+/// filtered reads ask a holder query once no roster does.
 #[tokio::test]
-async fn a_holder_query_reads_the_declined_things_from_the_store() {
+async fn a_holder_query_serves_every_thing_from_the_state() {
     use jojobot_domain::memory::filter::Test;
     use jojobot_domain::memory::testing::contract::state;
     use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
@@ -653,19 +651,8 @@ async fn a_holder_query_reads_the_declined_things_from_the_store() {
         assert!(held.contains(id), "{id:?} holds: {held:?}");
     }
 
-    // A role is the store's, for every key; a thing a merge touched is the State's.
-    for declined in [&role] {
-        counted.fail_fields_of(Some(declined.as_str()));
-        for key in ["agent", jojobot_domain::session::ROLE_CLAIMED_AT] {
-            let refused = folded.keys_holding(key, &test, None).await;
-            assert!(
-                refused.is_err(),
-                "{declined:?} {key} was answered from the State: {refused:?}"
-            );
-        }
-    }
     // A thing the State serves is not read from the store.
-    for served in [&plain, &survivor] {
+    for served in [&plain, &survivor, &role] {
         counted.fail_fields_of(Some(served.as_str()));
         let held = folded
             .keys_holding("agent", &test, None)

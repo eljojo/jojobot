@@ -16,36 +16,45 @@ use serde_json::json;
 use super::dsl::Story;
 
 /// **A search through a store that came and went says which way it is behind.**
-/// The world holds a role, which the claims State leaves to the store to read, so a
-/// scan of the corpus meets the store: when the store goes away that scan fails, the
-/// index keeps what it read, and the answer says `stale` and not `unscanned`. `recall`
-/// of a person is served from the State and still answers while the store is away.
-/// TEMPORARY(9.3.5), owner card `q-934-role-lease-read-from-heartbeat-home`: the
-/// staging goes with the decline that sends a role's read to the store. The
+/// The world holds a thing a merge touched, which the claims State leaves to the store
+/// to read, so a scan of the corpus meets the store: when the store goes away that scan
+/// fails, the index keeps what it read, and the answer says `stale` and not `unscanned`.
+/// `recall` of a person the merge did not touch is served from the State and still
+/// answers while the store is away.
+/// TEMPORARY(9.3.5), owner card `q-934-merge-version-row-in-state`: the staging goes
+/// with the decline that sends a merged thing's read to the store. The
 /// `unscanned` half is gone: a boot cannot complete without the store, so no production
 /// server starts with its corpus unread. **Staging, not production**: the story writes
-/// to the role while the store is away, which production refuses; the write is there
-/// only to make the index re-read the role, and the re-read is what fails.
+/// to the merged thing while the store is away, which production refuses; the write is
+/// there only to make the index re-read the thing, and the re-read is what fails.
 #[tokio::test]
 async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missing() {
     let (story, store) = Story::begin_over_a_store_that_can_go_away("bot:otto").await;
     let s = story.session().await.asking_whole();
 
-    // ── something recorded while everything worked, and a role beside it ────
+    // ── something recorded while everything worked, and a merge beside it ────
     s.add("person:milhouse", "Milhouse").await;
     s.fact("person:milhouse", "allergic to shellfish").await;
-    s.add("role:gamma", "Gamma").await;
+    s.add("person:homer", "Homer").await;
+    s.add("person:marge", "Marge").await;
+    s.merge_entities(
+        "person:marge",
+        "person:homer",
+        "one person filed twice",
+        None,
+    )
+    .await;
     let whole = s.find("shellfish").await;
     whole.says("\"searched\":true").never_says("\"behind\"");
     whole.says("allergic to shellfish");
 
     // ── the store goes away ─────────────────────────────────────────────────
     //
-    // The index holds what it read. A write on the role lands, the index cannot
-    // re-read the role from the store, and the search is answered from the index
+    // The index holds what it read. A write on the merged thing lands, the index cannot
+    // re-read the thing from the store, and the search is answered from the index
     // with the way it is behind.
     store.goes_away();
-    s.fact("role:gamma", "holds the kitchen rota").await;
+    s.fact("person:homer", "holds the kitchen rota").await;
     let stale = s.find("shellfish").await;
     stale.says("\"searched\":true");
     stale.says("\"behind\":\"stale\"");

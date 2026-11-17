@@ -1501,7 +1501,7 @@ async fn leaves_to_keep(
 ) -> (
     (Option<crate::memory::WriteSummary>, Vec<Entity>),
     crate::log::claims::State,
-    std::collections::BTreeMap<EntityId, String>,
+    std::collections::BTreeMap<EntityId, (String, jiff::Timestamp)>,
     super::ActRows,
 ) {
     (

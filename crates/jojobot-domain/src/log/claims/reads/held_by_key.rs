@@ -41,16 +41,20 @@ impl State {
     /// composed to the handle. `None` for a key the thing does not hold.
     pub(super) fn served_value(&self, object: &ObjectId, key: &str) -> Option<Cow<'_, str>> {
         let value = &self.held_fields.things.get(object)?.keys.get(key)?.value;
+        if key == crate::session::ROLE_CLAIMED_AT
+            && let Some((moment, _)) = self.lease_of(object)
+        {
+            return Some(Cow::Owned(moment));
+        }
         Some(match self.serve_handles(value) {
             Some(served) => Cow::Owned(served),
             None => Cow::Borrowed(value.as_str()),
         })
     }
 
-    /// **The things a browse offers that this State does not decide a read of**:
-    /// roles whose plain renewal keeps its moment in the heartbeat home without
-    /// an event. TEMPORARY(9.3.5) `q-934-role-lease-read-from-heartbeat-home`.
-    /// A holder query leaves them to the store.
+    /// **The things a browse offers that this State does not decide a read of**: a
+    /// thing a merge loop damaged, which only the store answers. A holder query
+    /// leaves them to the store.
     pub fn declined_among(&self, kind: Option<EntityKind>) -> Vec<EntityId> {
         self.browse(kind)
             .filter(|(object, _)| self.reads_from_the_store(object))

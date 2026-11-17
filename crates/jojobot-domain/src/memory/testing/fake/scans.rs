@@ -27,9 +27,12 @@ impl InMemoryMemory {
                 };
                 // The scan carries what the thing IS, because the records
                 // it also carries cannot be folded back into it.
-                let mut fields = crate::memory::folded_fields(
-                    &self.writes_on(&key, &facts),
-                    &resolution.declared,
+                let mut fields = self.with_heartbeat(
+                    &key,
+                    crate::memory::folded_fields(
+                        &self.writes_on(&key, &facts),
+                        &resolution.declared,
+                    ),
                 );
                 let field_links = self.marked_links_in(&resolution, &fields);
                 self.compose_reference_fields_in(&resolution, &mut fields);

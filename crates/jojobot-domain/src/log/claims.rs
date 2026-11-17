@@ -628,6 +628,11 @@ pub struct State {
     /// a reader takes the count without walking the State under its lock.
     payload: Payload,
     indexes: indexes::Indexes,
+    /// **Each role's last renewal**, kept off the log (rule 743) and never
+    /// serialized: see [`lease`].
+    #[serde(skip)]
+    #[schemars(skip)]
+    leases: lease::LeaseOverlay,
 }
 
 /// The inverse of [`serialize_entries`]: the entries read back into the map they came from, and a
@@ -1360,35 +1365,16 @@ impl State {
         at
     }
 
-    /// **Whether the object holds a lease**, a role, or a thing that took a role in by
-    /// a merge: a renewal is a heartbeat kept off the log, so the State does not hold
-    /// what a read of it serves, and the survivor of a merged role answers for the
-    /// renewal the role's heartbeat held.
-    pub fn holds_a_lease(&self, object: &ObjectId) -> bool {
-        let role = crate::memory::EntityKind::ROLE.as_token();
-        self.object(object).is_some_and(|body| body.kind.0 == role)
-            || self
-                .folded_under
-                .get(self.survivor(object))
-                .into_iter()
-                .flatten()
-                .any(|folded| {
-                    self.objects
-                        .get(folded)
-                        .is_some_and(|body| body.kind.0 == role)
-                })
-    }
-
     /// **Whether a merge the log holds closed a loop on the thing's chain**: damage
     /// a person repairs, which only the store answers as such.
     pub fn in_merge_damage(&self, object: &ObjectId) -> bool {
         self.merge_damage.contains(self.survivor(object))
     }
 
-    /// **Whether a read of the object goes to the store**: it holds a lease the State
-    /// does not hold, or a merge loop damaged its chain.
+    /// **Whether a read of the object goes to the store**: a merge loop damaged its
+    /// chain.
     pub fn reads_from_the_store(&self, object: &ObjectId) -> bool {
-        self.holds_a_lease(object) || self.in_merge_damage(object)
+        self.in_merge_damage(object)
     }
 
     /// **The spellings an object answers to now**, in order.
@@ -1567,11 +1553,10 @@ impl State {
     ) -> BTreeMap<String, String> {
         #[cfg(test)]
         State::note_build();
-        if std::ptr::eq(declared.as_ptr(), self.declared_snapshot.as_ptr())
+        let held = if std::ptr::eq(declared.as_ptr(), self.declared_snapshot.as_ptr())
             && declared.len() == self.declared_snapshot.len()
         {
-            return self
-                .held_fields
+            self.held_fields
                 .things
                 .get(self.survivor(subject))
                 .map(|held| {
@@ -1580,9 +1565,11 @@ impl State {
                         .map(|(key, held)| (key.clone(), held.value.clone()))
                         .collect()
                 })
-                .unwrap_or_default();
-        }
-        self.fold_subject(subject, declared)
+                .unwrap_or_default()
+        } else {
+            self.fold_subject(subject, declared)
+        };
+        self.with_lease(subject, held)
     }
 
     /// **Whether `declared` is the list the held entries were folded under.**
@@ -1599,9 +1586,8 @@ impl State {
         subject: &ObjectId,
         declared: &[DeclaredType],
     ) -> BTreeMap<String, Timestamp> {
-        if self.is_the_held_list(declared) {
-            return self
-                .held_fields
+        let mut ages = if self.is_the_held_list(declared) {
+            self.held_fields
                 .things
                 .get(self.survivor(subject))
                 .map(|held| {
@@ -1610,9 +1596,15 @@ impl State {
                         .filter_map(|(key, held)| Some((key.clone(), held.age?)))
                         .collect()
                 })
-                .unwrap_or_default();
+                .unwrap_or_default()
+        } else {
+            memory::folded_ages(&self.key_writes(subject), declared)
+        };
+        // The age of a key is the age of the write holding it: the renewal's.
+        if let Some((_, kept_at)) = self.lease_of(subject) {
+            ages.insert(crate::session::ROLE_CLAIMED_AT.to_string(), kept_at);
         }
-        memory::folded_ages(&self.key_writes(subject), declared)
+        ages
     }
 
     /// **The newest moment any write that counts as a change of the thing was
@@ -1652,6 +1644,7 @@ impl State {
         write: &FieldValue,
         at: Option<Timestamp>,
     ) {
+        self.drop_lease_on(subject, &key.0);
         let names_the_ledger = key.0 == memory::capacity::ENGINE_RECORD
             && matches!(write, FieldValue::Set(value) if value == memory::capacity::RELEASE_NOTES_RECORD);
         if names_the_ledger {
@@ -1862,6 +1855,9 @@ mod history_entries;
 pub mod import;
 mod indexes;
 pub mod job;
+mod lease;
+#[cfg(test)]
+mod lease_tests;
 mod prepare;
 mod reads;
 mod reads_handle;

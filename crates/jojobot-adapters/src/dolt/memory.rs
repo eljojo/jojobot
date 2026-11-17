@@ -2505,7 +2505,7 @@ impl DoltMemory {
     }
 
     /// **A plain renewal of a role's lease, which overwrites the moment and appends
-    /// nothing.** See [`Self::overwrite_lease_moment`] for the one exception this is.
+    /// nothing.** See [`Self::keep_renewal_in_home`] for the one exception this is.
     /// `None` for every other edit, and for a renewal that has something to refuse or
     /// no live moment to overwrite: the edit is then decided on the log.
     async fn renew_lease_in_place(
@@ -2551,7 +2551,7 @@ impl DoltMemory {
                 &lease,
             )
             .is_some()
-            || !Self::overwrite_lease_moment(&mut tx, &key, moment, &self.clock).await?
+            || !Self::keep_renewal_in_home(&mut tx, &key, moment, &self.clock).await?
         {
             return Ok(None);
         }
@@ -3531,7 +3531,7 @@ impl DoltMemory {
         // is part of what its writes come to and a roster read beside the write
         // is one that may already have moved.
         let declared = Self::types_in(tx).await?;
-        Ok(folded_fields(&writes, &declared))
+        Self::with_heartbeat(tx, entity, folded_fields(&writes, &declared)).await
     }
 
     /// **A fold with its `reports_to` served as the handle it answers to
@@ -3918,31 +3918,23 @@ impl DoltMemory {
         Ok(Some((role, state)))
     }
     // LEGACY_READER(appended-lease-tail): work:q-gate-binary-coverage
-    /// **The one place a row of `field_write` is changed after it was made, and
-    /// the only key it may change.** A role's lease moment is machine state: the
-    /// holder is alive, and what changes is when. Appending a write per renewal
-    /// grew the claim for as long as the role was held, and nothing reads those
-    /// writes back. So a renewal replaces the value of the newest `claimed_at`
-    /// write on the role and adds nothing. A claim and a release still append, and
-    /// so does every other key, which is what the contract's second role case
-    /// holds. The row it changes is stamped with the store's clock, as an appended
-    /// write is.
+    /// **A plain renewal's moment goes to the heartbeat home and nowhere else**
+    /// (rule 743). The holder is alive and only the moment changes, so no row of
+    /// `field_write` is written or changed: the claim's own write keeps the moment
+    /// the claim made, and every read of the lease takes the home's row over it.
+    /// A claim and a release still append and clear the home, so does every other
+    /// key.
     ///
-    /// `false` when the role has no live moment to overwrite (a role whose object
-    /// holds no moment yet, whose first renewal is an append): the caller
-    /// then writes as it always did.
-    ///
-    /// TEMPORARY(9.3.4) `q-934-role-lease-read-from-heartbeat-home`: this
-    /// overwrite stays until role reads come from the heartbeat home instead of
-    /// the `claimed_at` write; then it goes.
-    async fn overwrite_lease_moment(
+    /// `false` when the role holds no moment yet (its first renewal is an append):
+    /// the caller then writes as it always did.
+    async fn keep_renewal_in_home(
         tx: &mut Transaction<'_, MySql>,
         role: &EntityId,
         moment: &str,
         clock: &Clock,
     ) -> Result<bool, MemoryError> {
-        let newest: Option<(i64, Option<String>)> = sqlx::query_as(
-            "SELECT ordinal, value FROM field_write
+        let newest: Option<(Option<String>,)> = sqlx::query_as(
+            "SELECT value FROM field_write
              WHERE entity = ? AND `key` = ? ORDER BY ordinal DESC LIMIT 1",
         )
         .bind(role.as_str())
@@ -3950,31 +3942,33 @@ impl DoltMemory {
         .fetch_optional(&mut **tx)
         .await
         .map_err(store)?;
-        let Some((ordinal, Some(_))) = newest else {
+        if !matches!(newest, Some((Some(_),))) {
             return Ok(false);
-        };
-        // **The row is stamped as the write it now is.** Every write of a key
-        // carries the moment the store wrote it, and a merge places two writes
-        // of one key by that stamp; a row that took the new value and kept the
-        // old stamp would read as the older write it replaced.
-        sqlx::query(
-            "UPDATE field_write SET value = ?, written_at = ?
-             WHERE entity = ? AND `key` = ? AND ordinal = ?",
-        )
-        .bind(moment)
-        .bind(clock.now().to_string())
-        .bind(role.as_str())
-        .bind(jojobot_domain::session::ROLE_CLAIMED_AT)
-        .bind(ordinal)
-        .execute(&mut **tx)
-        .await
-        .map_err(store)?;
-        // **The renewal's home.** The moment is also kept where the log will read
-        // it at activation, one row per role, replaced in place and never an
-        // event (rule 743). The write above stays for every reader that folds the
-        // role's fields today.
+        }
         Self::set_lease_heartbeat(tx, role, moment, clock).await?;
         Ok(true)
+    }
+
+    /// **A thing's fields with its heartbeat laid over `claimed_at`**, the moment
+    /// a read of the lease serves. A thing that holds no `claimed_at` reads
+    /// nothing from the home.
+    async fn with_heartbeat(
+        tx: &mut Transaction<'_, MySql>,
+        key: &EntityId,
+        mut fields: std::collections::BTreeMap<String, String>,
+    ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
+        if fields.contains_key(jojobot_domain::session::ROLE_CLAIMED_AT)
+            && let Some((moment,)) = sqlx::query_as::<_, (String,)>(
+                "SELECT moment FROM role_lease_heartbeat WHERE role = ?",
+            )
+            .bind(key.as_str())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(store)?
+        {
+            fields.insert(jojobot_domain::session::ROLE_CLAIMED_AT.to_string(), moment);
+        }
+        Ok(fields)
     }
 
     /// **Keep a renewal's moment in the heartbeat home**, one row per role,
@@ -5331,7 +5325,7 @@ impl Memory for DoltMemory {
     /// `fact_write` keeps every write of every claim, forever — a
     /// correction is a new row beside the one it corrects. The one exception is
     /// a role's lease moment, which a renewal overwrites and signals through
-    /// `entity_write` instead ([`Self::overwrite_lease_moment`]), so the count
+    /// `entity_write` instead ([`Self::keep_renewal_in_home`]), so the count
     /// is the claim writes plus the signal rows filed under the handles the
     /// entity wears and wore, and no row of another thing that wore the same
     /// handle. It grows by at least one for every write that could have changed
@@ -5365,7 +5359,7 @@ impl Memory for DoltMemory {
             written += count;
         }
         // **A renewal of a lease adds no claim write**, only a signal row filed
-        // under the entity's handle (see [`Self::overwrite_lease_moment`]), so
+        // under the entity's handle (see [`Self::keep_renewal_in_home`]), so
         // the claim writes alone would leave the version where it was while the
         // moment moved. A rename leaves the earlier signals under the handle the
         // entity wore then, so the count covers every handle the entity has worn,
@@ -5384,6 +5378,45 @@ impl Memory for DoltMemory {
         Ok((held, (written + signalled) as u64))
     }
 
+    async fn lease_renewals(
+        &self,
+        only: Option<&EntityId>,
+    ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
+        let mut tx = self.pool.begin().await.map_err(store)?;
+        let wanted = match only {
+            Some(role) => match self.resolve(&mut tx, role).await? {
+                Some((key, _)) => Some(key),
+                None => return Ok(Vec::new()),
+            },
+            None => None,
+        };
+        let rows: Vec<(String, String, String)> =
+            sqlx::query_as("SELECT role, moment, written_at FROM role_lease_heartbeat")
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(store)?;
+        let mut renewals = Vec::with_capacity(rows.len());
+        for (role, moment, written_at) in rows {
+            let role = EntityId(role);
+            if wanted.as_ref().is_some_and(|wanted| *wanted != role) {
+                continue;
+            }
+            let Some((_, handle)) = self.resolve(&mut tx, &role).await? else {
+                continue;
+            };
+            let Some(kept_at) = parse_stamp(Some(written_at), role.as_str()) else {
+                continue;
+            };
+            renewals.push(jojobot_domain::session::LeaseRenewal {
+                role: handle,
+                moment,
+                kept_at,
+            });
+        }
+        commit_native(tx).await.map_err(store)?;
+        Ok(renewals)
+    }
+
     async fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {
         let mut tx = self.pool.begin().await.map_err(store)?;
         let Some((key, handle)) = self.resolve(&mut tx, entity).await? else {
@@ -5397,7 +5430,24 @@ impl Memory for DoltMemory {
         // transaction, so a value and its age describe one instant.
         let writes = self.writes_on(&mut tx, &key).await?;
         let declared = Self::types_in(&mut tx).await?;
-        let keys = folded_ages(&writes, &declared);
+        let mut keys = folded_ages(&writes, &declared);
+        // **The age of the lease moment is the renewal's**: the home's row is the
+        // write holding the value a read serves.
+        if let Some((kept_at,)) = sqlx::query_as::<_, (String,)>(
+            "SELECT written_at FROM role_lease_heartbeat WHERE role = ?",
+        )
+        .bind(key.as_str())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(store)?
+            && keys.contains_key(jojobot_domain::session::ROLE_CLAIMED_AT)
+            && let Some(kept_at) = parse_stamp(Some(kept_at), key.as_str())
+        {
+            keys.insert(
+                jojobot_domain::session::ROLE_CLAIMED_AT.to_string(),
+                kept_at,
+            );
+        }
         // **The newest write of any kind**: a thing's fields, its records of
         // any status and its own row. Compared as moments rather than as text,
         // because a stamp's fractional digits vary in length and text order is

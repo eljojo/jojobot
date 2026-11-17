@@ -876,12 +876,8 @@ async fn the_kitchen_sink_boots_once_and_reads_every_tolerated_shape() {
     ));
     let role = badge(store.pool(), LEASE).await;
     let tail = lease_rows(store.pool(), &role).await;
-    let newest = tail_before.len() - 1;
-    let older_intact = tail.len() == tail_before.len()
-        && tail[..newest] == tail_before[..newest]
-        && tail[newest].0 == tail_before[newest].0
-        && tail[newest].1 != tail_before[newest].1
-        && tail[newest].2 != tail_before[newest].2;
+    // A renewal keeps its moment in the heartbeat home: no row of the tail changes.
+    let older_intact = tail == tail_before;
     if let Some((_, okay)) = results
         .iter_mut()
         .find(|(case, _)| *case == "appended-lease-tail")

@@ -91,9 +91,9 @@ fn a_role_merged_twice_declines_the_survivor() {
     assert_eq!(state.declined_among(None), ids(&["person:homer"]));
 }
 
-/// **A role folded into a role declines the surviving role**, by either rule: it
-/// holds a lease and a merge touched it. A role no merge touched is declined for its
-/// lease alone, and a thing no merge touched is not declined.
+/// **A role folded into a role declines the surviving role**, because a merge touched it.
+/// A role no merge touched is no more declined than any other thing: its lease is
+/// served from the State.
 #[test]
 fn a_role_merged_into_a_role_declines_the_survivor() {
     let state = state_of(
@@ -105,8 +105,5 @@ fn a_role_merged_into_a_role_declines_the_survivor() {
         ],
         &[("role:gamma", "role:delta")],
     );
-    assert_eq!(
-        state.declined_among(None),
-        ids(&["role:delta", "role:epsilon"])
-    );
+    assert_eq!(state.declined_among(None), ids(&["role:delta"]));
 }

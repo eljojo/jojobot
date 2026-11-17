@@ -660,6 +660,18 @@ pub struct RoleState {
     pub claimed_at: Option<Timestamp>,
 }
 
+/// **A role's last renewal as its heartbeat home keeps it**: the moment the holder
+/// renewed at, and when the home was written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaseRenewal {
+    /// The role object's handle.
+    pub role: crate::memory::EntityId,
+    /// The renewed `claimed_at`.
+    pub moment: String,
+    /// When the store kept it.
+    pub kept_at: Timestamp,
+}
+
 /// **A role's state, read off the role object.**
 ///
 /// `child` is the role object's folded fields, `None` when no such object

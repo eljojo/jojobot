@@ -8107,6 +8107,18 @@ pub trait Memory: Send + Sync {
         None
     }
 
+    /// **The renewals the heartbeat home holds**, of the role named or of every
+    /// role. The fold lays them over the claims State, which no event tells of a
+    /// renewal (rule 743). Every layer over a store forwards the answer of the
+    /// layer beneath; the default holds none.
+    async fn lease_renewals(
+        &self,
+        only: Option<&EntityId>,
+    ) -> Result<Vec<crate::session::LeaseRenewal>, MemoryError> {
+        let _ = only;
+        Ok(Vec::new())
+    }
+
     /// **Declare a type: a name, and the keys a record of it carries.**
     ///
     /// Write-time help. It tells a writer which keys to fill and what belongs
