@@ -350,8 +350,9 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
     .await;
     say(&memory, &krusty, "hosts a show", &[], 1).await;
     // **An alias, so the table the count below compares is not empty**, written as the
-    // port writes one.
-    memory
+    // port writes one. An edit is decided over the claims State a writer holds.
+    jojobot_adapters::testing::writer_over(&pool)
+        .await
         .update_entity(
             &homer,
             EntityPatch {

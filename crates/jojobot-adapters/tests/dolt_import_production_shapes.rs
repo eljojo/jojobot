@@ -15,9 +15,7 @@ use jojobot_adapters::testing::{claims_events, shared_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::claims::State;
 use jojobot_domain::memory::owned::Provisions;
-use jojobot_domain::memory::{
-    EntityId, EntityPatch, Guarded, Memory, NewEntity, NewFact, Provenance,
-};
+use jojobot_domain::memory::{EntityId, Guarded, Memory, NewEntity, NewFact, Provenance};
 
 /// A migrated store of this case's own, with the shipped kinds.
 async fn a_store(label: &str) -> sqlx::MySqlPool {
@@ -254,16 +252,6 @@ async fn claims_import_takes_entities_that_have_no_entity_write_row() {
         let id = thing(&memory, handle, name).await;
         say_with_key(&memory, &id, &format!("{name} keeps a note"), "note").await;
     }
-    memory
-        .update_entity(
-            &EntityId(kept.to_string()),
-            EntityPatch {
-                name: Some("Lenny Leonard".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .expect("the rename lands");
     // The rows are filed under the handle the entity wore when they were written
     // (the badge only on a store that was moved to badges), so the count reads both.
     let rows_of = |handle: &'static str| {

@@ -55,6 +55,12 @@ pub enum EntityRefusal {
     },
     AlreadyArchived(String),
     NotArchived(String),
+    /// A new label resembles one a thing already wears, and the write goes on
+    /// with the token and a reason that tells them apart.
+    Blocked {
+        attempted: String,
+        candidates: Vec<EntityMatch>,
+    },
 }
 
 impl EntityRefusal {
@@ -71,6 +77,10 @@ impl EntityRefusal {
             }
             EntityRefusal::AlreadyArchived(attempted) => MemoryError::AlreadyArchived { attempted },
             EntityRefusal::NotArchived(attempted) => MemoryError::NotArchived { attempted },
+            // A block is an answer, not an error: the caller reads it first.
+            EntityRefusal::Blocked { attempted, .. } => {
+                MemoryError::InvalidEntity(format!("'{attempted}' was blocked by the write guard"))
+            }
         }
     }
 }
@@ -95,9 +105,15 @@ fn named<'a>(state: &'a State, spelling: &str, by_number: bool) -> Option<&'a Ob
         let (collection, number) =
             memory::numbered::numbered_handle(&EntityId(spelling.to_string()))?;
         // The collection may itself be a number a member holds: a nested address.
+        // The collection may have been renamed: a handle it wore names it still.
         let container = state
             .resolve(collection.as_str())
-            .or_else(|| named(state, collection.as_str(), true))?;
+            .or_else(|| named(state, collection.as_str(), true))
+            .or_else(|| {
+                state
+                    .canonical_handle(collection.as_str())
+                    .and_then(|current| state.resolve(current.as_str()))
+            })?;
         let key = state.numbers_by(container)?;
         state.numbered_member(container, &key, number)
     };
@@ -202,6 +218,90 @@ pub fn prepare_restore(
         }],
         Archived { reason, at },
     ))
+}
+
+/// **An edit of a thing's own labels**, decided as the store decides it: the thing
+/// is a stored one wearing the exact handle (or the number a member holds), the new
+/// labels face the write guard as a creation does, and the patch is validated and
+/// applied. The events are one revision of the object, and the thing as it stands
+/// after is handed back.
+pub fn prepare_update_entity(
+    state: &State,
+    handle: &str,
+    patch: &memory::EntityPatch,
+) -> Result<(Vec<ClaimEvent>, memory::Entity), EntityRefusal> {
+    unwritable(handle)?;
+    let found = match locate(state, handle, true) {
+        Err(EntityRefusal::Supplied(supplied)) => {
+            return Err(EntityRefusal::Unknown(
+                supplied,
+                candidates::of(state, handle),
+            ));
+        }
+        found => found?,
+    };
+    let known = screened(state);
+    let Some(mut entity) = known.iter().find(|row| row.id == found.handle).cloned() else {
+        return Err(EntityRefusal::Unknown(
+            handle.to_string(),
+            candidates::of(state, handle),
+        ));
+    };
+    if let memory::guard::Decision::Block(candidates) =
+        memory::screen_entity_patch(&entity, patch, &known)
+    {
+        return Err(EntityRefusal::Blocked {
+            attempted: found.handle.to_string(),
+            candidates,
+        });
+    }
+    memory::apply_entity_patch(&mut entity, patch).map_err(EntityRefusal::Invalid)?;
+    let mut body = found.body.clone();
+    body.name = entity.name.clone();
+    body.aliases = entity.aliases.clone();
+    body.source = entity.source.clone();
+    match &entity.crm {
+        Some(crm) => {
+            body.metadata.insert("crm".into(), crm.clone());
+        }
+        None => {
+            body.metadata.remove("crm");
+        }
+    }
+    Ok((
+        vec![ClaimEvent::ObjectRevised {
+            object: found.object,
+            body,
+        }],
+        entity,
+    ))
+}
+
+/// **Every thing a new label is screened against**: the listing, with the
+/// operator's name and aliases laid over each record the build supplies, so the
+/// screen sees the names a read shows.
+fn screened(state: &State) -> Vec<memory::Entity> {
+    let declared = state.declared_types();
+    state
+        .listing()
+        .into_iter()
+        .map(|row| match state.resolve(row.id.as_str()) {
+            Some(object) if object.0.starts_with(SUPPLY_PREFIX) => {
+                memory::owned::overlaid(&row, &state.fields(object, &declared))
+            }
+            _ => row,
+        })
+        .collect()
+}
+
+/// **The thing an edit that changes nothing names**: the stored thing wearing
+/// exactly this handle, or the name nothing holds and the names it resembles.
+pub fn entity_named(state: &State, handle: &str) -> Result<memory::Entity, EntityRefusal> {
+    state
+        .listing()
+        .into_iter()
+        .find(|row| row.id.as_str() == handle)
+        .ok_or_else(|| EntityRefusal::Unknown(handle.to_string(), candidates::of(state, handle)))
 }
 
 /// **One replacement of a thing's prose, as the caller asks it.**

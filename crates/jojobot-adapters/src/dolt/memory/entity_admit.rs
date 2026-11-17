@@ -12,8 +12,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::claims::entity_write::{
-    ArchiveRequest, EntityRefusal, ProseRequest, prepare_archive, prepare_restore,
-    prepare_set_prose,
+    ArchiveRequest, EntityRefusal, ProseRequest, entity_named, prepare_archive, prepare_restore,
+    prepare_set_prose, prepare_update_entity,
 };
 use jojobot_domain::log::claims::import::live;
 use jojobot_domain::log::claims::{ClaimEvent, ObjectBody};
@@ -23,7 +23,7 @@ use crate::ledger_seam::Seam;
 
 impl DoltMemory {
     /// The seam of the writer this call runs in, caught up to the log.
-    async fn entity_seam(&self) -> Result<Arc<Seam>, MemoryError> {
+    pub(super) async fn entity_seam(&self) -> Result<Arc<Seam>, MemoryError> {
         let seam = crate::writer::Writer::current()
             .and_then(|writer| writer.seam())
             .ok_or_else(|| {
@@ -95,6 +95,65 @@ impl DoltMemory {
             .ok_or_else(|| {
                 MemoryError::Store("the write committed and its thing is not held".to_string())
             })
+    }
+
+    /// **An edit of an entity's own labels, in a transaction its caller owns.** The
+    /// caller commits it only when this answers `Written`. The decision is the
+    /// domain's, over the State the writer holds; a label that resembles another
+    /// answers `Blocked`, and the rows and the batch are left alone.
+    pub(super) async fn edit_in(
+        &self,
+        tx: &mut Transaction<'_, MySql>,
+        seam: &Arc<Seam>,
+        handle: &EntityId,
+        patch: &EntityPatch,
+    ) -> Result<Guarded<Entity>, MemoryError> {
+        let at = self.clock.now();
+        let (events, entity) =
+            match seam.read_claims(|state| prepare_update_entity(state, handle.as_str(), patch)) {
+                Ok(decided) => decided,
+                Err(EntityRefusal::Blocked {
+                    attempted,
+                    candidates,
+                }) => {
+                    return Ok(Guarded::Blocked {
+                        attempted: EntityId(attempted),
+                        candidates,
+                    });
+                }
+                Err(refused) => return Err(refused.error()),
+            };
+        self.write_entity_events(tx, seam, events, at, patch.session.as_deref())
+            .await?;
+        Ok(Guarded::Written(entity))
+    }
+
+    /// **The thing an edit that changes nothing names**, as the State holds it.
+    pub(super) fn entity_unchanged(
+        seam: &Arc<Seam>,
+        handle: &EntityId,
+    ) -> Result<Entity, MemoryError> {
+        seam.read_claims(|state| entity_named(state, handle.as_str()))
+            .map_err(EntityRefusal::error)
+    }
+
+    pub(super) async fn update_on_the_log(
+        &self,
+        handle: &EntityId,
+        patch: EntityPatch,
+    ) -> Result<Guarded<Entity>, MemoryError> {
+        validate_write_subject_in(&self.own_kinds().await?, handle)?;
+        let mut tx = self.pool.begin().await.map_err(store)?;
+        let seam = self.entity_seam().await?;
+        let edited = self.edit_in(&mut tx, &seam, handle, &patch).await?;
+        if let Guarded::Written(entity) = &edited {
+            super::super::requests::commit(tx, &self.clock, || {
+                serde_json::json!({ "handle": entity.id.to_string() }).to_string()
+            })
+            .await
+            .map_err(store)?;
+        }
+        Ok(edited)
     }
 
     pub(super) async fn archive_on_the_log(

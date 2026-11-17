@@ -8324,9 +8324,9 @@ async fn dolt_takes_an_edit_back_with_the_claim_it_was_made_with() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    memory::an_entity_edited_with_a_claim_is_made_whole_or_not_at_all(&DoltMemory::open(
-        pool.clone(),
-    ))
+    memory::an_entity_edited_with_a_claim_is_made_whole_or_not_at_all(
+        &jojobot_adapters::testing::writer_over(&pool).await,
+    )
     .await;
 
     store.stop().await;
@@ -9544,7 +9544,15 @@ async fn the_operators_name_on_a_supplied_record_reads_and_screens_over_the_real
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let supplied = overlay_contract::supplied();
-    let bare = DoltMemory::open(pool.clone()).knowing(supplied.clone());
+    // An edit is decided over the claims State a writer holds, which holds the
+    // supplied records under their supply identities.
+    jojobot_adapters::testing::import_claims_supplying(&pool, &supplied).await;
+    let bare = Folded::new(Arc::new(
+        DoltMemory::open(pool.clone())
+            .journaled()
+            .knowing(supplied.clone()),
+    ));
+    bare.rebuild().await.expect("the image fills");
     overlay_contract::the_operators_own_view(&bare).await;
     let served = Provisioned::new(bare, supplied);
 

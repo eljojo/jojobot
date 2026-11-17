@@ -6,8 +6,8 @@ use jiff::Timestamp;
 use super::super::tests::{apply, body, claim, created, object, replay, write};
 use super::super::{ClaimEvent, ObjectBody, State};
 use super::{
-    ArchiveRequest, EntityRefusal, ProseRequest, prepare_archive, prepare_restore,
-    prepare_set_prose,
+    ArchiveRequest, EntityRefusal, ProseRequest, entity_named, prepare_archive, prepare_restore,
+    prepare_set_prose, prepare_update_entity,
 };
 use crate::memory::numbered::NUMBERS_BY;
 use crate::memory::{Archived, MemoryError};
@@ -314,4 +314,83 @@ fn a_replacement_of_prose_rewrites_only_the_page() {
     assert_eq!(body.metadata["prose"], stored);
     assert!(body.archived, "the archive stays: {body:?}");
     assert_eq!(body.metadata["archived_reason"], "moved away");
+}
+
+fn rename_to(name: &str) -> crate::memory::EntityPatch {
+    crate::memory::EntityPatch {
+        name: Some(name.into()),
+        ..Default::default()
+    }
+}
+
+/// The refusal of each guard of an edit of labels, in the order the rule keeps:
+/// the spelling, the thing (a supplied record is a name nothing stored holds), the
+/// write guard, then the patch itself.
+#[test]
+fn an_edit_of_labels_is_refused_by_the_first_guard_it_meets() {
+    let state = world();
+    let edit = |handle: &str, patch: &crate::memory::EntityPatch| {
+        prepare_update_entity(&state, handle, patch).map(|(events, _)| events)
+    };
+    assert!(matches!(
+        edit("session:alpha", &rename_to("Alpha")),
+        Err(EntityRefusal::Invalid(MemoryError::InvalidSubject(_)))
+    ));
+    assert!(matches!(
+        edit("person:maggie", &rename_to("Maggie")),
+        Err(EntityRefusal::Unknown(name, _)) if name == "person:maggie"
+    ));
+    assert!(matches!(
+        edit("view:loops", &rename_to("Loops")),
+        Err(EntityRefusal::Unknown(name, _)) if name == "view:loops"
+    ));
+    assert!(matches!(
+        edit("person:lisa", &rename_to("Lisa")),
+        Err(EntityRefusal::AlreadyMerged { into, .. }) if into == "person:homer"
+    ));
+    // The write guard is asked before the patch is validated: a label that
+    // collides is blocked even though it is also too long to be kept.
+    let too_long = "Marge".repeat(100);
+    assert!(matches!(
+        edit("person:marge", &rename_to(&too_long)),
+        Err(EntityRefusal::Invalid(MemoryError::InvalidEntity(_)))
+    ));
+    assert!(matches!(
+        edit(
+            "person:marge",
+            &crate::memory::EntityPatch {
+                crm: Some("a b".into()),
+                ..Default::default()
+            }
+        ),
+        Err(EntityRefusal::Invalid(_))
+    ));
+}
+
+/// An edit rewrites only the labels it names, and hands back the thing as it
+/// stands after.
+#[test]
+fn an_edit_of_labels_rewrites_only_what_it_names() {
+    let state = world();
+    let patch = crate::memory::EntityPatch {
+        name: Some("  Marjorie  ".into()),
+        crm: Some("card:1".into()),
+        ..Default::default()
+    };
+    let (events, entity) =
+        prepare_update_entity(&state, "person:marge", &patch).expect("the edit is admitted");
+    assert_eq!(entity.name, "Marjorie");
+    assert_eq!(entity.crm.as_deref(), Some("card:1"));
+    let [ClaimEvent::ObjectRevised { object: key, body }] = events.as_slice() else {
+        panic!("an edit is one revision of the object: {events:?}");
+    };
+    assert_eq!(key, &object("k-marge"));
+    assert_eq!(body.name, "Marjorie");
+    assert_eq!(body.metadata["crm"], "card:1");
+    assert_eq!(body.source, "user-named");
+    assert!(entity_named(&state, "person:marge").is_ok());
+    assert!(matches!(
+        entity_named(&state, "person:maggie"),
+        Err(EntityRefusal::Unknown(..))
+    ));
 }

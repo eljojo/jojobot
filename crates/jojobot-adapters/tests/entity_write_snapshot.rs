@@ -76,7 +76,9 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
         .expect("add_entity ok")
         .written()
         .expect("nothing collides");
-    memory
+    // Edits, prose and archives are decided over the claims State a writer holds.
+    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    writer
         .update_entity(
             &handcart,
             EntityPatch {
@@ -89,7 +91,7 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
         .expect("a rename of the display name")
         .written()
         .expect("nothing collides");
-    memory
+    writer
         .update_entity(
             &handcart,
             EntityPatch {
@@ -102,7 +104,6 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
         .expect("an alias change")
         .written()
         .expect("nothing collides");
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
     writer
         .set_prose(&handcart, "A two-wheeled cart.", Some("mk04"))
         .await

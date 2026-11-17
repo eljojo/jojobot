@@ -40,13 +40,12 @@ use jojobot_domain::memory::{
     Archived, ClaimWrite, Edge, EdgeShape, Entity, EntityId, EntityKind, EntityPatch, Fact,
     FactAddress, FactId, FactPatch, FactStatus, FieldAges, FieldWrite, FormerHandle, Guarded,
     KeyWrite, Memory, MemoryError, Merge, NewEntity, NewFact, Provenance, Receipt, Retraction,
-    Standing, WriteSummary, apply_entity_patch, apply_fact_patch, folded_ages, folded_fields,
-    guard,
+    Standing, WriteSummary, apply_fact_patch, folded_ages, folded_fields, guard,
     kinds::{self, KindSet, NotAKind},
     merge_account,
     must::judge,
-    normalize_content, normalize_details, referenced_by, retraction_of, screen_entity_patch,
-    search, standing_of, stood_after, stood_after_capture,
+    normalize_content, normalize_details, referenced_by, retraction_of, search, standing_of,
+    stood_after, stood_after_capture,
     types::{
         DeclaredType, Displaced, Field, Fold, HeldKindKey, Origin, ValueType, guard_replacement,
         plan_kind_keys, validate_type,
@@ -3096,68 +3095,6 @@ impl DoltMemory {
         }))
     }
 
-    /// **An edit of an entity's own row, in a transaction its caller owns.** The
-    /// caller commits it only when this answers `Written`.
-    /// [`update_entity`](Memory::update_entity) is that, and so is the edit that
-    /// writes a claim in the same act.
-    async fn update_entity_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        handle: &EntityId,
-        patch: EntityPatch,
-    ) -> Result<Guarded<Entity>, MemoryError> {
-        // **A row, never a supplied record.** `update_entity` mutates a stored
-        // row — there is no row to mutate for a record the build supplies, and
-        // finding one here would let an edit turn a shipped record into a
-        // stored one wearing its handle, which is exactly what a caller must
-        // not be able to do (rule 234's own exception).
-        let rows = self.index(tx).await?;
-        let handle = &self.row_handle(tx, handle).await?;
-        let Some(mut entity) = rows.iter().find(|e| &e.id == handle).cloned() else {
-            return Err(MemoryError::UnknownEntity {
-                attempted: handle.to_string(),
-                nearest: self.nearest(tx, handle, &rows).await?,
-            });
-        };
-        // A forwarding row takes no edit, as it takes no archive, restore or rename.
-        if let Some(refused) = jojobot_domain::memory::already_merged(handle, &entity) {
-            return Err(refused);
-        }
-        // **The screen alone reads the wider set** — rows plus what the build
-        // supplies — so a rename that collides with a supplied record is
-        // caught exactly as one against a stored record is.
-        let known = self.extend_with_supplied(tx, rows).await?;
-        // Changing what an entity is CALLED is an entity-touching write, so it
-        // faces the same gate — display name and aliases alike.
-        if let guard::Decision::Block(candidates) = screen_entity_patch(&entity, &patch, &known) {
-            return Ok(Guarded::Blocked {
-                attempted: handle.clone(),
-                candidates,
-            });
-        }
-        apply_entity_patch(&mut entity, &patch)?;
-        // **The badge rides on the record this edit was read from**, and
-        // `write_entity` carries the row's own across — so the answer already
-        // says what the row says and nothing has to put it back.
-        //
-        // **`entity.parent` came off `index`, which serves the handle**
-        // (rule 268). `EntityPatch` carries no field that could have changed
-        // it, so it is resolved back to the badge here before the row is
-        // written — or every metadata edit would quietly turn a badge-keyed
-        // parent back into a handle.
-        let stored = self.stored_form(tx, &entity).await?;
-        write_entity(
-            tx,
-            &self.draw,
-            &stored,
-            &self.clock,
-            self.journal(),
-            patch.session.as_deref(),
-        )
-        .await?;
-        Ok(Guarded::Written(entity))
-    }
-
     /// **What the rules of the declared types found besides a refusal.** A rule
     /// that cannot be read does not refuse a write, and the type is named in the
     /// log so the damage is seen. A claim a written reason lifted is
@@ -5733,17 +5670,7 @@ impl Memory for DoltMemory {
         handle: &EntityId,
         patch: EntityPatch,
     ) -> Result<Guarded<Entity>, MemoryError> {
-        validate_write_subject_in(&self.own_kinds().await?, handle)?;
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let edited = self.update_entity_in(&mut tx, handle, patch).await?;
-        if let Guarded::Written(entity) = &edited {
-            super::requests::commit(tx, &self.clock, || {
-                serde_json::json!({ "handle": entity.id.to_string() }).to_string()
-            })
-            .await
-            .map_err(store)?;
-        }
-        Ok(edited)
+        self.update_on_the_log(handle, patch).await
     }
 
     async fn update_entity_with_claim(
@@ -5763,21 +5690,13 @@ impl Memory for DoltMemory {
         // **One transaction for both writes.** A refusal or a block of the claim
         // returns before the commit, so the edit is never stored without it.
         let mut tx = self.pool.begin().await.map_err(store)?;
+        let seam = self.entity_seam().await?;
         let entity = if patch == EntityPatch::default() {
             // A call that names no change to the entity writes no row of its own:
             // the claim is the whole of it.
-            let rows = self.index(&mut tx).await?;
-            match rows.iter().find(|e| &e.id == handle) {
-                Some(entity) => entity.clone(),
-                None => {
-                    return Err(MemoryError::UnknownEntity {
-                        attempted: handle.to_string(),
-                        nearest: self.nearest(&mut tx, handle, &rows).await?,
-                    });
-                }
-            }
+            Self::entity_unchanged(&seam, handle)?
         } else {
-            match self.update_entity_in(&mut tx, handle, patch).await? {
+            match self.edit_in(&mut tx, &seam, handle, &patch).await? {
                 Guarded::Written(entity) => entity,
                 Guarded::Blocked {
                     attempted,
