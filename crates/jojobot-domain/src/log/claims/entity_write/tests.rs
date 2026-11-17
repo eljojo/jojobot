@@ -5,7 +5,10 @@ use jiff::Timestamp;
 
 use super::super::tests::{apply, body, claim, created, object, replay, write};
 use super::super::{ClaimEvent, ObjectBody, State};
-use super::{ArchiveRequest, EntityRefusal, prepare_archive, prepare_restore};
+use super::{
+    ArchiveRequest, EntityRefusal, ProseRequest, prepare_archive, prepare_restore,
+    prepare_set_prose,
+};
 use crate::memory::numbered::NUMBERS_BY;
 use crate::memory::{Archived, MemoryError};
 
@@ -256,4 +259,59 @@ fn a_former_handle_is_refused_and_a_held_number_names_its_member() {
         prepare_archive(&numbered, &archive("person:marge/8", "why"), at()),
         Err(EntityRefusal::Unknown(name, _)) if name == "person:marge/8"
     ));
+}
+
+fn prose(handle: &str, words: &str) -> ProseRequest {
+    ProseRequest {
+        handle: handle.into(),
+        prose: words.into(),
+    }
+}
+
+/// The refusal of each guard of a replacement of prose, in the order the rule
+/// keeps: the words before the lookup, then the thing.
+#[test]
+fn a_replacement_of_prose_is_refused_by_the_first_guard_it_meets() {
+    let state = world();
+    assert!(matches!(
+        prepare_set_prose(&state, &prose("session:alpha", "words")),
+        Err(EntityRefusal::Invalid(MemoryError::InvalidSubject(_)))
+    ));
+    // The words are judged before the thing is looked up.
+    assert!(matches!(
+        prepare_set_prose(&state, &prose("person:maggie", "   ")),
+        Err(EntityRefusal::Invalid(MemoryError::InvalidEntity(_)))
+    ));
+    assert!(matches!(
+        prepare_set_prose(&state, &prose("person:maggie", "words")),
+        Err(EntityRefusal::Unknown(name, _)) if name == "person:maggie"
+    ));
+    // A record the build supplies holds no page, and is a name nothing stored holds.
+    assert!(matches!(
+        prepare_set_prose(&state, &prose("view:loops", "words")),
+        Err(EntityRefusal::Unknown(name, _)) if name == "view:loops"
+    ));
+    assert!(matches!(
+        prepare_set_prose(&state, &prose("person:lisa", "words")),
+        Err(EntityRefusal::AlreadyMerged { into, .. }) if into == "person:homer"
+    ));
+}
+
+/// The page is replaced whole by the text as the store keeps it, which is handed
+/// back; nothing else of the object changes, and an archived thing takes one.
+#[test]
+fn a_replacement_of_prose_rewrites_only_the_page() {
+    let (events, stored) = prepare_set_prose(
+        &archived_world(),
+        &prose("person:marge", "  A page.\r\nTwo.  "),
+    )
+    .expect("a page is admitted");
+    assert_eq!(stored, "A page.\nTwo.");
+    let [ClaimEvent::ObjectRevised { object: key, body }] = events.as_slice() else {
+        panic!("a page is one revision of the object: {events:?}");
+    };
+    assert_eq!(key, &object("k-marge"));
+    assert_eq!(body.metadata["prose"], stored);
+    assert!(body.archived, "the archive stays: {body:?}");
+    assert_eq!(body.metadata["archived_reason"], "moved away");
 }

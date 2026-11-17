@@ -602,7 +602,8 @@ async fn an_entity_keeps_its_badge_through_every_rewrite() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    // Entity writes are decided over the claims State a writer holds.
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
     let badge = |handle: &str| {
         let pool = pool.clone();
@@ -2742,7 +2743,7 @@ async fn the_real_store_keeps_the_operators_half_and_not_the_builds() {
 
     const SHIPPED: &str = "You answer in one line unless asked otherwise.";
     let bot = EntityId("bot:gamma".into());
-    let bare = DoltMemory::open(pool.clone());
+    let bare = jojobot_adapters::testing::writer_over(&pool).await;
     bare.add_entity(jojobot_domain::memory::NewEntity::new(
         bot.clone(),
         "Gamma",
@@ -5211,6 +5212,7 @@ async fn write_summary_answers_the_real_store() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
+    // The empty store is read before a writer opens over it.
     let memory = DoltMemory::open(pool.clone());
 
     let empty = memory
@@ -5280,6 +5282,10 @@ async fn write_summary_answers_the_real_store() {
         "capture must not move the entity half"
     );
 
+    // The entity writes from here are decided over the claims State a writer
+    // holds, which is told of what the rows hold now.
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+
     // `set_prose` moves the entity half.
     memory
         .set_prose(&homer, "a page somebody wrote", None)
@@ -5333,9 +5339,7 @@ async fn write_summary_answers_the_real_store() {
         .await
         .expect("write_summary ok")
         .expect("the signal");
-    // Decided over the claims State a writer holds, which now knows the thing.
-    jojobot_adapters::testing::writer_over(&pool)
-        .await
+    memory
         .archive_entity(&alpha, "a mistaken write", None)
         .await
         .expect("archive_entity ok");

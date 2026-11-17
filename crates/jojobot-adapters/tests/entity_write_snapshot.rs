@@ -102,11 +102,11 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
         .expect("an alias change")
         .written()
         .expect("nothing collides");
-    memory
+    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    writer
         .set_prose(&handcart, "A two-wheeled cart.", Some("mk04"))
         .await
         .expect("a prose edit");
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
     writer
         .archive_entity(&handcart, "sold", Some("mk05"))
         .await

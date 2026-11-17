@@ -12,7 +12,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::claims::entity_write::{
-    ArchiveRequest, EntityRefusal, prepare_archive, prepare_restore,
+    ArchiveRequest, EntityRefusal, ProseRequest, prepare_archive, prepare_restore,
+    prepare_set_prose,
 };
 use jojobot_domain::log::claims::import::live;
 use jojobot_domain::log::claims::{ClaimEvent, ObjectBody};
@@ -58,6 +59,14 @@ impl DoltMemory {
                     .ok_or_else(|| {
                         MemoryError::Store("an admitted object wears no handle".to_string())
                     })?;
+                // **The page is the object's, so the row takes it before the version
+                // is kept**, which reads the row back.
+                sqlx::query("UPDATE entity SET prose = ? WHERE id = ?")
+                    .bind(body.metadata.get("prose").map_or("", String::as_str))
+                    .bind(entity.id.as_str())
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(store)?;
                 write_entity_row(tx, &self.draw, &entity, &self.clock, session).await?;
                 let stamped: Option<String> = sqlx::query_scalar(
                     "SELECT written_at FROM entity_write WHERE entity = ? \
@@ -117,6 +126,37 @@ impl DoltMemory {
         .await
         .map_err(store)?;
         Self::entity_after(&seam, &handle)
+    }
+
+    pub(super) async fn set_prose_on_the_log(
+        &self,
+        id: &EntityId,
+        prose: &str,
+        session: Option<&str>,
+    ) -> Result<String, MemoryError> {
+        validate_write_subject_in(&self.own_kinds().await?, id)?;
+        let mut tx = self.pool.begin().await.map_err(store)?;
+        let seam = self.entity_seam().await?;
+        let at = self.clock.now();
+        let request = ProseRequest {
+            handle: id.to_string(),
+            prose: prose.to_string(),
+        };
+        let (handle, (events, stored)) = seam
+            .read_claims(|state| {
+                prepare_set_prose(state, &request)
+                    .map(|decided| (handle_of_revision(state, &decided.0), decided))
+            })
+            .map_err(EntityRefusal::error)?;
+        let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
+        self.write_entity_events(&mut tx, &seam, events, at, session)
+            .await?;
+        super::super::requests::commit(tx, &self.clock, || {
+            serde_json::json!({ "handle": handle.to_string() }).to_string()
+        })
+        .await
+        .map_err(store)?;
+        Ok(stored)
     }
 
     pub(super) async fn restore_on_the_log(

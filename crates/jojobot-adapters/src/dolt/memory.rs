@@ -45,14 +45,14 @@ use jojobot_domain::memory::{
     kinds::{self, KindSet, NotAKind},
     merge_account,
     must::judge,
-    normalize_content, normalize_details, normalize_prose, referenced_by, retraction_of,
-    screen_entity_patch, search, standing_of, stood_after, stood_after_capture,
+    normalize_content, normalize_details, referenced_by, retraction_of, screen_entity_patch,
+    search, standing_of, stood_after, stood_after_capture,
     types::{
         DeclaredType, Displaced, Field, Fold, HeldKindKey, Origin, ValueType, guard_replacement,
         plan_kind_keys, validate_type,
     },
     validate_edge, validate_entity, validate_kind_declaration, validate_new_fact_in,
-    validate_prose, validate_subject_in, validate_write_subject_in, writes_of,
+    validate_subject_in, validate_write_subject_in, writes_of,
 };
 use sqlx::{AssertSqlSafe, MySql, MySqlPool, Row, Transaction};
 
@@ -7251,45 +7251,7 @@ impl Memory for DoltMemory {
         prose: &str,
         session: Option<&str>,
     ) -> Result<String, MemoryError> {
-        validate_write_subject_in(&self.own_kinds().await?, entity)?;
-        validate_prose(prose)?;
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let index = self.index(&mut tx).await?;
-        // Never creates: a handle that names nothing is a miss with its near
-        // candidates, exactly as it is for every other verb here.
-        let Some(row) = index.iter().find(|e| &e.id == entity) else {
-            return Err(MemoryError::UnknownEntity {
-                attempted: entity.to_string(),
-                nearest: self.nearest(&mut tx, entity, &index).await?,
-            });
-        };
-        // A forwarding row takes no page, as it takes no archive, restore or rename.
-        if let Some(refused) = jojobot_domain::memory::already_merged(entity, row) {
-            return Err(refused);
-        }
-        let stored = normalize_prose(prose);
-        sqlx::query("UPDATE entity SET prose = ? WHERE id = ?")
-            .bind(&stored)
-            .bind(entity.as_str())
-            .execute(&mut *tx)
-            .await
-            .map_err(store)?;
-        append_entity_write(&mut tx, entity, &self.clock, session).await?;
-        entity_events::emit_object_write(
-            &mut tx,
-            entity,
-            entity_events::Change::Revised,
-            &self.clock,
-            self.journal(),
-            session,
-        )
-        .await?;
-        super::requests::commit(tx, &self.clock, || {
-            serde_json::json!({ "handle": entity.to_string() }).to_string()
-        })
-        .await
-        .map_err(store)?;
-        Ok(stored)
+        self.set_prose_on_the_log(entity, prose, session).await
     }
 
     /// **An entity is its own document here**, so its handle is the honest

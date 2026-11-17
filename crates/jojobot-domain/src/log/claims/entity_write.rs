@@ -12,6 +12,9 @@
 //! 2. the thing: a build-supplied record, then a name nothing holds, then a thing
 //!    folded into another;
 //! 3. the state the write needs: not archived yet (archive), archived (restore).
+//!
+//! A replacement of prose is judged as an archive is, with its own words in place
+//! of the reason.
 
 use jiff::Timestamp;
 
@@ -25,6 +28,8 @@ use crate::memory::{self, Archived, EntityId, MemoryError};
 /// the reason and the moment of the archive.
 const ARCHIVED_REASON: &str = "archived_reason";
 const ARCHIVED_AT: &str = "archived_at";
+/// The metadata key that holds the prose of the page.
+const PROSE: &str = "prose";
 
 /// **One archive, as the caller asks it.** `handle` is the spelling the caller
 /// typed.
@@ -81,7 +86,7 @@ struct Found<'a> {
 /// holds names that member, and every other spelling is kept as sent. A former
 /// handle names nothing here, so a caller is not told a thing was written under
 /// a name it no longer wears.
-fn named<'a>(state: &'a State, spelling: &str) -> Option<&'a ObjectId> {
+fn named<'a>(state: &'a State, spelling: &str, by_number: bool) -> Option<&'a ObjectId> {
     let own = state
         .addresses
         .get(spelling)
@@ -92,17 +97,21 @@ fn named<'a>(state: &'a State, spelling: &str) -> Option<&'a ObjectId> {
         // The collection may itself be a number a member holds: a nested address.
         let container = state
             .resolve(collection.as_str())
-            .or_else(|| named(state, collection.as_str()))?;
+            .or_else(|| named(state, collection.as_str(), true))?;
         let key = state.numbers_by(container)?;
         state.numbered_member(container, &key, number)
     };
-    own.or_else(numbered)
+    own.or_else(|| by_number.then(numbered).flatten())
 }
 
 /// **Find the thing a write names.** A stored thing only: a record the build
 /// supplies has no row, and a thing folded into another is not written.
-fn locate<'a>(state: &'a State, spelling: &str) -> Result<Found<'a>, EntityRefusal> {
-    let Some(object) = named(state, spelling) else {
+fn locate<'a>(
+    state: &'a State,
+    spelling: &str,
+    by_number: bool,
+) -> Result<Found<'a>, EntityRefusal> {
+    let Some(object) = named(state, spelling, by_number) else {
         return Err(EntityRefusal::Unknown(
             spelling.to_string(),
             candidates::of(state, spelling),
@@ -151,7 +160,7 @@ pub fn prepare_archive(
 ) -> Result<Vec<ClaimEvent>, EntityRefusal> {
     unwritable(&request.handle)?;
     memory::validate_field("reason", &request.reason).map_err(EntityRefusal::Invalid)?;
-    let found = locate(state, &request.handle)?;
+    let found = locate(state, &request.handle, true)?;
     if found.body.archived {
         return Err(EntityRefusal::AlreadyArchived(found.handle.to_string()));
     }
@@ -174,7 +183,7 @@ pub fn prepare_restore(
     handle: &str,
 ) -> Result<(Vec<ClaimEvent>, Archived), EntityRefusal> {
     unwritable(handle)?;
-    let found = locate(state, handle)?;
+    let found = locate(state, handle, true)?;
     if !found.body.archived {
         return Err(EntityRefusal::NotArchived(found.handle.to_string()));
     }
@@ -192,6 +201,45 @@ pub fn prepare_restore(
             body,
         }],
         Archived { reason, at },
+    ))
+}
+
+/// **One replacement of a thing's prose, as the caller asks it.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProseRequest {
+    pub handle: String,
+    pub prose: String,
+}
+
+/// **Decide a replacement of prose.** The object is rewritten holding the prose
+/// as the store keeps it, and that text is handed back. The handle is the exact
+/// one the thing wears: a number a member holds is not a page to write. A record
+/// the build supplies has no row to hold a page, so it is a name nothing stored
+/// holds.
+pub fn prepare_set_prose(
+    state: &State,
+    request: &ProseRequest,
+) -> Result<(Vec<ClaimEvent>, String), EntityRefusal> {
+    unwritable(&request.handle)?;
+    memory::validate_prose(&request.prose).map_err(EntityRefusal::Invalid)?;
+    let found = match locate(state, &request.handle, false) {
+        Err(EntityRefusal::Supplied(handle)) => {
+            return Err(EntityRefusal::Unknown(
+                handle,
+                candidates::of(state, &request.handle),
+            ));
+        }
+        found => found?,
+    };
+    let stored = memory::normalize_prose(&request.prose);
+    let mut body = found.body.clone();
+    body.metadata.insert(PROSE.into(), stored.clone());
+    Ok((
+        vec![ClaimEvent::ObjectRevised {
+            object: found.object,
+            body,
+        }],
+        stored,
     ))
 }
 
