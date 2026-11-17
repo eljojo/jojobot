@@ -1,0 +1,5 @@
+# Read once at deploy-9.2.4: the same change recorded on that tag, kept as
+# at-deploy-9.2.4.patch. It was applied to the tag and counted, never compiled.
+# Read it again: bar benchmark deploy-9.2.4 --patch crates/jojobot-bar/benchmark/at-deploy-9.2.4.patch
+files=31
+lines=183

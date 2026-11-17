@@ -1,0 +1,1014 @@
+diff --git a/crates/jojobot-adapters/migrations/0127_fact_kiln_label.sql b/crates/jojobot-adapters/migrations/0127_fact_kiln_label.sql
+new file mode 100644
+index 000000000..29b49c6f2
+--- /dev/null
++++ b/crates/jojobot-adapters/migrations/0127_fact_kiln_label.sql
+@@ -0,0 +1,5 @@
++-- A free-text label a caller may give a claim.
++--
++-- **Nullable, and it starts empty on every existing row.** A row written before
++-- this column existed carried no label and reads back without one.
++ALTER TABLE fact ADD COLUMN kiln_label VARCHAR(255) NULL;
+diff --git a/crates/jojobot-adapters/migrations/0128_fact_write_kiln_label.sql b/crates/jojobot-adapters/migrations/0128_fact_write_kiln_label.sql
+new file mode 100644
+index 000000000..da3da4e0f
+--- /dev/null
++++ b/crates/jojobot-adapters/migrations/0128_fact_write_kiln_label.sql
+@@ -0,0 +1,5 @@
++-- The same column on the substrate, because every write carries the whole
++-- claim — see 0053_fact_write_happened_through.
++--
++-- **Nullable and unfilled**, for the reason the claim's own column is.
++ALTER TABLE fact_write ADD COLUMN kiln_label VARCHAR(255) NULL;
+diff --git a/crates/jojobot-adapters/src/claims_capture/tests.rs b/crates/jojobot-adapters/src/claims_capture/tests.rs
+index c1f73084e..c801f1a3d 100644
+--- a/crates/jojobot-adapters/src/claims_capture/tests.rs
++++ b/crates/jojobot-adapters/src/claims_capture/tests.rs
+@@ -124,6 +124,7 @@ fn seeded() -> Vec<Event<ClaimEvent>> {
+                     recorded_at: date(2026, 4, 1),
+                     happened_at: None,
+                     happened_through: None,
++                    kiln_label: None,
+                     stale_after: None,
+                     edge: None,
+                     derived_from: None,
+@@ -161,6 +162,7 @@ fn request(subject: &str, record: &str) -> CaptureRequest {
+             recorded_at: date(2026, 4, 19),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             stale_after: None,
+             receipt: None,
+             app: None,
+diff --git a/crates/jojobot-adapters/src/claims_log/codec.rs b/crates/jojobot-adapters/src/claims_log/codec.rs
+index becb05370..820b8155a 100644
+--- a/crates/jojobot-adapters/src/claims_log/codec.rs
++++ b/crates/jojobot-adapters/src/claims_log/codec.rs
+@@ -79,6 +79,7 @@ struct ClaimBodyWire {
+     recorded_at: Date,
+     happened_at: Option<Date>,
+     happened_through: Option<Date>,
++    kiln_label: Option<String>,
+     stale_after: Option<Date>,
+     edge: Option<(String, ObjectId)>,
+     derived_from: Option<RecordId>,
+@@ -341,6 +342,7 @@ fn claim_wire(claim: &ClaimBody) -> ClaimBodyWire {
+         recorded_at: claim.recorded_at,
+         happened_at: claim.happened_at,
+         happened_through: claim.happened_through,
++        kiln_label: claim.kiln_label.clone(),
+         stale_after: claim.stale_after,
+         edge: claim.edge.clone(),
+         derived_from: claim.derived_from.clone(),
+@@ -364,6 +366,7 @@ fn claim_of(wire: ClaimBodyWire) -> ClaimBody {
+         recorded_at: wire.recorded_at,
+         happened_at: wire.happened_at,
+         happened_through: wire.happened_through,
++        kiln_label: wire.kiln_label,
+         stale_after: wire.stale_after,
+         edge: wire.edge,
+         derived_from: wire.derived_from,
+diff --git a/crates/jojobot-adapters/src/claims_log/codec_tests.rs b/crates/jojobot-adapters/src/claims_log/codec_tests.rs
+index a978a5ede..7c94294b5 100644
+--- a/crates/jojobot-adapters/src/claims_log/codec_tests.rs
++++ b/crates/jojobot-adapters/src/claims_log/codec_tests.rs
+@@ -63,6 +63,7 @@ fn claim() -> ClaimBody {
+         recorded_at: date(2026, 11, 5),
+         happened_at: Some(date(2026, 11, 1)),
+         happened_through: Some(date(2026, 11, 2)),
++        kiln_label: Some("first-glaze".into()),
+         stale_after: Some(date(2026, 12, 1)),
+         edge: Some(("about".into(), object("k2"))),
+         derived_from: Some(record("r0")),
+@@ -391,6 +392,7 @@ fn the_stored_payload_of_every_shape_is_pinned() {
+         "content": "likes donuts", "derived_from": "r0", "details": "since the wedding",
+         "edge": ["about", "k2"], "happened_at": "2026-11-01", "happened_through": "2026-11-02",
+         "home": "k1", "inserted_at": "2026-11-05T01:00:00Z", "label": "f1",
++        "kiln_label": "first-glaze",
+         "provenance": "testimony",
+         "receipt": {"confirmed": {"at": "message m1", "on": "2026-11-05"}},
+         "recorded_at": "2026-11-05", "refs": ["k3"], "stale_after": "2026-12-01",
+diff --git a/crates/jojobot-adapters/src/dolt/memory.rs b/crates/jojobot-adapters/src/dolt/memory.rs
+index ec1c85004..fe2782fc0 100644
+--- a/crates/jojobot-adapters/src/dolt/memory.rs
++++ b/crates/jojobot-adapters/src/dolt/memory.rs
+@@ -2069,6 +2069,7 @@ impl DoltMemory {
+             recorded_at: account.recorded_at,
+             happened_at: account.happened_at,
+             happened_through: account.happened_through,
++            kiln_label: account.kiln_label,
+             edge: account.edge,
+             fields: account.fields,
+             refs: account.refs,
+@@ -2366,6 +2367,7 @@ impl DoltMemory {
+             recorded_at: account.recorded_at,
+             happened_at: account.happened_at,
+             happened_through: account.happened_through,
++            kiln_label: account.kiln_label,
+             edge: account.edge,
+             fields: account.fields,
+             refs: account.refs,
+@@ -3569,6 +3571,7 @@ impl DoltMemory {
+             recorded_at: fact.recorded_at,
+             happened_at: fact.happened_at,
+             happened_through: fact.happened_through,
++            kiln_label: fact.kiln_label,
+             edge,
+             fields: fact.fields,
+             refs,
+@@ -4836,10 +4839,10 @@ impl DoltMemory {
+     ) -> Result<(), MemoryError> {
+         sqlx::query(
+             "REPLACE INTO fact (entity, id, content, details, provenance, standing, status,
+-                                recorded_at, happened_at, happened_through, edge_shape,
+-                                edge_object, derived_from, derived_from_id, inserted_at,
+-                                stale_after, receipt, app_stamp)
+-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
++                                recorded_at, happened_at, happened_through, kiln_label,
++                                edge_shape, edge_object, derived_from, derived_from_id,
++                                inserted_at, stale_after, receipt, app_stamp)
++             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         )
+         .bind(fact.home.as_str())
+         .bind(fact.id.as_str())
+@@ -4851,6 +4854,7 @@ impl DoltMemory {
+         .bind(fact.recorded_at.to_string())
+         .bind(fact.happened_at.map(|d| d.to_string()))
+         .bind(fact.happened_through.map(|d| d.to_string()))
++        .bind(fact.kiln_label.as_deref())
+         .bind(fact.edge.as_ref().map(|e| e.shape.as_token()))
+         .bind(fact.edge.as_ref().map(|e| e.object.as_str()))
+         .bind(fact.derived_from.as_ref().map(|d| d.home.as_str()))
+@@ -4967,12 +4971,12 @@ impl DoltMemory {
+         sqlx::query(
+             "INSERT INTO fact_write (entity, fact_id, ordinal, content, details, provenance,
+                                      standing, status, recorded_at, happened_at,
+-                                     happened_through, edge_shape,
++                                     happened_through, kiln_label, edge_shape,
+                                      edge_object,
+                                      derived_from, derived_from_id, inserted_at, stale_after,
+                                      written_at, session, refs, stands_for, receipt, app_stamp,
+                                      bot)
+-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
++             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         )
+         .bind(fact.home.as_str())
+         .bind(fact.id.as_str())
+@@ -4985,6 +4989,7 @@ impl DoltMemory {
+         .bind(fact.recorded_at.to_string())
+         .bind(fact.happened_at.map(|d| d.to_string()))
+         .bind(fact.happened_through.map(|d| d.to_string()))
++        .bind(fact.kiln_label.as_deref())
+         .bind(fact.edge.as_ref().map(|e| e.shape.as_token()))
+         .bind(fact.edge.as_ref().map(|e| e.object.as_str()))
+         .bind(fact.derived_from.as_ref().map(|d| d.home.as_str()))
+@@ -5199,8 +5204,8 @@ fn written_keys(fact: &Fact) -> Vec<(String, Option<String>)> {
+ /// The columns a fact reads back from, in one place so every read takes the
+ /// same ones.
+ const FACT_COLUMNS: &str = "entity, id, content, details, provenance, standing, status, \
+-                            recorded_at, happened_at, happened_through, edge_shape, edge_object, \
+-                            derived_from, derived_from_id, \
++                            recorded_at, happened_at, happened_through, kiln_label, edge_shape, \
++                            edge_object, derived_from, derived_from_id, \
+                             inserted_at, stale_after, receipt, app_stamp";
+ 
+ /// The same columns off the write table, with its key aliased to what
+@@ -5208,7 +5213,7 @@ const FACT_COLUMNS: &str = "entity, id, content, details, provenance, standing,
+ /// second assembler would be a second place for the row shape to drift.
+ const FACT_WRITE_COLUMNS: &str = "w.entity, w.fact_id AS id, w.content, w.details, w.provenance, \
+                                   w.standing, w.status, w.recorded_at, w.happened_at, \
+-                                  w.happened_through, \
++                                  w.happened_through, w.kiln_label, \
+                                   w.edge_shape, \
+                                   w.edge_object, w.derived_from, w.derived_from_id, \
+                                   w.inserted_at, w.stale_after, w.receipt, w.app_stamp";
+@@ -5471,6 +5476,9 @@ fn fact_from(
+             .try_get::<Option<String>, _>("happened_through")
+             .map_err(store)?
+             .and_then(|day| day.parse().ok()),
++        kiln_label: row
++            .try_get::<Option<String>, _>("kiln_label")
++            .map_err(store)?,
+         edge,
+         fields,
+         refs,
+diff --git a/crates/jojobot-adapters/src/dolt/memory/import_rows.rs b/crates/jojobot-adapters/src/dolt/memory/import_rows.rs
+index d4694308c..04fe7e4a9 100644
+--- a/crates/jojobot-adapters/src/dolt/memory/import_rows.rs
++++ b/crates/jojobot-adapters/src/dolt/memory/import_rows.rs
+@@ -810,6 +810,7 @@ impl DoltMemory {
+             recorded_at: fact.recorded_at,
+             happened_at: fact.happened_at,
+             happened_through: fact.happened_through,
++            kiln_label: fact.kiln_label.clone(),
+             stale_after: fact.stale_after,
+             edge,
+             derived_from,
+diff --git a/crates/jojobot-adapters/src/dolt/memory/row_writer.rs b/crates/jojobot-adapters/src/dolt/memory/row_writer.rs
+index 86da85d0e..d311ca167 100644
+--- a/crates/jojobot-adapters/src/dolt/memory/row_writer.rs
++++ b/crates/jojobot-adapters/src/dolt/memory/row_writer.rs
+@@ -195,6 +195,7 @@ fn fact_of(seam: &Arc<Seam>, claim: &ClaimBody) -> Fact {
+         recorded_at: claim.recorded_at,
+         happened_at: claim.happened_at,
+         happened_through: claim.happened_through,
++        kiln_label: claim.kiln_label.clone(),
+         edge: claim.edge.as_ref().and_then(|(shape, object)| {
+             Some(Edge {
+                 shape: EdgeShape::from_token(shape)?,
+diff --git a/crates/jojobot-adapters/src/dolt/migrate.rs b/crates/jojobot-adapters/src/dolt/migrate.rs
+index 12cce61f2..d35bb2153 100644
+--- a/crates/jojobot-adapters/src/dolt/migrate.rs
++++ b/crates/jojobot-adapters/src/dolt/migrate.rs
+@@ -930,6 +930,16 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
+         sql: include_str!("../../migrations/0126_event_log_snapshots_leave.sql"),
+         leaves: Leaves::NoRows("event_log", "slot LIKE 'snapshot:%'"),
+     },
++    Migration {
++        version: "0127_fact_kiln_label",
++        sql: include_str!("../../migrations/0127_fact_kiln_label.sql"),
++        leaves: Leaves::Column("fact", "kiln_label"),
++    },
++    Migration {
++        version: "0128_fact_write_kiln_label",
++        sql: include_str!("../../migrations/0128_fact_write_kiln_label.sql"),
++        leaves: Leaves::Column("fact_write", "kiln_label"),
++    },
+ ];
+ 
+ /// **The tables derived from the log**, which no commit holds. The runner names each in
+diff --git a/crates/jojobot-adapters/src/dolt/migrate/tests.rs b/crates/jojobot-adapters/src/dolt/migrate/tests.rs
+index e6e6a2cd6..d08fe41b8 100644
+--- a/crates/jojobot-adapters/src/dolt/migrate/tests.rs
++++ b/crates/jojobot-adapters/src/dolt/migrate/tests.rs
+@@ -167,6 +167,8 @@ const ALL_VERSIONS: &[&str] = &[
+     "0124_field_write_live_clear",
+     "0125_log_snapshot",
+     "0126_event_log_snapshots_leave",
++    "0127_fact_kiln_label",
++    "0128_fact_write_kiln_label",
+ ];
+ 
+ /// **The versions a start on a fresh store records and does not issue.** An
+diff --git a/crates/jojobot-adapters/src/ledger_seam/generation_tests.rs b/crates/jojobot-adapters/src/ledger_seam/generation_tests.rs
+index 8abd14174..334daf821 100644
+--- a/crates/jojobot-adapters/src/ledger_seam/generation_tests.rs
++++ b/crates/jojobot-adapters/src/ledger_seam/generation_tests.rs
+@@ -96,6 +96,7 @@ fn spec(
+                 recorded_at: date(2026, 4, 19),
+                 happened_at: None,
+                 happened_through: None,
++                kiln_label: None,
+                 stale_after: None,
+                 edge: None,
+                 derived_from: None,
+diff --git a/crates/jojobot-adapters/src/ledger_seam/import_tests.rs b/crates/jojobot-adapters/src/ledger_seam/import_tests.rs
+index f91ed73a8..32932a2d0 100644
+--- a/crates/jojobot-adapters/src/ledger_seam/import_tests.rs
++++ b/crates/jojobot-adapters/src/ledger_seam/import_tests.rs
+@@ -251,6 +251,7 @@ async fn a_restarted_seam_holds_the_state_the_first_one_held() {
+                 recorded_at: jiff::civil::date(2026, 11, 5),
+                 happened_at: None,
+                 happened_through: None,
++                kiln_label: None,
+                 stale_after: None,
+                 edge: None,
+                 derived_from: None,
+diff --git a/crates/jojobot-adapters/src/search.rs b/crates/jojobot-adapters/src/search.rs
+index e78fa149c..aee467ea4 100644
+--- a/crates/jojobot-adapters/src/search.rs
++++ b/crates/jojobot-adapters/src/search.rs
+@@ -87,7 +87,7 @@ enum Payload {
+         doc_id: String,
+     },
+     Fact {
+-        fact: Fact,
++        fact: Box<Fact>,
+     },
+     Prose {
+         doc_id: String,
+@@ -1605,7 +1605,7 @@ impl FullTextIndex {
+                 f.status => fact.status.as_token(),
+                 f.provenance => fact.provenance.as_token(),
+                 f.standing => fact.standing.as_token(),
+-                f.payload => payload_json(&Payload::Fact { fact: fact.clone() })?,
++                f.payload => payload_json(&Payload::Fact { fact: Box::new(fact.clone()) })?,
+             );
+             if fact.status == FactStatus::Archived && taken_back.contains(fact.id.as_str()) {
+                 document.add_text(f.retracted, "yes");
+@@ -2231,7 +2231,7 @@ impl Payload {
+                 home: resolve(mirror, &fact.home),
+                 source: standing_of(mirror, fact.derived_from.as_ref()),
+                 superseded_by: superseded_by(mirror, &fact),
+-                fact: Box::new(fact),
++                fact,
+             },
+             Payload::Prose {
+                 doc_id,
+diff --git a/crates/jojobot-adapters/src/search/tests.rs b/crates/jojobot-adapters/src/search/tests.rs
+index 7f24fab72..256f414c5 100644
+--- a/crates/jojobot-adapters/src/search/tests.rs
++++ b/crates/jojobot-adapters/src/search/tests.rs
+@@ -854,6 +854,7 @@ fn fact(home: &str, id: &str, content: &str, on: jiff::civil::Date) -> Fact {
+         recorded_at: on,
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         edge: None,
+         fields: Default::default(),
+         refs: Vec::new(),
+@@ -4475,6 +4476,7 @@ impl Memory for Scanned {
+             recorded_at: fact.recorded_at,
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             edge: fact.edge,
+             fields: fact.fields,
+             refs: fact.refs,
+@@ -4701,6 +4703,7 @@ fn ferret() -> NewFact {
+         recorded_at: date(2026, 1, 1),
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         edge: None,
+         fields: Default::default(),
+         refs: Vec::new(),
+diff --git a/crates/jojobot-domain/src/log/claims.rs b/crates/jojobot-domain/src/log/claims.rs
+index 9e8757cad..16f0ddde8 100644
+--- a/crates/jojobot-domain/src/log/claims.rs
++++ b/crates/jojobot-domain/src/log/claims.rs
+@@ -150,6 +150,7 @@ pub struct ClaimBody {
+     pub recorded_at: Date,
+     pub happened_at: Option<Date>,
+     pub happened_through: Option<Date>,
++    pub kiln_label: Option<String>,
+     pub stale_after: Option<Date>,
+     /// The edge's shape and the object it points at.
+     pub edge: Option<(String, ObjectId)>,
+diff --git a/crates/jojobot-domain/src/log/claims/emit.rs b/crates/jojobot-domain/src/log/claims/emit.rs
+index d7279185f..eb8afbf26 100644
+--- a/crates/jojobot-domain/src/log/claims/emit.rs
++++ b/crates/jojobot-domain/src/log/claims/emit.rs
+@@ -68,6 +68,7 @@ pub fn claim_body(fact: &Fact, served: Served) -> ClaimBody {
+         recorded_at: fact.recorded_at,
+         happened_at: fact.happened_at,
+         happened_through: fact.happened_through,
++        kiln_label: fact.kiln_label.clone(),
+         stale_after: fact.stale_after,
+         edge: served.edge,
+         derived_from: served.derived_from,
+@@ -256,6 +257,7 @@ mod tests {
+             recorded_at: jiff::civil::date(2026, 9, 1),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             stale_after: None,
+             edge: None,
+             derived_from: None,
+diff --git a/crates/jojobot-domain/src/log/claims/generation.rs b/crates/jojobot-domain/src/log/claims/generation.rs
+index e017e2d3d..eefaaef36 100644
+--- a/crates/jojobot-domain/src/log/claims/generation.rs
++++ b/crates/jojobot-domain/src/log/claims/generation.rs
+@@ -235,6 +235,7 @@ impl State {
+                             recorded_at,
+                             happened_at: None,
+                             happened_through: None,
++                            kiln_label: None,
+                             stale_after: None,
+                             edge: None,
+                             derived_from: None,
+diff --git a/crates/jojobot-domain/src/log/claims/prepare.rs b/crates/jojobot-domain/src/log/claims/prepare.rs
+index f3fb92e39..9126921fe 100644
+--- a/crates/jojobot-domain/src/log/claims/prepare.rs
++++ b/crates/jojobot-domain/src/log/claims/prepare.rs
+@@ -92,6 +92,7 @@ pub struct Draft {
+     pub recorded_at: Date,
+     pub happened_at: Option<Date>,
+     pub happened_through: Option<Date>,
++    pub kiln_label: Option<String>,
+     pub stale_after: Option<Date>,
+     pub receipt: Option<Receipt>,
+     pub app: Option<AppStamp>,
+@@ -539,6 +540,7 @@ pub fn prepare(
+         recorded_at: draft.recorded_at,
+         happened_at: draft.happened_at,
+         happened_through: draft.happened_through,
++        kiln_label: draft.kiln_label.clone(),
+         stale_after: draft.stale_after,
+         edge,
+         derived_from,
+diff --git a/crates/jojobot-domain/src/log/claims/prepare/request.rs b/crates/jojobot-domain/src/log/claims/prepare/request.rs
+index 3a477e6a3..5526465d4 100644
+--- a/crates/jojobot-domain/src/log/claims/prepare/request.rs
++++ b/crates/jojobot-domain/src/log/claims/prepare/request.rs
+@@ -44,6 +44,7 @@ impl CaptureRequest {
+                 recorded_at: fact.recorded_at,
+                 happened_at: fact.happened_at,
+                 happened_through: fact.happened_through,
++                kiln_label: fact.kiln_label.clone(),
+                 stale_after: fact.stale_after,
+                 receipt: fact.receipt.clone(),
+                 app: fact.app_stamp.clone(),
+diff --git a/crates/jojobot-domain/src/log/claims/prepare/tests.rs b/crates/jojobot-domain/src/log/claims/prepare/tests.rs
+index f814c7c02..9de8c07ac 100644
+--- a/crates/jojobot-domain/src/log/claims/prepare/tests.rs
++++ b/crates/jojobot-domain/src/log/claims/prepare/tests.rs
+@@ -153,6 +153,7 @@ fn request(subject: &str) -> CaptureRequest {
+             recorded_at: day(3),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             stale_after: None,
+             receipt: None,
+             app: None,
+diff --git a/crates/jojobot-domain/src/log/claims/reads.rs b/crates/jojobot-domain/src/log/claims/reads.rs
+index 28b132c25..56f57a7b2 100644
+--- a/crates/jojobot-domain/src/log/claims/reads.rs
++++ b/crates/jojobot-domain/src/log/claims/reads.rs
+@@ -476,6 +476,7 @@ impl State {
+             recorded_at: claim.recorded_at,
+             happened_at: claim.happened_at,
+             happened_through: claim.happened_through,
++            kiln_label: claim.kiln_label.clone(),
+             inserted_at: claim.inserted_at,
+             stale_after: claim.stale_after,
+             receipt: claim.receipt.clone(),
+diff --git a/crates/jojobot-domain/src/log/claims/reads/document.rs b/crates/jojobot-domain/src/log/claims/reads/document.rs
+index 04f97886d..38cc04e42 100644
+--- a/crates/jojobot-domain/src/log/claims/reads/document.rs
++++ b/crates/jojobot-domain/src/log/claims/reads/document.rs
+@@ -53,6 +53,7 @@ fn claim_write(state: &State, ordinal: usize, write: &Revision) -> ClaimWrite {
+         recorded_at: claim.recorded_at,
+         happened_at: claim.happened_at,
+         happened_through: claim.happened_through,
++        kiln_label: claim.kiln_label.clone(),
+         edge: claim.edge.as_ref().and_then(|(shape, object)| {
+             EdgeShape::from_token(shape).map(|shape| Edge {
+                 shape,
+diff --git a/crates/jojobot-domain/src/log/claims/tests.rs b/crates/jojobot-domain/src/log/claims/tests.rs
+index 1684d7d39..4c7f11414 100644
+--- a/crates/jojobot-domain/src/log/claims/tests.rs
++++ b/crates/jojobot-domain/src/log/claims/tests.rs
+@@ -81,6 +81,7 @@ pub(super) fn claim(label: &str, home: &str, content: &str, on: i8) -> ClaimBody
+         recorded_at: day(on),
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         stale_after: None,
+         edge: None,
+         derived_from: None,
+diff --git a/crates/jojobot-domain/src/memory.rs b/crates/jojobot-domain/src/memory.rs
+index 7c25f63a9..d2d28f74e 100644
+--- a/crates/jojobot-domain/src/memory.rs
++++ b/crates/jojobot-domain/src/memory.rs
+@@ -884,6 +884,9 @@ pub struct FactPatch {
+     /// undated one, if [`FactPatch::clear_happened_at`] is also set) rather
+     /// than a span. Its own flag for the reason `clear_happened_at` is one.
+     pub clear_happened_through: bool,
++    /// **The claim's kiln label, when an edit names one** — see
++    /// [`Fact::kiln_label`]. `None` leaves whatever the record already says.
++    pub kiln_label: Option<String>,
+     /// New provenance. Promoting a claim to testimony additionally requires
+     /// [`FactPatch::confirmed_by_user`].
+     pub provenance: Option<Provenance>,
+@@ -2339,6 +2342,9 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
+     } else if let Some(day) = patch.happened_through {
+         fact.happened_through = Some(day);
+     }
++    if let Some(label) = &patch.kiln_label {
++        fact.kiln_label = Some(label.clone());
++    }
+     if let Some(provenance) = patch.provenance {
+         fact.provenance = provenance;
+     }
+@@ -4522,6 +4528,9 @@ pub struct NewFact {
+     /// days rather than one — see [`Fact::happened_through`]. `None` is the
+     /// ordinary case, exactly as `happened_at` being `None` is.
+     pub happened_through: Option<Date>,
++    /// **The claim's kiln label**, when the caller gives one — see
++    /// [`Fact::kiln_label`]. `None` is the ordinary case.
++    pub kiln_label: Option<String>,
+     /// The typed edge this fact draws, if it draws one. Written atomically with
+     /// the fact: an edge is never a second, separately-failing write.
+     ///
+@@ -4632,6 +4641,7 @@ impl NewFact {
+             recorded_at,
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             edge: None,
+             fields: BTreeMap::new(),
+             refs: Vec::new(),
+@@ -4713,6 +4723,9 @@ pub struct Fact {
+     /// It is the caller's, exactly as `happened_at` is: never derived, never
+     /// defaulted.
+     pub happened_through: Option<Date>,
++    /// **A free-text label the caller gives a claim**, when it gives one. `None`
++    /// is the ordinary case. It is the caller's: never derived, never defaulted.
++    pub kiln_label: Option<String>,
+     /// **When jojobot took this record in.** Written by the store, never by a
+     /// caller, and never edited afterwards.
+     ///
+@@ -5591,6 +5604,8 @@ pub struct ClaimWrite {
+     /// [`Fact::happened_through`]. Versioned for the same reason
+     /// `happened_at` is.
+     pub happened_through: Option<Date>,
++    /// **The kiln label, as this write had it** — see [`Fact::kiln_label`].
++    pub kiln_label: Option<String>,
+     /// The edge it drew then, if it drew one.
+     pub edge: Option<Edge>,
+     /// What it was worked out from, as this write had it.
+@@ -5633,6 +5648,7 @@ impl ClaimWrite {
+             recorded_at: fact.recorded_at,
+             happened_at: fact.happened_at,
+             happened_through: fact.happened_through,
++            kiln_label: fact.kiln_label.clone(),
+             edge: fact.edge.clone(),
+             derived_from: fact.derived_from.clone(),
+             stale_after: fact.stale_after,
+diff --git a/crates/jojobot-domain/src/memory/authorship/tests.rs b/crates/jojobot-domain/src/memory/authorship/tests.rs
+index c9e307521..3a2e83631 100644
+--- a/crates/jojobot-domain/src/memory/authorship/tests.rs
++++ b/crates/jojobot-domain/src/memory/authorship/tests.rs
+@@ -20,6 +20,7 @@ fn claim(edge: Option<Edge>, written_by_another: bool) -> Fact {
+         recorded_at: jiff::civil::date(2026, 10, 16),
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         edge,
+         fields: Default::default(),
+         refs: Vec::new(),
+diff --git a/crates/jojobot-domain/src/memory/capacity.rs b/crates/jojobot-domain/src/memory/capacity.rs
+index a1e1bc89f..2b2e0af22 100644
+--- a/crates/jojobot-domain/src/memory/capacity.rs
++++ b/crates/jojobot-domain/src/memory/capacity.rs
+@@ -307,6 +307,7 @@ mod tests {
+             recorded_at: jiff::civil::date(2026, 10, 16),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             edge: None,
+             fields: Default::default(),
+             refs: Vec::new(),
+diff --git a/crates/jojobot-domain/src/memory/document.rs b/crates/jojobot-domain/src/memory/document.rs
+index dc1f85bb7..88e8d7a26 100644
+--- a/crates/jojobot-domain/src/memory/document.rs
++++ b/crates/jojobot-domain/src/memory/document.rs
+@@ -1312,6 +1312,7 @@ mod tests {
+             recorded_at: jiff::civil::date(2026, 10, 16),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             inserted_at: None,
+             stale_after: None,
+             receipt: None,
+diff --git a/crates/jojobot-domain/src/memory/entitlement.rs b/crates/jojobot-domain/src/memory/entitlement.rs
+index 09094e34c..fca5a104c 100644
+--- a/crates/jojobot-domain/src/memory/entitlement.rs
++++ b/crates/jojobot-domain/src/memory/entitlement.rs
+@@ -238,6 +238,7 @@ mod tests {
+             recorded_at: date(2026, 8, 1),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             edge: None,
+             derived_from: None,
+             stands_for: Vec::new(),
+diff --git a/crates/jojobot-domain/src/memory/entries.rs b/crates/jojobot-domain/src/memory/entries.rs
+index a939aef17..1f881fba7 100644
+--- a/crates/jojobot-domain/src/memory/entries.rs
++++ b/crates/jojobot-domain/src/memory/entries.rs
+@@ -895,6 +895,7 @@ mod tests {
+             recorded_at: jiff::civil::date(2026, 10, 16),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             inserted_at: None,
+             stale_after: None,
+             receipt: None,
+diff --git a/crates/jojobot-domain/src/memory/graph/tests/fixtures.rs b/crates/jojobot-domain/src/memory/graph/tests/fixtures.rs
+index 1212dbb2f..c84464d06 100644
+--- a/crates/jojobot-domain/src/memory/graph/tests/fixtures.rs
++++ b/crates/jojobot-domain/src/memory/graph/tests/fixtures.rs
+@@ -106,6 +106,7 @@ pub(super) fn fact(home: &str, id: &str, content: &str) -> Fact {
+         recorded_at: civil("2026-08-10"),
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         edge: None,
+         fields: Default::default(),
+         refs: Vec::new(),
+diff --git a/crates/jojobot-domain/src/memory/owner_table_tests.rs b/crates/jojobot-domain/src/memory/owner_table_tests.rs
+index 784487e71..25477945d 100644
+--- a/crates/jojobot-domain/src/memory/owner_table_tests.rs
++++ b/crates/jojobot-domain/src/memory/owner_table_tests.rs
+@@ -38,6 +38,7 @@ fn stored(id: &str, status: FactStatus, fields: &[(&str, &str)]) -> Fact {
+         recorded_at: day(0),
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         edge: None,
+         fields: fields
+             .iter()
+diff --git a/crates/jojobot-domain/src/memory/search.rs b/crates/jojobot-domain/src/memory/search.rs
+index 1b4c36416..a7cc0e110 100644
+--- a/crates/jojobot-domain/src/memory/search.rs
++++ b/crates/jojobot-domain/src/memory/search.rs
+@@ -1021,6 +1021,7 @@ mod tests {
+             recorded_at: date(2026, 7, 1),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             edge: None,
+             fields: Default::default(),
+             refs: Vec::new(),
+@@ -1116,6 +1117,7 @@ mod tests {
+             recorded_at: date(2026, 7, 1),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             edge: None,
+             fields: Default::default(),
+             refs: Vec::new(),
+diff --git a/crates/jojobot-domain/src/memory/testing/contract/base.rs b/crates/jojobot-domain/src/memory/testing/contract/base.rs
+index 7c2983e0c..f5f25f35d 100644
+--- a/crates/jojobot-domain/src/memory/testing/contract/base.rs
++++ b/crates/jojobot-domain/src/memory/testing/contract/base.rs
+@@ -616,6 +616,7 @@ pub async fn preserves_all_fields<M: Memory>(store: &M) {
+         recorded_at: date(2026, 3, 9),
+         happened_at: Some(date(2026, 3, 7)),
+         happened_through: Some(date(2026, 3, 8)),
++        kiln_label: None,
+         edge: None,
+         fields: [("seats".to_string(), "2".to_string())]
+             .into_iter()
+diff --git a/crates/jojobot-domain/src/memory/testing/fake.rs b/crates/jojobot-domain/src/memory/testing/fake.rs
+index a2f0063b7..242c9d7e9 100644
+--- a/crates/jojobot-domain/src/memory/testing/fake.rs
++++ b/crates/jojobot-domain/src/memory/testing/fake.rs
+@@ -1069,6 +1069,7 @@ impl InMemoryMemory {
+             recorded_at: jiff::civil::date(2026, 8, 1),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             edge: None,
+             fields: Default::default(),
+             refs: Vec::new(),
+@@ -1411,6 +1412,7 @@ impl InMemoryMemory {
+             recorded_at: jiff::civil::date(2026, 8, 1),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             edge: None,
+             fields: Default::default(),
+             refs: Vec::new(),
+@@ -3681,6 +3683,7 @@ impl Memory for InMemoryMemory {
+             recorded_at: fact.recorded_at,
+             happened_at: fact.happened_at,
+             happened_through: fact.happened_through,
++            kiln_label: fact.kiln_label,
+             edge,
+             fields: fact.fields,
+             refs,
+@@ -5097,6 +5100,7 @@ impl Memory for InMemoryMemory {
+             recorded_at: account.recorded_at,
+             happened_at: account.happened_at,
+             happened_through: account.happened_through,
++            kiln_label: account.kiln_label,
+             edge: account.edge,
+             fields: account.fields,
+             refs: account.refs,
+@@ -5289,6 +5293,7 @@ impl Memory for InMemoryMemory {
+             recorded_at: account.recorded_at,
+             happened_at: account.happened_at,
+             happened_through: account.happened_through,
++            kiln_label: account.kiln_label,
+             edge: account.edge,
+             fields: account.fields,
+             refs: account.refs,
+diff --git a/crates/jojobot-domain/src/memory/tests.rs b/crates/jojobot-domain/src/memory/tests.rs
+index 4bddcd3b6..4785aa997 100644
+--- a/crates/jojobot-domain/src/memory/tests.rs
++++ b/crates/jojobot-domain/src/memory/tests.rs
+@@ -1018,6 +1018,7 @@ fn thought(id: &str, pointer: &str) -> Fact {
+         recorded_at: Date::constant(2026, 1, 1),
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         edge: Some(Edge::new(EdgeShape::Connection, EntityId(pointer.into()))),
+         fields: Default::default(),
+         refs: Vec::new(),
+@@ -2882,6 +2883,7 @@ fn starred_rule(n: u64, at: Option<&str>) -> Fact {
+         recorded_at: jiff::civil::date(2026, 8, 1),
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         edge: None,
+         fields: [("starred".to_string(), "true".to_string())]
+             .into_iter()
+diff --git a/crates/jojobot-domain/src/memory/thread_writers.rs b/crates/jojobot-domain/src/memory/thread_writers.rs
+index a9d1fb749..910870aef 100644
+--- a/crates/jojobot-domain/src/memory/thread_writers.rs
++++ b/crates/jojobot-domain/src/memory/thread_writers.rs
+@@ -82,6 +82,7 @@ mod tests {
+             recorded_at: jiff::civil::date(2026, 10, 1),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             edge: None,
+             fields: Default::default(),
+             refs: Vec::new(),
+diff --git a/crates/jojobot-mcp/served-texts/tools.md b/crates/jojobot-mcp/served-texts/tools.md
+index 1134786ba..ee53cc4bf 100644
+--- a/crates/jojobot-mcp/served-texts/tools.md
++++ b/crates/jojobot-mcp/served-texts/tools.md
+@@ -457,6 +457,7 @@ The receipt's `changed` lists changes, or is `nothing` or `not_read`.
+ {"/inputSchema/properties/fields":{"additionalProperties":{"type":"string"},"default":null,"type":["object","null"]}}
+ {"/inputSchema/properties/happened_at":{"default":null,"type":["string","null"]}}
+ {"/inputSchema/properties/happened_through":{"default":null,"type":["string","null"]}}
++{"/inputSchema/properties/kiln_label":{"default":null,"type":["string","null"]}}
+ {"/inputSchema/properties/object":{"default":null,"type":["string","null"]}}
+ {"/inputSchema/properties/provenance":{"default":null,"type":["string","null"]}}
+ {"/inputSchema/properties/receipt":{"anyOf":[{"$ref":"#/$defs/ReceiptArg"},{"type":"null"}]}}
+@@ -815,6 +816,12 @@ than one** — a festival, a course — `YYYY-MM-DD`. Send it alongside
+ nobody can read.
+ ```
+ 
++#### `capture` — argument `/inputSchema.kiln_label`
++
++```text
++A free-text label for the claim, when the caller gives one.
++```
++
+ #### `capture` — argument `/inputSchema.object`
+ 
+ ```text
+@@ -4680,6 +4687,7 @@ The receipt is read back from the store; `changed` lists what moved.
+ {"/inputSchema/properties/happened_at":{"default":null,"type":["string","null"]}}
+ {"/inputSchema/properties/happened_through":{"default":null,"type":["string","null"]}}
+ {"/inputSchema/properties/keep":{"default":null,"type":["boolean","null"]}}
++{"/inputSchema/properties/kiln_label":{"default":null,"type":["string","null"]}}
+ {"/inputSchema/properties/object":{"default":null,"type":["string","null"]}}
+ {"/inputSchema/properties/provenance":{"default":null,"type":["string","null"]}}
+ {"/inputSchema/properties/receipt":{"anyOf":[{"$ref":"#/$defs/ReceiptArg"},{"type":"null"}]}}
+@@ -5000,6 +5008,13 @@ else here would actually change the claim. There is no partial keep —
+ it is this alone, or an ordinary edit naming what changes.
+ ```
+ 
++#### `update_fact` — argument `/inputSchema.kiln_label`
++
++```text
++A free-text label for the claim. Leaving it off keeps whatever the
++record says.
++```
++
+ #### `update_fact` — argument `/inputSchema.object`
+ 
+ ```text
+diff --git a/crates/jojobot-mcp/src/changed.rs b/crates/jojobot-mcp/src/changed.rs
+index 486d7cdf3..ba9e1c1fd 100644
+--- a/crates/jojobot-mcp/src/changed.rs
++++ b/crates/jojobot-mcp/src/changed.rs
+@@ -474,6 +474,8 @@ fn claim_changes(before: &Fact, after: &Fact, changes: &mut Vec<Change>) {
+         day(before.happened_through),
+         day(after.happened_through),
+     );
++    let label = |f: &Fact| f.kiln_label.clone().map(serde_json::Value::from);
++    value("kiln_label", label(before), label(after));
+     value(
+         "stale_after",
+         day(before.stale_after),
+diff --git a/crates/jojobot-mcp/src/memory/capture.rs b/crates/jojobot-mcp/src/memory/capture.rs
+index f5e99b4c2..6a87f4b10 100644
+--- a/crates/jojobot-mcp/src/memory/capture.rs
++++ b/crates/jojobot-mcp/src/memory/capture.rs
+@@ -166,6 +166,9 @@ pub struct CaptureArgs {
+     /// nobody can read.
+     #[serde(default)]
+     pub(crate) happened_through: Option<String>,
++    /// A free-text label for the claim, when the caller gives one.
++    #[serde(default)]
++    pub(crate) kiln_label: Option<String>,
+     /// The edge shape this claim draws: `location` (object is a place) ·
+     /// `membership` (an org) · `attendance` (an event) · `about` (any kind) ·
+     /// `connection` (any kind — a link is there and how it relates was not
+@@ -1675,6 +1678,7 @@ impl Jojobot {
+             // nothing, which is the whole reason this field is separate.
+             happened_at: parse_date(args.happened_at.as_deref())?,
+             happened_through: parse_date(args.happened_through.as_deref())?,
++            kiln_label: args.kiln_label.clone(),
+             edge,
+             fields,
+             refs: args
+diff --git a/crates/jojobot-mcp/src/memory/capture_batch.rs b/crates/jojobot-mcp/src/memory/capture_batch.rs
+index b3190eadc..d1c8a9c39 100644
+--- a/crates/jojobot-mcp/src/memory/capture_batch.rs
++++ b/crates/jojobot-mcp/src/memory/capture_batch.rs
+@@ -61,6 +61,7 @@ const ITEM_OWN: &[&str] = &[
+     "happened_through",
+     "how_to_read",
+     "inserted_at",
++    "kiln_label",
+     "postcondition",
+     "provenance",
+     "reached_the_thing",
+diff --git a/crates/jojobot-mcp/src/memory/documents/tests.rs b/crates/jojobot-mcp/src/memory/documents/tests.rs
+index 8941a23c6..83d6cca77 100644
+--- a/crates/jojobot-mcp/src/memory/documents/tests.rs
++++ b/crates/jojobot-mcp/src/memory/documents/tests.rs
+@@ -2093,6 +2093,7 @@ fn sections_that_share_an_order_key_read_in_the_order_of_their_ids() {
+         recorded_at: jiff::civil::date(2026, 10, 16),
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         inserted_at: None,
+         stale_after: None,
+         receipt: None,
+diff --git a/crates/jojobot-mcp/src/memory/search.rs b/crates/jojobot-mcp/src/memory/search.rs
+index c5da15a9b..7df949536 100644
+--- a/crates/jojobot-mcp/src/memory/search.rs
++++ b/crates/jojobot-mcp/src/memory/search.rs
+@@ -2844,6 +2844,7 @@ mod tests {
+             recorded_at: jiff::civil::date(2026, 7, 1),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             edge: Some(Edge::new(
+                 EdgeShape::Membership,
+                 EntityId("org:contract-guild".into()),
+@@ -3045,6 +3046,7 @@ mod tests {
+             recorded_at: jiff::civil::date(2026, 7, 1),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             edge: None,
+             fields: Default::default(),
+             refs: Vec::new(),
+diff --git a/crates/jojobot-mcp/src/memory/search/lean_tests.rs b/crates/jojobot-mcp/src/memory/search/lean_tests.rs
+index 774bc279a..03b549de0 100644
+--- a/crates/jojobot-mcp/src/memory/search/lean_tests.rs
++++ b/crates/jojobot-mcp/src/memory/search/lean_tests.rs
+@@ -111,6 +111,7 @@ fn fact(content: &str, details: Option<String>) -> Fact {
+         recorded_at: jiff::civil::date(2026, 7, 1),
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         edge: None,
+         fields: Default::default(),
+         field_links: Default::default(),
+diff --git a/crates/jojobot-mcp/src/memory/testing.rs b/crates/jojobot-mcp/src/memory/testing.rs
+index 2cf97e1d9..57e1df698 100644
+--- a/crates/jojobot-mcp/src/memory/testing.rs
++++ b/crates/jojobot-mcp/src/memory/testing.rs
+@@ -147,6 +147,7 @@ pub(crate) fn capture_args(subject: &str, content: &str) -> CaptureArgs {
+         recorded_at: None,
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         shape: None,
+         object: None,
+         derived_from: None,
+@@ -197,6 +198,7 @@ pub(crate) fn update_args(address: &str) -> UpdateFactArgs {
+         happened_at: None,
+         clear_happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         clear_happened_through: None,
+         status: None,
+         standing: None,
+diff --git a/crates/jojobot-mcp/src/memory/update_fact.rs b/crates/jojobot-mcp/src/memory/update_fact.rs
+index 8f1498842..4c78d7ef5 100644
+--- a/crates/jojobot-mcp/src/memory/update_fact.rs
++++ b/crates/jojobot-mcp/src/memory/update_fact.rs
+@@ -99,6 +99,10 @@ pub struct UpdateFactArgs {
+     /// one, alongside `clear_happened_at`) rather than a span.
+     #[serde(default)]
+     pub clear_happened_through: Option<bool>,
++    /// A free-text label for the claim. Leaving it off keeps whatever the
++    /// record says.
++    #[serde(default)]
++    pub kiln_label: Option<String>,
+     /// `active` or `archived`. ARCHIVE, RETRACT OR REWRITE — one rule, stated the
+     /// same in update_fact, its status argument and retract. A claim that was
+     /// true and has changed, or that was never true: archive it with update_fact
+@@ -842,6 +846,7 @@ impl Jojobot {
+             clear_happened_at: args.clear_happened_at.unwrap_or(false),
+             happened_through: parse_date(args.happened_through.as_deref())?,
+             clear_happened_through: args.clear_happened_through.unwrap_or(false),
++            kiln_label: args.kiln_label,
+             status: args.status.as_deref().map(parse_status).transpose()?,
+             // **jojobot's own arithmetic is jojobot's, exactly as a
+             // check-in's is on `capture`.** A moved due moment overrides
+diff --git a/crates/jojobot-mcp/src/memory/wire.rs b/crates/jojobot-mcp/src/memory/wire.rs
+index b114a6b82..c44eed5ef 100644
+--- a/crates/jojobot-mcp/src/memory/wire.rs
++++ b/crates/jojobot-mcp/src/memory/wire.rs
+@@ -140,6 +140,9 @@ pub(crate) fn fact_json(
+     // stories distinguishes "absent" from "null" for it, unlike `edge`,
+     // `derived_from` and `happened_at` above, which real user stories pin as
+     // present-and-null and so are left untouched.
++    if let Some(kiln_label) = &fact.kiln_label {
++        rendered["kiln_label"] = serde_json::json!(kiln_label);
++    }
+     if let Some(stale_after) = fact.stale_after {
+         rendered["stale_after"] = serde_json::json!(stale_after.to_string());
+     }
+@@ -1184,6 +1187,7 @@ mod tests {
+             recorded_at: jiff::civil::date(2026, 4, 20),
+             happened_at: Some(jiff::civil::date(2026, 4, 18)),
+             happened_through: Some(jiff::civil::date(2026, 4, 20)),
++            kiln_label: None,
+             inserted_at: None,
+             stale_after: None,
+             receipt: None,
+@@ -1225,6 +1229,7 @@ mod tests {
+             recorded_at: jiff::civil::date(2026, 10, 18),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             inserted_at: None,
+             stale_after: None,
+             receipt: None,
+diff --git a/crates/jojobot-mcp/src/orientation/floor.rs b/crates/jojobot-mcp/src/orientation/floor.rs
+index 7837dc0b9..9c746bb81 100644
+--- a/crates/jojobot-mcp/src/orientation/floor.rs
++++ b/crates/jojobot-mcp/src/orientation/floor.rs
+@@ -64,6 +64,7 @@ pub(crate) fn prospective_fact(
+         recorded_at: new.recorded_at,
+         happened_at: new.happened_at,
+         happened_through: new.happened_through,
++        kiln_label: new.kiln_label.clone(),
+         edge: new.edge.clone(),
+         fields: new.fields.clone(),
+         refs: new.refs.clone(),
+diff --git a/crates/jojobot-mcp/src/teaching.rs b/crates/jojobot-mcp/src/teaching.rs
+index c3af8fc19..24edc6120 100644
+--- a/crates/jojobot-mcp/src/teaching.rs
++++ b/crates/jojobot-mcp/src/teaching.rs
+@@ -1588,6 +1588,7 @@ mod tests {
+             recorded_at: jiff::civil::date(2026, 7, 1),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             edge: None,
+             fields: Default::default(),
+             refs: Vec::new(),
+diff --git a/crates/jojobot/tests/user_stories.rs b/crates/jojobot/tests/user_stories.rs
+index b6ed3358f..206faa863 100644
+--- a/crates/jojobot/tests/user_stories.rs
++++ b/crates/jojobot/tests/user_stories.rs
+@@ -208,6 +208,8 @@ mod kept_marks;
+ /// A question over the values things hold, answered from the values kept by key.
+ #[path = "user_stories/keys_by_value.rs"]
+ mod keys_by_value;
++#[path = "user_stories/kiln_label.rs"]
++mod kiln_label;
+ /// A listing leads with each claim; details come when asked.
+ #[path = "user_stories/lean_defaults.rs"]
+ mod lean_defaults;
+diff --git a/crates/jojobot/tests/user_stories/kiln_label.rs b/crates/jojobot/tests/user_stories/kiln_label.rs
+new file mode 100644
+index 000000000..3cc4dd6d7
+--- /dev/null
++++ b/crates/jojobot/tests/user_stories/kiln_label.rs
+@@ -0,0 +1,40 @@
++//! A claim carries an optional `kiln_label`, set at capture and edited by
++//! `update_fact`, and `recall` serves it back.
++
++use serde_json::json;
++
++use super::dsl::Story;
++
++#[tokio::test]
++async fn a_claim_carries_a_kiln_label() {
++    let (_story, s) = Story::begin_with_session("bot:otto").await;
++
++    s.add("thing:gravel-bike", "Gravel Bike").await;
++    let claim = s
++        .call(
++            "capture",
++            json!({
++                "subject": "thing:gravel-bike",
++                "content": "fitted new tyres",
++                "provenance": "testimony",
++                "kiln_label": "first-glaze",
++            }),
++        )
++        .await
++        .field("address");
++    s.recall("thing:gravel-bike")
++        .await
++        .claim(&claim)
++        .says("\"kiln_label\":\"first-glaze\"");
++
++    s.call(
++        "update_fact",
++        json!({"address": claim, "kiln_label": "second-glaze"}),
++    )
++    .await;
++    s.recall("thing:gravel-bike")
++        .await
++        .claim(&claim)
++        .says("\"kiln_label\":\"second-glaze\"")
++        .never_says("first-glaze");
++}
