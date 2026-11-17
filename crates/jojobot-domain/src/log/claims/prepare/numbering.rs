@@ -25,7 +25,7 @@ fn handle(state: &State, object: &ObjectId) -> EntityId {
 /// **A container read as a collection numbering by `key`**: every object under
 /// it with what it holds under the key. The numbers issued and taken back ride
 /// on one member that holds nothing, because no member owns them.
-fn collection(
+pub(super) fn collection(
     state: &State,
     declared: &[DeclaredType],
     container: &ObjectId,

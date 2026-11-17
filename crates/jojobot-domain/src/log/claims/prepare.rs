@@ -29,6 +29,7 @@ mod kind;
 mod limits;
 mod numbering;
 mod patch;
+mod rename;
 mod request;
 mod withdraw;
 
@@ -47,6 +48,7 @@ use crate::memory::{
 pub use declined::Declined;
 pub use limits::{BootFloor, ClaimSize, Measures};
 pub use patch::{PatchRequest, prepare_after_edit, prepare_patch, prepare_patch_judged};
+pub use rename::{RenameRequest, prepare_rename};
 pub use withdraw::{prepare_account_after_edit, retraction_account};
 
 /// **Which door the request came through.** The verb is the caller-facing

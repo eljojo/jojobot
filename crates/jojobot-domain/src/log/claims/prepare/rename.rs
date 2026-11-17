@@ -1,0 +1,298 @@
+//! **A rename's admission, decided from the state alone.** [`prepare_rename`]
+//! reads a request and the [`State`] and answers with the events the rename
+//! writes, or the one refusal it meets. Pure: no store, no clock, and the state is
+//! not changed.
+//!
+//! **A rename writes three events and no more**, however many records name the
+//! thing: the object's row, the old spelling retired and the new one bound.
+//! Everything that points at the thing holds its permanent id, and a read serves
+//! the handle it wears now, so no claim, field or document is rewritten.
+//!
+//! The order of refusal is the order the store's own rename read: the handle
+//! named, a forwarding row, a rename to itself, the new spelling, the screens
+//! for the name and the parent, the ceiling of a retyped kind, and the numbering
+//! of the collections a move leaves and joins.
+
+use jiff::civil::Date;
+
+use super::super::import::SUPPLY_PREFIX;
+use super::super::{ClaimEvent, ObjectId, State};
+use super::{Declined, candidates, numbering};
+use crate::memory::guard::{self, Decision};
+use crate::memory::numbered::{Change, Reach};
+use crate::memory::types::DeclaredType;
+use crate::memory::{self, Entity, EntityId, MemoryError, capacity};
+
+/// **One rename, as the caller asks it.** Every name is a spelling the caller
+/// typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameRequest {
+    pub from: EntityId,
+    pub to: EntityId,
+    /// The new parent, when the call names one.
+    pub parent: Option<EntityId>,
+    /// The day the old spelling is retired on.
+    pub day: Date,
+    /// The token a near-miss refusal carried, and the reason that tells the two
+    /// things apart.
+    pub token: Option<String>,
+    pub reason: Option<String>,
+}
+
+/// **Decide one rename over the state.**
+pub fn prepare_rename(
+    state: &State,
+    declared: &[DeclaredType],
+    request: &RenameRequest,
+) -> Result<Vec<ClaimEvent>, Declined> {
+    let (from, to) = (&request.from, &request.to);
+    memory::validate_write_subject(from).map_err(Declined::Refused)?;
+    let Some(object) = state.resolve(&from.0).cloned() else {
+        // A spelling a thing gave up is told where the thing went; any other is
+        // a name nothing holds.
+        return Err(Declined::Refused(match state.canonical_handle(&from.0) {
+            Some(now) => MemoryError::HandleMoved {
+                attempted: from.to_string(),
+                now: now.to_string(),
+            },
+            None => MemoryError::UnknownEntity {
+                attempted: from.to_string(),
+                nearest: candidates::of(state, &from.0),
+            },
+        }));
+    };
+    // A record the build supplies is real and has no row of its own to move.
+    if object.0.starts_with(SUPPLY_PREFIX) {
+        return Err(Declined::Refused(MemoryError::SuppliedHandle {
+            attempted: from.to_string(),
+        }));
+    }
+    if state.was_merged(&object) {
+        let into = state
+            .canonical_handle(&from.0)
+            .unwrap_or_else(|| from.clone());
+        return Err(Declined::Refused(MemoryError::AlreadyMerged {
+            attempted: from.to_string(),
+            into: into.to_string(),
+        }));
+    }
+    let Some(entity) = state.entity(from) else {
+        return Err(Declined::Refused(MemoryError::HandleMoved {
+            attempted: from.to_string(),
+            now: state
+                .canonical_handle(&from.0)
+                .map_or_else(String::new, |now| now.to_string()),
+        }));
+    };
+    let parent = request.parent.as_ref().map(|spelled| {
+        state
+            .canonical_handle(&spelled.0)
+            .unwrap_or_else(|| spelled.clone())
+    });
+    if from == to && unchanged(state, &entity, parent.as_ref()) {
+        return Err(Declined::Refused(MemoryError::NothingToRename {
+            attempted: from.to_string(),
+        }));
+    }
+    let effective_parent = parent.clone().or_else(|| entity.parent.clone());
+    memory::validate_entity(
+        to,
+        &entity.name,
+        &entity.aliases,
+        &entity.source,
+        entity.crm.as_deref(),
+        effective_parent.as_ref(),
+    )
+    .map_err(Declined::Refused)?;
+    let renamed = Entity {
+        id: to.clone(),
+        kind: to.kind().expect("validated above"),
+        parent: effective_parent,
+        ..entity.clone()
+    };
+    screens(state, request, &renamed, parent.as_ref())?;
+    if renamed.kind != entity.kind {
+        retype_fits(state, declared, &object, to, &renamed)?;
+    }
+    if let Some(parent) = &parent {
+        reparent_numbers(state, declared, &object, parent)?;
+    }
+    Ok(events(state, &object, request, &renamed))
+}
+
+/// **A same-handle call only moves when the parent actually differs**, compared
+/// as the things they name, so a former spelling of the parent it already has is
+/// no change too.
+fn unchanged(state: &State, entity: &Entity, parent: Option<&EntityId>) -> bool {
+    let Some(parent) = parent else { return true };
+    let named = state.resolve(&parent.0);
+    let current = entity.parent.as_ref().and_then(|at| state.resolve(&at.0));
+    named.is_some() && named == current
+}
+
+/// **The near-miss screens**, with the thing's own row and the rows folded into
+/// it left out, or it would collide with its own former name.
+fn screens(
+    state: &State,
+    request: &RenameRequest,
+    renamed: &Entity,
+    parent: Option<&EntityId>,
+) -> Result<(), Declined> {
+    let known = state.listing();
+    let earlier_selves = memory::folded_into(&request.from, &known).unwrap_or_default();
+    let others: Vec<Entity> = known
+        .into_iter()
+        .filter(|row| row.id != request.from && !earlier_selves.contains(&row.id))
+        .collect();
+    // A move that keeps its name gives the thing no new name to resemble.
+    if request.from != request.to
+        && let Decision::Block(candidates) = guard::decide_under(
+            &request.to,
+            &renamed.labels(),
+            renamed.parent.as_ref(),
+            &others,
+            request.token.as_deref(),
+            request.reason.as_deref(),
+        )
+    {
+        return Err(Declined::Blocked {
+            attempted: request.to.clone(),
+            candidates,
+        });
+    }
+    if let Some(parent) = parent
+        && let Decision::Block(candidates) = guard::decide_parent(renamed, parent, &others)
+    {
+        return Err(Declined::Blocked {
+            attempted: parent.clone(),
+            candidates,
+        });
+    }
+    Ok(())
+}
+
+/// **A retype faces the ceiling of the kind it becomes.**
+fn retype_fits(
+    state: &State,
+    declared: &[DeclaredType],
+    object: &ObjectId,
+    to: &EntityId,
+    renamed: &Entity,
+) -> Result<(), Declined> {
+    let held = state.fields(object, declared);
+    let filed: Vec<memory::Fact> = state
+        .active_records(object)
+        .into_iter()
+        .filter_map(|record| state.fact(record))
+        .collect();
+    let live = capacity::live_records(&filed);
+    match capacity::admit(
+        capacity::Container {
+            handle: to,
+            kind: Some(renamed.kind),
+            held: &held,
+        },
+        &live,
+        0,
+        false,
+    ) {
+        capacity::Admission::Refused(refused) => Err(Declined::Refused(refused)),
+        _ => Ok(()),
+    }
+}
+
+/// **A move faces the numbering of the collections it leaves and joins**: the
+/// thing and everything under it, against the collections above them and those
+/// at or above the new parent.
+fn reparent_numbers(
+    state: &State,
+    declared: &[DeclaredType],
+    object: &ObjectId,
+    parent: &EntityId,
+) -> Result<(), Declined> {
+    let mut subtree = vec![object.clone()];
+    subtree.extend(state.members_below(object));
+    let handle = |at: &ObjectId| {
+        state
+            .handle_of(at)
+            .unwrap_or_else(|| EntityId(at.0.clone()))
+    };
+    let change = Change {
+        moved: subtree
+            .iter()
+            .map(|at| (handle(at), state.fields(at, declared)))
+            .collect(),
+        ..Default::default()
+    };
+    let mut reach = Reach::default();
+    // A collection is judged once, and the chain marks it even when a touched
+    // thing already brought its scope in.
+    let add = |container: &ObjectId, key: &str, chain: bool, reach: &mut Reach| {
+        let scope = numbering::collection(state, declared, container, key);
+        if chain {
+            reach.chain.insert(scope.collection.clone());
+        }
+        if !reach
+            .scopes
+            .iter()
+            .any(|s| s.collection == scope.collection)
+        {
+            reach.scopes.push(scope);
+        }
+    };
+    for at in &subtree {
+        for (container, key) in state.numbering_scopes(at) {
+            add(&container, &key, false, &mut reach);
+        }
+    }
+    if let Some(new_parent) = state.resolve(&parent.0).cloned() {
+        let own = state
+            .numbers_by(&new_parent)
+            .map(|key| (new_parent.clone(), key));
+        for (container, key) in own.into_iter().chain(state.numbering_scopes(&new_parent)) {
+            add(&container, &key, true, &mut reach);
+        }
+    }
+    match reach.refuses(&change) {
+        Some(refusal) => Err(Declined::Refused(refusal)),
+        None => Ok(()),
+    }
+}
+
+/// **The events a rename writes**: the object's row as it stands after, and for
+/// a new handle the old one retired and the new one bound.
+fn events(
+    state: &State,
+    object: &ObjectId,
+    request: &RenameRequest,
+    renamed: &Entity,
+) -> Vec<ClaimEvent> {
+    let mut body = state
+        .object(object)
+        .cloned()
+        .expect("the object was resolved above");
+    body.kind = super::super::KindId(request.to.kind_token().to_string());
+    body.parent = renamed
+        .parent
+        .as_ref()
+        .and_then(|parent| state.resolve(&parent.0).cloned());
+    let mut events = vec![ClaimEvent::ObjectRevised {
+        object: object.clone(),
+        body,
+    }];
+    if request.from != request.to {
+        events.push(ClaimEvent::AddressRetired {
+            object: object.clone(),
+            address: request.from.to_string(),
+            day: request.day,
+        });
+        events.push(ClaimEvent::AddressBound {
+            object: object.clone(),
+            address: request.to.to_string(),
+        });
+    }
+    events
+}
+
+#[cfg(test)]
+mod tests;
