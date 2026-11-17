@@ -34,6 +34,7 @@ use std::process::Command;
 use crate::Summary;
 
 mod markers;
+pub mod series;
 
 /// The checked-in file, at the repo root. It holds the cap and the byte limit of
 /// an added test file.
@@ -99,6 +100,7 @@ impl Limits {
         let mut cap = None;
         let mut test_file_bytes = None;
         let mut skipping = false;
+        let mut in_series = false;
         for (index, raw) in text.lines().enumerate() {
             let number = index + 1;
             let line = raw.trim();
@@ -109,6 +111,11 @@ impl Limits {
                 skipping = true;
                 continue;
             }
+            // The series tables are read by `series::parse`; their keys are not limits.
+            if line == "[series]" || line == "[[retirement]]" {
+                in_series = true;
+                continue;
+            }
             if line.starts_with('[') {
                 return Err(format!("line {number}: unknown table {line}"));
             }
@@ -116,7 +123,7 @@ impl Limits {
                 return Err(format!("line {number}: not a key = value line: {line}"));
             };
             let (key, value) = (key.trim(), value.trim());
-            if skipping {
+            if skipping || in_series {
                 continue;
             }
             match key {
@@ -881,6 +888,21 @@ pub fn phase(summary: &mut Summary) {
             }
             Err(refusal) => summary.note(&format!("  marker distance not read: {refusal}")),
         }
+        let series = std::fs::read_to_string(RATCHET_FILE)
+            .map_err(|e| format!("{RATCHET_FILE}: {e}"))
+            .and_then(|text| series::parse(&text));
+        match series {
+            Ok(Some(series)) => match series::report(Path::new("."), &files, &series) {
+                Ok(block) => {
+                    for line in block {
+                        summary.note(&format!("  {line}"));
+                    }
+                }
+                Err(refusal) => summary.note(&format!("  series net not read: {refusal}")),
+            },
+            Ok(None) => {}
+            Err(refusal) => summary.note(&format!("  series net not read: {refusal}")),
+        }
     }
 }
 
@@ -1107,6 +1129,12 @@ mod tests {
         let text = include_str!("../../../size-ratchet.toml");
         let limits = Limits::parse(text).expect("the shipped size-ratchet.toml parses");
         assert!(limits.test_file_bytes <= 100_000);
+        // The series tables are not limits: the same text reads on both halves.
+        Limits::parse_base(text).expect("the base half skips the series tables too");
+        let series = series::parse(text)
+            .expect("the shipped series tables parse")
+            .expect("the shipped file names a series");
+        assert!(!series.retirements.is_empty());
     }
 
     #[test]

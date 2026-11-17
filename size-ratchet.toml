@@ -14,3 +14,73 @@
 
 cap = 5000
 test_file_bytes = 100000
+
+# The series (rule 801): at a ready line the bar prints the running net of the
+# 9.3 series under crates/ against the base, and the projected end of 9.3.x: that
+# net less the lines of the paths below that are still in the tree. Both count
+# production only (no inline test module, no test-only file). It is printed and
+# refuses nothing (rule 741). A path that no longer exists counts 0.
+#
+# One [[retirement]] entry per pool. `paths` is a one-line list in which `*` stands
+# for any run of characters. `step` is the 9.3.x step whose change retires the
+# pool. `fate` is delete (the lines go), move (the lines go to another place) or
+# unsettled (the end state has not decided; the projection shows it both ways). A
+# path counts for the first entry that matches it, so an exception goes above its pool.
+
+[series]
+base = "deploy-9.2.4"
+
+[[retirement]]
+paths = ["crates/jojobot-adapters/src/dolt/memory/import_rows.rs"]
+step = "9.3.10"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-adapters/src/dolt/memory.rs", "crates/jojobot-adapters/src/dolt/memory/*"]
+step = "9.3.5"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-adapters/src/dolt/mailboxes*"]
+step = "9.3.6"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-adapters/src/dolt/sessions*", "crates/jojobot-adapters/src/dolt/requests*"]
+step = "9.3.7"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-domain/src/memory/testing/fake*", "crates/jojobot-domain/src/mailbox/testing.rs", "crates/jojobot-domain/src/session/testing.rs"]
+step = "9.3.8"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-domain/src/memory/testing/contract*"]
+step = "9.3.8"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-adapters/tests/dolt_*"]
+step = "9.3.8"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-adapters/src/fold*"]
+step = "9.3.8"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-adapters/src/provisioned*"]
+step = "9.3.5"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-adapters/src/observe*", "crates/jojobot-adapters/src/counted*"]
+step = "9.3.8"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-adapters/src/search/decorators.rs", "crates/jojobot-forward/*"]
+step = "9.3.8"
+fate = "delete"

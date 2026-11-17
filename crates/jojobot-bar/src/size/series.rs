@@ -1,0 +1,720 @@
+//! **The series measure and the projection of the end of 9.3.x.** At a ready
+//! line the bar prints the running net of the series under `crates/` against the
+//! series base, by area, and the projected end: the running net less the lines of
+//! the paths that `[[retirement]]` entries in `size-ratchet.toml` still hold in
+//! the tree. It is printed for the architect to judge and refuses nothing
+//! (rule 741).
+//!
+//! **The measure is production.** An inline `#[cfg(test)]` module and every
+//! test-only file count as nothing, on both sides of the comparison and in each
+//! retirement entry, so a subtraction is made in the unit the net is held in.
+
+use super::{Kind, Measured, area_of, kind_of, markers};
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// What becomes of the lines of a retirement entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fate {
+    /// The lines go.
+    Delete,
+    /// The lines go to another place.
+    Move,
+    /// The end state has not decided. The projection shows both readings.
+    Unsettled,
+}
+
+/// One pool of paths that a step of the plan retires.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Retirement {
+    pub paths: Vec<String>,
+    pub step: String,
+    pub fate: Fate,
+}
+
+/// The `[series]` and `[[retirement]]` tables of `size-ratchet.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Series {
+    pub base: String,
+    pub retirements: Vec<Retirement>,
+}
+
+/// **Read the series tables of the ratchet file's text**, or none when it holds
+/// no `[series]` table. Every refusal names its line.
+pub fn parse(text: &str) -> Result<Option<Series>, String> {
+    #[derive(PartialEq)]
+    enum In {
+        Top,
+        Series,
+        Retirement,
+    }
+    type Entry = (usize, Option<Vec<String>>, Option<String>, Option<Fate>);
+    let mut place = In::Top;
+    let mut base: Option<String> = None;
+    let mut seen_series = false;
+    let mut entries: Vec<Entry> = Vec::new();
+    for (index, raw) in text.lines().enumerate() {
+        let number = index + 1;
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line == "[series]" {
+            if seen_series {
+                return Err(format!("line {number}: [series] is given twice"));
+            }
+            seen_series = true;
+            place = In::Series;
+            continue;
+        }
+        if line == "[[retirement]]" {
+            if !seen_series {
+                return Err(format!(
+                    "line {number}: [[retirement]] needs the [series] table above it"
+                ));
+            }
+            entries.push((number, None, None, None));
+            place = In::Retirement;
+            continue;
+        }
+        if line.starts_with('[') {
+            return Err(format!("line {number}: unknown table {line}"));
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(format!("line {number}: not a key = value line: {line}"));
+        };
+        let (key, value) = (key.trim(), value.trim());
+        match (&place, key) {
+            // The top-level keys belong to the limits.
+            (In::Top, _) => {}
+            (In::Series, "base") => base = Some(string(value, number)?),
+            (In::Retirement, "paths") => {
+                let paths = list(value, number)?;
+                if paths.is_empty() {
+                    return Err(format!("line {number}: paths names no path"));
+                }
+                if let Some(entry) = entries.last_mut() {
+                    entry.1 = Some(paths);
+                }
+            }
+            (In::Retirement, "step") => {
+                let step = string(value, number)?;
+                if markers::steps(&step).is_none() {
+                    return Err(format!("line {number}: the step '{step}' is not a step"));
+                }
+                if let Some(entry) = entries.last_mut() {
+                    entry.2 = Some(step);
+                }
+            }
+            (In::Retirement, "fate") => {
+                let fate = match string(value, number)?.as_str() {
+                    "delete" => Fate::Delete,
+                    "move" => Fate::Move,
+                    "unsettled" => Fate::Unsettled,
+                    other => {
+                        return Err(format!(
+                            "line {number}: the fate '{other}' is not delete, move or unsettled"
+                        ));
+                    }
+                };
+                if let Some(entry) = entries.last_mut() {
+                    entry.3 = Some(fate);
+                }
+            }
+            _ => return Err(format!("line {number}: unknown key {key}")),
+        }
+    }
+    if !seen_series {
+        return Ok(None);
+    }
+    let base = base.ok_or("[series] names no base")?;
+    let mut retirements = Vec::new();
+    for (number, paths, step, fate) in entries {
+        let missing =
+            |what: &str| format!("line {number}: the [[retirement]] entry names no {what}");
+        retirements.push(Retirement {
+            paths: paths.ok_or_else(|| missing("paths"))?,
+            step: step.ok_or_else(|| missing("step"))?,
+            fate: fate.ok_or_else(|| missing("fate"))?,
+        });
+    }
+    Ok(Some(Series { base, retirements }))
+}
+
+fn string(value: &str, line: usize) -> Result<String, String> {
+    value
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .filter(|inner| !inner.contains('"'))
+        .map(str::to_string)
+        .ok_or_else(|| format!("line {line}: expected a quoted string, not {value}"))
+}
+
+fn list(value: &str, line: usize) -> Result<Vec<String>, String> {
+    let inner = value
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .ok_or_else(|| format!("line {line}: paths is a list on one line, [\"a\", \"b\"]"))?;
+    inner
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(|item| string(item, line))
+        .collect()
+}
+
+/// Whether `path` matches `pattern`, where `*` stands for any run of characters,
+/// a `/` included.
+pub fn matches(pattern: &str, path: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or("");
+    let Some(mut rest) = path.strip_prefix(first) else {
+        return false;
+    };
+    let tail: Vec<&str> = parts.collect();
+    let Some((last, middle)) = tail.split_last() else {
+        return rest.is_empty();
+    };
+    for part in middle {
+        match rest.find(part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
+        }
+    }
+    rest.ends_with(last)
+}
+
+/// **The production lines of one file**: none for a path outside `crates/` or
+/// not source, and for a Rust file the lines outside every inline test module
+/// (an item marked `#[cfg(test)]` that is a module, with its attributes).
+pub fn production_lines(path: &str, text: &str) -> usize {
+    if !candidate(path) {
+        return 0;
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    if !path.ends_with(".rs") {
+        return lines.len();
+    }
+    let mut kept = 0;
+    let mut at = 0;
+    while at < lines.len() {
+        if lines[at].trim() == "#[cfg(test)]"
+            && let Some(end) = test_module_end(&lines, at)
+        {
+            at = end + 1;
+            continue;
+        }
+        kept += 1;
+        at += 1;
+    }
+    kept
+}
+
+/// The last line of the test module whose `#[cfg(test)]` is at `from`, or none
+/// when the attribute is on something else. A module closes on the line that is
+/// a `}` at the indent of its own line, as `rustfmt` writes it.
+fn test_module_end(lines: &[&str], from: usize) -> Option<usize> {
+    let head = (from + 1..lines.len()).find(|&i| !lines[i].trim_start().starts_with("#["))?;
+    let line = lines[head];
+    let mut words = line.trim_start();
+    if let Some(rest) = words.strip_prefix("pub") {
+        words = rest.trim_start();
+        if words.starts_with('(') {
+            words = words
+                .split_once(')')
+                .map_or(words, |(_, rest)| rest)
+                .trim_start();
+        }
+    }
+    if !words.starts_with("mod ") {
+        return None;
+    }
+    if line.trim_end().ends_with(';') {
+        return Some(head);
+    }
+    let indent = &line[..line.len() - line.trim_start().len()];
+    let close = format!("{indent}}}");
+    (head + 1..lines.len()).find(|&i| lines[i] == close)
+}
+
+/// The production lines of each path that holds any.
+pub type Held = BTreeMap<String, usize>;
+
+/// **Net production lines by area**, now against then; an area at zero is left out.
+pub fn net_by_area(now: &Held, then: &Held) -> BTreeMap<String, i64> {
+    let mut net: BTreeMap<String, i64> = BTreeMap::new();
+    for (path, lines) in now {
+        *net.entry(area_of(path)).or_default() += *lines as i64;
+    }
+    for (path, lines) in then {
+        *net.entry(area_of(path)).or_default() -= *lines as i64;
+    }
+    net.retain(|_, lines| *lines != 0);
+    net
+}
+
+/// **The two projections of the end**: the running net less the lines of every
+/// delete entry, and less those of every unsettled entry as well (the best case).
+/// Returns `(plan, best)`. A move subtracts nothing.
+pub fn project(running: i64, held: &[(Fate, usize)]) -> (i64, i64) {
+    let sum = |fates: &[Fate]| -> i64 {
+        held.iter()
+            .filter(|(fate, _)| fates.contains(fate))
+            .map(|(_, lines)| *lines as i64)
+            .sum()
+    };
+    (
+        running - sum(&[Fate::Delete]),
+        running - sum(&[Fate::Delete, Fate::Unsettled]),
+    )
+}
+
+/// **The lines each retirement entry still holds in `now`**, in entry order. A
+/// path counts for the first entry that matches it, so a pool is never subtracted
+/// twice. An entry whose paths no longer exist holds 0.
+pub fn held_by_entry(series: &Series, now: &Held) -> Vec<usize> {
+    let mut held = vec![0; series.retirements.len()];
+    for (path, lines) in now {
+        let first = series
+            .retirements
+            .iter()
+            .position(|entry| entry.paths.iter().any(|pattern| matches(pattern, path)));
+        if let Some(first) = first {
+            held[first] += lines;
+        }
+    }
+    held
+}
+
+/// The printed block.
+pub fn render(series: &Series, now: &Held, then: &Held) -> Vec<String> {
+    let net = net_by_area(now, then);
+    let running: i64 = net.values().sum();
+    let mut rows: Vec<(&String, &i64)> = net.iter().collect();
+    rows.sort_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0)));
+    let mut lines = vec![format!(
+        "series net since {}, production only (inline test modules and test-only files left out), by area:",
+        series.base
+    )];
+    for (area, lines_net) in rows {
+        lines.push(format!("  {lines_net:>8}  {area}"));
+    }
+    lines.push(format!("  {running:>8}  total"));
+    let held = held_by_entry(series, now);
+    lines.push("retirements still in the tree, on the same measure:".into());
+    for (entry, lines_held) in series.retirements.iter().zip(&held) {
+        let fate = match entry.fate {
+            Fate::Delete => "delete",
+            Fate::Move => "move",
+            Fate::Unsettled => "unsettled",
+        };
+        lines.push(format!(
+            "  {lines_held:>8}  step {} {fate}: {}",
+            entry.step,
+            entry.paths.join(", ")
+        ));
+    }
+    let pairs: Vec<(Fate, usize)> = series
+        .retirements
+        .iter()
+        .map(|entry| entry.fate)
+        .zip(held)
+        .collect();
+    let (plan, best) = project(running, &pairs);
+    lines.push(format!(
+        "projected end of 9.3.x: plan {plan} (unsettled counted as move), best {best} (unsettled counted as delete)"
+    ));
+    lines
+}
+
+fn candidate(path: &str) -> bool {
+    path.starts_with("crates/") && kind_of(path) == Kind::Source
+}
+
+fn git_in(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .map_err(|e| format!("git could not be run: {e}"))?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(format!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+/// **The production lines of every candidate path at `base`.**
+fn held_at(root: &Path, base: &str) -> Result<Held, String> {
+    let listed = git_in(
+        root,
+        &["ls-tree", "-r", "--name-only", "-z", base, "--", "crates"],
+    )?;
+    let paths: Vec<String> = listed
+        .split(|&b| b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .filter(|p| candidate(p))
+        .collect();
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("git could not be run: {e}"))?;
+    let (mut stdin, stdout) = match (child.stdin.take(), child.stdout.take()) {
+        (Some(i), Some(o)) => (i, o),
+        _ => return Err("git cat-file gave no pipes".into()),
+    };
+    let mut reader = BufReader::new(stdout);
+    let mut held = Held::new();
+    for path in paths {
+        writeln!(stdin, "{base}:{path}").map_err(|e| format!("{path}: {e}"))?;
+        let mut header = String::new();
+        reader
+            .read_line(&mut header)
+            .map_err(|e| format!("{path}: {e}"))?;
+        let size: usize = header
+            .split_whitespace()
+            .nth(2)
+            .and_then(|n| n.parse().ok())
+            .ok_or_else(|| format!("{path}: git could not read it at {base}: {header}"))?;
+        let mut body = vec![0; size + 1];
+        reader
+            .read_exact(&mut body)
+            .map_err(|e| format!("{path}: {e}"))?;
+        body.pop();
+        let lines = production_lines(&path, &String::from_utf8_lossy(&body));
+        if lines > 0 {
+            held.insert(path, lines);
+        }
+    }
+    drop(stdin);
+    let _ = child.wait();
+    Ok(held)
+}
+
+/// **The block for the ready line.** The base is read with `git` in `root`; the
+/// tree is read from `files`.
+pub fn report(root: &Path, files: &[Measured], series: &Series) -> Result<Vec<String>, String> {
+    let named = format!("{}^{{commit}}", series.base);
+    git_in(root, &["rev-parse", "--verify", "--quiet", &named])
+        .map_err(|_| format!("{} is not a revision git knows here", series.base))?;
+    let then = held_at(root, &series.base)?;
+    let mut now = Held::new();
+    for file in files.iter().filter(|f| candidate(&f.path)) {
+        let bytes = std::fs::read(root.join(&file.path))
+            .map_err(|e| format!("{}: could not be read: {e}", file.path))?;
+        let lines = production_lines(&file.path, &String::from_utf8_lossy(&bytes));
+        if lines > 0 {
+            now.insert(file.path.clone(), lines);
+        }
+    }
+    Ok(render(series, &now, &then))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHIPPED: &str = "\
+cap = 5000
+
+[series]
+base = \"deploy-9.2.4\"
+
+[[retirement]]
+paths = [\"crates/a/src/dolt/memory.rs\", \"crates/a/src/dolt/memory/*\"]
+step = \"9.3.5\"
+fate = \"delete\"
+
+[[retirement]]
+paths = [\"crates/a/src/fold*\"]
+step = \"9.3.8\"
+fate = \"unsettled\"
+";
+
+    #[test]
+    fn the_tables_are_read() {
+        let series = parse(SHIPPED).unwrap().unwrap();
+        assert_eq!(series.base, "deploy-9.2.4");
+        assert_eq!(
+            series.retirements,
+            vec![
+                Retirement {
+                    paths: vec![
+                        "crates/a/src/dolt/memory.rs".into(),
+                        "crates/a/src/dolt/memory/*".into()
+                    ],
+                    step: "9.3.5".into(),
+                    fate: Fate::Delete,
+                },
+                Retirement {
+                    paths: vec!["crates/a/src/fold*".into()],
+                    step: "9.3.8".into(),
+                    fate: Fate::Unsettled,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_without_the_table_has_no_series() {
+        assert_eq!(parse("cap = 5000\n").unwrap(), None);
+    }
+
+    #[test]
+    fn each_malformed_shape_is_refused_by_line() {
+        let wrong = |text: &str, needle: &str| {
+            let refusal = parse(text).expect_err(text);
+            assert!(refusal.contains(needle), "{refusal} lacks {needle}");
+        };
+        wrong("[series]\nbase = \"x\"\n[other]\n", "line 3");
+        wrong(
+            "[series]\nbase = \"x\"\n[[retirement]]\nstep = \"9.3.5\"\nfate = \"delete\"\n",
+            "paths",
+        );
+        wrong(
+            "[series]\nbase = \"x\"\n[[retirement]]\npaths = [\"a\"]\nstep = \"nine\"\nfate = \"delete\"\n",
+            "line 5",
+        );
+        wrong(
+            "[series]\nbase = \"x\"\n[[retirement]]\npaths = [\"a\"]\nstep = \"9.3.5\"\nfate = \"gone\"\n",
+            "line 6",
+        );
+        wrong(
+            "[series]\nbase = \"x\"\n[[retirement]]\npaths = []\nstep = \"9.3.5\"\nfate = \"delete\"\n",
+            "line 4",
+        );
+        wrong("[series]\nbase = \"x\"\nbasis = \"y\"\n", "line 3");
+        wrong("[[retirement]]\npaths = [\"a\"]\n", "line 1");
+        wrong("[series]\n", "base");
+    }
+
+    #[test]
+    fn a_star_stands_for_any_run_of_characters() {
+        assert!(matches("crates/a/src/fold*", "crates/a/src/fold.rs"));
+        assert!(matches("crates/a/src/fold*", "crates/a/src/fold/x/y.rs"));
+        assert!(matches(
+            "crates/a/tests/dolt_*",
+            "crates/a/tests/dolt_app.rs"
+        ));
+        assert!(matches("crates/a/src/x.rs", "crates/a/src/x.rs"));
+        assert!(!matches("crates/a/src/x.rs", "crates/a/src/x.rs.bak"));
+        assert!(!matches("crates/a/src/fold*", "crates/a/src/fo.rs"));
+        assert!(matches("crates/*/src/x.rs", "crates/b/src/x.rs"));
+    }
+
+    #[test]
+    fn production_leaves_out_an_inline_test_module() {
+        let text = "\
+fn a() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn t() {
+        assert!(true);
+    }
+}
+
+fn b() {}
+";
+        // `fn a`, `fn b` and the two blank lines around the module.
+        assert_eq!(production_lines("crates/a/src/x.rs", text), 4);
+    }
+
+    #[test]
+    fn production_leaves_out_an_out_of_line_test_module_and_a_nested_one() {
+        let text = "\
+fn a() {}
+#[cfg(test)]
+mod tests;
+mod inner {
+    fn c() {}
+
+    #[cfg(test)]
+    #[allow(unused)]
+    mod tests {
+        fn t() {}
+    }
+}
+";
+        // `fn a`, `mod inner {`, `fn c`, the blank line and the closing brace.
+        assert_eq!(production_lines("crates/a/src/x.rs", text), 5);
+    }
+
+    #[test]
+    fn a_cfg_test_item_that_is_not_a_module_counts() {
+        let text = "#[cfg(test)]\nfn only_here() {}\nfn b() {}\n";
+        assert_eq!(production_lines("crates/a/src/x.rs", text), 3);
+    }
+
+    #[test]
+    fn test_only_files_and_other_trees_count_for_nothing() {
+        let text = "fn a() {}\nfn b() {}\n";
+        assert_eq!(production_lines("crates/a/tests/x.rs", text), 0);
+        assert_eq!(production_lines("crates/a/src/testing/fake.rs", text), 0);
+        assert_eq!(production_lines("crates/a/src/x_tests.rs", text), 0);
+        assert_eq!(production_lines("scripts/x.py", text), 0);
+        assert_eq!(production_lines("crates/a/README.md", text), 0);
+        assert_eq!(production_lines("crates/a/src/x.rs", text), 2);
+    }
+
+    fn held(rows: &[(&str, usize)]) -> Held {
+        rows.iter().map(|&(p, n)| (p.to_string(), n)).collect()
+    }
+
+    #[test]
+    fn the_net_is_by_area_and_leaves_out_a_zero() {
+        let now = held(&[
+            ("crates/a/src/m/one.rs", 30),
+            ("crates/a/src/m/two.rs", 10),
+            ("crates/a/src/n.rs", 5),
+            ("crates/b/src/k.rs", 7),
+        ]);
+        let then = held(&[
+            ("crates/a/src/m/one.rs", 20),
+            ("crates/a/src/gone.rs", 50),
+            ("crates/b/src/k.rs", 7),
+        ]);
+        let net = net_by_area(&now, &then);
+        assert_eq!(net.get("crates/a/m"), Some(&20));
+        assert_eq!(net.get("crates/a/n"), Some(&5));
+        assert_eq!(net.get("crates/a/gone"), Some(&-50));
+        assert_eq!(net.get("crates/b/k"), None);
+    }
+
+    #[test]
+    fn the_projection_subtracts_deletes_and_shows_unsettled_as_the_best_case() {
+        let rows = [(Fate::Delete, 100), (Fate::Move, 40), (Fate::Unsettled, 25)];
+        assert_eq!(project(1000, &rows), (900, 875));
+        assert_eq!(project(1000, &[]), (1000, 1000));
+    }
+
+    #[test]
+    fn a_path_counts_for_the_first_entry_that_matches_and_a_missing_one_is_zero() {
+        let series = parse(SHIPPED).unwrap().unwrap();
+        let now = held(&[
+            ("crates/a/src/dolt/memory.rs", 10),
+            ("crates/a/src/dolt/memory/w.rs", 5),
+            ("crates/a/src/fold.rs", 7),
+            ("crates/a/src/other.rs", 99),
+        ]);
+        assert_eq!(held_by_entry(&series, &now), vec![15, 7]);
+        assert_eq!(held_by_entry(&series, &Held::new()), vec![0, 0]);
+        let overlap = Series {
+            base: "x".into(),
+            retirements: vec![
+                Retirement {
+                    paths: vec!["crates/a/src/*".into()],
+                    step: "9.3.5".into(),
+                    fate: Fate::Delete,
+                },
+                Retirement {
+                    paths: vec!["crates/a/src/fold*".into()],
+                    step: "9.3.8".into(),
+                    fate: Fate::Delete,
+                },
+            ],
+        };
+        assert_eq!(held_by_entry(&overlap, &now), vec![121, 0]);
+    }
+
+    #[test]
+    fn the_block_names_the_base_the_measure_both_projections_and_each_entry() {
+        let series = parse(SHIPPED).unwrap().unwrap();
+        let now = held(&[
+            ("crates/a/src/dolt/memory.rs", 110),
+            ("crates/a/src/fold.rs", 25),
+        ]);
+        let then = held(&[("crates/a/src/dolt/memory.rs", 10)]);
+        let block = render(&series, &now, &then).join("\n");
+        for needle in [
+            "deploy-9.2.4",
+            "production",
+            "crates/a/dolt",
+            "9.3.5",
+            "9.3.8",
+            "plan 15",
+            "best -10",
+        ] {
+            assert!(block.contains(needle), "{needle} missing from\n{block}");
+        }
+    }
+
+    /// The glue reads a real repository: a base tag, a changed file, an inline
+    /// test module that grew, and a test-only file that grew.
+    #[test]
+    fn the_report_reads_the_base_from_git() {
+        let root = std::env::temp_dir().join(format!("series-report-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("crates/a/src")).unwrap();
+        std::fs::create_dir_all(root.join("crates/a/tests")).unwrap();
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {:?}", out);
+        };
+        let write = |path: &str, text: &str| std::fs::write(root.join(path), text).unwrap();
+        git(&["init", "-q"]);
+        write("crates/a/src/x.rs", "fn a() {}\n");
+        write("crates/a/tests/t.rs", "fn t() {}\n");
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "base"]);
+        git(&["tag", "base-tag"]);
+        write(
+            "crates/a/src/x.rs",
+            "fn a() {}\nfn b() {}\nfn c() {}\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n",
+        );
+        write("crates/a/tests/t.rs", "fn t() {}\nfn u() {}\nfn v() {}\n");
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "head"]);
+        let files = vec![
+            Measured {
+                path: "crates/a/src/x.rs".into(),
+                lines: 7,
+            },
+            Measured {
+                path: "crates/a/tests/t.rs".into(),
+                lines: 3,
+            },
+        ];
+        let series = Series {
+            base: "base-tag".into(),
+            retirements: vec![Retirement {
+                paths: vec!["crates/a/src/x.rs".into()],
+                step: "9.3.5".into(),
+                fate: Fate::Delete,
+            }],
+        };
+        let block = report(&root, &files, &series).unwrap().join("\n");
+        let _ = std::fs::remove_dir_all(&root);
+        // Production went from 1 line to 3: +2. The entry holds 3, so the plan reads -1.
+        assert!(block.contains("crates/a/x"), "{block}");
+        assert!(block.contains("2  total"), "{block}");
+        assert!(block.contains("plan -1"), "{block}");
+        let missing = Series {
+            base: "no-such-tag".into(),
+            retirements: Vec::new(),
+        };
+        assert!(report(Path::new("."), &files, &missing).is_err());
+    }
+}
