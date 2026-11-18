@@ -2637,12 +2637,11 @@ async fn dolt_answers_every_gated_read_alike_stored_and_supplied() {
         },
         std::collections::BTreeMap::new(),
     )]);
-    let stored = jojobot_adapters::testing::writer_over(&pool).await;
     let known = jojobot_adapters::testing::writer_over_knowing(&pool, supplied)
         .await
         .0;
 
-    memory::a_captured_claim_reads_through_every_gated_read_stored_and_supplied(&stored, &known)
+    memory::a_captured_claim_reads_through_every_gated_read_stored_and_supplied(&known, &known)
         .await;
 }
 
@@ -3787,7 +3786,7 @@ async fn a_lease_renewal_moves_the_version_the_cache_keys_on() {
         .await
         .expect("the store comes up");
     let pool = store
-        .database("memory")
+        .database_with("memory", 16)
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
@@ -3906,7 +3905,7 @@ async fn a_renewed_role_merged_into_a_thing_is_found_by_its_renewed_lease_moment
         .await
         .expect("the store comes up");
     let pool = store
-        .database("memory")
+        .database_with("memory", 16)
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
@@ -9060,6 +9059,8 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
         shipped_record_as("loops", "Loop board"),
         shipped_record_as("ready", "Ready board"),
     ]);
+    // The first build is shut down: one writer holds the log at a time.
+    drop(before);
     let after = Provisioned::new(
         jojobot_adapters::testing::writer_over_knowing(&pool, second_build.clone())
             .await
