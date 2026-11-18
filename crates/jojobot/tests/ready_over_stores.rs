@@ -109,7 +109,7 @@ async fn over_the_fake_readiness_is_read_from_the_store() {
 }
 
 /// A real store of this case's own, migrated and seeded with the kinds.
-async fn a_real_store(label: &str) -> (Dolt, DoltMemory, std::path::PathBuf) {
+async fn a_real_store(label: &str) -> (Dolt, sqlx::MySqlPool, std::path::PathBuf) {
     let dir = jojobot_adapters::testing::scratch_path(&format!("jojobot-ready-{label}"));
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     let store = start_unhurried(&dir, free_port())
@@ -119,17 +119,18 @@ async fn a_real_store(label: &str) -> (Dolt, DoltMemory, std::path::PathBuf) {
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool);
-    jojobot_domain::memory::kinds::seed(&memory)
+    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    (store, memory, dir)
+    (store, pool, dir)
 }
 
 #[tokio::test]
 async fn over_the_real_store_readiness_is_read_from_the_store() {
-    let (mut store, memory, dir) = a_real_store("ready").await;
-    readiness_is_read_from_the_store(&memory).await;
+    let (mut store, pool, dir) = a_real_store("ready").await;
+    // The case archives, which is decided over the claims State a writer holds.
+    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    readiness_is_read_from_the_store(&writer).await;
     store.stop().await;
     let _ = std::fs::remove_dir_all(dir);
 }

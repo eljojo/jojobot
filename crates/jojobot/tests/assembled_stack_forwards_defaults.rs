@@ -72,7 +72,16 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     migrate::run(server.pool()).await.expect("the schema");
 
     let supplied = supplied();
-    let bare = DoltMemory::open(server.pool().clone()).knowing(supplied.clone());
+    // Entity writes are decided over the claims State a writer holds, so the store
+    // is journaled and its claims are imported before the stack opens, as a boot
+    // leaves it.
+    jojobot_domain::memory::kinds::seed(&DoltMemory::open(server.pool().clone()))
+        .await
+        .expect("the kinds are seeded");
+    jojobot_adapters::testing::import_claims_supplying(server.pool(), &supplied).await;
+    let bare = DoltMemory::open(server.pool().clone())
+        .journaled()
+        .knowing(supplied.clone());
     // A clone shares the store's counters, and `open_provisioned` takes the
     // store itself.
     let counted = bare.clone();
