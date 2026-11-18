@@ -292,6 +292,12 @@ pub async fn seed_entity_rows(
     use jojobot_domain::memory::Entity;
     let mut tx = pool.begin().await?;
     let badge = jojobot_domain::handle::draw(6);
+    let ordinal: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM entity_write WHERE entity = ?",
+    )
+    .bind(new.id.as_str())
+    .fetch_one(&mut *tx)
+    .await?;
     let parent: Option<String> = match &new.parent {
         Some(parent) => {
             sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
@@ -327,8 +333,8 @@ pub async fn seed_entity_rows(
             .execute(&mut *tx)
             .await?;
     }
-    sqlx::query("INSERT INTO entity_write (entity, ordinal, written_at, kind, name, source, crm, parent, boot, aliases, prose, badge, session) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)")
-        .bind(entity.id.as_str()).bind(jiff::Timestamp::now().to_string())
+    sqlx::query("INSERT INTO entity_write (entity, ordinal, written_at, kind, name, source, crm, parent, boot, aliases, prose, badge, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)")
+        .bind(entity.id.as_str()).bind(ordinal).bind(jiff::Timestamp::now().to_string())
         .bind(entity.kind.as_token()).bind(&entity.name).bind(&entity.source).bind(&entity.crm)
         .bind(&parent).bind(entity.boot.as_token())
         .bind(serde_json::to_string(&entity.aliases).expect("aliases are JSON"))
