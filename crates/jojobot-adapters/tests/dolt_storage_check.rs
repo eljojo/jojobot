@@ -1,4 +1,4 @@
-//! **The boot's storage check, over the real store.** A store written through the
+//! **The importing boot's storage check, over the real store.** A store written through the
 //! real verbs, including a real merge, reports no damage. Each class is then
 //! made by one edit to the rows, which is what a cut-off write leaves, and the
 //! check names that class and no other.

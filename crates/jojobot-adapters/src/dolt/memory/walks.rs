@@ -86,7 +86,7 @@ impl DoltMemory {
     /// **Where the writes of the claim a stored address names are held**: the
     /// address itself when a claim was written there, else the address a merge
     /// gave the claim, walked back along the merge events until one holds writes.
-    /// The one resolution a capture's source and the boot's storage check both
+    /// The one resolution a capture's source and the importing boot's storage check both
     /// ask, so a claim derived from a merged-in claim by its served id is a source
     /// to the first and not damage to the second.
     pub(in crate::dolt) async fn written_at_or_before(

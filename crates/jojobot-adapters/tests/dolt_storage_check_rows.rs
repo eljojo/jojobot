@@ -1,4 +1,4 @@
-//! **The boot's storage check names a claim whose source is gone, and counts
+//! **The importing boot's storage check names a claim whose source is gone, and counts
 //! damaged rows rather than distinct values** (the dangling-reference class).
 //!
 //! Each case starts from a store written through the real verbs, which reports no

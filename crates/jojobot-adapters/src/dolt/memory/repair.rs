@@ -1,4 +1,4 @@
-//! **The one-off repairs of stored rows that the boot's storage check names.**
+//! **The one-off repairs of stored rows that the importing boot's storage check names.**
 //!
 //! A repair is a startup pass: it runs once on a store, a marker in `store_pass`
 //! says it has, and a boot that finds the marker reads nothing for it. Every
