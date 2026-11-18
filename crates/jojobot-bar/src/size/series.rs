@@ -729,54 +729,69 @@ mod optional;
     }
 
     /// The shipped globs and fates, read from the shipped file and applied to
-    /// paths in each pool, so an edit of a glob moves a number here.
+    /// real files in each pool, so an edit of a glob moves an entry's lines here.
     #[test]
     fn the_shipped_entries_hold_the_lines_of_their_pools() {
         let text = include_str!("../../../../size-ratchet.toml");
         let series = parse(text).unwrap().unwrap();
         let a = "crates/jojobot-adapters/src";
-        let d = "crates/jojobot-domain/src";
-        let now = held(&[
-            (&format!("{a}/dolt/memory/import_rows.rs"), 7),
-            (&format!("{a}/dolt/memory/adopt.rs"), 2),
-            (&format!("{a}/dolt/memory.rs"), 100),
-            (&format!("{a}/dolt/memory/writer.rs"), 30),
-            (&format!("{a}/dolt/mailboxes.rs"), 5),
-            (&format!("{a}/dolt/mailboxes/push_rows.rs"), 4),
-            (&format!("{a}/dolt/sessions.rs"), 3),
-            (&format!("{a}/dolt/requests.rs"), 2),
-            (&format!("{d}/mailbox/testing.rs"), 11),
-            (&format!("{d}/memory/testing/contract/app.rs"), 6),
-            (&format!("{d}/memory/testing/fake/x.rs"), 5),
-            (&format!("{d}/session/testing.rs"), 4),
-            ("crates/jojobot-adapters/tests/dolt_x.rs", 8),
-            (&format!("{a}/fold.rs"), 2),
-            (&format!("{a}/fold/mail.rs"), 3),
-            (&format!("{a}/fold_image_x.rs"), 6),
-            (&format!("{a}/fold/sessions.rs"), 4),
-            (&format!("{a}/fold/uncertain.rs"), 50),
-            (&format!("{a}/fold_battery.rs"), 9),
-            (&format!("{a}/provisioned.rs"), 5),
-            (&format!("{a}/observe/memory.rs"), 6),
-            (&format!("{a}/observe/mailboxes.rs"), 1),
-            (&format!("{a}/observe/sessions.rs"), 2),
-            (&format!("{a}/observe.rs"), 8),
-            (&format!("{a}/counted.rs"), 7),
-            (&format!("{a}/search/decorators.rs"), 1),
-            ("crates/jojobot-forward/src/lib.rs", 20),
-            (&format!("{a}/dolt/ids.rs"), 99),
-        ]);
-        assert_eq!(
-            held_by_entry(&series, &now),
-            vec![9, 11, 4, 7, 3, 4, 30, 20, 9, 3, 130, 2, 5]
-        );
+        // Real production files and the entry each belongs to, read through
+        // `held_from`'s gating. A file with no entry belongs to no pool.
+        let files: Vec<(String, Option<usize>)> = [
+            ("dolt/memory/import_rows.rs", Some(0)),
+            ("dolt/memory/adopt.rs", Some(0)),
+            ("fold.rs", Some(1)),
+            ("fold/mail.rs", Some(1)),
+            ("fold/sessions.rs", Some(2)),
+            ("observe/memory.rs", Some(3)),
+            ("observe/mailboxes.rs", Some(3)),
+            ("observe/sessions.rs", Some(4)),
+            ("search/decorators.rs", Some(4)),
+            ("fold/claims_view.rs", Some(6)),
+            ("dolt/mailboxes.rs", Some(7)),
+            ("dolt/mailboxes/push_rows.rs", Some(7)),
+            ("dolt/sessions.rs", Some(8)),
+            ("dolt/sessions/moments.rs", Some(8)),
+            ("dolt/memory.rs", Some(9)),
+            ("dolt/memory/writer.rs", Some(9)),
+            ("dolt/requests.rs", Some(10)),
+            ("provisioned.rs", Some(11)),
+            ("fold/uncertain.rs", None),
+            ("observe.rs", None),
+            ("counted.rs", None),
+            ("dolt/ids.rs", None),
+        ]
+        .iter()
+        .map(|(path, entry)| (format!("{a}/{path}"), *entry))
+        .chain([("crates/jojobot-forward/src/lib.rs".to_string(), Some(5))])
+        .collect();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let texts: Vec<(String, String)> = files
+            .iter()
+            .map(|(path, _)| {
+                let text = std::fs::read_to_string(root.join(path))
+                    .unwrap_or_else(|e| panic!("{path} is not a real file: {e}"));
+                (path.clone(), text)
+            })
+            .collect();
+        let now = held_from(&texts);
+        let mut expected = vec![0; series.retirements.len()];
+        for (path, entry) in &files {
+            let lines = now
+                .get(path)
+                .unwrap_or_else(|| panic!("{path} holds no production lines"));
+            if let Some(entry) = entry {
+                expected[*entry] += lines;
+            }
+        }
+        assert_eq!(held_by_entry(&series, &now), expected);
         let fates: Vec<Fate> = series.retirements.iter().map(|e| e.fate).collect();
         let (delete, mv, unsettled) = (Fate::Delete, Fate::Move, Fate::Unsettled);
         assert_eq!(
             fates,
             vec![
-                delete, delete, delete, delete, delete, delete, delete, delete, mv, mv, unsettled,
-                unsettled, unsettled
+                delete, delete, delete, delete, delete, delete, mv, mv, mv, unsettled, unsettled,
+                unsettled
             ]
         );
     }

@@ -27,12 +27,13 @@ test_file_bytes = 100000
 # unsettled (the end state has not decided; the projection shows it both ways). A
 # path counts for the first entry that matches it, so an exception goes above its pool.
 #
-# The fates are the architect's ruling: no 9.3.4 path is a whole-file move, so a
-# `move` entry names a pool whose lines go to another place, and `unsettled` a
-# pool the end state has not decided. The projection counts an `unsettled` pool
-# as gone and as kept, so it is a bracket. The `Mentioning` wrapper,
-# `fold/uncertain.rs`, `observe.rs` and `counted*` have no entry: the wrapper
-# shares its files with code that stays, and the bar counts whole files.
+# The projection is production only, so a pool of test-only files has no entry:
+# it would print 0 and read like a deletion. The fates are the architect's
+# ruling: a `move` entry names a pool whose lines go to another place, and
+# `unsettled` a pool the end state has not decided. The projection counts an
+# `unsettled` pool as gone and as kept, so it is a bracket. The `Mentioning`
+# wrapper, `fold/uncertain.rs`, `observe.rs` and `counted*` have no entry: the
+# wrapper shares its files with code that stays, and the bar counts whole files.
 
 [series]
 base = "deploy-9.2.4"
@@ -43,7 +44,7 @@ step = "9.3.10"
 fate = "delete"
 
 [[retirement]]
-paths = ["crates/jojobot-adapters/src/fold.rs", "crates/jojobot-adapters/src/fold/mail.rs", "crates/jojobot-adapters/src/fold_image*", "crates/jojobot-adapters/src/fold_rails_image*"]
+paths = ["crates/jojobot-adapters/src/fold.rs", "crates/jojobot-adapters/src/fold/mail.rs"]
 step = "9.3.6"
 fate = "delete"
 
@@ -63,19 +64,14 @@ step = "9.3.7"
 fate = "delete"
 
 [[retirement]]
-paths = ["crates/jojobot-domain/src/session/testing*"]
-step = "9.3.7"
-fate = "delete"
-
-[[retirement]]
-paths = ["crates/jojobot-domain/src/memory/testing/fake*", "crates/jojobot-domain/src/mailbox/testing.rs", "crates/jojobot-domain/src/memory/testing/contract*", "crates/jojobot-adapters/tests/dolt_*"]
-step = "9.3.6"
-fate = "delete"
-
-[[retirement]]
 paths = ["crates/jojobot-forward/*"]
 step = "9.3.8"
 fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-adapters/src/fold/claims_view.rs"]
+step = "9.3.6"
+fate = "move"
 
 [[retirement]]
 paths = ["crates/jojobot-adapters/src/dolt/mailboxes*"]
