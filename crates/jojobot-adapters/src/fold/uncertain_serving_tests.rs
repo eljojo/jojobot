@@ -373,3 +373,119 @@ async fn a_role_renewed_is_read_from_the_state_while_the_rail_is_uncertain() {
         counted.seen()
     );
 }
+
+/// **The store, but for a heartbeat home read that fails**: the whole read a fill
+/// makes (`only` is none) when `fails_fill` is set, and the one read of a role a
+/// renewal makes after it lands (`only` names the role) when it is not.
+struct HomeReadFails {
+    store: Arc<InMemoryMemory>,
+    fails_fill: bool,
+}
+
+#[jojobot_domain::forward(jojobot_domain::forward_memory, via = store)]
+impl jojobot_domain::memory::Memory for HomeReadFails {
+    async fn lease_renewals(
+        &self,
+        only: Option<&EntityId>,
+    ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
+        if only.is_none() == self.fails_fill {
+            return Err(MemoryError::Store(
+                "the heartbeat home cannot be read".into(),
+            ));
+        }
+        self.store.lease_renewals(only).await
+    }
+}
+
+/// **A role claimed in `folded`**, and the call that renews it.
+async fn claimed_role(
+    folded: &Folded,
+) -> (
+    EntityId,
+    EntityId,
+    jojobot_domain::memory::FactAddress,
+    jojobot_domain::memory::FactPatch,
+) {
+    use jojobot_domain::memory::FactPatch;
+    use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
+
+    let (bot, role) = (
+        EntityId("bot:sigma".to_string()),
+        EntityId("role:kappa".to_string()),
+    );
+    folded
+        .add_entity(NewEntity::new(bot.clone(), "Sigma", "user-named"))
+        .await
+        .expect("added")
+        .written()
+        .expect("not blocked");
+    folded
+        .add_entity(NewEntity {
+            parent: Some(bot.clone()),
+            ..NewEntity::new(role.clone(), "kappa", "user-named")
+        })
+        .await
+        .expect("added")
+        .written()
+        .expect("not blocked");
+    let lease = |at: &str| {
+        std::collections::BTreeMap::from([
+            (ROLE_HOLDER.to_string(), "delta".to_string()),
+            (ROLE_CLAIMED_AT.to_string(), at.to_string()),
+        ])
+    };
+    let mut claim = NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1));
+    claim.fields = lease("2026-05-28T20:27:40Z");
+    claim.derived = claim.fields.keys().cloned().collect();
+    claim.session = Some("delta".into());
+    let claimed = folded
+        .capture(claim)
+        .await
+        .expect("captured")
+        .written()
+        .expect("not blocked");
+    let mut renewal = FactPatch {
+        fields: lease("2026-05-28T20:32:40Z"),
+        role_move: Some(RoleMove {
+            kind: RoleMoveKind::Renew,
+            role: "kappa".into(),
+            claimant: "delta".into(),
+        }),
+        ..FactPatch::default()
+    };
+    renewal.derived = renewal.fields.keys().cloned().collect();
+    (bot, role, claimed.address(), renewal)
+}
+
+/// **A fill that cannot load the renewals fails**, and does not serve a State that
+/// holds every role at the moment of its claim.
+#[tokio::test]
+async fn a_fill_that_cannot_read_the_heartbeat_home_fails() {
+    let folded = Folded::new(Arc::new(HomeReadFails {
+        store: Arc::new(InMemoryMemory::booted()),
+        fails_fill: true,
+    }));
+    let filled = folded.rebuild().await;
+    assert!(
+        matches!(&filled, Err(MemoryError::Store(why)) if why.contains("heartbeat home")),
+        "the fill went on without the renewals: {filled:?}"
+    );
+}
+
+/// **A renewal whose heartbeat read fails is told to the caller**, as a write that
+/// landed and left the fold behind. The State would otherwise go on serving the
+/// claim's moment, and a rival could take a role that was renewed.
+#[tokio::test]
+async fn a_renewal_whose_home_read_fails_is_not_swallowed() {
+    let folded = Folded::new(Arc::new(HomeReadFails {
+        store: Arc::new(InMemoryMemory::booted()),
+        fails_fill: false,
+    }));
+    folded.rebuild().await.expect("the fold loads");
+    let (bot, _role, address, renewal) = claimed_role(&folded).await;
+    let renewed = folded.update_fact(&address, renewal, &bot).await;
+    assert!(
+        matches!(&renewed, Err(MemoryError::FoldBehind { .. })),
+        "the failed read was swallowed: {renewed:?}"
+    );
+}

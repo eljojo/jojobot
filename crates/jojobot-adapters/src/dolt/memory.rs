@@ -1920,6 +1920,11 @@ impl DoltMemory {
             )
             .await?;
         let survivor_before = self.held_by(tx, &survivor_key).await?;
+        // **The folded thing's renewal follows it to the survivor.** The heartbeat
+        // home is keyed by the thing a lease belongs to, and a read of the survivor
+        // looks under its own key, so a renewal left under the folded key would be
+        // lost to it. The newer of the two renewals stays.
+        Self::move_the_renewal(tx, &folded_key, &survivor_key).await?;
         // **A merge appends its event and moves no row.** The claims, their
         // writes, the field writes, the pointers other records hold at the
         // folded thing and its children all stay under the key they were stored
@@ -3969,6 +3974,49 @@ impl DoltMemory {
             fields.insert(jojobot_domain::session::ROLE_CLAIMED_AT.to_string(), moment);
         }
         Ok(fields)
+    }
+
+    /// **Carry a folded thing's renewal to its survivor's key**, keeping the newer
+    /// of the two when both hold one. Nothing moves when the folded thing holds none.
+    async fn move_the_renewal(
+        tx: &mut Transaction<'_, MySql>,
+        folded: &EntityId,
+        survivor: &EntityId,
+    ) -> Result<(), MemoryError> {
+        let renewal_of = |key: &EntityId| {
+            sqlx::query_as::<_, (String, String)>(
+                "SELECT moment, written_at FROM role_lease_heartbeat WHERE role = ?",
+            )
+            .bind(key.as_str().to_string())
+        };
+        let Some((moment, kept_at)) = renewal_of(folded)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(store)?
+        else {
+            return Ok(());
+        };
+        let survivors = renewal_of(survivor)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(store)?;
+        if survivors.is_none_or(|(_, theirs)| theirs < kept_at) {
+            sqlx::query(
+                "REPLACE INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)",
+            )
+            .bind(survivor.as_str())
+            .bind(moment)
+            .bind(kept_at)
+            .execute(&mut **tx)
+            .await
+            .map_err(store)?;
+        }
+        sqlx::query("DELETE FROM role_lease_heartbeat WHERE role = ?")
+            .bind(folded.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(store)?;
+        Ok(())
     }
 
     /// **Keep a renewal's moment in the heartbeat home**, one row per role,

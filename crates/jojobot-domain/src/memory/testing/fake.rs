@@ -2412,9 +2412,14 @@ impl Memory for InMemoryMemory {
             .into_iter()
             .filter(|(key, _)| wanted.as_ref().is_none_or(|wanted| wanted == key))
             .filter_map(|(key, (moment, kept_at))| {
-                let (_, handle) = self.resolve(&key)?;
+                // The home is filed under the storage key, which is the badge
+                // when the thing wears one and no handle a resolver answers to.
+                let known = self.known();
+                let thing = known
+                    .iter()
+                    .find(|e| e.badge.as_deref().unwrap_or(e.id.as_str()) == key.as_str())?;
                 Some(crate::session::LeaseRenewal {
-                    role: handle,
+                    role: thing.id.clone(),
                     moment,
                     kept_at,
                 })
@@ -5081,6 +5086,19 @@ impl Memory for InMemoryMemory {
 
         // **Read before the locks below are taken**, as the held facts are.
         let known_rows = self.known();
+
+        // **The folded thing's renewal follows it to the survivor**, the newer of
+        // the two staying, as the real store moves the row of the heartbeat home.
+        {
+            let mut hearts = self.lease_heartbeats.lock().expect("fake mutex poisoned");
+            if let Some((moment, kept_at)) = hearts.remove(&folded_key)
+                && hearts
+                    .get(&survivor_key)
+                    .is_none_or(|(_, theirs)| *theirs < kept_at)
+            {
+                hearts.insert(survivor_key.clone(), (moment, kept_at));
+            }
+        }
 
         // **A merge appends its event and moves no row.** A fact id is local to
         // the doc that holds it, so both sides own an `f1`: the event gives each

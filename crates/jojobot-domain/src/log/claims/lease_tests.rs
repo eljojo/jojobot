@@ -127,3 +127,85 @@ fn a_load_replaces_what_was_held_and_skips_a_role_that_is_not_there() {
     state.load_leases([("role:beta", RENEWED, at(RENEWED))]);
     assert_eq!(claimed_at(&state).as_deref(), Some(CLAIMED));
 }
+
+/// A role merged into another thing, as the log records it.
+fn merged_into_a_survivor(state: &mut State) {
+    for event in [
+        ClaimEvent::ObjectCreated {
+            object: object("k2"),
+            body: body("person", "homer"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("k2"),
+            address: "person:homer".to_string(),
+        },
+        ClaimEvent::ObjectsMerged {
+            folded: object("k1"),
+            survivor: object("k2"),
+            records: vec![super::MovedRecord {
+                record: record("k1/f1"),
+                label: "f1".into(),
+            }],
+            writes: vec![super::MovedWrite {
+                record: record("k1/f1"),
+                key: key(ROLE_CLAIMED_AT),
+                from_ordinal: 1,
+                ordinal: 1,
+            }],
+        },
+    ] {
+        state.apply(&under(None, None, event));
+    }
+}
+
+/// **A role renewed and then merged into another thing keeps its renewal.** The
+/// renewal was kept under the role's own object, and the survivor serves the role's
+/// writes, so a read of the survivor takes the renewal and not the claim's moment.
+#[test]
+fn a_renewed_role_merged_into_another_thing_keeps_its_renewal() {
+    let mut state = a_claimed_role();
+    assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED)));
+    merged_into_a_survivor(&mut state);
+
+    let declared = state.declared_types_shared();
+    assert_eq!(
+        state
+            .fields(&object("k2"), &declared)
+            .get(ROLE_CLAIMED_AT)
+            .map(String::as_str),
+        Some(RENEWED),
+        "the survivor serves the renewed moment"
+    );
+}
+
+/// **A write of the moment on the survivor supersedes the renewal the folded role
+/// kept**, as a write on the role itself does.
+#[test]
+fn a_write_of_the_moment_on_the_survivor_drops_the_folded_roles_renewal() {
+    let mut state = a_claimed_role();
+    state.note_lease("role:alpha", RENEWED, at(RENEWED));
+    merged_into_a_survivor(&mut state);
+
+    state.apply(&under(
+        None,
+        None,
+        ClaimEvent::FieldWritten {
+            record: record("k1/f1"),
+            subject: object("k2"),
+            key: key(ROLE_CLAIMED_AT),
+            ordinal: 2,
+            class: WriteClass::Sets,
+            write: FieldValue::Set("1970-01-01T00:00:00Z".to_string()),
+            targets: Vec::new(),
+        },
+    ));
+
+    let declared = state.declared_types_shared();
+    assert_eq!(
+        state
+            .fields(&object("k2"), &declared)
+            .get(ROLE_CLAIMED_AT)
+            .map(String::as_str),
+        Some("1970-01-01T00:00:00Z")
+    );
+}

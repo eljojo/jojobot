@@ -219,15 +219,15 @@ impl Folded {
     }
 
     /// **A renewal is no event**, so the State is told of it here, from the moment
-    /// the heartbeat home kept (rule 743). A read that cannot reach the home leaves
-    /// the State as it was: the next fill lays the home over it again.
-    async fn tell_the_state_of_a_renewal(&self, role: &EntityId) {
-        if let Ok(kept) = self.inner.lease_renewals(Some(role)).await
-            && let Some(kept) = kept.first()
-        {
+    /// the heartbeat home kept (rule 743). A read that cannot reach the home is an
+    /// error and not a skip: the State would go on serving the lease as it was
+    /// before the renewal, and a lapsed lease lets a rival take a live role.
+    async fn tell_the_state_of_a_renewal(&self, role: &EntityId) -> Result<(), MemoryError> {
+        if let Some(kept) = self.inner.lease_renewals(Some(role)).await?.first() {
             let _ = self
                 .claims(|state| state.note_lease(kept.role.as_str(), &kept.moment, kept.kept_at));
         }
+        Ok(())
     }
 
     /// Answer when the fold is filled; `None` sends the read to the store.
@@ -1120,10 +1120,12 @@ impl Memory for Folded {
         self.scoped(async {
             match self.inner.update_fact(address, patch, caller).await? {
                 Guarded::Written(fact) => {
-                    if renewed {
-                        self.tell_the_state_of_a_renewal(&fact.home).await;
-                    }
-                    let refreshed = self.refresh_claims(&fact.home).await;
+                    let told = if renewed {
+                        self.tell_the_state_of_a_renewal(&fact.home).await
+                    } else {
+                        Ok(())
+                    };
+                    let refreshed = told.and(self.refresh_claims(&fact.home).await);
                     match refreshed {
                         Ok(()) => Ok(Guarded::Written(fact)),
                         Err(source) => Err(fold_behind(Landed::Fact(Box::new(fact)), source)),

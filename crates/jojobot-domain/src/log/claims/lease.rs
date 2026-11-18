@@ -59,25 +59,30 @@ impl State {
         }
     }
 
-    /// The thing's renewal, when it holds one.
+    /// **The thing's renewal**, when it or a thing folded into it holds one. A role
+    /// merged into another is served as the survivor, so the renewal it kept under
+    /// its own object answers for the survivor, the newest when two were kept.
     pub(super) fn lease_of(&self, subject: &ObjectId) -> Option<(String, Timestamp)> {
-        self.leases
-            .0
-            .read()
-            .expect("lease overlay lock")
-            .get(self.survivor(subject))
+        let target = self.survivor(subject);
+        let kept = self.leases.0.read().expect("lease overlay lock");
+        kept.iter()
+            .filter(|(object, _)| self.survivor(object) == target)
+            .map(|(_, renewal)| renewal)
+            .max_by_key(|(_, kept_at)| *kept_at)
             .cloned()
     }
 
     /// A write of `claimed_at` is a claim, a release or a renewal that carries
-    /// more than the lease, and it supersedes the renewal held.
+    /// more than the lease, and it supersedes every renewal held for the thing,
+    /// the renewals of the things folded into it included.
     pub(super) fn drop_lease_on(&self, subject: &ObjectId, key: &str) {
         if key == ROLE_CLAIMED_AT {
+            let target = self.survivor(subject);
             self.leases
                 .0
                 .write()
                 .expect("lease overlay lock")
-                .remove(self.survivor(subject));
+                .retain(|object, _| self.survivor(object) != target);
         }
     }
 
