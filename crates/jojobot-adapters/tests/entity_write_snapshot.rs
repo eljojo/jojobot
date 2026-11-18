@@ -67,15 +67,15 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
     kinds::seed(&memory).await.expect("the kinds are seeded");
 
     let handcart = EntityId("thing:handcart".into());
-    memory
-        .add_entity(NewEntity {
+    jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity {
             session: Some("mk01".into()),
             ..NewEntity::new(handcart.clone(), "The Handcart", "test")
-        })
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("nothing collides");
+        },
+    )
+    .await
+    .expect("the legacy entity row is seeded");
     // Edits, prose and archives are decided over the claims State a writer holds.
     let writer = jojobot_adapters::testing::writer_over(&pool).await;
     writer
@@ -193,12 +193,12 @@ async fn the_history_of_an_entity_follows_its_handle_and_marks_what_an_older_bui
     .await;
 
     let lisa = EntityId("person:lisa".into());
-    memory
-        .add_entity(NewEntity::new(lisa.clone(), "Lisa", "test"))
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("nothing collides");
+    jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(lisa.clone(), "Lisa", "test"),
+    )
+    .await
+    .expect("the legacy entity row is seeded");
     // The version an older build would have left first: a write and a moment,
     // and none of the values.
     sqlx::query("UPDATE entity_write SET name = NULL, kind = NULL, source = NULL, boot = NULL, aliases = NULL, prose = NULL, badge = NULL, session = NULL WHERE entity = 'person:lisa'")
@@ -265,15 +265,13 @@ async fn store_with_old_rows(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, Dol
     (scratch, store, pool, memory)
 }
 
-async fn make(memory: &DoltMemory, handle: &str, name: &str) {
-    let made = memory
-        .add_entity(NewEntity::new(EntityId(handle.into()), name, "test"))
-        .await
-        .expect("add_entity ok");
-    assert!(
-        made.clone().written().is_some(),
-        "{handle} was blocked: {made:?}"
-    );
+async fn make(pool: &sqlx::MySqlPool, handle: &str, name: &str) {
+    jojobot_adapters::testing::seed_entity_rows(
+        pool,
+        NewEntity::new(EntityId(handle.into()), name, "test"),
+    )
+    .await
+    .expect("the legacy entity row is seeded");
 }
 
 /// **A version an older build filed under a handle that has since been freed and
@@ -286,7 +284,7 @@ async fn make(memory: &DoltMemory, handle: &str, name: &str) {
 async fn an_old_version_filed_under_a_reused_handle_belongs_to_the_thing_that_wore_it_then() {
     let (_scratch, mut store, pool, memory) = store_with_old_rows("reused").await;
     let krusty = EntityId("person:krusty".into());
-    make(&memory, "person:krusty", "Clown").await;
+    make(&pool, "person:krusty", "Clown").await;
     sqlx::query("UPDATE entity_write SET name = NULL, kind = NULL, source = NULL, boot = NULL, aliases = NULL, prose = NULL, badge = NULL, session = NULL WHERE entity = 'person:krusty'")
         .execute(&pool)
         .await
@@ -305,7 +303,7 @@ async fn an_old_version_filed_under_a_reused_handle_belongs_to_the_thing_that_wo
         .expect("a rename of the handle")
         .written()
         .expect("nothing collides");
-    make(&memory, "person:krusty", "Showman").await;
+    make(&pool, "person:krusty", "Showman").await;
 
     let of_renamed = memory.entity_history(&renamed).await.expect("history");
     let of_new = memory.entity_history(&krusty).await.expect("history");
@@ -335,11 +333,11 @@ async fn an_old_version_filed_under_a_reused_handle_belongs_to_the_thing_that_wo
 /// thing that wears that handle today.
 #[tokio::test]
 async fn a_fold_names_its_survivor_by_the_handle_it_wears_after_the_old_handle_is_reused() {
-    let (_scratch, mut store, _pool, memory) = store_with_old_rows("survivor").await;
+    let (_scratch, mut store, pool, memory) = store_with_old_rows("survivor").await;
     let folded = EntityId("person:krusty".into());
     let survivor = EntityId("person:homer".into());
-    make(&memory, "person:krusty", "Clown").await;
-    make(&memory, "person:homer", "Dad").await;
+    make(&pool, "person:krusty", "Clown").await;
+    make(&pool, "person:homer", "Dad").await;
     memory
         .merge(
             &folded,
@@ -365,7 +363,7 @@ async fn a_fold_names_its_survivor_by_the_handle_it_wears_after_the_old_handle_i
         .expect("a rename of the survivor")
         .written()
         .expect("nothing collides");
-    make(&memory, "person:homer", "Father").await;
+    make(&pool, "person:homer", "Father").await;
 
     let history = memory.entity_history(&folded).await.expect("history");
     store.stop().await;
@@ -389,10 +387,10 @@ async fn a_fold_names_its_survivor_by_the_handle_it_wears_after_the_old_handle_i
 /// thing came.
 #[tokio::test]
 async fn a_version_counts_only_the_writes_of_the_thing_after_its_handle_is_reused() {
-    let (_scratch, mut store, _pool, memory) = store_with_old_rows("version-reused").await;
+    let (_scratch, mut store, pool, memory) = store_with_old_rows("version-reused").await;
     let krusty = EntityId("person:krusty".into());
     let renamed = EntityId("person:barney-gumble".into());
-    make(&memory, "person:krusty", "Clown").await;
+    make(&pool, "person:krusty", "Clown").await;
     memory
         .rename_entity(
             &krusty,
@@ -408,7 +406,7 @@ async fn a_version_counts_only_the_writes_of_the_thing_after_its_handle_is_reuse
         .expect("nothing collides");
     let before = memory.fields_versioned(&renamed).await.expect("version").1;
 
-    make(&memory, "person:krusty", "Showman").await;
+    make(&pool, "person:krusty", "Showman").await;
     let of_new = memory.fields_versioned(&krusty).await.expect("version").1;
     let of_renamed = memory.fields_versioned(&renamed).await.expect("version").1;
     store.stop().await;
@@ -431,7 +429,7 @@ async fn a_version_counts_the_writes_an_older_build_filed_for_the_thing_that_lef
     let (_scratch, mut store, pool, memory) = store_with_old_rows("version-old").await;
     let krusty = EntityId("person:krusty".into());
     let renamed = EntityId("person:barney-gumble".into());
-    make(&memory, "person:krusty", "Clown").await;
+    make(&pool, "person:krusty", "Clown").await;
     sqlx::query("UPDATE entity_write SET name = NULL, kind = NULL, source = NULL, boot = NULL, aliases = NULL, prose = NULL, badge = NULL, session = NULL WHERE entity = 'person:krusty'")
         .execute(&pool)
         .await
@@ -450,7 +448,7 @@ async fn a_version_counts_the_writes_an_older_build_filed_for_the_thing_that_lef
         .written()
         .expect("nothing collides");
     let before = memory.fields_versioned(&renamed).await.expect("version").1;
-    make(&memory, "person:krusty", "Showman").await;
+    make(&pool, "person:krusty", "Showman").await;
     let of_new = memory.fields_versioned(&krusty).await.expect("version").1;
     let of_renamed = memory.fields_versioned(&renamed).await.expect("version").1;
     store.stop().await;
