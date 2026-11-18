@@ -55,6 +55,8 @@ pub enum MailEvent {
     },
     /// One stored message, carried whole from the old rows.
     MessageImported(Box<Imported>),
+    /// A stored row that could not be read as a message, kept whole and counted.
+    UnreadableImported(Box<Unreadable>),
     /// Every stored message has been imported; mail verbs may write.
     MailImportCompleted,
 }
@@ -71,6 +73,7 @@ impl MailEvent {
             MailEvent::PushAttempted { .. } => "PushAttempted",
             MailEvent::PushFinished { .. } => "PushFinished",
             MailEvent::MessageImported(_) => "MessageImported",
+            MailEvent::UnreadableImported(_) => "UnreadableImported",
             MailEvent::MailImportCompleted => "MailImportCompleted",
         }
     }
@@ -154,18 +157,26 @@ pub enum ImportedState {
     New,
     Read,
     Processed,
-    /// Set aside on purpose, with who did it and why.
+    /// Set aside on purpose, with who did it, why and when, as stored.
     Quarantined {
         by: String,
         reason: String,
+        at: Option<Timestamp>,
     },
 }
 
-/// One step of a stored message's own history, in stored order.
+/// One step of a stored message's own history, as stored and in stored order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportedStep {
+    /// The step's place among the message's own.
+    pub ordinal: u32,
+    /// The state the message left, when the stored step says.
+    pub from: Option<MessageState>,
     pub to: To,
+    /// The box that made it, as the stored step names it.
+    pub by_box: Option<String>,
     pub notes: Option<String>,
+    pub reason: Option<String>,
     pub session: Option<String>,
     pub at: Timestamp,
 }
@@ -178,4 +189,26 @@ pub struct Imported {
     pub taken_by: Option<TakenBy>,
     pub notes: Option<String>,
     pub history: Vec<ImportedStep>,
+}
+
+/// One cell of a stored row, as stored: `None` is a null, which is not an empty text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RawCell {
+    pub column: String,
+    pub value: Option<String>,
+}
+
+/// **A stored row the import could not read as a message.** It is never dropped: it keeps
+/// the row as it was stored and the reason it could not be read, and the box it sat in
+/// counts it, so "N unreadable" is said instead of nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unreadable {
+    /// The id of the card, as it was stored.
+    pub card: MessageId,
+    /// The box the card sat in, when the row names one this log holds.
+    pub box_id: Option<BoxId>,
+    /// The row as it was stored, cell by cell.
+    pub raw: Vec<RawCell>,
+    /// Why it could not be read.
+    pub why: String,
 }

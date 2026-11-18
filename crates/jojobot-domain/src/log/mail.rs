@@ -11,7 +11,7 @@ mod state;
 
 pub use events::{
     BoxId, Cause, Imported, ImportedState, ImportedStep, MailEvent, Posted, PushEnd, PushOutcome,
-    To, Transition,
+    RawCell, To, Transition, Unreadable,
 };
 pub use state::{ApplyError, Counts, PushRow, SetAside, State, Step};
 

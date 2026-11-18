@@ -18,6 +18,13 @@ fn message(id: &str) -> MessageId {
     MessageId(id.to_string())
 }
 
+fn cell(column: &str, value: Option<&str>) -> RawCell {
+    RawCell {
+        column: column.to_string(),
+        value: value.map(str::to_string),
+    }
+}
+
 fn created(name: &str) -> MailEvent {
     MailEvent::MailboxCreated {
         box_id: box_id(name),
@@ -249,6 +256,16 @@ fn a_push_is_due_until_it_is_attempted_and_finished() {
 
 #[test]
 fn an_imported_message_keeps_its_row_and_history_and_the_import_marks_itself_complete() {
+    let stored_step = ImportedStep {
+        ordinal: 7,
+        from: Some(MessageState::New),
+        to: To::Read,
+        by_box: Some("alpha".to_string()),
+        notes: Some("looked".to_string()),
+        reason: None,
+        session: Some("run-one".to_string()),
+        at: at(12),
+    };
     let mut read = posted("m1", "alpha", 10);
     read.in_reply_to = None;
     let mut aside = posted("m2", "alpha", 11);
@@ -260,18 +277,14 @@ fn an_imported_message_keeps_its_row_and_history_and_the_import_marks_itself_com
             state: ImportedState::Read,
             taken_by: Some(TakenBy::Posting),
             notes: None,
-            history: vec![ImportedStep {
-                to: To::Read,
-                notes: None,
-                session: None,
-                at: at(12),
-            }],
+            history: vec![stored_step],
         })),
         MailEvent::MessageImported(Box::new(Imported {
             posted: aside,
             state: ImportedState::Quarantined {
                 by: "bot:alpha".into(),
                 reason: "set aside".into(),
+                at: Some(at(13)),
             },
             taken_by: None,
             notes: None,
@@ -281,7 +294,25 @@ fn an_imported_message_keeps_its_row_and_history_and_the_import_marks_itself_com
     let held = counts(&state, "alpha");
     assert_eq!((held.read, held.quarantined), (1, 1));
     assert_eq!(state.taken_by(&message("m1")), Some(TakenBy::Posting));
-    assert_eq!(state.history(&message("m1")).len(), 1);
+    assert_eq!(
+        state.history(&message("m1")),
+        [Step {
+            ordinal: 7,
+            from: Some(MessageState::New),
+            to: To::Read,
+            by_box: Some("alpha".to_string()),
+            notes: Some("looked".to_string()),
+            reason: None,
+            session: Some("run-one".to_string()),
+            at: at(12),
+        }],
+        "an imported step keeps every value it was stored with"
+    );
+    let aside = state.set_aside(&message("m2")).expect("set aside");
+    assert_eq!(
+        (aside.by.as_str(), aside.reason.as_str(), aside.at),
+        ("bot:alpha", "set aside", Some(at(13)))
+    );
     assert!(!state.import_completed());
     let mut state = state;
     state
@@ -389,6 +420,15 @@ fn the_event_kinds_and_one_wire_shape_are_pinned_by_literal() {
             })),
             "MessageImported",
         ),
+        (
+            MailEvent::UnreadableImported(Box::new(Unreadable {
+                card: message("m1"),
+                box_id: Some(box_id("alpha")),
+                raw: vec![cell("body", Some("a row"))],
+                why: "no body".into(),
+            })),
+            "UnreadableImported",
+        ),
         (MailEvent::MailImportCompleted, "MailImportCompleted"),
     ];
     for (event, kind) in &every {
@@ -407,4 +447,65 @@ fn the_event_kinds_and_one_wire_shape_are_pinned_by_literal() {
         serde_json::to_string(&created("alpha")).expect("serializes"),
         r#"{"MailboxCreated":{"box_id":"box-alpha","name":"alpha","owner":"bot:alpha"}}"#
     );
+}
+
+#[test]
+fn an_unreadable_row_is_kept_whole_and_counted_in_its_box_and_never_dropped() {
+    let card = |id: &str, box_id: Option<BoxId>| {
+        MailEvent::UnreadableImported(Box::new(Unreadable {
+            card: message(id),
+            box_id,
+            raw: vec![cell("id", Some(id)), cell("body", None)],
+            why: "the description does not parse".into(),
+        }))
+    };
+    let mut state = state_after(&[
+        created("alpha"),
+        post("m1", "alpha", 10),
+        card("u1", Some(box_id("alpha"))),
+        card("u2", None),
+    ]);
+    assert_eq!(counts(&state, "alpha").unreadable, 1);
+    assert_eq!(
+        counts(&state, "alpha").new,
+        1,
+        "a readable message is unaffected"
+    );
+    let kept: Vec<&[RawCell]> = state
+        .unreadable_in(&box_id("alpha"))
+        .map(|held| held.raw.as_slice())
+        .collect();
+    assert_eq!(
+        kept,
+        [&[cell("id", Some("u1")), cell("body", None)][..]],
+        "every cell is kept, a null apart from an empty text"
+    );
+    assert_eq!(
+        state.unreadable().count(),
+        2,
+        "a row with no box is kept too"
+    );
+    // It is no message: it is not delivered and no verb reaches it as one.
+    assert_eq!(state.posted(&message("u1")), None);
+    assert!(
+        state
+            .unprocessed(&box_id("alpha"))
+            .all(|id| id.as_str() == "m1")
+    );
+    // A card id is held once, among readable messages and unreadable rows alike.
+    assert!(matches!(
+        state.apply(&card("u1", None)),
+        Err(ApplyError::MessageHeld(_))
+    ));
+    assert!(matches!(
+        state.apply(&card("m1", None)),
+        Err(ApplyError::MessageHeld(_))
+    ));
+    assert!(matches!(
+        state.apply(&card("u3", Some(box_id("beta")))),
+        Err(ApplyError::UnknownBox(_))
+    ));
+    let bytes = serde_json::to_vec(&state).expect("serializes");
+    let back: State = serde_json::from_slice(&bytes).expect("reads back");
+    assert_eq!(back, state);
 }

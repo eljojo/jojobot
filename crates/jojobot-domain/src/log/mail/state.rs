@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::events::{
     BoxId, Imported, ImportedState, MailEvent, Posted, PushEnd, PushOutcome, To, Transition,
+    Unreadable,
 };
 use crate::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
 use crate::memory::EntityId;
@@ -68,8 +69,13 @@ pub struct SetAside {
 /// One change in a message's own history.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
+    pub ordinal: u32,
+    pub from: Option<MessageState>,
     pub to: To,
+    pub by_box: Option<String>,
     pub notes: Option<String>,
+    pub reason: Option<String>,
+    pub session: Option<String>,
     pub at: Timestamp,
 }
 
@@ -93,6 +99,8 @@ pub struct Counts {
     pub processed: usize,
     pub superseded: usize,
     pub quarantined: usize,
+    /// Stored rows the import could not read as messages, kept whole.
+    pub unreadable: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +139,8 @@ pub struct State {
     children: BTreeMap<MessageId, BTreeSet<MessageId>>,
     /// An original, and the message that replaced it.
     replaced_by: BTreeMap<MessageId, MessageId>,
+    /// Rows the import could not read, by card id.
+    unreadable: BTreeMap<MessageId, Unreadable>,
     outbox: BTreeMap<MessageId, PushRow>,
     due: BTreeSet<(Timestamp, MessageId)>,
     next_order: u64,
@@ -241,6 +251,21 @@ impl State {
                 row.ended = Some((*outcome, *at));
             }
             MailEvent::MessageImported(imported) => self.import(imported)?,
+            MailEvent::UnreadableImported(card) => {
+                if self.messages.contains_key(&card.card)
+                    || self.unreadable.contains_key(&card.card)
+                {
+                    return Err(ApplyError::MessageHeld(card.card.clone()));
+                }
+                if let Some(box_id) = &card.box_id {
+                    let row = self
+                        .boxes
+                        .get_mut(box_id)
+                        .ok_or_else(|| ApplyError::UnknownBox(box_id.clone()))?;
+                    row.counts.unreadable += 1;
+                }
+                self.unreadable.insert(card.card.clone(), (**card).clone());
+            }
             MailEvent::MailImportCompleted => self.imported = true,
         }
         Ok(())
@@ -321,12 +346,12 @@ impl State {
             ImportedState::New => (Stored::New, None),
             ImportedState::Read => (Stored::Read, None),
             ImportedState::Processed => (Stored::Processed, None),
-            ImportedState::Quarantined { by, reason } => (
+            ImportedState::Quarantined { by, reason, at } => (
                 Stored::Quarantined,
                 Some(SetAside {
                     by: by.clone(),
                     reason: reason.clone(),
-                    at: None,
+                    at: *at,
                 }),
             ),
         };
@@ -334,8 +359,13 @@ impl State {
             .history
             .iter()
             .map(|step| Step {
+                ordinal: step.ordinal,
+                from: step.from,
                 to: step.to,
+                by_box: step.by_box.clone(),
                 notes: step.notes.clone(),
+                reason: step.reason.clone(),
+                session: step.session.clone(),
                 at: step.at,
             })
             .collect();
@@ -394,9 +424,15 @@ impl State {
                 });
             }
         }
+        let ordinal = row.history.len() as u32 + 1;
         row.history.push(Step {
+            ordinal,
+            from: Some(t.from),
             to: t.to,
+            by_box: t.by_box.as_ref().map(|held| held.0.clone()),
             notes: t.notes.clone(),
+            reason: t.reason.clone(),
+            session: None,
             at: t.at,
         });
         self.contribute(&t.message);
@@ -539,6 +575,19 @@ impl State {
     /// The messages of the box that were set aside.
     pub fn set_aside_in(&self, id: &BoxId) -> impl Iterator<Item = &MessageId> {
         self.quarantined.get(id).into_iter().flatten()
+    }
+
+    /// The unreadable rows of a box, by card id.
+    pub fn unreadable_in(&self, id: &BoxId) -> impl Iterator<Item = &Unreadable> {
+        let id = id.clone();
+        self.unreadable
+            .values()
+            .filter(move |card| card.box_id.as_ref() == Some(&id))
+    }
+
+    /// Every unreadable row, placed in a box or not.
+    pub fn unreadable(&self) -> impl Iterator<Item = &Unreadable> {
+        self.unreadable.values()
     }
 
     /// What was posted for a message.
