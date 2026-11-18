@@ -2358,7 +2358,8 @@ mod tests {
             .await
             .expect("list_entities should succeed");
 
-        let mail = DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner));
+        let mail =
+            DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner)).with_writer(memory.writer());
         mail.create_mailbox(
             &MailboxName("inbox".into()),
             &EntityId("bot:gamma".into()),
@@ -2474,7 +2475,8 @@ mod tests {
             .expect("the guard must not block a fresh handle");
         dolt.badge_the_unbadged().await.expect("badges are drawn");
 
-        let mail = DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner));
+        let mail =
+            DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner)).with_writer(memory.writer());
         mail.create_mailbox(
             &MailboxName("inbox".into()),
             &EntityId("bot:gamma".into()),
