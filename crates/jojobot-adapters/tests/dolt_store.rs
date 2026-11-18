@@ -3767,7 +3767,7 @@ async fn a_fields_miss_still_answers_with_its_near_candidates() {
 }
 
 /// **A renewal of a role's lease moves the version `Folded` keys on.** The
-/// renewal overwrites the moment and adds no claim write, so the version has to
+/// renewal keeps the moment in the heartbeat home and adds no claim write, so the version has to
 /// come from somewhere else or a cache could go on holding the older moment: the
 /// watchers read a lease through that cache and restart a session when it looks
 /// old. The case renews with the real store, reads the version and the fields
@@ -3883,10 +3883,9 @@ async fn a_lease_renewal_moves_the_version_the_cache_keys_on() {
 }
 
 /// **A role renewed off the log and then merged into an ordinary thing is still
-/// found by its lease moment.** The renewal overwrites the `claimed_at` write and
+/// found by its lease moment.** The renewal keeps its moment in the heartbeat home and
 /// appends no event, so the State holds the moment before it; the merge carries the
-/// State's old stream onto the survivor, and the store folds the renewed moment under
-/// it. The survivor is no role any more, so a read of roles alone would miss it. A
+/// State's old stream onto the survivor and moves the home's row to it. The survivor is no role any more, so a read of roles alone would miss it. A
 /// holder query of the lease moment answers as the full read does: the survivor holds
 /// the renewed moment and not the one before.
 #[tokio::test]
@@ -3995,8 +3994,8 @@ async fn a_renewed_role_merged_into_a_thing_is_found_by_its_renewed_lease_moment
         .await
         .expect("update ok");
     assert!(matches!(renewed, Guarded::Written(_)), "{renewed:?}");
-    // The renewal overwrote the moment and appended no write: the plain renewal the
-    // case is about, which the log never sees.
+    // The renewal appended no write: the plain renewal the case is about, which
+    // the log never sees.
     assert_eq!(
         lease_writes().await,
         writes_before,
@@ -4406,14 +4405,12 @@ async fn the_due_day_pass_is_skipped_and_owed_when_the_instance_record_cannot_be
     );
 }
 
-/// **A renewal stamps the row it overwrites.** The renewal replaces the value of
-/// the newest `claimed_at` write instead of appending one, and every write of a
-/// key carries the moment the store wrote it, which is how a merge tells the
-/// newer of two writes of one key. A row whose value changed and whose stamp did
-/// not would read as the older write it replaced, so the stamp has to move with
-/// the value. The case reads the stamp off the row, before and after.
+/// **A renewal leaves the claim's own write as it was.** The renewal keeps its
+/// moment in the heartbeat home and writes no `claimed_at` row (rule 743): the row
+/// keeps its value, its stamp and the bag it was written under, and the home holds
+/// the renewed moment. The case reads all three off the rows, before and after.
 #[tokio::test]
-async fn a_lease_renewal_stamps_the_row_it_overwrites() {
+async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
     use jojobot_domain::memory::{FactPatch, Guarded, NewEntity, NewFact};
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
 
@@ -4529,20 +4526,42 @@ async fn a_lease_renewal_stamps_the_row_it_overwrites() {
     .fetch_one(&pool)
     .await
     .expect("a count");
-    assert_eq!(rows.0, 1, "the renewal overwrote the row and added none");
-    let after = stamp_of_the_newest_moment().await;
-    assert!(
-        after > before,
-        "the overwritten row kept the stamp of the write it replaced: {before} then {after}"
+    assert_eq!(rows.0, 1, "the renewal added a row");
+    let value_after: (Option<String>,) = sqlx::query_as(
+        "SELECT value FROM field_write
+         WHERE entity = (SELECT COALESCE(badge, id) FROM entity WHERE id = ?)
+           AND `key` = ? ORDER BY ordinal DESC LIMIT 1",
+    )
+    .bind(role.as_str())
+    .bind(ROLE_CLAIMED_AT)
+    .fetch_one(&pool)
+    .await
+    .expect("the moment has a row");
+    assert_eq!(
+        value_after.0,
+        Some(t0.to_string()),
+        "the renewal changed the claim's own write"
     );
-
-    // **The overwrite changes the value and the stamp and leaves the bag the
-    // write was made under.** A row reset to the column's default would read as
-    // a write made before the class was kept.
+    assert_eq!(
+        stamp_of_the_newest_moment().await,
+        before,
+        "the renewal restamped the claim's own write"
+    );
     assert_eq!(
         class_of_the_newest_moment().await,
         class_before,
-        "the renewal changed the bag the overwritten row was written under"
+        "the renewal changed the bag the claim's write was made under"
+    );
+    let home: (String,) =
+        sqlx::query_as("SELECT moment FROM role_lease_heartbeat WHERE role = (SELECT COALESCE(badge, id) FROM entity WHERE id = ?)")
+            .bind(role.as_str())
+            .fetch_one(&pool)
+            .await
+            .expect("the renewal is held in the heartbeat home");
+    assert_eq!(
+        home.0,
+        (t0 + jiff::SignedDuration::from_mins(6)).to_string(),
+        "the home holds the renewed moment"
     );
 }
 

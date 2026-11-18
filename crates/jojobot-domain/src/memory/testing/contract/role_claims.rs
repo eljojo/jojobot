@@ -1037,7 +1037,7 @@ pub async fn a_role_objects_other_keys_land_without_moving_the_lease<M: Memory>(
     );
 }
 
-/// **Renewals overwrite the lease moment; they do not add to the claim's
+/// **Renewals keep the lease moment in the heartbeat home; they do not add to the claim's
 /// history.** A renewal is machine state: the holder is alive, and the one
 /// thing that changes is when. Twenty renewals leave the moment with the one
 /// write the claim made, carrying the newest moment, and the claim with the one
@@ -1252,14 +1252,14 @@ pub async fn a_renewal_leaves_the_claims_own_write_as_it_was<M: Memory>(store: &
     assert_eq!(writes[1].value.as_deref(), Some(past.to_string().as_str()));
 }
 
-/// **A renewal restamps the moment it overwrites.** The renewal replaces the
-/// value of the lease moment in place, and the age of that key is the age of the
+/// **A renewal ages the lease moment as the renewal.** The renewal keeps the
+/// moment in the heartbeat home, and the age of that key is the age of the
 /// write holding it, so it has to read as the renewal and not as the claim. A
 /// store that replaced the value and kept the stamp would report a lease moment
 /// older than the renewal that wrote it, and a reader asking how long a thing has
 /// gone untouched would count from the claim. The holder is not rewritten by a
 /// renewal and keeps the age it had.
-pub async fn a_renewal_restamps_the_lease_moment_it_overwrites<M: Memory>(store: &M) {
+pub async fn a_renewals_moment_ages_as_the_renewal<M: Memory>(store: &M) {
     let seat = a_seat(store, "bot:contract-role-restamp", "role:contract-restamp").await;
     let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
@@ -1311,7 +1311,7 @@ pub async fn a_renewal_restamps_the_lease_moment_it_overwrites<M: Memory>(store:
         .expect("the role object has ages");
     assert!(
         after.keys[crate::session::ROLE_CLAIMED_AT] > moment_then,
-        "the overwritten moment kept the stamp of the claim it replaced: {before:?} then {after:?}"
+        "the lease moment kept the age of the claim and not the renewal: {before:?} then {after:?}"
     );
     assert_eq!(
         after.keys[crate::session::ROLE_HOLDER],
@@ -1320,12 +1320,12 @@ pub async fn a_renewal_restamps_the_lease_moment_it_overwrites<M: Memory>(store:
     );
 }
 
-/// **Only a renewal's moment is overwritten.** Every other key on a role, and
+/// **Only a renewal's moment stays off the claim's writes.** Every other key on a role, and
 /// the claim and the release, still append: a second key written twice has two
 /// writes, and a claim, a release and a second claim leave the moment with three.
-/// Without this, a store that overwrote every key on a role object would pass the
+/// Without this, a store that kept every key of a role object in the home would pass the
 /// case above.
-pub async fn only_a_renewals_moment_is_overwritten<M: Memory>(store: &M) {
+pub async fn only_a_renewals_moment_stays_off_the_claims_writes<M: Memory>(store: &M) {
     let seat = a_seat(
         store,
         "bot:contract-role-only-renewals",
@@ -1413,7 +1413,7 @@ pub async fn only_a_renewals_moment_is_overwritten<M: Memory>(store: &M) {
 }
 
 /// **A renewal that carries more than the lease is applied whole.** The renewal
-/// that overwrites the lease moment and appends nothing is the plain one: the
+/// that keeps the lease moment in the home and appends nothing is the plain one: the
 /// holder, the moment, and the move. A patch that also rewrites the claim's
 /// words, or sets another key, is an ordinary edit with a renewal inside it, and
 /// answering `Written` after dropping those members would tell the caller its
@@ -1546,7 +1546,7 @@ pub async fn a_renewal_that_carries_more_than_the_lease_is_applied_whole<M: Memo
 }
 
 /// **A renewal is a write on the thing, and a reader asking when the thing last
-/// changed hears it.** The renewal overwrites the lease moment and adds no
+/// changed hears it.** The renewal keeps the lease moment in the home and adds no
 /// claim write, so the only mark it leaves beyond the moment itself is the
 /// signal that the thing was written. A store that filed that signal where no
 /// reader of the thing looks would still answer the moment correctly and report
@@ -1611,7 +1611,7 @@ pub trait LeaseHeartbeat {
 
 /// **A renewal keeps the lease moment in the heartbeat home, and a claim does
 /// not.** The claim appends its own write and leaves the home empty; the renewal
-/// that follows overwrites the moment in place and the home holds it. A second
+/// that follows keeps the moment in the home and writes no claim. A second
 /// renewal replaces the first. Paired with the claim, so a store that wrote the
 /// home on every write would fail.
 pub async fn a_renewal_writes_the_lease_to_its_heartbeat_home<M: Memory, H: LeaseHeartbeat>(
@@ -2042,10 +2042,10 @@ pub async fn run_all_role_claims<M: Memory>(store: &M) {
     p1_claim_replaces_or_clears_its_agent(store).await;
     p1_release_clears_its_agent(store).await;
     many_renewals_leave_the_lease_moment_at_one_write(store).await;
-    a_renewal_restamps_the_lease_moment_it_overwrites(store).await;
+    a_renewals_moment_ages_as_the_renewal(store).await;
     a_renewal_leaves_the_claims_own_write_as_it_was(store).await;
     a_renewal_is_a_write_on_the_thing(store).await;
-    only_a_renewals_moment_is_overwritten(store).await;
+    only_a_renewals_moment_stays_off_the_claims_writes(store).await;
     a_pass_carries_a_role_claimed_in_the_old_shape_onto_its_object(store).await;
     a_pass_writes_the_claim_onto_a_role_object_that_has_no_moment(store).await;
     a_pass_leaves_a_moved_role_as_it_is_and_takes_its_stale_keys_off(store).await;
