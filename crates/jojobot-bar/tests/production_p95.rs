@@ -294,3 +294,154 @@ fn production_p95_a_window_that_is_not_a_duration_is_refused_before_any_query() 
     }
     assert!(asked.lock().unwrap().is_empty());
 }
+
+#[test]
+fn production_p95_a_responder_that_does_not_speak_http_exits_4_without_a_traceback() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0u8; 8192];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(b"this is not an http status line\r\n\r\n");
+        }
+    });
+    let (code, out, err) = run(Some(&api));
+    assert_eq!(code, 4, "{out}{err}");
+    assert!(err.contains(VARIABLE), "{err}");
+    assert!(!err.contains("Traceback"), "{err}");
+    assert!(out.is_empty(), "{out}");
+}
+
+#[test]
+fn production_p95_a_verb_missing_from_the_p50_answer_alone_reads_no_reading() {
+    let (api, _) = store(
+        all_verbs("1"),
+        vector(&[("capture", "1"), ("recall", "1"), ("start_here", "1")]),
+    );
+    let (code, out, err) = run(Some(&api));
+    assert_eq!(code, 3, "{out}{err}");
+    assert!(
+        out.contains("  search: p95 1.00 s (0.88 s), p50 no reading (0.12 s)"),
+        "{out}"
+    );
+}
+
+// The bar's ready line calls the tool through `production_p95::report`. These cases run
+// that path against the same stand-in store.
+
+fn repo_root() -> PathBuf {
+    PathBuf::new()
+        .join(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+}
+
+#[test]
+fn production_p95_the_ready_line_prints_the_table_the_tool_printed() {
+    let (api, _) = store(
+        vector(&[
+            ("capture", "13.38"),
+            ("recall", "26.5"),
+            ("search", "7.168"),
+            ("start_here", "4.9152"),
+        ]),
+        vector(&[
+            ("capture", "2.5"),
+            ("recall", "0.5"),
+            ("search", "0.25"),
+            ("start_here", "0.125"),
+        ]),
+    );
+    let lines = jojobot_bar::production_p95::report(&repo_root(), Some(&api));
+    assert_eq!(
+        lines,
+        [
+            "production p95 and p50 over 24h, with the 9.3.2.3 baseline in brackets",
+            "  capture: p95 13.38 s (6.12 s), p50 2.50 s (1.41 s)",
+            "  recall: p95 26.50 s (7.56 s), p50 0.50 s (0.28 s)",
+            "  search: p95 7.17 s (0.88 s), p50 0.25 s (0.12 s)",
+            "  start_here: p95 4.92 s (1.95 s), p50 0.12 s (0.11 s)",
+        ]
+    );
+}
+
+#[test]
+fn production_p95_the_ready_line_prints_a_table_with_a_hole_and_never_fails() {
+    let (api, _) = store(vector(&[]), vector(&[]));
+    let lines = jojobot_bar::production_p95::report(&repo_root(), Some(&api));
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|l| l.contains("p95 no reading"))
+            .count(),
+        4,
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn production_p95_the_ready_line_says_why_it_read_nothing_when_the_variable_is_unset() {
+    let lines = jojobot_bar::production_p95::report(&repo_root(), None);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("production p95 not read"), "{lines:?}");
+    assert!(lines[0].contains(VARIABLE), "{lines:?}");
+}
+
+#[test]
+fn production_p95_the_ready_line_says_why_it_read_nothing_when_the_store_does_not_answer() {
+    let lines = jojobot_bar::production_p95::report(&repo_root(), Some("http://127.0.0.1:1"));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("production p95 not read"), "{lines:?}");
+    assert!(!lines[0].contains(" s ("), "no number: {lines:?}");
+}
+
+#[test]
+fn production_p95_the_ready_line_stops_waiting_on_a_store_that_never_answers() {
+    // A store that takes the connection and says nothing: the tool's own socket limit is
+    // 30 seconds, so only the caller's limit ends this read quickly.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for stream in listener.incoming().flatten() {
+            held.push(stream);
+        }
+    });
+    let started = std::time::Instant::now();
+    let lines = jojobot_bar::production_p95::report_within(
+        &repo_root(),
+        Some(&api),
+        std::time::Duration::from_secs(1),
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(15));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("production p95 not read"), "{lines:?}");
+    assert!(lines[0].contains("timed out"), "{lines:?}");
+}
+
+#[test]
+fn production_p95_the_ready_line_never_prints_the_tools_stderr_beyond_its_own_line() {
+    // A tool that fails with a Python traceback, as an uncaught URLError ends: the last
+    // line names the address that was asked.
+    let root = std::env::temp_dir().join(format!("production-p95-leak-{}", std::process::id()));
+    let scripts = root.join("scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    let tool = scripts.join("production-p95");
+    std::fs::write(
+        &tool,
+        "#!/bin/sh\n\
+         echo 'Traceback (most recent call last):' >&2\n\
+         echo 'urllib.error.URLError: <urlopen error [Errno -2] Name or service not known: stand-in.invalid>' >&2\n\
+         exit 1\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let address = "http://stand-in.invalid:8428";
+    let lines = jojobot_bar::production_p95::report(&root, Some(address));
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("production p95 not read"), "{lines:?}");
+    assert!(!lines.join("\n").contains("stand-in.invalid"), "{lines:?}");
+}

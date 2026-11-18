@@ -876,6 +876,12 @@ pub fn phase(summary: &mut Summary) {
     for line in crate::benchmark::report(Path::new("."), "HEAD") {
         summary.note(&format!("  {line}"));
     }
+    // Production's p95 beside the 9.3.2.3 baseline. It reads only when the address of the
+    // store is in the environment, so no other run makes the call. It refuses nothing.
+    let api = std::env::var(crate::production_p95::API_VARIABLE).ok();
+    for line in crate::production_p95::report(Path::new("."), api.as_deref()) {
+        summary.note(&format!("  {line}"));
+    }
     if let Some(release) = &release {
         // A path the base lacks is none; a base git cannot read is an error, so it
         // is never read as every marker added.

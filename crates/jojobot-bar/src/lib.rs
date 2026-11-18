@@ -23,6 +23,7 @@ mod known_reds;
 mod levels;
 pub mod metrics;
 pub mod occupancy;
+pub mod production_p95;
 mod reading;
 mod recording;
 pub mod sccache_stats;

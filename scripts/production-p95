@@ -10,7 +10,8 @@ after it. It comes from the environment only, so no host name sits in this repos
 When the variable is unset, or the store does not answer with a vector, the script
 prints which of the two it was on stderr, prints no number, and exits 4. It exits 3 after
 printing the table when any verb has no reading, so a caller that reads the exit code does
-not take a table with a hole for a reading. Exit 2 is a window it refuses.
+not take a table with a hole for a reading. Exit 2 is a window it refuses or a usage
+error.
 
 The window is 24 hours unless `--window <number><s|m|h|d|w>` names another, for a reading
 that must start after a deploy; the printed header names the window each number is from.
@@ -21,6 +22,7 @@ writer's queue, so a high p95 may be queueing and not the verb's own work: read 
 beside it. The buckets are powers of two, so a value at the top finite bucket reads as
 "at or above".
 """
+import http.client
 import json
 import math
 import os
@@ -86,7 +88,16 @@ def main():
     try:
         p95 = read(api, 0.95, window)
         p50 = read(api, 0.5, window)
-    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, urllib.error.URLError) as err:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        IndexError,
+        TypeError,
+        AttributeError,
+        urllib.error.URLError,
+        http.client.HTTPException,
+    ) as err:
         print(f"production p95 not read: {API_VARIABLE} did not give an answer ({type(err).__name__})", file=sys.stderr)
         return 4
     print(f"production p95 and p50 over {window}, with the 9.3.2.3 baseline in brackets")
