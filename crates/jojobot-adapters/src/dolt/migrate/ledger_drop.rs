@@ -17,12 +17,24 @@ const DROPS: [&str; 3] = [
     "0129_app_write_leaves",
 ];
 
-/// Each table with the SQL text of a row's key. The 9.3.3 import named a row by these
-/// parts when it left the row out.
+/// Each table with the SQL text of one whole row, as JSON text, so a row left out is
+/// logged and kept with every column it holds.
 const TABLES: [(&str, &str); 3] = [
-    ("request_receipt", "CONCAT_WS('/', bot_key, request_id)"),
-    ("request_part", "CONCAT_WS('/', bot_key, request_id, part)"),
-    ("app_write", "CONCAT_WS('/', app_id, event_key)"),
+    (
+        "request_receipt",
+        "JSON_OBJECT('bot_key', bot_key, 'request_id', request_id, 'verb', verb, \
+         'args_digest', args_digest, 'landed', landed, 'receipt', receipt, 'written_at', written_at)",
+    ),
+    (
+        "request_part",
+        "JSON_OBJECT('bot_key', bot_key, 'request_id', request_id, 'part', part, 'verb', verb, \
+         'args_digest', args_digest, 'landed', landed, 'note', note, 'written_at', written_at)",
+    ),
+    (
+        "app_write",
+        "JSON_OBJECT('app_id', app_id, 'event_key', event_key, 'digest', digest, \
+         'landed', landed, 'written_at', written_at)",
+    ),
 ];
 
 /// **Refuse the drop of a ledger table unless the log holds every row of every table
@@ -69,7 +81,7 @@ pub(super) async fn refuse_unless_the_log_holds_the_rows(
             continue;
         }
         let stamps: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {key}, written_at FROM {table}"
+            "SELECT CAST({key} AS CHAR), written_at FROM {table}"
         )))
         .fetch_all(pool)
         .await
@@ -88,13 +100,17 @@ pub(super) async fn refuse_unless_the_log_holds_the_rows(
         }
     }
     if short.is_empty() {
-        for (table, row, written_at) in unreadable {
-            tracing::warn!(
-                table,
-                row,
-                written_at,
-                "an old ledger row has an unreadable time and was never imported; it is dropped with its table"
-            );
+        if !unreadable.is_empty() {
+            let commit = keep_the_rows(pool, version).await?;
+            for (table, row, _) in unreadable {
+                tracing::warn!(
+                    table,
+                    row,
+                    commit = %commit,
+                    "an old ledger row has an unreadable time and was never imported; \
+                     it is dropped with its table and stays readable in this commit"
+                );
+            }
         }
         return Ok(());
     }
@@ -107,4 +123,38 @@ pub(super) async fn refuse_unless_the_log_holds_the_rows(
             short.join("; ")
         ),
     })
+}
+
+/// **Commit the store before a drop that erases a row nobody imported**, and return the
+/// commit that holds it. The row stays readable there, `AS OF` the commit, after its table
+/// is gone. A store that cannot make the commit refuses the drop: an erased row with no
+/// copy is the loss this guard exists to prevent. Nothing staged means the head already
+/// holds every row, so the head is the commit.
+async fn keep_the_rows(pool: &MySqlPool, version: &str) -> Result<String, MigrateError> {
+    let kept = |e: sqlx::Error| {
+        tracing::error!(version, error = %e, "the rows could not be kept before a drop");
+        MigrateError::Failed {
+            version: version.to_string(),
+            why: "the unreadable rows could not be committed, so nothing was dropped".into(),
+        }
+    };
+    sqlx::query("CALL DOLT_ADD('-A')")
+        .execute(pool)
+        .await
+        .map_err(kept)?;
+    let staged: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dolt_status WHERE staged")
+        .fetch_one(pool)
+        .await
+        .map_err(kept)?;
+    if staged > 0 {
+        sqlx::query("CALL DOLT_COMMIT('-m', ?)")
+            .bind(format!("before {version}: keep the unreadable ledger rows"))
+            .execute(pool)
+            .await
+            .map_err(kept)?;
+    }
+    sqlx::query_scalar("SELECT commit_hash FROM dolt_log LIMIT 1")
+        .fetch_one(pool)
+        .await
+        .map_err(kept)
 }

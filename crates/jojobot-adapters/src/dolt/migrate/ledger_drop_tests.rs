@@ -191,8 +191,8 @@ async fn events_that_cover_the_rows_let_the_drops_run() {
 /// A receipt row whose stamp the 9.3.3 import could not read, so it has no event.
 async fn plant_an_unreadable_receipt(pool: &MySqlPool) {
     sqlx::query(
-        "INSERT INTO request_receipt (bot_key, request_id, verb, args_digest, landed, written_at) \
-         VALUES ('bot-key-1', 'rbad', 'capture', 'd', '{}', 'sometime-lastweek')",
+        "INSERT INTO request_receipt (bot_key, request_id, verb, args_digest, landed, receipt, written_at) \
+         VALUES ('bot-key-1', 'rbad', 'capture', 'digest-of-rbad', '{}', 'body-of-rbad', 'sometime-lastweek')",
     )
     .execute(pool)
     .await
@@ -220,7 +220,34 @@ async fn an_unreadable_row_does_not_block_the_drops_and_is_logged() {
         line.contains("request_receipt"),
         "the table is named: {line}"
     );
-    assert!(line.contains("rbad"), "the key is named: {line}");
+    for part in ["rbad", "digest-of-rbad", "body-of-rbad", "bot-key-1"] {
+        assert!(
+            line.contains(part),
+            "the whole row is logged, missing {part}: {line}"
+        );
+    }
+    // The line names the commit that holds the row, and the row reads back from it
+    // after its table is gone.
+    let commit = line
+        .split("commit=")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("the commit is named: {line}"));
+    let kept: (String, String, String) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT args_digest, receipt, written_at FROM request_receipt AS OF '{commit}' \
+         WHERE request_id = 'rbad'"
+    )))
+    .fetch_one(&pool)
+    .await
+    .expect("the row reads back from the commit the log names");
+    assert_eq!(
+        kept,
+        (
+            "digest-of-rbad".into(),
+            "body-of-rbad".into(),
+            "sometime-lastweek".into()
+        )
+    );
     store.stop().await;
 }
 
