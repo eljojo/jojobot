@@ -221,4 +221,95 @@ fn roster(summary: &mut Summary) {
         summary.phase_failed("commit-roster", &format!("{} offence(s)", violations.len()));
         summary.note(&jojobot_roster::refusal(&violations));
     }
+    card_trailers(summary, &range);
+}
+
+/// A commit after `CARD_TRAILER_BOUNDARY` names its card in a trailer, so the
+/// check that lists a release card's commits missing from the trunk can find it.
+fn card_trailers(summary: &mut Summary, range: &str) {
+    let boundary = jojobot_roster::CARD_TRAILER_BOUNDARY;
+    let known = changes::git_stdout(&[
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{boundary}^{{commit}}"),
+    ]);
+    if known.trim().is_empty() {
+        summary
+            .note("commit-card: the boundary commit is not in this history; trailers not checked");
+        return;
+    }
+    let out = Command::new("git")
+        .args(["log", "--format=%h%x00%B%x01", range, "--not", boundary])
+        .output();
+    let out = match out {
+        Ok(out) if out.status.success() => out,
+        _ => {
+            summary.phase_failed("commit-card", &format!("range {range} did not read"));
+            return;
+        }
+    };
+    let commits: Vec<_> = String::from_utf8_lossy(&out.stdout)
+        .split('\u{1}')
+        .filter_map(|commit| commit.trim().split_once('\u{0}'))
+        .map(|(name, message)| (name.to_string(), message.to_string()))
+        .collect();
+    judge_card_trailers(summary, &commits);
+}
+
+fn judge_card_trailers(summary: &mut Summary, commits: &[(String, String)]) {
+    let missing = jojobot_roster::commits_without_card_trailer(commits);
+    if missing.is_empty() {
+        summary.phase_ok(
+            "commit-card",
+            &format!("{} commits since the boundary", commits.len()),
+        );
+    } else {
+        summary.phase_failed(
+            "commit-card",
+            &format!("{} without a Card trailer", missing.len()),
+        );
+        summary.note(&format!(
+            "end each commit message with a final paragraph line `Card: work:q-<slug>` naming its card:\n{}",
+            missing.join("\n")
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn judged(commits: &[(&str, &str)]) -> (bool, String) {
+        let commits: Vec<_> = commits
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect();
+        let mut summary = Summary::new();
+        judge_card_trailers(&mut summary, &commits);
+        (summary.green, summary.render())
+    }
+
+    #[test]
+    fn a_commit_without_a_card_trailer_fails_the_phase_and_is_named() {
+        let card = ["Card: work", ":q-alpha"].concat();
+        let (green, text) = judged(&[
+            ("aaa1111", &format!("Subject\n\nBody.\n\n{card}")),
+            ("bbb2222", "Subject\n\nBody."),
+        ]);
+        assert!(!green, "{text}");
+        assert!(
+            text.contains("commit-card: FAILED") && text.contains("bbb2222"),
+            "{text}"
+        );
+        assert!(!text.contains("aaa1111"), "{text}");
+    }
+
+    #[test]
+    fn commits_that_all_carry_a_card_trailer_pass_the_phase() {
+        let card = ["Card: work", ":q-alpha"].concat();
+        let (green, text) = judged(&[("aaa1111", &format!("Subject\n\nBody.\n\n{card}"))]);
+        assert!(green, "{text}");
+        assert!(text.contains("commit-card: ok"), "{text}");
+    }
 }

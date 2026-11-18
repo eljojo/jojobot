@@ -227,6 +227,7 @@ pub fn is_listed_slug(slug: &str) -> bool {
 pub fn off_roster_handles_in(commits: &[(String, String)]) -> Vec<String> {
     let mut violations = Vec::new();
     for (commit, message) in commits {
+        let message = &without_card_trailers(message);
         for handle in handles_in(message)
             .into_iter()
             .chain(two_part_handles_in(message))
@@ -296,4 +297,47 @@ pub fn violations_in(files: &[PathBuf]) -> std::io::Result<Vec<String>> {
     violations.sort();
     violations.dedup();
     Ok(violations)
+}
+
+/// **A line that names a card, and nothing else.** The card is a work item of
+/// the build queue, written under the same bright line as every other text. This
+/// is the only shape a commit message may carry past the handle scan.
+fn is_card_trailer(line: &str) -> bool {
+    line.strip_prefix("Card: work:q-").is_some_and(|slug| {
+        !slug.is_empty()
+            && slug
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    })
+}
+
+/// The paragraphs of a message, and where the last one is. A message of one
+/// paragraph has no trailer paragraph: its only paragraph is the subject.
+fn trailer_paragraph(message: &str) -> Option<&str> {
+    let text = message.trim_end();
+    let (head, last) = text.rsplit_once("\n\n")?;
+    (!head.trim().is_empty()).then_some(last)
+}
+
+/// The message with its card trailer lines taken out, for the handle scan.
+fn without_card_trailers(message: &str) -> String {
+    let Some(last) = trailer_paragraph(message) else {
+        return message.to_string();
+    };
+    let kept: Vec<&str> = last.lines().filter(|line| !is_card_trailer(line)).collect();
+    let cut = message.trim_end().len() - last.len();
+    format!("{}{}", &message[..cut], kept.join("\n"))
+}
+
+/// **The commits whose final paragraph holds no card trailer**, by name.
+pub fn commits_without_card_trailer(commits: &[(String, String)]) -> Vec<String> {
+    let mut missing: Vec<String> = commits
+        .iter()
+        .filter(|(_, message)| {
+            !trailer_paragraph(message).is_some_and(|last| last.lines().any(is_card_trailer))
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    missing.sort();
+    missing
 }

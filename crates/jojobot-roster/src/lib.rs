@@ -7,8 +7,8 @@ mod scanner;
 pub use cast::{GREEK, ROSTER};
 pub use ordinary::{ORDINANCES, ORDINARY};
 pub use scanner::{
-    bare_slugs_in, handles_in, is_listed_slug, off_roster_handles_in, two_part_handles_in,
-    unlisted_slugs_under_a_declared_kind_in, violations_in,
+    bare_slugs_in, commits_without_card_trailer, handles_in, is_listed_slug, off_roster_handles_in,
+    two_part_handles_in, unlisted_slugs_under_a_declared_kind_in, violations_in,
 };
 
 pub const ROSTER_FILE: &str = "crates/jojobot-roster/src/cast.rs";
@@ -17,6 +17,10 @@ pub const ORDINARY_FILE: &str = "crates/jojobot-roster/src/ordinary.rs";
 
 /// Messages written before the handle gate existed are outside its audit.
 pub const COMMIT_HANDLE_CHECK_BOUNDARY: &str = "99681a26";
+
+/// A commit after this one must end with a `Card: work:q-<slug>` trailer. The
+/// commits up to it were made before the trailer was required.
+pub const CARD_TRAILER_BOUNDARY: &str = "e31313fa6e63c3c96a43ee02b57fb13199ad0e13";
 
 /// A domain test holds this copy equal to EntityKind::ALL.
 pub const KINDS: &[&str] = &[
@@ -145,6 +149,69 @@ mod tests {
             off_roster_handles_in(&commits),
             vec![format!("abc: {unlisted}")]
         );
+    }
+
+    /// The spelling is built from two parts so this source holds no handle.
+    fn card() -> String {
+        ["work", ":q-alpha"].concat()
+    }
+
+    #[test]
+    fn a_card_trailer_line_in_the_final_paragraph_is_not_read_as_a_handle() {
+        let message = format!("Subject\n\nBody.\n\nCard: {}\n", card());
+        assert!(off_roster_handles_in(&[("abc".into(), message)]).is_empty());
+    }
+
+    #[test]
+    fn only_the_exact_trailer_shape_is_exempt_from_the_handle_scan() {
+        for (name, message) in [
+            (
+                "extra words",
+                format!("Subject\n\nCard: {} and more", card()),
+            ),
+            (
+                "in the body",
+                format!("Subject\n\nCard: {}\n\nMore body.", card()),
+            ),
+            (
+                "other kind",
+                format!("Subject\n\nCard: {}", card().replace("work", "topic")),
+            ),
+            ("quoted in text", format!("Subject\n\nSee Card: {}", card())),
+        ] {
+            let found = off_roster_handles_in(&[("abc".into(), message)]);
+            assert!(!found.is_empty(), "{name} must stay under the scan");
+        }
+    }
+
+    #[test]
+    fn another_line_in_the_trailer_paragraph_stays_under_the_scan() {
+        let unlisted = ["person", ":", "not-on-the-roster"].concat();
+        let message = format!("Subject\n\nCard: {}\nSee: {unlisted}", card());
+        assert_eq!(
+            off_roster_handles_in(&[("abc".into(), message)]),
+            vec![format!("abc: {unlisted}")]
+        );
+    }
+
+    #[test]
+    fn a_commit_needs_a_card_trailer_in_its_final_paragraph() {
+        let good = (
+            "good".to_string(),
+            format!("Subject\n\nBody.\n\nCard: {}\n", card()),
+        );
+        let bare = ("bare".to_string(), "Subject\n\nBody.".to_string());
+        let subject_only = ("subject".to_string(), format!("Card: {}", card()));
+        let words = (
+            "words".to_string(),
+            format!("Subject\n\nCard: {} x", card()),
+        );
+        let body = (
+            "body".to_string(),
+            format!("Subject\n\nCard: {}\n\nBody.", card()),
+        );
+        let found = commits_without_card_trailer(&[good, bare, subject_only, words, body]);
+        assert_eq!(found, vec!["bare", "body", "subject", "words"]);
     }
 }
 
