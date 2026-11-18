@@ -1517,8 +1517,7 @@ async fn renaming_a_row_with_no_badge_is_a_readable_error_not_a_panic() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = DoltMemory::open(pool.clone());
 
     let was = EntityId::person("person:contract-rename-no-badge-was");
     sqlx::query(
@@ -3402,16 +3401,15 @@ async fn the_backfill_is_what_makes_a_claim_older_than_the_substrate_readable() 
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = DoltMemory::open(pool.clone());
 
     let subject = EntityId::person("person:contract-backfill-alpha");
-    memory
-        .add_entity(NewEntity::new(subject.clone(), "Backfill Alpha", "fixture"))
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("the guard waves it through");
+    jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(subject.clone(), "Backfill Alpha", "fixture"),
+    )
+    .await
+    .expect("the row is seeded");
 
     // **A claim carrying more than its words**, because "whole" is every column
     // the backfill copies and a bare content would be satisfied by a fill that
@@ -3467,7 +3465,7 @@ async fn the_backfill_is_what_makes_a_claim_older_than_the_substrate_readable() 
          than an empty substrate",
     );
 
-    let dark = dolt.recall(&subject).await.expect("a plain read");
+    let dark = memory.recall(&subject).await.expect("a plain read");
     assert!(
         !dark.iter().any(|f| f.id == claim.id),
         "a claim with no write behind it read back, so the reads are not projected and the \
@@ -3531,7 +3529,7 @@ async fn the_backfill_is_what_makes_a_claim_older_than_the_substrate_readable() 
         "the renames did not replay, so the store is left on the old names: {applied:?}",
     );
 
-    let after = dolt
+    let after = memory
         .recall(&subject)
         .await
         .expect("a plain read")
@@ -7588,20 +7586,15 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = DoltMemory::open(pool.clone());
 
     let thing = EntityId("thing:contract-bags".into());
-    memory
-        .add_entity(NewEntity::new(
-            thing.clone(),
-            "Contract Bags",
-            "contract-fixture",
-        ))
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("nothing collides");
+    jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(thing.clone(), "Contract Bags", "contract-fixture"),
+    )
+    .await
+    .expect("the row is seeded");
     let claim = memory
         .capture(NewFact {
             fields: [("plain".to_string(), "p".to_string())]
@@ -7687,7 +7680,7 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
         }
     };
     assert!(
-        read(&dolt).await.sets.is_empty(),
+        read(&memory).await.sets.is_empty(),
         "a legacy key is not a setting"
     );
 
@@ -7718,7 +7711,7 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
     .expect("the move's row reads");
     assert_eq!(moved, "sets");
     assert_eq!(memory.fields(&thing).await.expect("fields")["plain"], "r");
-    assert!(read(&dolt).await.sets.contains("plain"));
+    assert!(read(&memory).await.sets.contains("plain"));
 
     store.stop().await;
 }
@@ -9969,19 +9962,18 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = DoltMemory::open(pool.clone());
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
         ("bot:lisa", "Lisa"),
         ("thing:the-fern", "The Fern"),
     ] {
-        memory
-            .add_entity(NewEntity::new(EntityId(handle.into()), name, "case"))
-            .await
-            .expect("added")
-            .written()
-            .expect("not blocked");
+        jojobot_adapters::testing::seed_entity_rows(
+            &pool,
+            NewEntity::new(EntityId(handle.into()), name, "case"),
+        )
+        .await
+        .expect("the row is seeded");
     }
     let milhouse = EntityId("bot:milhouse".into());
     let key = badge_of(&pool, "bot:milhouse").await;
