@@ -19,7 +19,7 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
 use jojobot_domain::memory::owned::Provisions;
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, kinds};
+use jojobot_domain::memory::{EntityId, NewEntity, kinds};
 
 use jojobot_adapters::testing::Scratch;
 
