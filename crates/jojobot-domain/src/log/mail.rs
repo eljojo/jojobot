@@ -14,7 +14,10 @@ pub use events::{
     BoxId, Cause, Imported, ImportedState, ImportedStep, MailEvent, Posted, PushEnd, PushOutcome,
     RawCell, To, Transition, Unreadable,
 };
-pub use prepare::{Prepared, mailbox_view, prepare_create, prepare_repoint};
+pub use prepare::{
+    Post, Posting, Prepared, mailbox_view, prepare_create, prepare_post, prepare_repoint,
+    refuse_if_set_aside,
+};
 pub use state::{ApplyError, Counts, PushRow, SetAside, State, Step};
 
 #[cfg(test)]

@@ -192,3 +192,366 @@ fn a_repoint_of_an_owner_with_no_box_changes_nothing_and_the_refusals_name_the_c
         Err(MailboxError::OwnerHasMultipleBoxes { .. })
     ));
 }
+
+// ── post ──────────────────────────────────────────────────────────────────────────
+
+use super::tests::{at, message, moved};
+use crate::mailbox::{MessageState, NewMessage, SupersedeRefusal, TakenBy};
+
+fn world() -> Vec<MailEvent> {
+    vec![
+        created("alpha"),
+        created("beta"),
+        MailEvent::MailboxCreated {
+            box_id: box_id("homer"),
+            name: name("homer"),
+            owner: EntityId("person:homer".into()),
+        },
+    ]
+}
+
+fn new_message(to: &str, sender: &str, second: i64) -> NewMessage {
+    NewMessage {
+        mailbox: name(to),
+        body: "a body".to_string(),
+        subject: None,
+        sender: sender.to_string(),
+        sent_at: at(second),
+        in_reply_to: None,
+        supersedes: None,
+        sender_mail_waiting_at_send: Some(0),
+        posted_by_session: None,
+    }
+}
+
+/// A message already held, sent by `sender` into the box `to`.
+fn held(
+    id: &str,
+    to: &str,
+    sender: &str,
+    second: i64,
+    shape: impl FnOnce(&mut Posted),
+) -> MailEvent {
+    let mut posted = Posted {
+        message: message(id),
+        box_id: box_id(to),
+        sender: sender.to_string(),
+        recipient: owner(to),
+        subject: None,
+        body: format!("body of {id}"),
+        in_reply_to: None,
+        thread_root: message(id),
+        supersedes: None,
+        sent_at: at(second),
+        sender_mail_waiting_at_send: None,
+        posted_by_session: None,
+    };
+    shape(&mut posted);
+    MailEvent::MessagePosted(Box::new(posted))
+}
+
+fn post_as(
+    state: &State,
+    sent: NewMessage,
+    id: &str,
+    caller_box: Option<&BoxId>,
+) -> Result<Prepared<Guarded<Posting>>, MailboxError> {
+    prepare_post(
+        state,
+        Post {
+            message: &sent,
+            id: message(id),
+            caller_box,
+            at: at(1_000),
+        },
+    )
+}
+
+fn transitions(prepared: &Prepared<Guarded<Posting>>) -> Vec<(&str, To, Cause)> {
+    prepared
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            MailEvent::MessageTransitioned(t) => Some((t.message.as_str(), t.to, t.cause)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn written(prepared: &Prepared<Guarded<Posting>>) -> &Posting {
+    match &prepared.answer {
+        Guarded::Written(posting) => posting,
+        other => panic!("the post is written: {other:?}"),
+    }
+}
+
+#[test]
+fn a_post_is_one_event_that_holds_what_it_decided() {
+    let prefix = world();
+    let state = state_after(&prefix);
+    let mut sent = new_message("alpha", " bot:beta ", 50);
+    sent.body = "  the body\r\n".to_string();
+    sent.subject = Some("  a subject ".to_string());
+    let prepared = post_as(&state, sent, "m1", None).expect("a post");
+    let [MailEvent::MessagePosted(posted)] = prepared.events.as_slice() else {
+        panic!("a post to a bot's box is one event: {:?}", prepared.events);
+    };
+    assert_eq!(posted.sender, "bot:beta", "the sender is trimmed");
+    assert_eq!(posted.recipient, owner("alpha"));
+    assert_eq!(posted.box_id, box_id("alpha"));
+    assert_eq!(posted.thread_root, message("m1"));
+    assert_eq!(posted.subject.as_deref(), Some("a subject"));
+    assert_eq!(posted.body, "the body");
+    let view = &written(&prepared).posted;
+    assert_eq!((view.state, view.id.as_str()), (MessageState::New, "m1"));
+    agrees(&prefix, &prepared);
+}
+
+#[test]
+fn a_post_is_refused_by_the_first_guard_it_meets() {
+    let mut prefix = world();
+    prefix.push(held("m1", "alpha", "bot:beta", 10, |_| {}));
+    prefix.push(held("m2", "alpha", "bot:beta", 11, |_| {}));
+    prefix.push(held("m3", "beta", "bot:beta", 12, |_| {}));
+    prefix.push(held("m4", "alpha", "bot:alpha", 13, |_| {}));
+    prefix.push(held("m5", "alpha", "bot:beta", 14, |p| {
+        p.supersedes = Some(message("m2"))
+    }));
+    prefix.push(moved("m1", MessageState::New, To::Quarantined, 15));
+    let state = state_after(&prefix);
+    let refused = |sent: NewMessage| post_as(&state, sent, "m9", None).map(|_| ());
+
+    assert!(matches!(
+        refused(new_message("Bad Name", "bot:beta", 20)),
+        Err(MailboxError::InvalidName(_))
+    ));
+    let mut empty = new_message("alpha", "bot:beta", 20);
+    empty.body = "   ".to_string();
+    assert!(matches!(
+        refused(empty),
+        Err(MailboxError::InvalidMessage(_))
+    ));
+    // A box that does not exist is blocked with what it may have meant; nothing is created.
+    let blocked =
+        post_as(&state, new_message("alphb", "bot:beta", 20), "m9", None).expect("an answer");
+    assert!(blocked.events.is_empty());
+    assert!(matches!(
+        blocked.answer,
+        Guarded::Blocked { ref candidates, .. } if !candidates.is_empty()
+    ));
+    // A message it answers must exist.
+    let mut reply = new_message("alpha", "bot:beta", 20);
+    reply.in_reply_to = Some(message("zz9"));
+    assert!(matches!(
+        refused(reply),
+        Err(MailboxError::UnknownMessage { .. })
+    ));
+    // What it replaces: set aside, unknown, another sender's, another box's, already replaced.
+    let replacing = |target: &str| {
+        let mut sent = new_message("alpha", "bot:beta", 20);
+        sent.supersedes = Some(message(target));
+        refused(sent)
+    };
+    assert!(matches!(
+        replacing("m1"),
+        Err(MailboxError::QuarantinedOnPurpose { .. })
+    ));
+    assert!(matches!(
+        replacing("zz9"),
+        Err(MailboxError::UnknownMessage { .. })
+    ));
+    assert!(matches!(
+        replacing("m4"),
+        Err(MailboxError::CannotSupersede(
+            SupersedeRefusal::OtherSender { .. }
+        ))
+    ));
+    assert!(matches!(
+        replacing("m3"),
+        Err(MailboxError::CannotSupersede(
+            SupersedeRefusal::OtherBox { .. }
+        ))
+    ));
+    assert!(matches!(
+        replacing("m2"),
+        Err(MailboxError::CannotSupersede(
+            SupersedeRefusal::AlreadySuperseded { .. }
+        ))
+    ));
+}
+
+#[test]
+fn a_reply_closes_what_it_answers_in_the_posters_own_box_and_nowhere_else() {
+    let mut prefix = world();
+    // m1 sits in beta's box and beta has read it; m2 sits in alpha's box.
+    prefix.push(held("m1", "beta", "bot:alpha", 10, |_| {}));
+    prefix.push(moved("m1", MessageState::New, To::Read, 11));
+    prefix.push(held("m2", "alpha", "bot:beta", 12, |_| {}));
+    let state = state_after(&prefix);
+    let mine = box_id("beta");
+
+    let mut reply = new_message("alpha", "bot:beta", 30);
+    reply.in_reply_to = Some(message("m1"));
+    let prepared = post_as(&state, reply, "m3", Some(&mine)).expect("a reply");
+    assert_eq!(
+        transitions(&prepared),
+        [("m1", To::Processed, Cause::ClosedByReply)]
+    );
+    let MailEvent::MessageTransitioned(closed) = &prepared.events[1] else {
+        panic!("the close follows the post: {:?}", prepared.events);
+    };
+    assert_eq!(closed.notes.as_deref(), Some("answered by m3"));
+    assert_eq!(closed.from, MessageState::Read);
+    assert_eq!(written(&prepared).answered, Some(message("m1")));
+    agrees(&prefix, &prepared);
+
+    // A reply to a message in another box changes nothing there.
+    let mut elsewhere = new_message("alpha", "bot:beta", 30);
+    elsewhere.in_reply_to = Some(message("m2"));
+    let prepared = post_as(&state, elsewhere, "m3", Some(&mine)).expect("a reply");
+    assert!(transitions(&prepared).is_empty());
+    assert_eq!(written(&prepared).answered, None);
+}
+
+#[test]
+fn a_newer_word_on_a_thread_closes_the_senders_older_read_messages_on_it_only() {
+    let mut prefix = world();
+    // The thread: m1 (root, beta to alpha, read), m2 (alpha's answer to beta).
+    prefix.push(held("m1", "alpha", "bot:beta", 10, |_| {}));
+    prefix.push(moved("m1", MessageState::New, To::Read, 11));
+    prefix.push(held("m2", "beta", "bot:alpha", 12, |p| {
+        p.in_reply_to = Some(message("m1"));
+        p.thread_root = message("m1");
+    }));
+    // Beta's other messages in alpha's box: a read one on the thread (m3), a still-new one
+    // on the thread (m4), a read one on another thread (m5), and a read one declared later
+    // than the new message (m6).
+    prefix.push(held("m3", "alpha", "bot:beta", 13, |p| {
+        p.in_reply_to = Some(message("m1"));
+        p.thread_root = message("m1");
+    }));
+    prefix.push(moved("m3", MessageState::New, To::Read, 14));
+    prefix.push(held("m4", "alpha", "bot:beta", 15, |p| {
+        p.in_reply_to = Some(message("m1"));
+        p.thread_root = message("m1");
+    }));
+    prefix.push(held("m5", "alpha", "bot:beta", 16, |_| {}));
+    prefix.push(moved("m5", MessageState::New, To::Read, 17));
+    prefix.push(held("m6", "alpha", "bot:beta", 900, |p| {
+        p.in_reply_to = Some(message("m1"));
+        p.thread_root = message("m1");
+    }));
+    prefix.push(moved("m6", MessageState::New, To::Read, 901));
+    let state = state_after(&prefix);
+
+    let mut newer = new_message("alpha", "bot:beta", 40);
+    newer.in_reply_to = Some(message("m2"));
+    let prepared = post_as(&state, newer, "m7", Some(&box_id("beta"))).expect("a reply");
+    let closed: Vec<_> = transitions(&prepared)
+        .into_iter()
+        .filter(|(_, to, _)| *to == To::Processed)
+        .collect();
+    assert_eq!(
+        closed,
+        [
+            ("m2", To::Processed, Cause::ClosedByReply),
+            ("m1", To::Processed, Cause::ClosedByThread),
+            ("m3", To::Processed, Cause::ClosedByThread),
+        ],
+        "the answer, then the read older ones on the thread: not the new one, not the other \
+         thread, not the later one"
+    );
+    assert_eq!(written(&prepared).older, [message("m1"), message("m3")]);
+    agrees(&prefix, &prepared);
+}
+
+#[test]
+fn a_post_to_a_persons_box_queues_a_push_and_closes_nothing_on_the_thread() {
+    let mut prefix = world();
+    prefix.push(held("m1", "homer", "bot:beta", 10, |_| {}));
+    prefix.push(moved("m1", MessageState::New, To::Read, 11));
+    let state = state_after(&prefix);
+    let mut reply = new_message("homer", "bot:beta", 30);
+    reply.in_reply_to = Some(message("m1"));
+    let prepared = post_as(&state, reply, "m2", None).expect("a post");
+    assert!(
+        transitions(&prepared).is_empty(),
+        "a person's mail is moved by that person alone"
+    );
+    assert!(prepared.events.contains(&MailEvent::PushQueued {
+        message: message("m2"),
+        due_at: at(1_000),
+    }));
+    agrees(&prefix, &prepared);
+
+    // A box a bot owns is owed no push.
+    let plain = post_as(&state, new_message("alpha", "bot:beta", 30), "m3", None).expect("a post");
+    assert!(
+        !plain
+            .events
+            .iter()
+            .any(|event| matches!(event, MailEvent::PushQueued { .. }))
+    );
+}
+
+#[test]
+fn posting_takes_delivery_of_the_posters_own_waiting_mail_except_what_the_call_settles() {
+    let mut prefix = world();
+    // Beta's own box holds three new messages and one read one.
+    prefix.push(held("m1", "beta", "bot:alpha", 10, |_| {}));
+    prefix.push(held("m2", "beta", "bot:alpha", 11, |_| {}));
+    prefix.push(held("m3", "beta", "bot:alpha", 12, |_| {}));
+    prefix.push(held("m4", "beta", "bot:alpha", 13, |_| {}));
+    prefix.push(moved("m4", MessageState::New, To::Read, 14));
+    let state = state_after(&prefix);
+    let mine = box_id("beta");
+
+    // A reply to m2 closes it, so it is not delivered; m4 was already handed over.
+    let mut reply = new_message("alpha", "bot:beta", 30);
+    reply.in_reply_to = Some(message("m2"));
+    let prepared = post_as(&state, reply, "m5", Some(&mine)).expect("a reply");
+    assert_eq!(written(&prepared).delivered, [message("m1"), message("m3")]);
+    let taken: Vec<_> = prepared
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            MailEvent::MessageTransitioned(t) if t.to == To::Read => {
+                Some((t.message.as_str(), t.taker))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        taken,
+        [
+            ("m1", Some(TakenBy::Posting)),
+            ("m3", Some(TakenBy::Posting))
+        ]
+    );
+    agrees(&prefix, &prepared);
+
+    // Posting without a box of one's own takes no delivery.
+    let none = post_as(&state, new_message("alpha", "bot:beta", 30), "m6", None).expect("a post");
+    assert!(written(&none).delivered.is_empty());
+}
+
+#[test]
+fn a_replacement_posted_into_the_posters_own_box_does_not_deliver_the_message_it_replaces() {
+    let mut prefix = world();
+    prefix.push(held("m1", "beta", "bot:beta", 10, |_| {}));
+    let state = state_after(&prefix);
+    let mut replacement = new_message("beta", "bot:beta", 30);
+    replacement.supersedes = Some(message("m1"));
+    let prepared =
+        post_as(&state, replacement, "m2", Some(&box_id("beta"))).expect("a replacement");
+    assert!(written(&prepared).delivered.is_empty());
+    let mut after = state.clone();
+    for event in &prepared.events {
+        after.apply(event).expect("applies");
+    }
+    assert_eq!(
+        after.served_state(&message("m1")),
+        Some(MessageState::Superseded),
+        "the replaced message is never handed over"
+    );
+}
