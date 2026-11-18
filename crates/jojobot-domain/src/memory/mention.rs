@@ -879,6 +879,35 @@ pub(crate) fn render_fields_for_reader(
     }
 }
 
+/// **The note a field write carries, as a reader is served it.**
+pub(crate) fn render_write_note(write: &mut super::FieldWrite, known: &[Entity]) {
+    if let Some(note) = &write.note {
+        write.note = Some(rendered(note, known));
+    }
+}
+
+/// **One wording of a claim, as a reader is served it.**
+pub(crate) fn render_claim_write(write: &mut super::ClaimWrite, known: &[Entity]) {
+    (write.content, write.details) =
+        rendered_words(&write.content, write.details.as_deref(), known);
+}
+
+/// **The page a version of a thing held, as a reader is served it.** Names and
+/// aliases are text a caller wrote as is, and stay.
+pub(crate) fn render_version_prose(version: &mut super::EntityVersion, known: &[Entity]) {
+    if let Some(snapshot) = &mut version.snapshot {
+        snapshot.prose = rendered(&snapshot.prose, known);
+    }
+}
+
+/// **The reason an archived thing was archived for, as a reader is served it.** It
+/// is free text a caller wrote and carries mentions like any other.
+pub(crate) fn render_archive_reason(entity: &mut Entity, known: &[Entity]) {
+    if let Some(archived) = entity.archived.as_mut() {
+        archived.reason = rendered(&archived.reason, known);
+    }
+}
+
 /// **A thing's fields as `fields` serves them**: each value of a key declared to hold
 /// an expression is unbound, and no other value changes.
 pub(crate) fn unbind_fields_for_reader(
@@ -1708,9 +1737,7 @@ impl super::Memory for Mentioning {
         let notes: Vec<&str> = writes.iter().filter_map(|w| w.note.as_deref()).collect();
         let known = self.known_among(&notes).await?;
         for write in &mut writes {
-            if let Some(note) = &write.note {
-                write.note = Some(rendered(note, &known));
-            }
+            render_write_note(write, &known);
         }
         Ok(writes)
     }
@@ -1735,9 +1762,7 @@ impl super::Memory for Mentioning {
             .collect();
         let known = self.known_among(&notes).await?;
         for write in trails.history.values_mut().flatten() {
-            if let Some(note) = &write.note {
-                write.note = Some(rendered(note, &known));
-            }
+            render_write_note(write, &known);
         }
         Ok(trails)
     }
@@ -1758,8 +1783,7 @@ impl super::Memory for Mentioning {
             .collect();
         let known = self.known_among(&texts).await?;
         for write in &mut chain {
-            (write.content, write.details) =
-                rendered_words(&write.content, write.details.as_deref(), &known);
+            render_claim_write(write, &known);
         }
         Ok(chain)
     }
@@ -1780,9 +1804,7 @@ impl super::Memory for Mentioning {
             .collect();
         let known = self.known_among(&prose).await?;
         for version in &mut versions {
-            if let Some(snapshot) = &mut version.snapshot {
-                snapshot.prose = rendered(&snapshot.prose, &known);
-            }
+            render_version_prose(version, &known);
         }
         Ok(versions)
     }
@@ -1835,8 +1857,7 @@ impl super::Memory for Mentioning {
             .collect();
         let known = self.known_among(&texts).await?;
         for write in chains.values_mut().flatten() {
-            (write.content, write.details) =
-                rendered_words(&write.content, write.details.as_deref(), &known);
+            render_claim_write(write, &known);
         }
         Ok(chains)
     }

@@ -594,8 +594,8 @@ impl super::Mentioning {
                 .filter_map(|e| e.archived.as_ref().map(|a| a.reason.as_str()))
                 .collect();
             let known = self.known_among(&reasons).await?;
-            for archived in entities.iter_mut().filter_map(|e| e.archived.as_mut()) {
-                archived.reason = super::rendered(&archived.reason, &known);
+            for entity in entities.iter_mut() {
+                super::render_archive_reason(entity, &known);
             }
         }
         Ok(())

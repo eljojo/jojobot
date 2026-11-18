@@ -16,8 +16,11 @@ use std::sync::Arc;
 
 use super::{ClaimsLender, State};
 use crate::log::ObjectId;
+use std::collections::HashMap;
+
 use crate::memory::{
-    Entity, EntityId, Fact, MemoryError, mention, search::DocScan, types::DeclaredType,
+    ClaimWrite, Entity, EntityId, EntityVersion, Fact, FactAddress, FactId, FieldWrite, KeyTrails,
+    MemoryError, mention, search::DocScan, types::DeclaredType,
 };
 
 /// What a read asks first: whether the rail the State follows can be read now.
@@ -141,17 +144,148 @@ impl Reads {
         })
     }
 
-    /// **Every stored thing, optionally of one kind.**
+    /// **Every stored thing, optionally of one kind.** The reason an archived thing
+    /// was archived for is served rendered.
     pub async fn list_entities(
         &self,
         kind: Option<crate::memory::EntityKind>,
     ) -> Result<Vec<Entity>, MemoryError> {
         self.at(|state| {
-            state
+            let mut listed: Vec<Entity> = state
                 .stored_listing()
                 .into_iter()
                 .filter(|entity| kind.is_none_or(|kind| entity.kind == kind))
-                .collect()
+                .collect();
+            let marked = |e: &Entity| {
+                e.archived
+                    .as_ref()
+                    .is_some_and(|a| a.reason.contains(mention::MARK))
+            };
+            if listed.iter().any(marked) {
+                let reasons: Vec<&str> = listed
+                    .iter()
+                    .filter_map(|e| e.archived.as_ref().map(|a| a.reason.as_str()))
+                    .collect();
+                let known = known_among(state, &reasons)?;
+                for entity in &mut listed {
+                    mention::render_archive_reason(entity, &known);
+                }
+            }
+            Ok(listed)
+        })?
+    }
+
+    /// **The writes of one key of a thing**, each note served rendered.
+    pub async fn history(
+        &self,
+        entity: &EntityId,
+        key: &str,
+    ) -> Result<Vec<FieldWrite>, MemoryError> {
+        self.served(entity, |state, object, _| {
+            let mut writes = state.key_history(object, key);
+            if writes.iter().all(|w| w.note.is_none()) {
+                return Ok(writes);
+            }
+            let notes: Vec<&str> = writes.iter().filter_map(|w| w.note.as_deref()).collect();
+            let known = known_among(state, &notes)?;
+            for write in &mut writes {
+                mention::render_write_note(write, &known);
+            }
+            Ok(writes)
+        })
+    }
+
+    /// **The trails of every key a thing holds**, each note served rendered.
+    pub async fn key_trails(&self, entity: &EntityId) -> Result<KeyTrails, MemoryError> {
+        self.served(entity, |state, object, _| {
+            let mut trails = state.key_trails_served(object);
+            let notes: Vec<&str> = trails
+                .history
+                .values()
+                .flatten()
+                .filter_map(|w| w.note.as_deref())
+                .collect();
+            if notes.is_empty() {
+                return Ok(trails);
+            }
+            let known = known_among(state, &notes)?;
+            for write in trails.history.values_mut().flatten() {
+                mention::render_write_note(write, &known);
+            }
+            Ok(trails)
+        })
+    }
+
+    /// **Every wording of every claim of a thing**, served rendered.
+    pub async fn claim_histories(
+        &self,
+        entity: &EntityId,
+    ) -> Result<HashMap<FactId, Vec<ClaimWrite>>, MemoryError> {
+        self.served(entity, |state, object, _| {
+            let mut chains = state.claim_chains_of(object);
+            let texts: Vec<&str> = chains
+                .values()
+                .flatten()
+                .flat_map(|w| std::iter::once(w.content.as_str()).chain(w.details.as_deref()))
+                .collect();
+            let known = known_among(state, &texts)?;
+            for write in chains.values_mut().flatten() {
+                mention::render_claim_write(write, &known);
+            }
+            Ok(chains)
+        })
+    }
+
+    /// **Every wording of one claim**, served rendered. A claim the thing holds none
+    /// of is the miss the port gives, naming the claims it does hold.
+    pub async fn claim_history(
+        &self,
+        address: &FactAddress,
+    ) -> Result<Vec<ClaimWrite>, MemoryError> {
+        self.served(&address.home, |state, object, declared| {
+            let mut chain = match state.claim_chain_of(object, &address.local) {
+                Some(chain) if !chain.is_empty() => chain,
+                _ => {
+                    let scan = state
+                        .document_scan(object, declared)
+                        .ok_or_else(|| declined(&address.home))?;
+                    return Err(MemoryError::UnknownFact {
+                        attempted: address.to_string(),
+                        nearest: scan.facts.iter().map(|f| f.address().to_string()).collect(),
+                    });
+                }
+            };
+            let texts: Vec<&str> = chain
+                .iter()
+                .flat_map(|w| std::iter::once(w.content.as_str()).chain(w.details.as_deref()))
+                .collect();
+            let known = known_among(state, &texts)?;
+            for write in &mut chain {
+                mention::render_claim_write(write, &known);
+            }
+            Ok(chain)
+        })
+    }
+
+    /// **The versions of one thing's own row**, each page served rendered.
+    pub async fn entity_history(
+        &self,
+        entity: &EntityId,
+    ) -> Result<Vec<EntityVersion>, MemoryError> {
+        self.served(entity, |state, object, _| {
+            let mut versions = state.entity_versions_of(object);
+            let prose: Vec<&str> = versions
+                .iter()
+                .filter_map(|v| v.snapshot.as_ref().map(|s| s.prose.as_str()))
+                .collect();
+            if prose.is_empty() {
+                return Ok(versions);
+            }
+            let known = known_among(state, &prose)?;
+            for version in &mut versions {
+                mention::render_version_prose(version, &known);
+            }
+            Ok(versions)
         })
     }
 }
