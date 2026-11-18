@@ -2108,6 +2108,13 @@ pub async fn a_claim_folded_in_after_the_survivors_renewal_is_the_lease<M: Memor
     )
     .await;
     claimed_at(store, &beta, t_beta).await;
+    let age_of_the_claim = store
+        .field_ages(&beta.role)
+        .await
+        .expect("the ages are readable")
+        .keys
+        .get(crate::session::ROLE_CLAIMED_AT)
+        .copied();
 
     merged(store, &alpha, &beta.role, &alpha.role).await;
 
@@ -2116,6 +2123,20 @@ pub async fn a_claim_folded_in_after_the_survivors_renewal_is_the_lease<M: Memor
         fields.get(crate::session::ROLE_CLAIMED_AT),
         Some(&t_beta.to_string()),
         "the folded role's later claim is the lease: {fields:?}"
+    );
+    // The age of the moment is the age of the write that holds it: the claim's, and
+    // not the older renewal's.
+    let age_after = store
+        .field_ages(&alpha.role)
+        .await
+        .expect("the ages are readable")
+        .keys
+        .get(crate::session::ROLE_CLAIMED_AT)
+        .copied();
+    assert!(age_of_the_claim.is_some(), "the claim's moment is stamped");
+    assert_eq!(
+        age_after, age_of_the_claim,
+        "the moment is as old as the claim that holds it"
     );
 }
 
@@ -2166,10 +2187,15 @@ pub async fn a_claim_inherited_through_an_earlier_merge_is_not_hidden_by_a_renew
 /// **A release written through the role's handle after the role was merged into a
 /// thing is the lease.** The role writer finds the claim record through the old
 /// handle, which now answers as the survivor, so the release lands on a thing that
-/// is no role. The renewal kept before the merge is older than the release and must
-/// not be served over it.
-pub async fn a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal<M: Memory>(
+/// is no role. The merge dropped the folded role's renewal, so the survivor held the
+/// claim's moment before the release, and the release, which writes the moment, is
+/// the lease and leaves no row in the heartbeat home.
+pub async fn a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal<
+    M: Memory,
+    H: LeaseHeartbeat,
+>(
     store: &M,
+    home: &H,
 ) {
     use crate::session::role_write::RoleWrite;
     let alpha = a_seat(
@@ -2190,6 +2216,18 @@ pub async fn a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal<
     )
     .await;
     merged(store, &alpha, &alpha.role, &homer).await;
+    assert_eq!(
+        home.heartbeat_of(&homer).await,
+        None,
+        "a merge drops the folded role's renewal and the survivor held none"
+    );
+    assert_eq!(
+        folded_fields_of(store, &homer)
+            .await
+            .get(crate::session::ROLE_CLAIMED_AT),
+        Some(&t0.to_string()),
+        "the survivor holds the claim's moment, not the dropped renewal's"
+    );
 
     store
         .update_fact(
@@ -2208,12 +2246,74 @@ pub async fn a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal<
         Some(&jiff::Timestamp::UNIX_EPOCH.to_string()),
         "the release is the newest write of the moment: {fields:?}"
     );
+    assert_eq!(
+        home.heartbeat_of(&homer).await,
+        None,
+        "a write of the moment on a thing that is no role clears its home row"
+    );
+}
+
+/// **A merge keeps the survivor's own renewal and drops the folded role's, and
+/// compares neither with the other.** The survivor was renewed, then the folded role
+/// was claimed and renewed after it, and the folded role merged into the survivor. The
+/// folded role's renewal is the newest write of the moment and it is dropped; the
+/// survivor's is older than the claim it inherited and is not served, but its row is
+/// kept. A store that carried the newest renewal over would serve the folded role's.
+pub async fn a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles<
+    M: Memory,
+    H: LeaseHeartbeat,
+>(
+    store: &M,
+    home: &H,
+) {
+    let alpha = a_seat(
+        store,
+        "bot:contract-fold-keeps",
+        "role:contract-keeps-alpha",
+    )
+    .await;
+    let beta = a_seat(store, "bot:contract-fold-keeps", "role:contract-keeps-beta").await;
+    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let minute = |n| t0 + jiff::SignedDuration::from_mins(n);
+    let beta_claim = claimed_at(store, &beta, t0).await;
+    renewed_at(store, &beta, &beta_claim, minute(1)).await;
+    let alpha_claim = claimed_at(store, &alpha, minute(2)).await;
+    renewed_at(store, &alpha, &alpha_claim, minute(3)).await;
+
+    merged(store, &alpha, &alpha.role, &beta.role).await;
+
+    let fields = folded_fields_of(store, &beta.role).await;
+    assert_eq!(
+        fields.get(crate::session::ROLE_CLAIMED_AT),
+        Some(&minute(2).to_string()),
+        "the survivor serves the claim it inherited, not the folded role's renewal: {fields:?}"
+    );
+    assert_eq!(
+        home.heartbeat_of(&beta.role).await,
+        Some(minute(1).to_string()),
+        "the survivor's own row is kept"
+    );
+    // A row left under the folded key would be read back at the next fill as the
+    // survivor's, so the home holds one renewal for the survivor and no other.
+    let held = store
+        .lease_renewals(None)
+        .await
+        .expect("the renewals are readable");
+    let survivors: Vec<_> = held
+        .iter()
+        .filter(|r| r.role == alpha.role || r.role == beta.role)
+        .collect();
+    assert_eq!(
+        survivors.len(),
+        1,
+        "the folded role's renewal is dropped, not left under its own key: {held:?}"
+    );
+    assert_eq!(survivors[0].moment, minute(1).to_string());
 }
 
 pub async fn run_all_role_claims<M: Memory>(store: &M) {
     a_claim_folded_in_after_the_survivors_renewal_is_the_lease(store).await;
     a_claim_inherited_through_an_earlier_merge_is_not_hidden_by_a_renewal(store).await;
-    a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal(store).await;
     p1_claim_replaces_or_clears_its_agent(store).await;
     p1_release_clears_its_agent(store).await;
     many_renewals_leave_the_lease_moment_at_one_write(store).await;

@@ -3882,14 +3882,14 @@ async fn a_lease_renewal_moves_the_version_the_cache_keys_on() {
     store.stop().await;
 }
 
-/// **A role renewed off the log and then merged into an ordinary thing is still
-/// found by its lease moment.** The renewal keeps its moment in the heartbeat home and
-/// appends no event, so the State holds the moment before it; the merge carries the
-/// State's old stream onto the survivor and moves the home's row to it. The survivor is no role any more, so a read of roles alone would miss it. A
-/// holder query of the lease moment answers as the full read does: the survivor holds
-/// the renewed moment and not the one before.
+/// **A role renewed off the log and then merged into an ordinary thing does not
+/// carry its renewal.** The renewal keeps its moment in the heartbeat home and
+/// appends no event, and a merge keeps the survivor's own renewal and drops the
+/// folded role's: nothing is compared between them. The survivor holds the moment of
+/// the claim it inherited, and a holder query of the lease moment answers as the
+/// full read does.
 #[tokio::test]
-async fn a_renewed_role_merged_into_a_thing_is_found_by_its_renewed_lease_moment() {
+async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
     use jojobot_domain::memory::filter::Test;
     use jojobot_domain::memory::holders::holding_by_reading;
     use jojobot_domain::memory::{FactPatch, Guarded, NewEntity, NewFact};
@@ -4038,13 +4038,21 @@ async fn a_renewed_role_merged_into_a_thing_is_found_by_its_renewed_lease_moment
             .expect("the full read");
         assert_eq!(asked, read, "{test:?}");
     }
+    let claim_holders = folded
+        .keys_holding(ROLE_CLAIMED_AT, &Test::Equals(t0.to_string()), None)
+        .await
+        .expect("who holds");
+    assert!(
+        claim_holders.contains(&survivor),
+        "the survivor holds the claim's moment: {claim_holders:?}"
+    );
     let renewed_holders = folded
         .keys_holding(ROLE_CLAIMED_AT, &Test::Equals(t1.to_string()), None)
         .await
         .expect("who holds");
     assert!(
-        renewed_holders.contains(&survivor),
-        "the survivor holds the renewed moment: {renewed_holders:?}"
+        !renewed_holders.contains(&survivor),
+        "the folded role's renewal is dropped: {renewed_holders:?}"
     );
 
     store.stop().await;
@@ -4056,7 +4064,6 @@ async fn a_renewed_role_merged_into_a_thing_is_found_by_its_renewed_lease_moment
 /// the values it holds.
 struct LeaseWorld {
     store: Dolt,
-    pool: sqlx::MySqlPool,
     memory: Arc<DoltMemory>,
     folded: Folded,
     bot: EntityId,
@@ -4116,7 +4123,6 @@ impl LeaseWorld {
         jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
         Self {
             store,
-            pool,
             memory,
             folded,
             bot,
@@ -4220,77 +4226,6 @@ async fn a_renewal_older_than_the_survivors_claim_does_not_override_it_in_a_merg
         world.moment_of("role:beta").await,
         Some(t_beta.to_string()),
         "the survivor's own claim is the newest write of the moment"
-    );
-    world.store.stop().await;
-}
-
-/// **Two roles renewed and merged into one thing leave it the newer renewal, and a
-/// survivor merged again carries it on.** The newer-wins branch of the move, two
-/// folded roles into one survivor, and a survivor that is itself folded later.
-#[tokio::test]
-async fn the_newer_of_two_folded_renewals_follows_the_survivor_through_a_second_merge() {
-    let mut world = LeaseWorld::start(
-        "lease_two_renewals",
-        &["alpha", "gamma"],
-        &["person:homer", "person:marge"],
-    )
-    .await;
-    let t0 = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10);
-    let (t_alpha, t_gamma) = (
-        t0 + jiff::SignedDuration::from_mins(2),
-        t0 + jiff::SignedDuration::from_mins(4),
-    );
-    world.claim("alpha", t0).await;
-    world.claim("gamma", t0).await;
-    // The older renewal is kept first, so the order the store stamps them in is the
-    // order of their moments, and the merge of the newer one comes second.
-    world.renew("alpha", t_alpha).await;
-    world.renew("gamma", t_gamma).await;
-
-    world.merge("role:gamma", "person:homer").await;
-    world.merge("role:alpha", "person:homer").await;
-    assert_eq!(
-        world.moment_of("person:homer").await,
-        Some(t_gamma.to_string()),
-        "the newer renewal stays when the older one is folded in after it"
-    );
-
-    world.merge("person:homer", "person:marge").await;
-    assert_eq!(
-        world.moment_of("person:marge").await,
-        Some(t_gamma.to_string()),
-        "a survivor merged again carries the renewal on"
-    );
-    world.store.stop().await;
-}
-
-/// **Two renewals kept at the same moment: the survivor's own stays.** The heartbeat
-/// rows of two roles are given one stamp, and the role whose key is the greater is
-/// merged into the other. The State and the fake keep the survivor's renewal on a
-/// tie, and so does the store.
-#[tokio::test]
-async fn a_tie_between_two_folded_renewals_goes_to_the_survivor_in_the_store() {
-    let mut world = LeaseWorld::start("lease_renewal_tie", &["alpha", "gamma"], &[]).await;
-    let t0 = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10);
-    let (t_alpha, t_gamma) = (
-        t0 + jiff::SignedDuration::from_mins(2),
-        t0 + jiff::SignedDuration::from_mins(4),
-    );
-    world.claim("alpha", t0).await;
-    world.claim("gamma", t0).await;
-    world.renew("alpha", t_alpha).await;
-    world.renew("gamma", t_gamma).await;
-    sqlx::query("UPDATE role_lease_heartbeat SET written_at = '2099-01-01T00:00:00Z'")
-        .execute(&world.pool)
-        .await
-        .expect("both renewals are given one stamp");
-
-    world.merge("role:gamma", "role:alpha").await;
-
-    assert_eq!(
-        world.moment_of("role:alpha").await,
-        Some(t_alpha.to_string()),
-        "the survivor's renewal is the one a tie keeps"
     );
     world.store.stop().await;
 }

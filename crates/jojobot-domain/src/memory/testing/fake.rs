@@ -3907,9 +3907,7 @@ impl Memory for InMemoryMemory {
         self.append_writes(&stored.home, &stored.id, wrote, &classes);
         // A capture on a role object that writes the moment is a claim. The home
         // is told once the write has landed: a refused write leaves it as it was.
-        if role_of_capture.is_some()
-            && let Some(moment) = &claimed_at
-        {
+        if let Some(moment) = &claimed_at {
             self.note_lease_write(&stored.home, None, moment);
         }
         // **Stored under the storage key; served under the handle.** The row
@@ -4973,14 +4971,15 @@ impl Memory for InMemoryMemory {
         // The renewal that carries more than the lease, a release and a claim by
         // patch each write the moment as an ordinary write and tell the home,
         // once the write has landed: a refused write leaves the home as it was.
-        if role_state.is_some()
-            && let Some(moment) = patch.fields.get(crate::session::ROLE_CLAIMED_AT)
-        {
-            self.note_lease_write(
-                &home,
-                patch.role_move.as_ref().map(|moved| moved.kind),
-                moment,
-            );
+        // A thing that is no role any more takes the same write: a role merged into
+        // another thing is written through its old handle, and that write of the
+        // moment supersedes the renewal the home holds for the survivor.
+        if let Some(moment) = patch.fields.get(crate::session::ROLE_CLAIMED_AT) {
+            let kind = role_state
+                .is_some()
+                .then(|| patch.role_move.as_ref().map(|moved| moved.kind))
+                .flatten();
+            self.note_lease_write(&home, kind, moment);
         }
         let facts = self.facts_view();
         let stored = facts
@@ -5095,21 +5094,12 @@ impl Memory for InMemoryMemory {
         // **Read before the locks below are taken**, as the held facts are.
         let known_rows = self.known();
 
-        // **The folded thing's renewal follows it to the survivor**, the newer of
-        // the two staying, as the real store moves the row of the heartbeat home.
-        // The newer of the two renewals stays, and the survivor's on a tie. A read
-        // orders the renewal against the writes the survivor holds, so none is
-        // compared with a claim here.
-        {
-            let mut hearts = self.lease_heartbeats.lock().expect("fake mutex poisoned");
-            if let Some((moment, kept_at)) = hearts.remove(&folded_key)
-                && hearts
-                    .get(&survivor_key)
-                    .is_none_or(|(_, theirs)| *theirs < kept_at)
-            {
-                hearts.insert(survivor_key.clone(), (moment, kept_at));
-            }
-        }
+        // **The folded thing's renewal is dropped, and the survivor keeps its own**,
+        // as the real store drops the row of the heartbeat home.
+        self.lease_heartbeats
+            .lock()
+            .expect("fake mutex poisoned")
+            .remove(&folded_key);
 
         // **A merge appends its event and moves no row.** A fact id is local to
         // the doc that holds it, so both sides own an `f1`: the event gives each

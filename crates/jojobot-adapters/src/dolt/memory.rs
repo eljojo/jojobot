@@ -1920,11 +1920,8 @@ impl DoltMemory {
             )
             .await?;
         let survivor_before = self.held_by(tx, &survivor_key).await?;
-        // **The folded thing's renewal follows it to the survivor.** The heartbeat
-        // home is keyed by the thing a lease belongs to, and a read of the survivor
-        // looks under its own key, so a renewal left under the folded key would be
-        // lost to it. The newer of the two renewals stays.
-        Self::move_the_renewal(tx, &folded_key, &survivor_key).await?;
+        // **The folded thing's renewal is dropped, and the survivor keeps its own.**
+        Self::drop_the_renewal(tx, &folded_key).await?;
         // **A merge appends its event and moves no row.** The claims, their
         // writes, the field writes, the pointers other records hold at the
         // folded thing and its children all stay under the key they were stored
@@ -3987,52 +3984,14 @@ impl DoltMemory {
         ))
     }
 
-    /// **Carry a folded thing's renewal to its survivor's key**, keeping the newer
-    /// of the two when both hold one, and the survivor's on a tie. Nothing moves
-    /// when the folded thing holds none. The renewal is not compared with any claim
-    /// here: a read orders it against the writes the thing holds, the ones it
-    /// inherited through a merge included, and serves the newest.
-    async fn move_the_renewal(
+    /// **Drop a folded thing's renewal.** A merge keeps the survivor's own renewal and
+    /// nothing is compared between the two: the heartbeat home is keyed by the thing a
+    /// lease belongs to, and a row left under the folded key would be read back at the
+    /// next fill as the survivor's.
+    async fn drop_the_renewal(
         tx: &mut Transaction<'_, MySql>,
         folded: &EntityId,
-        survivor: &EntityId,
     ) -> Result<(), MemoryError> {
-        let renewal_of = |key: &EntityId| {
-            sqlx::query_as::<_, (String, String)>(
-                "SELECT moment, written_at FROM role_lease_heartbeat WHERE role = ?",
-            )
-            .bind(key.as_str().to_string())
-        };
-        let Some((moment, kept_at)) = renewal_of(folded)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(store)?
-        else {
-            return Ok(());
-        };
-        let survivors = renewal_of(survivor)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(store)?;
-        // The stamps are compared as moments, not as text: their fractional
-        // seconds vary in length.
-        let kept = parse_stamp(Some(kept_at.clone()), folded.as_str());
-        let newer_than_the_survivors_renewal = match (&survivors, kept) {
-            (Some((_, theirs)), Some(kept)) => parse_stamp(Some(theirs.clone()), survivor.as_str())
-                .is_none_or(|theirs| theirs < kept),
-            _ => true,
-        };
-        if newer_than_the_survivors_renewal {
-            sqlx::query(
-                "REPLACE INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)",
-            )
-            .bind(survivor.as_str())
-            .bind(moment)
-            .bind(kept_at)
-            .execute(&mut **tx)
-            .await
-            .map_err(store)?;
-        }
         sqlx::query("DELETE FROM role_lease_heartbeat WHERE role = ?")
             .bind(folded.as_str())
             .execute(&mut **tx)
@@ -5471,9 +5430,10 @@ impl Memory for DoltMemory {
             if wanted.as_ref().is_some_and(|wanted| *wanted != role) {
                 continue;
             }
-            let Some((_, handle)) = self.resolve(&mut tx, &role).await? else {
-                continue;
-            };
+            // **The row is filed under the storage key**, the badge when the role
+            // wears one, which is no handle a resolver answers to: the handle it
+            // answers to now is read from the key, as every stored pointer's is.
+            let handle = self.pointer_handle(&mut tx, &role).await?;
             let Some(kept_at) = parse_stamp(Some(written_at), role.as_str()) else {
                 continue;
             };
@@ -5501,8 +5461,9 @@ impl Memory for DoltMemory {
         let writes = self.writes_on(&mut tx, &key).await?;
         let declared = Self::types_in(&mut tx).await?;
         let mut keys = folded_ages(&writes, &declared);
-        // **The age of the lease moment is the renewal's**: the home's row is the
-        // write holding the value a read serves.
+        // **The age of the lease moment is the renewal's** when the home's row is the
+        // write holding the value a read serves: a renewal older than the write that
+        // holds the moment is not served, so it does not give the moment its age.
         if let Some((kept_at,)) = sqlx::query_as::<_, (String,)>(
             "SELECT written_at FROM role_lease_heartbeat WHERE role = ?",
         )
@@ -5510,8 +5471,10 @@ impl Memory for DoltMemory {
         .fetch_optional(&mut *tx)
         .await
         .map_err(store)?
-            && keys.contains_key(jojobot_domain::session::ROLE_CLAIMED_AT)
             && let Some(kept_at) = parse_stamp(Some(kept_at), key.as_str())
+            && keys
+                .get(jojobot_domain::session::ROLE_CLAIMED_AT)
+                .is_some_and(|written| kept_at > *written)
         {
             keys.insert(
                 jojobot_domain::session::ROLE_CLAIMED_AT.to_string(),

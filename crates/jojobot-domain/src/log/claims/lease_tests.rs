@@ -158,11 +158,11 @@ fn merged_into_a_survivor(state: &mut State) {
     }
 }
 
-/// **A role renewed and then merged into another thing keeps its renewal.** The
-/// renewal was kept under the role's own object, and the survivor serves the role's
-/// writes, so a read of the survivor takes the renewal and not the claim's moment.
+/// **A role renewed and then merged into another thing does not carry its renewal.**
+/// A merge keeps the survivor's own renewal and drops the folded role's, and nothing
+/// is compared between them: the survivor serves the moment of the claim it inherited.
 #[test]
-fn a_renewed_role_merged_into_another_thing_keeps_its_renewal() {
+fn a_renewed_role_merged_into_another_thing_does_not_carry_its_renewal() {
     let mut state = a_claimed_role();
     assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED)));
     merged_into_a_survivor(&mut state);
@@ -173,52 +173,29 @@ fn a_renewed_role_merged_into_another_thing_keeps_its_renewal() {
             .fields(&object("k2"), &declared)
             .get(ROLE_CLAIMED_AT)
             .map(String::as_str),
-        Some(RENEWED),
-        "the survivor serves the renewed moment"
+        Some(CLAIMED),
+        "the survivor serves the claim's moment, not the folded role's renewal"
     );
 }
 
-/// **A write of the moment on the survivor supersedes the renewal the folded role
-/// kept**, as a write on the role itself does.
+/// **A renewal older than a claim the survivor inherited is not served.** Role `alpha`
+/// was renewed, role `beta` was claimed after that, and `beta` was merged into
+/// `alpha`: the newest write of the moment is the claim `alpha` inherited, as it was
+/// before renewals left the log, and the older renewal must not hide it.
 #[test]
-fn a_write_of_the_moment_on_the_survivor_drops_the_folded_roles_renewal() {
-    let mut state = a_claimed_role();
-    state.note_lease("role:alpha", RENEWED, at(RENEWED));
-    merged_into_a_survivor(&mut state);
-
-    state.apply(&under(
-        None,
-        None,
-        ClaimEvent::FieldWritten {
-            record: record("k1/f1"),
-            subject: object("k2"),
-            key: key(ROLE_CLAIMED_AT),
-            ordinal: 2,
-            class: WriteClass::Sets,
-            write: FieldValue::Set("1970-01-01T00:00:00Z".to_string()),
-            targets: Vec::new(),
-        },
-    ));
-
-    let declared = state.declared_types_shared();
-    assert_eq!(
-        state
-            .fields(&object("k2"), &declared)
-            .get(ROLE_CLAIMED_AT)
-            .map(String::as_str),
-        Some("1970-01-01T00:00:00Z")
-    );
-}
-
-/// **A renewal older than the survivor's own claim is not served.** Role `alpha` was
-/// renewed, role `beta` was claimed after that, and `alpha` was merged into `beta`:
-/// the newest write of the moment is `beta`'s claim, as it was before renewals left
-/// the log, and the older renewal must not hide it.
-#[test]
-fn a_renewal_older_than_the_survivors_claim_is_not_served() {
+fn a_renewal_older_than_an_inherited_claim_is_not_served() {
     const LATER: &str = "2026-05-28T20:57:40Z";
     let mut state = a_claimed_role();
     assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED)));
+    let declared = state.declared_types_shared();
+    assert_eq!(
+        state
+            .fields(&object("k1"), &declared)
+            .get(ROLE_CLAIMED_AT)
+            .map(String::as_str),
+        Some(RENEWED),
+        "the renewal is served until a newer write is held"
+    );
     let stamped = |when: &str, event: ClaimEvent| {
         let mut event = under(None, None, event);
         event.written_at = Some(at(when));
@@ -265,19 +242,17 @@ fn a_renewal_older_than_the_survivors_claim_is_not_served() {
             None,
             None,
             ClaimEvent::ObjectsMerged {
-                folded: object("k1"),
-                survivor: object("k2"),
+                folded: object("k2"),
+                survivor: object("k1"),
                 records: vec![super::MovedRecord {
-                    record: record("k1/f1"),
+                    record: record("k2/f1"),
                     label: "f2".into(),
                 }],
                 writes: vec![super::MovedWrite {
-                    record: record("k1/f1"),
+                    record: record("k2/f1"),
                     key: key(ROLE_CLAIMED_AT),
                     from_ordinal: 1,
-                    // The folded role's claim is the older write, so a merge places
-                    // it before the survivor's, as it orders writes by their stamps.
-                    ordinal: 0,
+                    ordinal: 2,
                 }],
             },
         ),
@@ -288,70 +263,10 @@ fn a_renewal_older_than_the_survivors_claim_is_not_served() {
     let declared = state.declared_types_shared();
     assert_eq!(
         state
-            .fields(&object("k2"), &declared)
+            .fields(&object("k1"), &declared)
             .get(ROLE_CLAIMED_AT)
             .map(String::as_str),
         Some(LATER),
-        "the survivor's claim is the newest write of the moment"
-    );
-}
-
-/// **Two renewals kept at the same moment: the survivor's own is served.** The
-/// store and the fake keep the survivor's row on a tie, so the State does too, and
-/// not whichever of the two comes last in the order its objects are held.
-#[test]
-fn a_tie_between_two_renewals_goes_to_the_survivor() {
-    const OTHER: &str = "2026-05-28T20:40:00Z";
-    let mut state = a_claimed_role();
-    for event in [
-        ClaimEvent::ObjectCreated {
-            object: object("k3"),
-            body: body("role", "gamma"),
-        },
-        ClaimEvent::AddressBound {
-            object: object("k3"),
-            address: "role:gamma".to_string(),
-        },
-        ClaimEvent::RecordCreated {
-            record: record("k3/f1"),
-            claim: claim("f1", "k3", "gamma claims the role", 1),
-        },
-        ClaimEvent::FieldWritten {
-            record: record("k3/f1"),
-            subject: object("k3"),
-            key: key(ROLE_CLAIMED_AT),
-            ordinal: 1,
-            class: WriteClass::Sets,
-            write: FieldValue::Set(CLAIMED.to_string()),
-            targets: Vec::new(),
-        },
-    ] {
-        state.apply(&under(None, None, event));
-    }
-    assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED)));
-    assert!(state.note_lease("role:gamma", OTHER, at(RENEWED)));
-    state.apply(&under(
-        None,
-        None,
-        ClaimEvent::ObjectsMerged {
-            folded: object("k3"),
-            survivor: object("k1"),
-            records: vec![super::MovedRecord {
-                record: record("k3/f1"),
-                label: "f2".into(),
-            }],
-            writes: vec![super::MovedWrite {
-                record: record("k3/f1"),
-                key: key(ROLE_CLAIMED_AT),
-                from_ordinal: 1,
-                ordinal: 0,
-            }],
-        },
-    ));
-
-    assert_eq!(
-        claimed_at(&state).as_deref(),
-        Some(RENEWED),
-        "the survivor's renewal is the one a tie keeps"
+        "the inherited claim is the newest write of the moment"
     );
 }

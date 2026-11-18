@@ -1918,6 +1918,13 @@ async fn fake_satisfies_the_role_claim_contract() {
     let turns = InMemoryMemory::booted();
     contract::the_heartbeat_home_follows_a_noted_renewal_a_release_and_a_new_claim(&turns, &turns)
         .await;
+    let released = InMemoryMemory::booted();
+    contract::a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal(
+        &released, &released,
+    )
+    .await;
+    let kept = InMemoryMemory::booted();
+    contract::a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles(&kept, &kept).await;
     let refused = InMemoryMemory::booted();
     contract::a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was(&refused, &refused)
         .await;
