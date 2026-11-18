@@ -3498,7 +3498,7 @@ impl Memory for InMemoryMemory {
                 .and_then(|(bots, run)| bots.bot_of_run(run))
         });
         let written_by_another = self.another_bot(writer.as_ref(), &subject_entity.id);
-        // TEMPORARY(9.3.4) `q-933-fake-capture-through-prepare`: this store's
+        // TEMPORARY(9.3.6) `q-933-fake-capture-through-prepare`: this store's
         // capture witness goes when its admission moves into prepare.
         if crate::memory::authorship::is_thought_of(edge.as_ref(), written_by_another) {
             let folded =
