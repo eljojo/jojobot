@@ -82,6 +82,8 @@ pub struct Step {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Row {
     posted: Posted,
+    /// Where the message sits among the messages in the order they were filed.
+    seq: u64,
     state: Stored,
     taken_by: Option<TakenBy>,
     notes: Option<String>,
@@ -142,6 +144,9 @@ pub struct State {
     outbox: BTreeMap<MessageId, PushRow>,
     due: BTreeSet<(Timestamp, MessageId)>,
     imported: bool,
+    /// The boxes in the order they were opened.
+    box_order: Vec<BoxId>,
+    next_seq: u64,
 }
 
 /// What a message is, for counting.
@@ -157,6 +162,12 @@ enum Class {
 impl State {
     /// **The interpreter.** Structural only.
     pub fn apply(&mut self, event: &MailEvent) -> Result<(), ApplyError> {
+        self.apply_in_run(event, None)
+    }
+
+    /// The interpreter, for an event whose envelope names the run that wrote it: the run
+    /// is kept on the message's history step, where a read of the history names it.
+    pub fn apply_in_run(&mut self, event: &MailEvent, run: Option<&str>) -> Result<(), ApplyError> {
         match event {
             MailEvent::MailboxCreated {
                 box_id,
@@ -170,6 +181,7 @@ impl State {
                     return Err(ApplyError::NameHeld(name.clone()));
                 }
                 self.names.insert(name.clone(), box_id.clone());
+                self.box_order.push(box_id.clone());
                 self.boxes.insert(
                     box_id.clone(),
                     BoxRow {
@@ -197,7 +209,7 @@ impl State {
             MailEvent::MessagePosted(posted) => {
                 self.take_in(posted, Stored::New, None, None, None, Vec::new())?
             }
-            MailEvent::MessageTransitioned(transition) => self.transition(transition)?,
+            MailEvent::MessageTransitioned(transition) => self.transition(transition, run)?,
             MailEvent::PushQueued { message, due_at } => {
                 self.held(message)?;
                 self.outbox.insert(
@@ -299,10 +311,13 @@ impl State {
         if self.messages.contains_key(&posted.message) {
             return Err(ApplyError::MessageHeld(posted.message.clone()));
         }
+        let seq = self.next_seq;
+        self.next_seq += 1;
         self.messages.insert(
             posted.message.clone(),
             Row {
                 posted: posted.clone(),
+                seq,
                 state,
                 taken_by,
                 notes,
@@ -373,7 +388,7 @@ impl State {
         )
     }
 
-    fn transition(&mut self, t: &Transition) -> Result<(), ApplyError> {
+    fn transition(&mut self, t: &Transition, run: Option<&str>) -> Result<(), ApplyError> {
         let row = self.held(&t.message)?;
         let expected = Stored::of(t.from).ok_or_else(|| ApplyError::WrongState {
             message: t.message.clone(),
@@ -423,7 +438,7 @@ impl State {
             by_box: by_label,
             notes: t.notes.clone(),
             reason: t.reason.clone(),
-            session: None,
+            session: run.map(str::to_string),
             at: t.at,
         });
         self.contribute(&t.message);
@@ -541,9 +556,30 @@ impl State {
 
     /// Every box, by id.
     pub fn boxes(&self) -> impl Iterator<Item = (&BoxId, &MailboxName, &EntityId, Counts)> {
-        self.boxes
+        self.box_order.iter().filter_map(|id| {
+            let row = self.boxes.get(id)?;
+            Some((id, &row.name, &row.owner, row.counts))
+        })
+    }
+
+    /// Every message that was not set aside, by the instant its sender declared, the order
+    /// the messages were filed in breaking a tie.
+    pub fn filed_in_order(&self) -> Vec<&MessageId> {
+        let mut held: Vec<(&MessageId, &Row)> = self
+            .messages
             .iter()
-            .map(|(id, row)| (id, &row.name, &row.owner, row.counts))
+            .filter(|(_, row)| row.state != Stored::Quarantined)
+            .collect();
+        held.sort_by_key(|(_, row)| (row.posted.sent_at, row.seq));
+        held.into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// Every message that holds a history, by id.
+    pub fn with_history(&self) -> impl Iterator<Item = &MessageId> {
+        self.messages
+            .iter()
+            .filter(|(_, row)| !row.history.is_empty())
+            .map(|(id, _)| id)
     }
 
     /// What a box holds in each state.
