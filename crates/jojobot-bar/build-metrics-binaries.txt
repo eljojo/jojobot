@@ -50,6 +50,7 @@ test-cargo_sees_no_make_flags
 test-carried
 test-changes_cursor
 test-changes_dolt
+test-check_owed_commits
 test-check_report
 test-checks
 test-ci
