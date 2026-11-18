@@ -7043,11 +7043,12 @@ async fn over_the_real_store_a_field_filtered_recall_asks_the_index_and_answers_
     jojobot_adapters::dolt::migrate::run(&pool)
         .await
         .expect("the schema");
-    let memory = jojobot_adapters::dolt::memory::DoltMemory::open(pool);
+    let memory = jojobot_adapters::dolt::memory::DoltMemory::open(pool.clone());
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
-    a_field_filtered_recall_asks_for_the_carriers(Arc::new(memory), None).await;
+    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    a_field_filtered_recall_asks_for_the_carriers(Arc::new(writer), None).await;
     store.stop().await;
 }
 

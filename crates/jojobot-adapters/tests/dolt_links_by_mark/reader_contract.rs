@@ -124,12 +124,12 @@ async fn unmarked_person_alpha_links_nowhere_before_and_after_a_store_restart() 
         .into_iter()
         .zip(["Holder", "Alpha", "Beta"])
     {
-        memory
-            .add_entity(NewEntity::new(id.clone(), name, "contract-fixture"))
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
+        jojobot_adapters::testing::seed_entity_rows(
+            &pool,
+            NewEntity::new(id.clone(), name, "contract-fixture"),
+        )
+        .await
+        .expect("the legacy entity row is seeded");
     }
     memory
         .capture(memory::state(NewFact {

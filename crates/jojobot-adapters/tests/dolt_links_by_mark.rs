@@ -84,12 +84,12 @@ async fn seeded(pool: &sqlx::MySqlPool) -> (DoltMemory, [EntityId; 3]) {
     ]
     .map(|handle| EntityId(handle.into()));
     for (id, label) in things.iter().zip(["Holder", "Alpha", "Beta"]) {
-        memory
-            .add_entity(NewEntity::new(id.clone(), label, "contract-fixture"))
-            .await
-            .expect("add_entity ok")
-            .written()
-            .expect("nothing collides with it");
+        jojobot_adapters::testing::seed_entity_rows(
+            pool,
+            NewEntity::new(id.clone(), label, "contract-fixture"),
+        )
+        .await
+        .expect("the legacy entity row is seeded");
     }
     (memory, things)
 }
@@ -353,12 +353,12 @@ async fn link_rule_leftovers_a_finished_pass_keeps_mixed_text_through_name_reuse
         "thing:contract-moved-fourth",
     ]
     .map(|id| EntityId(id.into()));
-    memory
-        .add_entity(NewEntity::new(ambiguous.clone(), "Earlier", "fixture"))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(ambiguous.clone(), "Earlier", "fixture"),
+    )
+    .await
+    .expect("the legacy entity row is seeded");
     memory
         .rename_entity(
             &ambiguous,
@@ -372,12 +372,12 @@ async fn link_rule_leftovers_a_finished_pass_keeps_mixed_text_through_name_reuse
         .unwrap()
         .written()
         .unwrap();
-    memory
-        .add_entity(NewEntity::new(ambiguous.clone(), "Replacement", "fixture"))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(ambiguous.clone(), "Replacement", "fixture"),
+    )
+    .await
+    .expect("the legacy entity row is seeded");
     memory
         .capture(memory::state(NewFact {
             fields: [("labels".into(), alpha.to_string())].into_iter().collect(),
@@ -411,12 +411,12 @@ async fn link_rule_leftovers_a_finished_pass_keeps_mixed_text_through_name_reuse
     for stage in 0..4 {
         match stage {
             1 => {
-                memory
-                    .add_entity(NewEntity::new(was.clone(), "Was", "fixture"))
-                    .await
-                    .unwrap()
-                    .written()
-                    .unwrap();
+                jojobot_adapters::testing::seed_entity_rows(
+                    &pool,
+                    NewEntity::new(was.clone(), "Was", "fixture"),
+                )
+                .await
+                .expect("the legacy entity row is seeded");
             }
             2 => {
                 memory
@@ -427,12 +427,12 @@ async fn link_rule_leftovers_a_finished_pass_keeps_mixed_text_through_name_reuse
                     .unwrap();
             }
             3 => {
-                memory
-                    .add_entity(NewEntity::new(was.clone(), "Newcomer", "fixture"))
-                    .await
-                    .unwrap()
-                    .written()
-                    .unwrap();
+                jojobot_adapters::testing::seed_entity_rows(
+                    &pool,
+                    NewEntity::new(was.clone(), "Newcomer", "fixture"),
+                )
+                .await
+                .expect("the legacy entity row is seeded");
             }
             _ => {}
         }
@@ -670,12 +670,12 @@ async fn link_rule_leftovers_an_unreadable_marker_does_not_remark_old_text() {
         .unwrap();
     let first = memory.migrate_field_links_marked().await.unwrap();
     assert_eq!(first.left_as_text.len(), 1, "{first:?}");
-    memory
-        .add_entity(NewEntity::new(later.clone(), "Later", "fixture"))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(later.clone(), "Later", "fixture"),
+    )
+    .await
+    .expect("the legacy entity row is seeded");
     let before = stored(&pool, &holder_id, "owner_of").await;
     assert_eq!(before, later.to_string());
     let positive = stored(&pool, &holder_id, "labels").await;
@@ -1009,16 +1009,12 @@ async fn link_rule_leftovers_declarations_keep_rows_across_two_store_restarts() 
     const DATABASE: &str = "links_by_mark_declarations";
     let (scratch, mut store, mut pool, mut memory, [holder, alpha, beta]) = world(DATABASE).await;
     let other = EntityId("person:contract-listed-bystander".into());
-    memory
-        .add_entity(NewEntity::new(
-            other.clone(),
-            "Bystander",
-            "contract-fixture",
-        ))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(other.clone(), "Bystander", "contract-fixture"),
+    )
+    .await
+    .expect("the legacy entity row is seeded");
     let value = format!("kitchen, {beta}, {alpha}, kitchen");
     let mut claims = Vec::new();
     for owner in [&holder, &other] {
