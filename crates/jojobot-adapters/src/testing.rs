@@ -283,6 +283,60 @@ pub async fn import_claims_now(pool: &sqlx::MySqlPool) {
     import_claims_supplying(pool, &jojobot_domain::memory::owned::Provisions::default()).await;
 }
 
+/// Seed the legacy rows an importing or repairing boot reads, without emitting
+/// claims events. Call before opening a writer over this database.
+pub async fn seed_entity_rows(
+    pool: &sqlx::MySqlPool,
+    new: jojobot_domain::memory::NewEntity,
+) -> Result<jojobot_domain::memory::Entity, sqlx::Error> {
+    use jojobot_domain::memory::Entity;
+    let mut tx = pool.begin().await?;
+    let badge = jojobot_domain::handle::draw(6);
+    let parent: Option<String> = match &new.parent {
+        Some(parent) => {
+            sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
+                .bind(parent.as_str())
+                .fetch_one(&mut *tx)
+                .await?
+        }
+        None => None,
+    };
+    let entity = Entity {
+        kind: new.id.kind().expect("a fixture handle has a declared kind"),
+        id: new.id,
+        name: new.name.trim().to_string(),
+        aliases: new.aliases.iter().map(|a| a.trim().to_string()).collect(),
+        source: new.source.trim().to_string(),
+        crm: new.crm.map(|c| c.trim().to_string()),
+        parent: new.parent,
+        boot: new.boot,
+        badge: Some(badge.clone()),
+        archived: None,
+        merged_into: None,
+        folded_names: Vec::new(),
+    };
+    sqlx::query("INSERT INTO entity (id, kind, name, source, crm, parent, boot, prose, badge) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)")
+        .bind(entity.id.as_str()).bind(entity.kind.as_token()).bind(&entity.name)
+        .bind(&entity.source).bind(&entity.crm).bind(&parent).bind(entity.boot.as_token())
+        .bind(&badge).execute(&mut *tx).await?;
+    for (ordinal, alias) in entity.aliases.iter().enumerate() {
+        sqlx::query("INSERT INTO entity_alias (entity, ordinal, alias) VALUES (?, ?, ?)")
+            .bind(&badge)
+            .bind(ordinal as i64 + 1)
+            .bind(alias)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("INSERT INTO entity_write (entity, ordinal, written_at, kind, name, source, crm, parent, boot, aliases, prose, badge, session) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)")
+        .bind(entity.id.as_str()).bind(jiff::Timestamp::now().to_string())
+        .bind(entity.kind.as_token()).bind(&entity.name).bind(&entity.source).bind(&entity.crm)
+        .bind(&parent).bind(entity.boot.as_token())
+        .bind(serde_json::to_string(&entity.aliases).expect("aliases are JSON"))
+        .bind(&badge).bind(new.session).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(entity)
+}
+
 /// **A writer over a database whose rows a case wrote bare**, for the writes that
 /// are decided over the claims State (an archive, a restore): the claims are
 /// imported now, and the fold answers a write through the writer that holds them.
