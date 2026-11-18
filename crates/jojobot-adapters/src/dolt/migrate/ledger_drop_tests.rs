@@ -187,3 +187,68 @@ async fn events_that_cover_the_rows_let_the_drops_run() {
     assert_eq!(standing(&pool).await, [false, false, false]);
     store.stop().await;
 }
+
+/// A receipt row whose stamp the 9.3.3 import could not read, so it has no event.
+async fn plant_an_unreadable_receipt(pool: &MySqlPool) {
+    sqlx::query(
+        "INSERT INTO request_receipt (bot_key, request_id, verb, args_digest, landed, written_at) \
+         VALUES ('bot-key-1', 'rbad', 'capture', 'd', '{}', 'sometime-lastweek')",
+    )
+    .execute(pool)
+    .await
+    .expect("an unreadable legacy receipt lands");
+}
+
+/// **A row whose stamp does not parse never blocks the drop, and it is logged.** The
+/// 9.3.3 import left such a row out of the log, so no release could ever cover it. The
+/// log names its table, its key and its raw stamp before the table is dropped.
+#[tokio::test]
+async fn an_unreadable_row_does_not_block_the_drops_and_is_logged() {
+    let (mut store, pool, _scratch) = a_store_holding_legacy_rows("drop-unreadable").await;
+    plant_an_unreadable_receipt(&pool).await;
+    plant_receipts(&pool).await;
+    plant_the_part_and_the_app_attempt(&pool).await;
+    crate::testing::install_store_log_sink();
+    run(&pool).await.expect("the drops run");
+    assert_eq!(standing(&pool).await, [false, false, false]);
+    let log = crate::testing::store_log();
+    let line = log
+        .lines()
+        .find(|line| line.contains("sometime-lastweek"))
+        .unwrap_or_else(|| panic!("the raw stamp is logged: {log}"));
+    assert!(
+        line.contains("request_receipt"),
+        "the table is named: {line}"
+    );
+    assert!(line.contains("rbad"), "the key is named: {line}");
+    store.stop().await;
+}
+
+/// **An unreadable row is not counted, and a readable row with no event still
+/// refuses.** The table holds three rows, one unreadable. The log holds one of the
+/// two readable receipts, so two rows against one event refuses and drops nothing.
+#[tokio::test]
+async fn a_readable_row_without_its_event_still_refuses_beside_an_unreadable_one() {
+    let (mut store, pool, _scratch) = a_store_holding_legacy_rows("drop-mixed").await;
+    plant_an_unreadable_receipt(&pool).await;
+    plant_ledger_event(
+        &pool,
+        "imported-receipt-r1",
+        &imported(LegacyRow::RequestReceipt {
+            bot_key: ObjectId("bot-key-1".into()),
+            request_id: RequestId("r1".into()),
+            verb: "capture".into(),
+            args_digest: "d".into(),
+            landed: "{}".into(),
+            receipt: None,
+            written_at: at(),
+        }),
+    )
+    .await;
+    plant_the_part_and_the_app_attempt(&pool).await;
+    let refused = run(&pool).await.expect_err("the drops are refused");
+    let MigrateError::Failed { why, .. } = refused;
+    assert!(why.contains("request_receipt: 2 rows, 1 events"), "{why}");
+    assert_eq!(standing(&pool).await, [true, true, true]);
+    store.stop().await;
+}

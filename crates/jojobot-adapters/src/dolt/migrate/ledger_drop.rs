@@ -17,13 +17,23 @@ const DROPS: [&str; 3] = [
     "0129_app_write_leaves",
 ];
 
-/// The table, and the events of the log that stand for its rows.
-const TABLES: [&str; 3] = ["request_receipt", "request_part", "app_write"];
+/// Each table with the SQL text of a row's key. The 9.3.3 import named a row by these
+/// parts when it left the row out.
+const TABLES: [(&str, &str); 3] = [
+    ("request_receipt", "CONCAT_WS('/', bot_key, request_id)"),
+    ("request_part", "CONCAT_WS('/', bot_key, request_id, part)"),
+    ("app_write", "CONCAT_WS('/', app_id, event_key)"),
+];
 
 /// **Refuse the drop of a ledger table unless the log holds every row of every table
 /// that still stands.** A table holds enough when the log has at least as many imported
-/// events of its kind as the table has rows. Nothing is dropped, and the refusal names
-/// each short table's counts and the way out.
+/// events of its kind as the table has rows the 9.3.3 import could read. That import
+/// left out a row whose `written_at` does not parse, and no release can import it now,
+/// so such a row is not counted. Nothing is dropped when a table is short, and the
+/// refusal names each short table's counts and the way out.
+///
+/// **A row left out is logged, once, by the migration that drops its table**, with its
+/// table, its key and its raw `written_at`, so the drop erases nothing unseen.
 pub(super) async fn refuse_unless_the_log_holds_the_rows(
     pool: &MySqlPool,
     version: &str,
@@ -53,21 +63,39 @@ pub(super) async fn refuse_unless_the_log_holds_the_rows(
             .count()
     };
     let mut short = Vec::new();
-    for (kind, table) in TABLES.iter().enumerate() {
+    let mut unreadable = Vec::new();
+    for (kind, (table, key)) in TABLES.iter().enumerate() {
         if !object_exists(pool, table).await? {
             continue;
         }
-        let rows: i64 =
-            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
-                .fetch_one(pool)
-                .await
-                .map_err(|e| failure(version, e))?;
+        let stamps: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {key}, written_at FROM {table}"
+        )))
+        .fetch_all(pool)
+        .await
+        .map_err(|e| failure(version, e))?;
+        let mut rows = 0;
+        for (row, written_at) in stamps {
+            if written_at.parse::<jiff::Timestamp>().is_ok() {
+                rows += 1;
+            } else if version == DROPS[kind] {
+                unreadable.push((*table, row, written_at));
+            }
+        }
         let held = imported(kind);
-        if (held as i64) < rows {
+        if held < rows {
             short.push(format!("{table}: {rows} rows, {held} events"));
         }
     }
     if short.is_empty() {
+        for (table, row, written_at) in unreadable {
+            tracing::warn!(
+                table,
+                row,
+                written_at,
+                "an old ledger row has an unreadable time and was never imported; it is dropped with its table"
+            );
+        }
         return Ok(());
     }
     Err(MigrateError::Failed {
