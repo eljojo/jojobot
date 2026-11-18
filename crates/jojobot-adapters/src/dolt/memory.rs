@@ -4000,7 +4000,36 @@ impl DoltMemory {
             .fetch_optional(&mut **tx)
             .await
             .map_err(store)?;
-        if survivors.is_none_or(|(_, theirs)| theirs < kept_at) {
+        // **The newest write of the moment wins**, as when a merge ordered two writes
+        // of one key by their stamps. The survivor's own claim may be newer than the
+        // renewal the folded thing kept, and then the renewal is the older write and
+        // is dropped. The stamps are compared as moments, not as text: their
+        // fractional seconds vary in length.
+        let survivors_claim: Option<String> = sqlx::query_scalar(
+            "SELECT written_at FROM field_write
+             WHERE entity = ? AND `key` = ? AND value IS NOT NULL
+             ORDER BY ordinal DESC LIMIT 1",
+        )
+        .bind(survivor.as_str())
+        .bind(jojobot_domain::session::ROLE_CLAIMED_AT)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(store)?
+        .flatten();
+        let stamp = |text: Option<String>| parse_stamp(text, survivor.as_str());
+        let kept = parse_stamp(Some(kept_at.clone()), folded.as_str());
+        let newer_than_the_survivors_claim = match (kept, stamp(survivors_claim)) {
+            (Some(kept), Some(claimed)) => kept > claimed,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        let newer_than_the_survivors_renewal = match (&survivors, kept) {
+            (Some((_, theirs)), Some(kept)) => {
+                stamp(Some(theirs.clone())).is_none_or(|theirs| theirs < kept)
+            }
+            _ => true,
+        };
+        if newer_than_the_survivors_claim && newer_than_the_survivors_renewal {
             sqlx::query(
                 "REPLACE INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)",
             )
@@ -5372,7 +5401,7 @@ impl Memory for DoltMemory {
     ///
     /// `fact_write` keeps every write of every claim, forever — a
     /// correction is a new row beside the one it corrects. The one exception is
-    /// a role's lease moment, which a renewal overwrites and signals through
+    /// a role's lease moment, which a renewal keeps in the heartbeat home and signals through
     /// `entity_write` instead ([`Self::keep_renewal_in_home`]), so the count
     /// is the claim writes plus the signal rows filed under the handles the
     /// entity wears and wore, and no row of another thing that wore the same

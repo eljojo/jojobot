@@ -64,10 +64,20 @@ impl State {
     /// its own object answers for the survivor, the newest when two were kept.
     pub(super) fn lease_of(&self, subject: &ObjectId) -> Option<(String, Timestamp)> {
         let target = self.survivor(subject);
+        // **A renewal is a write of the moment, and the newest write wins.** The
+        // survivor's own `claimed_at` write may be newer than a renewal a folded
+        // role kept, and then the renewal is the older of the two and is not served.
+        let written = self
+            .held_fields
+            .things
+            .get(target)
+            .and_then(|held| held.keys.get(ROLE_CLAIMED_AT))
+            .and_then(|held| held.age);
         let kept = self.leases.0.read().expect("lease overlay lock");
         kept.iter()
             .filter(|(object, _)| self.survivor(object) == target)
             .map(|(_, renewal)| renewal)
+            .filter(|(_, kept_at)| written.is_none_or(|written| *kept_at > written))
             .max_by_key(|(_, kept_at)| *kept_at)
             .cloned()
     }

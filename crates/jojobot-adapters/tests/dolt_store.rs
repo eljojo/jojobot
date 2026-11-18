@@ -4050,6 +4050,218 @@ async fn a_renewed_role_merged_into_a_thing_is_found_by_its_renewed_lease_moment
     store.stop().await;
 }
 
+/// **A store with roles to merge, and the calls that claim and renew them.** Each
+/// call takes a role by its slug, and claims or renews it with the moment it is
+/// given, so a case orders the writes by the moments the store stamps and not by
+/// the values it holds.
+struct LeaseWorld {
+    store: Dolt,
+    memory: Arc<DoltMemory>,
+    folded: Folded,
+    bot: EntityId,
+    claims: std::collections::BTreeMap<String, jojobot_domain::memory::Fact>,
+}
+
+impl LeaseWorld {
+    async fn start(name: &str, roles: &[&str], things: &[&str]) -> Self {
+        use jojobot_domain::memory::NewEntity;
+
+        let scratch = Scratch::new(name);
+        let store = Dolt::start(&scratch.0, free_port())
+            .await
+            .expect("the store comes up");
+        let pool = store
+            .database("memory")
+            .await
+            .expect("a database of this case's own");
+        migrate::run(&pool).await.expect("the schema");
+        booted(&pool).await;
+        let memory = Arc::new(DoltMemory::open(pool.clone()));
+        let bot = EntityId("bot:contract-lease-holder".into());
+        memory
+            .add_entity(NewEntity::new(
+                bot.clone(),
+                "Contract Lease World",
+                "user-named",
+            ))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("not blocked");
+        for slug in roles {
+            memory
+                .add_entity(NewEntity {
+                    parent: Some(bot.clone()),
+                    ..NewEntity::new(EntityId(format!("role:{slug}")), *slug, "contract-fixture")
+                })
+                .await
+                .expect("add ok")
+                .written()
+                .expect("not blocked");
+        }
+        for handle in things {
+            memory
+                .add_entity(NewEntity::new(
+                    EntityId((*handle).into()),
+                    *handle,
+                    "user-named",
+                ))
+                .await
+                .expect("add ok")
+                .written()
+                .expect("not blocked");
+        }
+        let folded = folded_over(&pool).await;
+        jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
+        Self {
+            store,
+            memory,
+            folded,
+            bot,
+            claims: Default::default(),
+        }
+    }
+
+    fn lease(at: jiff::Timestamp) -> std::collections::BTreeMap<String, String> {
+        use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
+        std::collections::BTreeMap::from([
+            (ROLE_HOLDER.to_string(), "delta".to_string()),
+            (ROLE_CLAIMED_AT.to_string(), at.to_string()),
+        ])
+    }
+
+    async fn claim(&mut self, slug: &str, at: jiff::Timestamp) {
+        use jojobot_domain::memory::{Memory, NewFact};
+
+        let role = EntityId(format!("role:{slug}"));
+        let fact = self
+            .memory
+            .capture(memory::state(NewFact {
+                fields: Self::lease(at),
+                ..NewFact::about(role, "delta claims the role", date(2026, 9, 1))
+            }))
+            .await
+            .expect("capture ok")
+            .written()
+            .expect("not blocked");
+        self.claims.insert(slug.to_string(), fact);
+    }
+
+    async fn renew(&self, slug: &str, at: jiff::Timestamp) {
+        use jojobot_domain::memory::{FactPatch, Guarded};
+        use jojobot_domain::session::{RoleMove, RoleMoveKind};
+
+        let renewed = self
+            .folded
+            .update_fact(
+                &self.claims[slug].address(),
+                FactPatch {
+                    fields: Self::lease(at),
+                    role_move: Some(RoleMove {
+                        kind: RoleMoveKind::Renew,
+                        role: slug.into(),
+                        claimant: "delta".into(),
+                    }),
+                    ..FactPatch::default()
+                },
+                &self.bot,
+            )
+            .await
+            .expect("update ok");
+        assert!(matches!(renewed, Guarded::Written(_)), "{renewed:?}");
+    }
+
+    async fn merge(&self, folded: &str, survivor: &str) {
+        self.folded
+            .merge(
+                &EntityId(folded.into()),
+                &EntityId(survivor.into()),
+                Some("filed twice"),
+                date(2026, 9, 3),
+                &self.bot,
+                None,
+            )
+            .await
+            .expect("the merge lands");
+    }
+
+    /// The moment a thing's `claimed_at` reads as, whole through the fold.
+    async fn moment_of(&self, handle: &str) -> Option<String> {
+        self.folded
+            .fields(&EntityId(handle.into()))
+            .await
+            .expect("fields")
+            .get(jojobot_domain::session::ROLE_CLAIMED_AT)
+            .cloned()
+    }
+}
+
+/// **A role renewed and merged into a role claimed after the renewal keeps the
+/// survivor's claim.** The newest write of the moment wins, as it did when a merge
+/// ordered the two writes by their stamps: the renewal is the older write, and
+/// carrying it onto the survivor would shorten a live lease.
+#[tokio::test]
+async fn a_renewal_older_than_the_survivors_claim_does_not_override_it_in_a_merge() {
+    let mut world = LeaseWorld::start("lease_renewal_older", &["alpha", "beta"], &[]).await;
+    let t0 = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10);
+    let (t_alpha, t_beta) = (
+        t0 + jiff::SignedDuration::from_mins(1),
+        t0 + jiff::SignedDuration::from_mins(5),
+    );
+    world.claim("alpha", t0).await;
+    world.renew("alpha", t_alpha).await;
+    world.claim("beta", t_beta).await;
+
+    world.merge("role:alpha", "role:beta").await;
+
+    assert_eq!(
+        world.moment_of("role:beta").await,
+        Some(t_beta.to_string()),
+        "the survivor's own claim is the newest write of the moment"
+    );
+    world.store.stop().await;
+}
+
+/// **Two roles renewed and merged into one thing leave it the newer renewal, and a
+/// survivor merged again carries it on.** The newer-wins branch of the move, two
+/// folded roles into one survivor, and a survivor that is itself folded later.
+#[tokio::test]
+async fn the_newer_of_two_folded_renewals_follows_the_survivor_through_a_second_merge() {
+    let mut world = LeaseWorld::start(
+        "lease_two_renewals",
+        &["alpha", "gamma"],
+        &["person:homer", "person:marge"],
+    )
+    .await;
+    let t0 = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10);
+    let (t_alpha, t_gamma) = (
+        t0 + jiff::SignedDuration::from_mins(2),
+        t0 + jiff::SignedDuration::from_mins(4),
+    );
+    world.claim("alpha", t0).await;
+    world.claim("gamma", t0).await;
+    // The older renewal is kept first, so the order the store stamps them in is the
+    // order of their moments, and the merge of the newer one comes second.
+    world.renew("alpha", t_alpha).await;
+    world.renew("gamma", t_gamma).await;
+
+    world.merge("role:gamma", "person:homer").await;
+    world.merge("role:alpha", "person:homer").await;
+    assert_eq!(
+        world.moment_of("person:homer").await,
+        Some(t_gamma.to_string()),
+        "the newer renewal stays when the older one is folded in after it"
+    );
+
+    world.merge("person:homer", "person:marge").await;
+    assert_eq!(
+        world.moment_of("person:marge").await,
+        Some(t_gamma.to_string()),
+        "a survivor merged again carries the renewal on"
+    );
+    world.store.stop().await;
+}
+
 /// **A rename after lease renewals does not lower the version.** The signals a
 /// renewal leaves stay filed under the handle the role wore when it was renewed,
 /// and the fold refuses a read whose version is lower than the one it holds, so

@@ -482,10 +482,20 @@ async fn a_renewal_whose_home_read_fails_is_not_swallowed() {
         fails_fill: false,
     }));
     folded.rebuild().await.expect("the fold loads");
-    let (bot, _role, address, renewal) = claimed_role(&folded).await;
+    let (bot, role, address, renewal) = claimed_role(&folded).await;
+    assert_eq!(
+        folded.image_field(&role, jojobot_domain::session::ROLE_HOLDER),
+        Some(Some("delta".to_string())),
+        "the fold serves the role before the renewal"
+    );
     let renewed = folded.update_fact(&address, renewal, &bot).await;
     assert!(
         matches!(&renewed, Err(MemoryError::FoldBehind { .. })),
         "the failed read was swallowed: {renewed:?}"
+    );
+    assert_eq!(
+        folded.image_field(&role, jojobot_domain::session::ROLE_HOLDER),
+        None,
+        "the fold is left unfilled, so no read serves the lease as it was"
     );
 }

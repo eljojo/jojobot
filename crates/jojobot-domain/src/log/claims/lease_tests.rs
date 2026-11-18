@@ -209,3 +209,89 @@ fn a_write_of_the_moment_on_the_survivor_drops_the_folded_roles_renewal() {
         Some("1970-01-01T00:00:00Z")
     );
 }
+
+/// **A renewal older than the survivor's own claim is not served.** Role `alpha` was
+/// renewed, role `beta` was claimed after that, and `alpha` was merged into `beta`:
+/// the newest write of the moment is `beta`'s claim, as it was before renewals left
+/// the log, and the older renewal must not hide it.
+#[test]
+fn a_renewal_older_than_the_survivors_claim_is_not_served() {
+    const LATER: &str = "2026-05-28T20:57:40Z";
+    let mut state = a_claimed_role();
+    assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED)));
+    let stamped = |when: &str, event: ClaimEvent| {
+        let mut event = under(None, None, event);
+        event.written_at = Some(at(when));
+        event
+    };
+    for event in [
+        under(
+            None,
+            None,
+            ClaimEvent::ObjectCreated {
+                object: object("k2"),
+                body: body("role", "beta"),
+            },
+        ),
+        under(
+            None,
+            None,
+            ClaimEvent::AddressBound {
+                object: object("k2"),
+                address: "role:beta".to_string(),
+            },
+        ),
+        under(
+            None,
+            None,
+            ClaimEvent::RecordCreated {
+                record: record("k2/f1"),
+                claim: claim("f1", "k2", "beta claims the role", 1),
+            },
+        ),
+        stamped(
+            LATER,
+            ClaimEvent::FieldWritten {
+                record: record("k2/f1"),
+                subject: object("k2"),
+                key: key(ROLE_CLAIMED_AT),
+                ordinal: 1,
+                class: WriteClass::Sets,
+                write: FieldValue::Set(LATER.to_string()),
+                targets: Vec::new(),
+            },
+        ),
+        under(
+            None,
+            None,
+            ClaimEvent::ObjectsMerged {
+                folded: object("k1"),
+                survivor: object("k2"),
+                records: vec![super::MovedRecord {
+                    record: record("k1/f1"),
+                    label: "f2".into(),
+                }],
+                writes: vec![super::MovedWrite {
+                    record: record("k1/f1"),
+                    key: key(ROLE_CLAIMED_AT),
+                    from_ordinal: 1,
+                    // The folded role's claim is the older write, so a merge places
+                    // it before the survivor's, as it orders writes by their stamps.
+                    ordinal: 0,
+                }],
+            },
+        ),
+    ] {
+        state.apply(&event);
+    }
+
+    let declared = state.declared_types_shared();
+    assert_eq!(
+        state
+            .fields(&object("k2"), &declared)
+            .get(ROLE_CLAIMED_AT)
+            .map(String::as_str),
+        Some(LATER),
+        "the survivor's claim is the newest write of the moment"
+    );
+}

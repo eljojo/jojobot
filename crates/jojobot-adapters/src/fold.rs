@@ -223,11 +223,25 @@ impl Folded {
     /// error and not a skip: the State would go on serving the lease as it was
     /// before the renewal, and a lapsed lease lets a rival take a live role.
     async fn tell_the_state_of_a_renewal(&self, role: &EntityId) -> Result<(), MemoryError> {
-        if let Some(kept) = self.inner.lease_renewals(Some(role)).await?.first() {
-            let _ = self
-                .claims(|state| state.note_lease(kept.role.as_str(), &kept.moment, kept.kept_at));
+        match self.inner.lease_renewals(Some(role)).await {
+            Ok(kept) => {
+                if let Some(kept) = kept.first() {
+                    let _ = self.claims(|state| {
+                        state.note_lease(kept.role.as_str(), &kept.moment, kept.kept_at)
+                    });
+                }
+                Ok(())
+            }
+            Err(unread) => {
+                // **The fold is left unfilled**, as a refresh that cannot follow the
+                // State leaves it: every read goes to the store, which holds the
+                // renewal, and the next write fills the fold again with the renewals
+                // laid over it.
+                self.filled.store(false, Ordering::SeqCst);
+                self.generation.fetch_add(1, Ordering::SeqCst);
+                Err(unread)
+            }
         }
-        Ok(())
     }
 
     /// Answer when the fold is filled; `None` sends the read to the store.
@@ -1125,7 +1139,15 @@ impl Memory for Folded {
                     } else {
                         Ok(())
                     };
-                    let refreshed = told.and(self.refresh_claims(&fact.home).await);
+                    let refreshed = match told {
+                        Ok(()) => self.refresh_claims(&fact.home).await,
+                        // **No refresh follows a renewal the State was not told of**: it
+                        // would fill the fold again from the home that cannot be read.
+                        Err(unread) => {
+                            self.publish_things(vec![fact.home.clone()], false);
+                            Err(unread)
+                        }
+                    };
                     match refreshed {
                         Ok(()) => Ok(Guarded::Written(fact)),
                         Err(source) => Err(fold_behind(Landed::Fact(Box::new(fact)), source)),

@@ -5089,9 +5089,21 @@ impl Memory for InMemoryMemory {
 
         // **The folded thing's renewal follows it to the survivor**, the newer of
         // the two staying, as the real store moves the row of the heartbeat home.
+        // The newest write of the moment wins: the survivor's own claim may be newer
+        // than the renewal, and then the renewal is dropped.
         {
+            let survivors_claim = self
+                .writes
+                .lock()
+                .expect("fake mutex poisoned")
+                .iter()
+                .filter(|w| w.entity == survivor_key && w.key == crate::session::ROLE_CLAIMED_AT)
+                .filter(|w| w.value.is_some())
+                .max_by_key(|w| w.ordinal)
+                .and_then(|w| w.written_at);
             let mut hearts = self.lease_heartbeats.lock().expect("fake mutex poisoned");
             if let Some((moment, kept_at)) = hearts.remove(&folded_key)
+                && survivors_claim.is_none_or(|claimed| kept_at > claimed)
                 && hearts
                     .get(&survivor_key)
                     .is_none_or(|(_, theirs)| *theirs < kept_at)
