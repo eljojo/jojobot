@@ -154,6 +154,7 @@ test-parallel_tests
 test-phase_end_lock
 test-phase_times
 test-piano_lock
+test-production_p95
 test-querying_room
 test-read_dependencies
 test-reads_the_rooms
