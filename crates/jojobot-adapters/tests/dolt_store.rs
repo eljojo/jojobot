@@ -729,7 +729,6 @@ async fn the_fill_badges_rows_written_before_the_column_and_repeats_nothing() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let _memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
 
     for handle in ["person:contract-fill-alpha", "person:contract-fill-beta"] {
         sqlx::query(
@@ -934,7 +933,6 @@ async fn resolve_stale_pointer_columns_reads_the_captured_rows() {
             .expect("the captured row loads");
     }
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let _memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
     let columns = [
         ("fact", "edge_object"),
         ("fact_write", "edge_object"),
