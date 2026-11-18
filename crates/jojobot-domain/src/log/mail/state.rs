@@ -1,0 +1,623 @@
+//! **What the mail events so far say.** One interpreter, [`State::apply`]: it keeps what an
+//! event says and checks its structure (a message it names exists, the state it leaves is
+//! the state the message holds), and checks nothing against today's policy. Everything a
+//! read needs is kept up as events apply, so a count or an order is looked up, not scanned.
+//!
+//! **A message's class is derived, and each derived set is kept in one place**
+//! ([`State::retract`] and [`State::contribute`]): a message is `superseded` exactly
+//! while it is still `new` and a replacement that has not been set aside names it, so a
+//! change to the replacement moves the original between counts too.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use super::events::{
+    BoxId, Imported, ImportedState, MailEvent, Posted, PushEnd, PushOutcome, To, Transition,
+};
+use crate::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
+use crate::memory::EntityId;
+
+/// Why an event cannot apply: it names something the State does not hold. Prepare never
+/// makes such an event; a log that holds one is damaged.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ApplyError {
+    #[error("the event names a box the State does not hold: {0:?}")]
+    UnknownBox(BoxId),
+    #[error("the event names a message the State does not hold: {0}")]
+    UnknownMessage(MessageId),
+    #[error("a box with this id is already held: {0:?}")]
+    BoxHeld(BoxId),
+    #[error("a message with this id is already held: {0}")]
+    MessageHeld(MessageId),
+    #[error("a box is already named {0}")]
+    NameHeld(MailboxName),
+    #[error("message {message} is not in the state the event leaves: it holds {held}")]
+    WrongState { message: MessageId, held: String },
+}
+
+/// The state a message is stored in. A set-aside message is no state a read counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Stored {
+    New,
+    Read,
+    Processed,
+    Quarantined,
+}
+
+impl Stored {
+    fn of(state: MessageState) -> Option<Stored> {
+        match state {
+            MessageState::New => Some(Stored::New),
+            MessageState::Read => Some(Stored::Read),
+            MessageState::Processed => Some(Stored::Processed),
+            MessageState::Superseded => None,
+        }
+    }
+}
+
+/// Why and by whom a message was set aside.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetAside {
+    pub by: String,
+    pub reason: String,
+    pub at: Option<Timestamp>,
+}
+
+/// One change in a message's own history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub to: To,
+    pub notes: Option<String>,
+    pub at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Row {
+    posted: Posted,
+    /// Where the message sits in the order messages came in: the order a box delivers in.
+    order: u64,
+    state: Stored,
+    taken_by: Option<TakenBy>,
+    notes: Option<String>,
+    set_aside: Option<SetAside>,
+    history: Vec<Step>,
+}
+
+/// How many messages a box holds in each state. A set-aside message is none of them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counts {
+    pub new: usize,
+    pub read: usize,
+    pub processed: usize,
+    pub superseded: usize,
+    pub quarantined: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct BoxRow {
+    name: MailboxName,
+    owner: EntityId,
+    counts: Counts,
+}
+
+/// Where a push stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushRow {
+    pub first_due: Timestamp,
+    pub attempts: u32,
+    pub last: Option<PushOutcome>,
+    pub due: Option<Timestamp>,
+    pub ended: Option<(PushEnd, Timestamp)>,
+}
+
+/// **The mail State.** Boxes with their counts, messages by id, what each box still owes
+/// by order, who replaced whom, the outbox with its due index, and each message's history.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct State {
+    boxes: BTreeMap<BoxId, BoxRow>,
+    names: BTreeMap<MailboxName, BoxId>,
+    messages: BTreeMap<MessageId, Row>,
+    /// Per box: the messages a delivery hands over or holds, `new` (not superseded) and
+    /// `read`, by order.
+    unprocessed: BTreeMap<BoxId, BTreeMap<u64, MessageId>>,
+    /// Per box: the `new` messages that are not superseded, by order.
+    waiting: BTreeMap<BoxId, BTreeMap<u64, MessageId>>,
+    /// Per box: the messages that were set aside.
+    quarantined: BTreeMap<BoxId, BTreeSet<MessageId>>,
+    by_sender: BTreeMap<String, BTreeSet<MessageId>>,
+    /// The messages that answer a message.
+    children: BTreeMap<MessageId, BTreeSet<MessageId>>,
+    /// An original, and the message that replaced it.
+    replaced_by: BTreeMap<MessageId, MessageId>,
+    outbox: BTreeMap<MessageId, PushRow>,
+    due: BTreeSet<(Timestamp, MessageId)>,
+    next_order: u64,
+    imported: bool,
+}
+
+/// What a message is, for counting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Class {
+    New,
+    Superseded,
+    Read,
+    Processed,
+    Quarantined,
+}
+
+impl State {
+    /// **The interpreter.** Structural only.
+    pub fn apply(&mut self, event: &MailEvent) -> Result<(), ApplyError> {
+        match event {
+            MailEvent::MailboxCreated {
+                box_id,
+                name,
+                owner,
+            } => {
+                if self.boxes.contains_key(box_id) {
+                    return Err(ApplyError::BoxHeld(box_id.clone()));
+                }
+                if self.names.contains_key(name) {
+                    return Err(ApplyError::NameHeld(name.clone()));
+                }
+                self.names.insert(name.clone(), box_id.clone());
+                self.boxes.insert(
+                    box_id.clone(),
+                    BoxRow {
+                        name: name.clone(),
+                        owner: owner.clone(),
+                        counts: Counts::default(),
+                    },
+                );
+            }
+            MailEvent::MailboxRepointed {
+                box_id,
+                to_owner,
+                name_after,
+                ..
+            } => {
+                let row = self
+                    .boxes
+                    .get_mut(box_id)
+                    .ok_or_else(|| ApplyError::UnknownBox(box_id.clone()))?;
+                self.names.remove(&row.name);
+                row.name = name_after.clone();
+                row.owner = to_owner.clone();
+                self.names.insert(name_after.clone(), box_id.clone());
+            }
+            MailEvent::MessagePosted(posted) => {
+                self.take_in(posted, Stored::New, None, None, None, Vec::new())?
+            }
+            MailEvent::MessageTransitioned(transition) => self.transition(transition)?,
+            MailEvent::PushQueued { message, due_at } => {
+                self.held(message)?;
+                self.outbox.insert(
+                    message.clone(),
+                    PushRow {
+                        first_due: *due_at,
+                        attempts: 0,
+                        last: None,
+                        due: Some(*due_at),
+                        ended: None,
+                    },
+                );
+                self.due.insert((*due_at, message.clone()));
+            }
+            MailEvent::PushAttempted {
+                message,
+                attempt,
+                outcome,
+                next_due,
+                ..
+            } => {
+                let row = self
+                    .outbox
+                    .get_mut(message)
+                    .ok_or_else(|| ApplyError::UnknownMessage(message.clone()))?;
+                if let Some(was) = row.due.take() {
+                    self.due.remove(&(was, message.clone()));
+                }
+                row.attempts = *attempt;
+                row.last = Some(*outcome);
+                row.due = *next_due;
+                if let Some(next) = next_due {
+                    self.due.insert((*next, message.clone()));
+                }
+            }
+            MailEvent::PushFinished {
+                message,
+                outcome,
+                at,
+            } => {
+                let row = self
+                    .outbox
+                    .get_mut(message)
+                    .ok_or_else(|| ApplyError::UnknownMessage(message.clone()))?;
+                if let Some(was) = row.due.take() {
+                    self.due.remove(&(was, message.clone()));
+                }
+                row.ended = Some((*outcome, *at));
+            }
+            MailEvent::MessageImported(imported) => self.import(imported)?,
+            MailEvent::MailImportCompleted => self.imported = true,
+        }
+        Ok(())
+    }
+
+    /// The State after `events`, from nothing.
+    pub fn replay<'a>(events: impl IntoIterator<Item = &'a MailEvent>) -> Result<Self, ApplyError> {
+        let mut state = Self::default();
+        for event in events {
+            state.apply(event)?;
+        }
+        Ok(state)
+    }
+
+    fn held(&self, message: &MessageId) -> Result<&Row, ApplyError> {
+        self.messages
+            .get(message)
+            .ok_or_else(|| ApplyError::UnknownMessage(message.clone()))
+    }
+
+    /// Hold a message, in the state it arrives in, and link what it replaces and answers.
+    fn take_in(
+        &mut self,
+        posted: &Posted,
+        state: Stored,
+        taken_by: Option<TakenBy>,
+        notes: Option<String>,
+        set_aside: Option<SetAside>,
+        history: Vec<Step>,
+    ) -> Result<(), ApplyError> {
+        if !self.boxes.contains_key(&posted.box_id) {
+            return Err(ApplyError::UnknownBox(posted.box_id.clone()));
+        }
+        if self.messages.contains_key(&posted.message) {
+            return Err(ApplyError::MessageHeld(posted.message.clone()));
+        }
+        let order = self.next_order;
+        self.next_order += 1;
+        self.messages.insert(
+            posted.message.clone(),
+            Row {
+                posted: posted.clone(),
+                order,
+                state,
+                taken_by,
+                notes,
+                set_aside,
+                history,
+            },
+        );
+        self.by_sender
+            .entry(posted.sender.clone())
+            .or_default()
+            .insert(posted.message.clone());
+        if let Some(parent) = &posted.in_reply_to {
+            self.children
+                .entry(parent.clone())
+                .or_default()
+                .insert(posted.message.clone());
+        }
+        self.contribute(&posted.message);
+        if let Some(original) = &posted.supersedes {
+            let held = self.messages.contains_key(original);
+            if held {
+                self.retract(original);
+            }
+            self.replaced_by
+                .insert(original.clone(), posted.message.clone());
+            if held {
+                self.contribute(original);
+            }
+        }
+        Ok(())
+    }
+
+    fn import(&mut self, imported: &Imported) -> Result<(), ApplyError> {
+        let (state, set_aside) = match &imported.state {
+            ImportedState::New => (Stored::New, None),
+            ImportedState::Read => (Stored::Read, None),
+            ImportedState::Processed => (Stored::Processed, None),
+            ImportedState::Quarantined { by, reason } => (
+                Stored::Quarantined,
+                Some(SetAside {
+                    by: by.clone(),
+                    reason: reason.clone(),
+                    at: None,
+                }),
+            ),
+        };
+        let history = imported
+            .history
+            .iter()
+            .map(|step| Step {
+                to: step.to,
+                notes: step.notes.clone(),
+                at: step.at,
+            })
+            .collect();
+        self.take_in(
+            &imported.posted,
+            state,
+            imported.taken_by,
+            imported.notes.clone(),
+            set_aside,
+            history,
+        )
+    }
+
+    fn transition(&mut self, t: &Transition) -> Result<(), ApplyError> {
+        let row = self.held(&t.message)?;
+        let expected = Stored::of(t.from).ok_or_else(|| ApplyError::WrongState {
+            message: t.message.clone(),
+            held: "a state no message is stored in".to_string(),
+        })?;
+        if row.state != expected {
+            return Err(ApplyError::WrongState {
+                message: t.message.clone(),
+                held: format!("{:?}", row.state),
+            });
+        }
+        // Setting a replacement aside gives its original back, so the original moves too.
+        let replaces = match t.to {
+            To::Quarantined => row.posted.supersedes.clone(),
+            _ => None,
+        }
+        .filter(|original| self.messages.contains_key(original));
+        self.retract(&t.message);
+        if let Some(original) = &replaces {
+            self.retract(original);
+        }
+        let row = self.messages.get_mut(&t.message).expect("held above");
+        match t.to {
+            To::Read => {
+                row.state = Stored::Read;
+                row.taken_by = t.taker;
+            }
+            To::Processed => {
+                row.state = Stored::Processed;
+                row.notes = t.notes.clone();
+            }
+            To::Quarantined => {
+                row.state = Stored::Quarantined;
+                row.set_aside = Some(SetAside {
+                    by: t
+                        .by_box
+                        .as_ref()
+                        .map(|held| held.0.clone())
+                        .unwrap_or_default(),
+                    reason: t.reason.clone().unwrap_or_default(),
+                    at: Some(t.at),
+                });
+            }
+        }
+        row.history.push(Step {
+            to: t.to,
+            notes: t.notes.clone(),
+            at: t.at,
+        });
+        self.contribute(&t.message);
+        if let Some(original) = &replaces {
+            self.contribute(original);
+        }
+        Ok(())
+    }
+
+    /// What a message counts as now.
+    fn class(&self, message: &MessageId) -> Option<Class> {
+        let row = self.messages.get(message)?;
+        Some(match row.state {
+            Stored::Read => Class::Read,
+            Stored::Processed => Class::Processed,
+            Stored::Quarantined => Class::Quarantined,
+            Stored::New => {
+                let replaced = self.replaced_by.get(message).is_some_and(|replacement| {
+                    self.messages
+                        .get(replacement)
+                        .is_some_and(|row| row.state != Stored::Quarantined)
+                });
+                if replaced {
+                    Class::Superseded
+                } else {
+                    Class::New
+                }
+            }
+        })
+    }
+
+    /// Take a message out of every count and set its class put it in. Called before a
+    /// change that can move its class, and paired with [`Self::contribute`] after.
+    fn retract(&mut self, message: &MessageId) {
+        let Some(class) = self.class(message) else {
+            return;
+        };
+        let row = &self.messages[message];
+        let (box_id, order) = (row.posted.box_id.clone(), row.order);
+        let counts = &mut self.boxes.get_mut(&box_id).expect("a held box").counts;
+        match class {
+            Class::New => {
+                counts.new -= 1;
+                remove(&mut self.unprocessed, &box_id, order);
+                remove(&mut self.waiting, &box_id, order);
+            }
+            Class::Superseded => counts.superseded -= 1,
+            Class::Read => {
+                counts.read -= 1;
+                remove(&mut self.unprocessed, &box_id, order);
+            }
+            Class::Processed => counts.processed -= 1,
+            Class::Quarantined => {
+                counts.quarantined -= 1;
+                if let Some(set) = self.quarantined.get_mut(&box_id) {
+                    set.remove(message);
+                }
+            }
+        }
+    }
+
+    /// Put a message into the counts and sets its class says.
+    fn contribute(&mut self, message: &MessageId) {
+        let Some(class) = self.class(message) else {
+            return;
+        };
+        let row = &self.messages[message];
+        let (box_id, order) = (row.posted.box_id.clone(), row.order);
+        let counts = &mut self.boxes.get_mut(&box_id).expect("a held box").counts;
+        match class {
+            Class::New => {
+                counts.new += 1;
+                self.unprocessed
+                    .entry(box_id.clone())
+                    .or_default()
+                    .insert(order, message.clone());
+                self.waiting
+                    .entry(box_id)
+                    .or_default()
+                    .insert(order, message.clone());
+            }
+            Class::Superseded => counts.superseded += 1,
+            Class::Read => {
+                counts.read += 1;
+                self.unprocessed
+                    .entry(box_id)
+                    .or_default()
+                    .insert(order, message.clone());
+            }
+            Class::Processed => counts.processed += 1,
+            Class::Quarantined => {
+                counts.quarantined += 1;
+                self.quarantined
+                    .entry(box_id)
+                    .or_default()
+                    .insert(message.clone());
+            }
+        }
+    }
+
+    // ── reads ──────────────────────────────────────────────────────────────────────
+
+    /// The box wearing this name.
+    pub fn box_named(&self, name: &MailboxName) -> Option<&BoxId> {
+        self.names.get(name)
+    }
+
+    /// A box's name and owner.
+    pub fn box_of(&self, id: &BoxId) -> Option<(&MailboxName, &EntityId)> {
+        self.boxes.get(id).map(|row| (&row.name, &row.owner))
+    }
+
+    /// Every box, by id.
+    pub fn boxes(&self) -> impl Iterator<Item = (&BoxId, &MailboxName, &EntityId, Counts)> {
+        self.boxes
+            .iter()
+            .map(|(id, row)| (id, &row.name, &row.owner, row.counts))
+    }
+
+    /// What a box holds in each state.
+    pub fn counts(&self, id: &BoxId) -> Option<Counts> {
+        self.boxes.get(id).map(|row| row.counts)
+    }
+
+    /// When the oldest message still waiting in the box was sent.
+    pub fn oldest_new(&self, id: &BoxId) -> Option<Timestamp> {
+        let first = self.waiting.get(id)?.values().next()?;
+        Some(self.messages[first].posted.sent_at)
+    }
+
+    /// The messages a box owes, oldest first: `new` (not superseded), then `read`, by the
+    /// order they came in.
+    pub fn unprocessed(&self, id: &BoxId) -> impl Iterator<Item = &MessageId> {
+        self.unprocessed
+            .get(id)
+            .into_iter()
+            .flat_map(|set| set.values())
+    }
+
+    /// The messages of the box that were set aside.
+    pub fn set_aside_in(&self, id: &BoxId) -> impl Iterator<Item = &MessageId> {
+        self.quarantined.get(id).into_iter().flatten()
+    }
+
+    /// What was posted for a message.
+    pub fn posted(&self, message: &MessageId) -> Option<&Posted> {
+        self.messages.get(message).map(|row| &row.posted)
+    }
+
+    /// The state a message is served in: `superseded` while its replacement stands.
+    pub fn served_state(&self, message: &MessageId) -> Option<MessageState> {
+        Some(match self.class(message)? {
+            Class::New => MessageState::New,
+            Class::Superseded => MessageState::Superseded,
+            Class::Read => MessageState::Read,
+            Class::Processed => MessageState::Processed,
+            // A message set aside has no served state: it is reported apart.
+            Class::Quarantined => return None,
+        })
+    }
+
+    /// Why and by whom a message was set aside, when it was.
+    pub fn set_aside(&self, message: &MessageId) -> Option<&SetAside> {
+        self.messages.get(message)?.set_aside.as_ref()
+    }
+
+    /// How a message left `new`, when it has.
+    pub fn taken_by(&self, message: &MessageId) -> Option<TakenBy> {
+        self.messages.get(message)?.taken_by
+    }
+
+    /// The outcome notes recorded when a message was processed.
+    pub fn notes(&self, message: &MessageId) -> Option<&str> {
+        self.messages.get(message)?.notes.as_deref()
+    }
+
+    /// The message that replaced this one, while it stands.
+    pub fn replaced_by(&self, message: &MessageId) -> Option<&MessageId> {
+        let replacement = self.replaced_by.get(message)?;
+        (self.messages.get(replacement)?.state != Stored::Quarantined).then_some(replacement)
+    }
+
+    /// A message's own history, in the order it happened.
+    pub fn history(&self, message: &MessageId) -> &[Step] {
+        self.messages
+            .get(message)
+            .map(|row| row.history.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// The messages a sender sent, by id.
+    pub fn sent_by(&self, sender: &str) -> impl Iterator<Item = &MessageId> {
+        self.by_sender.get(sender).into_iter().flatten()
+    }
+
+    /// The messages that answer a message.
+    pub fn answers_to(&self, message: &MessageId) -> impl Iterator<Item = &MessageId> {
+        self.children.get(message).into_iter().flatten()
+    }
+
+    /// The pushes owed on or before `now`, earliest first.
+    pub fn due_pushes(&self, now: Timestamp) -> impl Iterator<Item = (&Timestamp, &MessageId)> {
+        self.due
+            .iter()
+            .take_while(move |(at, _)| *at <= now)
+            .map(|(at, message)| (at, message))
+    }
+
+    /// Where a message's push stands.
+    pub fn push_of(&self, message: &MessageId) -> Option<&PushRow> {
+        self.outbox.get(message)
+    }
+
+    /// Whether every stored message has been imported.
+    pub fn import_completed(&self) -> bool {
+        self.imported
+    }
+}
+
+fn remove(sets: &mut BTreeMap<BoxId, BTreeMap<u64, MessageId>>, box_id: &BoxId, order: u64) {
+    if let Some(set) = sets.get_mut(box_id) {
+        set.remove(&order);
+    }
+}

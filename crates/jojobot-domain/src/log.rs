@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub mod claims;
+pub mod mail;
 pub mod projection;
 pub mod sessions;
 

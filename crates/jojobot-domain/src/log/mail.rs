@@ -1,0 +1,19 @@
+//! **Mail as an event family on the one log.** A box, a message, a transition and a push
+//! are events; [`State`] is what they say. Pure: no store, no envelope, no writer, no
+//! clock. The `prepare_*` commands (added beside this) decide, from a State, which events a
+//! call appends; the interpreter does not re-admit them.
+//!
+//! **Agreement.** Applying a prepared batch to a State gives the State that replaying the
+//! same events from the same prefix gives, because both run [`State::apply`].
+
+mod events;
+mod state;
+
+pub use events::{
+    BoxId, Cause, Imported, ImportedState, ImportedStep, MailEvent, Posted, PushEnd, PushOutcome,
+    To, Transition,
+};
+pub use state::{ApplyError, Counts, PushRow, SetAside, State, Step};
+
+#[cfg(test)]
+mod tests;
