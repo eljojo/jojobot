@@ -16,6 +16,7 @@
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
+use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{free_port, start_unhurried};
 use jojobot_domain::memory::types::{DeclaredType, Field, Kinds, Origin, ValueType};
 use jojobot_domain::memory::{
@@ -464,7 +465,7 @@ async fn work_written_under_invented_keys_survives_the_kind_shipping_its_own() {
 /// It is never stopped: the cases run concurrently and any one of them calling
 /// `stop` would take the store out from under the others. The scratch
 /// directory goes when the process does.
-async fn a_store(what: &str) -> (Dolt, DoltMemory, tokio::sync::MutexGuard<'static, ()>) {
+async fn a_store(what: &str) -> (Dolt, Folded, tokio::sync::MutexGuard<'static, ()>) {
     // **The cases take turns, and the store is each case's own.**
     //
     // Two things force this shape and they pull in opposite directions. The
@@ -492,12 +493,21 @@ async fn a_store(what: &str) -> (Dolt, DoltMemory, tokio::sync::MutexGuard<'stat
     migrate::seed_kinds(server.pool())
         .await
         .expect("the kinds are seeded");
+    // An edit is decided over the State a writer holds, so the writes pass through one.
+    let (store, _) = jojobot_adapters::testing::through_a_writer(server.pool()).await;
+    (server, store, turn)
+}
+
+/// The same store with no writer over it, for the cases that restart the seed with no
+/// kind loaded: they ask the store's own declarations and write no claim.
+async fn a_bare_store(what: &str) -> (Dolt, DoltMemory, tokio::sync::MutexGuard<'static, ()>) {
+    let (server, _, turn) = a_store(what).await;
     let store = DoltMemory::open(server.pool().clone());
     (server, store, turn)
 }
 
 /// An entity the guard is expected to wave through.
-async fn added(store: &DoltMemory, id: &EntityId, name: &str) {
+async fn added(store: &Folded, id: &EntityId, name: &str) {
     store
         .add_entity(NewEntity {
             boot: Boot::default(),
@@ -511,7 +521,7 @@ async fn added(store: &DoltMemory, id: &EntityId, name: &str) {
 
 /// A record carrying `pitch`, or another key when one is named.
 async fn captured(
-    store: &DoltMemory,
+    store: &Folded,
     id: &EntityId,
     value: &str,
     other_key: Option<&str>,
@@ -593,7 +603,7 @@ async fn a_boot_does_not_destroy_a_schema_named_like_a_shipped_kind() {
 /// earlier process.
 #[tokio::test]
 async fn a_seed_over_a_callers_type_with_a_reference_key_still_finishes() {
-    let (mut server, store, _turn) = a_store("seed-displaces-reference").await;
+    let (mut server, store, _turn) = a_bare_store("seed-displaces-reference").await;
 
     // The store is seeded, so `promise` is shipped. Take it back to stand in
     // for a build that did not ship it yet, and declare the caller's type.
@@ -656,7 +666,7 @@ async fn a_seed_over_a_callers_type_with_a_reference_key_still_finishes() {
 /// in front of the addition, after the start.
 #[tokio::test]
 async fn a_callers_key_on_a_shipped_kind_survives_a_start_with_no_kind_loaded() {
-    let (mut server, store, _turn) = a_store("addition-survives-restart").await;
+    let (mut server, store, _turn) = a_bare_store("addition-survives-restart").await;
 
     store
         .declare_kind(
@@ -703,7 +713,7 @@ async fn a_callers_type_under_a_keyed_kinds_name_is_displaced_and_remembered(
     what: &str,
     token: &str,
 ) {
-    let (mut server, store, _turn) = a_store(what).await;
+    let (mut server, store, _turn) = a_bare_store(what).await;
 
     // The store is seeded, so the kind is shipped with its keys. Take it back
     // to stand in for the build that did not carry them, and declare the

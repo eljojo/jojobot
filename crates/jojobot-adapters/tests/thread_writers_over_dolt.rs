@@ -167,19 +167,6 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
         .expect("captured")
         .written()
         .expect("not blocked");
-    memory
-        .update_fact(
-            &setting.address(),
-            jojobot_domain::memory::FactPatch {
-                clear_fields: vec!["thought_capacity".to_string()],
-                ..Default::default()
-            },
-            &lisa,
-        )
-        .await
-        .expect("the ceiling is taken off")
-        .written()
-        .expect("not blocked");
     let beta = EntityId("thread:beta".into());
     memory
         .capture(NewFact {
@@ -193,7 +180,22 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
         .expect("captured")
         .written()
         .expect("not blocked");
-    memory
+    // An edit is decided over the State a writer holds, so the edit and the merge after it run through one.
+    let (writer, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    writer
+        .update_fact(
+            &setting.address(),
+            jojobot_domain::memory::FactPatch {
+                clear_fields: vec!["thought_capacity".to_string()],
+                ..Default::default()
+            },
+            &lisa,
+        )
+        .await
+        .expect("the ceiling is taken off")
+        .written()
+        .expect("not blocked");
+    writer
         .merge(&beta, &alpha, None, date(2026, 10, 4), &lisa, None)
         .await
         .expect("lisa wrote no record of her own on alpha, so she may carry a ceiling onto it");

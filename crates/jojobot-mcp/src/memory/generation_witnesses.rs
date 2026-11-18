@@ -159,39 +159,6 @@ async fn an_update_of_a_requests_spec_waits_for_the_requests_lock() {
 }
 
 #[tokio::test]
-async fn an_edit_of_a_requests_spec_claim_waits_for_the_requests_lock() {
-    let jojobot = handler();
-    writing_as(&jojobot);
-    a_request_otto_manages(&jojobot).await;
-    let claim = capture_ok(
-        &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [("desired".to_string(), "stopped".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args(REQUEST, "stop it")
-        },
-    )
-    .await;
-    let address = claim["address"].as_str().expect("an address").to_string();
-    waits_for_the_requests_lock(
-        &jojobot,
-        REQUEST,
-        jojobot.update_fact(Parameters(crate::memory::UpdateFactArgs {
-            sets: Some(
-                [("desired".to_string(), "paused".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..crate::memory::testing::update_args(&address)
-        })),
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn taking_back_a_requests_spec_claim_waits_for_the_requests_lock() {
     let jojobot = handler();
     writing_as(&jojobot);

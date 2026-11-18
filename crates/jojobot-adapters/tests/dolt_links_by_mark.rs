@@ -910,7 +910,10 @@ async fn the_link_contract_runs_on_the_real_store() {
 async fn link_rule_leftovers_mixed_history_keeps_raw_rows_across_restarts() {
     const DATABASE: &str = "links_by_mark_history";
     let (scratch, mut store, mut pool, mut memory, _) = world(DATABASE).await;
-    memory::mixed_rename_reuse_and_merge_preserve_the_history(&memory).await;
+    // An edit is decided over the State a writer holds, so the contract writes
+    // through one; the checks below read the rows and the bare store.
+    let (written_through, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    memory::mixed_rename_reuse_and_merge_preserve_the_history(&written_through).await;
     let holder = EntityId("person:contract-listed-bystander".into());
     let survivor = EntityId("work:theta".into());
     let holder_id = badge_of(&pool, holder.as_str()).await;

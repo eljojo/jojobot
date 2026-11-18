@@ -107,7 +107,7 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
     let pool = shared_database("bare_line_update").await.expect("database");
     migrate::run(&pool).await.expect("schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let (memory, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
     memory
         .declare_type(
             DeclaredType::new(

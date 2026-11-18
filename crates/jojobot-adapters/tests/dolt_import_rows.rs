@@ -289,10 +289,9 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
+    // An edit is decided over the State a writer holds, so the writes pass through a
+    // writer and the reads below ask the store under it.
+    let (memory, store) = jojobot_adapters::testing::through_a_writer(&pool).await;
 
     let homer = thing(&memory, "person:homer", "Homer").await;
     let marge = thing(&memory, "person:marge", "Marge").await;
@@ -350,9 +349,8 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
     .await;
     say(&memory, &krusty, "hosts a show", &[], 1).await;
     // **An alias, so the table the count below compares is not empty**, written as the
-    // port writes one. An edit is decided over the claims State a writer holds.
-    jojobot_adapters::testing::writer_over(&pool)
-        .await
+    // port writes one.
+    memory
         .update_entity(
             &homer,
             EntityPatch {
@@ -406,9 +404,7 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
             .written()
             .expect("the rename lands");
     }
-    // An archive, decided over the claims State a writer holds.
-    jojobot_adapters::testing::writer_over(&pool)
-        .await
+    memory
         .archive_entity(&krusty, "off the air", None)
         .await
         .expect("the archive lands");
@@ -421,6 +417,8 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
         .await
         .expect("the declaration lands");
 
+    // Every write above went through the writer; the checks read the store itself.
+    let memory = store;
     let read = memory.import_rows().await.expect("the reader reads");
     assert!(
         read.findings.is_empty(),

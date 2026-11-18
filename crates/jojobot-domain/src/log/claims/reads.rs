@@ -341,7 +341,7 @@ impl State {
     /// **A value with the marks of stored handles composed to the handles**, or
     /// `None` when it wears none. The one composition a thing's fields and a
     /// record's own fields are served through.
-    fn serve_handles(&self, value: &str) -> Option<String> {
+    pub(in crate::log::claims) fn serve_handles(&self, value: &str) -> Option<String> {
         let items: Vec<&str> = value.split(',').map(str::trim).collect();
         if !items
             .iter()

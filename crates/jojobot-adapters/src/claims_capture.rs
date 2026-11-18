@@ -21,11 +21,11 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use jojobot_domain::log::Event;
-use jojobot_domain::log::RecordId;
 use jojobot_domain::log::claims::job::{self, CaptureJob};
 use jojobot_domain::log::claims::{
-    CaptureRequest, ClaimEvent, Declined, Measures, Route, State, prepare,
+    CaptureRequest, ClaimEvent, Declined, Measures, Refusal, Route, State, prepare,
 };
+use jojobot_domain::log::{RecordId, RunId};
 use jojobot_domain::memory::{MemoryError, NewFact, types::DeclaredType};
 
 use crate::ledger_seam::Seam;
@@ -78,6 +78,49 @@ pub(crate) async fn admit(
     run_bots: Option<Arc<job::RunBotsMeasure>>,
     at: Timestamp,
 ) -> Result<Result<Admission, Declined>, MemoryError> {
+    let request = request_of(seam, build, measure, boot_floor, run_bots, at).await?;
+    decide(seam, request, at)
+}
+
+/// **Decide a request filled by [`request_of`]** and stage what it admits.
+pub(crate) fn decide(
+    seam: &Arc<Seam>,
+    request: CaptureRequest,
+    at: Timestamp,
+) -> Result<Result<Admission, Declined>, MemoryError> {
+    let staged = match stage(
+        seam,
+        &request.door.actor,
+        request.door.run.clone(),
+        at,
+        |state, declared| {
+            Ok((
+                prepare(state, declared, &request)?,
+                request.draft.recorded_at,
+            ))
+        },
+    )? {
+        Ok(staged) => staged,
+        Err(declined) => return Ok(Err(declined)),
+    };
+    Ok(Ok(Admission {
+        record: request.record.clone(),
+        request,
+        events: staged.events,
+        places: staged.places,
+    }))
+}
+
+/// **The request of a capture, filled from the held State**: the subject, the door,
+/// the sizes, the boot and the runs, for a write made at `at`.
+pub(crate) async fn request_of(
+    seam: &Arc<Seam>,
+    build: Build<'_>,
+    measure: Measure<'_>,
+    boot_floor: Option<Arc<RequestBoot>>,
+    run_bots: Option<Arc<job::RunBotsMeasure>>,
+    at: Timestamp,
+) -> Result<CaptureRequest, MemoryError> {
     seam.settle().await.map_err(store)?;
     seam.settle_claims().await.map_err(store)?;
     let mut request = seam.read_claims(|state| {
@@ -110,17 +153,45 @@ pub(crate) async fn admit(
             request.door.runs = run_bots(runs.into_iter().collect()).await;
         }
     }
+    Ok(request)
+}
+
+/// **What a decision staged**: the events added to the transaction's batch and the
+/// place each claim's write holds in the log of its claim.
+pub(crate) struct Staged {
+    pub events: Vec<Event<ClaimEvent>>,
+    /// **The place each claim's write holds in the log of its claim**, worked out
+    /// from the State the decision was made on: the first write of a new claim,
+    /// the next one of a claim the batch revises. The rows take their places from
+    /// here and count nothing.
+    pub places: std::collections::BTreeMap<RecordId, i64>,
+}
+
+/// **Decide over the held State and add what it admits to the open transaction's
+/// batch.** `decide` is the rule: it answers the events and the day a claim the
+/// batch must write is dated. A refusal adds nothing and is answered from the
+/// State that refused, before it can move.
+pub(crate) fn stage(
+    seam: &Arc<Seam>,
+    actor: &jojobot_domain::actor::Actor,
+    run: Option<RunId>,
+    at: Timestamp,
+    decide: impl FnOnce(
+        &State,
+        &[DeclaredType],
+    ) -> Result<(Vec<ClaimEvent>, jiff::civil::Date), Box<Refusal>>,
+) -> Result<Result<Staged, Declined>, MemoryError> {
     let decided = seam.read_claims(|state| {
         let declared = state.declared_types();
-        match prepare(state, &declared, &request) {
-            // **A capture that changes the spec of a bot request carries its number
+        match decide(state, &declared) {
+            // **A write that changes the spec of a bot request carries its number
             // when it is admitted**, so the rows written for it include the number
             // too. The seam leaves a batch alone that holds its own.
-            Ok(mut admitted) => {
+            Ok((mut admitted, recorded_at)) => {
                 let numbers = state.generation_events(
                     &admitted,
                     &declared,
-                    request.draft.recorded_at,
+                    recorded_at,
                     jojobot_domain::log::claims::job::fresh_record,
                 );
                 admitted.extend(numbers);
@@ -146,8 +217,7 @@ pub(crate) async fn admit(
                 }
                 Ok((admitted, places))
             }
-            // **Answered from the State that refused**, before it can move.
-            Err(refusal) => Err(refusal.declined(state)),
+            Err(refusal) => Err((*refusal).declined(state)),
         }
     });
     let (admitted, places) = match decided {
@@ -168,8 +238,8 @@ pub(crate) async fn admit(
         .map(|payload| Event {
             event_kind: String::new(),
             meaning_version: 1,
-            actor: Some(request.door.actor.clone()),
-            run: request.door.run.clone(),
+            actor: Some(actor.clone()),
+            run: run.clone(),
             session_card: None,
             request: None,
             part: None,
@@ -180,24 +250,18 @@ pub(crate) async fn admit(
         })
         .collect();
     sql::emit(events.clone()).map_err(store)?;
-    Ok(Ok(Admission {
-        record: request.record.clone(),
-        request,
-        events,
-        places,
-    }))
+    Ok(Ok(Staged { events, places }))
 }
 
-/// **Decide the capture of `fact` with the job its call carries**: the door is
+/// **The request to capture `fact` with the job its call carries**: the door is
 /// filled from the held State, the sizes are rendered from it, and the claim is
-/// written under a fresh record. This function is only called with a job:
-/// `Memory::capture` sends a call with none to the old route until 9.3.8.
-pub(crate) async fn admit_fact(
+/// written under a fresh record.
+pub(crate) async fn request_of_fact(
     seam: &Arc<Seam>,
     fact: &NewFact,
     job: &CaptureJob,
     at: Timestamp,
-) -> Result<Result<Admission, Declined>, MemoryError> {
+) -> Result<CaptureRequest, MemoryError> {
     let record = job::fresh_record();
     let (door, measure) = (Arc::clone(&job.door), Arc::clone(&job.measure));
     let boot_floor: Arc<RequestBoot> = {
@@ -206,7 +270,7 @@ pub(crate) async fn admit_fact(
     };
     let boot_floor = Some(boot_floor);
     let run_bots = Some(Arc::clone(&job.run_bots));
-    admit(
+    request_of(
         seam,
         Box::new(move |state, declared| {
             // **The request is about the thing under the handle it wears now**, so
@@ -233,6 +297,18 @@ pub(crate) async fn admit_fact(
         at,
     )
     .await
+}
+
+/// **Decide the capture of `fact` with the job its call carries.** Only called with
+/// a job: `Memory::capture` sends a call with none to the old route until 9.3.8.
+pub(crate) async fn admit_fact(
+    seam: &Arc<Seam>,
+    fact: &NewFact,
+    job: &CaptureJob,
+    at: Timestamp,
+) -> Result<Result<Admission, Declined>, MemoryError> {
+    let request = request_of_fact(seam, fact, job, at).await?;
+    decide(seam, request, at)
 }
 
 #[cfg(test)]

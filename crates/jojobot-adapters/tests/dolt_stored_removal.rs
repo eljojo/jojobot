@@ -7,22 +7,22 @@
 use jiff::civil::date;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
+use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::{EntityId, FactPatch, Memory, NewEntity, NewFact};
 
-async fn a_store(label: &str) -> (sqlx::MySqlPool, DoltMemory) {
+async fn a_store(label: &str) -> (sqlx::MySqlPool, Folded, DoltMemory) {
     let pool = shared_database(label).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
-    (pool, memory)
+    // An edit is decided over the State a writer holds, so the writes pass through one
+    // and a read of the rows asks the store under it.
+    let (memory, store) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    (pool, memory, store)
 }
 
 /// A thing whose mood two claims wrote, the older `calm` and the newer `queasy`.
 async fn two_claims_on_one_key(
-    memory: &DoltMemory,
+    memory: &Folded,
     handle: &str,
 ) -> (EntityId, jojobot_domain::memory::Fact) {
     let id = EntityId(handle.to_string());
@@ -53,7 +53,7 @@ async fn two_claims_on_one_key(
 /// newer claim's value, and the reader serves no mood.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_historical_clear_by_a_claim_that_did_not_hold_the_key_takes_it_off() {
-    let (pool, memory) = a_store("stored-removal-historical").await;
+    let (pool, memory, store) = a_store("stored-removal-historical").await;
     let (thing, older) = two_claims_on_one_key(&memory, "thing:kettle").await;
     let entity: String = sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
         .bind(thing.as_str())
@@ -71,7 +71,7 @@ async fn a_historical_clear_by_a_claim_that_did_not_hold_the_key_takes_it_off() 
     .execute(&pool)
     .await
     .expect("the stored clear lands");
-    let fields = memory.fields(&thing).await.expect("the fields read");
+    let fields = store.fields(&thing).await.expect("the fields read");
     assert!(
         !fields.contains_key("mood"),
         "the old clear took the key off the thing: {fields:?}"
@@ -82,7 +82,7 @@ async fn a_historical_clear_by_a_claim_that_did_not_hold_the_key_takes_it_off() 
 /// own write**, and the reader keeps the newer claim's value.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_live_clear_by_a_claim_that_does_not_hold_the_key_leaves_the_value() {
-    let (pool, memory) = a_store("stored-removal-live").await;
+    let (pool, memory, _) = a_store("stored-removal-live").await;
     let (thing, older) = two_claims_on_one_key(&memory, "thing:kettle").await;
     memory
         .add_entity(NewEntity::new(

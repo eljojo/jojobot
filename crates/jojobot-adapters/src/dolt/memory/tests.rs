@@ -174,14 +174,10 @@ async fn the_projection_and_the_row_agree() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
-    // The kinds, or no handle parses and every write is refused.
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
+    let (served, memory) = crate::testing::through_a_writer(&pool).await;
 
     let subject = EntityId::person("person:contract-projected");
-    memory
+    served
         .add_entity(NewEntity::new(
             subject.clone(),
             "Projected",
@@ -191,7 +187,7 @@ async fn the_projection_and_the_row_agree() {
         .expect("add_entity ok")
         .written()
         .expect("the guard waves it through");
-    let once = memory
+    let once = served
         .capture(NewFact::about(
             subject.clone(),
             "written once and left alone",
@@ -201,7 +197,7 @@ async fn the_projection_and_the_row_agree() {
         .expect("capture ok")
         .written()
         .expect("the guard waves it through");
-    let corrected = memory
+    let corrected = served
         .capture(NewFact::about(
             subject.clone(),
             "first thing said",
@@ -212,7 +208,7 @@ async fn the_projection_and_the_row_agree() {
         .written()
         .expect("the guard waves it through");
     for said in ["second thing said", "third thing said"] {
-        memory
+        served
             .update_fact(
                 &corrected.address(),
                 FactPatch {
@@ -536,7 +532,7 @@ async fn dolt_satisfies_the_role_claim_contract() {
         .await
         .expect("the kinds are seeded");
 
-    let memory = DoltMemory::open(pool.clone());
+    let (memory, _) = crate::testing::through_a_writer(&pool).await;
     jojobot_domain::memory::testing::contract::run_all_role_claims(&memory).await;
     jojobot_domain::memory::testing::contract::a_renewal_writes_the_lease_to_its_heartbeat_home(
         &memory,
@@ -849,6 +845,9 @@ impl ServedWrite for StampedWrite {
 /// event untouched. Every read family holds the two shapes to one answer.
 struct Merged {
     memory: DoltMemory,
+    /// The writer the store is journaled through: an edit is decided over the State
+    /// the writer holds, so every write of the fixture runs as its job.
+    writer: crate::writer::Writer,
     pool: sqlx::MySqlPool,
     survivor: EntityId,
     folded: EntityId,
@@ -881,10 +880,20 @@ impl Merged {
     /// Make the two things and give each claims, and keep the keys. Nothing is
     /// merged yet, and `moved` is empty until [`Merged::fold`] lands the merge.
     async fn before(pool: sqlx::MySqlPool) -> Merged {
+        crate::testing::import_claims_now(&pool).await;
+        let writer = crate::writer::Writer::default();
+        let inside = writer.clone();
+        writer
+            .run(async move { Merged::building(pool, inside).await })
+            .await
+    }
+
+    async fn building(pool: sqlx::MySqlPool, writer: crate::writer::Writer) -> Merged {
         let memory = DoltMemory::open(pool.clone());
         jojobot_domain::memory::kinds::seed(&memory)
             .await
             .expect("the kinds are seeded");
+        let memory = memory.journaled();
         let survivor = EntityId::person("person:homer");
         let folded = EntityId::person("person:apu");
         let pointing = EntityId("bot:moe".into());
@@ -1057,6 +1066,7 @@ impl Merged {
         tx.commit().await.expect("the read commits");
         Merged {
             memory,
+            writer,
             pool,
             survivor,
             folded,
@@ -1081,33 +1091,56 @@ impl Merged {
         .await;
     }
 
+    /// An edit of a claim, run as the writer's job: it is decided over the State the
+    /// writer holds.
+    async fn edit(
+        &self,
+        address: FactAddress,
+        patch: FactPatch,
+        caller: EntityId,
+    ) -> Result<jojobot_domain::memory::Guarded<Fact>, MemoryError> {
+        let memory = self.memory.clone();
+        self.writer
+            .run(async move { memory.update_fact(&address, patch, &caller).await })
+            .await
+    }
+
     /// Fold the one thing into the other, and keep the map the merge event holds.
     async fn fold(&mut self) {
-        self.memory
-            .merge(
-                &self.folded,
-                &self.survivor,
-                Some("filed twice"),
-                date(2026, 9, 2),
-                // The folded thing has no manager, so only the operator's
-                // assistant may fold in the manager it names.
-                &EntityId(jojobot_domain::memory::ASSISTANT.into()),
-                Some("run-a"),
-            )
-            .await
-            .expect("the fold lands");
-        let event = self
-            .memory
-            .merge_events(Some(&self.survivor))
-            .await
-            .expect("events read")
-            .pop()
-            .expect("the merge left an event");
-        self.moved = event
-            .claims
-            .iter()
-            .map(|(was, now)| (was.as_str().to_string(), now.as_str().to_string()))
-            .collect();
+        let (memory, folded, survivor) = (
+            self.memory.clone(),
+            self.folded.clone(),
+            self.survivor.clone(),
+        );
+        self.moved = self
+            .writer
+            .run(async move {
+                memory
+                    .merge(
+                        &folded,
+                        &survivor,
+                        Some("filed twice"),
+                        date(2026, 9, 2),
+                        // The folded thing has no manager, so only the operator's
+                        // assistant may fold in the manager it names.
+                        &EntityId(jojobot_domain::memory::ASSISTANT.into()),
+                        Some("run-a"),
+                    )
+                    .await
+                    .expect("the fold lands");
+                let event = memory
+                    .merge_events(Some(&survivor))
+                    .await
+                    .expect("events read")
+                    .pop()
+                    .expect("the merge left an event");
+                event
+                    .claims
+                    .iter()
+                    .map(|(was, now)| (was.as_str().to_string(), now.as_str().to_string()))
+                    .collect()
+            })
+            .await;
     }
 
     /// Put the folded thing's claims back under the key and the ids they were
@@ -1702,15 +1735,14 @@ async fn an_edit_or_retraction_of_a_merged_claim_appends_to_its_own_history() {
     let (_, retracted_id) = merged.moved[1].clone();
 
     merged
-        .memory
-        .update_fact(
-            &served(&edited_id),
+        .edit(
+            served(&edited_id),
             FactPatch {
                 content: Some("runs the shop".into()),
                 provenance: Some(Provenance::Inference),
                 ..Default::default()
             },
-            &caller,
+            caller.clone(),
         )
         .await
         .expect("update_fact ok")
@@ -1744,17 +1776,19 @@ async fn an_edit_or_retraction_of_a_merged_claim_appends_to_its_own_history() {
         "runs the shop"
     );
 
-    merged
-        .memory
-        .retract(
-            &served(&retracted_id),
-            Some("closed"),
-            date(2026, 9, 4),
-            &caller,
-            None,
-        )
-        .await
-        .expect("retract ok");
+    {
+        let (memory, address, caller) =
+            (merged.memory.clone(), served(&retracted_id), caller.clone());
+        merged
+            .writer
+            .run(async move {
+                memory
+                    .retract(&address, Some("closed"), date(2026, 9, 4), &caller, None)
+                    .await
+            })
+            .await
+            .expect("retract ok");
+    }
     let listed = merged
         .memory
         .recall(&merged.survivor)
@@ -3157,8 +3191,7 @@ async fn a_stale_revision_is_counted_on_a_claim_left_in_place_as_on_one_moved() 
         format!(
             "{:?}",
             merged
-                .memory
-                .update_fact(&twice, patch, &EntityId("bot:sigma".into()))
+                .edit(twice.clone(), patch, EntityId("bot:sigma".into()))
                 .await
         )
     };
@@ -3255,25 +3288,32 @@ async fn a_claims_history_serves_its_kept_marks_through_a_chain_of_merges() {
     migrate::run(&pool).await.expect("the schema");
     let merged = Merged::make(pool.clone()).await;
     let lisa = EntityId::person("person:lisa");
-    merged
-        .memory
-        .add_entity(NewEntity::new(lisa.clone(), "Lisa", "fixture"))
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("the guard waves it through");
-    merged
-        .memory
-        .merge(
-            &merged.survivor,
-            &lisa,
-            Some("filed twice again"),
-            date(2026, 9, 3),
-            &EntityId("bot:assistant".into()),
-            Some("run-b"),
-        )
-        .await
-        .expect("the second fold lands");
+    {
+        let (memory, survivor, lisa) =
+            (merged.memory.clone(), merged.survivor.clone(), lisa.clone());
+        merged
+            .writer
+            .run(async move {
+                memory
+                    .add_entity(NewEntity::new(lisa.clone(), "Lisa", "fixture"))
+                    .await
+                    .expect("add_entity ok")
+                    .written()
+                    .expect("the guard waves it through");
+                memory
+                    .merge(
+                        &survivor,
+                        &lisa,
+                        Some("filed twice again"),
+                        date(2026, 9, 3),
+                        &EntityId("bot:assistant".into()),
+                        Some("run-b"),
+                    )
+                    .await
+                    .expect("the second fold lands");
+            })
+            .await;
+    }
 
     let history = kept_marks_of(
         &merged
@@ -3302,10 +3342,7 @@ async fn a_dropped_thought_is_archived_by_the_capturing_session_in_the_real_stor
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
+    let (memory, _) = crate::testing::through_a_writer(&pool).await;
 
     jojobot_domain::memory::testing::contract::a_dropped_thought_is_archived_by_the_session_that_captured(&memory)
         .await;
@@ -3320,10 +3357,7 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
+    let (memory, _) = crate::testing::through_a_writer(&pool).await;
 
     jojobot_domain::memory::testing::contract::a_nested_merge_keeps_a_foreign_thoughts_author_when_the_cap_is_judged(
         &memory,
@@ -3340,10 +3374,7 @@ async fn a_bot_folded_into_another_reads_as_the_survivor_in_the_real_stores_hist
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
+    let (memory, _) = crate::testing::through_a_writer(&pool).await;
 
     jojobot_domain::memory::testing::contract::a_bot_folded_into_another_reads_as_the_survivor_in_a_claims_history(
         &memory,
@@ -3359,10 +3390,7 @@ async fn a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer_in_the_real_
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
+    let (memory, _) = crate::testing::through_a_writer(&pool).await;
 
     jojobot_domain::memory::testing::contract::a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer(
         &memory,
@@ -3379,10 +3407,7 @@ async fn a_record_setting_a_request_key_makes_its_filer_a_writer_in_the_real_sto
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
+    let (memory, _) = crate::testing::through_a_writer(&pool).await;
 
     jojobot_domain::memory::testing::contract::a_record_setting_a_request_key_makes_its_filer_a_writer_of_the_thread(
         &memory,

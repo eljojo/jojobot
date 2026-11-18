@@ -30,14 +30,36 @@ pub struct PatchRequest {
     pub address: String,
     pub patch: FactPatch,
     pub door: Door,
+    /// The lease a role holds, when the writer read it where the renewals are kept:
+    /// a renewal is a heartbeat off the log, so the State may hold an older moment.
+    /// TEMPORARY(9.3.4) `q-934-role-lease-read-from-heartbeat-home`: the writer hands
+    /// prepare the lease then, and this goes.
+    pub lease: Option<crate::session::RoleState>,
 }
 
 /// The claim an address names, or the refusal of an address that names none.
 fn located(state: &State, address: &str) -> Result<RecordId, Refusal> {
     state
-        .claim_at(address)
+        .claim_at_before_merges(address)
+        .or_else(|| state.claim_at(address))
         .map(|located| located.record)
         .ok_or_else(|| match address.rsplit_once('#') {
+            // A thing folded into another has its claims served by the survivor: an
+            // address that names none there says where the thing went.
+            Some((home, _))
+                if state
+                    .resolve(home)
+                    .zip(state.address_object(home))
+                    .is_some_and(|(survivor, named)| survivor != named) =>
+            {
+                let survivor = state
+                    .resolve(home)
+                    .and_then(|object| state.handle_of(object));
+                Refusal::Invalid(MemoryError::AlreadyMerged {
+                    attempted: home.to_string(),
+                    into: survivor.map_or_else(String::new, |handle| handle.to_string()),
+                })
+            }
             Some((home, _)) if state.resolve(home).is_some() => {
                 Refusal::UnknownSourceClaim(address.to_string())
             }
@@ -50,10 +72,18 @@ fn named_claim(state: &State, address: &FactAddress) -> Result<RecordId, Refusal
     located(state, &address.to_string())
 }
 
-/// The thing's fold served as a chart reads it: the manager and the operator as
-/// the handles they answer to now.
+/// The thing's fold served as a reader sees it: every handle written as the id of
+/// the thing it names is the handle that thing answers to now, and a manager or an
+/// operator filed as a bare id is too.
 fn served(state: &State, fold: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    memory::with_manager_served(fold, |stored| {
+    let composed: BTreeMap<String, String> = fold
+        .iter()
+        .map(|(key, value)| {
+            let value = state.serve_handles(value).unwrap_or_else(|| value.clone());
+            (key.clone(), value)
+        })
+        .collect();
+    memory::with_manager_served(&composed, |stored| {
         state
             .handle(&ObjectId(stored.to_string()))
             .unwrap_or_else(|| stored.clone())
@@ -95,12 +125,27 @@ pub fn prepare_patch(
     let edge = match &patch.edge {
         Some(edge) => {
             memory::validate_edge(edge).map_err(Refusal::Invalid)?;
-            let object = state.resolve(edge.object.as_str()).ok_or_else(|| {
-                Refusal::UnknownEdgeObject(
-                    edge.object.to_string(),
-                    candidates::of(state, edge.object.as_str()),
+            // The object may be named by a number held under a collection.
+            let object = state
+                .resolved_entity(&edge.object)
+                .and_then(|found| state.resolve(found.id.as_str()))
+                .or_else(|| state.resolve(edge.object.as_str()))
+                .ok_or_else(|| {
+                    Refusal::UnknownEdgeObject(
+                        edge.object.to_string(),
+                        candidates::of(state, edge.object.as_str()),
+                    )
+                })?;
+            if let Some(handle) = state.handle_of(object) {
+                memory::validate_resolved_edge(
+                    &memory::Edge {
+                        shape: edge.shape,
+                        object: handle.clone(),
+                    },
+                    &handle,
                 )
-            })?;
+                .map_err(Refusal::Invalid)?;
+            }
             Some((edge.shape.to_string(), object.clone()))
         }
         None => None,
@@ -147,7 +192,10 @@ pub fn prepare_patch(
     // A role's claim, renewed or re-claimed by patch, is judged against the lease
     // the role holds now.
     if let Some(role) = memory::role_named_by(&handle) {
-        let lease = crate::session::role_state(Some(&state.fields(&home, declared)));
+        let lease = request
+            .lease
+            .clone()
+            .unwrap_or_else(|| crate::session::role_state(Some(&state.fields(&home, declared))));
         if let Some(refused) =
             memory::refuses_role_write(&role, patch.role_move.as_ref(), &patch.fields, &lease)
         {
@@ -252,8 +300,8 @@ pub fn prepare_patch(
         state,
         declared,
         &home,
-        &before_fold,
-        &after_fold,
+        &served(state, &before_fold),
+        &served(state, &after_fold),
         classes
             .get(memory::kinds::STATUS)
             .is_some_and(|class| memory::reaches_the_thing(*class)),

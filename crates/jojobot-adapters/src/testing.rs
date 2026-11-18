@@ -307,6 +307,32 @@ pub async fn import_claims_supplying(
     try_import_claims(pool, supplied)
         .await
         .expect("the claims import runs");
+    // The boot then makes the State hold the declarations of the kinds it ships.
+    let names: Vec<String> = jojobot_domain::memory::kinds::shipped_declarations()
+        .into_iter()
+        .map(|declaration| declaration.name)
+        .collect();
+    let held = jojobot_domain::memory::Memory::declared_types(
+        &crate::dolt::memory::DoltMemory::open(pool.clone()),
+    )
+    .await
+    .expect("the declarations read");
+    let shipped: Vec<_> = held
+        .into_iter()
+        .filter(|declaration| names.contains(&declaration.name))
+        .collect();
+    let now = jiff::Timestamp::now();
+    crate::claims_import::reconcile_supply_list_once(
+        &crate::writer::Writer::default(),
+        pool,
+        supplied,
+        &shipped,
+        &names,
+        now,
+        now.to_zoned(jiff::tz::TimeZone::UTC).date(),
+    )
+    .await
+    .expect("the shipped declarations reach the State");
 }
 
 /// **The directory that holds this process's template, and no other
@@ -810,6 +836,24 @@ impl jojobot_domain::mailbox::OwnerIndex for AnyOwner {
     }
 }
 
+/// **A store a case writes through.** An edit is decided over the claims State a
+/// writer holds, so a case that edits runs its writes as writer jobs: the fold
+/// writes through a writer of its own over the journaled store. Answers the fold
+/// and the store under it, for the checks that ask the store itself. The kinds are
+/// seeded and the claims import runs first, as the boot runs it, so the State holds what the database
+/// holds.
+pub async fn through_a_writer(
+    pool: &sqlx::MySqlPool,
+) -> (crate::fold::Folded, crate::dolt::memory::DoltMemory) {
+    jojobot_domain::memory::kinds::seed(&crate::dolt::memory::DoltMemory::open(pool.clone()))
+        .await
+        .expect("the kinds are seeded");
+    import_claims_now(pool).await;
+    let store = crate::dolt::memory::DoltMemory::open(pool.clone()).journaled();
+    let folded = crate::fold::Folded::new(std::sync::Arc::new(store.clone()));
+    folded.rebuild().await.expect("the image fills");
+    (folded, store)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

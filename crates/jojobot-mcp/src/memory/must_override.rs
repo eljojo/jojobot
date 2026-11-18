@@ -81,8 +81,6 @@ pub(crate) async fn capture_lifting(
 /// **`update_fact`, asking again with the token and the written reason**, as
 /// [`capture_lifting`].
 ///
-/// **With a `companion`, the edit and that claim are written in one act**
-/// ([`Memory::update_fact_with_claim`]); the answer is the edited claim either way.
 pub(crate) async fn update_fact_lifting(
     memory: &dyn Memory,
     address: &FactAddress,
@@ -90,31 +88,8 @@ pub(crate) async fn update_fact_lifting(
     caller: &EntityId,
     token: Option<&str>,
     reason: Option<&str>,
-    companion: Option<NewFact>,
 ) -> Result<Guarded<Fact>, MemoryError> {
-    let write = |patch: FactPatch| {
-        let companion = companion.clone();
-        async move {
-            match companion {
-                None => memory.update_fact(address, patch, caller).await,
-                Some(companion) => Ok(
-                    match memory
-                        .update_fact_with_claim(address, patch, caller, companion)
-                        .await?
-                    {
-                        Guarded::Written((edited, _)) => Guarded::Written(edited),
-                        Guarded::Blocked {
-                            attempted,
-                            candidates,
-                        } => Guarded::Blocked {
-                            attempted,
-                            candidates,
-                        },
-                    },
-                ),
-            }
-        }
-    };
+    let write = |patch: FactPatch| memory.update_fact(address, patch, caller);
     let first = write(patch.clone()).await;
     let Err(refused) = &first else {
         return first;

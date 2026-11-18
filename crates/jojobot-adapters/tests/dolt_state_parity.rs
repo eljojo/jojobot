@@ -117,10 +117,9 @@ async fn written(label: &str) -> Written {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
+    // An edit is decided over the State a writer holds, so the writes pass through a
+    // writer and the reads below ask the store under it.
+    let (memory, store) = jojobot_adapters::testing::through_a_writer(&pool).await;
 
     let homer = thing(&memory, "person:homer", "Homer").await;
     let marge = thing(&memory, "person:marge", "Marge").await;
@@ -230,13 +229,13 @@ async fn written(label: &str) -> Written {
             .written()
             .expect("the rename lands");
     }
-    // An archive, decided over the claims State a writer holds.
-    jojobot_adapters::testing::writer_over(&pool)
-        .await
+    memory
         .archive_entity(&krusty, "off the air", None)
         .await
         .expect("the archive lands");
 
+    // Every write above went through the writer; the checks read the store itself.
+    let memory = store;
     let read = memory.import_rows().await.expect("the reader reads");
     let events = import::import(&read.rows).expect("the rows map to events");
     let state = State::replay(&events);

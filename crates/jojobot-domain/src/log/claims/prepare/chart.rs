@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::{ObjectId, Record, RunId, State};
 use crate::actor::Actor;
 use crate::memory::{
-    self, ChainWalk, EdgeShape, EntityId, EntityKind, FactStatus, GUARDED_KEYS, Lineage,
-    REPORTS_TO, capacity, review, thread_writers, types::DeclaredType,
+    self, ChainWalk, EdgeShape, EntityId, EntityKind, FactStatus, Lineage, REPORTS_TO, capacity,
+    review, thread_writers, types::DeclaredType,
 };
 
 pub(super) struct Chart<'a> {
@@ -53,15 +53,27 @@ impl<'a> Chart<'a> {
             Some(Actor::Bot(bot)) => Some(bot),
             _ => record.first_run.as_ref().and_then(|run| self.runs.get(run)),
         }?;
-        let object = self.state.resolve(named.as_str())?;
-        let body = self.state.object(object)?;
-        (!body.archived).then(|| self.canonical(named))
+        let object = super::limits::writer_object(self.state, named)?;
+        let body = self.state.object(&object)?;
+        (!body.archived)
+            .then(|| self.state.handle(&object))
+            .flatten()
+    }
+
+    /// **What a thing holds, with its manager and operator as the handles they answer
+    /// to now**: a value filed as an id is served as the handle behind it.
+    fn held_by(&self, object: &ObjectId) -> BTreeMap<String, String> {
+        memory::with_manager_served(&self.state.fields_served(object, self.declared), |stored| {
+            self.state
+                .handle(&ObjectId(stored.to_string()))
+                .unwrap_or_else(|| stored.clone())
+        })
     }
 
     pub(super) fn fold(&self, handle: &EntityId) -> BTreeMap<String, String> {
         self.state
             .resolve(handle.as_str())
-            .map(|object| self.state.fields(object, self.declared))
+            .map(|object| self.held_by(object))
             .unwrap_or_default()
     }
 
@@ -79,7 +91,7 @@ impl<'a> Chart<'a> {
     fn has_reports(&self, subject: &EntityId) -> bool {
         self.state.standing_objects().any(|object| {
             self.state.handle_of(object).as_ref() != Some(subject)
-                && memory::reports_to(&self.state.fields(object, self.declared), subject)
+                && memory::reports_to(&self.held_by(object), subject)
         })
     }
 
@@ -90,8 +102,7 @@ impl<'a> Chart<'a> {
             .state
             .standing_objects()
             .filter_map(|object| {
-                self.state
-                    .fields(object, self.declared)
+                self.held_by(object)
                     .get(REPORTS_TO)
                     .and_then(|value| memory::manager_in(value))
             })
@@ -119,7 +130,10 @@ impl<'a> Chart<'a> {
                     shape == EdgeShape::Connection.as_token()
                         && self.state.survivor(object) == self.state.survivor(home)
                 });
-                let by_itself = self.writer_of(record) == Some(self.canonical(&bot));
+                // A thought is a claim the bot wrote itself: one no bot is known to
+                // have written is its own.
+                let by_itself =
+                    !super::limits::record_by_another(self.state, &claim.home, record, self.runs);
                 if points_at_it
                     && by_itself
                     && bot.kind() == Some(EntityKind::BOT)
@@ -140,7 +154,7 @@ impl<'a> Chart<'a> {
             let streams = self.state.streams_written_by(record_id);
             let sets_a_guarded_key = streams.iter().any(|(object, key)| {
                 self.state.survivor(object) == self.state.survivor(home)
-                    && GUARDED_KEYS.iter().any(|rule| rule.key == key.0)
+                    && memory::ceiling_keys().any(|rule| rule.key == key.0)
             });
             let takes_no_slot = streams
                 .iter()
@@ -164,7 +178,11 @@ impl<'a> Chart<'a> {
         home: &ObjectId,
         named: Option<EntityId>,
     ) -> Lineage {
-        let above = self.chain_above(subject);
+        // A request is judged by its target's chain, not its own.
+        let above = self.chain_above(&memory::bot_request::chain_start(
+            subject,
+            &self.fold(subject),
+        ));
         let above_named = named
             .as_ref()
             .map(|manager| self.chain_above(manager))

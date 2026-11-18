@@ -1,7 +1,7 @@
 //! Compose a write result and its links from the same stored field values.
 
 use super::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(super) struct ServedFields {
     pub(super) values: BTreeMap<String, String>,
@@ -9,16 +9,6 @@ pub(super) struct ServedFields {
 }
 
 impl DoltMemory {
-    pub(super) async fn read_write_fields(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        record: &Fact,
-    ) -> Result<(ServedFields, BTreeSet<String>, BTreeSet<String>), MemoryError> {
-        let (fields, sets, reaching) =
-            Self::fields_and_sets_of(tx, &record.home, &record.id).await?;
-        Ok((self.serve_write_fields(tx, fields).await?, sets, reaching))
-    }
-
     pub(super) async fn serve_written_fields(
         &self,
         tx: &mut Transaction<'_, MySql>,

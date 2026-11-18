@@ -97,10 +97,9 @@ async fn compare(merged: bool) {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
+    // The edits are decided over the State a writer holds, so the writes pass through
+    // a writer and the reads below ask the store under it.
+    let (memory, store) = crate::testing::through_a_writer(&pool).await;
 
     let homer = thing(&memory, "person:homer", "Homer").await;
     let marge = thing(&memory, "person:marge", "Marge").await;
@@ -230,18 +229,13 @@ async fn compare(merged: bool) {
             .written()
             .expect("the rename lands");
     }
-    // An archive is decided over the claims State a writer holds, so it is made
-    // through the fold of a store whose claims are imported.
-    crate::testing::import_claims_now(&pool).await;
-    let writing = crate::fold::Folded::new(std::sync::Arc::new(
-        DoltMemory::open(pool.clone()).journaled(),
-    ));
-    writing.rebuild().await.expect("the image fills");
-    writing
+    memory
         .archive_entity(&krusty, "off the air", None)
         .await
         .expect("the archive lands");
 
+    // Every write above went through the writer; the checks read the store itself.
+    let memory = store;
     let read = memory.import_rows().await.expect("the reader reads");
     assert!(read.findings.is_empty(), "{:?}", read.findings);
     let events = import::import(&read.rows).expect("the rows map");

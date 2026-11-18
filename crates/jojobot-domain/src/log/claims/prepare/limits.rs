@@ -261,8 +261,18 @@ pub(super) fn record_by_another(
         _ => record.first_run.as_ref().and_then(|run| runs.get(run)),
     };
     writer
-        .and_then(|bot| state.resolve(bot.as_str()))
-        .is_some_and(|bot| bot != state.survivor(home))
+        .and_then(|bot| writer_object(state, bot))
+        .is_some_and(|bot| state.survivor(&bot) != state.survivor(home))
+}
+
+/// **The object a writer is**: a writer is kept as the id its bot is filed under or
+/// as a handle.
+pub(super) fn writer_object(state: &State, named: &memory::EntityId) -> Option<ObjectId> {
+    let filed = ObjectId(named.0.clone());
+    match state.object(&filed) {
+        Some(_) => Some(filed),
+        None => state.resolve(named.as_str()).cloned(),
+    }
 }
 
 /// **The thoughts a thing keeps that count against its room**: live claims that

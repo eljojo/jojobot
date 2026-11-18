@@ -1108,8 +1108,8 @@ async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor()
 /// folded into each other, or a claim served from itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
+    use jojobot_domain::memory::NewFact;
     use jojobot_domain::memory::testing::contract::state;
-    use jojobot_domain::memory::{FactPatch, NewFact};
     use std::collections::BTreeMap;
 
     let mut world = world("merge-loop").await;
@@ -1266,14 +1266,16 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
         let (memory, held) = (memory.clone(), held.clone());
         world
             .job(async move {
+                // An edit is decided over the State, which holds no loop the rows
+                // hold, so the write that meets the damage here is the one that
+                // still reads the rows.
                 memory
-                    .update_fact(
+                    .retract(
                         &held,
-                        FactPatch {
-                            content: Some("a revision the loop refuses".into()),
-                            ..FactPatch::default()
-                        },
+                        Some("a retraction the loop refuses"),
+                        date(2026, 9, 1),
                         &EntityId(jojobot_domain::memory::ASSISTANT.into()),
+                        None,
                     )
                     .await
             })
@@ -1284,7 +1286,7 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
             &refused,
             Err(jojobot_domain::memory::MemoryError::StoredDamage { .. })
         ),
-        "a claim served from itself refuses the revision as damage in the store: {refused:?}"
+        "a claim served from itself refuses the write as damage in the store: {refused:?}"
     );
     let mut tx = world.store.begin().await.expect("a transaction");
     let walked = DoltMemory::served_address(&mut tx, &alpha_key, held.local.as_str()).await;

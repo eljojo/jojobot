@@ -59,6 +59,7 @@ fn request(address: &str, patch: FactPatch) -> PatchRequest {
             run: None,
             aged_before: None,
         },
+        lease: None,
     }
 }
 

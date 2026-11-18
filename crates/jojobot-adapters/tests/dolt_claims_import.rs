@@ -1833,19 +1833,31 @@ async fn claims_import_carries_a_reference_and_a_mark_at_names_nothing_holds() {
         .written()
         .expect("not blocked")
         .address();
-    memory
-        .update_fact(
-            &summary,
-            jojobot_domain::memory::FactPatch {
-                stands_for: Some(vec![source]),
-                ..Default::default()
-            },
-            &EntityId("bot:sigma".into()),
-        )
+    // The mark is written as a store an older build filled holds it: an edit is
+    // decided over the State a writer holds, and this store has none.
+    let home: String = sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
+        .bind(summary.home.as_str())
+        .fetch_one(&pool)
         .await
-        .expect("the mark lands")
-        .written()
-        .expect("not blocked");
+        .expect("the thing has a key");
+    sqlx::query(
+        "INSERT INTO fact_stands_for (fact_home, fact_id, ordinal, source_home, source_id)
+         VALUES (?, ?, 0, ?, ?)",
+    )
+    .bind(&home)
+    .bind(summary.local.as_str())
+    .bind(&home)
+    .bind(source.local.as_str())
+    .execute(&pool)
+    .await
+    .expect("the mark is stored");
+    sqlx::query("UPDATE fact_write SET stands_for = ? WHERE entity = ? AND fact_id = ?")
+        .bind(format!("[[\"{home}\",\"{}\"]]", source.local.as_str()))
+        .bind(&home)
+        .bind(summary.local.as_str())
+        .execute(&pool)
+        .await
+        .expect("the write keeps the mark");
     for statement in [
         "UPDATE fact_event_ref SET entity = 'person:ralph'",
         "UPDATE fact_stands_for SET source_home = 'person:moe'",

@@ -31,6 +31,10 @@ impl DoltMemory {
     ) -> Result<(), MemoryError> {
         // The label each claim is stored under, for the claims this batch writes.
         let mut labels: BTreeMap<RecordId, String> = BTreeMap::new();
+        // Where the rows of a revised claim are filed: a merge leaves them at the key
+        // the claim was made under and maps them to the survivor, which is where the
+        // State serves the claim.
+        let mut filed: BTreeMap<RecordId, FactAddress> = BTreeMap::new();
         for event in events {
             let session = event.run.as_ref().map(|run| run.0.as_str());
             let bot = match &event.actor {
@@ -54,7 +58,15 @@ impl DoltMemory {
                 }
                 ClaimEvent::RecordRevised { record, claim } => {
                     let place = place_of(places, record)?;
-                    let fact = fact_of(seam, claim);
+                    let mut fact = fact_of(seam, claim);
+                    let served = FactAddress::new(fact.home.clone(), fact.id.clone());
+                    let stored = self.stored_address_of(tx, &served).await?.unwrap_or(served);
+                    (fact.home, fact.subject, fact.id) = (
+                        stored.home.clone(),
+                        stored.home.clone(),
+                        stored.local.clone(),
+                    );
+                    filed.insert(record.clone(), stored);
                     Self::write_fact_row(tx, &fact).await?;
                     Self::insert_fact_write(tx, &fact, place, &moment, session, bot.as_ref())
                         .await?;
@@ -83,11 +95,14 @@ impl DoltMemory {
                             })?,
                     };
                     let place = place_of(places, record)?;
+                    let filed_at = filed.get(record);
                     let value = match write {
                         FieldValue::Set(value) => Some(filed_value(seam, value)),
                         FieldValue::Clear | FieldValue::Removed => None,
                     };
-                    let thing = storage_key(seam, subject);
+                    let thing =
+                        filed_at.map_or_else(|| storage_key(seam, subject), |at| at.home.clone());
+                    let label = filed_at.map_or(label, |at| at.local.as_str().to_string());
                     Self::insert_field_write(
                         tx,
                         &thing,
@@ -131,7 +146,7 @@ fn place_of(places: &BTreeMap<RecordId, i64>, record: &RecordId) -> Result<i64, 
 /// its own id. A record the build supplies has no row, so the rows file it by the
 /// handle it answers to, as the import and the companion claim do; the State names
 /// it by its permanent supply identity, which no row reader looks for.
-fn storage_key_in(state: &State, object: &ObjectId) -> EntityId {
+pub(super) fn storage_key_in(state: &State, object: &ObjectId) -> EntityId {
     match object.0.strip_prefix(SUPPLY_PREFIX) {
         Some(first_handle) => state
             .handle(object)

@@ -1230,6 +1230,11 @@ impl State {
         state
     }
 
+    /// **The object a spelling was bound to**, before any merge is followed.
+    pub fn address_object(&self, address: &str) -> Option<&ObjectId> {
+        self.addresses.get(address)
+    }
+
     /// **The object a spelling answers to**, following a merge to its survivor.
     pub fn resolve(&self, address: &str) -> Option<&ObjectId> {
         self.addresses

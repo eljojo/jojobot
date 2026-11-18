@@ -15,6 +15,7 @@
 pub(crate) mod claims_capture;
 pub mod claims_import;
 pub mod claims_log;
+pub(crate) mod claims_patch;
 pub mod deferred_counts;
 pub mod dolt;
 pub mod dolt_log;

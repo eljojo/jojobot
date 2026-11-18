@@ -11,8 +11,8 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::owned::{Provision, Provisions};
 use jojobot_domain::memory::{
-    EntityId, EntityKind, FactAddress, FactPatch, Memory, MemoryError, NewEntity, NewFact,
-    Override, Provenance,
+    EntityId, EntityKind, FactAddress, Memory, MemoryError, NewEntity, NewFact, Override,
+    Provenance,
 };
 use sqlx::MySqlPool;
 
@@ -201,6 +201,43 @@ async fn rename(memory: &dyn Memory, from: &EntityId, to: &str) -> EntityId {
     to
 }
 
+/// **A mark written as the deployed build's store holds it.** An edit is decided over
+/// the State a writer holds, and this store has none, so the rows are written by hand.
+/// A record the build supplies has no row: it is filed under its handle.
+async fn marked(pool: &MySqlPool, claim: &FactAddress, stands_for: &FactAddress) {
+    let key_of = |handle: String| async move {
+        sqlx::query_scalar::<_, String>("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
+            .bind(handle.clone())
+            .fetch_optional(pool)
+            .await
+            .expect("the key reads")
+            .unwrap_or(handle)
+    };
+    let home = key_of(claim.home.to_string()).await;
+    let source_home = key_of(stands_for.home.to_string()).await;
+    sqlx::query(
+        "INSERT INTO fact_stands_for (fact_home, fact_id, ordinal, source_home, source_id)
+         VALUES (?, ?, 0, ?, ?)",
+    )
+    .bind(&home)
+    .bind(claim.local.as_str())
+    .bind(&source_home)
+    .bind(stands_for.local.as_str())
+    .execute(pool)
+    .await
+    .expect("the mark is stored");
+    sqlx::query("UPDATE fact_write SET stands_for = ? WHERE entity = ? AND fact_id = ?")
+        .bind(format!(
+            "[[\"{source_home}\",\"{}\"]]",
+            stands_for.local.as_str()
+        ))
+        .bind(&home)
+        .bind(claim.local.as_str())
+        .execute(pool)
+        .await
+        .expect("the write keeps the mark");
+}
+
 /// **A write's references and marks are kept as text that holds storage keys**,
 /// so the adoption of a handle the build stopped supplying moves them with every
 /// other column that holds the handle. Read back after a rename, the write
@@ -212,7 +249,6 @@ async fn an_adoption_moves_the_references_and_marks_a_write_kept_onto_the_badge(
     let retired = EntityId("view:contract-retired".into());
     let writer = DoltMemory::open(pool.clone())
         .knowing(Provisions::new(vec![supplied_view(&retired, "Retired")]));
-    let caller = EntityId("bot:sigma".into());
 
     // The build supplies the view and the operator writes on it: a claim filed
     // under the handle's own text, and a claim of another thing that points at it
@@ -229,19 +265,7 @@ async fn an_adoption_moves_the_references_and_marks_a_write_kept_onto_the_badge(
         .written()
         .expect("not blocked")
         .address();
-    writer
-        .update_fact(
-            &pointing,
-            FactPatch {
-                stands_for: Some(vec![on_view.clone()]),
-                ..Default::default()
-            },
-            &caller,
-        )
-        .await
-        .expect("update_fact ok")
-        .written()
-        .expect("not blocked");
+    marked(&pool, &pointing, &on_view).await;
 
     // The control is a thing that was never supplied, pointed at the same way.
     let plain = thing(&writer, "person:homer", "Homer", None).await;
@@ -256,19 +280,7 @@ async fn an_adoption_moves_the_references_and_marks_a_write_kept_onto_the_badge(
         .written()
         .expect("not blocked")
         .address();
-    writer
-        .update_fact(
-            &pointing_plain,
-            FactPatch {
-                stands_for: Some(vec![on_plain.clone()]),
-                ..Default::default()
-            },
-            &caller,
-        )
-        .await
-        .expect("update_fact ok")
-        .written()
-        .expect("not blocked");
+    marked(&pool, &pointing_plain, &on_plain).await;
 
     // A later build stops supplying the view; the boot adopts its handle.
     writer

@@ -164,11 +164,14 @@ fn claim(handle: &str, content: &str) -> NewFact {
 #[tokio::test]
 async fn a_memory_write_dropped_after_the_store_committed_leaves_the_image_correct() {
     jojobot_domain::memory::kinds::load_shipped();
-    every_memory_write_dropped(Arc::new(InMemoryMemory::booted())).await;
+    every_memory_write_dropped(Arc::new(InMemoryMemory::booted()), true).await;
 }
 
 /// The memory table over any store: every verb dropped after it committed.
-async fn every_memory_write_dropped(store: Arc<dyn Memory>) {
+/// `edits` says whether the store can edit a claim the table captured: the real
+/// store decides an edit over the State a writer holds, which a store the table
+/// writes bare does not fill.
+async fn every_memory_write_dropped(store: Arc<dyn Memory>, edits: bool) {
     let counted = Arc::new(Counted::new(store.clone()));
     let folded = Folded::new(counted.clone());
     folded.rebuild().await.expect("the image loads");
@@ -222,19 +225,29 @@ async fn every_memory_write_dropped(store: Arc<dyn Memory>) {
     .await;
 
     let held = row.say("work:gamma", "gamma is under way").await;
-    row.dropped(
-        "update_fact",
-        folded.update_fact(
-            &held.address(),
-            state_patch(FactPatch {
-                content: Some("gamma is nearly done".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            }),
-            &caller,
-        ),
-    )
-    .await;
+    if edits {
+        row.dropped(
+            "update_fact",
+            folded.update_fact(
+                &held.address(),
+                state_patch(FactPatch {
+                    content: Some("gamma is nearly done".into()),
+                    provenance: Some(Provenance::Inference),
+                    ..Default::default()
+                }),
+                &caller,
+            ),
+        )
+        .await;
+    } else {
+        // A claim added where the edit would have been made, so the write after the
+        // dropped one is followed as it is on the fake.
+        row.dropped(
+            "capture",
+            folded.capture(claim("work:gamma", "gamma is nearly done")),
+        )
+        .await;
+    }
 
     let doomed = row.say("person:bart", "bart wrote it down wrong").await;
     row.dropped(
@@ -887,19 +900,7 @@ mod over_the_real_store {
         jojobot_domain::memory::kinds::load_shipped();
         crate::testing::import_claims_now(&pool).await;
         let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
-        // The State holds the declarations the store holds, as a boot leaves it.
-        crate::claims_import::reconcile_supply_list_once(
-            &crate::writer::Writer::default(),
-            &pool,
-            &jojobot_domain::memory::owned::Provisions::default(),
-            &store.declared_types().await.expect("the types read"),
-            &[],
-            jiff::Timestamp::from_second(1_700_000_100).expect("a moment"),
-            jiff::civil::date(2026, 3, 9),
-        )
-        .await
-        .expect("the declarations are appended");
-        every_memory_write_dropped(store).await;
+        every_memory_write_dropped(store, false).await;
         server.stop().await;
     }
 

@@ -245,13 +245,31 @@ fn marked_value(state: &State, value: &str, reference: bool) -> String {
             let item = item.trim();
             let names_a_thing =
                 memory::validate_subject(&memory::EntityId(item.to_string())).is_ok() || reference;
-            match state.resolve(item) {
+            match object_named(state, item) {
                 Some(object) if names_a_thing => memory::marked_stored_handle(&object.0),
                 _ => item.to_string(),
             }
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// **The object a name answers to in a field's value**: the handle it wears, the
+/// permanent id it is filed under, or a number held under a collection. A handle it
+/// wore stays refused.
+fn object_named(state: &State, name: &str) -> Option<ObjectId> {
+    if let Some(object) = state.resolve(name) {
+        return Some(object.clone());
+    }
+    let filed = ObjectId(name.to_string());
+    if state.object(&filed).is_some() {
+        return Some(state.survivor(&filed).clone());
+    }
+    let spelled = EntityId(name.to_string());
+    memory::numbered::numbered_handle(&spelled)?;
+    state
+        .resolved_entity(&spelled)
+        .and_then(|found| state.resolve(found.id.as_str()).cloned())
 }
 
 /// The reference keys of a write's fields, and the objects each key points at.
@@ -267,7 +285,7 @@ fn field_links(
     fields: &BTreeMap<String, String>,
 ) -> Result<FieldLinks, Refusal> {
     for (name, refusal) in memory::lone_reference_names(fields, declared) {
-        if state.resolve(name).is_none() {
+        if object_named(state, name).is_none() {
             return Err(Refusal::Malformed(match refusal {
                 MemoryError::InvalidFact(words) => words,
                 other => other.to_string(),
@@ -289,12 +307,11 @@ fn field_links(
             named = value
                 .split(',')
                 .map(|item| item.trim().to_string())
-                .filter(|item| state.resolve(item).is_some())
+                .filter(|item| object_named(state, item).is_some())
                 .collect();
         }
         for item in named {
-            let object = state
-                .resolve(&item)
+            let object = object_named(state, &item)
                 .ok_or_else(|| Refusal::UnknownFieldTarget(item.clone()))?;
             targets.entry(key.clone()).or_default().push(object.clone());
         }

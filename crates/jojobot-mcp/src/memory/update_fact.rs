@@ -602,21 +602,6 @@ impl Jojobot {
         } else {
             None
         };
-        // **An edit of a bot request's spec is made under the request's lock**, from
-        // the read of the highest generation to the write, unless one of the locks
-        // above already holds that subject (the lock is not re-entrant).
-        // **Let go once the store edit has landed**, before any step that edits
-        // the same request again: the review mark of an archive by defrag does,
-        // and would wait on this lock for ever.
-        // TEMPORARY(9.3.4) `q-934-jobless-writes-decided-by-old-route`:
-        // prepare in the one writer replaces it.
-        let mut spec_lock = match (&placing, &list_lock) {
-            (None, None) => match self.hold_for_a_request_spec(&address.home).await {
-                Ok(guard) => guard,
-                Err(e) => return memory_declined("update_fact", e),
-            },
-            _ => None,
-        };
         let dropped_keys = match self
             .drop_read_keys(
                 &address.home,
@@ -746,7 +731,6 @@ impl Jojobot {
         // **A write of a bot request's spec raises its generation.** The store's
         // check of the edit leaves the generation to jojobot, so a caller's own
         // copy is refused here, on the key alone.
-        let mut generation_claim: Option<jojobot_domain::memory::NewFact> = None;
         if jojobot_domain::memory::bot_request::is_request(&address.home) {
             let generation = jojobot_domain::memory::bot_request::GENERATION;
             // **A clear of the generation is a write of it**: the next spec write
@@ -772,28 +756,12 @@ impl Jojobot {
                     return Ok(refused);
                 }
             }
-            if matches!(
+            // **An archive takes the claim's keys off the thing**, so the number rides
+            // on a live claim the writer's decision adds in the same act.
+            if !matches!(
                 args.status.as_deref().map(parse_status),
                 Some(Ok(FactStatus::Archived))
             ) {
-                // **An archive takes the claim's keys off the thing, so the number
-                // rides on a live claim written in the same act**, never on the
-                // archived revision: its keys would leave the thing with it.
-                // TEMPORARY(9.3.4) `q-934-jobless-writes-decided-by-old-route`:
-                // prepare in the one writer writes both.
-                match self.generation_a_withdrawal_makes(&address).await {
-                    Ok(Some(number)) => {
-                        generation_claim = Some(Self::generation_claim(
-                            &address.home,
-                            number,
-                            self.dated(None, args.sid.as_deref()).await?,
-                            caller.sid.as_str(),
-                        ));
-                    }
-                    Ok(None) => {}
-                    Err(e) => return memory_declined("update_fact", e),
-                }
-            } else {
                 let held = match self.memory.fields(&address.home).await {
                     Ok(held) => held,
                     Err(e) => return memory_declined("update_fact", e),
@@ -1126,7 +1094,6 @@ impl Jojobot {
             &caller.bot,
             override_token.as_deref(),
             override_reason.as_deref(),
-            generation_claim,
         );
         let writing = match &move_plan {
             Some(plan) => {
@@ -1219,7 +1186,6 @@ impl Jojobot {
                 // them have been made.
                 drop(placing.take());
                 drop(list_lock.take());
-                drop(spec_lock.take());
                 let marked = if defrag_archive {
                     let marked = self
                         .mark_what_defrag_archived(&fact.subject, args.sid.clone())

@@ -88,6 +88,10 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     let resolved = jojobot::wiring::open_provisioned(bare, supplied.clone())
         .await
         .expect("the build's provisions do not collide with an empty store");
+    // The boot imports the claims and then journals the store; an edit is decided over
+    // the State that holds, so the case boots as the binary does.
+    jojobot_adapters::testing::import_claims_supplying(server.pool(), &supplied).await;
+    counted.start_journaling();
     let (_folded, indexed) = jojobot::wiring::assemble_memory(resolved.clone(), supplied.clone())
         .await
         .expect("the index opens");

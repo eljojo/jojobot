@@ -4,21 +4,19 @@
 //! check stops naming it; the same name on the current write is damage.
 
 use jiff::civil::date;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt::storage_check::DoltStorageCheck;
+use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::types::{DeclaredType, Field};
 use jojobot_domain::memory::{EntityId, EntityKind, FactPatch, Memory, NewEntity, NewFact};
 use jojobot_domain::storage_check::{StorageCheck, StorageClass};
 
-async fn a_store(label: &str) -> (sqlx::MySqlPool, DoltMemory) {
+async fn a_store(label: &str) -> (sqlx::MySqlPool, Folded) {
     let pool = shared_database(label).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
+    // An edit is decided over the State a writer holds, so the writes pass through one.
+    let (memory, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
     memory
         .declare_type(
             DeclaredType::new(
@@ -32,7 +30,7 @@ async fn a_store(label: &str) -> (sqlx::MySqlPool, DoltMemory) {
     (pool, memory)
 }
 
-async fn thing(memory: &DoltMemory, handle: &str, name: &str) -> EntityId {
+async fn thing(memory: &Folded, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
     memory
         .add_entity(NewEntity::new(id.clone(), name, "fixture"))
@@ -54,7 +52,7 @@ async fn badge_of(pool: &sqlx::MySqlPool, handle: &str) -> String {
 /// A work item given a line through the verbs, then damaged the way an old build
 /// left it: the stored value and its link hold the bare name. Answers the claim.
 async fn bare_line(
-    memory: &DoltMemory,
+    memory: &Folded,
     pool: &sqlx::MySqlPool,
     work: (&str, &str),
     bot: &EntityId,

@@ -31,17 +31,26 @@ async fn world(name: &str) -> (Scratch, Dolt, DoltMemory, Writer, sqlx::MySqlPoo
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
-    memory
-        .add_entity(NewEntity::new(
-            EntityId("person:homer".into()),
-            "Homer",
-            "fixture",
-        ))
-        .await
-        .expect("add")
-        .written()
-        .expect("written");
-    (scratch, server, memory.journaled(), Writer::default(), pool)
+    // The thing is added by the writer, so the State holds it: an edit is decided
+    // over the State and finds nothing a bare add left behind.
+    let memory = memory.journaled();
+    let writer = Writer::default();
+    let adding = memory.clone();
+    writer
+        .run(async move {
+            adding
+                .add_entity(NewEntity::new(
+                    EntityId("person:homer".into()),
+                    "Homer",
+                    "fixture",
+                ))
+                .await
+                .expect("add")
+                .written()
+                .expect("written");
+        })
+        .await;
+    (scratch, server, memory, writer, pool)
 }
 
 async fn as_request<T: Send + 'static>(
@@ -180,8 +189,9 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
         .read_from(Position(0), 10)
         .await
         .unwrap();
-    // The first batch is the import the world opened with.
-    assert_eq!(batches.len(), 3, "one batch for each request");
+    // The import the world opened with, the thing the world added, and one batch
+    // for each request.
+    assert_eq!(batches.len(), 4, "one batch for each request");
     writer.drain().await;
     server.stop().await;
 }
@@ -1109,14 +1119,19 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
                     ..Default::default()
                 };
                 patch.derived = patch.fields.keys().cloned().collect();
-                memory
-                    .update_fact_with_claim(
+                let job = jojobot_domain::log::claims::job::test_job(
+                    &jojobot_domain::actor::Actor::Bot(bot.clone()),
+                );
+                jojobot_domain::log::claims::job::within(
+                    job,
+                    memory.update_fact_with_claim(
                         &claimed,
                         patch,
                         &bot,
                         NewFact::about(role, "delta renews the role", date(2026, 9, 1)),
-                    )
-                    .await
+                    ),
+                )
+                .await
             })
             .await
     };

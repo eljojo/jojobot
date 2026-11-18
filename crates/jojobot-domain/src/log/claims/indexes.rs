@@ -405,6 +405,41 @@ impl State {
         })
     }
 
+    /// **The claim an address minted before a merge names**: the label a merge gave
+    /// the claim it moved, when the spelling is a folded thing's and the merge listed
+    /// that label. Asked by a write: an edit through the address a claim was made
+    /// under changes that claim, not the survivor's own claim at the same label.
+    /// `None` when no merge listed it, and the plain reading stands.
+    pub fn claim_at_before_merges(&self, address: &str) -> Option<Located> {
+        let (spelling, label) = address.rsplit_once('#')?;
+        let named = match self.addresses.get(spelling) {
+            Some(object) => object,
+            None => self.retired_addresses.get(spelling)?,
+        };
+        let mut at = named.clone();
+        let mut label = label.to_string();
+        let mut moved = false;
+        while let Some(entry) = self.merge_log.iter().find(|entry| entry.folded == at) {
+            if let Some((_, new)) = entry.relabelled.iter().find(|(old, _)| *old == label) {
+                label = new.clone();
+                moved = true;
+            }
+            at = entry.survivor.clone();
+        }
+        if !moved {
+            return None;
+        }
+        let record = self
+            .indexes
+            .labels
+            .get(&(self.survivor(&at).clone(), label))?;
+        let home = self.survivor(&self.records.get(record)?.claim.home).clone();
+        Some(Located {
+            record: record.clone(),
+            home,
+        })
+    }
+
     // The hooks `apply` calls. Each keeps the maps above with the change.
 
     pub(super) fn index_object(
