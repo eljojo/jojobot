@@ -27,65 +27,77 @@ test_file_bytes = 100000
 # unsettled (the end state has not decided; the projection shows it both ways). A
 # path counts for the first entry that matches it, so an exception goes above its pool.
 #
-# Every entry below is `delete`. The parts that move (memory admission, mail and
-# sessions) are not named yet, so the plan projection counts their lines as gone.
-# The `Mentioning` wrapper has no entry: it shares its files with code that stays,
-# and the bar counts whole files.
+# The fates are the architect's ruling: no 9.3.4 path is a whole-file move, so a
+# `move` entry names a pool whose lines go to another place, and `unsettled` a
+# pool the end state has not decided. The projection counts an `unsettled` pool
+# as gone and as kept, so it is a bracket. The `Mentioning` wrapper,
+# `fold/uncertain.rs`, `observe.rs` and `counted*` have no entry: the wrapper
+# shares its files with code that stays, and the bar counts whole files.
 
 [series]
 base = "deploy-9.2.4"
 
 [[retirement]]
-paths = ["crates/jojobot-adapters/src/dolt/memory/import_rows.rs"]
+paths = ["crates/jojobot-adapters/src/dolt/memory/import_rows.rs", "crates/jojobot-adapters/src/dolt/memory/adopt.rs"]
 step = "9.3.10"
 fate = "delete"
 
 [[retirement]]
-paths = ["crates/jojobot-adapters/src/dolt/memory.rs", "crates/jojobot-adapters/src/dolt/memory/*"]
-step = "9.3.5"
+paths = ["crates/jojobot-adapters/src/fold.rs", "crates/jojobot-adapters/src/fold/mail.rs", "crates/jojobot-adapters/src/fold_image*", "crates/jojobot-adapters/src/fold_rails_image*"]
+step = "9.3.6"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-adapters/src/fold/sessions.rs"]
+step = "9.3.7"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-adapters/src/observe/memory.rs", "crates/jojobot-adapters/src/observe/mailboxes.rs"]
+step = "9.3.6"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-adapters/src/observe/sessions.rs", "crates/jojobot-adapters/src/search/decorators.rs"]
+step = "9.3.7"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-domain/src/session/testing*"]
+step = "9.3.7"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-domain/src/memory/testing/fake*", "crates/jojobot-domain/src/mailbox/testing.rs", "crates/jojobot-domain/src/memory/testing/contract*", "crates/jojobot-adapters/tests/dolt_*"]
+step = "9.3.6"
+fate = "delete"
+
+[[retirement]]
+paths = ["crates/jojobot-forward/*"]
+step = "9.3.8"
 fate = "delete"
 
 [[retirement]]
 paths = ["crates/jojobot-adapters/src/dolt/mailboxes*"]
 step = "9.3.6"
-fate = "delete"
+fate = "move"
 
 [[retirement]]
-paths = ["crates/jojobot-adapters/src/dolt/sessions*", "crates/jojobot-adapters/src/dolt/requests*"]
+paths = ["crates/jojobot-adapters/src/dolt/sessions*"]
 step = "9.3.7"
-fate = "delete"
+fate = "move"
 
 [[retirement]]
-paths = ["crates/jojobot-domain/src/memory/testing/fake*", "crates/jojobot-domain/src/mailbox/testing.rs", "crates/jojobot-domain/src/session/testing.rs"]
-step = "9.3.8"
-fate = "delete"
+paths = ["crates/jojobot-adapters/src/dolt/memory.rs", "crates/jojobot-adapters/src/dolt/memory/*"]
+step = "9.3.6"
+fate = "unsettled"
 
 [[retirement]]
-paths = ["crates/jojobot-domain/src/memory/testing/contract*"]
-step = "9.3.8"
-fate = "delete"
-
-[[retirement]]
-paths = ["crates/jojobot-adapters/tests/dolt_*"]
-step = "9.3.8"
-fate = "delete"
-
-[[retirement]]
-paths = ["crates/jojobot-adapters/src/fold*"]
-step = "9.3.8"
-fate = "delete"
+paths = ["crates/jojobot-adapters/src/dolt/requests*"]
+step = "9.3.10"
+fate = "unsettled"
 
 [[retirement]]
 paths = ["crates/jojobot-adapters/src/provisioned*"]
 step = "9.3.5"
-fate = "delete"
-
-[[retirement]]
-paths = ["crates/jojobot-adapters/src/observe*", "crates/jojobot-adapters/src/counted*"]
-step = "9.3.8"
-fate = "delete"
-
-[[retirement]]
-paths = ["crates/jojobot-adapters/src/search/decorators.rs", "crates/jojobot-forward/*"]
-step = "9.3.8"
-fate = "delete"
+fate = "unsettled"

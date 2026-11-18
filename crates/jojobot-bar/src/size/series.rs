@@ -735,25 +735,32 @@ mod optional;
         let text = include_str!("../../../../size-ratchet.toml");
         let series = parse(text).unwrap().unwrap();
         let a = "crates/jojobot-adapters/src";
+        let d = "crates/jojobot-domain/src";
         let now = held(&[
             (&format!("{a}/dolt/memory/import_rows.rs"), 7),
+            (&format!("{a}/dolt/memory/adopt.rs"), 2),
             (&format!("{a}/dolt/memory.rs"), 100),
             (&format!("{a}/dolt/memory/writer.rs"), 30),
             (&format!("{a}/dolt/mailboxes.rs"), 5),
             (&format!("{a}/dolt/mailboxes/push_rows.rs"), 4),
             (&format!("{a}/dolt/sessions.rs"), 3),
             (&format!("{a}/dolt/requests.rs"), 2),
-            ("crates/jojobot-domain/src/mailbox/testing.rs", 11),
-            (
-                "crates/jojobot-domain/src/memory/testing/contract/app.rs",
-                6,
-            ),
+            (&format!("{d}/mailbox/testing.rs"), 11),
+            (&format!("{d}/memory/testing/contract/app.rs"), 6),
+            (&format!("{d}/memory/testing/fake/x.rs"), 5),
+            (&format!("{d}/session/testing.rs"), 4),
             ("crates/jojobot-adapters/tests/dolt_x.rs", 8),
             (&format!("{a}/fold.rs"), 2),
-            (&format!("{a}/fold_battery.rs"), 3),
-            (&format!("{a}/fold/x.rs"), 4),
+            (&format!("{a}/fold/mail.rs"), 3),
+            (&format!("{a}/fold_image_x.rs"), 6),
+            (&format!("{a}/fold/sessions.rs"), 4),
+            (&format!("{a}/fold/uncertain.rs"), 50),
+            (&format!("{a}/fold_battery.rs"), 9),
             (&format!("{a}/provisioned.rs"), 5),
             (&format!("{a}/observe/memory.rs"), 6),
+            (&format!("{a}/observe/mailboxes.rs"), 1),
+            (&format!("{a}/observe/sessions.rs"), 2),
+            (&format!("{a}/observe.rs"), 8),
             (&format!("{a}/counted.rs"), 7),
             (&format!("{a}/search/decorators.rs"), 1),
             ("crates/jojobot-forward/src/lib.rs", 20),
@@ -761,10 +768,17 @@ mod optional;
         ]);
         assert_eq!(
             held_by_entry(&series, &now),
-            vec![7, 130, 9, 5, 11, 6, 8, 9, 5, 13, 21]
+            vec![9, 11, 4, 7, 3, 4, 30, 20, 9, 3, 130, 2, 5]
         );
         let fates: Vec<Fate> = series.retirements.iter().map(|e| e.fate).collect();
-        assert!(fates.iter().all(|fate| *fate == Fate::Delete));
+        let (delete, mv, unsettled) = (Fate::Delete, Fate::Move, Fate::Unsettled);
+        assert_eq!(
+            fates,
+            vec![
+                delete, delete, delete, delete, delete, delete, delete, delete, mv, mv, unsettled,
+                unsettled, unsettled
+            ]
+        );
     }
 
     /// A glob that matches nothing counts 0 without a word, so a typo in the
