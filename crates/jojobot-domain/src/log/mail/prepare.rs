@@ -7,14 +7,16 @@
 
 use jiff::Timestamp;
 
-use super::{BoxId, Cause, MailEvent, Posted, State, To, Transition};
+use super::{BoxId, Cause, MailEvent, Posted, PushEnd, PushOutcome, State, To, Transition};
 use crate::mailbox::guard::{self, Decision};
 use crate::mailbox::{
-    Guarded, Mailbox, MailboxError, MailboxName, Message, MessageId, MessageState, NewMessage,
-    OwnerLookup, StateCounts, SupersedeRefusal, TakenBy, normalize_body, normalize_subject,
-    validate_body, validate_mailbox_name, validate_message_id, validate_sender, validate_subject,
+    Delivered, Delivery, Guarded, Mailbox, MailboxError, MailboxName, Message, MessageId,
+    MessageState, NewMessage, OwnerLookup, Quarantined, StateCounts, SupersedeRefusal, TakenBy,
+    normalize_body, normalize_notes, normalize_subject, refuse_quarantine_of, validate_body,
+    validate_mailbox_name, validate_message_id, validate_notes, validate_sender, validate_subject,
 };
 use crate::memory::EntityId;
+use crate::push::Policy;
 
 /// What a call decided: the events to append, possibly none, and its answer.
 #[derive(Debug, Clone, PartialEq)]
@@ -418,5 +420,341 @@ pub fn prepare_post(
             older: older_closed,
             delivered,
         }),
+    })
+}
+
+// ── reading, closing, setting aside ───────────────────────────────────────────────
+
+/// **A message as the port reads it**, from the State: its state is the one it is served
+/// in (`superseded` while its replacement stands), and the message that replaced it is
+/// named. `None` for a message the State does not hold or one that was set aside.
+pub fn message_view(state: &State, id: &MessageId) -> Option<Message> {
+    let posted = state.posted(id)?;
+    let served = state.served_state(id)?;
+    let (name, _) = state.box_of(&posted.box_id)?;
+    Some(Message {
+        id: id.clone(),
+        mailbox: name.clone(),
+        body: posted.body.clone(),
+        subject: posted.subject.clone(),
+        sender: posted.sender.clone(),
+        sent_at: posted.sent_at,
+        state: served,
+        notes: state.notes(id).map(str::to_string),
+        in_reply_to: posted.in_reply_to.clone(),
+        supersedes: posted.supersedes.clone(),
+        superseded_by: state.replaced_by(id).cloned(),
+        taken_by: state.taken_by(id),
+        sender_mail_waiting_at_send: posted.sender_mail_waiting_at_send,
+        posted_by_session: posted.posted_by_session.clone(),
+    })
+}
+
+fn took(id: &MessageId, box_id: &BoxId, taker: TakenBy, at: Timestamp) -> MailEvent {
+    MailEvent::MessageTransitioned(Transition {
+        message: id.clone(),
+        from: MessageState::New,
+        to: To::Read,
+        by_box: Some(box_id.clone()),
+        taker: Some(taker),
+        notes: None,
+        reason: None,
+        at,
+        cause: Cause::Explicit,
+    })
+}
+
+/// **Take delivery of a box.** Every message the box owes is handed over, oldest first: the
+/// new ones leave `new` for `read` and are recorded as taken the way the caller says, and
+/// the ones a previous read already handed over come again, flagged. A message its sender
+/// replaced before anybody took it is not handed over. A box with nothing new appends
+/// nothing, so a read that finds an empty box costs nothing and owes nothing.
+pub fn prepare_read_box(
+    state: &State,
+    name: &MailboxName,
+    taken_by: TakenBy,
+    at: Timestamp,
+) -> Result<Prepared<Guarded<Delivery>>, MailboxError> {
+    validate_mailbox_name(name)?;
+    let existing: Vec<MailboxName> = state.boxes().map(|(_, held, ..)| held.clone()).collect();
+    if let Decision::Block(candidates) = guard::decide_existing(name, &existing) {
+        return Ok(Prepared::nothing(Guarded::Blocked {
+            attempted: name.clone(),
+            candidates,
+        }));
+    }
+    let box_id = state
+        .box_named(name)
+        .expect("a name that exists names a box");
+    let mut events = Vec::new();
+    let mut messages = Vec::new();
+    for id in state.unprocessed(box_id) {
+        let Some(mut view) = message_view(state, id) else {
+            continue;
+        };
+        let seen_before = view.state == MessageState::Read;
+        if view.state == MessageState::New {
+            events.push(took(id, box_id, taken_by, at));
+            view.state = MessageState::Read;
+            view.taken_by = Some(taken_by);
+        }
+        messages.push(Delivered {
+            message: view,
+            seen_before,
+        });
+    }
+    Ok(Prepared {
+        events,
+        answer: Guarded::Written(Delivery {
+            mailbox: name.clone(),
+            messages,
+        }),
+    })
+}
+
+/// **Take one message by its id.** Only a message nobody has taken moves, and it is
+/// recorded as read by somebody looking. Anything else comes back as it is, flagged as seen.
+pub fn prepare_read_message(
+    state: &State,
+    id: &MessageId,
+    at: Timestamp,
+) -> Result<Prepared<Delivered>, MailboxError> {
+    validate_message_id(id)?;
+    refuse_if_set_aside(state, id)?;
+    let mut view = message_view(state, id).ok_or_else(|| MailboxError::UnknownMessage {
+        attempted: id.to_string(),
+    })?;
+    let seen_before = view.state != MessageState::New;
+    let mut events = Vec::new();
+    if !seen_before {
+        let posted = state.posted(id).expect("a viewed message is held");
+        events.push(took(id, &posted.box_id, TakenBy::Reading, at));
+        view.state = MessageState::Read;
+        view.taken_by = Some(TakenBy::Reading);
+    }
+    Ok(Prepared {
+        events,
+        answer: Delivered {
+            message: view,
+            seen_before,
+        },
+    })
+}
+
+/// **Close messages, all or none.** Each id is judged in the order it is given: it is well
+/// formed, it is not set aside, it exists, and it sits in the box the caller speaks for. One
+/// that fails refuses the whole call and closes none. A message already processed, or one
+/// replaced before it was taken, is left exactly as it is: no event and its notes stay.
+pub fn prepare_process(
+    state: &State,
+    ids: &[MessageId],
+    by: &MailboxName,
+    notes: Option<&str>,
+    at: Timestamp,
+) -> Result<Prepared<Vec<Message>>, MailboxError> {
+    validate_notes(notes)?;
+    let given = normalize_notes(notes);
+    let mut events = Vec::new();
+    let mut answered = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for id in ids {
+        validate_message_id(id)?;
+        refuse_if_set_aside(state, id)?;
+        let view = message_view(state, id).ok_or_else(|| MailboxError::UnknownMessage {
+            attempted: id.to_string(),
+        })?;
+        if &view.mailbox != by {
+            return Err(MailboxError::NotYourMessage {
+                attempted: id.to_string(),
+                mailbox: view.mailbox.as_str().to_string(),
+                by: by.as_str().to_string(),
+            });
+        }
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        if matches!(
+            view.state,
+            MessageState::Processed | MessageState::Superseded
+        ) {
+            answered.push(view);
+            continue;
+        }
+        let posted = state.posted(id).expect("a viewed message is held");
+        events.push(MailEvent::MessageTransitioned(Transition {
+            message: id.clone(),
+            from: view.state,
+            to: To::Processed,
+            by_box: Some(posted.box_id.clone()),
+            taker: None,
+            notes: given.clone(),
+            reason: None,
+            at,
+            cause: Cause::Explicit,
+        }));
+        let mut after = view;
+        after.state = MessageState::Processed;
+        if let Some(text) = &given {
+            after.notes = Some(text.clone());
+        }
+        answered.push(after);
+    }
+    Ok(Prepared {
+        events,
+        answer: answered,
+    })
+}
+
+/// **Set a message aside on purpose.** The caller speaks for the box it sits in; a message
+/// already processed or replaced is refused, because setting one aside would make a
+/// finished record unreadable for good. No verb lifts it.
+pub fn prepare_quarantine(
+    state: &State,
+    id: &MessageId,
+    by: &MailboxName,
+    reason: &str,
+    at: Timestamp,
+) -> Result<Prepared<Quarantined>, MailboxError> {
+    validate_message_id(id)?;
+    refuse_if_set_aside(state, id)?;
+    let view = message_view(state, id).ok_or_else(|| MailboxError::UnknownMessage {
+        attempted: id.to_string(),
+    })?;
+    if &view.mailbox != by {
+        return Err(MailboxError::NotYourMessage {
+            attempted: id.to_string(),
+            mailbox: view.mailbox.as_str().to_string(),
+            by: by.as_str().to_string(),
+        });
+    }
+    refuse_quarantine_of(id, view.state)?;
+    let reason = reason.trim().to_string();
+    let posted = state.posted(id).expect("a viewed message is held");
+    Ok(Prepared {
+        events: vec![MailEvent::MessageTransitioned(Transition {
+            message: id.clone(),
+            from: view.state,
+            to: To::Quarantined,
+            by_box: Some(posted.box_id.clone()),
+            taker: None,
+            notes: None,
+            reason: Some(reason.clone()),
+            at,
+            cause: Cause::Explicit,
+        })],
+        answer: Quarantined {
+            id: id.clone(),
+            mailbox: view.mailbox,
+            by: by.as_str().to_string(),
+            reason,
+            at,
+        },
+    })
+}
+
+// ── pushes ────────────────────────────────────────────────────────────────────────
+
+/// What a due push should do before it is tried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Due {
+    /// Try to send it.
+    Send,
+    /// It is over without being sent: finished, replaced, or past its window.
+    Over(PushEnd),
+}
+
+/// **Decide whether a due push is still owed.** One whose message was finished or replaced
+/// is withdrawn; one found past its window is given up on, not sent late. Either ends the
+/// push with one event; otherwise nothing is appended and the caller sends.
+pub fn prepare_push_start(
+    state: &State,
+    message: &MessageId,
+    at: Timestamp,
+    policy: &Policy,
+) -> Option<Prepared<Due>> {
+    let push = state.push_of(message)?;
+    if push.ended.is_some() {
+        return None;
+    }
+    let deadline = push
+        .first_due
+        .checked_add(policy.window)
+        .unwrap_or(Timestamp::MAX);
+    let end = if at > deadline {
+        Some(PushEnd::Abandoned)
+    } else {
+        match state.served_state(message) {
+            Some(MessageState::Processed | MessageState::Superseded) | None => {
+                Some(PushEnd::Withdrawn)
+            }
+            _ => None,
+        }
+    };
+    Some(match end {
+        Some(outcome) => Prepared {
+            events: vec![MailEvent::PushFinished {
+                message: message.clone(),
+                outcome,
+                at,
+            }],
+            answer: Due::Over(outcome),
+        },
+        None => Prepared::nothing(Due::Send),
+    })
+}
+
+/// **Record how one attempt to send went.** A send that went out ends the push. A failure
+/// is tried again after the policy's wait, never past the end of the window, and ends the
+/// push as abandoned when the window has run out.
+pub fn prepare_push_result(
+    state: &State,
+    message: &MessageId,
+    sent: bool,
+    at: Timestamp,
+    policy: &Policy,
+) -> Option<Prepared<Option<Timestamp>>> {
+    let push = state.push_of(message)?;
+    if push.ended.is_some() {
+        return None;
+    }
+    let attempt = push.attempts + 1;
+    let deadline = push
+        .first_due
+        .checked_add(policy.window)
+        .unwrap_or(Timestamp::MAX);
+    let attempted = |outcome, next_due| MailEvent::PushAttempted {
+        message: message.clone(),
+        attempt,
+        outcome,
+        at,
+        next_due,
+    };
+    let finished = |outcome| MailEvent::PushFinished {
+        message: message.clone(),
+        outcome,
+        at,
+    };
+    if sent {
+        return Some(Prepared {
+            events: vec![attempted(PushOutcome::Sent, None), finished(PushEnd::Sent)],
+            answer: None,
+        });
+    }
+    if at >= deadline {
+        return Some(Prepared {
+            events: vec![
+                attempted(PushOutcome::Failed, None),
+                finished(PushEnd::Abandoned),
+            ],
+            answer: None,
+        });
+    }
+    let next = at
+        .checked_add(policy.delay_after(attempt))
+        .unwrap_or(deadline)
+        .min(deadline);
+    Some(Prepared {
+        events: vec![attempted(PushOutcome::Failed, Some(next))],
+        answer: Some(next),
     })
 }

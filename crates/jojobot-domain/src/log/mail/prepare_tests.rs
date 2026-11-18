@@ -555,3 +555,337 @@ fn a_replacement_posted_into_the_posters_own_box_does_not_deliver_the_message_it
         "the replaced message is never handed over"
     );
 }
+
+// ── reading, closing, setting aside, pushes ───────────────────────────────────────
+
+use crate::mailbox::{Delivery, MessageId};
+use crate::push::Policy;
+
+/// Box alpha holds: m1 new (declared at 20), m2 new (declared at 10), m3 read, and m4 new
+/// but replaced by m5 (new). Box beta holds m6.
+fn alpha_world() -> Vec<MailEvent> {
+    let mut events = world();
+    events.push(held("m1", "alpha", "bot:beta", 20, |_| {}));
+    events.push(held("m2", "alpha", "bot:beta", 10, |_| {}));
+    events.push(held("m3", "alpha", "bot:beta", 5, |_| {}));
+    events.push(moved("m3", MessageState::New, To::Read, 6));
+    events.push(held("m4", "alpha", "bot:beta", 30, |_| {}));
+    events.push(held("m5", "alpha", "bot:beta", 31, |p| {
+        p.supersedes = Some(message("m4"))
+    }));
+    events.push(held("m6", "beta", "bot:alpha", 40, |_| {}));
+    events
+}
+
+fn ids(delivery: &Delivery) -> Vec<(&str, bool)> {
+    delivery
+        .messages
+        .iter()
+        .map(|held| (held.message.id.as_str(), held.seen_before))
+        .collect()
+}
+
+#[test]
+fn taking_delivery_of_a_box_hands_over_what_it_owes_oldest_first_and_flags_the_leftovers() {
+    let prefix = alpha_world();
+    let state = state_after(&prefix);
+    let prepared =
+        prepare_read_box(&state, &name("alpha"), TakenBy::Reading, at(100)).expect("a read");
+    let Guarded::Written(delivery) = &prepared.answer else {
+        panic!("a box is read: {:?}", prepared.answer);
+    };
+    assert_eq!(
+        ids(delivery),
+        [("m3", true), ("m2", false), ("m1", false), ("m5", false)],
+        "by the declared instant; the leftover flagged; the replaced m4 not handed over"
+    );
+    assert!(
+        delivery
+            .messages
+            .iter()
+            .all(|held| held.message.state == MessageState::Read)
+    );
+    assert!(
+        delivery
+            .messages
+            .iter()
+            .filter(|held| !held.seen_before)
+            .all(|held| held.message.taken_by == Some(TakenBy::Reading))
+    );
+    let moved_ids: Vec<&str> = prepared
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            MailEvent::MessageTransitioned(t) => Some(t.message.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        moved_ids,
+        ["m2", "m1", "m5"],
+        "only what was never handed over moves"
+    );
+    agrees(&prefix, &prepared);
+
+    // A box with nothing new appends nothing, and a box that does not exist is blocked.
+    let mut after = state.clone();
+    for event in &prepared.events {
+        after.apply(event).expect("applies");
+    }
+    let again =
+        prepare_read_box(&after, &name("alpha"), TakenBy::Reading, at(101)).expect("a read");
+    assert!(again.events.is_empty());
+    let blocked =
+        prepare_read_box(&state, &name("alphb"), TakenBy::Reading, at(100)).expect("an answer");
+    assert!(blocked.events.is_empty());
+    assert!(matches!(blocked.answer, Guarded::Blocked { .. }));
+}
+
+#[test]
+fn taking_one_message_by_id_moves_only_one_nobody_has_taken() {
+    let mut prefix = alpha_world();
+    prefix.push(moved("m6", MessageState::New, To::Quarantined, 41));
+    let state = state_after(&prefix);
+    let read = |id: &str| prepare_read_message(&state, &message(id), at(100));
+
+    let new = read("m1").expect("a new message");
+    assert!(!new.answer.seen_before);
+    assert_eq!(new.answer.message.state, MessageState::Read);
+    assert_eq!(new.answer.message.taken_by, Some(TakenBy::Reading));
+    assert_eq!(new.events.len(), 1);
+    agrees(&prefix, &new);
+
+    let leftover = read("m3").expect("a read message");
+    assert!(leftover.answer.seen_before && leftover.events.is_empty());
+    let replaced = read("m4").expect("a replaced message");
+    assert!(replaced.answer.seen_before && replaced.events.is_empty());
+    assert_eq!(replaced.answer.message.state, MessageState::Superseded);
+    assert!(matches!(
+        read("m6"),
+        Err(MailboxError::QuarantinedOnPurpose { .. })
+    ));
+    assert!(matches!(
+        read("zz9"),
+        Err(MailboxError::UnknownMessage { .. })
+    ));
+}
+
+#[test]
+fn closing_messages_is_all_or_none_and_leaves_a_finished_one_as_it_is() {
+    let mut prefix = alpha_world();
+    prefix.push(held("m7", "alpha", "bot:beta", 50, |_| {}));
+    prefix.push(moved("m7", MessageState::New, To::Processed, 51));
+    let state = state_after(&prefix);
+    let by = name("alpha");
+    let close = |ids: &[&str], notes: Option<&str>| {
+        let ids: Vec<MessageId> = ids.iter().map(|id| message(id)).collect();
+        prepare_process(&state, &ids, &by, notes, at(100))
+    };
+
+    let prepared = close(&["m1", "m3", "m1", "m7", "m4"], Some("  done  ")).expect("a close");
+    let moved_ids: Vec<(&str, MessageState)> = prepared
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            MailEvent::MessageTransitioned(t) => Some((t.message.as_str(), t.from)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        moved_ids,
+        [("m1", MessageState::New), ("m3", MessageState::Read)],
+        "a duplicate once; the processed m7 and the replaced m4 are left as they are"
+    );
+    assert_eq!(prepared.answer.len(), 4);
+    assert!(
+        prepared
+            .answer
+            .iter()
+            .all(|message| message.state == MessageState::Processed
+                || message.state == MessageState::Superseded)
+    );
+    assert_eq!(prepared.answer[0].notes.as_deref(), Some("done"));
+    agrees(&prefix, &prepared);
+
+    // One id that fails refuses the call and closes none.
+    assert!(matches!(
+        close(&["m1", "zz9"], None),
+        Err(MailboxError::UnknownMessage { .. })
+    ));
+    assert!(matches!(
+        close(&["m1", "m6"], None),
+        Err(MailboxError::NotYourMessage { .. })
+    ));
+}
+
+#[test]
+fn setting_a_message_aside_is_refused_for_a_finished_or_replaced_one_and_is_final() {
+    let mut prefix = alpha_world();
+    prefix.push(held("m7", "alpha", "bot:beta", 50, |_| {}));
+    prefix.push(moved("m7", MessageState::New, To::Processed, 51));
+    let state = state_after(&prefix);
+    let by = name("alpha");
+    let aside = |id: &str, by: &MailboxName| {
+        prepare_quarantine(&state, &message(id), by, "  not for me ", at(100))
+    };
+
+    let prepared = aside("m1", &by).expect("set aside");
+    assert_eq!(prepared.answer.reason, "not for me");
+    assert_eq!(prepared.answer.by, "alpha");
+    agrees(&prefix, &prepared);
+    let mut after = state.clone();
+    for event in &prepared.events {
+        after.apply(event).expect("applies");
+    }
+    let held = after.set_aside(&message("m1")).expect("it is set aside");
+    assert_eq!(
+        (held.by.as_str(), held.reason.as_str()),
+        ("alpha", "not for me")
+    );
+    assert!(matches!(
+        prepare_quarantine(&after, &message("m1"), &by, "again", at(101)),
+        Err(MailboxError::QuarantinedOnPurpose { .. })
+    ));
+
+    assert!(matches!(
+        aside("m7", &by),
+        Err(MailboxError::AlreadyProcessed { .. })
+    ));
+    assert!(matches!(
+        aside("m4", &by),
+        Err(MailboxError::AlreadySuperseded { .. })
+    ));
+    assert!(matches!(
+        aside("m6", &by),
+        Err(MailboxError::NotYourMessage { .. })
+    ));
+    assert!(matches!(
+        aside("zz9", &by),
+        Err(MailboxError::UnknownMessage { .. })
+    ));
+}
+
+#[test]
+fn setting_the_replacement_aside_gives_the_original_back_to_the_next_delivery() {
+    let prefix = alpha_world();
+    let state = state_after(&prefix);
+    let prepared = prepare_quarantine(&state, &message("m5"), &name("alpha"), "wrong", at(100))
+        .expect("the replacement is set aside");
+    let mut after = state.clone();
+    for event in &prepared.events {
+        after.apply(event).expect("applies");
+    }
+    let read = prepare_read_box(&after, &name("alpha"), TakenBy::Reading, at(101)).expect("a read");
+    let Guarded::Written(delivery) = &read.answer else {
+        panic!("read: {:?}", read.answer);
+    };
+    assert_eq!(
+        ids(delivery),
+        [("m3", true), ("m2", false), ("m1", false), ("m4", false)],
+        "the replaced message comes back and the set-aside one does not"
+    );
+}
+
+fn pushing() -> (State, Vec<MailEvent>) {
+    let mut prefix = world();
+    prefix.push(held("m1", "homer", "bot:beta", 10, |_| {}));
+    prefix.push(MailEvent::PushQueued {
+        message: message("m1"),
+        due_at: at(10),
+    });
+    (state_after(&prefix), prefix)
+}
+
+#[test]
+fn a_due_push_is_sent_unless_its_message_was_finished_or_its_window_ran_out() {
+    let (state, prefix) = pushing();
+    let policy = Policy::default();
+    let start = |state: &State, now: i64| {
+        prepare_push_start(state, &message("m1"), at(now), &policy).expect("a push is held")
+    };
+    let send = start(&state, 11);
+    assert!(send.events.is_empty() && send.answer == Due::Send);
+
+    let late = start(&state, 10 + 3_601);
+    assert_eq!(late.answer, Due::Over(PushEnd::Abandoned));
+    agrees(&prefix, &late);
+
+    let mut finished = state.clone();
+    finished
+        .apply(&moved("m1", MessageState::New, To::Processed, 20))
+        .expect("applies");
+    let withdrawn = start(&finished, 30);
+    assert_eq!(withdrawn.answer, Due::Over(PushEnd::Withdrawn));
+    assert!(matches!(
+        withdrawn.events.as_slice(),
+        [MailEvent::PushFinished {
+            outcome: PushEnd::Withdrawn,
+            ..
+        }]
+    ));
+    // A message that holds no push has nothing to decide.
+    assert!(prepare_push_start(&state, &message("zz9"), at(11), &policy).is_none());
+}
+
+#[test]
+fn a_failed_send_is_tried_again_by_the_policy_and_never_past_the_window() {
+    let (mut state, _) = pushing();
+    let policy = Policy::default();
+    let fail = |state: &State, now: i64| {
+        prepare_push_result(state, &message("m1"), false, at(now), &policy).expect("a push")
+    };
+    let first = fail(&state, 20);
+    assert_eq!(
+        first.answer,
+        Some(at(30)),
+        "ten seconds after the first failure"
+    );
+    for event in &first.events {
+        state.apply(event).expect("applies");
+    }
+    let second = fail(&state, 30);
+    assert_eq!(second.answer, Some(at(50)), "the wait doubles");
+    for event in &second.events {
+        state.apply(event).expect("applies");
+    }
+    // The last try lands on the end of the window, and no wait runs past it.
+    let near = fail(&state, 10 + 3_600 - 5);
+    assert_eq!(near.answer, Some(at(10 + 3_600)));
+    // At the end of the window the push is given up on.
+    let over = fail(&state, 10 + 3_600);
+    assert!(matches!(
+        over.events.as_slice(),
+        [
+            MailEvent::PushAttempted {
+                outcome: PushOutcome::Failed,
+                next_due: None,
+                ..
+            },
+            MailEvent::PushFinished {
+                outcome: PushEnd::Abandoned,
+                ..
+            }
+        ]
+    ));
+    // A send that went out ends the push.
+    let sent = prepare_push_result(&state, &message("m1"), true, at(60), &policy).expect("a push");
+    assert!(matches!(
+        sent.events.as_slice(),
+        [
+            MailEvent::PushAttempted {
+                outcome: PushOutcome::Sent,
+                attempt: 3,
+                ..
+            },
+            MailEvent::PushFinished {
+                outcome: PushEnd::Sent,
+                ..
+            }
+        ]
+    ));
+    let mut ended = state.clone();
+    for event in &sent.events {
+        ended.apply(event).expect("applies");
+    }
+    assert!(prepare_push_result(&ended, &message("m1"), true, at(70), &policy).is_none());
+}

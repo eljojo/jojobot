@@ -395,6 +395,7 @@ impl State {
         if let Some(original) = &replaces {
             self.retract(original);
         }
+        let by_label = t.by_box.as_ref().map(|held| self.box_label(held));
         let row = self.messages.get_mut(&t.message).expect("held above");
         match t.to {
             To::Read => {
@@ -408,11 +409,7 @@ impl State {
             To::Quarantined => {
                 row.state = Stored::Quarantined;
                 row.set_aside = Some(SetAside {
-                    by: t
-                        .by_box
-                        .as_ref()
-                        .map(|held| held.0.clone())
-                        .unwrap_or_default(),
+                    by: by_label.clone().unwrap_or_default(),
                     reason: t.reason.clone().unwrap_or_default(),
                     at: Some(t.at),
                 });
@@ -423,7 +420,7 @@ impl State {
             ordinal,
             from: Some(t.from),
             to: t.to,
-            by_box: t.by_box.as_ref().map(|held| held.0.clone()),
+            by_box: by_label,
             notes: t.notes.clone(),
             reason: t.reason.clone(),
             session: None,
@@ -434,6 +431,13 @@ impl State {
             self.contribute(original);
         }
         Ok(())
+    }
+
+    /// How a box is named in a history: by its name, as the stored steps name it.
+    fn box_label(&self, id: &BoxId) -> String {
+        self.boxes
+            .get(id)
+            .map_or_else(|| id.0.clone(), |row| row.name.as_str().to_string())
     }
 
     /// What a message counts as now.
