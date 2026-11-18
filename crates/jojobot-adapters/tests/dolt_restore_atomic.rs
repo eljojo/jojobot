@@ -46,15 +46,15 @@ async fn a_restore_and_its_history_claim_land_together() {
         .await
         .expect("the kinds are seeded");
 
+    let writer = jojobot_adapters::testing::writer_over(&pool).await;
     let kappa = EntityId("work:kappa".to_string());
-    memory
+    writer
         .add_entity(NewEntity::new(kappa.clone(), "Kappa", "contract-fixture"))
         .await
         .expect("the thing is made")
         .written()
         .expect("nothing collides with it");
     // An archive and a restore are decided over the claims State a writer holds.
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
     writer
         .archive_entity(&kappa, "filed twice", None)
         .await

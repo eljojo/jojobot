@@ -246,6 +246,7 @@ async fn marked(pool: &MySqlPool, claim: &FactAddress, stands_for: &FactAddress)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_adoption_moves_the_references_and_marks_a_write_kept_onto_the_badge() {
     let (pool, _memory) = store_of("adopted-references").await;
+    drop(_memory);
     let retired = EntityId("view:contract-retired".into());
     let writer = DoltMemory::open(pool.clone())
         .knowing(Provisions::new(vec![supplied_view(&retired, "Retired")]));

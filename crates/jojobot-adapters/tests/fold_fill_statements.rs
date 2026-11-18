@@ -163,6 +163,7 @@ async fn a_scan_after_the_ledgers_open_reads_no_thing_from_the_store() {
     jojobot_domain::memory::kinds::seed(&rows)
         .await
         .expect("the kinds are seeded");
+    let rows = jojobot_adapters::testing::writer_over(&pool).await;
     for n in 0..20 {
         let slug = spelled(n);
         let id = EntityId(format!("{}:{}", "thing", slug));
@@ -180,6 +181,7 @@ async fn a_scan_after_the_ledgers_open_reads_no_thing_from_the_store() {
             .written()
             .expect("not blocked");
     }
+    drop(rows);
     jojobot_adapters::testing::import_claims_now(&pool).await;
 
     let counted = Arc::new(jojobot_adapters::counted::Counted::new(Arc::new(
