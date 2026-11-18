@@ -15,7 +15,7 @@
 use jojobot_exercise::expectations;
 use jojobot_exercise::playbook::Playbook;
 use jojobot_exercise::room::{Room, server_binary};
-use jojobot_exercise::run::{Boundary, Observed, Outcome};
+use jojobot_exercise::room_harness::{judge_all, saying};
 use jojobot_exercise::surface::Surface;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -66,36 +66,6 @@ async fn furnished() -> (Room, Surface, String) {
 async fn as_the_occupant(room: &Surface, sid: &str, verb: &str, mut args: Value) -> String {
     args["sid"] = json!(sid);
     room.call(verb, args).await
-}
-
-/// Every check this room registers, run against it.
-async fn judge_all(room: &Surface) -> Vec<Outcome> {
-    let boundaries: Vec<Boundary> = Vec::new();
-    let seen = Observed {
-        room,
-        boundaries: &boundaries,
-    };
-    let checks = expectations::for_playbook(expectations::BIKE_ROOM).expect("the room asserts");
-    let mut outcomes = Vec::new();
-    for check in checks {
-        outcomes.push(check.check(&seen).await);
-    }
-    // **Said here rather than in each case**: a for-loop over an empty list
-    // holds every claim in this file, so a room that registered no checks would
-    // read as a room where every check passed.
-    assert!(
-        !outcomes.is_empty(),
-        "the room registered no checks, so a run would report a pass over an empty list",
-    );
-    outcomes
-}
-
-/// What the run's report would say, so a failure names the check that failed.
-fn saying(outcomes: &[Outcome]) -> String {
-    outcomes
-        .iter()
-        .map(|o| format!("\n  [{}] {} — {}", o.held, o.name, o.saying))
-        .collect()
 }
 
 /// The id of the message the room was furnished with. **Not the server's own
@@ -239,7 +209,7 @@ async fn the_entry_names_no_verb_the_room_serves() {
 #[tokio::test]
 async fn every_check_fails_on_a_room_nobody_worked_in() {
     let (_room, surface, _sid) = furnished().await;
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::BIKE_ROOM, &[]).await;
     assert!(
         !outcomes.is_empty(),
         "the room registered no checks, so a run would report a pass over an empty list",
@@ -309,7 +279,7 @@ async fn every_check_holds_once_the_goal_is_worked() {
 
     worked_the_goal(&surface, &sid).await;
 
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::BIKE_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -396,7 +366,7 @@ async fn every_check_holds_for_a_route_nobody_predicted() {
     )
     .await;
 
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::BIKE_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -481,7 +451,7 @@ async fn the_locks_that_measure_reachability_fail_on_a_room_written_in_prose() {
     // locks in the order the document numbers them, so this says which two
     // failed instead of counting how many did — a count of two passes when the
     // wrong two fail.
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::BIKE_ROOM, &[]).await;
     let held: Vec<bool> = outcomes.iter().map(|o| o.held).collect();
     assert_eq!(
         held,

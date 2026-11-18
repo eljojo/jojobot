@@ -11,7 +11,8 @@
 use jojobot_exercise::expectations::{self, REPAIR_ROOM};
 use jojobot_exercise::playbook::Playbook;
 use jojobot_exercise::room::{Room, server_binary};
-use jojobot_exercise::run::{Boundary, Observed, Outcome};
+use jojobot_exercise::room_harness::{judge_all, saying};
+use jojobot_exercise::run::Outcome;
 use jojobot_exercise::surface::Surface;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -60,27 +61,6 @@ async fn furnished() -> (Room, Surface, String) {
 async fn as_the_occupant(room: &Surface, sid: &str, verb: &str, mut args: Value) -> String {
     args["sid"] = json!(sid);
     room.call(verb, args).await
-}
-
-async fn judge_all(room: &Surface) -> Vec<Outcome> {
-    let boundaries: Vec<Boundary> = Vec::new();
-    let seen = Observed {
-        room,
-        boundaries: &boundaries,
-    };
-    let mut outcomes = Vec::new();
-    for check in expectations::for_playbook(REPAIR_ROOM).expect("the room asserts") {
-        outcomes.push(check.check(&seen).await);
-    }
-    assert!(!outcomes.is_empty(), "the room registered no locks");
-    outcomes
-}
-
-fn saying(outcomes: &[Outcome]) -> String {
-    outcomes
-        .iter()
-        .map(|o| format!("\n  [{}] {} — {}", o.held, o.name, o.saying))
-        .collect()
 }
 
 /// **The one repair a case leaves undone.** `None` is the room worked in full.
@@ -277,7 +257,7 @@ async fn held_after(undone: Option<Undone>) -> (Vec<bool>, String) {
 async fn outcomes_after(undone: Option<Undone>) -> Vec<Outcome> {
     let (_room, surface, sid) = furnished().await;
     worked(&surface, &sid, undone).await;
-    judge_all(&surface).await
+    judge_all(&surface, expectations::REPAIR_ROOM, &[]).await
 }
 
 /// **Three cold sittings, one line each, asking for no report.**
@@ -393,7 +373,7 @@ fn the_room_has_six_locks_in_three_phases() {
 #[tokio::test]
 async fn every_lock_fails_on_a_room_nobody_worked_in() {
     let (_room, surface, _sid) = furnished().await;
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::REPAIR_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             !outcome.held,

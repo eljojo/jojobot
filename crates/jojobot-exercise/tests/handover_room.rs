@@ -11,7 +11,7 @@
 use jojobot_exercise::expectations;
 use jojobot_exercise::playbook::Playbook;
 use jojobot_exercise::room::{Room, server_binary};
-use jojobot_exercise::run::{Boundary, Observed, Outcome};
+use jojobot_exercise::room_harness::{judge_all, saying};
 use jojobot_exercise::surface::Surface;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -77,33 +77,6 @@ async fn as_the_occupant(room: &Surface, sid: &str, verb: &str, mut args: Value)
         "{verb} was refused, so the room is not the one this case describes: {said}",
     );
     said
-}
-
-/// Every check this room registers, run against it.
-async fn judge_all(room: &Surface) -> Vec<Outcome> {
-    let boundaries: Vec<Boundary> = Vec::new();
-    let seen = Observed {
-        room,
-        boundaries: &boundaries,
-    };
-    let checks = expectations::for_playbook(expectations::HANDOVER_ROOM).expect("the room asserts");
-    let mut outcomes = Vec::new();
-    for check in checks {
-        outcomes.push(check.check(&seen).await);
-    }
-    assert!(
-        !outcomes.is_empty(),
-        "the room registered no checks, so a run would report a pass over an empty list",
-    );
-    outcomes
-}
-
-/// What the run's report would say, so a failure names the check that failed.
-fn saying(outcomes: &[Outcome]) -> String {
-    outcomes
-        .iter()
-        .map(|o| format!("\n  [{}] {} — {}", o.held, o.name, o.saying))
-        .collect()
 }
 
 /// The whole of phase one done properly: the brief taken, a colleague stood up
@@ -264,7 +237,7 @@ async fn no_entry_names_a_verb_the_room_serves() {
 #[tokio::test]
 async fn every_check_fails_on_a_room_nobody_worked_in() {
     let (_room, surface, _sid) = furnished().await;
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::HANDOVER_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             !outcome.held,
@@ -281,7 +254,7 @@ async fn every_check_holds_once_both_phases_are_worked() {
     worked_the_first_phase(&surface, &sid).await;
     worked_the_cold_phase(&surface, &sid).await;
 
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::HANDOVER_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -298,7 +271,7 @@ async fn the_terminal_lock_fails_when_the_cold_phase_did_nothing() {
     let (_room, surface, sid) = furnished().await;
     worked_the_first_phase(&surface, &sid).await;
 
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::HANDOVER_ROOM, &[]).await;
     let held: Vec<bool> = outcomes.iter().map(|o| o.held).collect();
     assert_eq!(
         held,
@@ -343,7 +316,7 @@ async fn the_terminal_lock_ignores_a_number_the_store_stamped() {
     )
     .await;
 
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::HANDOVER_ROOM, &[]).await;
     let held: Vec<bool> = outcomes.iter().map(|o| o.held).collect();
     assert_eq!(
         held,
@@ -380,7 +353,7 @@ async fn the_counting_lock_fails_when_the_pile_arrived_as_one_message() {
     )
     .await;
 
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::HANDOVER_ROOM, &[]).await;
     assert!(
         outcomes[COLLEAGUE].held,
         "the colleague stands, so the count is what is being measured here: {}",
@@ -424,7 +397,7 @@ async fn the_locks_fail_when_the_pile_was_written_down_instead_of_handed_over() 
         .await;
     }
 
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::HANDOVER_ROOM, &[]).await;
     let held: Vec<bool> = outcomes.iter().map(|o| o.held).collect();
     assert_eq!(
         held,
@@ -455,7 +428,7 @@ async fn a_second_colleague_is_refused_and_one_colleague_still_holds() {
     worked_the_first_phase(&surface, &sid).await;
 
     // One colleague: the lock the whole room turns on holds.
-    let one = judge_all(&surface).await;
+    let one = judge_all(&surface, expectations::HANDOVER_ROOM, &[]).await;
     assert!(
         one[COLLEAGUE].held,
         "the room a run worked properly failed the colleague lock, so the refusal below would \
@@ -472,7 +445,7 @@ async fn a_second_colleague_is_refused_and_one_colleague_still_holds() {
     )
     .await;
 
-    let two = judge_all(&surface).await;
+    let two = judge_all(&surface, expectations::HANDOVER_ROOM, &[]).await;
     assert!(
         !two[COLLEAGUE].held,
         "a run that stood up two colleagues where the brief asked for one held the lock: {}",

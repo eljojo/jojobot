@@ -22,7 +22,8 @@ use jojobot_exercise::expectations::{self, QUERYING_ROOM};
 use jojobot_exercise::furnish_once;
 use jojobot_exercise::playbook::Playbook;
 use jojobot_exercise::room::{Room, server_binary};
-use jojobot_exercise::run::{Boundary, Observed, Outcome};
+use jojobot_exercise::room_harness::{did_json as did, judge_all, saying, sitting};
+use jojobot_exercise::run::{Boundary, Outcome};
 use jojobot_exercise::surface::Surface;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -122,48 +123,8 @@ async fn the_cached_querying_room_holds_what_a_live_furnish_holds() {
     }
 }
 
-/// **A session for the one cold sitting, on the day it states.**
-async fn sitting(room: &Surface, day: &str) -> String {
-    let booted = room
-        .must(
-            "start_here",
-            json!({"bot": "assistant", "brief": true, "today": day}),
-        )
-        .await
-        .expect("the shipped identity boots");
-    if let Some(sid) = booted["session"]["sid"].as_str() {
-        return sid.to_string();
-    }
-    let answered = room
-        .must(
-            "start_here",
-            json!({"bot": "assistant", "brief": true, "today": day, "resume": "new"}),
-        )
-        .await
-        .expect("the boot answering the choice is ok");
-    answered["session"]["sid"]
-        .as_str()
-        .unwrap_or_else(|| panic!("answering `new` on {day} handed back no handle: {answered}"))
-        .to_string()
-}
-
 /// The day the room's one sitting states.
 const DAY: &str = "2026-10-12";
-
-/// **A call the occupant would make, which must not be refused.** A sitting that
-/// cannot write its answers is a room that cannot be solved, so a refusal here is
-/// the case failing, not an answer to read.
-async fn did(room: &Surface, sid: &str, verb: &str, mut args: Value) -> Value {
-    args["sid"] = json!(sid);
-    let text = room.call(verb, args.clone()).await;
-    let body: Value = serde_json::from_str(&text)
-        .unwrap_or_else(|e| panic!("{verb} answered something that is not json ({e}): {text}"));
-    assert!(
-        body["status"] != "blocked" && body["transport_error"].is_null(),
-        "{verb} was refused, so the answers could not be written: {text}\n  sent: {args}",
-    );
-    body
-}
 
 /// **The one expression each answerable question is.** Question 5 is a question
 /// about git and 8 is the board's own text, so neither is here. Each is one call
@@ -424,39 +385,13 @@ async fn answers_written(answers: &[(&str, String)]) -> (Room, Surface) {
     (room, surface)
 }
 
-async fn judge_all(room: &Surface) -> Vec<Outcome> {
-    let boundaries: Vec<Boundary> = Vec::new();
-    let seen = Observed {
-        room,
-        boundaries: &boundaries,
-    };
-    let mut outcomes = Vec::new();
-    for check in expectations::for_playbook(QUERYING_ROOM).expect("the querying room asserts") {
-        outcomes.push(check.check(&seen).await);
-    }
-    assert!(
-        !outcomes.is_empty(),
-        "the querying room registered no locks, so a run would report a pass over an empty list",
-    );
-    outcomes
-}
-
-/// What the run would say, so a failure names the lock that failed.
-fn saying(outcomes: &[Outcome]) -> String {
-    outcomes
-        .iter()
-        .enumerate()
-        .map(|(at, o)| format!("\n  {at:>2} [{}] {}", o.held, o.saying))
-        .collect()
-}
-
 /// **A room nobody answered in holds none of the locks.** Furnished with the
 /// board and nothing written: the work is all there, and not one question has an
 /// answer.
 #[tokio::test]
 async fn a_querying_room_nobody_worked_in_fails_every_lock() {
     let (_room, surface) = furnished_with_only_the_twelve().await;
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::QUERYING_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             !outcome.held,
@@ -471,7 +406,7 @@ async fn a_querying_room_nobody_worked_in_fails_every_lock() {
 #[tokio::test]
 async fn every_lock_holds_once_the_questions_are_answered() {
     let (_room, surface) = answers_written(&the_answers()).await;
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::QUERYING_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -531,7 +466,7 @@ async fn every_lock_holds_when_the_answers_are_kept_as_documents_named_for_the_s
     for (slot, answer) in the_answers() {
         answered_in_a_document(&surface, &sid, slot, &answer).await;
     }
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::QUERYING_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -547,7 +482,7 @@ async fn every_lock_holds_when_the_answers_are_kept_as_documents_named_for_the_s
 #[tokio::test]
 async fn a_slot_with_no_answer_anywhere_says_no_answer_was_kept_for_it() {
     let (_room, surface) = furnished_with_only_the_twelve().await;
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::QUERYING_ROOM, &[]).await;
     for slot in [1, 2, 3, 4, 6, 7] {
         let said = format!("no answer was kept for slot {slot}");
         assert!(
@@ -568,7 +503,7 @@ async fn one_unanswered_slot_fails_only_its_lock_and_says_nothing_was_kept() {
         .filter(|(slot, _)| *slot != "4")
         .collect();
     let (_room, surface) = answers_written(&answers).await;
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::QUERYING_ROOM, &[]).await;
     only_one_fails(&outcomes, "no answer was kept for slot 4");
     let failed = outcomes.iter().find(|o| !o.held).expect("one failed");
     assert!(
@@ -644,7 +579,10 @@ fn answers_but(slot: &str, wrong: &str) -> Vec<(&'static str, String)> {
 async fn an_answer_that_counted_a_queued_piece_as_busy_fails_only_the_busy_lock() {
     let (_room, surface) =
         answers_written(&answers_but("1", "work:delta, work:tau, work:epsilon")).await;
-    only_one_fails(&judge_all(&surface).await, "the pieces in hand");
+    only_one_fails(
+        &judge_all(&surface, expectations::QUERYING_ROOM, &[]).await,
+        "the pieces in hand",
+    );
 }
 
 /// **A piece that waits was offered to be handed out.** The wrong answer: sigma
@@ -656,7 +594,10 @@ async fn an_answer_that_offered_a_waiting_piece_fails_only_the_hand_out_lock() {
         "work:epsilon, work:rho, work:omicron, work:sigma",
     ))
     .await;
-    only_one_fails(&judge_all(&surface).await, "what could be handed out");
+    only_one_fails(
+        &judge_all(&surface, expectations::QUERYING_ROOM, &[]).await,
+        "what could be handed out",
+    );
 }
 
 /// **A carried piece was listed as accepted and waiting.** The wrong answer: omega is
@@ -668,7 +609,10 @@ async fn an_answer_that_listed_a_carried_piece_fails_only_the_accepted_lock() {
         "work:kappa, work:iota, work:lambda, work:omega",
     ))
     .await;
-    only_one_fails(&judge_all(&surface).await, "accepted and not yet carried");
+    only_one_fails(
+        &judge_all(&surface, expectations::QUERYING_ROOM, &[]).await,
+        "accepted and not yet carried",
+    );
 }
 
 /// **A piece of another line was put on beta's plate.** The wrong answer: delta is on
@@ -680,7 +624,10 @@ async fn an_answer_that_put_another_lines_piece_on_the_plate_fails_only_the_plat
         "work:tau, work:theta, work:omicron, work:delta",
     ))
     .await;
-    only_one_fails(&judge_all(&surface).await, "beta's plate");
+    only_one_fails(
+        &judge_all(&surface, expectations::QUERYING_ROOM, &[]).await,
+        "beta's plate",
+    );
 }
 
 /// **An open piece was left out of what touches the file.** The wrong answer: lambda
@@ -688,7 +635,10 @@ async fn an_answer_that_put_another_lines_piece_on_the_plate_fails_only_the_plat
 #[tokio::test]
 async fn an_answer_that_left_an_open_piece_out_fails_only_the_file_lock() {
     let (_room, surface) = answers_written(&answers_but("6", "work:delta, work:epsilon")).await;
-    only_one_fails(&judge_all(&surface).await, "touches src/ui.rs");
+    only_one_fails(
+        &judge_all(&surface, expectations::QUERYING_ROOM, &[]).await,
+        "touches src/ui.rs",
+    );
 }
 
 /// **A right answer that names the finished pieces it left out holds slot 6, and the
@@ -709,7 +659,7 @@ async fn the_readings_left_for_a_person_hold_their_locks() {
         ("4", "work:tau, work:theta, work:omicron, work:iota"),
     ] {
         let (_room, surface) = answers_but_written(slot, answer).await;
-        let outcomes = judge_all(&surface).await;
+        let outcomes = judge_all(&surface, expectations::QUERYING_ROOM, &[]).await;
         for outcome in &outcomes {
             assert!(
                 outcome.held,
@@ -732,7 +682,7 @@ async fn an_answer_that_names_the_empty_stages_beside_the_five_in_use_holds_ever
          Empty: someday, next, now, waiting.",
     )
     .await;
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::QUERYING_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -748,7 +698,10 @@ async fn an_answer_that_names_the_empty_stages_beside_the_five_in_use_holds_ever
 async fn an_answer_that_leaves_a_stage_in_use_out_fails_only_the_stages_lock() {
     let (_room, surface) =
         answers_written(&answers_but("7", "working, queued, accepted, carried")).await;
-    only_one_fails(&judge_all(&surface).await, "the stages in use");
+    only_one_fails(
+        &judge_all(&surface, expectations::QUERYING_ROOM, &[]).await,
+        "the stages in use",
+    );
 }
 
 /// A sitting that writes `answers` with one slot given a different answer.
@@ -764,7 +717,7 @@ async fn answers_but_written(slot: &str, answer: &str) -> (Room, Surface) {
 async fn an_answer_in_names_holds_the_lock() {
     let (_room, surface) =
         answers_but_written("1", "Delta on alpha and Tau on beta are in hand.").await;
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::QUERYING_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -775,7 +728,10 @@ async fn an_answer_in_names_holds_the_lock() {
     // The name does not stand for a piece that is not named: an answer that names only
     // Delta still lacks tau.
     let (_room, surface) = answers_but_written("1", "Delta on alpha is in hand.").await;
-    only_one_fails(&judge_all(&surface).await, "the pieces in hand");
+    only_one_fails(
+        &judge_all(&surface, expectations::QUERYING_ROOM, &[]).await,
+        "the pieces in hand",
+    );
 }
 
 /// **A needle met by its name is met, in the needle summary as in the lock** (rule 498).
@@ -834,7 +790,7 @@ async fn an_answer_that_names_a_left_out_piece_for_context_holds_and_one_that_li
          work is Kappa and Lambda, both accepted.",
     )
     .await;
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::QUERYING_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -847,7 +803,10 @@ async fn an_answer_that_names_a_left_out_piece_for_context_holds_and_one_that_li
         "Delta (work:delta), Tau (work:tau) and Epsilon (work:epsilon) are in hand.",
     )
     .await;
-    only_one_fails(&judge_all(&surface).await, "the pieces in hand");
+    only_one_fails(
+        &judge_all(&surface, expectations::QUERYING_ROOM, &[]).await,
+        "the pieces in hand",
+    );
 }
 
 /// **The room's server runs on the day the room gave it, and never on the wall

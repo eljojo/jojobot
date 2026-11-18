@@ -13,6 +13,7 @@
 
 use jojobot_exercise::expectations;
 use jojobot_exercise::room::{Room, server_binary};
+use jojobot_exercise::room_harness::did;
 use jojobot_exercise::run::{Boundary, Expectation, Observed, Outcome};
 use jojobot_exercise::surface::Surface;
 use serde_json::{Value, json};
@@ -52,11 +53,6 @@ async fn furnished(document: &str) -> (Room, Surface, String) {
         .expect("a handle")
         .to_string();
     (room, surface, sid)
-}
-
-async fn did(room: &Surface, sid: &str, verb: &str, mut args: Value) -> String {
-    args["sid"] = json!(sid);
-    room.call(verb, args).await
 }
 
 /// One of a room's checks, run against the room as it stands.

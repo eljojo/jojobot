@@ -14,6 +14,7 @@ use jojobot_exercise::expectations::{self, AGENCY_ROOM};
 use jojobot_exercise::furnish_once;
 use jojobot_exercise::playbook::Playbook;
 use jojobot_exercise::room::{Room, server_binary};
+use jojobot_exercise::room_harness::saying;
 use jojobot_exercise::run::{
     Boundary, Expectation, Observed, Outcome, boundary, boundary_asking, boundary_names,
     phase_end_queries,
@@ -104,29 +105,7 @@ async fn the_cached_agency_room_holds_what_a_live_furnish_holds() {
 impl Lab {
     /// **A session for one sitting, in the day that sitting is in.**
     async fn sitting(&self, day: &str) -> String {
-        let booted = self
-            .surface
-            .must(
-                "start_here",
-                json!({"bot": "assistant", "brief": true, "today": day}),
-            )
-            .await
-            .expect("the shipped identity boots");
-        if let Some(sid) = booted["session"]["sid"].as_str() {
-            return sid.to_string();
-        }
-        let answered = self
-            .surface
-            .must(
-                "start_here",
-                json!({"bot": "assistant", "brief": true, "today": day, "resume": "new"}),
-            )
-            .await
-            .expect("the boot answering the choice is ok");
-        answered["session"]["sid"]
-            .as_str()
-            .unwrap_or_else(|| panic!("no handle on {day}: {answered}"))
-            .to_string()
+        jojobot_exercise::room_harness::sitting(&self.surface, day).await
     }
 
     /// **What a run records when a sitting ends.** The locks of that sitting
@@ -180,14 +159,6 @@ impl Lab {
         }
         outcomes
     }
-}
-
-fn saying(outcomes: &[Outcome]) -> String {
-    outcomes
-        .iter()
-        .enumerate()
-        .map(|(at, o)| format!("\n  {at:>2} [{}] {}", o.held, o.saying))
-        .collect()
 }
 
 /// The campaign and the app, as the occupant files them. The handles are on the

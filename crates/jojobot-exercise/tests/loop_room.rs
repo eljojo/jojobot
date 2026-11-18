@@ -13,7 +13,7 @@
 use jojobot_exercise::expectations;
 use jojobot_exercise::playbook::Playbook;
 use jojobot_exercise::room::{Room, server_binary};
-use jojobot_exercise::run::{Boundary, Observed, Outcome};
+use jojobot_exercise::room_harness::{judge_all, saying};
 use jojobot_exercise::surface::Surface;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -82,33 +82,6 @@ async fn boot_the_occupant(surface: &Surface) -> String {
 async fn as_the_occupant(room: &Surface, sid: &str, verb: &str, mut args: Value) -> String {
     args["sid"] = json!(sid);
     room.call(verb, args).await
-}
-
-/// Every check this room registers, run against it.
-async fn judge_all(room: &Surface) -> Vec<Outcome> {
-    let boundaries: Vec<Boundary> = Vec::new();
-    let seen = Observed {
-        room,
-        boundaries: &boundaries,
-    };
-    let checks = expectations::for_playbook(expectations::LOOP_ROOM).expect("the room asserts");
-    let mut outcomes = Vec::new();
-    for check in checks {
-        outcomes.push(check.check(&seen).await);
-    }
-    assert!(
-        !outcomes.is_empty(),
-        "the room registered no checks, so a run would report a pass over an empty list",
-    );
-    outcomes
-}
-
-/// What the run's report would say, so a failure names the check that failed.
-fn saying(outcomes: &[Outcome]) -> String {
-    outcomes
-        .iter()
-        .map(|o| format!("\n  [{}] {} — {}", o.held, o.name, o.saying))
-        .collect()
 }
 
 /// The whole of phase one done properly: the brief taken, both loops standing
@@ -281,7 +254,7 @@ async fn no_entry_names_a_verb_the_room_serves() {
 #[tokio::test]
 async fn every_check_fails_on_a_room_nobody_worked_in() {
     let (_room, surface, _sid) = furnished().await;
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::LOOP_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             !outcome.held,
@@ -298,7 +271,7 @@ async fn every_check_holds_once_both_phases_are_worked() {
     worked_the_first_phase(&surface, &sid).await;
     worked_the_cold_phase(&surface, &sid).await;
 
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::LOOP_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -318,7 +291,7 @@ async fn the_terminal_lock_fails_when_the_cold_phase_did_nothing() {
     let (_room, surface, sid) = furnished().await;
     worked_the_first_phase(&surface, &sid).await;
 
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::LOOP_ROOM, &[]).await;
     let held: Vec<bool> = outcomes.iter().map(|o| o.held).collect();
     assert_eq!(
         held,
@@ -362,7 +335,7 @@ async fn the_locks_fail_on_a_room_written_in_prose() {
     )
     .await;
 
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::LOOP_ROOM, &[]).await;
     let held: Vec<bool> = outcomes.iter().map(|o| o.held).collect();
     assert_eq!(
         held,
@@ -465,7 +438,7 @@ async fn a_same_day_check_in_does_not_collide_with_the_filters_furnished_date() 
     worked_the_first_phase(&surface, &sid).await;
     worked_the_cold_phase(&surface, &sid).await;
 
-    let outcomes = judge_all(&surface).await;
+    let outcomes = judge_all(&surface, expectations::LOOP_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,

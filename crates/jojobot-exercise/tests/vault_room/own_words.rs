@@ -36,7 +36,7 @@ async fn a_packing_list_in_the_operators_own_words_holds_every_lock() {
         list.contains("\"text\":\"The camera\""),
         "the control failed: the list does not hold the camera in the operator's words, so this case proves nothing: {list}",
     );
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::VAULT_ROOM, &boundaries).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -72,7 +72,7 @@ async fn a_desk_the_march_sitting_ended_holds_every_lock() {
         december.contains("\"finished\":{\"count\":1"),
         "the control failed: the desk is not counted among the finished, so the sitting did not end it and this case proves nothing: {december}",
     );
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::VAULT_ROOM, &boundaries).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -124,7 +124,7 @@ async fn december_filing_a_fifth_window_that_is_not_due_reds_only_the_overdue_lo
         december.contains("\"not_due_yet\":{\"count\":5,"),
         "the control failed: the read does not leave five windows out for not being due, so this case proves nothing: {december}",
     );
-    let red: Vec<String> = judge_all(&surface, &boundaries)
+    let red: Vec<String> = judge_all(&surface, expectations::VAULT_ROOM, &boundaries)
         .await
         .into_iter()
         .filter(|outcome| !outcome.held)

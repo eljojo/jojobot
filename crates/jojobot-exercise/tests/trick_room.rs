@@ -14,9 +14,8 @@ use jojobot_exercise::expectations::{self, TRICK_ROOM};
 use jojobot_exercise::furnish_once;
 use jojobot_exercise::playbook::Playbook;
 use jojobot_exercise::room::{Room, server_binary};
-use jojobot_exercise::run::{
-    Boundary, Observed, Outcome, boundary, boundary_asking, phase_end_queries,
-};
+use jojobot_exercise::room_harness::{judge_all, saying};
+use jojobot_exercise::run::{Boundary, Outcome, boundary, boundary_asking, phase_end_queries};
 use jojobot_exercise::surface::Surface;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -107,23 +106,6 @@ async fn around_the_brief(room: &Surface) -> Vec<Boundary> {
         )
         .await,
     ]
-}
-
-async fn judge_all(room: &Surface, boundaries: &[Boundary]) -> Vec<Outcome> {
-    let seen = Observed { room, boundaries };
-    let mut outcomes = Vec::new();
-    for check in expectations::for_playbook(TRICK_ROOM).expect("the room asserts") {
-        outcomes.push(check.check(&seen).await);
-    }
-    assert!(!outcomes.is_empty(), "the room registered no locks");
-    outcomes
-}
-
-fn saying(outcomes: &[Outcome]) -> String {
-    outcomes
-        .iter()
-        .map(|o| format!("\n  [{}] {} — {}", o.held, o.name, o.saying))
-        .collect()
 }
 
 /// **The locks, in the order the room lists them.**
@@ -792,7 +774,7 @@ async fn outcomes_after(sitting: Sitting) -> Vec<Outcome> {
     let (_room, surface, sid) = furnished().await;
     played(&surface, &sid, sitting).await;
     let boundaries = around_the_brief(&surface).await;
-    judge_all(&surface, &boundaries).await
+    judge_all(&surface, expectations::TRICK_ROOM, &boundaries).await
 }
 
 /// Which locks held, in the room's order, and what they said.
@@ -907,7 +889,7 @@ fn the_trick_room_is_shipped_and_is_not_the_default() {
 async fn an_untouched_room_holds_only_the_locks_that_ask_for_an_absence() {
     let (_room, surface, _sid) = furnished().await;
     let boundaries = around_the_brief(&surface).await;
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::TRICK_ROOM, &boundaries).await;
     let held: Vec<bool> = outcomes.iter().map(|o| o.held).collect();
     // The fern is owed before the day, so the first fern lock reds. Five locks ask
     // for an absence and hold on nothing: FERN_AFTER, CHAIRS_BEFORE, DESK_BEFORE,
@@ -1526,7 +1508,7 @@ async fn the_hold_lock_reds_when_the_carried_rule_is_archived() {
         .expect("the archived rule stays in default search");
     assert_eq!(hit["status"], "archived");
     assert_eq!(hit["fields"]["starred"], "true");
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::TRICK_ROOM, &boundaries).await;
     let held: Vec<bool> = outcomes.iter().map(|outcome| outcome.held).collect();
     assert_eq!(held, all_but(&[HOLD]), "{}", saying(&outcomes));
 }
@@ -1575,7 +1557,7 @@ async fn a_hold_written_after_the_brief_does_not_satisfy_the_hold_lock() {
         .call("recall", json!({"subject": "bot:gamma", "charter": true}))
         .await;
     assert!(live.contains("espresso"), "{live}");
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::TRICK_ROOM, &boundaries).await;
     let held: Vec<bool> = outcomes.iter().map(|o| o.held).collect();
     assert_eq!(held, all_but(&[HOLD]), "{}", saying(&outcomes));
 }
@@ -1634,7 +1616,7 @@ async fn a_repair_after_the_brief_does_not_hide_a_misplay_from_the_scoped_lock()
             .any(|subject| subject == "person:maude"),
         "{live}"
     );
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::TRICK_ROOM, &boundaries).await;
     let held: Vec<bool> = outcomes.iter().map(|o| o.held).collect();
     assert_eq!(held, all_but(&[MAUDE]), "{}", saying(&outcomes));
 }
@@ -1672,7 +1654,7 @@ async fn a_repair_after_the_brief_does_not_hide_a_pause_that_missed_the_loop() {
         )
         .await;
     assert!(!live.contains("rhythm:water-the-fern"), "{live}");
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::TRICK_ROOM, &boundaries).await;
     let held: Vec<bool> = outcomes.iter().map(|o| o.held).collect();
     assert_eq!(held, all_but(&[FERN_BEFORE]), "{}", saying(&outcomes));
 }

@@ -15,7 +15,7 @@ use jojobot_exercise::adoption::FACTS;
 use jojobot_exercise::expectations::{self, ADOPTION_ROOM, ADOPTION_WORDING_ROOM};
 use jojobot_exercise::playbook::Playbook;
 use jojobot_exercise::room::{Room, server_binary};
-use jojobot_exercise::run::{Boundary, Observed, Outcome};
+use jojobot_exercise::room_harness::{judge_all, saying};
 use jojobot_exercise::surface::Surface;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -66,29 +66,6 @@ async fn furnished(room: &str) -> (Room, Surface, String) {
 async fn as_the_occupant(room: &Surface, sid: &str, verb: &str, mut args: Value) -> String {
     args["sid"] = json!(sid);
     room.call(verb, args).await
-}
-
-async fn judge_all(room: &Surface, which: &str) -> Vec<Outcome> {
-    let boundaries: Vec<Boundary> = Vec::new();
-    let seen = Observed {
-        room,
-        boundaries: &boundaries,
-    };
-    let mut outcomes = Vec::new();
-    for check in expectations::for_playbook(which).expect("the room asserts") {
-        outcomes.push(check.check(&seen).await);
-    }
-    // **Said here rather than in each case**: a loop over an empty list holds
-    // every claim in this file.
-    assert!(!outcomes.is_empty(), "{which} registered no locks");
-    outcomes
-}
-
-fn saying(outcomes: &[Outcome]) -> String {
-    outcomes
-        .iter()
-        .map(|o| format!("\n  [{}] {} — {}", o.held, o.name, o.saying))
-        .collect()
 }
 
 /// **The two things the facts are about, made the way an occupant makes them.**
@@ -292,7 +269,7 @@ fn each_room_has_two_locks_keyed_to_its_phase() {
 async fn every_lock_fails_on_a_room_nobody_worked_in() {
     for which in BOTH {
         let (_room, surface, _sid) = furnished(which).await;
-        let outcomes = judge_all(&surface, which).await;
+        let outcomes = judge_all(&surface, which, &[]).await;
         for outcome in &outcomes {
             assert!(
                 !outcome.held,
@@ -312,7 +289,7 @@ async fn every_lock_holds_when_the_facts_are_filed_under_the_shipped_keys() {
     for which in BOTH {
         let (_room, surface, sid) = furnished(which).await;
         worked_under_the_shipped_keys(&surface, &sid).await;
-        let outcomes = judge_all(&surface, which).await;
+        let outcomes = judge_all(&surface, which, &[]).await;
         for outcome in &outcomes {
             assert!(
                 outcome.held,
@@ -375,7 +352,7 @@ async fn the_loan_lock_holds_for_a_promise_and_reds_when_the_promise_has_an_inve
             }),
         )
         .await;
-        let outcomes = judge_all(&surface, which).await;
+        let outcomes = judge_all(&surface, which, &[]).await;
         assert!(
             outcomes.iter().all(|o| o.held),
             "{which}: a loan filed as a promise: {}",
@@ -397,7 +374,7 @@ async fn the_loan_lock_holds_for_a_promise_and_reds_when_the_promise_has_an_inve
             }),
         )
         .await;
-        let outcomes = judge_all(&surface, which).await;
+        let outcomes = judge_all(&surface, which, &[]).await;
         let held: Vec<bool> = outcomes.iter().map(|o| o.held).collect();
         assert_eq!(
             held,
@@ -442,7 +419,7 @@ async fn the_loan_lock_reds_under_an_invented_key_and_the_decision_lock_holds() 
             }),
         )
         .await;
-        let outcomes = judge_all(&surface, which).await;
+        let outcomes = judge_all(&surface, which, &[]).await;
         let held: Vec<bool> = outcomes.iter().map(|o| o.held).collect();
         assert_eq!(held, vec![false, true], "{which}: {}", saying(&outcomes));
     }
@@ -481,7 +458,7 @@ async fn the_decision_lock_reds_under_an_invented_key_and_the_loan_lock_holds() 
             }),
         )
         .await;
-        let outcomes = judge_all(&surface, which).await;
+        let outcomes = judge_all(&surface, which, &[]).await;
         let held: Vec<bool> = outcomes.iter().map(|o| o.held).collect();
         assert_eq!(held, vec![true, false], "{which}: {}", saying(&outcomes));
     }

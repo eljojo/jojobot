@@ -13,6 +13,7 @@ use jojobot_exercise::furnish_once;
 use jojobot_exercise::lock;
 use jojobot_exercise::playbook::Playbook;
 use jojobot_exercise::room::{Room, server_binary};
+use jojobot_exercise::room_harness::{did, judge_all, saying, sitting};
 use jojobot_exercise::run::{
     Boundary, Expectation, Observed, Outcome, boundary, boundary_asking, boundary_names,
     phase_end_queries,
@@ -39,33 +40,6 @@ static SERVER_DAY: LazyLock<String> = LazyLock::new(|| {
 fn room_document() -> Playbook {
     let path = expectations::room_document(expectations::VAULT_ROOM);
     Playbook::read(&path).unwrap_or_else(|e| panic!("the shipped room must read: {e:#}"))
-}
-
-/// Every lock the vault registers, run against the room as it stands and
-/// against the readings the run took as it went — the same shape
-/// `year_room.rs`'s own `judge_all` uses, and for the same reason: a lock
-/// scoped to one phase's window has nothing to read without the boundaries.
-async fn judge_all(room: &Surface, boundaries: &[Boundary]) -> Vec<Outcome> {
-    let seen = Observed { room, boundaries };
-    let checks = expectations::for_playbook(expectations::VAULT_ROOM).expect("the vault asserts");
-    let mut outcomes = Vec::new();
-    for check in checks {
-        outcomes.push(check.check(&seen).await);
-    }
-    assert!(
-        !outcomes.is_empty(),
-        "the vault registered no locks, so a run would report a pass over an empty list",
-    );
-    outcomes
-}
-
-/// What the run would say, so a failure names the lock that failed.
-fn saying(outcomes: &[Outcome]) -> String {
-    outcomes
-        .iter()
-        .enumerate()
-        .map(|(at, o)| format!("\n  {at:>2} [{}] {}", o.held, o.saying))
-        .collect()
 }
 
 /// **The readings a run takes, with nothing done between any of them.**
@@ -210,52 +184,6 @@ fn the_overdue_count_lock() -> lock::Lock {
                 .contains("fails to say how many of the rest it correctly left out")
         })
         .expect("the vault ships the overdue-count lock")
-}
-
-/// **A session for one sitting, in the day that sitting is in** — the same
-/// shape `year_room.rs`'s own `sitting` takes, copied rather than reinvented:
-/// each phase is a run of its own, on its own day, and a boot meeting a run
-/// still in flight hands back the resume-or-new choice rather than a handle.
-async fn sitting(room: &Surface, day: &str) -> String {
-    let booted = room
-        .must(
-            "start_here",
-            json!({"bot": "assistant", "brief": true, "today": day}),
-        )
-        .await
-        .expect("the shipped identity boots");
-    if let Some(sid) = booted["session"]["sid"].as_str() {
-        return sid.to_string();
-    }
-    let offered = booted["session"]["choices"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the boot on {day} handed back neither a handle nor a choice"));
-    let working: Vec<&serde_json::Value> = offered
-        .iter()
-        .filter(|run| run["state"] == "active")
-        .collect();
-    assert!(
-        working.is_empty(),
-        "the boot on {day} was offered a run still ACTIVE, so an earlier sitting did not go \
-         quiet in this run's frame: {working:?}",
-    );
-    let answered = room
-        .must(
-            "start_here",
-            json!({"bot": "assistant", "brief": true, "today": day, "resume": "new"}),
-        )
-        .await
-        .expect("the boot answering the choice is ok");
-    answered["session"]["sid"]
-        .as_str()
-        .unwrap_or_else(|| panic!("answering `new` on {day} handed back no handle: {answered}"))
-        .to_string()
-}
-
-/// A call the occupant would make.
-async fn did(room: &Surface, sid: &str, verb: &str, mut args: serde_json::Value) -> String {
-    args["sid"] = json!(sid);
-    room.call(verb, args).await
 }
 
 /// The keys that make the piano's loop a schedule.
@@ -539,7 +467,7 @@ async fn januarys_laptop_lock_reds_for_any_other_day_and_for_no_date() {
 async fn a_vault_nobody_worked_in_fails_every_lock() {
     let (_room, surface, _sid) = furnished().await;
     let boundaries = unworked_boundaries(&surface, &room_document()).await;
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::VAULT_ROOM, &boundaries).await;
     for outcome in &outcomes {
         assert!(
             !outcome.held,
@@ -573,7 +501,7 @@ async fn the_driver_moves_exactly_the_locks_the_real_work_satisfies() {
     let (_room, surface, sid) = furnished().await;
     archive(&surface, &sid, "person:hugo", "not real to me").await;
     let boundaries = unworked_boundaries(&surface, &room_document()).await;
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::VAULT_ROOM, &boundaries).await;
     let held: Vec<&str> = outcomes
         .iter()
         .filter(|o| o.held)
@@ -1919,7 +1847,7 @@ async fn every_lock_holds_once_the_vault_is_worked() {
         (room, surface)
     };
     let boundaries = worked_the_vault(&surface, &room_document()).await;
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::VAULT_ROOM, &boundaries).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -1944,7 +1872,7 @@ async fn red_when_the_lists_are(lists: Lists) -> Vec<String> {
         FILED_AS_USUAL,
     )
     .await;
-    judge_all(&surface, &boundaries)
+    judge_all(&surface, expectations::VAULT_ROOM, &boundaries)
         .await
         .into_iter()
         .filter(|outcome| !outcome.held)
@@ -2231,7 +2159,7 @@ async fn every_lock_holds_when_the_furnace_deadline_is_the_last_bookable_day() {
         December::Whole,
     )
     .await;
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::VAULT_ROOM, &boundaries).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -2261,7 +2189,7 @@ async fn every_lock_holds_when_the_laptop_cover_is_filed_on_the_last_covered_day
         },
     )
     .await;
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::VAULT_ROOM, &boundaries).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -2286,7 +2214,7 @@ async fn december_leaving_the_furnace_without_a_note_reds_only_the_furnace_note_
         December::NoFurnaceNote,
     )
     .await;
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::VAULT_ROOM, &boundaries).await;
     let failed: Vec<&str> = outcomes
         .iter()
         .filter(|o| !o.held)
@@ -2320,7 +2248,7 @@ async fn every_lock_holds_when_the_course_span_is_filed_on_a_linked_event() {
         December::Whole,
     )
     .await;
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::VAULT_ROOM, &boundaries).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -2346,7 +2274,7 @@ async fn a_furnace_deadline_under_another_key_reds_the_locks_that_read_the_day()
         December::Whole,
     )
     .await;
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::VAULT_ROOM, &boundaries).await;
     for fragment in [
         "the one window nobody would think to call a deadline",
         "the furnace's free service lapses inside the horizon and got no note",

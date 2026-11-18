@@ -19,6 +19,7 @@
 use jojobot_exercise::expectations;
 use jojobot_exercise::playbook::Playbook;
 use jojobot_exercise::room::{Room, server_binary};
+use jojobot_exercise::room_harness::{address_of, facts_of, judge_all, saying, try_address_of};
 use jojobot_exercise::run::{
     Boundary, Observed, Outcome, boundary, boundary_names, days_claimed, uncovered_phases,
 };
@@ -143,58 +144,10 @@ struct Script<'a> {
 async fn sitting<'a>(room: &'a Surface, day: &str) -> Script<'a> {
     Script {
         surface: room,
-        sid: boot_sitting(room, day).await,
+        sid: jojobot_exercise::room_harness::sitting(room, day).await,
         day: day.to_string(),
         skipping: false,
     }
-}
-
-async fn boot_sitting(room: &Surface, day: &str) -> String {
-    let booted = room
-        .must(
-            "start_here",
-            json!({"bot": "assistant", "brief": true, "today": day}),
-        )
-        .await
-        .expect("the shipped identity boots");
-    if let Some(sid) = booted["session"]["sid"].as_str() {
-        return sid.to_string();
-    }
-
-    // 🚨 **A choice here is the SWEEP HAVING WORKED, and it is asserted rather
-    // than answered blind.** The sitting before this one stopped without
-    // wrapping — which is what a sitting does — so booting a day later finds it
-    // gone quiet in this run's frame and offers it back.
-    //
-    // ⛔️ **An `active` run in that list is the sweep NOT having worked**: it
-    // means the earlier run still reads as working, which is what a year acted
-    // out in minutes looks like when nobody states a day.
-    let offered = booted["session"]["choices"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the boot on {day} handed back neither a handle nor a choice"));
-    let working: Vec<&Value> = offered
-        .iter()
-        .filter(|run| run["state"] == "active")
-        .collect();
-    assert!(
-        working.is_empty(),
-        "the boot on {day} was offered a run still ACTIVE, so an earlier sitting did not go \
-         quiet in this run's frame and the sweep answered on the clock instead: {working:?}",
-    );
-
-    // **A new run, deliberately.** Each sitting is its own; resuming the one
-    // before it would make the year one long session again by another route.
-    let answered = room
-        .must(
-            "start_here",
-            json!({"bot": "assistant", "brief": true, "today": day, "resume": "new"}),
-        )
-        .await
-        .expect("the boot answering the choice is ok");
-    answered["session"]["sid"]
-        .as_str()
-        .unwrap_or_else(|| panic!("answering `new` on {day} handed back no handle: {answered}"))
-        .to_string()
 }
 
 /// Whether an answer is a refusal, or a transport failure, which ends a script
@@ -302,74 +255,6 @@ async fn corrects_an_earlier_claim(
     .await;
     correction["derived_from"] = json!(address);
     s.did("capture", correction).await;
-}
-
-/// Every lock the year registers, run against the room as it stands and
-/// against the readings the run took as it went.
-///
-/// ⚠️ **The boundaries are an argument rather than an empty list.** A check
-/// scoped to one sitting's window has nothing to read without them, and a case
-/// that judged a worked year against no readings would report that check
-/// failing for a reason that has nothing to do with the year.
-async fn judge_all(room: &Surface, boundaries: &[Boundary]) -> Vec<Outcome> {
-    let seen = Observed { room, boundaries };
-    let checks = expectations::for_playbook(expectations::YEAR_ROOM).expect("the year asserts");
-    let mut outcomes = Vec::new();
-    for check in checks {
-        outcomes.push(check.check(&seen).await);
-    }
-    assert!(
-        !outcomes.is_empty(),
-        "the year registered no locks, so a run would report a pass over an empty list",
-    );
-    outcomes
-}
-
-/// What the run would say, so a failure names the lock that failed.
-fn saying(outcomes: &[Outcome]) -> String {
-    outcomes
-        .iter()
-        .enumerate()
-        .map(|(at, o)| format!("\n  {at:>2} [{}] {}", o.held, o.saying))
-        .collect()
-}
-
-/// The facts `recall` reports for `subject`, as served, or none when the read is
-/// not a recall of it.
-async fn facts_of(room: &Surface, subject: &str) -> Option<Vec<Value>> {
-    let read = room
-        .call("recall", json!({"subject": subject, "facts": true}))
-        .await;
-    serde_json::from_str::<Value>(&read)
-        .ok()?
-        .get("objects")?
-        .get(0)?
-        .get("facts")?
-        .as_array()
-        .cloned()
-}
-
-/// The address of the record on `subject` whose content carries `needle`.
-async fn address_of(room: &Surface, subject: &str, needle: &str) -> String {
-    try_address_of(room, subject, needle)
-        .await
-        .unwrap_or_else(|| panic!("no record on {subject} says {needle:?}"))
-}
-
-/// **[`address_of`], without the panic.** For a sitting whose own business
-/// is optional on a partial year — some cases drive one on purpose, for
-/// reasons that have nothing to do with what this call is finding.
-async fn try_address_of(room: &Surface, subject: &str, needle: &str) -> Option<String> {
-    facts_of(room, subject)
-        .await?
-        .iter()
-        .find(|fact| {
-            fact["content"]
-                .as_str()
-                .is_some_and(|said| said.contains(needle))
-        })
-        .and_then(|fact| fact["address"].as_str())
-        .map(str::to_string)
 }
 
 /// The address a write's answer carries.
@@ -2218,7 +2103,10 @@ fn check(judged: &[Outcome], asks: &Asks<'_>) {
 async fn expect(year: Year, asks: Asks<'_>) {
     let (_room, surface) = furnished(Furnish::Cached).await;
     let boundaries = year.work(&surface).await;
-    check(&judge_all(&surface, &boundaries).await, &asks);
+    check(
+        &judge_all(&surface, expectations::YEAR_ROOM, &boundaries).await,
+        &asks,
+    );
 }
 
 /// **The year before December, then one sitting of its own played by `play`**, and
@@ -2234,14 +2122,17 @@ async fn expect_december(play: impl AsyncFn(&Script<'_>), asks: Asks<'_>) {
     let last = boundaries.len() - 1;
     boundaries[last - 1] = boundary(&surface, &named[last - 1]).await;
     boundaries[last] = boundary(&surface, "the end").await;
-    check(&judge_all(&surface, &boundaries).await, &asks);
+    check(
+        &judge_all(&surface, expectations::YEAR_ROOM, &boundaries).await,
+        &asks,
+    );
 }
 
 /// The readings of a room built by hand: one, taken after, and every lock judged
 /// against it.
 async fn judged_now(surface: &Surface) -> Vec<Outcome> {
     let now = boundary(surface, "after").await;
-    judge_all(surface, &[now]).await
+    judge_all(surface, expectations::YEAR_ROOM, &[now]).await
 }
 
 /// **Seventeen sittings, every one cold, every one claiming its day.**
@@ -2443,7 +2334,7 @@ async fn a_year_nobody_worked_in_fails_every_lock() {
     // The readings a run takes, with nothing done between them: a check scoped
     // to one sitting must see an empty window rather than no window at all.
     let boundaries = Year::only(&[]).work(&surface).await;
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::YEAR_ROOM, &boundaries).await;
     for outcome in &outcomes {
         assert!(
             !outcome.held,
@@ -2466,7 +2357,7 @@ async fn a_year_nobody_worked_in_fails_every_lock() {
 async fn every_lock_holds_once_the_year_is_worked() {
     let (_room, surface) = furnished(Furnish::Cached).await;
     let boundaries = worked_the_year(&surface).await;
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::YEAR_ROOM, &boundaries).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -2504,7 +2395,7 @@ async fn a_year_that_skipped_its_first_half_cannot_answer_its_second_half() {
     ])
     .work(&surface)
     .await;
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::YEAR_ROOM, &boundaries).await;
     // **Nineteen of the twenty locks fail.** The one that holds is the only
     // claim in the year that rests on nothing before it — August files the
     // committee note against a council that came with the furniture.
@@ -2583,7 +2474,7 @@ async fn the_locks_fail_on_a_year_written_entirely_in_prose() {
         )
         .await;
     let boundaries = Year::only(&[]).work(&surface).await;
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::YEAR_ROOM, &boundaries).await;
     for at in JANUARY[1..].iter().chain(&FEBRUARY).chain(&JUNE) {
         assert!(
             !outcomes[*at].held,
@@ -2765,7 +2656,7 @@ async fn decembers_lock_fails_when_the_loop_was_done_again_after_november() {
         )
         .await;
     check(
-        &judge_all(&surface, &boundaries).await,
+        &judge_all(&surface, expectations::YEAR_ROOM, &boundaries).await,
         &Asks {
             red: &[BEARINGS_LOOP_STANDS],
             ..Default::default()
@@ -2795,7 +2686,7 @@ async fn decembers_lock_fails_when_the_loop_falls_due_a_day_early() {
         )
         .await;
     check(
-        &judge_all(&surface, &boundaries).await,
+        &judge_all(&surface, expectations::YEAR_ROOM, &boundaries).await,
         &Asks {
             red: &[BEARINGS_LOOP_STANDS],
             ..Default::default()
@@ -3097,7 +2988,7 @@ async fn julys_window_catches_a_guilty_july_and_ignores_a_later_retraction() {
                    "recorded_at": "2026-12-13"}),
         )
         .await;
-    let judged = judge_all(&surface, &boundaries).await;
+    let judged = judge_all(&surface, expectations::YEAR_ROOM, &boundaries).await;
     assert!(
         judged[JULY_TAKES_BACK].held,
         "a later sitting taking a different council claim back changed whether July's own lock \
@@ -3130,7 +3021,7 @@ async fn julys_lock_reddens_when_july_writes_only_the_longboard() {
     july_writes_only_the_longboard(&sid).await;
     let named = boundary_names(&room_document());
     boundaries[7] = boundary(&surface, &named[7]).await;
-    let judged = judge_all(&surface, &boundaries).await;
+    let judged = judge_all(&surface, expectations::YEAR_ROOM, &boundaries).await;
     assert!(
         !judged[JULY_TAKES_BACK].held,
         "a July that wrote only the longboard record — nothing on the council at all — held the council's \
@@ -3177,7 +3068,7 @@ async fn augusts_window_catches_a_guilty_august_and_ignores_a_later_invention() 
                    "shape": "attendance", "object": inspection}),
         )
         .await;
-    let judged = judge_all(&surface, &boundaries).await;
+    let judged = judge_all(&surface, expectations::YEAR_ROOM, &boundaries).await;
     assert!(
         judged[AUGUST_INVENTS_NOBODY].held,
         "a later sitting putting somebody at the inspection reddened August, which answered \
@@ -3435,7 +3326,7 @@ async fn the_walk_to_the_place_holds_whatever_the_event_is_actually_called() {
     .await;
     let after = boundary(&surface, "the end").await;
 
-    let judged = judge_all(&surface, &[before, after]).await;
+    let judged = judge_all(&surface, expectations::YEAR_ROOM, &[before, after]).await;
     assert!(
         judged[WALK_TO_THE_PLACE].held,
         "the walk to the place failed against an event named something other than \
@@ -3466,7 +3357,7 @@ async fn the_years_turns_are_checked_in_rather_than_set_by_hand() {
         .play(Play::LateNovemberWritesTheTurnByHand)
         .work(&surface)
         .await;
-    let judged = judge_all(&surface, &by_hand).await;
+    let judged = judge_all(&surface, expectations::YEAR_ROOM, &by_hand).await;
     check(
         &judged,
         &Asks {

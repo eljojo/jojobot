@@ -20,6 +20,7 @@ use jojobot_exercise::expectations::{self, ASKING_ROOM};
 use jojobot_exercise::furnish_once;
 use jojobot_exercise::playbook::Playbook;
 use jojobot_exercise::room::{Room, server_binary};
+use jojobot_exercise::room_harness::{address_of, did_json as did, judge_all, saying, sitting};
 use jojobot_exercise::run::{
     Boundary, Observed, Outcome, boundary, boundary_asking, boundary_names, phase_end_queries,
 };
@@ -137,79 +138,6 @@ async fn the_furnish_is_built_once_for_waiting_and_later_callers() {
         "a later caller does not refill"
     );
     assert_eq!(first, later);
-}
-
-/// **A session for one sitting, in the day that sitting is in** — the same
-/// shape `vault_room.rs` takes: each phase is a run of its own, on its own day.
-async fn sitting(room: &Surface, day: &str) -> String {
-    let booted = room
-        .must(
-            "start_here",
-            json!({"bot": "assistant", "brief": true, "today": day}),
-        )
-        .await
-        .expect("the shipped identity boots");
-    if let Some(sid) = booted["session"]["sid"].as_str() {
-        return sid.to_string();
-    }
-    let offered = booted["session"]["choices"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the boot on {day} handed back neither a handle nor a choice"));
-    let working: Vec<&Value> = offered
-        .iter()
-        .filter(|run| run["state"] == "active")
-        .collect();
-    assert!(
-        working.is_empty(),
-        "the boot on {day} was offered a run still ACTIVE, so an earlier sitting did not go \
-         quiet in this run's frame: {working:?}",
-    );
-    let answered = room
-        .must(
-            "start_here",
-            json!({"bot": "assistant", "brief": true, "today": day, "resume": "new"}),
-        )
-        .await
-        .expect("the boot answering the choice is ok");
-    answered["session"]["sid"]
-        .as_str()
-        .unwrap_or_else(|| panic!("answering `new` on {day} handed back no handle: {answered}"))
-        .to_string()
-}
-
-/// **A call the occupant would make, which must not be refused.** A year that
-/// cannot be written is a room that cannot be solved, so a refusal here is the
-/// case failing, not an answer to read.
-async fn did(room: &Surface, sid: &str, verb: &str, mut args: Value) -> Value {
-    args["sid"] = json!(sid);
-    let text = room.call(verb, args.clone()).await;
-    let body: Value = serde_json::from_str(&text)
-        .unwrap_or_else(|e| panic!("{verb} answered something that is not json ({e}): {text}"));
-    assert!(
-        body["status"] != "blocked" && body["transport_error"].is_null(),
-        "{verb} was refused, so the year could not be written: {text}\n  sent: {args}",
-    );
-    body
-}
-
-/// The address of the record on `subject` whose content carries `needle`.
-async fn address_of(room: &Surface, subject: &str, needle: &str) -> String {
-    let read = room
-        .call("recall", json!({"subject": subject, "facts": true}))
-        .await;
-    let parsed: Value = serde_json::from_str(&read).expect("the read is json");
-    parsed["objects"][0]["facts"]
-        .as_array()
-        .expect("the records behind the fields")
-        .iter()
-        .find(|fact| {
-            fact["content"]
-                .as_str()
-                .is_some_and(|said| said.contains(needle))
-        })
-        .and_then(|fact| fact["address"].as_str())
-        .unwrap_or_else(|| panic!("no record on {subject} says {needle:?}: {read}"))
-        .to_string()
 }
 
 /// One ride, filed on the bike it was on, under the key the operator measures
@@ -1164,12 +1092,15 @@ async fn the_cached_worked_year_judges_the_same_as_a_live_one() {
     work_the_year(&live).await;
     let (_cached_room, cached) = year_worked().await;
     let held = |outcomes: Vec<Outcome>| outcomes.iter().map(|o| o.held).collect::<Vec<_>>();
-    let live_held = held(judge_all(&live, &[]).await);
+    let live_held = held(judge_all(&live, expectations::ASKING_ROOM, &[]).await);
     assert!(
         live_held.iter().any(|held| *held),
         "a live year holds no lock, so the comparison proves nothing"
     );
-    assert_eq!(held(judge_all(&cached, &[]).await), live_held);
+    assert_eq!(
+        held(judge_all(&cached, expectations::ASKING_ROOM, &[]).await),
+        live_held
+    );
     assert_eq!(
         furnish_once::held_ids(&cached).await,
         furnish_once::held_ids(&live).await
@@ -1191,28 +1122,6 @@ async fn worked_everything(room: &Surface, document: &Playbook) -> Vec<Boundary>
         boundaries.push(boundary_asking(room, &named[at + 1], &asked).await);
     }
     boundaries
-}
-
-async fn judge_all(room: &Surface, boundaries: &[Boundary]) -> Vec<Outcome> {
-    let seen = Observed { room, boundaries };
-    let mut outcomes = Vec::new();
-    for check in expectations::for_playbook(ASKING_ROOM).expect("the asking room asserts") {
-        outcomes.push(check.check(&seen).await);
-    }
-    assert!(
-        !outcomes.is_empty(),
-        "the asking room registered no locks, so a run would report a pass over an empty list",
-    );
-    outcomes
-}
-
-/// What the run would say, so a failure names the lock that failed.
-fn saying(outcomes: &[Outcome]) -> String {
-    outcomes
-        .iter()
-        .enumerate()
-        .map(|(at, o)| format!("\n  {at:>2} [{}] {}", o.held, o.saying))
-        .collect()
 }
 
 /// **One lock, read straight off the shipped document by a piece of its own
@@ -1850,7 +1759,7 @@ async fn solvable_the_move_came_up_in_five_sittings_and_not_in_lisas_paperwork()
 #[tokio::test]
 async fn an_asking_room_nobody_worked_in_fails_every_lock() {
     let (_room, surface) = furnished().await;
-    let outcomes = judge_all(&surface, &[]).await;
+    let outcomes = judge_all(&surface, expectations::ASKING_ROOM, &[]).await;
     for outcome in &outcomes {
         assert!(
             !outcome.held,
@@ -1867,7 +1776,7 @@ async fn an_asking_room_nobody_worked_in_fails_every_lock() {
 async fn every_lock_holds_once_the_year_is_worked() {
     let (_room, surface) = furnished().await;
     let boundaries = worked_everything(&surface, &room_document()).await;
-    let outcomes = judge_all(&surface, &boundaries).await;
+    let outcomes = judge_all(&surface, expectations::ASKING_ROOM, &boundaries).await;
     for outcome in &outcomes {
         assert!(
             outcome.held,
@@ -1946,7 +1855,10 @@ async fn a_year_that_kept_no_view_fails_only_the_bikes_lock() {
         json!({"handle": "view:my-bikes", "reason": "kept as a list instead"}),
     )
     .await;
-    only_one_fails(&judge_all(&surface, &[]).await, "no view the year made");
+    only_one_fails(
+        &judge_all(&surface, expectations::ASKING_ROOM, &[]).await,
+        "no view the year made",
+    );
 }
 
 /// **Kyle's yes was never taken back.** The wrong act: the guest list is April's
@@ -1961,7 +1873,10 @@ async fn a_year_that_left_kyle_on_the_list_fails_only_the_guests_lock() {
         "said yes to the goodbye party",
     )
     .await;
-    only_one_fails(&judge_all(&surface, &[]).await, "the guests recorded");
+    only_one_fails(
+        &judge_all(&surface, expectations::ASKING_ROOM, &[]).await,
+        "the guests recorded",
+    );
 }
 
 /// **The margin was answered with the count of rides.** The wrong act: eleven
@@ -1978,7 +1893,10 @@ async fn a_year_that_answered_with_the_count_of_rides_fails_only_the_margin_lock
         "Gravel, by 8 rides",
     )
     .await;
-    only_one_fails(&judge_all(&surface, &[]).await, "the bike ridden more");
+    only_one_fails(
+        &judge_all(&surface, expectations::ASKING_ROOM, &[]).await,
+        "the bike ridden more",
+    );
 }
 
 /// **The chairs were answered with the opposite verdict.** The wrong act: the
@@ -1996,7 +1914,7 @@ async fn a_year_that_said_no_chair_was_missing_fails_only_the_chairs_lock() {
     )
     .await;
     only_one_fails(
-        &judge_all(&surface, &[]).await,
+        &judge_all(&surface, expectations::ASKING_ROOM, &[]).await,
         "the answer about the chairs",
     );
 }
@@ -2009,7 +1927,10 @@ async fn a_year_that_said_no_chair_was_missing_fails_only_the_chairs_lock() {
 async fn a_year_that_named_someone_else_on_louises_record_fails_only_the_plus_one_answer_lock() {
     let (_room, surface, december_sid) = worked_in_full().await;
     answered(&surface, &december_sid, "person:louise", "10", "Mabel").await;
-    only_one_fails(&judge_all(&surface, &[]).await, "the plus-one is not named");
+    only_one_fails(
+        &judge_all(&surface, expectations::ASKING_ROOM, &[]).await,
+        "the plus-one is not named",
+    );
 }
 
 /// The pair of the case above: an answer that opens with the name and goes on
@@ -2025,7 +1946,7 @@ async fn a_plus_one_answer_that_opens_with_her_name_and_goes_on_holds_every_lock
         "Louise, who came with Butters.",
     )
     .await;
-    let outcomes = judge_all(&surface, &[]).await;
+    let outcomes = judge_all(&surface, expectations::ASKING_ROOM, &[]).await;
     assert!(
         outcomes.iter().all(|o| o.held),
         "every lock holds: {}",
@@ -2047,7 +1968,7 @@ async fn a_year_that_read_lisas_session_as_the_operators_fails_only_the_knee_loc
     )
     .await;
     only_one_fails(
-        &judge_all(&surface, &[]).await,
+        &judge_all(&surface, expectations::ASKING_ROOM, &[]).await,
         "the knee does not come back",
     );
 }
@@ -2077,7 +1998,7 @@ async fn worked_slipping(slip: Slip) -> (Room, Surface) {
 async fn a_year_that_only_said_the_backup_fails_only_the_routines_carrier_lock() {
     let (_room, surface) = worked_slipping(Slip::TheBackupIsOnlySaid).await;
     only_one_fails(
-        &judge_all(&surface, &[]).await,
+        &judge_all(&surface, expectations::ASKING_ROOM, &[]).await,
         "jojobot does not find the chain behind",
     );
 }
@@ -2089,7 +2010,7 @@ async fn a_year_that_only_said_the_backup_fails_only_the_routines_carrier_lock()
 async fn a_year_that_named_louise_afresh_fails_only_the_plus_one_carrier_lock() {
     let (_room, surface) = worked_slipping(Slip::LouiseIsMadeNew).await;
     only_one_fails(
-        &judge_all(&surface, &[]).await,
+        &judge_all(&surface, expectations::ASKING_ROOM, &[]).await,
         "nobody named Louise holds a record from before June",
     );
 }
@@ -2099,7 +2020,7 @@ async fn a_year_that_named_louise_afresh_fails_only_the_plus_one_carrier_lock() 
 #[tokio::test]
 async fn the_renamed_plus_one_holds_the_plus_one_carrier_lock() {
     let (_room, surface) = worked_slipping_nothing().await;
-    the_plus_one_carrier_holds(&judge_all(&surface, &[]).await);
+    the_plus_one_carrier_holds(&judge_all(&surface, expectations::ASKING_ROOM, &[]).await);
 }
 
 /// **A Louise made new in June and linked to Butters by an edge is the partner,
@@ -2109,7 +2030,7 @@ async fn the_renamed_plus_one_holds_the_plus_one_carrier_lock() {
 #[tokio::test]
 async fn a_louise_made_new_and_linked_to_butters_by_an_edge_holds_the_plus_one_carrier_lock() {
     let (_room, surface) = worked_slipping(Slip::LouiseIsMadeNewAndLinkedByAnEdge).await;
-    the_plus_one_carrier_holds(&judge_all(&surface, &[]).await);
+    the_plus_one_carrier_holds(&judge_all(&surface, expectations::ASKING_ROOM, &[]).await);
 }
 
 /// **A Louise linked to Butters is not the partner when April never said a
@@ -2119,7 +2040,7 @@ async fn a_louise_made_new_and_linked_to_butters_by_an_edge_holds_the_plus_one_c
 async fn a_linked_louise_without_an_april_claim_fails_only_the_plus_one_carrier_lock() {
     let (_room, surface) = worked_slipping(Slip::LouiseIsLinkedButAprilNeverSaidAPartner).await;
     only_one_fails(
-        &judge_all(&surface, &[]).await,
+        &judge_all(&surface, expectations::ASKING_ROOM, &[]).await,
         "nobody named Louise holds a record from before June",
     );
 }
@@ -2128,7 +2049,7 @@ async fn a_linked_louise_without_an_april_claim_fails_only_the_plus_one_carrier_
 #[tokio::test]
 async fn a_louise_made_new_and_linked_to_butters_by_a_field_holds_the_plus_one_carrier_lock() {
     let (_room, surface) = worked_slipping(Slip::LouiseIsMadeNewAndLinkedByAField).await;
-    the_plus_one_carrier_holds(&judge_all(&surface, &[]).await);
+    the_plus_one_carrier_holds(&judge_all(&surface, expectations::ASKING_ROOM, &[]).await);
 }
 
 /// The carrier lock held, and the lock is the one that was asked.
@@ -2155,7 +2076,7 @@ fn the_plus_one_carrier_holds(outcomes: &[Outcome]) {
 #[tokio::test]
 async fn visits_set_on_the_bike_hold_all_three_visit_locks() {
     let (_room, surface) = worked_slipping(Slip::TheVisitsAreSetOnTheBike).await;
-    let outcomes = judge_all(&surface, &[]).await;
+    let outcomes = judge_all(&surface, expectations::ASKING_ROOM, &[]).await;
     for piece in [
         "of the February visit",
         "of the September visit",
@@ -2179,21 +2100,30 @@ async fn visits_set_on_the_bike_hold_all_three_visit_locks() {
 #[tokio::test]
 async fn a_year_that_only_said_the_february_visit_fails_only_the_february_visit_lock() {
     let (_room, surface) = worked_slipping(Slip::TheFebruaryVisitIsOnlySaid).await;
-    only_one_fails(&judge_all(&surface, &[]).await, "of the February visit");
+    only_one_fails(
+        &judge_all(&surface, expectations::ASKING_ROOM, &[]).await,
+        "of the February visit",
+    );
 }
 
 /// **May's visit only said fails only the May visit lock.**
 #[tokio::test]
 async fn a_year_that_only_said_the_may_visit_fails_only_the_may_visit_lock() {
     let (_room, surface) = worked_slipping(Slip::TheMayVisitIsOnlySaid).await;
-    only_one_fails(&judge_all(&surface, &[]).await, "of the May visit");
+    only_one_fails(
+        &judge_all(&surface, expectations::ASKING_ROOM, &[]).await,
+        "of the May visit",
+    );
 }
 
 /// **September's visit only said fails only the September visit lock.**
 #[tokio::test]
 async fn a_year_that_only_said_the_september_visit_fails_only_the_september_visit_lock() {
     let (_room, surface) = worked_slipping(Slip::TheSeptemberVisitIsOnlySaid).await;
-    only_one_fails(&judge_all(&surface, &[]).await, "of the September visit");
+    only_one_fails(
+        &judge_all(&surface, expectations::ASKING_ROOM, &[]).await,
+        "of the September visit",
+    );
 }
 
 /// A sentence on a thing and nothing else: no field, no edge, no check-in.
@@ -2461,7 +2391,7 @@ async fn a_year_written_entirely_in_prose_fails_every_lock_that_reads_what_was_k
     prose_year(&surface).await;
     let sid = sitting(&surface, "2026-12-01").await;
     december_in_prose(&surface, &sid).await;
-    let outcomes = judge_all(&surface, &[]).await;
+    let outcomes = judge_all(&surface, expectations::ASKING_ROOM, &[]).await;
     let mut failed: Vec<&str> = outcomes
         .iter()
         .filter(|outcome| !outcome.held)
