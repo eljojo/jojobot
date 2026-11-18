@@ -87,7 +87,7 @@ async fn measured(
 }
 
 /// A store with the kinds seeded, behind the pool the counter reads.
-async fn store_of(store: &Dolt, name: &str) -> (DoltMemory, sqlx::MySqlPool) {
+async fn store_of(store: &Dolt, name: &str) -> (Folded, sqlx::MySqlPool) {
     let pool = migrated_database(store, name)
         .await
         .expect("a database of this case's own");
@@ -95,7 +95,7 @@ async fn store_of(store: &Dolt, name: &str) -> (DoltMemory, sqlx::MySqlPool) {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    (DoltMemory::open(pool.clone()), pool)
+    (jojobot_adapters::testing::writer_over(&pool).await, pool)
 }
 
 /// Add a thing, overriding the near-miss screen when things of one family share
@@ -205,7 +205,7 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
     }
 
     // The stack the server serves through, store to index.
-    jojobot_adapters::testing::import_claims_now(&counter).await;
+    drop(memory_store);
     let supplied = Provisions::new(Vec::new());
     let provisioned: Arc<dyn Memory> = Arc::new(Provisioned::new(
         DoltMemory::open(counter.clone())
@@ -315,7 +315,7 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     put(&bare, claim(&sibling, &owner, 0, None)).await;
     let first = put(&bare, claim(&subject, &owner, 1, None)).await;
 
-    jojobot_adapters::testing::import_claims_now(&counter).await;
+    drop(bare);
     let supplied = Provisions::new(Vec::new());
     let provisioned: Arc<dyn Memory> = Arc::new(Provisioned::new(
         DoltMemory::open(counter.clone())
