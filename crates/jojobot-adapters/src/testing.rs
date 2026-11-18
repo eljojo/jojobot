@@ -343,6 +343,49 @@ pub async fn seed_entity_rows(
     Ok(entity)
 }
 
+/// Seed an empty legacy fold's forwarding row and version, without a merge event.
+/// Claims and child rows stay where they were written, as the legacy reader expects.
+pub async fn seed_merge_rows(
+    pool: &sqlx::MySqlPool,
+    folded: &jojobot_domain::memory::EntityId,
+    survivor: &jojobot_domain::memory::EntityId,
+    moment: jiff::Timestamp,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let ordinal: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM entity_write WHERE entity = ?",
+    )
+    .bind(folded.as_str())
+    .fetch_one(&mut *tx)
+    .await?;
+    let aliases: Option<String> = sqlx::query_scalar(
+        "SELECT aliases FROM entity_write WHERE entity = ? ORDER BY ordinal DESC LIMIT 1",
+    )
+    .bind(folded.as_str())
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE entity SET merged_into = ? WHERE id = ?")
+        .bind(survivor.as_str())
+        .bind(folded.as_str())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO entity_write
+         (entity, ordinal, written_at, kind, name, source, crm, parent, boot,
+          archived_reason, archived_at, merged_into, aliases, prose, badge, session)
+         SELECT id, ?, ?, kind, name, source, crm, parent, boot,
+                archived_reason, archived_at, merged_into, ?, prose, badge, NULL
+         FROM entity WHERE id = ?",
+    )
+    .bind(ordinal)
+    .bind(moment.to_string())
+    .bind(aliases)
+    .bind(folded.as_str())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
 /// **A writer over a database whose rows a case wrote bare**, for the writes that
 /// are decided over the claims State (an archive, a restore): the claims are
 /// imported now, and the fold answers a write through the writer that holds them.

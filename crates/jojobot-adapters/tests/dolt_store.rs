@@ -6484,9 +6484,88 @@ async fn dolt_lists_a_child_of_a_folded_row_under_the_thing_the_fold_meant() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
-    let cases = children_of_folds_that_name_a_worn_handle(&memory, &pool).await;
+    let memory = DoltMemory::open(pool.clone());
+    let mut cases = Vec::new();
+    for (scene, title) in [("before", "Before"), ("after", "After"), ("tied", "Tied")] {
+        let folded = heir_handle(scene, "folded");
+        let kept = heir_handle(scene, "kept");
+        let moved = heir_handle(scene, "moved");
+        let child = heir_handle(scene, "child");
+        for (id, name, parent) in [
+            (&folded, format!("{title} Folded"), None),
+            (&kept, format!("{title} Kept"), None),
+            (&child, format!("{title} Child"), Some(folded.clone())),
+        ] {
+            jojobot_adapters::testing::seed_entity_rows(
+                &pool,
+                NewEntity {
+                    parent,
+                    ..NewEntity::new(id.clone(), name, "contract-fixture")
+                },
+            )
+            .await
+            .expect("legacy entity rows");
+        }
+        jojobot_adapters::testing::seed_merge_rows(&pool, &folded, &kept, jiff::Timestamp::now())
+            .await
+            .expect("legacy merge rows");
+        memory
+            .rename_entity(
+                &kept,
+                &moved,
+                None,
+                date(2026, 9, 10),
+                jojobot_domain::memory::Override::none(),
+                None,
+            )
+            .await
+            .expect("the rename answers")
+            .written()
+            .expect("the rename lands");
+        jojobot_adapters::testing::seed_entity_rows(
+            &pool,
+            NewEntity::new(kept.clone(), format!("{title} Heir"), "contract-fixture"),
+        )
+        .await
+        .expect("the freed handle is taken");
+        as_an_older_build_left_it(&pool, &folded, &kept).await;
+        match scene {
+            "after" => {
+                let late = heir_handle(scene, "late");
+                let late_child = heir_handle(scene, "latekid");
+                for (id, name, parent) in [
+                    (&late, "After Late", None),
+                    (&late_child, "After Latekid", Some(late.clone())),
+                ] {
+                    jojobot_adapters::testing::seed_entity_rows(
+                        &pool,
+                        NewEntity {
+                            parent,
+                            ..NewEntity::new(id.clone(), name, "contract-fixture")
+                        },
+                    )
+                    .await
+                    .expect("legacy entity rows");
+                }
+                jojobot_adapters::testing::seed_merge_rows(
+                    &pool,
+                    &late,
+                    &kept,
+                    jiff::Timestamp::now(),
+                )
+                .await
+                .expect("legacy merge rows");
+                cases.push(("after the new thing took it", late_child, kept));
+            }
+            "tied" => {
+                let moment = "2026-09-09T00:00:00Z";
+                stamp_writes(&pool, &folded, moment).await;
+                stamp_writes(&pool, &moved, moment).await;
+                cases.push(("at one moment", child, folded));
+            }
+            _ => cases.push(("before the survivor left", child, moved)),
+        }
+    }
     let listed = memory
         .list_entities(None)
         .await
@@ -6602,10 +6681,55 @@ async fn dolt_warns_once_about_a_forwarding_row_it_cannot_place() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
-    let scene = fold_then_rename(&memory, "once", "Once", 12).await;
-    take_the_freed_handle(&memory, &scene.kept, "Once Heir").await;
+    let memory = DoltMemory::open(pool.clone());
+    let scene = HeirScene {
+        folded: heir_handle("once", "folded"),
+        kept: heir_handle("once", "kept"),
+        moved: heir_handle("once", "moved"),
+        child: heir_handle("once", "child"),
+    };
+    for (id, name, parent) in [
+        (&scene.folded, "Once Folded", None),
+        (&scene.kept, "Once Kept", None),
+        (&scene.child, "Once Child", Some(scene.folded.clone())),
+    ] {
+        jojobot_adapters::testing::seed_entity_rows(
+            &pool,
+            NewEntity {
+                parent,
+                ..NewEntity::new(id.clone(), name, "contract-fixture")
+            },
+        )
+        .await
+        .expect("legacy entity rows");
+    }
+    jojobot_adapters::testing::seed_merge_rows(
+        &pool,
+        &scene.folded,
+        &scene.kept,
+        jiff::Timestamp::now(),
+    )
+    .await
+    .expect("legacy merge rows");
+    memory
+        .rename_entity(
+            &scene.kept,
+            &scene.moved,
+            None,
+            date(2026, 9, 13),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .expect("the rename answers")
+        .written()
+        .expect("the rename lands");
+    jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(scene.kept.clone(), "Once Heir", "contract-fixture"),
+    )
+    .await
+    .expect("the freed handle is taken");
     as_an_older_build_left_it(&pool, &scene.folded, &scene.kept).await;
     let one_moment = "2026-09-12T00:00:00Z";
     stamp_writes(&pool, &scene.folded, one_moment).await;
@@ -7948,22 +8072,17 @@ async fn dolt_gives_a_row_to_a_handle_whose_writes_outlived_its_record() {
     let retired = EntityId("view:contract-retired".into());
     let still_supplied = EntityId("view:contract-shipped".into());
     let supplied = Provisions::new(vec![supplied_view(&still_supplied, "Shipped")]);
-    let (memory_store, dolt) =
-        jojobot_adapters::testing::writer_over_knowing(&pool, supplied).await;
+    let dolt = DoltMemory::open(pool.clone()).knowing(supplied);
 
     // A stored thing with its own claim under its badge, and a handle it wore
     // before a rename, which an older build filed a claim under.
     let stored = EntityId("thing:contract-stored".into());
-    memory_store
-        .add_entity(jojobot_domain::memory::NewEntity::new(
-            stored.clone(),
-            "Stored",
-            "contract-fixture",
-        ))
-        .await
-        .expect("add ok")
-        .written()
-        .expect("not blocked");
+    jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(stored.clone(), "Stored", "contract-fixture"),
+    )
+    .await
+    .expect("legacy entity rows");
     let stored_badge: String = sqlx::query_scalar("SELECT badge FROM entity WHERE id = ?")
         .bind(stored.as_str())
         .fetch_one(&pool)
@@ -7985,17 +8104,18 @@ async fn dolt_gives_a_row_to_a_handle_whose_writes_outlived_its_record() {
     )
     .await;
 
-    // **The operator's writes are made by the real writer**, while the build
+    // **The operator's writes are captured in the legacy store**, while the build
     // supplies both views: a capture with `sets`, which files the claim and the
     // key under the handle's own text.
     let shipped_both = Provisions::new(vec![
         supplied_view(&retired, "Retired"),
         supplied_view(&still_supplied, "Shipped"),
     ]);
-    drop(memory_store);
-    let writer = jojobot_adapters::testing::writer_over_knowing(&pool, shipped_both)
+    let writer = DoltMemory::open(pool.clone()).knowing(shipped_both);
+    writer
+        .record_supplied_handles(&[retired.clone(), still_supplied.clone()])
         .await
-        .0;
+        .expect("the earlier build recorded its supplied handles");
     for (subject, content) in [
         (&retired, "written while shipped"),
         (&still_supplied, "on a shipped view"),
