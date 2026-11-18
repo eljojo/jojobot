@@ -2668,7 +2668,8 @@ mod tests {
             .await
             .expect("the kinds are seeded");
 
-        let dolt = Arc::new(crate::dolt::memory::DoltMemory::open(pool.clone()).journaled());
+        let dolt =
+            std::sync::Arc::new(crate::dolt::memory::DoltMemory::open(pool.clone()).journaled());
         let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
         memory
             .add_entity(NewEntity::new(
@@ -2761,7 +2762,8 @@ mod tests {
             .await
             .expect("the kinds are seeded");
 
-        let dolt = Arc::new(crate::dolt::memory::DoltMemory::open(pool.clone()).journaled());
+        let dolt =
+            std::sync::Arc::new(crate::dolt::memory::DoltMemory::open(pool.clone()).journaled());
         let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
         memory
             .add_entity(NewEntity::new(
