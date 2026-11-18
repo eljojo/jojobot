@@ -779,6 +779,69 @@ fn landing_gate_uses_the_last_finished_verdict_across_different_shas() {
     }
 }
 
+/// **A trunk with no gate run yet says so, and does not page the whole forge.** Every run
+/// the forge lists is older than the trunk's base commit, so none can be a verdict on it.
+/// The answer is its own exit code, apart from 4 (an unreadable history), and the walk
+/// stops at the first run older than the base.
+#[test]
+#[cfg(not(jojobot_sandbox))]
+fn landing_gate_on_a_trunk_with_no_gate_run_says_so_without_reading_older_runs() {
+    let dir = std::env::temp_dir().join(jojobot_bar::scratch::name("jojobot-landing-fresh"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args([
+                "-c",
+                "user.name=Case",
+                "-c",
+                "user.email=case@example.invalid",
+            ])
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    git(&["switch", "-q", "-c", "em-carry"]);
+    git(&["commit", "--allow-empty", "-qm", "tip"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    // The run list has the shape the forge emits: `created` is an RFC 3339 time with an offset.
+    let history = |created: &str, count: u64| -> Vec<(Value, String)> {
+        (0..count)
+            .map(|n| {
+                let mut gate = run(10_000 - n, "other", GREEN_SHA, "success");
+                gate["workflow_id"] = json!("pull-request.yml");
+                gate["created"] = json!(created);
+                (gate, String::new())
+            })
+            .collect()
+    };
+    let standing = stand(Forge {
+        branches: vec![("em-carry", tip.clone())],
+        runs: history("2020-01-02T03:04:05-05:00", 2_001),
+        paged: true,
+        ..Default::default()
+    });
+    let (code, output) = landing_in(&standing, json!({}), Some(&dir));
+    assert_eq!(code, 3, "{output}");
+    assert!(output.contains("no gate run"), "{output}");
+    assert_eq!(standing.asked_for("limit=50&page=1"), 1, "{output}");
+    assert_eq!(standing.asked_for("page=2"), 0, "{output}");
+    // The same history, newer than the base, is read to its end: 4 stays for a real overflow.
+    let standing = stand(Forge {
+        branches: vec![("em-carry", tip)],
+        runs: history("2999-01-02T03:04:05-05:00", 2_001),
+        paged: true,
+        ..Default::default()
+    });
+    let (code, output) = landing_in(&standing, json!({}), Some(&dir));
+    assert_eq!(code, 4, "{output}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn tool() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/wait-run")
 }
@@ -834,6 +897,9 @@ struct Forge {
     /// The forge answers 500 to the list that names no head: the read that looks
     /// for a newer run on the same ref.
     fails_the_unfiltered_list: bool,
+    /// Serve the run list a page at a time, as the forge does: `limit` runs for
+    /// the `page` asked, and nothing past the last page.
+    paged: bool,
 }
 
 struct Standing {
@@ -915,8 +981,15 @@ fn answer(forge: &Forge, path: &str, lists: usize) -> (u16, String) {
         if forge.fails_the_unfiltered_list && query("head_sha").is_none() {
             return (500, "the forge is down".to_string());
         }
-        // A second page is always empty: nothing here holds more than a page.
+        // A second page is always empty unless the forge is paged.
         let on_page = query("page").is_none_or(|page| page == "1");
+        let (skip, take) = if forge.paged {
+            let take: usize = query("limit").and_then(|n| n.parse().ok()).unwrap_or(50);
+            let page: usize = query("page").and_then(|n| n.parse().ok()).unwrap_or(1);
+            ((page - 1) * take, take)
+        } else {
+            (0, usize::MAX)
+        };
         let listed: Vec<Value> = forge
             .runs
             .iter()
@@ -931,7 +1004,9 @@ fn answer(forge: &Forge, path: &str, lists: usize) -> (u16, String) {
                 forge.ignore_head_sha
                     || query("head_sha").is_none_or(|sha| run["commit_sha"] == sha)
             })
-            .filter(|_| on_page)
+            .filter(|_| on_page || forge.paged)
+            .skip(skip)
+            .take(take)
             .collect();
         return (
             200,

@@ -16,8 +16,10 @@ finished when only its cleanup job is going, as scripts/wait-run reads it. Pendi
 cancelled and skipped runs are skipped. A red passes only if every failed job has named tests, every name
 is known, and no other phase failed. No finished verdict means no red to block.
 
-Exit 0 permits landing, 1 names the red run to ticket to the EM, 4 means the
-check could not read its inputs. This check does not replace the branch's own
+Exit 0 permits landing, 1 names the red run to ticket to the EM, 3 means no gate
+has run on the trunk since it left main (the walk stops at the first run created
+before the merge-base of the trunk and main), 4 means the check could not read
+its inputs. This check does not replace the branch's own
 green run and independent review.
 
 A report that left a touched crate's jobs to the boundary cannot prove HEAD.
@@ -25,6 +27,7 @@ A successful pull-request boundary run on that same SHA can supply the missing
 proof. This check reads once and never starts a run.
 """
 import argparse
+import datetime
 import importlib.machinery
 import importlib.util
 import json
@@ -52,11 +55,42 @@ def trunk_of(run):
     return ref
 
 
+class NoGate(Exception):
+    """Every run left to read is older than the trunk's base commit."""
+
+
+def base_time(tip):
+    """**When the trunk left main**: the commit time of the merge-base of its tip and main,
+    in seconds. A run created before that cannot be a gate on the trunk. None when this
+    checkout cannot say, which leaves the walk bounded by the window alone."""
+    for main in ("forgejo/main", "origin/main", "main"):
+        base = subprocess.run(["git", "merge-base", tip, main], capture_output=True, text=True)
+        if base.returncode == 0:
+            when = subprocess.run(["git", "show", "-s", "--format=%ct", base.stdout.strip()],
+                                  capture_output=True, text=True)
+            return int(when.stdout) if when.returncode == 0 else None
+    return None
+
+
+def created_before(run, base):
+    try:
+        return datetime.datetime.fromisoformat(run["created"]).timestamp() < base
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def newest_verdict(trunk):
     tip = None
+    base = None
     for page in range(1, wr.PAGES + 1):
         runs = wr.runs_of(page=page)
         for run in sorted(runs, key=lambda r: r["id"], reverse=True):
+            if "created" in run:
+                if tip is None:
+                    tip, _ = wr.resolve(trunk)
+                    base = base_time(tip)
+                if base is not None and created_before(run, base):
+                    raise NoGate()
             if run["workflow_id"] != "pull-request.yml":
                 continue
             # **A gate whose verdict jobs have ended is read by their status**, while only its
@@ -187,6 +221,9 @@ def main():
             return 1
         print(f"pass: {label} is {run['status']}" + (" (only known_reds)" if run["status"] == "failure" else ""))
         return 0
+    except NoGate:
+        print(f"no gate run on this trunk: {args.trunk} has no pull-request.yml run since it left main")
+        return 3
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError, wr.Gone) as err:
         print(f"REFUSE: landing check could not read its inputs: {err}", file=sys.stderr)
         return 4
