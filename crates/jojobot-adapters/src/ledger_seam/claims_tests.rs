@@ -519,7 +519,7 @@ async fn a_durable_duplicate_handle_replays_safely_as_a_former_handle_and_warns_
 /// seam holds what the import wrote.
 #[tokio::test]
 async fn a_seam_opened_before_the_import_knows_the_things_the_import_appended() {
-    use jojobot_domain::memory::{EntityId, Memory, NewEntity};
+    use jojobot_domain::memory::{EntityId, NewEntity};
     let scratch = Scratch::new("seam-follows-import");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = crate::testing::migrated_database(&server, "alpha")
@@ -538,16 +538,12 @@ async fn a_seam_opened_before_the_import_knows_the_things_the_import_appended() 
             .expect("the seam opens")
     };
     // A row of the old tables, written by a bare store: it emits no event.
-    crate::dolt::memory::DoltMemory::open(store.clone())
-        .add_entity(NewEntity::new(
-            EntityId("person:homer".into()),
-            "Homer",
-            "fixture",
-        ))
-        .await
-        .expect("add")
-        .written()
-        .expect("not blocked");
+    crate::testing::seed_entity_rows(
+        &store,
+        NewEntity::new(EntityId("person:homer".into()), "Homer", "fixture"),
+    )
+    .await
+    .expect("legacy entity rows");
     crate::claims_import::import_claims_once(
         &writer,
         &store,

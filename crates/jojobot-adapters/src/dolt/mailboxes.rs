@@ -2340,7 +2340,8 @@ mod tests {
             .await
             .expect("the kinds are seeded");
 
-        let memory = crate::dolt::memory::DoltMemory::open(pool.clone());
+        let dolt = Arc::new(crate::dolt::memory::DoltMemory::open(pool.clone()).journaled());
+        let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
         memory
             .add_entity(NewEntity::new(
                 EntityId("thing:contract-migrate-mentions-was".to_string()),
@@ -2351,7 +2352,7 @@ mod tests {
             .expect("add_entity should succeed")
             .written()
             .expect("the guard must not block a fresh handle");
-        memory.badge_the_unbadged().await.expect("badges are drawn");
+        dolt.badge_the_unbadged().await.expect("badges are drawn");
         let known = memory
             .list_entities(None)
             .await
@@ -2459,7 +2460,8 @@ mod tests {
             .await
             .expect("the kinds are seeded");
 
-        let memory = crate::dolt::memory::DoltMemory::open(pool.clone());
+        let dolt = Arc::new(crate::dolt::memory::DoltMemory::open(pool.clone()).journaled());
+        let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
         memory
             .add_entity(NewEntity::new(
                 EntityId("bot:contract-migrate-sender-column-gamma".to_string()),
@@ -2470,7 +2472,7 @@ mod tests {
             .expect("add_entity should succeed")
             .written()
             .expect("the guard must not block a fresh handle");
-        memory.badge_the_unbadged().await.expect("badges are drawn");
+        dolt.badge_the_unbadged().await.expect("badges are drawn");
 
         let mail = DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner));
         mail.create_mailbox(

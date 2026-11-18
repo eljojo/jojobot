@@ -34,15 +34,15 @@ async fn the_due_day_pass_runs_over_an_absent_record_and_is_skipped_over_an_unre
         ("project:atlas", None),
         ("work:sigma", Some("project:atlas")),
     ] {
-        memory_store
-            .add_entity(NewEntity {
+        jojobot_adapters::testing::seed_entity_rows(
+            &pool,
+            NewEntity {
                 parent: parent.map(|p| EntityId(p.into())),
                 ..NewEntity::new(EntityId(handle.into()), handle, "user-named")
-            })
-            .await
-            .expect("add ok")
-            .written()
-            .expect("not blocked");
+            },
+        )
+        .await
+        .expect("legacy entity rows");
     }
     memory_store
         .capture(memory::state(NewFact {
@@ -109,17 +109,17 @@ async fn a_blank_due_source_is_absent_from_the_stored_fold() {
     let pool = shared_database("memory")
         .await
         .expect("a database of its own");
-    let memory_store = DoltMemory::open(pool);
+    let memory_store = DoltMemory::open(pool.clone());
     jojobot_domain::memory::kinds::seed(&memory_store)
         .await
         .expect("the kinds are seeded");
     let work = EntityId("work:sigma".into());
-    memory_store
-        .add_entity(NewEntity::new(work.clone(), "sigma", "fixture"))
-        .await
-        .expect("add ok")
-        .written()
-        .expect("not blocked");
+    jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(work.clone(), "sigma", "fixture"),
+    )
+    .await
+    .expect("legacy entity rows");
     memory_store
         .capture(memory::state(NewFact {
             fields: [

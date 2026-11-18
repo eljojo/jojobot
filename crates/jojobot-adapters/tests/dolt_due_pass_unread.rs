@@ -44,15 +44,15 @@ async fn world(what: &str, work: &[(&str, &str)]) -> (Dolt, sqlx::MySqlPool, Cou
             .map(|(handle, _)| (*handle, Some("project:atlas"))),
     );
     for (handle, parent) in things {
-        memory
-            .add_entity(NewEntity {
+        jojobot_adapters::testing::seed_entity_rows(
+            &pool,
+            NewEntity {
                 parent: parent.map(|p| EntityId(p.into())),
                 ..NewEntity::new(EntityId(handle.into()), handle, "user-named")
-            })
-            .await
-            .expect("add ok")
-            .written()
-            .expect("not blocked");
+            },
+        )
+        .await
+        .expect("legacy entity rows");
     }
     let mut written = vec![("topic:instance", vec![("status_word/closed", "done")])];
     written.extend(work.iter().map(|(handle, status)| {

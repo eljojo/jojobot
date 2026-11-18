@@ -721,25 +721,24 @@ async fn a_journaled_store_refuses_an_entity_write_with_no_writer_job() {
     world.server.stop().await;
 }
 
-/// **A bare store writes the same entity and emits nothing**: it is what the
-/// boot passes, the seeds and the direct-store cases use, and the log stays as
-/// it was.
+/// **A legacy entity fixture emits nothing**: importing the rows remains the
+/// act that puts a preexisting entity in the log.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_bare_store_commits_an_entity_write_and_emits_nothing() {
+async fn legacy_entity_rows_are_written_without_claims_events() {
     let mut world = world("entity-events-bare-commits").await;
     let handle = id("person:homer");
-    DoltMemory::open(world.store.clone())
-        .add_entity(NewEntity::new(handle.clone(), "Homer", "fixture"))
-        .await
-        .expect("a bare store takes the write")
-        .written()
-        .expect("not blocked");
+    crate::testing::seed_entity_rows(
+        &world.store,
+        NewEntity::new(handle.clone(), "Homer", "fixture"),
+    )
+    .await
+    .expect("legacy entity rows");
     let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entity WHERE id = ?")
         .bind(handle.as_str())
         .fetch_one(&world.store)
         .await
         .expect("the count reads");
-    assert_eq!(rows, 1, "the bare store did not commit");
+    assert_eq!(rows, 1, "the legacy fixture did not commit");
     let members: usize = world
         .writer
         .shared_log(&world.store)
@@ -749,7 +748,7 @@ async fn a_bare_store_commits_an_entity_write_and_emits_nothing() {
         .iter()
         .map(|batch| batch.members().len())
         .sum();
-    assert_eq!(members, 0, "the bare store put something in the log");
+    assert_eq!(members, 0, "the legacy fixture put something in the log");
     world.writer.drain().await;
     world.server.stop().await;
 }

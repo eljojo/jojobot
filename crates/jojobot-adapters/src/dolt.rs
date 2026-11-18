@@ -2894,7 +2894,7 @@ pub(crate) mod tests {
     /// `Ran(0)` standing in for a read that never happened.**
     #[tokio::test]
     async fn migrate_permanent_ids_skips_rather_than_guesses_the_store_is_empty() {
-        use jojobot_domain::memory::{Memory, NewEntity};
+        use jojobot_domain::memory::NewEntity;
         use jojobot_domain::session::{NewEntry, NewSession, Sessions, Sid};
 
         let scratch = Scratch::new("migrate-permanent-ids-skip");
@@ -2908,18 +2908,18 @@ pub(crate) mod tests {
             .expect("the kinds are seeded");
 
         let real_memory = crate::dolt::memory::DoltMemory::open(store.pool().clone());
-        real_memory
-            .add_entity(NewEntity::new(
+        crate::testing::seed_entity_rows(
+            store.pool(),
+            NewEntity::new(
                 jojobot_domain::memory::EntityId(
                     "thing:contract-migrate-permanent-ids-skip".to_string(),
                 ),
                 "was",
                 "contract-fixture",
-            ))
-            .await
-            .expect("add_entity should succeed")
-            .written()
-            .expect("the guard must not block a fresh handle");
+            ),
+        )
+        .await
+        .expect("legacy entity rows");
         real_memory
             .badge_the_unbadged()
             .await
@@ -2989,7 +2989,7 @@ pub(crate) mod tests {
     /// rests on, so that test cannot pass on a build where nothing ever runs.
     #[tokio::test]
     async fn migrate_permanent_ids_reports_the_real_count_when_the_read_succeeds() {
-        use jojobot_domain::memory::{Memory, NewEntity};
+        use jojobot_domain::memory::NewEntity;
         use jojobot_domain::session::{NewEntry, NewSession, Sessions, Sid};
 
         let scratch = Scratch::new("migrate-permanent-ids-run");
@@ -3003,18 +3003,18 @@ pub(crate) mod tests {
             .expect("the kinds are seeded");
 
         let memory = crate::dolt::memory::DoltMemory::open(store.pool().clone());
-        memory
-            .add_entity(NewEntity::new(
+        crate::testing::seed_entity_rows(
+            store.pool(),
+            NewEntity::new(
                 jojobot_domain::memory::EntityId(
                     "thing:contract-migrate-permanent-ids-run".to_string(),
                 ),
                 "was",
                 "contract-fixture",
-            ))
-            .await
-            .expect("add_entity should succeed")
-            .written()
-            .expect("the guard must not block a fresh handle");
+            ),
+        )
+        .await
+        .expect("legacy entity rows");
         memory.badge_the_unbadged().await.expect("badges are drawn");
 
         let mail = mailboxes::DoltMailboxes::open(
@@ -3113,16 +3113,16 @@ pub(crate) mod tests {
             .expect("the kinds are seeded");
         let memory = crate::dolt::memory::DoltMemory::open(store.pool().clone());
         let handle = LEGACY_HANDLE.to_string();
-        memory
-            .add_entity(NewEntity::new(
+        crate::testing::seed_entity_rows(
+            store.pool(),
+            NewEntity::new(
                 jojobot_domain::memory::EntityId(handle.clone()),
                 "was",
                 "contract-fixture",
-            ))
-            .await
-            .expect("add_entity should succeed")
-            .written()
-            .expect("the guard must not block a fresh handle");
+            ),
+        )
+        .await
+        .expect("legacy entity rows");
         memory.badge_the_unbadged().await.expect("badges are drawn");
 
         let owners =

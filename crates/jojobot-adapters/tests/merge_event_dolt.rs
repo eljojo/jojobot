@@ -20,14 +20,11 @@ use jojobot_domain::memory::{
 
 use jojobot_adapters::testing::Scratch;
 
-async fn thing(memory: &dyn Memory, handle: &str, name: &str) -> EntityId {
+async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
-    memory
-        .add_entity(NewEntity::new(id.clone(), name, "fixture"))
+    jojobot_adapters::testing::seed_entity_rows(pool, NewEntity::new(id.clone(), name, "fixture"))
         .await
-        .expect("add")
-        .written()
-        .expect("not blocked");
+        .expect("legacy entity rows");
     id
 }
 
@@ -65,10 +62,10 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
     // Two merges: one made now, one made "before events were kept" — its event
     // rows are taken out after the fact, the shape a store from the older code
     // is in.
-    let old_survivor = thing(&rows, "person:krusty", "Krusty").await;
-    let old_folded = thing(&rows, "person:skinner", "Skinner").await;
-    let new_survivor = thing(&rows, "person:homer", "Homer").await;
-    let new_folded = thing(&rows, "person:apu", "Apu").await;
+    let old_survivor = thing(&pool, "person:krusty", "Krusty").await;
+    let old_folded = thing(&pool, "person:skinner", "Skinner").await;
+    let new_survivor = thing(&pool, "person:homer", "Homer").await;
+    let new_folded = thing(&pool, "person:apu", "Apu").await;
     let old_claim = say(&rows, &old_folded, "plays the saxophone").await;
     let new_claim = say(&rows, &new_folded, "sucks a pacifier").await;
     for (gone, kept) in [(&old_folded, &old_survivor), (&new_folded, &new_survivor)] {
@@ -184,8 +181,8 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
     // **The rows are written before the claims import**, as a store from before the
     // merge event was kept holds them, and the import is what puts them in the log.
     let rows = DoltMemory::open(pool.clone());
-    let survivor = thing(&rows, "person:krusty", "Krusty").await;
-    let gone = thing(&rows, "person:skinner", "Skinner").await;
+    let survivor = thing(&pool, "person:krusty", "Krusty").await;
+    let gone = thing(&pool, "person:skinner", "Skinner").await;
     let mapped = say(&rows, &gone, "plays the saxophone").await;
     rows.merge(
         &gone,
