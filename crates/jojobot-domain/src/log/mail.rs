@@ -7,13 +7,17 @@
 //! same events from the same prefix gives, because both run [`State::apply`].
 
 mod events;
+mod prepare;
 mod state;
 
 pub use events::{
     BoxId, Cause, Imported, ImportedState, ImportedStep, MailEvent, Posted, PushEnd, PushOutcome,
     RawCell, To, Transition, Unreadable,
 };
+pub use prepare::{Prepared, mailbox_view, prepare_create, prepare_repoint};
 pub use state::{ApplyError, Counts, PushRow, SetAside, State, Step};
 
+#[cfg(test)]
+mod prepare_tests;
 #[cfg(test)]
 mod tests;

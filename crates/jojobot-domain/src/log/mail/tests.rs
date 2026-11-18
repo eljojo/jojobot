@@ -6,15 +6,15 @@ use super::*;
 use crate::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
 use crate::memory::EntityId;
 
-fn at(second: i64) -> Timestamp {
+pub(super) fn at(second: i64) -> Timestamp {
     Timestamp::from_second(1_700_000_000 + second).expect("a moment")
 }
 
-fn box_id(name: &str) -> BoxId {
+pub(super) fn box_id(name: &str) -> BoxId {
     BoxId(format!("box-{name}"))
 }
 
-fn message(id: &str) -> MessageId {
+pub(super) fn message(id: &str) -> MessageId {
     MessageId(id.to_string())
 }
 
@@ -25,7 +25,7 @@ fn cell(column: &str, value: Option<&str>) -> RawCell {
     }
 }
 
-fn created(name: &str) -> MailEvent {
+pub(super) fn created(name: &str) -> MailEvent {
     MailEvent::MailboxCreated {
         box_id: box_id(name),
         name: MailboxName(name.to_string()),
@@ -33,7 +33,7 @@ fn created(name: &str) -> MailEvent {
     }
 }
 
-fn posted(id: &str, to: &str, second: i64) -> Posted {
+pub(super) fn posted(id: &str, to: &str, second: i64) -> Posted {
     Posted {
         message: message(id),
         box_id: box_id(to),
@@ -50,11 +50,11 @@ fn posted(id: &str, to: &str, second: i64) -> Posted {
     }
 }
 
-fn post(id: &str, to: &str, second: i64) -> MailEvent {
+pub(super) fn post(id: &str, to: &str, second: i64) -> MailEvent {
     MailEvent::MessagePosted(Box::new(posted(id, to, second)))
 }
 
-fn moved(id: &str, from: MessageState, to: To, second: i64) -> MailEvent {
+pub(super) fn moved(id: &str, from: MessageState, to: To, second: i64) -> MailEvent {
     MailEvent::MessageTransitioned(Transition {
         message: message(id),
         from,
@@ -68,11 +68,11 @@ fn moved(id: &str, from: MessageState, to: To, second: i64) -> MailEvent {
     })
 }
 
-fn state_after(events: &[MailEvent]) -> State {
+pub(super) fn state_after(events: &[MailEvent]) -> State {
     State::replay(events).expect("the events apply")
 }
 
-fn counts(state: &State, name: &str) -> Counts {
+pub(super) fn counts(state: &State, name: &str) -> Counts {
     state.counts(&box_id(name)).expect("the box is held")
 }
 
