@@ -160,6 +160,54 @@ mod tests {
         )
     }
 
+    /// **A declaration read before its kinds loaded is the declaration written
+    /// after they did.** The State holds the field as the log decoded it, with the
+    /// kinds unloaded; the kinds load; the same declaration is made again from the
+    /// loaded kinds. It adds no event, whichever way each set was made.
+    ///
+    /// The kind set is the process's and a test elsewhere replaces it, so the load
+    /// and the redeclaration are tried together a few times. The two reads of the
+    /// set in one try are not atomic.
+    #[test]
+    fn a_declaration_read_before_its_kinds_loaded_equals_the_one_made_after() {
+        use crate::memory::{EntityKind, kinds, types::Kinds};
+        let pledge = |points_at: Kinds| {
+            let mut field = Field::new("witness", ValueType::Reference);
+            field.points_at = Some(points_at);
+            DeclaredType::new("pledge", vec![field])
+        };
+        let read_unloaded = pledge(
+            Kinds::of_logged_token("retired-lemur|retired-stoat").expect("a set names kinds"),
+        );
+        let mut events = None;
+        for _ in 0..20 {
+            let mut held = kinds::all();
+            held.extend(["retired-lemur".to_string(), "retired-stoat".to_string()]);
+            kinds::load(held);
+            let made = ["retired-lemur", "retired-stoat"]
+                .map(EntityKind::from_token)
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .and_then(|named| Kinds::any_of(&named));
+            if let Some(made) = made {
+                let found = type_declaration_events(
+                    Some(&read_unloaded),
+                    &pledge(made),
+                    Timestamp::UNIX_EPOCH,
+                    None,
+                );
+                events = Some(found);
+                break;
+            }
+        }
+        kinds::load_shipped();
+        let events = events.expect("the kinds loaded in one of the tries");
+        assert!(
+            events.is_empty(),
+            "the same declaration adds an event: {events:?}"
+        );
+    }
+
     /// **A declaration the State holds adds no event, and any other adds one**
     /// naming the type and carrying the declaration whole.
     #[test]

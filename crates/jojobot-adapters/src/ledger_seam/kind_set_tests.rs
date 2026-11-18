@@ -254,6 +254,8 @@ async fn an_unresolved_declaration_narrows_once_its_kinds_load() {
     // **Both answers are read while the kinds are really loaded.** The kind set
     // is the process's, and a test elsewhere in the crate that loads the shipped
     // kinds replaces it, so the load and the reads are tried together a few times.
+    // The registry reads are not atomic, so the two answers need not have seen one
+    // registry version; a narrowing that is consistently wrong still fails every try.
     let mut answers = (false, true);
     for _ in 0..20 {
         let mut held = jojobot_domain::memory::kinds::all();
