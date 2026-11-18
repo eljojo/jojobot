@@ -101,7 +101,7 @@ pub(super) async fn refuse_unless_the_log_holds_the_rows(
     }
     if short.is_empty() {
         if !unreadable.is_empty() {
-            let commit = keep_the_rows(pool, version).await?;
+            let commit = keep_the_rows(pool, version, &unreadable).await?;
             for (table, row, _) in unreadable {
                 tracing::warn!(
                     table,
@@ -130,7 +130,11 @@ pub(super) async fn refuse_unless_the_log_holds_the_rows(
 /// is gone. A store that cannot make the commit refuses the drop: an erased row with no
 /// copy is the loss this guard exists to prevent. Nothing staged means the head already
 /// holds every row, so the head is the commit.
-async fn keep_the_rows(pool: &MySqlPool, version: &str) -> Result<String, MigrateError> {
+async fn keep_the_rows(
+    pool: &MySqlPool,
+    version: &str,
+    unreadable: &[(&str, String, String)],
+) -> Result<String, MigrateError> {
     let kept = |e: sqlx::Error| {
         tracing::error!(version, error = %e, "the rows could not be kept before a drop");
         MigrateError::Failed {
@@ -153,8 +157,32 @@ async fn keep_the_rows(pool: &MySqlPool, version: &str) -> Result<String, Migrat
             .await
             .map_err(kept)?;
     }
-    sqlx::query_scalar("SELECT commit_hash FROM dolt_log LIMIT 1")
+    let commit: String = sqlx::query_scalar("SELECT commit_hash FROM dolt_log LIMIT 1")
         .fetch_one(pool)
         .await
-        .map_err(kept)
+        .map_err(kept)?;
+    // **Staging skips a table that `dolt_ignore` names**, so the commit may not hold a
+    // row at all. Each row is read back from it, whole, before the drop is allowed.
+    for (table, row, _) in unreadable {
+        let (_, expression) = TABLES
+            .iter()
+            .find(|(name, _)| name == table)
+            .expect("a row comes from a listed table");
+        let held: Result<i64, sqlx::Error> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT COUNT(*) FROM {table} AS OF '{commit}' WHERE CAST({expression} AS CHAR) = ?"
+        )))
+        .bind(row)
+        .fetch_one(pool)
+        .await;
+        if !matches!(held, Ok(n) if n > 0) {
+            tracing::error!(version, table, row, commit = %commit, "the commit does not hold a row the drop would erase");
+            return Err(MigrateError::Failed {
+                version: version.to_string(),
+                why: format!(
+                    "the commit made before the drop does not hold a row of {table} that the log lacks, so nothing was dropped"
+                ),
+            });
+        }
+    }
+    Ok(commit)
 }

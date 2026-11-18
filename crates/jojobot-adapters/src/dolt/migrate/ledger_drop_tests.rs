@@ -279,3 +279,33 @@ async fn a_readable_row_without_its_event_still_refuses_beside_an_unreadable_one
     assert_eq!(standing(&pool).await, [true, true, true]);
     store.stop().await;
 }
+
+/// **A drop that would erase a row no commit holds is refused.** The receipt table is
+/// named in `dolt_ignore`, as a restored store can have it, so staging skips it and the
+/// commit cannot hold its unreadable row. The row is checked in the commit before the
+/// drop, and nothing is dropped.
+#[tokio::test]
+async fn a_row_the_commit_does_not_hold_refuses_the_drops() {
+    let (mut store, pool, _scratch) = a_store_holding_legacy_rows("drop-ignored").await;
+    // Its own stamp: the log sink is shared by every case of the binary, and another
+    // case finds its line by the stamp it planted.
+    sqlx::query(
+        "INSERT INTO request_receipt (bot_key, request_id, verb, args_digest, landed, written_at) \
+         VALUES ('bot-key-1', 'rign', 'capture', 'd', '{}', 'sometime-ignored')",
+    )
+    .execute(&pool)
+    .await
+    .expect("an unreadable legacy receipt lands");
+    plant_receipts(&pool).await;
+    plant_the_part_and_the_app_attempt(&pool).await;
+    sqlx::query("INSERT INTO dolt_ignore VALUES ('request_receipt', true)")
+        .execute(&pool)
+        .await
+        .expect("the table is ignored");
+    let refused = run(&pool).await.expect_err("the drops are refused");
+    let MigrateError::Failed { version, why } = refused;
+    assert_eq!(version, FIRST_DROP);
+    assert!(why.contains("request_receipt"), "{why}");
+    assert_eq!(standing(&pool).await, [true, true, true]);
+    store.stop().await;
+}
