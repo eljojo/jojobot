@@ -134,6 +134,58 @@ fn ledger_case_row_carries_the_assertions_of_the_helpers_it_calls() {
     assert!(oracle.contains("assert_eq!(held, all_but"), "{oracle}");
 }
 
+/// Shared imports retain the guards reached by the shipped asking-room case.
+#[test]
+fn ledger_follows_shared_helpers_in_the_asking_room() {
+    let made = ledger::render();
+    let row = made
+        .lines()
+        .find(|row| {
+            row.starts_with("case\t")
+                && row.contains("::the_cached_worked_year_judges_the_same_as_a_live_one\t")
+        })
+        .expect("the asking-room case is listed");
+    let oracle = row.split('\t').nth(7).unwrap();
+    assert!(oracle.contains("working.is_empty()"), "{oracle}");
+    assert!(oracle.contains("!outcomes.is_empty()"), "{oracle}");
+}
+
+/// An imported alias reaches the shared helper's own guard.
+#[test]
+fn ledger_follows_a_renamed_shared_helper() {
+    let held = ledger::assertions_through_helpers(
+        "did(room, sid, verb, args).await",
+        include_str!("asking_room.rs"),
+    );
+    assert!(
+        held.iter().any(|one| one.contains("body[\"status\"]")),
+        "{held:?}"
+    );
+}
+
+/// A local wrapper's qualified call retains the shared guard.
+#[test]
+fn ledger_follows_a_qualified_shared_helper_through_a_local_wrapper() {
+    let held = ledger::assertions_through_helpers(
+        "sitting(room, day).await",
+        include_str!("year_room.rs"),
+    );
+    assert!(
+        held.iter().any(|one| one.contains("working.is_empty()")),
+        "{held:?}"
+    );
+}
+
+/// Existing associated helper calls retain their recorded assertions.
+#[test]
+fn ledger_follows_local_associated_helpers() {
+    let held = ledger::assertions_through_helpers("Held::start()", include_str!("killed_run.rs"));
+    assert!(
+        held.iter().any(|one| one.contains("stores.len()")),
+        "{held:?}"
+    );
+}
+
 /// **A directory of its own for one run of the mutation sample**: a git checkout
 /// with one commit, a site file and a thirty-row manifest over it, a stand-in
 /// `scripts/sabotage` that writes the file `sabotaged` and says the mutant was

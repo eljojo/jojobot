@@ -213,7 +213,13 @@ fn calls_of<'a>(body: &str, helpers: &'a [(String, String)]) -> Vec<(String, &'a
             let begin = from + n;
             let end_of_name = begin + name.len();
             let before = body[..begin].chars().next_back();
+            let qualified = helpers.iter().any(|(other, _)| {
+                other.len() > name.len()
+                    && other.contains("::")
+                    && body[..end_of_name].ends_with(other)
+            });
             let named = !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+                && !qualified
                 && bytes.get(end_of_name) == Some(&b'(');
             from = end_of_name;
             if !named {
@@ -249,14 +255,45 @@ fn calls_of<'a>(body: &str, helpers: &'a [(String, String)]) -> Vec<(String, &'a
     found
 }
 
-/// **The assertions a test body reaches through helpers of its own file**, each
+/// **The assertions a test body reaches through its local and shared helpers**, each
 /// as `call => assertions`, the helpers' own helpers included. Taking an
 /// assertion out of a helper changes the row of every test that calls it.
 pub fn assertions_through_helpers(body: &str, file: &str) -> Vec<String> {
-    let helpers = helpers_of(file);
+    let shared = helpers_of(include_str!("room_harness.rs"));
+    let mut helpers = helpers_of(file);
+    for import in file.split("use jojobot_exercise::room_harness::").skip(1) {
+        let Some((names, _)) = import.split_once(';') else {
+            continue;
+        };
+        for binding in names
+            .trim()
+            .trim_start_matches('{')
+            .trim_end_matches('}')
+            .split(',')
+        {
+            let words: Vec<_> = binding.split_whitespace().collect();
+            let (name, alias) = match words.as_slice() {
+                [name] => (*name, *name),
+                [name, "as", alias] => (*name, *alias),
+                _ => continue,
+            };
+            if let Some((_, body)) = shared.iter().find(|(held, _)| held == name) {
+                helpers.push((alias.to_string(), body.clone()));
+            }
+        }
+    }
+    for (name, body) in &shared {
+        helpers.push((
+            format!("jojobot_exercise::room_harness::{name}"),
+            body.clone(),
+        ));
+        if !helpers.iter().any(|(held, _)| held == name) {
+            helpers.push((name.clone(), body.clone()));
+        }
+    }
     let mut found = Vec::new();
     let mut pending = vec![body.to_string()];
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen = Vec::new();
     while let Some(text) = pending.pop() {
         for (call, helper_body) in calls_of(&text, &helpers) {
             if seen.contains(&call) {
