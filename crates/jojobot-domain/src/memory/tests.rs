@@ -1767,7 +1767,7 @@ fn the_class_of_a_key_follows_its_bag_and_whether_jojobot_computed_it() {
 }
 
 /// **A renewal that names the keys as computed is still a plain renewal.** The
-/// store answers a plain renewal by overwriting the lease moment and appending
+/// store answers a plain renewal by keeping the lease moment in the heartbeat home and appending
 /// nothing, and the keys the role writer marks as computed are no reason to
 /// answer it as an ordinary edit.
 #[test]

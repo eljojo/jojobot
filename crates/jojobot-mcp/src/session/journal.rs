@@ -1819,7 +1819,7 @@ mod tests {
         );
     }
 
-    /// **Renewals past the renewal age overwrite the lease moment.** The
+    /// **Renewals past the renewal age keep the lease moment in the heartbeat home.** The
     /// bounded case above stays inside the renewal age, where nothing is
     /// written. Here the lease is aged before each beat, so every beat renews:
     /// the moment moves each time, and the holder's history stays at the one

@@ -2092,7 +2092,7 @@ async fn assert_the_log_alone_answers_the_old_ledger(
 }
 
 /// **A lease on a role object survives a restart, and a renewal past the renewal
-/// age overwrites its moment instead of adding a write.** The store is left as
+/// age keeps its moment in the heartbeat home instead of adding a write.** The store is left as
 /// the previous steps made it, the moment on the role object is aged to ten
 /// minutes ago with the binary stopped, and the current binary boots over it. The
 /// holder is read back, and the holder's next write renews:

@@ -1043,10 +1043,10 @@ pub fn role_named_by(subject: &EntityId) -> Option<String> {
 
 /// **Whether a patch is the plain renewal of a lease and nothing else**: the
 /// renewal move, the holder and the moment, and no other member. This is the one
-/// patch a store may answer by overwriting the lease moment and appending
-/// nothing. A patch that also carries the claim's words, another key, an edge or
+/// patch a store may answer by keeping the lease moment in the heartbeat home and
+/// appending nothing. A patch that also carries the claim's words, another key, an edge or
 /// any other member is an ordinary edit with a renewal inside it, and a store
-/// that overwrote only the moment would answer `Written` for an edit it dropped.
+/// that kept only the moment would answer `Written` for an edit it dropped.
 pub fn is_a_plain_renewal(patch: &FactPatch) -> bool {
     use crate::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMoveKind};
     patch
