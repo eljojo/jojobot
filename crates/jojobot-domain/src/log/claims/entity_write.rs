@@ -1,25 +1,27 @@
-//! **The entity writes, decided from the State alone.** [`prepare_archive`] and
-//! [`prepare_restore`] read a request and the [`State`] and answer with the
-//! events the write makes or the one refusal it meets. Pure: no store, no clock
-//! (the caller hands the moment in), nothing emitted, and the State is not
-//! changed.
+//! **The entity writes, decided from the State alone.** [`prepare_archive`],
+//! [`prepare_restore`], [`prepare_set_prose`] and [`prepare_update_entity`] read a
+//! request and the [`State`] and answer with the events the write makes or the one
+//! refusal it meets. Pure: no store, no clock (the caller hands the moment in),
+//! nothing emitted, and the State is not changed.
 //!
 //! **The order of refusal is part of the rule.** A request with two faults is
 //! told the first:
 //!
 //! 1. the spelling as a place to write (a kind this process knows), then the
-//!    reason (archive only);
-//! 2. the thing: a build-supplied record, then a name nothing holds, then a thing
+//!    request's own words (the reason of an archive, the prose of a page);
+//! 2. the thing: a name nothing holds, then a build-supplied record, then a thing
 //!    folded into another;
-//! 3. the state the write needs: not archived yet (archive), archived (restore).
+//! 3. the state the write needs: not archived yet (archive), archived (restore);
+//! 4. for an edit of labels: the write guard over the new labels, then the
+//!    validation of the patch.
 //!
-//! A replacement of prose is judged as an archive is, with its own words in place
-//! of the reason.
+//! **A former handle names nothing here**, so a caller is not told a thing was
+//! written under a name it no longer wears; a number a member holds names the
+//! member (archive and edit; a page is written at an exact handle).
 
 use jiff::Timestamp;
 
 use super::import::SUPPLY_PREFIX;
-use super::prepare::candidates;
 use super::{ClaimEvent, ObjectBody, ObjectId, State};
 use crate::memory::guard::EntityMatch;
 use crate::memory::{self, Archived, EntityId, MemoryError};
@@ -85,6 +87,16 @@ impl EntityRefusal {
     }
 }
 
+/// **What a miss on a spelling offers**, by the State's own answer: the numbers a
+/// collection holds for a number nobody holds, and the near names of the listing
+/// for any other.
+fn nearest(state: &State, spelling: &str) -> Vec<EntityMatch> {
+    match state.unknown_entity(&EntityId(spelling.to_string())) {
+        MemoryError::UnknownEntity { nearest, .. } => nearest,
+        _ => Vec::new(),
+    }
+}
+
 /// The object a write names, the handle it answers to and its body.
 struct Found<'a> {
     object: ObjectId,
@@ -101,22 +113,7 @@ fn named<'a>(state: &'a State, spelling: &str, by_number: bool) -> Option<&'a Ob
         .addresses
         .get(spelling)
         .filter(|object| state.objects.contains_key(*object));
-    let numbered = || {
-        let (collection, number) =
-            memory::numbered::numbered_handle(&EntityId(spelling.to_string()))?;
-        // The collection may itself be a number a member holds: a nested address.
-        // The collection may have been renamed: a handle it wore names it still.
-        let container = state
-            .resolve(collection.as_str())
-            .or_else(|| named(state, collection.as_str(), true))
-            .or_else(|| {
-                state
-                    .canonical_handle(collection.as_str())
-                    .and_then(|current| state.resolve(current.as_str()))
-            })?;
-        let key = state.numbers_by(container)?;
-        state.numbered_member(container, &key, number)
-    };
+    let numbered = || state.member_numbered(&EntityId(spelling.to_string()));
     own.or_else(|| by_number.then(numbered).flatten())
 }
 
@@ -130,7 +127,7 @@ fn locate<'a>(
     let Some(object) = named(state, spelling, by_number) else {
         return Err(EntityRefusal::Unknown(
             spelling.to_string(),
-            candidates::of(state, spelling),
+            nearest(state, spelling),
         ));
     };
     let handle = state
@@ -233,10 +230,9 @@ pub fn prepare_update_entity(
     unwritable(handle)?;
     let found = match locate(state, handle, true) {
         Err(EntityRefusal::Supplied(supplied)) => {
-            return Err(EntityRefusal::Unknown(
-                supplied,
-                candidates::of(state, handle),
-            ));
+            // A record the build supplies is no stored thing, and it offers no near
+            // name: the name it was asked by is the one it answers to.
+            return Err(EntityRefusal::Unknown(supplied, Vec::new()));
         }
         found => found?,
     };
@@ -244,7 +240,7 @@ pub fn prepare_update_entity(
     let Some(mut entity) = known.iter().find(|row| row.id == found.handle).cloned() else {
         return Err(EntityRefusal::Unknown(
             handle.to_string(),
-            candidates::of(state, handle),
+            nearest(state, handle),
         ));
     };
     if let memory::guard::Decision::Block(candidates) =
@@ -301,7 +297,7 @@ pub fn entity_named(state: &State, handle: &str) -> Result<memory::Entity, Entit
         .listing()
         .into_iter()
         .find(|row| row.id.as_str() == handle)
-        .ok_or_else(|| EntityRefusal::Unknown(handle.to_string(), candidates::of(state, handle)))
+        .ok_or_else(|| EntityRefusal::Unknown(handle.to_string(), nearest(state, handle)))
 }
 
 /// **One replacement of a thing's prose, as the caller asks it.**
@@ -324,10 +320,7 @@ pub fn prepare_set_prose(
     memory::validate_prose(&request.prose).map_err(EntityRefusal::Invalid)?;
     let found = match locate(state, &request.handle, false) {
         Err(EntityRefusal::Supplied(handle)) => {
-            return Err(EntityRefusal::Unknown(
-                handle,
-                candidates::of(state, &request.handle),
-            ));
+            return Err(EntityRefusal::Unknown(handle, Vec::new()));
         }
         found => found?,
     };

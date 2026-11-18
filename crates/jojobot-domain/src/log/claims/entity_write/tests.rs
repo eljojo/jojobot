@@ -17,10 +17,13 @@ fn at() -> Timestamp {
 }
 
 fn thing(id: &str, handle: &str) -> Vec<ClaimEvent> {
+    // The name is the slug, capitalised: every thing wears a name of its own.
+    let slug = handle.rsplit(':').next().expect("a slug");
+    let name = format!("{}{}", slug[..1].to_uppercase(), &slug[1..]);
     vec![
         ClaimEvent::ObjectCreated {
             object: object(id),
-            body: body("person", "Marge"),
+            body: body("person", &name),
         },
         ClaimEvent::AddressBound {
             object: object(id),
@@ -82,48 +85,42 @@ fn archived_world() -> State {
     state
 }
 
-/// The refusal of each guard, in the order the rule keeps; the second column of
-/// a row with two faults proves the first is the one told.
+/// **Each row meets a distinct guard**, and a row with two faults proves the first
+/// is the one told: the spelling beats the reason, the reason beats the lookup.
 #[test]
 fn an_archive_is_refused_by_the_first_guard_it_meets() {
     let state = world();
-    let invalid =
-        |refusal: Result<_, EntityRefusal>| matches!(refusal, Err(EntityRefusal::Invalid(_)));
-    // 1. The spelling is judged before the reason and before any lookup.
-    assert!(invalid(prepare_archive(
-        &state,
-        &archive("session:alpha", ""),
-        at()
-    )));
+    let told = |handle: &str, reason: &str| {
+        prepare_archive(&state, &archive(handle, reason), at()).map(|events| events.len())
+    };
+    // 1. The spelling is judged before the reason (both are at fault here).
+    assert!(matches!(
+        told("session:alpha", ""),
+        Err(EntityRefusal::Invalid(MemoryError::InvalidSubject(_)))
+    ));
+    // 1. The reason is judged before the thing is looked up (both are at fault here).
+    assert!(matches!(
+        told("person:maggie", ""),
+        Err(EntityRefusal::Invalid(MemoryError::InvalidEntity(_)))
+    ));
     // A spelling that names no kind this process knows is left to the lookup.
     assert!(matches!(
-        prepare_archive(&state, &archive("not a handle", "why"), at()),
+        told("not a handle", "why"),
         Err(EntityRefusal::Unknown(..))
     ));
-    // 1. The reason is judged before the thing is looked up.
-    assert!(invalid(prepare_archive(
-        &state,
-        &archive("person:maggie", ""),
-        at()
-    )));
-    assert!(invalid(prepare_archive(
-        &state,
-        &archive("person:marge", "two\nlines"),
-        at()
-    )));
-    // 2. A record the build supplies has no row, before it is asked to be unarchived.
-    assert_eq!(
-        prepare_archive(&state, &archive("view:loops", "why"), at()),
-        Err(EntityRefusal::Supplied("view:loops".into()))
-    );
     // 2. A name nothing holds.
     assert!(matches!(
-        prepare_archive(&state, &archive("person:maggie", "why"), at()),
+        told("person:maggie", "why"),
         Err(EntityRefusal::Unknown(name, _)) if name == "person:maggie"
     ));
+    // 2. A record the build supplies has no row to archive.
+    assert_eq!(
+        told("view:loops", "why"),
+        Err(EntityRefusal::Supplied("view:loops".into()))
+    );
     // 2. A thing folded into another names where it went.
     assert_eq!(
-        prepare_archive(&state, &archive("person:lisa", "why"), at()),
+        told("person:lisa", "why"),
         Err(EntityRefusal::AlreadyMerged {
             attempted: "person:lisa".into(),
             into: "person:homer".into(),
@@ -212,15 +209,8 @@ fn an_archive_and_a_restore_rewrite_only_the_archive_of_the_object() {
     assert_eq!(body, &unarchived);
 }
 
-/// A handle a thing no longer wears names nothing to these writes, and a number
-/// a member holds names the member.
-#[test]
-fn a_former_handle_is_refused_and_a_held_number_names_its_member() {
-    assert!(matches!(
-        prepare_archive(&world(), &archive("person:milhouse", "why"), at()),
-        Err(EntityRefusal::Unknown(name, _)) if name == "person:milhouse"
-    ));
-
+/// `world()`, and `person:marge` numbers a member, `thing:alpha`, 7.
+fn numbered_world() -> State {
     let mut numbered = world();
     let held = |record_id: &str, subject: &str, key: &str, value: &str| {
         [
@@ -249,6 +239,19 @@ fn a_former_handle_is_refused_and_a_held_number_names_its_member() {
     for event in &events {
         apply(&mut numbered, event);
     }
+    numbered
+}
+
+/// A handle a thing no longer wears names nothing to these writes, and a number
+/// a member holds names the member.
+#[test]
+fn a_former_handle_is_refused_and_a_held_number_names_its_member() {
+    assert!(matches!(
+        prepare_archive(&world(), &archive("person:milhouse", "why"), at()),
+        Err(EntityRefusal::Unknown(name, _)) if name == "person:milhouse"
+    ));
+
+    let numbered = numbered_world();
     let by_number = prepare_archive(&numbered, &archive("person:marge/7", "why"), at())
         .expect("a number a member holds names the member");
     assert!(matches!(
@@ -348,22 +351,22 @@ fn an_edit_of_labels_is_refused_by_the_first_guard_it_meets() {
         edit("person:lisa", &rename_to("Lisa")),
         Err(EntityRefusal::AlreadyMerged { into, .. }) if into == "person:homer"
     ));
-    // The write guard is asked before the patch is validated: a label that
-    // collides is blocked even though it is also too long to be kept.
-    let too_long = "Marge".repeat(100);
+    // The write guard is asked before the patch is validated: a name that collides
+    // with another thing's is blocked even though the same patch carries a crm
+    // that is no reference.
+    let colliding_and_malformed = crate::memory::EntityPatch {
+        name: Some("Homer".into()),
+        crm: Some("a b".into()),
+        ..Default::default()
+    };
     assert!(matches!(
-        edit("person:marge", &rename_to(&too_long)),
-        Err(EntityRefusal::Invalid(MemoryError::InvalidEntity(_)))
+        edit("person:marge", &colliding_and_malformed),
+        Err(EntityRefusal::Blocked { attempted, .. }) if attempted == "person:marge"
     ));
+    // A label that collides with nothing and is too long is the patch's fault.
     assert!(matches!(
-        edit(
-            "person:marge",
-            &crate::memory::EntityPatch {
-                crm: Some("a b".into()),
-                ..Default::default()
-            }
-        ),
-        Err(EntityRefusal::Invalid(_))
+        edit("person:marge", &rename_to(&"Q".repeat(201))),
+        Err(EntityRefusal::Invalid(MemoryError::InvalidEntity(_)))
     ));
 }
 
@@ -393,4 +396,23 @@ fn an_edit_of_labels_rewrites_only_what_it_names() {
         entity_named(&state, "person:maggie"),
         Err(EntityRefusal::Unknown(..))
     ));
+}
+
+/// **A miss on a number a collection numbers offers the numbers it holds**, as the
+/// State's own miss does, and not the near names of the listing.
+#[test]
+fn a_miss_on_a_held_number_offers_the_numbers_the_collection_holds() {
+    let numbered = numbered_world();
+    let Err(EntityRefusal::Unknown(asked, offered)) =
+        prepare_archive(&numbered, &archive("person:marge/8", "why"), at())
+    else {
+        panic!("a number nobody holds is a miss");
+    };
+    assert_eq!(asked, "person:marge/8");
+    assert!(
+        offered
+            .iter()
+            .any(|near| near.handle.as_str() == "person:marge/7"),
+        "the number the collection holds is offered: {offered:?}"
+    );
 }

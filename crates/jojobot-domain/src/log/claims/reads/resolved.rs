@@ -19,12 +19,20 @@ impl State {
         if let Some(handle) = self.canonical_handle(&spelling.0) {
             return self.entity(&handle);
         }
+        let member = self.member_numbered(spelling)?;
+        self.entity(&self.handle_of(member)?)
+    }
+
+    /// **The member a number under a collection names**, the collection read by the
+    /// same walk, so a nested address and a collection that was renamed both name
+    /// it. `None` for a spelling that is no number, a collection that numbers no
+    /// members, and a number nobody holds.
+    pub(in crate::log::claims) fn member_numbered(&self, spelling: &EntityId) -> Option<&ObjectId> {
         let (outer, number) = numbered_handle(spelling)?;
         let container = self.resolved_entity(&outer)?;
         let object = self.resolve(&container.id.0)?;
         let key = self.numbers_by(object)?;
-        let member = self.numbered_member(object, &key, number)?;
-        self.entity(&self.handle_of(member)?)
+        self.numbered_member(object, &key, number)
     }
 
     /// **The merges that folded a thing or folded something into it**, the thing
