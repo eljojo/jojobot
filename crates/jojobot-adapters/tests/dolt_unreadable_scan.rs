@@ -14,14 +14,14 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::{EntityId, EntityKind, Memory, NewEntity, NewFact, graph};
 
-async fn thing(memory: &dyn Memory, handle: &str) -> EntityId {
+async fn thing(pool: &sqlx::MySqlPool, memory: &dyn Memory, handle: &str) -> EntityId {
     let id = EntityId(handle.to_string());
-    memory
-        .add_entity(NewEntity::new(id.clone(), handle, "fixture"))
-        .await
-        .expect("add")
-        .written()
-        .expect("not blocked");
+    jojobot_adapters::testing::seed_entity_rows(
+        pool,
+        NewEntity::new(id.clone(), handle, "fixture"),
+    )
+    .await
+    .expect("legacy entity rows");
     let mut fact = NewFact::about(id.clone(), "where it stands", date(2026, 9, 1));
     fact.fields.insert("status".into(), "next".into());
     fact.sets.insert("status".into());
@@ -38,9 +38,9 @@ async fn a_row_the_store_cannot_scan_is_named_and_the_others_are_served() {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = DoltMemory::open(pool.clone());
     for handle in ["thing:alpha", "thing:gamma", "thing:delta"] {
-        thing(&memory, handle).await;
+        thing(&pool, &memory, handle).await;
     }
     let query = || graph::GraphQuery {
         select: graph::Selection {
