@@ -367,6 +367,28 @@ pub async fn writer_over_store(
     folded
 }
 
+/// **A writer over a store that knows the records the build supplies**, with the
+/// claims imported so the State holds each of them under its supply identity. A
+/// case that writes through a store wired with supplied records opens it this way,
+/// and reads or repairs through the store it also gets.
+pub async fn writer_over_knowing(
+    pool: &sqlx::MySqlPool,
+    supplied: jojobot_domain::memory::owned::Provisions,
+) -> (
+    crate::fold::Folded,
+    std::sync::Arc<crate::dolt::memory::DoltMemory>,
+) {
+    import_claims_supplying(pool, &supplied).await;
+    let store = std::sync::Arc::new(
+        crate::dolt::memory::DoltMemory::open(pool.clone())
+            .journaled()
+            .knowing(supplied),
+    );
+    let folded = crate::fold::Folded::new(store.clone());
+    folded.rebuild().await.expect("the image fills");
+    (folded, store)
+}
+
 /// **The claims import with the build's supplied records**, as the boot runs it: the
 /// State holds each one under its supply identity, bound to its handle. A case that
 /// serves a supplied record through the fold imports with this, or the State has never

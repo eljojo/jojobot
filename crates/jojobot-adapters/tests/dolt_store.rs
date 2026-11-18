@@ -728,7 +728,8 @@ async fn the_fill_badges_rows_written_before_the_column_and_repeats_nothing() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
 
     for handle in ["person:contract-fill-alpha", "person:contract-fill-beta"] {
         sqlx::query(
@@ -742,7 +743,7 @@ async fn the_fill_badges_rows_written_before_the_column_and_repeats_nothing() {
     }
 
     assert_eq!(
-        memory.badge_the_unbadged().await.expect("the fill runs"),
+        dolt.badge_the_unbadged().await.expect("the fill runs"),
         2,
         "the rows waiting for a badge were not given one",
     );
@@ -762,8 +763,7 @@ async fn the_fill_badges_rows_written_before_the_column_and_repeats_nothing() {
     );
 
     assert_eq!(
-        memory
-            .badge_the_unbadged()
+        dolt.badge_the_unbadged()
             .await
             .expect("the fill runs again"),
         0,
@@ -792,7 +792,8 @@ async fn resolve_stale_pointer_columns_rewrites_every_stale_value() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
 
     let object = EntityId("thing:pointer-migration-object".into());
     memory
@@ -862,7 +863,7 @@ async fn resolve_stale_pointer_columns_rewrites_every_stale_value() {
         "the fixture was not reverted to the pre-upgrade shape",
     );
 
-    let rewritten = memory
+    let rewritten = dolt
         .resolve_stale_pointer_columns()
         .await
         .expect("nothing is unresolvable here");
@@ -909,8 +910,7 @@ async fn resolve_stale_pointer_columns_rewrites_every_stale_value() {
     assert_eq!(kids.parent.as_ref(), Some(&object));
 
     assert_eq!(
-        memory
-            .resolve_stale_pointer_columns()
+        dolt.resolve_stale_pointer_columns()
             .await
             .expect("nothing left to fix"),
         0,
@@ -933,7 +933,8 @@ async fn resolve_stale_pointer_columns_reads_the_captured_rows() {
             .await
             .expect("the captured row loads");
     }
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
     let columns = [
         ("fact", "edge_object"),
         ("fact_write", "edge_object"),
@@ -953,7 +954,7 @@ async fn resolve_stale_pointer_columns_reads_the_captured_rows() {
             "{table}.{column}"
         );
     }
-    assert_eq!(memory.resolve_stale_pointer_columns().await.unwrap(), 4);
+    assert_eq!(dolt.resolve_stale_pointer_columns().await.unwrap(), 4);
     let badge = badge_of(&pool, "thing:pointer-migration-object").await;
     for (table, column) in columns {
         let after: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -964,7 +965,7 @@ async fn resolve_stale_pointer_columns_reads_the_captured_rows() {
         .unwrap();
         assert_eq!(after, std::slice::from_ref(&badge), "{table}.{column}");
     }
-    assert_eq!(memory.resolve_stale_pointer_columns().await.unwrap(), 0);
+    assert_eq!(dolt.resolve_stale_pointer_columns().await.unwrap(), 0);
 }
 
 /// 🚨 **The pointer migration refuses to guess.** A stored value that
@@ -981,7 +982,8 @@ async fn resolve_stale_pointer_columns_refuses_to_guess_at_an_unresolvable_row()
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
 
     let subject = EntityId::person("person:contract-pointer-migration-blocked-subject");
     memory
@@ -1015,7 +1017,7 @@ async fn resolve_stale_pointer_columns_refuses_to_guess_at_an_unresolvable_row()
     .await
     .expect("a dangling edge is written directly");
 
-    let err = memory
+    let err = dolt
         .resolve_stale_pointer_columns()
         .await
         .expect_err("an unresolvable value must refuse rather than guess");
@@ -1069,8 +1071,10 @@ async fn an_alias_survives_a_rename_and_a_search_still_finds_it_by_nickname() {
     booted(&pool).await;
 
     let indexed = Arc::new(
-        IndexedMemory::new(Arc::new(DoltMemory::open(pool.clone())))
-            .expect("the search index opens"),
+        IndexedMemory::new(Arc::new(
+            jojobot_adapters::testing::writer_over(&pool).await,
+        ))
+        .expect("the search index opens"),
     );
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 
@@ -3309,9 +3313,14 @@ async fn a_store_acting_out_a_day_stamps_that_day() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone()).on_clock(jojobot_domain::clock::Clock::stating(
-        JUNE.parse().expect("a day"),
-    ));
+    let dolt = Arc::new(
+        DoltMemory::open(pool.clone())
+            .on_clock(jojobot_domain::clock::Clock::stating(
+                JUNE.parse().expect("a day"),
+            ))
+            .journaled(),
+    );
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
 
     let subject = EntityId::person("person:contract-acting-beta");
     memory
@@ -3640,14 +3649,19 @@ async fn the_backfill_rewrites_every_retired_status_to_archived() {
 }
 
 /// **A memory over a database of its own, holding one thing: Gamma.**
-async fn a_memory_with_gamma() -> (DoltMemory, EntityId) {
+async fn a_memory_with_gamma() -> (
+    jojobot_adapters::fold::Folded,
+    std::sync::Arc<DoltMemory>,
+    EntityId,
+) {
     let pool = shared_database("memory")
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
     let gamma = EntityId::person("person:gamma");
     memory
         .add_entity(NewEntity::new(gamma.clone(), "Gamma", "user-named"))
@@ -3655,7 +3669,7 @@ async fn a_memory_with_gamma() -> (DoltMemory, EntityId) {
         .expect("add ok")
         .written()
         .expect("not blocked");
-    (memory, gamma)
+    (memory, dolt, gamma)
 }
 
 /// TEMPORARY(9.3.5) kept witness: W: SQL fast path hit.
@@ -3665,7 +3679,7 @@ async fn a_memory_with_gamma() -> (DoltMemory, EntityId) {
 /// needs that question asked.
 #[tokio::test]
 async fn a_fields_hit_answers_with_no_full_listing() {
-    let (memory, gamma) = a_memory_with_gamma().await;
+    let (memory, dolt, gamma) = a_memory_with_gamma().await;
     memory
         .capture(memory::state(NewFact {
             fields: std::collections::BTreeMap::from([(
@@ -3679,15 +3693,15 @@ async fn a_fields_hit_answers_with_no_full_listing() {
         .written()
         .expect("not blocked");
 
-    let before = memory.index_listings();
-    let fields = memory.fields(&gamma).await.expect("fields ok");
+    let before = dolt.index_listings();
+    let fields = dolt.fields(&gamma).await.expect("fields ok");
     assert_eq!(
         fields.get("due_on"),
         Some(&"2026-09-14".to_string()),
         "the hit still answers correctly"
     );
     assert_eq!(
-        memory.index_listings(),
+        dolt.index_listings(),
         before,
         "a hit must not build the full listing"
     );
@@ -3710,7 +3724,8 @@ async fn a_fields_miss_still_answers_with_its_near_candidates() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
     let gamma = EntityId::person("person:gamma");
     memory
         .add_entity(NewEntity::new(gamma.clone(), "Gamma", "user-named"))
@@ -3722,8 +3737,8 @@ async fn a_fields_miss_still_answers_with_its_near_candidates() {
     // One letter off — near enough for the screen to find it, far enough
     // that the direct row lookups in resolve_by_id/resolve_by_badge miss.
     let near_miss = EntityId::person("person:gama");
-    let before = memory.index_listings();
-    let err = memory
+    let before = dolt.index_listings();
+    let err = dolt
         .fields(&near_miss)
         .await
         .expect_err("an unwritten near-miss handle must not resolve");
@@ -3735,7 +3750,7 @@ async fn a_fields_miss_still_answers_with_its_near_candidates() {
         other => panic!("expected UnknownEntity, got {other:?}"),
     }
     assert!(
-        memory.index_listings() > before,
+        dolt.index_listings() > before,
         "a miss must still build the listing, which is what the candidates come from"
     );
 
@@ -3763,7 +3778,8 @@ async fn a_lease_renewal_moves_the_version_the_cache_keys_on() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = Arc::new(DoltMemory::open(pool.clone()));
+    let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
 
     let bot = EntityId("bot:contract-lease-holder".into());
     memory
@@ -3881,7 +3897,8 @@ async fn a_renewed_role_merged_into_a_thing_is_found_by_its_renewed_lease_moment
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = Arc::new(DoltMemory::open(pool.clone()));
+    let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
 
     let bot = EntityId("bot:contract-lease-holder".into());
     memory
@@ -4040,7 +4057,8 @@ async fn a_rename_after_lease_renewals_does_not_lower_the_version() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = Arc::new(DoltMemory::open(pool.clone()));
+    let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
 
     let bot = EntityId("bot:contract-lease-renamer".into());
     memory
@@ -4393,7 +4411,8 @@ async fn a_lease_renewal_stamps_the_row_it_overwrites() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = Arc::new(DoltMemory::open(pool.clone()));
+    let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
 
     let bot = EntityId("bot:contract-lease-holder".into());
     memory
@@ -4521,7 +4540,7 @@ async fn a_lease_renewal_stamps_the_row_it_overwrites() {
 /// every write.
 #[tokio::test]
 async fn a_fields_versioned_hit_answers_with_no_full_listing_and_a_miss_still_gets_candidates() {
-    let (memory, gamma) = a_memory_with_gamma().await;
+    let (memory, dolt, gamma) = a_memory_with_gamma().await;
     memory
         .capture(memory::state(NewFact {
             fields: std::collections::BTreeMap::from([(
@@ -4535,8 +4554,8 @@ async fn a_fields_versioned_hit_answers_with_no_full_listing_and_a_miss_still_ge
         .written()
         .expect("not blocked");
 
-    let before = memory.index_listings();
-    let (fields, written) = memory
+    let before = dolt.index_listings();
+    let (fields, written) = dolt
         .fields_versioned(&gamma)
         .await
         .expect("fields_versioned ok");
@@ -4550,13 +4569,13 @@ async fn a_fields_versioned_hit_answers_with_no_full_listing_and_a_miss_still_ge
         "the count is the one claim write plus the signal row the entity's creation filed"
     );
     assert_eq!(
-        memory.index_listings(),
+        dolt.index_listings(),
         before,
         "a hit must not build the full listing"
     );
 
-    let before = memory.index_listings();
-    let err = memory
+    let before = dolt.index_listings();
+    let err = dolt
         .fields_versioned(&EntityId::person("person:gama"))
         .await
         .expect_err("an unwritten near-miss handle must not resolve");
@@ -4568,7 +4587,7 @@ async fn a_fields_versioned_hit_answers_with_no_full_listing_and_a_miss_still_ge
         other => panic!("expected UnknownEntity, got {other:?}"),
     }
     assert!(
-        memory.index_listings() > before,
+        dolt.index_listings() > before,
         "a miss must still build the listing, which is what the candidates come from"
     );
 }
@@ -4578,7 +4597,7 @@ async fn a_fields_versioned_hit_answers_with_no_full_listing_and_a_miss_still_ge
 /// eagerly before a resolve.
 #[tokio::test]
 async fn a_recall_hit_answers_with_no_full_listing_and_a_miss_still_gets_candidates() {
-    let (memory, gamma) = a_memory_with_gamma().await;
+    let (memory, dolt, gamma) = a_memory_with_gamma().await;
     memory
         .capture(NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1)))
         .await
@@ -4586,17 +4605,17 @@ async fn a_recall_hit_answers_with_no_full_listing_and_a_miss_still_gets_candida
         .written()
         .expect("not blocked");
 
-    let before = memory.index_listings();
-    let facts = memory.recall(&gamma).await.expect("recall ok");
+    let before = dolt.index_listings();
+    let facts = dolt.recall(&gamma).await.expect("recall ok");
     assert_eq!(facts.len(), 1, "the hit still answers correctly");
     assert_eq!(
-        memory.index_listings(),
+        dolt.index_listings(),
         before,
         "a hit must not build the full listing"
     );
 
-    let before = memory.index_listings();
-    let err = memory
+    let before = dolt.index_listings();
+    let err = dolt
         .recall(&EntityId::person("person:gama"))
         .await
         .expect_err("an unwritten near-miss handle must not resolve");
@@ -4610,7 +4629,7 @@ async fn a_recall_hit_answers_with_no_full_listing_and_a_miss_still_gets_candida
         other => panic!("expected UnknownEntity, got {other:?}"),
     }
     assert!(
-        memory.index_listings() > before,
+        dolt.index_listings() > before,
         "a miss must still build the listing"
     );
 }
@@ -4618,7 +4637,7 @@ async fn a_recall_hit_answers_with_no_full_listing_and_a_miss_still_gets_candida
 /// **`history` deferred the same way.**
 #[tokio::test]
 async fn a_history_hit_answers_with_no_full_listing_and_a_miss_still_gets_candidates() {
-    let (memory, gamma) = a_memory_with_gamma().await;
+    let (memory, dolt, gamma) = a_memory_with_gamma().await;
     memory
         .capture(memory::state(NewFact {
             fields: std::collections::BTreeMap::from([(
@@ -4632,17 +4651,17 @@ async fn a_history_hit_answers_with_no_full_listing_and_a_miss_still_gets_candid
         .written()
         .expect("not blocked");
 
-    let before = memory.index_listings();
-    let writes = memory.history(&gamma, "due_on").await.expect("history ok");
+    let before = dolt.index_listings();
+    let writes = dolt.history(&gamma, "due_on").await.expect("history ok");
     assert_eq!(writes.len(), 1, "the hit still answers correctly");
     assert_eq!(
-        memory.index_listings(),
+        dolt.index_listings(),
         before,
         "a hit must not build the full listing"
     );
 
-    let before = memory.index_listings();
-    let err = memory
+    let before = dolt.index_listings();
+    let err = dolt
         .history(&EntityId::person("person:gama"), "due_on")
         .await
         .expect_err("an unwritten near-miss handle must not resolve");
@@ -4656,7 +4675,7 @@ async fn a_history_hit_answers_with_no_full_listing_and_a_miss_still_gets_candid
         other => panic!("expected UnknownEntity, got {other:?}"),
     }
     assert!(
-        memory.index_listings() > before,
+        dolt.index_listings() > before,
         "a miss must still build the listing"
     );
 }
@@ -4674,7 +4693,8 @@ async fn a_backing_hit_answers_with_no_full_listing_and_a_miss_still_gets_candid
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
     let gamma = EntityId::person("person:gamma");
     memory
         .add_entity(NewEntity::new(gamma.clone(), "Gamma", "user-named"))
@@ -4695,17 +4715,17 @@ async fn a_backing_hit_answers_with_no_full_listing_and_a_miss_still_gets_candid
         .written()
         .expect("not blocked");
 
-    let before = memory.index_listings();
-    let backing = memory.backing(&gamma).await.expect("backing ok");
+    let before = dolt.index_listings();
+    let backing = dolt.backing(&gamma).await.expect("backing ok");
     assert_eq!(backing.len(), 1, "the hit still answers correctly");
     assert_eq!(
-        memory.index_listings(),
+        dolt.index_listings(),
         before,
         "a hit must not build the full listing"
     );
 
-    let before = memory.index_listings();
-    let err = memory
+    let before = dolt.index_listings();
+    let err = dolt
         .backing(&EntityId::person("person:gama"))
         .await
         .expect_err("an unwritten near-miss handle must not resolve");
@@ -4719,7 +4739,7 @@ async fn a_backing_hit_answers_with_no_full_listing_and_a_miss_still_gets_candid
         other => panic!("expected UnknownEntity, got {other:?}"),
     }
     assert!(
-        memory.index_listings() > before,
+        dolt.index_listings() > before,
         "a miss must still build the listing"
     );
 
@@ -4746,7 +4766,7 @@ async fn the_real_store_does_not_owe_a_person_for_a_deadline_on_one_claim() {
 /// **`claim_histories` deferred the same way.**
 #[tokio::test]
 async fn a_claim_histories_hit_answers_with_no_full_listing_and_a_miss_still_gets_candidates() {
-    let (memory, gamma) = a_memory_with_gamma().await;
+    let (memory, dolt, gamma) = a_memory_with_gamma().await;
     memory
         .capture(NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1)))
         .await
@@ -4754,20 +4774,20 @@ async fn a_claim_histories_hit_answers_with_no_full_listing_and_a_miss_still_get
         .written()
         .expect("not blocked");
 
-    let before = memory.index_listings();
-    let histories = memory
+    let before = dolt.index_listings();
+    let histories = dolt
         .claim_histories(&gamma)
         .await
         .expect("claim_histories ok");
     assert_eq!(histories.len(), 1, "the hit still answers correctly");
     assert_eq!(
-        memory.index_listings(),
+        dolt.index_listings(),
         before,
         "a hit must not build the full listing"
     );
 
-    let before = memory.index_listings();
-    let err = memory
+    let before = dolt.index_listings();
+    let err = dolt
         .claim_histories(&EntityId::person("person:gama"))
         .await
         .expect_err("an unwritten near-miss handle must not resolve");
@@ -4781,7 +4801,7 @@ async fn a_claim_histories_hit_answers_with_no_full_listing_and_a_miss_still_get
         other => panic!("expected UnknownEntity, got {other:?}"),
     }
     assert!(
-        memory.index_listings() > before,
+        dolt.index_listings() > before,
         "a miss must still build the listing"
     );
 }
@@ -4792,7 +4812,7 @@ async fn a_claim_histories_hit_answers_with_no_full_listing_and_a_miss_still_get
 #[tokio::test]
 async fn a_claim_history_hit_answers_with_no_full_listing_and_both_misses_still_get_candidates_or_repair()
  {
-    let (memory, gamma) = a_memory_with_gamma().await;
+    let (memory, dolt, gamma) = a_memory_with_gamma().await;
     let claim = memory
         .capture(NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1)))
         .await
@@ -4800,21 +4820,21 @@ async fn a_claim_history_hit_answers_with_no_full_listing_and_both_misses_still_
         .written()
         .expect("not blocked");
 
-    let before = memory.index_listings();
-    let writes = memory
+    let before = dolt.index_listings();
+    let writes = dolt
         .claim_history(&FactAddress::new(gamma.clone(), claim.id.clone()))
         .await
         .expect("claim_history ok");
     assert_eq!(writes.len(), 1, "the hit still answers correctly");
     assert_eq!(
-        memory.index_listings(),
+        dolt.index_listings(),
         before,
         "a hit must not build the full listing"
     );
 
     // First miss branch: the handle itself does not resolve.
-    let before = memory.index_listings();
-    let err = memory
+    let before = dolt.index_listings();
+    let err = dolt
         .claim_history(&FactAddress::new(
             EntityId::person("person:gama"),
             claim.id.clone(),
@@ -4831,13 +4851,13 @@ async fn a_claim_history_hit_answers_with_no_full_listing_and_both_misses_still_
         other => panic!("expected UnknownEntity, got {other:?}"),
     }
     assert!(
-        memory.index_listings() > before,
+        dolt.index_listings() > before,
         "the handle-miss branch must still build the listing"
     );
 
     // Second miss branch: the handle resolves, the fact id does not.
-    let before = memory.index_listings();
-    let err = memory
+    let before = dolt.index_listings();
+    let err = dolt
         .claim_history(&FactAddress::new(
             gamma.clone(),
             jojobot_domain::memory::FactId("f99".into()),
@@ -4849,7 +4869,7 @@ async fn a_claim_history_hit_answers_with_no_full_listing_and_both_misses_still_
         "expected UnknownFact, got {err:?}"
     );
     assert!(
-        memory.index_listings() > before,
+        dolt.index_listings() > before,
         "the fact-miss branch must still build the listing, which is what the already-merged \
          check reads"
     );
@@ -5106,8 +5126,10 @@ async fn an_entity_deleted_directly_against_the_store_stops_being_served() {
     booted(&pool).await;
 
     let indexed = Arc::new(
-        IndexedMemory::new(Arc::new(DoltMemory::open(pool.clone())))
-            .expect("the search index opens"),
+        IndexedMemory::new(Arc::new(
+            jojobot_adapters::testing::writer_over(&pool).await,
+        ))
+        .expect("the search index opens"),
     );
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 
@@ -5195,8 +5217,10 @@ async fn a_fact_edited_directly_against_the_store_stops_answering_its_old_conten
     booted(&pool).await;
 
     let indexed = Arc::new(
-        IndexedMemory::new(Arc::new(DoltMemory::open(pool.clone())))
-            .expect("the search index opens"),
+        IndexedMemory::new(Arc::new(
+            jojobot_adapters::testing::writer_over(&pool).await,
+        ))
+        .expect("the search index opens"),
     );
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 
@@ -6384,7 +6408,7 @@ async fn a_merge_of_two_things_linking_the_same_target_under_one_key_keeps_both_
 /// The rows are written back by hand off the raw column, as an older build left
 /// them, for the retained repointing pass.
 async fn two_forwarding_rows(
-    memory: &DoltMemory,
+    memory: &dyn Memory,
     pool: &sqlx::MySqlPool,
     handles: [&str; 6],
 ) -> [EntityId; 6] {
@@ -6547,7 +6571,7 @@ fn heir_handle(scene: &str, role: &str) -> EntityId {
 }
 
 async fn add_heir_thing(
-    memory: &DoltMemory,
+    memory: &dyn Memory,
     handle: &EntityId,
     name: &str,
     parent: Option<&EntityId>,
@@ -6565,7 +6589,7 @@ async fn add_heir_thing(
 
 /// **A folded thing, its child, its survivor, and the survivor's rename.** The
 /// fold is made on `day` and the rename the day after.
-async fn fold_then_rename(memory: &DoltMemory, scene: &str, title: &str, day: i8) -> HeirScene {
+async fn fold_then_rename(memory: &dyn Memory, scene: &str, title: &str, day: i8) -> HeirScene {
     let scene_of = HeirScene {
         folded: heir_handle(scene, "folded"),
         kept: heir_handle(scene, "kept"),
@@ -6609,7 +6633,7 @@ async fn fold_then_rename(memory: &DoltMemory, scene: &str, title: &str, day: i8
 }
 
 /// **A new thing takes the handle a rename freed.**
-async fn take_the_freed_handle(memory: &DoltMemory, handle: &EntityId, name: &str) {
+async fn take_the_freed_handle(memory: &dyn Memory, handle: &EntityId, name: &str) {
     let heir = NewEntity::new(handle.clone(), name, "contract-fixture");
     match memory
         .add_entity(heir.clone())
@@ -6658,7 +6682,7 @@ async fn as_an_older_build_left_it(pool: &sqlx::MySqlPool, folded: &EntityId, ke
 /// took it meant the new thing; a fold and a rename at one moment mean neither, and
 /// the child stays under the folded thing.
 async fn children_of_folds_that_name_a_worn_handle(
-    memory: &DoltMemory,
+    memory: &dyn Memory,
     pool: &sqlx::MySqlPool,
 ) -> Vec<(&'static str, EntityId, EntityId)> {
     let before = fold_then_rename(memory, "before", "Before", 2).await;
@@ -6711,7 +6735,8 @@ async fn dolt_serves_a_child_of_a_folded_row_under_the_thing_the_fold_meant_in_a
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
     for (when, child, expected) in children_of_folds_that_name_a_worn_handle(&memory, &pool).await {
         let document = memory
             .scan_entity(&child)
@@ -6738,7 +6763,8 @@ async fn dolt_lists_a_child_of_a_folded_row_under_the_thing_the_fold_meant() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
     let cases = children_of_folds_that_name_a_worn_handle(&memory, &pool).await;
     let listed = memory
         .list_entities(None)
@@ -6775,7 +6801,8 @@ async fn dolt_orders_a_fold_by_moments_and_leaves_an_unreadable_moment_alone() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
     children_of_folds_that_name_a_worn_handle(&memory, &pool).await;
     let (folded, moved, child) = (
         heir_handle("before", "folded"),
@@ -6854,7 +6881,8 @@ async fn dolt_warns_once_about_a_forwarding_row_it_cannot_place() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
     let scene = fold_then_rename(&memory, "once", "Once", 12).await;
     take_the_freed_handle(&memory, &scene.kept, "Once Heir").await;
     as_an_older_build_left_it(&pool, &scene.folded, &scene.kept).await;
@@ -6920,7 +6948,8 @@ async fn dolt_leaves_a_forwarding_row_a_rename_does_not_mean() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
     let sweep = fold_then_rename(&memory, "sweep", "Sweep", 2).await;
     take_the_freed_handle(&memory, &sweep.kept, "Sweep Heir").await;
     as_an_older_build_left_it(&pool, &sweep.folded, &sweep.kept).await;
@@ -6980,7 +7009,8 @@ async fn dolt_reports_the_forwarding_rows_it_cannot_place_once() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
     let [_, _, _, tied_old, _, tied_moved] = two_forwarding_rows(
         &memory,
         &pool,
@@ -6998,16 +7028,13 @@ async fn dolt_reports_the_forwarding_rows_it_cannot_place_once() {
     stamp_writes(&pool, &tied_old, one_moment).await;
     stamp_writes(&pool, &tied_moved, one_moment).await;
 
-    let first = memory
-        .migrate_forwarded_links()
-        .await
-        .expect("the pass runs");
+    let first = dolt.migrate_forwarded_links().await.expect("the pass runs");
     assert_eq!(
         (first.skipped.len(), first.reported),
         (1, true),
         "{first:?}"
     );
-    let repeated = memory
+    let repeated = dolt
         .migrate_forwarded_links()
         .await
         .expect("the pass repeats");
@@ -7046,19 +7073,13 @@ async fn dolt_reports_the_forwarding_rows_it_cannot_place_once() {
         .await
         .expect("a handle nothing wore is written");
     // The repointing pass reports both unresolved rows once.
-    let links = memory
-        .migrate_forwarded_links()
-        .await
-        .expect("the pass runs");
+    let links = dolt.migrate_forwarded_links().await.expect("the pass runs");
     assert_eq!(
         (links.skipped.len(), links.reported),
         (2, true),
         "{links:?}"
     );
-    let links = memory
-        .migrate_forwarded_links()
-        .await
-        .expect("the pass runs");
+    let links = dolt.migrate_forwarded_links().await.expect("the pass runs");
     assert_eq!(
         (links.skipped.len(), links.reported, links.settled),
         (2, false, false),
@@ -7082,7 +7103,8 @@ async fn dolt_repoints_links_an_older_fold_left_on_a_forwarding_row() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
     memory
         .declare_type(
             DeclaredType::new(
@@ -7209,10 +7231,7 @@ async fn dolt_repoints_links_an_older_fold_left_on_a_forwarding_row() {
         "the fixture left no link on the forwarding row, so the pass below proves nothing",
     );
 
-    let report = memory
-        .migrate_forwarded_links()
-        .await
-        .expect("the pass runs");
+    let report = dolt.migrate_forwarded_links().await.expect("the pass runs");
     assert_eq!(report.repointed, 2, "{report:?}");
     assert!(!report.settled, "{report:?}");
 
@@ -7268,7 +7287,7 @@ async fn dolt_repoints_links_an_older_fold_left_on_a_forwarding_row() {
 
     // **Marked finished, and idempotent without the mark**: a run that lost its
     // marker finds no link left to repoint.
-    let again = memory
+    let again = dolt
         .migrate_forwarded_links()
         .await
         .expect("a second pass runs");
@@ -7277,7 +7296,7 @@ async fn dolt_repoints_links_an_older_fold_left_on_a_forwarding_row() {
         .execute(&pool)
         .await
         .expect("the marker is dropped");
-    let rerun = memory
+    let rerun = dolt
         .migrate_forwarded_links()
         .await
         .expect("a pass without its marker runs");
@@ -7302,7 +7321,8 @@ async fn dolt_repoints_links_an_older_fold_left_when_the_survivor_was_renamed() 
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
 
     let first = EntityId("thing:contract-moved-first".into());
     let second = EntityId("thing:contract-moved-second".into());
@@ -7406,10 +7426,7 @@ async fn dolt_repoints_links_an_older_fold_left_when_the_survivor_was_renamed() 
         "the fixture must forward to the handle the survivor wore at the fold, or the pass below proves nothing",
     );
 
-    let report = memory
-        .migrate_forwarded_links()
-        .await
-        .expect("the pass runs");
+    let report = dolt.migrate_forwarded_links().await.expect("the pass runs");
     assert_eq!(report.repointed, 1, "{report:?}");
     assert!(report.skipped.is_empty(), "{report:?}");
     assert_eq!(
@@ -7430,8 +7447,7 @@ async fn dolt_repoints_links_an_older_fold_left_when_the_survivor_was_renamed() 
             .expect("the link table reads");
     assert_eq!(on_survivor, 1, "the link row moved with its write");
     assert!(
-        memory
-            .migrate_forwarded_links()
+        dolt.migrate_forwarded_links()
             .await
             .expect("a second pass runs")
             .settled,
@@ -7460,16 +7476,13 @@ async fn dolt_repoints_links_an_older_fold_left_when_the_survivor_was_renamed() 
         .execute(&pool)
         .await
         .expect("the marker is dropped");
-    let report = memory
-        .migrate_forwarded_links()
-        .await
-        .expect("the pass runs");
+    let report = dolt.migrate_forwarded_links().await.expect("the pass runs");
     assert_eq!(report.skipped.len(), 1, "{report:?}");
     assert!(
         report.skipped[0].contains("contract-moved-fourth"),
         "the skipped forward is named: {report:?}",
     );
-    let after = memory
+    let after = dolt
         .migrate_forwarded_links()
         .await
         .expect("a pass after a skip runs");
@@ -7501,7 +7514,8 @@ async fn dolt_repairs_a_link_the_deployed_pass_skipped_and_marked_finished() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
 
     let first = EntityId("thing:contract-moved-first".into());
     let second = EntityId("thing:contract-moved-second".into());
@@ -7599,10 +7613,7 @@ async fn dolt_repairs_a_link_the_deployed_pass_skipped_and_marked_finished() {
     .await
     .expect("the deployed build's mark is written");
 
-    let report = memory
-        .migrate_forwarded_links()
-        .await
-        .expect("the pass runs");
+    let report = dolt.migrate_forwarded_links().await.expect("the pass runs");
     assert_eq!(
         report.repointed, 1,
         "the link is repaired although the deployed pass is marked finished: {report:?}",
@@ -7628,7 +7639,7 @@ async fn dolt_repairs_a_link_the_deployed_pass_skipped_and_marked_finished() {
 
     // **The negative, paired with the positive above**: the next run finds
     // nothing to repair and says the pass is finished.
-    let again = memory
+    let again = dolt
         .migrate_forwarded_links()
         .await
         .expect("a second pass runs");
@@ -7785,7 +7796,8 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
 
     let thing = EntityId("thing:contract-bags".into());
     memory
@@ -7883,7 +7895,7 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
         }
     };
     assert!(
-        read(&memory).await.sets.is_empty(),
+        read(&dolt).await.sets.is_empty(),
         "a legacy key is not a setting"
     );
 
@@ -7914,7 +7926,7 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
     .expect("the move's row reads");
     assert_eq!(moved, "sets");
     assert_eq!(memory.fields(&thing).await.expect("fields")["plain"], "r");
-    assert!(read(&memory).await.sets.contains("plain"));
+    assert!(read(&dolt).await.sets.contains("plain"));
 
     store.stop().await;
 }
@@ -8220,7 +8232,8 @@ async fn dolt_gives_a_row_to_a_handle_whose_writes_outlived_its_record() {
     let retired = EntityId("view:contract-retired".into());
     let still_supplied = EntityId("view:contract-shipped".into());
     let supplied = Provisions::new(vec![supplied_view(&still_supplied, "Shipped")]);
-    let memory_store = DoltMemory::open(pool.clone()).knowing(supplied);
+    let (memory_store, dolt) =
+        jojobot_adapters::testing::writer_over_knowing(&pool, supplied).await;
 
     // A stored thing with its own claim under its badge, and a handle it wore
     // before a rename, which an older build filed a claim under.
@@ -8306,12 +8319,11 @@ async fn dolt_gives_a_row_to_a_handle_whose_writes_outlived_its_record() {
         "w",
     )
     .await;
-    writer
-        .record_supplied_handles(&[listed.clone(), EntityId("zzzz:contract-nokind".into())])
+    dolt.record_supplied_handles(&[listed.clone(), EntityId("zzzz:contract-nokind".into())])
         .await
         .expect("the supplied handles are recorded");
 
-    let report = memory_store
+    let report = dolt
         .adopt_handles_without_a_row()
         .await
         .expect("the pass runs");
@@ -8411,7 +8423,7 @@ async fn dolt_gives_a_row_to_a_handle_whose_writes_outlived_its_record() {
         "a former handle and an unknown kind get no row"
     );
 
-    let again = memory_store
+    let again = dolt
         .adopt_handles_without_a_row()
         .await
         .expect("the pass runs again");
@@ -8449,8 +8461,11 @@ async fn dolt_walk_reaches_a_handle_adopted_after_the_build_stopped_supplying_it
 
     // The deployed build: it supplies the view, and the operator's writes land
     // through the real writer.
-    let writer = DoltMemory::open(pool.clone())
-        .knowing(Provisions::new(vec![supplied_view(&outlived, "Outlived")]));
+    let (writer, dolt) = jojobot_adapters::testing::writer_over_knowing(
+        &pool,
+        Provisions::new(vec![supplied_view(&outlived, "Outlived")]),
+    )
+    .await;
     writer
         .add_entity(NewEntity::new(
             drawing.clone(),
@@ -8484,8 +8499,7 @@ async fn dolt_walk_reaches_a_handle_adopted_after_the_build_stopped_supplying_it
         .expect("an edge at a supplied record lands");
 
     // The deployed build's boot recorded what it supplied.
-    writer
-        .record_supplied_handles(&[])
+    dolt.record_supplied_handles(&[])
         .await
         .expect("the supplied handles are recorded");
 
@@ -8633,8 +8647,11 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
 
     // The deployed build: it supplies the view, and the operator's writes land
     // through the real writer.
-    let writer = DoltMemory::open(pool.clone())
-        .knowing(Provisions::new(vec![supplied_view(&outlived, "Outlived")]));
+    let (writer, dolt) = jojobot_adapters::testing::writer_over_knowing(
+        &pool,
+        Provisions::new(vec![supplied_view(&outlived, "Outlived")]),
+    )
+    .await;
     writer
         .add_entity(NewEntity::new(
             drawing.clone(),
@@ -8760,8 +8777,7 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
     }
 
     // The deployed build's boot recorded what it supplied.
-    writer
-        .record_supplied_handles(&[])
+    dolt.record_supplied_handles(&[])
         .await
         .expect("the supplied handles are recorded");
 
@@ -9770,7 +9786,8 @@ async fn a_capture_reads_the_claims_of_its_home_only_where_a_ceiling_applies() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
 
     let person = EntityId::person("person:milhouse");
     memory
@@ -9794,16 +9811,17 @@ async fn a_capture_reads_the_claims_of_its_home_only_where_a_ceiling_applies() {
     // The claims one capture of this home reads, as the store counts them.
     let reads_of_one_capture = |home: &EntityId, what: String| {
         let memory = &memory;
+        let dolt = &dolt;
         let home = home.clone();
         async move {
-            let before = memory.claim_projections();
+            let before = dolt.claim_projections();
             memory
                 .capture(NewFact::about(home, what, date(2026, 9, 1)))
                 .await
                 .expect("capture ok")
                 .written()
                 .expect("not blocked");
-            memory.claim_projections() - before
+            dolt.claim_projections() - before
         }
     };
     let at_one = reads_of_one_capture(&person, "wears glasses".into()).await;
