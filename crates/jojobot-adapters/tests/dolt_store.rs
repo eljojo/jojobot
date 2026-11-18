@@ -3668,7 +3668,7 @@ async fn a_memory_with_gamma() -> (
     std::sync::Arc<DoltMemory>,
     EntityId,
 ) {
-    let pool = shared_database("memory")
+    let pool = shared_database("memory1")
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
@@ -4066,7 +4066,7 @@ async fn a_rename_after_lease_renewals_does_not_lower_the_version() {
     use jojobot_domain::memory::{FactPatch, Guarded, NewEntity, NewFact};
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
 
-    let pool = shared_database("memory")
+    let pool = shared_database("memory2")
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
@@ -4174,7 +4174,7 @@ async fn the_pass_that_stamps_unreadable_due_days_runs_once_and_touches_only_wha
     use jojobot_adapters::dolt::{Migrated, UNREADABLE_DUE_PASS, backfill_unreadable_due_days};
     use jojobot_domain::memory::{Guarded, NewEntity, NewFact};
 
-    let pool = shared_database("memory")
+    let pool = shared_database("memory3")
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
@@ -4318,7 +4318,7 @@ async fn the_due_day_pass_is_skipped_and_owed_when_the_instance_record_cannot_be
     use jojobot_adapters::dolt::{Migrated, UNREADABLE_DUE_PASS, backfill_unreadable_due_days};
     use jojobot_domain::memory::{NewEntity, NewFact};
 
-    let pool = shared_database("memory")
+    let pool = shared_database("memory4")
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
@@ -4420,7 +4420,7 @@ async fn a_lease_renewal_stamps_the_row_it_overwrites() {
     use jojobot_domain::memory::{FactPatch, Guarded, NewEntity, NewFact};
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
 
-    let pool = shared_database("memory")
+    let pool = shared_database("memory5")
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
@@ -4771,9 +4771,9 @@ async fn the_real_store_does_not_owe_a_person_for_a_deadline_on_one_claim() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    memory::a_deadline_on_a_claim_about_a_person_does_not_make_the_person_owed(&DoltMemory::open(
-        pool,
-    ))
+    memory::a_deadline_on_a_claim_about_a_person_does_not_make_the_person_owed(
+        &jojobot_adapters::testing::writer_over(&pool).await,
+    )
     .await;
 }
 
