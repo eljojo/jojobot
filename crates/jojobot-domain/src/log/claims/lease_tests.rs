@@ -295,3 +295,63 @@ fn a_renewal_older_than_the_survivors_claim_is_not_served() {
         "the survivor's claim is the newest write of the moment"
     );
 }
+
+/// **Two renewals kept at the same moment: the survivor's own is served.** The
+/// store and the fake keep the survivor's row on a tie, so the State does too, and
+/// not whichever of the two comes last in the order its objects are held.
+#[test]
+fn a_tie_between_two_renewals_goes_to_the_survivor() {
+    const OTHER: &str = "2026-05-28T20:40:00Z";
+    let mut state = a_claimed_role();
+    for event in [
+        ClaimEvent::ObjectCreated {
+            object: object("k3"),
+            body: body("role", "gamma"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("k3"),
+            address: "role:gamma".to_string(),
+        },
+        ClaimEvent::RecordCreated {
+            record: record("k3/f1"),
+            claim: claim("f1", "k3", "gamma claims the role", 1),
+        },
+        ClaimEvent::FieldWritten {
+            record: record("k3/f1"),
+            subject: object("k3"),
+            key: key(ROLE_CLAIMED_AT),
+            ordinal: 1,
+            class: WriteClass::Sets,
+            write: FieldValue::Set(CLAIMED.to_string()),
+            targets: Vec::new(),
+        },
+    ] {
+        state.apply(&under(None, None, event));
+    }
+    assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED)));
+    assert!(state.note_lease("role:gamma", OTHER, at(RENEWED)));
+    state.apply(&under(
+        None,
+        None,
+        ClaimEvent::ObjectsMerged {
+            folded: object("k3"),
+            survivor: object("k1"),
+            records: vec![super::MovedRecord {
+                record: record("k3/f1"),
+                label: "f2".into(),
+            }],
+            writes: vec![super::MovedWrite {
+                record: record("k3/f1"),
+                key: key(ROLE_CLAIMED_AT),
+                from_ordinal: 1,
+                ordinal: 0,
+            }],
+        },
+    ));
+
+    assert_eq!(
+        claimed_at(&state).as_deref(),
+        Some(RENEWED),
+        "the survivor's renewal is the one a tie keeps"
+    );
+}

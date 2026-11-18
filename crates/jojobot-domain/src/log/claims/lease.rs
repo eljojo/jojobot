@@ -74,12 +74,19 @@ impl State {
             .and_then(|held| held.keys.get(ROLE_CLAIMED_AT))
             .and_then(|held| held.age);
         let kept = self.leases.0.read().expect("lease overlay lock");
+        // **On a tie the survivor's own renewal is served**, as the store and the
+        // fake keep it, and not whichever the order the objects are held in puts
+        // last. Among folded things with the same moment the one first in that order.
         kept.iter()
             .filter(|(object, _)| self.survivor(object) == target)
-            .map(|(_, renewal)| renewal)
-            .filter(|(_, kept_at)| written.is_none_or(|written| *kept_at > written))
-            .max_by_key(|(_, kept_at)| *kept_at)
-            .cloned()
+            .filter(|(_, (_, kept_at))| written.is_none_or(|written| *kept_at > written))
+            .max_by(|(a, (_, kept_a)), (b, (_, kept_b))| {
+                kept_a
+                    .cmp(kept_b)
+                    .then((*a == target).cmp(&(*b == target)))
+                    .then(b.cmp(a))
+            })
+            .map(|(_, renewal)| renewal.clone())
     }
 
     /// A write of `claimed_at` is a claim, a release or a renewal that carries

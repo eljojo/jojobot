@@ -4056,6 +4056,7 @@ async fn a_renewed_role_merged_into_a_thing_is_found_by_its_renewed_lease_moment
 /// the values it holds.
 struct LeaseWorld {
     store: Dolt,
+    pool: sqlx::MySqlPool,
     memory: Arc<DoltMemory>,
     folded: Folded,
     bot: EntityId,
@@ -4115,6 +4116,7 @@ impl LeaseWorld {
         jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
         Self {
             store,
+            pool,
             memory,
             folded,
             bot,
@@ -4258,6 +4260,37 @@ async fn the_newer_of_two_folded_renewals_follows_the_survivor_through_a_second_
         world.moment_of("person:marge").await,
         Some(t_gamma.to_string()),
         "a survivor merged again carries the renewal on"
+    );
+    world.store.stop().await;
+}
+
+/// **Two renewals kept at the same moment: the survivor's own stays.** The heartbeat
+/// rows of two roles are given one stamp, and the role whose key is the greater is
+/// merged into the other. The State and the fake keep the survivor's renewal on a
+/// tie, and so does the store.
+#[tokio::test]
+async fn a_tie_between_two_folded_renewals_goes_to_the_survivor_in_the_store() {
+    let mut world = LeaseWorld::start("lease_renewal_tie", &["alpha", "gamma"], &[]).await;
+    let t0 = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10);
+    let (t_alpha, t_gamma) = (
+        t0 + jiff::SignedDuration::from_mins(2),
+        t0 + jiff::SignedDuration::from_mins(4),
+    );
+    world.claim("alpha", t0).await;
+    world.claim("gamma", t0).await;
+    world.renew("alpha", t_alpha).await;
+    world.renew("gamma", t_gamma).await;
+    sqlx::query("UPDATE role_lease_heartbeat SET written_at = '2099-01-01T00:00:00Z'")
+        .execute(&world.pool)
+        .await
+        .expect("both renewals are given one stamp");
+
+    world.merge("role:gamma", "role:alpha").await;
+
+    assert_eq!(
+        world.moment_of("role:alpha").await,
+        Some(t_alpha.to_string()),
+        "the survivor's renewal is the one a tie keeps"
     );
     world.store.stop().await;
 }

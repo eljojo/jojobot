@@ -672,6 +672,30 @@ pub struct LeaseRenewal {
     pub kept_at: Timestamp,
 }
 
+/// **The fields of a thing with its renewal laid over `claimed_at`**, when the
+/// renewal is the newer write. A renewal is a write of the moment kept off the log,
+/// so it is ordered against the write that holds the moment by when each was
+/// kept, and the newest wins: a claim or a release made after the renewal is the
+/// moment, whatever thing it landed on. **A tie goes to the write in the log.**
+/// `ages` is each key's holding write's moment (see
+/// [`crate::memory::folded_ages`]), and a write that was never stamped is older
+/// than any renewal. The one rule the store, the fake and the State share.
+pub fn with_the_renewal_laid_over(
+    mut fields: std::collections::BTreeMap<String, String>,
+    ages: &std::collections::BTreeMap<String, Timestamp>,
+    renewal: Option<(&str, Timestamp)>,
+) -> std::collections::BTreeMap<String, String> {
+    if fields.contains_key(ROLE_CLAIMED_AT)
+        && let Some((moment, kept_at)) = renewal
+        && ages
+            .get(ROLE_CLAIMED_AT)
+            .is_none_or(|written| kept_at > *written)
+    {
+        fields.insert(ROLE_CLAIMED_AT.to_string(), moment.to_string());
+    }
+    fields
+}
+
 /// **A role's state, read off the role object.**
 ///
 /// `child` is the role object's folded fields, `None` when no such object

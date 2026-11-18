@@ -1040,8 +1040,8 @@ pub async fn a_role_objects_other_keys_land_without_moving_the_lease<M: Memory>(
 /// **Renewals keep the lease moment in the heartbeat home; they do not add to the claim's
 /// history.** A renewal is machine state: the holder is alive, and the one
 /// thing that changes is when. Twenty renewals leave the moment with the one
-/// write the claim made, carrying the newest moment, and the claim with the one
-/// write it started with.
+/// write the claim made, as the claim wrote it, and the newest moment in the
+/// heartbeat home, and the claim with the one write it started with.
 ///
 /// **Paired with the positive**, or a store that ignored renewals would pass:
 /// the renewed moment is what a rival is refused against, so a claim made after
@@ -2038,7 +2038,182 @@ pub async fn a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was<
     );
 }
 
+/// A role claimed at `at` by `delta`, and the address of its claim.
+async fn claimed_at<M: Memory>(store: &M, seat: &Seat, at: jiff::Timestamp) -> Fact {
+    capture(
+        store,
+        computed(NewFact {
+            fields: role_fields("delta", at),
+            session: Some("delta".into()),
+            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+        }),
+    )
+    .await
+}
+
+/// A plain renewal of `claimed`, moving the moment to `at`.
+async fn renewed_at<M: Memory>(store: &M, seat: &Seat, claimed: &Fact, at: jiff::Timestamp) {
+    let renewed = store
+        .update_fact(
+            &claimed.address(),
+            computed_patch(FactPatch {
+                fields: role_fields("delta", at),
+                role_move: Some(crate::session::RoleMove {
+                    kind: crate::session::RoleMoveKind::Renew,
+                    role: seat.name.clone(),
+                    claimant: "delta".to_string(),
+                }),
+                ..FactPatch::default()
+            }),
+            &seat.bot,
+        )
+        .await;
+    assert!(
+        matches!(renewed, Ok(Guarded::Written(_))),
+        "the renewal must land: {renewed:?}"
+    );
+}
+
+/// Merge `folded` into `survivor`, as the caller of `seat` does.
+async fn merged<M: Memory>(store: &M, seat: &Seat, folded: &EntityId, survivor: &EntityId) {
+    store
+        .merge(
+            folded,
+            survivor,
+            Some("filed twice"),
+            date(2026, 9, 3),
+            &seat.bot,
+            None,
+        )
+        .await
+        .expect("the merge lands");
+}
+
+/// **A claim folded into a renewed role is the newer write of the moment.** The
+/// survivor was renewed, then the folded role was claimed and never renewed, and
+/// the folded role merged into the survivor: the newest write of the moment is the
+/// folded role's claim, so that is the lease. A store that served the survivor's
+/// renewal would let a rival take a live role early.
+pub async fn a_claim_folded_in_after_the_survivors_renewal_is_the_lease<M: Memory>(store: &M) {
+    let alpha = a_seat(store, "bot:contract-fold-newer", "role:contract-fold-alpha").await;
+    let beta = a_seat(store, "bot:contract-fold-newer", "role:contract-fold-beta").await;
+    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t_beta = t0 + jiff::SignedDuration::from_mins(5);
+    let claimed = claimed_at(store, &alpha, t0).await;
+    renewed_at(
+        store,
+        &alpha,
+        &claimed,
+        t0 + jiff::SignedDuration::from_mins(1),
+    )
+    .await;
+    claimed_at(store, &beta, t_beta).await;
+
+    merged(store, &alpha, &beta.role, &alpha.role).await;
+
+    let fields = folded_fields_of(store, &alpha.role).await;
+    assert_eq!(
+        fields.get(crate::session::ROLE_CLAIMED_AT),
+        Some(&t_beta.to_string()),
+        "the folded role's later claim is the lease: {fields:?}"
+    );
+}
+
+/// **A claim the survivor inherited through an earlier merge is a write of the
+/// survivor's.** A renewed role is folded into a thing after another role's later
+/// claim was, so the later claim is on the survivor by a merge and not under its
+/// own key, and it is still the newer write of the moment.
+pub async fn a_claim_inherited_through_an_earlier_merge_is_not_hidden_by_a_renewal<M: Memory>(
+    store: &M,
+) {
+    let alpha = a_seat(
+        store,
+        "bot:contract-fold-inherit",
+        "role:contract-inherit-alpha",
+    )
+    .await;
+    let beta = a_seat(
+        store,
+        "bot:contract-fold-inherit",
+        "role:contract-inherit-beta",
+    )
+    .await;
+    let homer = EntityId("person:contract-inherit-homer".to_string());
+    ensure(store, &homer).await;
+    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t_beta = t0 + jiff::SignedDuration::from_mins(5);
+    let claimed = claimed_at(store, &alpha, t0).await;
+    renewed_at(
+        store,
+        &alpha,
+        &claimed,
+        t0 + jiff::SignedDuration::from_mins(1),
+    )
+    .await;
+    claimed_at(store, &beta, t_beta).await;
+
+    merged(store, &alpha, &beta.role, &homer).await;
+    merged(store, &alpha, &alpha.role, &homer).await;
+
+    let fields = folded_fields_of(store, &homer).await;
+    assert_eq!(
+        fields.get(crate::session::ROLE_CLAIMED_AT),
+        Some(&t_beta.to_string()),
+        "the claim the survivor inherited is the newest write: {fields:?}"
+    );
+}
+
+/// **A release written through the role's handle after the role was merged into a
+/// thing is the lease.** The role writer finds the claim record through the old
+/// handle, which now answers as the survivor, so the release lands on a thing that
+/// is no role. The renewal kept before the merge is older than the release and must
+/// not be served over it.
+pub async fn a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal<M: Memory>(
+    store: &M,
+) {
+    use crate::session::role_write::RoleWrite;
+    let alpha = a_seat(
+        store,
+        "bot:contract-fold-release",
+        "role:contract-release-alpha",
+    )
+    .await;
+    let homer = EntityId("person:contract-release-homer".to_string());
+    ensure(store, &homer).await;
+    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let claimed = claimed_at(store, &alpha, t0).await;
+    renewed_at(
+        store,
+        &alpha,
+        &claimed,
+        t0 + jiff::SignedDuration::from_mins(1),
+    )
+    .await;
+    merged(store, &alpha, &alpha.role, &homer).await;
+
+    store
+        .update_fact(
+            &claimed.address(),
+            RoleWrite::Release { claimant: "delta" }.patch(&alpha.name),
+            &alpha.bot,
+        )
+        .await
+        .expect("the release lands")
+        .written()
+        .expect("the release is not blocked");
+
+    let fields = folded_fields_of(store, &homer).await;
+    assert_eq!(
+        fields.get(crate::session::ROLE_CLAIMED_AT),
+        Some(&jiff::Timestamp::UNIX_EPOCH.to_string()),
+        "the release is the newest write of the moment: {fields:?}"
+    );
+}
+
 pub async fn run_all_role_claims<M: Memory>(store: &M) {
+    a_claim_folded_in_after_the_survivors_renewal_is_the_lease(store).await;
+    a_claim_inherited_through_an_earlier_merge_is_not_hidden_by_a_renewal(store).await;
+    a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal(store).await;
     p1_claim_replaces_or_clears_its_agent(store).await;
     p1_release_clears_its_agent(store).await;
     many_renewals_leave_the_lease_moment_at_one_write(store).await;

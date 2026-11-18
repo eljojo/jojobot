@@ -1924,9 +1924,9 @@ impl InMemoryMemory {
     /// disagree about what a thing is.
     fn held(&self, entity: &EntityId) -> std::collections::BTreeMap<String, String> {
         let facts = self.facts_view();
-        let folded =
-            super::super::folded_fields(&self.writes_on(entity, &facts), &self.declarations());
-        self.with_heartbeat(entity, folded)
+        let writes = self.writes_on(entity, &facts);
+        let folded = super::super::folded_fields(&writes, &self.declarations());
+        self.with_heartbeat(entity, &writes, folded)
     }
 
     /// **The chart around a write**, read from the records the write holds: the
@@ -2161,9 +2161,11 @@ impl InMemoryMemory {
             Some(badge) => EntityId(badge.clone()),
             None => entity.id.clone(),
         };
+        let writes = self.writes_on(&stored_as, facts);
         let child = self.with_heartbeat(
             &stored_as,
-            super::super::folded_fields(&self.writes_on(&stored_as, facts), &self.declarations()),
+            &writes,
+            super::super::folded_fields(&writes, &self.declarations()),
         );
         let state = crate::session::role_state(Some(&child));
         Some((role, state))
@@ -2203,22 +2205,25 @@ impl InMemoryMemory {
         holds_a_moment
     }
 
-    /// **A thing's fields with its heartbeat laid over `claimed_at`.**
+    /// **A thing's fields with its heartbeat laid over `claimed_at`**, when the
+    /// heartbeat is the newer write of the moment than the write that holds it
+    /// (see [`crate::session::with_the_renewal_laid_over`]). `writes` are the
+    /// writes the fields were folded from.
     fn with_heartbeat(
         &self,
         key: &EntityId,
-        mut fields: std::collections::BTreeMap<String, String>,
+        writes: &[super::super::KeyWrite],
+        fields: std::collections::BTreeMap<String, String>,
     ) -> std::collections::BTreeMap<String, String> {
-        if fields.contains_key(crate::session::ROLE_CLAIMED_AT)
-            && let Some((moment, _)) = self
-                .lease_heartbeats
-                .lock()
-                .expect("fake mutex poisoned")
+        let ages = super::super::folded_ages(writes, &self.declarations());
+        let hearts = self.lease_heartbeats.lock().expect("fake mutex poisoned");
+        crate::session::with_the_renewal_laid_over(
+            fields,
+            &ages,
+            hearts
                 .get(key)
-        {
-            fields.insert(crate::session::ROLE_CLAIMED_AT.to_string(), moment.clone());
-        }
-        fields
+                .map(|(moment, kept_at)| (moment.as_str(), *kept_at)),
+        )
     }
 
     /// **The heartbeat home as it stands**, kept by every act that writes the lease
@@ -4063,14 +4068,17 @@ impl Memory for InMemoryMemory {
         let facts = self.facts_view();
         let writes = self.writes_on(&key, &facts);
         let mut keys = super::super::folded_ages(&writes, &self.declarations());
-        // **The age of the lease moment is the renewal's**, the write holding the
-        // value a read serves.
+        // **The age of the lease moment is the renewal's** when the renewal is the
+        // write holding the value a read serves.
         if keys.contains_key(crate::session::ROLE_CLAIMED_AT)
             && let Some((_, kept_at)) = self
                 .lease_heartbeats
                 .lock()
                 .expect("fake mutex poisoned")
                 .get(&key)
+            && keys
+                .get(crate::session::ROLE_CLAIMED_AT)
+                .is_none_or(|written| *kept_at > *written)
         {
             keys.insert(crate::session::ROLE_CLAIMED_AT.to_string(), *kept_at);
         }
@@ -5089,21 +5097,12 @@ impl Memory for InMemoryMemory {
 
         // **The folded thing's renewal follows it to the survivor**, the newer of
         // the two staying, as the real store moves the row of the heartbeat home.
-        // The newest write of the moment wins: the survivor's own claim may be newer
-        // than the renewal, and then the renewal is dropped.
+        // The newer of the two renewals stays, and the survivor's on a tie. A read
+        // orders the renewal against the writes the survivor holds, so none is
+        // compared with a claim here.
         {
-            let survivors_claim = self
-                .writes
-                .lock()
-                .expect("fake mutex poisoned")
-                .iter()
-                .filter(|w| w.entity == survivor_key && w.key == crate::session::ROLE_CLAIMED_AT)
-                .filter(|w| w.value.is_some())
-                .max_by_key(|w| w.ordinal)
-                .and_then(|w| w.written_at);
             let mut hearts = self.lease_heartbeats.lock().expect("fake mutex poisoned");
             if let Some((moment, kept_at)) = hearts.remove(&folded_key)
-                && survivors_claim.is_none_or(|claimed| kept_at > claimed)
                 && hearts
                     .get(&survivor_key)
                     .is_none_or(|(_, theirs)| *theirs < kept_at)

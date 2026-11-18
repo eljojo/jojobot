@@ -2783,9 +2783,7 @@ impl DoltMemory {
             return Err(refused);
         }
         // A capture on a role object that writes the moment is a claim.
-        if role_of_capture.is_some()
-            && let Some(moment) = fact.fields.get(jojobot_domain::session::ROLE_CLAIMED_AT)
-        {
+        if let Some(moment) = fact.fields.get(jojobot_domain::session::ROLE_CLAIMED_AT) {
             Self::note_lease_write(tx, &home, None, moment, &self.clock).await?;
         }
         // **A ceiling's cardinality is enforced here, atomically with the
@@ -3536,7 +3534,8 @@ impl DoltMemory {
         // is part of what its writes come to and a roster read beside the write
         // is one that may already have moved.
         let declared = Self::types_in(tx).await?;
-        Self::with_heartbeat(tx, entity, folded_fields(&writes, &declared)).await
+        let ages = jojobot_domain::memory::folded_ages(&writes, &declared);
+        Self::with_heartbeat(tx, entity, &ages, folded_fields(&writes, &declared)).await
     }
 
     /// **A fold with its `reports_to` served as the handle it answers to
@@ -3954,30 +3953,45 @@ impl DoltMemory {
         Ok(true)
     }
 
-    /// **A thing's fields with its heartbeat laid over `claimed_at`**, the moment
-    /// a read of the lease serves. A thing that holds no `claimed_at` reads
-    /// nothing from the home.
+    /// **A thing's fields with its heartbeat laid over `claimed_at`**, when the
+    /// heartbeat is the newer write of the moment than the write that holds it
+    /// (see [`jojobot_domain::session::with_the_renewal_laid_over`]). `ages` is
+    /// when each key's holding write was taken in, so a claim or a release made
+    /// after the renewal, on whatever thing it landed, is not read past. A thing
+    /// that holds no `claimed_at` reads nothing from the home.
     async fn with_heartbeat(
         tx: &mut Transaction<'_, MySql>,
         key: &EntityId,
-        mut fields: std::collections::BTreeMap<String, String>,
+        ages: &std::collections::BTreeMap<String, jiff::Timestamp>,
+        fields: std::collections::BTreeMap<String, String>,
     ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
-        if fields.contains_key(jojobot_domain::session::ROLE_CLAIMED_AT)
-            && let Some((moment,)) = sqlx::query_as::<_, (String,)>(
-                "SELECT moment FROM role_lease_heartbeat WHERE role = ?",
-            )
-            .bind(key.as_str())
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(store)?
-        {
-            fields.insert(jojobot_domain::session::ROLE_CLAIMED_AT.to_string(), moment);
+        if !fields.contains_key(jojobot_domain::session::ROLE_CLAIMED_AT) {
+            return Ok(fields);
         }
-        Ok(fields)
+        let row = sqlx::query_as::<_, (String, String)>(
+            "SELECT moment, written_at FROM role_lease_heartbeat WHERE role = ?",
+        )
+        .bind(key.as_str())
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(store)?;
+        let renewal = row.and_then(|(moment, kept_at)| {
+            parse_stamp(Some(kept_at), key.as_str()).map(|kept_at| (moment, kept_at))
+        });
+        Ok(jojobot_domain::session::with_the_renewal_laid_over(
+            fields,
+            ages,
+            renewal
+                .as_ref()
+                .map(|(moment, kept_at)| (moment.as_str(), *kept_at)),
+        ))
     }
 
     /// **Carry a folded thing's renewal to its survivor's key**, keeping the newer
-    /// of the two when both hold one. Nothing moves when the folded thing holds none.
+    /// of the two when both hold one, and the survivor's on a tie. Nothing moves
+    /// when the folded thing holds none. The renewal is not compared with any claim
+    /// here: a read orders it against the writes the thing holds, the ones it
+    /// inherited through a merge included, and serves the newest.
     async fn move_the_renewal(
         tx: &mut Transaction<'_, MySql>,
         folded: &EntityId,
@@ -4000,36 +4014,15 @@ impl DoltMemory {
             .fetch_optional(&mut **tx)
             .await
             .map_err(store)?;
-        // **The newest write of the moment wins**, as when a merge ordered two writes
-        // of one key by their stamps. The survivor's own claim may be newer than the
-        // renewal the folded thing kept, and then the renewal is the older write and
-        // is dropped. The stamps are compared as moments, not as text: their
-        // fractional seconds vary in length.
-        let survivors_claim: Option<String> = sqlx::query_scalar(
-            "SELECT written_at FROM field_write
-             WHERE entity = ? AND `key` = ? AND value IS NOT NULL
-             ORDER BY ordinal DESC LIMIT 1",
-        )
-        .bind(survivor.as_str())
-        .bind(jojobot_domain::session::ROLE_CLAIMED_AT)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(store)?
-        .flatten();
-        let stamp = |text: Option<String>| parse_stamp(text, survivor.as_str());
+        // The stamps are compared as moments, not as text: their fractional
+        // seconds vary in length.
         let kept = parse_stamp(Some(kept_at.clone()), folded.as_str());
-        let newer_than_the_survivors_claim = match (kept, stamp(survivors_claim)) {
-            (Some(kept), Some(claimed)) => kept > claimed,
-            (Some(_), None) => true,
-            (None, _) => false,
-        };
         let newer_than_the_survivors_renewal = match (&survivors, kept) {
-            (Some((_, theirs)), Some(kept)) => {
-                stamp(Some(theirs.clone())).is_none_or(|theirs| theirs < kept)
-            }
+            (Some((_, theirs)), Some(kept)) => parse_stamp(Some(theirs.clone()), survivor.as_str())
+                .is_none_or(|theirs| theirs < kept),
             _ => true,
         };
-        if newer_than_the_survivors_claim && newer_than_the_survivors_renewal {
+        if newer_than_the_survivors_renewal {
             sqlx::query(
                 "REPLACE INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)",
             )
