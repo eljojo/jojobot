@@ -12,6 +12,7 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold_agreement::{check_seed, landed_enough};
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
+use jojobot_domain::memory::Memory;
 
 /// The seeds a default run over the real store draws, and the steps each takes.
 /// Fewer than over the fake: each step is a statement or more.
@@ -34,7 +35,22 @@ async fn the_fold_the_writes_patched_serves_what_a_fold_filled_anew_and_the_real
         jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
             .await
             .expect("the kinds are seeded");
-        let store = Arc::new(DoltMemory::open(pool));
+        // Entity writes are decided over the claims State a writer holds, so the
+        // store is journaled and its claims are imported before the fold writes.
+        jojobot_adapters::testing::import_claims_now(&pool).await;
+        let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
+        // The State holds the declarations the store holds, as a boot leaves it.
+        jojobot_adapters::claims_import::reconcile_supply_list_once(
+            &jojobot_adapters::writer::Writer::default(),
+            &pool,
+            &jojobot_domain::memory::owned::Provisions::default(),
+            &store.declared_types().await.expect("the types read"),
+            &[],
+            jiff::Timestamp::from_second(1_700_000_100).expect("a moment"),
+            jiff::civil::date(2026, 3, 9),
+        )
+        .await
+        .expect("the declarations are appended");
         match check_seed(seed, STEPS, store).await {
             Ok(trace) => traces.push(trace),
             Err(report) => failures.push(report),
