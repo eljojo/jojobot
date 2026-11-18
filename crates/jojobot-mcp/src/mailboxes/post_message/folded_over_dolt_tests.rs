@@ -43,12 +43,14 @@ async fn a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_pos
     jojobot_adapters::dolt::migrate::seed_kinds(store.pool())
         .await
         .expect("the kinds are seeded");
-    let memory = Arc::new(jojobot_adapters::dolt::memory::DoltMemory::open(
-        store.pool().clone(),
-    ));
+    let memory = Arc::new(
+        jojobot_adapters::dolt::memory::DoltMemory::open(store.pool().clone()).journaled(),
+    );
+    let writer =
+        Arc::new(jojobot_adapters::testing::writer_over_store(store.pool(), memory.clone()).await);
     let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
     let jojobot = Jojobot::new(
-        memory.clone(),
+        writer.clone(),
         Arc::new(SpySearch::default()),
         mailboxes.clone(),
         Arc::new(InMemorySessions::new()),
@@ -80,7 +82,7 @@ async fn a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_pos
     .execute(store.pool())
     .await
     .expect("the events of the fold are forgotten");
-    memory
+    writer
         .rename_entity(
             &EntityId("bot:delta".into()),
             &EntityId("bot:gamma".into()),
@@ -108,6 +110,17 @@ async fn a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_pos
         .await
         .expect("the store writes it");
 
+    drop(jojobot);
+    drop(writer);
+    // The legacy forwarding row is read through the store's own walk.
+    let jojobot = Jojobot::new(
+        memory.clone(),
+        Arc::new(SpySearch::default()),
+        mailboxes.clone(),
+        Arc::new(InMemorySessions::new()),
+        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+        crate::harness::seeded_registry(),
+    );
     let receipt = send(&jojobot, "bot:lisa", "bart", "your turn on the damper").await;
     assert_eq!(receipt["mailbox"], "gamma", "{receipt}");
     assert_eq!(receipt["folded"]["sent_to"], "bot:lisa", "{receipt}");
