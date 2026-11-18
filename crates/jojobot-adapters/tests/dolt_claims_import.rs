@@ -30,7 +30,7 @@ async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     id
 }
 
-async fn say(memory: &DoltMemory, about: &EntityId, what: &str) {
+async fn say(memory: &dyn Memory, about: &EntityId, what: &str) {
     let mut fact = NewFact::about(about.clone(), what, date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     memory
@@ -189,7 +189,6 @@ async fn claims_import_appends_what_the_rows_mean_once() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn claims_import_refuses_a_row_the_reader_will_not_place() {
     let pool = store("claims-import-finding").await;
-    let memory = DoltMemory::open(pool.clone());
     thing(&pool, "person:homer", "Homer").await;
     thing(&pool, "person:marge", "Marge").await;
     sqlx::query("UPDATE entity SET parent = 'person:moe' WHERE id = 'person:marge'")
@@ -637,7 +636,6 @@ async fn claims_import_places_an_edge_and_a_reference_on_a_supplied_record() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn claims_import_leaves_a_stored_rows_handle_bound_to_the_stored_row() {
     let pool = store("claims-import-supplied-collision").await;
-    let memory = DoltMemory::open(pool.clone());
     thing(&pool, "view:loops", "A stored loops").await;
 
     let imported = import_claims_once(
@@ -855,7 +853,6 @@ async fn claims_import_over_an_empty_store_appends_the_event_that_ends_it() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn claims_import_refuses_a_claim_filed_under_a_handle_two_things_once_wore() {
     let pool = store("claims-import-ambiguous-home").await;
-    let memory = DoltMemory::open(pool.clone());
     thing(&pool, "person:homer", "Homer").await;
     thing(&pool, "person:marge", "Marge").await;
     let badges: Vec<String> =
@@ -1225,7 +1222,6 @@ async fn claims_import_places_a_current_supplied_name_before_a_former_one() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn claims_import_places_a_handle_one_thing_left_twice_on_that_thing() {
     let pool = store("claims-import-left-twice").await;
-    let memory = DoltMemory::open(pool.clone());
     thing(&pool, "person:homer", "Homer").await;
     let badge: String = sqlx::query_scalar("SELECT badge FROM entity WHERE id = 'person:homer'")
         .fetch_one(&pool)
@@ -1613,7 +1609,6 @@ async fn claims_import_skips_a_home_that_one_table_alone_names() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn claims_import_still_refuses_a_link_row_on_a_live_home_with_no_key_write() {
     let pool = store("claims-import-orphan-link-live").await;
-    let memory = DoltMemory::open(pool.clone());
     thing(&pool, "person:homer", "Homer").await;
     sqlx::query(
         "INSERT INTO field_link (entity, `key`, ordinal, target) \
@@ -1893,7 +1888,7 @@ async fn claims_import_carries_a_reference_and_a_mark_at_names_nothing_holds() {
 /// shows); the other is on `hair`, a key no held write names. Returns the badge the
 /// thing is filed under.
 async fn homer_with_two_orphan_writes(
-    memory: &DoltMemory,
+    memory: &dyn Memory,
     pool: &sqlx::MySqlPool,
 ) -> (EntityId, String) {
     let homer = thing(pool, "person:homer", "Homer").await;

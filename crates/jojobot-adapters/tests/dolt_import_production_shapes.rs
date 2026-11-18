@@ -210,7 +210,7 @@ async fn badge_of(pool: &sqlx::MySqlPool, handle: &str) -> String {
 }
 
 /// One claim that carries one key, as a caller writes it.
-async fn say_with_key(memory: &DoltMemory, about: &EntityId, what: &str, key: &str) {
+async fn say_with_key(memory: &dyn Memory, about: &EntityId, what: &str, key: &str) {
     let mut fact = NewFact::about(about.clone(), what, date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     fact.fields = [(key.to_string(), "kept".to_string())]
