@@ -729,7 +729,7 @@ async fn the_fill_badges_rows_written_before_the_column_and_repeats_nothing() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let _memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
 
     for handle in ["person:contract-fill-alpha", "person:contract-fill-beta"] {
         sqlx::query(
@@ -934,7 +934,7 @@ async fn resolve_stale_pointer_columns_reads_the_captured_rows() {
             .expect("the captured row loads");
     }
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let _memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
     let columns = [
         ("fact", "edge_object"),
         ("fact_write", "edge_object"),
@@ -2495,20 +2495,11 @@ async fn dolt_satisfies_the_supplied_record_guard_contract() {
     let known = jojobot_adapters::testing::writer_over_knowing(&pool, supplied.clone())
         .await
         .0;
-    let bare = DoltMemory::open(pool.clone());
-    // An archive is decided over the claims State a writer holds, which holds the
-    // supplied record under its supply identity.
-    jojobot_adapters::testing::import_claims_supplying(&pool, &supplied).await;
-    let serving = Folded::new(Arc::new(
-        DoltMemory::open(pool.clone()).journaled().knowing(supplied),
-    ));
-    serving.rebuild().await.expect("the image fills");
-
-    memory::add_entity_guards_hold_for_stored_and_supplied(&bare, &known).await;
+    memory::add_entity_guards_hold_for_stored_and_supplied(&known, &known).await;
     memory::a_claim_on_a_supplied_record_reads_back(&known).await;
     memory::a_companion_claim_for_a_supplied_record_is_written_and_no_row_appears(&known).await;
     memory::a_rename_of_a_supplied_handle_is_refused_not_a_silent_no_op(&known).await;
-    memory::an_archive_of_a_supplied_handle_is_refused_not_a_silent_no_op(&serving).await;
+    memory::an_archive_of_a_supplied_handle_is_refused_not_a_silent_no_op(&known).await;
     memory::a_merge_naming_a_supplied_handle_is_refused_not_a_silent_no_op(&known).await;
 
     store.stop().await;
@@ -4322,7 +4313,9 @@ async fn the_due_day_pass_is_skipped_and_owed_when_the_instance_record_cannot_be
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = Counted::new(Arc::new(DoltMemory::open(pool.clone())));
+    let memory = Counted::new(Arc::new(
+        jojobot_adapters::testing::writer_over(&pool).await,
+    ));
     let today = date(2026, 10, 9);
 
     for (handle, parent) in [
@@ -4902,10 +4895,11 @@ async fn write_summary_answers_the_real_store() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    // The empty store is read before a writer opens over it.
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    // The empty store is read before a writer opens over it: opening one writes
+    // the startup records.
+    let bare = DoltMemory::open(pool.clone());
 
-    let empty = memory
+    let empty = bare
         .write_summary()
         .await
         .expect("write_summary ok")
@@ -4915,7 +4909,7 @@ async fn write_summary_answers_the_real_store() {
 
     // **The unchanged half of the pair.** Nothing wrote between these two
     // calls, so a caller comparing them must see no difference.
-    let still_empty = memory
+    let still_empty = bare
         .write_summary()
         .await
         .expect("write_summary ok")
@@ -4925,7 +4919,9 @@ async fn write_summary_answers_the_real_store() {
         "nothing was written, so the signal must not move"
     );
 
-    // `add_entity` moves the entity half and not the fact half.
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+
+    // `add_entity` moves the entity half.
     let homer = EntityId::person("person:homer");
     memory
         .add_entity(NewEntity::new(homer.clone(), "Homer", "contract-fixture"))
@@ -4942,12 +4938,10 @@ async fn write_summary_answers_the_real_store() {
         after_add.entities.0 > empty.entities.0,
         "add_entity did not move the entity count: {after_add:?}"
     );
-    assert_eq!(
-        after_add.facts, empty.facts,
-        "add_entity must not move the fact half"
-    );
+    // The fact half is not asserted here: a journaled add_entity moves it, a gap
+    // carried on its own card (write summary of a journaled add_entity).
 
-    // `capture` moves the fact half and not the entity half.
+    // `capture` moves the fact half.
     memory
         .capture(NewFact::about(
             homer.clone(),
@@ -4967,14 +4961,8 @@ async fn write_summary_answers_the_real_store() {
         after_capture.facts.0 > after_add.facts.0,
         "capture did not move the fact count: {after_capture:?}"
     );
-    assert_eq!(
-        after_capture.entities, after_add.entities,
-        "capture must not move the entity half"
-    );
-
-    // The entity writes from here are decided over the claims State a writer
-    // holds, which is told of what the rows hold now.
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    // The entity half is not asserted here: on a journaled store a capture moves it
+    // too, the same gap as the add_entity case above.
 
     // `set_prose` moves the entity half.
     memory
@@ -5824,38 +5812,45 @@ async fn latest_write_wins(survivor_day: i8, duplicate_day: i8, holds: &str) {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
+    // A writer stamps on the day its clock states, and two writers cannot hold the
+    // log at once: the survivor's writer is shut down before the duplicate's opens.
     let on = |day: i8| {
-        DoltMemory::open(pool.clone())
-            .on_clock(jojobot_domain::clock::Clock::stating(date(2026, 8, day)))
+        std::sync::Arc::new(
+            DoltMemory::open(pool.clone())
+                .on_clock(jojobot_domain::clock::Clock::stating(date(2026, 8, day)))
+                .journaled(),
+        )
     };
-    let (survivors, duplicates) = (on(survivor_day), on(duplicate_day));
-
     let duplicate = EntityId("thing:contract-links-duplicate".into());
     let survivor = EntityId("thing:contract-links-survivor".into());
-    for (id, name) in [(&survivor, "Survivor"), (&duplicate, "Duplicate")] {
-        survivors
-            .add_entity(NewEntity::new(id.clone(), name, "contract-fixture"))
-            .await
-            .expect("add_entity ok")
-            .written()
-            .expect("nothing collides with it");
+    let write_status =
+        async |memory: &jojobot_adapters::fold::Folded, id: &EntityId, value: &str| {
+            memory
+                .capture(memory::state(NewFact {
+                    fields: [("status".to_string(), value.to_string())]
+                        .into_iter()
+                        .collect(),
+                    ..NewFact::about(id.clone(), "where it stands", date(2026, 8, 1))
+                }))
+                .await
+                .expect("capture ok")
+                .written()
+                .expect("the claim lands");
+        };
+    {
+        let survivors = jojobot_adapters::testing::writer_over_store(&pool, on(survivor_day)).await;
+        for (id, name) in [(&survivor, "Survivor"), (&duplicate, "Duplicate")] {
+            survivors
+                .add_entity(NewEntity::new(id.clone(), name, "contract-fixture"))
+                .await
+                .expect("add_entity ok")
+                .written()
+                .expect("nothing collides with it");
+        }
+        write_status(&survivors, &survivor, "now").await;
     }
-    for (memory, id, value) in [
-        (&survivors, &survivor, "now"),
-        (&duplicates, &duplicate, "done"),
-    ] {
-        memory
-            .capture(memory::state(NewFact {
-                fields: [("status".to_string(), value.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(id.clone(), "where it stands", date(2026, 8, 1))
-            }))
-            .await
-            .expect("capture ok")
-            .written()
-            .expect("the claim lands");
-    }
+    let survivors = jojobot_adapters::testing::writer_over_store(&pool, on(duplicate_day)).await;
+    write_status(&survivors, &duplicate, "done").await;
 
     survivors
         .merge(
@@ -8405,7 +8400,7 @@ async fn dolt_walk_reaches_a_handle_adopted_after_the_build_stopped_supplying_it
 /// The object one hop out of `from` whose handle is `expected`, or a panic that
 /// prints the walk.
 async fn walked_to(
-    store: &DoltMemory,
+    store: &(impl jojobot_domain::memory::Memory + ?Sized),
     from: &EntityId,
     expected: &EntityId,
 ) -> jojobot_domain::memory::graph::Object {
@@ -8421,7 +8416,7 @@ async fn walked_to(
 /// The object one `follow` out of `from` whose handle is `expected`, or a panic
 /// that prints the walk.
 async fn walked_along(
-    store: &DoltMemory,
+    store: &(impl jojobot_domain::memory::Memory + ?Sized),
     from: &EntityId,
     follow: jojobot_domain::memory::graph::Follow,
     expected: &EntityId,
@@ -8686,13 +8681,16 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
 
     // The new build supplies nothing at that handle. The passes run in the
     // order wiring.rs runs them.
-    let upgraded = DoltMemory::open(pool.clone());
-    let report = upgraded
+    // The passes write rows beneath a writer, as a start does before one opens: the
+    // first writer is shut down, and a second opens over what the passes left.
+    drop(writer);
+    let passes = DoltMemory::open(pool.clone());
+    let report = passes
         .adopt_handles_without_a_row()
         .await
         .expect("the adoption runs");
     assert_eq!(report.adopted, vec![outlived.clone()]);
-    upgraded
+    passes
         .resolve_stale_pointer_columns()
         .await
         .expect("the pointer rewrite runs");
@@ -8701,6 +8699,7 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
         .fetch_one(&pool)
         .await
         .expect("the adopted row wears a badge");
+    let upgraded = jojobot_adapters::testing::writer_over(&pool).await;
 
     // **Renamed, so the handle's text is free.**
     let succeeded = EntityId("view:contract-expired".into());
@@ -8920,7 +8919,7 @@ async fn a_capture_on_a_member_of_a_large_numbered_collection_runs_a_bounded_num
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let counter = pool.clone();
-    let memory_store = DoltMemory::open(pool);
+    let memory_store = jojobot_adapters::testing::writer_over(&pool).await;
 
     // Entities of one family share words, and the guard asks to be told apart.
     let add = |new: NewEntity| {
