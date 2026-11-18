@@ -300,6 +300,108 @@ pub fn entity_named(state: &State, handle: &str) -> Result<memory::Entity, Entit
         .ok_or_else(|| EntityRefusal::Unknown(handle.to_string(), nearest(state, handle)))
 }
 
+/// **A creation**, decided as the store decides it: the new thing's own fields are
+/// validated, its labels face the write guard (a near name is a block that a token
+/// and a reason lift, an exact handle never is), and its parent must exist and not
+/// be itself. `key` is the permanent identity the caller minted for the new object,
+/// free in the store the caller reads. The events are the object and the binding of
+/// its handle, and the thing as it stands after is handed back.
+pub fn prepare_add_entity(
+    state: &State,
+    new: &memory::NewEntity,
+    key: &ObjectId,
+) -> Result<(Vec<ClaimEvent>, memory::Entity), EntityRefusal> {
+    memory::validate_entity(
+        &new.id,
+        &new.name,
+        &new.aliases,
+        &new.source,
+        new.crm.as_deref(),
+        new.parent.as_ref(),
+    )
+    .map_err(EntityRefusal::Invalid)?;
+    let known = screened(state);
+    // The parent is the thing a number a member holds names, else as it was sent.
+    let parent_object = new
+        .parent
+        .as_ref()
+        .and_then(|parent| named(state, parent.as_str(), true));
+    let parent = new.parent.as_ref().map(|sent| {
+        parent_object
+            .and_then(|object| state.own_handle_of(object))
+            .unwrap_or_else(|| sent.clone())
+    });
+    if let memory::guard::Decision::Block(candidates) = memory::guard::decide_creating(
+        &new.id,
+        &new.labels(),
+        parent.as_ref(),
+        &known,
+        new.override_token.as_deref(),
+        new.override_reason.as_deref(),
+    ) {
+        return Err(EntityRefusal::Blocked {
+            attempted: new.id.to_string(),
+            candidates,
+        });
+    }
+    let entity = memory::Entity {
+        folded_names: Vec::new(),
+        kind: new.id.kind().expect("a validated id has a kind"),
+        id: new.id.clone(),
+        name: new.name.trim().to_string(),
+        aliases: new
+            .aliases
+            .iter()
+            .map(|alias| alias.trim().to_string())
+            .collect(),
+        source: new.source.trim().to_string(),
+        crm: new.crm.as_ref().map(|crm| crm.trim().to_string()),
+        parent: parent.clone(),
+        boot: new.boot,
+        merged_into: None,
+        badge: Some(key.0.clone()),
+        archived: None,
+    };
+    if let Some(parent) = &parent
+        && let memory::guard::Decision::Block(candidates) =
+            memory::guard::decide_parent(&entity, parent, &known)
+    {
+        return Err(EntityRefusal::Blocked {
+            attempted: parent.to_string(),
+            candidates,
+        });
+    }
+    let mut metadata = std::collections::BTreeMap::new();
+    metadata.insert("badge".to_string(), key.0.clone());
+    if let Some(crm) = &entity.crm {
+        metadata.insert("crm".to_string(), crm.clone());
+    }
+    let body = ObjectBody {
+        kind: super::KindId(entity.kind.as_token().to_string()),
+        parent: parent_object.cloned(),
+        name: entity.name.clone(),
+        source: entity.source.clone(),
+        aliases: entity.aliases.clone(),
+        boot: Some(entity.boot.as_token().to_string()),
+        metadata,
+        archived: false,
+        bound_to: None,
+    };
+    Ok((
+        vec![
+            ClaimEvent::ObjectCreated {
+                object: key.clone(),
+                body,
+            },
+            ClaimEvent::AddressBound {
+                object: key.clone(),
+                address: new.id.to_string(),
+            },
+        ],
+        entity,
+    ))
+}
+
 /// **One replacement of a thing's prose, as the caller asks it.**
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProseRequest {

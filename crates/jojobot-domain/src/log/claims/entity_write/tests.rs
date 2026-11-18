@@ -6,8 +6,8 @@ use jiff::Timestamp;
 use super::super::tests::{apply, body, claim, created, object, replay, write};
 use super::super::{ClaimEvent, ObjectBody, State};
 use super::{
-    ArchiveRequest, EntityRefusal, ProseRequest, entity_named, prepare_archive, prepare_restore,
-    prepare_set_prose, prepare_update_entity,
+    ArchiveRequest, EntityRefusal, ProseRequest, entity_named, prepare_add_entity, prepare_archive,
+    prepare_restore, prepare_set_prose, prepare_update_entity,
 };
 use crate::memory::numbered::NUMBERS_BY;
 use crate::memory::{Archived, MemoryError};
@@ -415,4 +415,88 @@ fn a_miss_on_a_held_number_offers_the_numbers_the_collection_holds() {
             .any(|near| near.handle.as_str() == "person:marge/7"),
         "the number the collection holds is offered: {offered:?}"
     );
+}
+
+fn new_entity(handle: &str, name: &str) -> crate::memory::NewEntity {
+    crate::memory::NewEntity::new(crate::memory::EntityId(handle.into()), name, "a test")
+}
+
+/// **Each row of a creation meets a distinct guard**, in the order the rule keeps:
+/// the new thing's own fields, the write guard over its labels, then its parent.
+#[test]
+fn a_creation_is_refused_by_the_first_guard_it_meets() {
+    let state = world();
+    let key = object("k-new");
+    let told = |new: &crate::memory::NewEntity| {
+        prepare_add_entity(&state, new, &key).map(|(events, _)| events.len())
+    };
+    // 1. The fields are judged before the labels are screened: the name is empty
+    // and also collides with nothing, and a rhythm names no parent.
+    assert!(matches!(
+        told(&new_entity("person:nelson", "")),
+        Err(EntityRefusal::Invalid(MemoryError::InvalidEntity(_)))
+    ));
+    assert!(matches!(
+        told(&new_entity("rhythm:beta", "Chores")),
+        Err(EntityRefusal::Invalid(MemoryError::InvalidEntity(_)))
+    ));
+    // 1. A handle no verb may write.
+    assert!(matches!(
+        told(&new_entity("session:alpha", "Alpha")),
+        Err(EntityRefusal::Invalid(MemoryError::InvalidSubject(_)))
+    ));
+    // 2. An exact handle is a block that nothing lifts, even with a parent that
+    // does not exist (the labels are screened before the parent is asked).
+    let mut taken = new_entity("person:marge", "Margie");
+    taken.parent = Some(crate::memory::EntityId("person:maggie".into()));
+    assert!(matches!(
+        told(&taken),
+        Err(EntityRefusal::Blocked { attempted, .. }) if attempted == "person:marge"
+    ));
+    // 2. A name another thing wears is a block naming it.
+    assert!(matches!(
+        told(&new_entity("person:nelson", "Homer")),
+        Err(EntityRefusal::Blocked { attempted, .. }) if attempted == "person:nelson"
+    ));
+    // 3. A parent nothing holds is a block naming the parent.
+    let mut orphan = new_entity("person:nelson", "Nelson");
+    orphan.parent = Some(crate::memory::EntityId("person:maggie".into()));
+    assert!(matches!(
+        told(&orphan),
+        Err(EntityRefusal::Blocked { attempted, .. }) if attempted == "person:maggie"
+    ));
+}
+
+/// A creation writes the object and binds the handle, files it under the parent's
+/// identity, and hands back the thing as it stands.
+#[test]
+fn a_creation_writes_the_object_and_binds_its_handle() {
+    let state = world();
+    let mut new = new_entity("person:nelson", "  Nelson  ");
+    new.parent = Some(crate::memory::EntityId("person:marge".into()));
+    new.crm = Some(" card:3 ".into());
+    let (events, entity) =
+        prepare_add_entity(&state, &new, &object("k-new")).expect("the creation is admitted");
+    assert_eq!(entity.name, "Nelson");
+    assert_eq!(entity.badge.as_deref(), Some("k-new"));
+    assert_eq!(
+        entity.parent.as_ref().map(|p| p.as_str()),
+        Some("person:marge")
+    );
+    let [
+        ClaimEvent::ObjectCreated { object: key, body },
+        ClaimEvent::AddressBound {
+            object: bound,
+            address,
+        },
+    ] = events.as_slice()
+    else {
+        panic!("a creation is the object and its handle: {events:?}");
+    };
+    assert_eq!((key, bound), (&object("k-new"), &object("k-new")));
+    assert_eq!(address, "person:nelson");
+    assert_eq!(body.parent, Some(object("k-marge")));
+    assert_eq!(body.metadata["badge"], "k-new");
+    assert_eq!(body.metadata["crm"], "card:3");
+    assert!(!body.archived);
 }
