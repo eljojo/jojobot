@@ -19,8 +19,9 @@ use crate::log::ObjectId;
 use std::collections::HashMap;
 
 use crate::memory::{
-    ClaimWrite, Entity, EntityId, EntityVersion, Fact, FactAddress, FactId, FieldWrite, KeyTrails,
-    MemoryError, mention, search::DocScan, types::DeclaredType,
+    self as memory, ClaimWrite, Entity, EntityId, EntityVersion, Fact, FactAddress, FactId,
+    FieldAges, FieldWrite, FormerHandle, KeyTrails, MemoryError, Names, mention, search::DocScan,
+    types::DeclaredType,
 };
 
 /// What a read asks first: whether the rail the State follows can be read now.
@@ -126,21 +127,104 @@ impl Reads {
         entity: &EntityId,
     ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
         self.served(entity, |state, object, declared| {
-            let mut fields = state.fields_served(object, declared);
-            if !fields
-                .keys()
-                .any(|key| mention::holds_an_expression(key, declared))
-            {
-                return Ok(fields);
+            fields_in(state, object, declared)
+        })
+    }
+
+    /// **The same answer as [`fields`](Reads::fields), with the State's count of the
+    /// writes it reflects**, so a slower read of an earlier state cannot overwrite a
+    /// later one.
+    pub async fn fields_versioned(
+        &self,
+        entity: &EntityId,
+    ) -> Result<(std::collections::BTreeMap<String, String>, u64), MemoryError> {
+        self.served(entity, |state, object, declared| {
+            Ok((
+                fields_in(state, object, declared)?,
+                state.write_marker(object),
+            ))
+        })
+    }
+
+    /// **When each key of a thing was last written.**
+    pub async fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {
+        self.served(entity, |state, object, declared| {
+            Ok(state.field_ages_of(object, declared))
+        })
+    }
+
+    /// **Whether a thing's page holds prose of its own.**
+    pub async fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
+        self.at(|state| {
+            let Some(found) = state.resolved_entity(entity) else {
+                return Err(state.unknown_entity(entity));
+            };
+            if found.id != *entity {
+                return Ok(false);
             }
-            let texts: Vec<String> = mention::field_texts(&fields, declared)
+            let object = state.resolve(&found.id.0).ok_or_else(|| declined(entity))?;
+            if state.was_merged(object) || state.holds_a_lease(object) {
+                return Err(declined(entity));
+            }
+            Ok(state.has_prose(object))
+        })?
+    }
+
+    /// **The keys a claim kept off the thing.**
+    pub async fn keys_kept_off_the_thing(
+        &self,
+        address: &FactAddress,
+    ) -> Result<std::collections::BTreeSet<String>, MemoryError> {
+        self.served(&address.home, |state, object, _| {
+            Ok(state.keys_kept_off(object, &address.local))
+        })
+    }
+
+    /// **The declarations in force.**
+    pub async fn declared_types(&self) -> Result<Vec<DeclaredType>, MemoryError> {
+        self.at(|state| state.declared_types_shared().as_ref().clone())
+    }
+
+    /// **The declarations in force, as the State's one shared list.**
+    pub async fn declared_types_shared(&self) -> Result<Arc<Vec<DeclaredType>>, MemoryError> {
+        self.at(|state| state.declared_types_shared())
+    }
+
+    /// **The names these texts and handles wear**, or `None` when the State cannot
+    /// say (a numbered address through a merged or archived collection).
+    pub async fn names(
+        &self,
+        wanted: &crate::memory::Wanted,
+    ) -> Result<Option<Names>, MemoryError> {
+        self.at(|state| state.names_read(wanted))
+    }
+
+    /// **The handles things wore once, and the handles their numbers make.** A number
+    /// that moves takes its handle with it, so the derived ones are read from the
+    /// State when asked and stored nowhere.
+    pub async fn former_handles(&self) -> Result<Vec<FormerHandle>, MemoryError> {
+        self.at(|state| {
+            let mut former: Vec<FormerHandle> = state
+                .former_handles()
                 .into_iter()
-                .map(str::to_string)
+                .filter(|f| memory::numbered::numbered_handle(&f.former).is_none())
                 .collect();
-            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-            let known = known_among(state, &texts)?;
-            mention::unbind_fields_for_reader(&mut fields, &known, declared);
-            Ok(fields)
+            let listing = state.stored_listing();
+            let declared = state.declared_types_shared();
+            let fields: std::collections::BTreeMap<_, _> = listing
+                .iter()
+                .filter_map(|entity| {
+                    let object = state.resolve(&entity.id.0)?;
+                    Some((entity.id.clone(), state.fields(object, &declared)))
+                })
+                .collect();
+            if fields
+                .values()
+                .any(|held| held.contains_key(memory::numbered::NUMBERS_BY))
+            {
+                former.extend(memory::numbered::derived_formers(&listing, &fields));
+            }
+            former
         })
     }
 
@@ -288,6 +372,29 @@ impl Reads {
             Ok(versions)
         })
     }
+}
+
+/// **A thing's fields as `fields` serves them**: an expression unbound.
+fn fields_in(
+    state: &State,
+    object: &ObjectId,
+    declared: &[DeclaredType],
+) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
+    let mut fields = state.fields_served(object, declared);
+    if !fields
+        .keys()
+        .any(|key| mention::holds_an_expression(key, declared))
+    {
+        return Ok(fields);
+    }
+    let texts: Vec<String> = mention::field_texts(&fields, declared)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let known = known_among(state, &texts)?;
+    mention::unbind_fields_for_reader(&mut fields, &known, declared);
+    Ok(fields)
 }
 
 /// **The entities these texts name**, from the State: the things the stored marks

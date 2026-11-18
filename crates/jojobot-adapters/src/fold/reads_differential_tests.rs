@@ -93,6 +93,41 @@ async fn a_graph_with_mentions() -> (Arc<dyn Memory>, Reads, Vec<EntityId>, Fact
 async fn every_read_the_handle_offers_answers_what_the_port_answers() {
     let (port, reads, things, claim) = a_graph_with_mentions().await;
     for thing in &things {
+        let by_port = port.field_ages(thing).await.expect("the port reads ages");
+        let by_reads = reads
+            .field_ages(thing)
+            .await
+            .expect("the handle reads ages");
+        assert_eq!(by_reads, by_port, "field_ages of {thing}");
+        // **An answer of nothing against nothing proves nothing**: the fixture's
+        // writes are stamped, so a thing that was written has a newest moment.
+        assert!(
+            by_reads.newest.is_some(),
+            "field_ages of {thing} holds no moment: {by_reads:?}"
+        );
+
+        let by_port = port
+            .has_prose(thing)
+            .await
+            .expect("the port asks for prose");
+        let by_reads = reads
+            .has_prose(thing)
+            .await
+            .expect("the handle asks for prose");
+        assert_eq!(by_reads, by_port, "has_prose of {thing}");
+
+        // **The marker is the one answer that differs on purpose**: the stack's
+        // default carries a zero, the State counts the writes.
+        let by_port = port
+            .fields_versioned(thing)
+            .await
+            .expect("the port reads fields");
+        let by_reads = reads
+            .fields_versioned(thing)
+            .await
+            .expect("the handle reads fields");
+        assert_eq!(by_reads.0, by_port.0, "fields_versioned of {thing}");
+
         let by_port = port.key_trails(thing).await.expect("the port reads trails");
         let by_reads = reads
             .key_trails(thing)
@@ -145,6 +180,47 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
     let by_port = port.list_entities(None).await.expect("the port lists");
     let by_reads = reads.list_entities(None).await.expect("the handle lists");
     assert_eq!(by_reads, by_port, "list_entities");
+
+    let by_port = port.declared_types().await.expect("the port lists types");
+    let by_reads = reads
+        .declared_types()
+        .await
+        .expect("the handle lists types");
+    assert_eq!(by_reads, by_port, "declared_types");
+
+    let by_port = port.former_handles().await.expect("the port lists handles");
+    let by_reads = reads
+        .former_handles()
+        .await
+        .expect("the handle lists handles");
+    assert_eq!(by_reads, by_port, "former_handles");
+
+    let by_port = port
+        .keys_kept_off_the_thing(&claim)
+        .await
+        .expect("the port reads kept keys");
+    let by_reads = reads
+        .keys_kept_off_the_thing(&claim)
+        .await
+        .expect("the handle reads kept keys");
+    assert_eq!(by_reads, by_port, "keys_kept_off_the_thing");
+
+    let mut wanted = jojobot_domain::memory::Wanted::default();
+    wanted.handles.insert(things[0].clone());
+    wanted.badges.insert("no-such-badge".to_string());
+    let by_port = port.names(&wanted).await.expect("the port names things");
+    let by_reads = reads.names(&wanted).await.expect("the handle names things");
+    assert_eq!(
+        format!("{by_reads:?}"),
+        format!("{by_port:?}"),
+        "names of what is wanted"
+    );
+    assert!(
+        by_reads
+            .as_ref()
+            .is_some_and(|names| names.known.iter().any(|e| e.id == things[0])),
+        "the wanted thing is known: {by_reads:?}"
+    );
 
     let by_port = port
         .claim_history(&claim)
