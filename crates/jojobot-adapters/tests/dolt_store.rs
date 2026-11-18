@@ -5945,25 +5945,43 @@ async fn a_write_that_conflicts_with_another_is_told_apart_from_a_failed_store()
         .written()
         .expect("nothing collides");
 
-    let a = memory.capture(NewFact::about(bot.clone(), "racer A", date(2026, 7, 2)));
-    let b = memory.capture(NewFact::about(bot.clone(), "racer B", date(2026, 7, 2)));
-    let (ra, rb) = tokio::join!(a, b);
-
-    // **Exactly one side of this race is the loser** — a case that asserted
-    // on a fixed side would be asserting on scheduling order, which nothing
-    // here controls or should. Whichever one failed must have failed with
-    // the right word.
-    let loser = match (ra, rb) {
-        (Ok(_), Err(e)) => e,
-        (Err(e), Ok(_)) => e,
-        (Ok(_), Ok(_)) => panic!(
-            "both racers landed — this case is supposed to exercise the real conflict, and \
-             without one there is nothing here for MemoryError::Conflict to be proven against"
-        ),
-        (Err(a), Err(b)) => {
-            panic!("both racers failed, which is not the shape this proves: {a:?} / {b:?}")
+    // **Whether the two commits overlap is timing, which nothing here controls**,
+    // so the race is run again, a bounded number of times, until one commit really
+    // loses. The assertion is made only on an attempt that conflicted.
+    const ATTEMPTS: usize = 20;
+    let mut loser = None;
+    for attempt in 0..ATTEMPTS {
+        let a = memory.capture(NewFact::about(
+            bot.clone(),
+            format!("racer A, attempt {attempt}"),
+            date(2026, 7, 2),
+        ));
+        let b = memory.capture(NewFact::about(
+            bot.clone(),
+            format!("racer B, attempt {attempt}"),
+            date(2026, 7, 2),
+        ));
+        let (ra, rb) = tokio::join!(a, b);
+        // **Exactly one side of a conflicting race is the loser** — a case that
+        // asserted on a fixed side would be asserting on scheduling order. Whichever
+        // one failed must have failed with the right word.
+        match (ra, rb) {
+            (Ok(_), Err(e)) | (Err(e), Ok(_)) => {
+                loser = Some(e);
+                break;
+            }
+            (Ok(_), Ok(_)) => continue,
+            (Err(a), Err(b)) => {
+                panic!("both racers failed, which is not the shape this proves: {a:?} / {b:?}")
+            }
         }
-    };
+    }
+    let loser = loser.unwrap_or_else(|| {
+        panic!(
+            "no commit conflicted in {ATTEMPTS} attempts, so there is nothing here for \
+             MemoryError::Conflict to be proven against"
+        )
+    });
     assert!(
         matches!(loser, MemoryError::Conflict),
         "a write that lost a genuine commit-time race must read back as Conflict, not a bare \
