@@ -8,8 +8,9 @@ polling or logs, and exits 0 only for a successful pull-request/full-dispatch
 run with static, build, check, rooms and year green. Only the two release-only jobs
 may be skipped. This licenses the docs-only base; it is not release readiness.
 
-A line that pushed a branch starts this as one background command and is woken
-when it returns. It finds the run of the commit, polls until the run ends, and
+A line starts this after the EM dispatches a run on its exact head, as one
+background command. A push alone starts no work-branch run. The tool finds the
+dispatched run of the commit, polls until the run ends, and
 prints the run's number, its ref and its commit, then, for each job of the run,
 its name, its status and the bar's verdict block from its log: the verdict, each
 phase and the names that FAILED, and nothing else of the log.
@@ -409,7 +410,7 @@ def main():
                 break
         if time.monotonic() >= deadline:
             what = sha or args.target
-            stop(3, f"no run of {what}" + (f" on {ref}" if ref else "") + " ended in time")
+            stop(3, f"no run of {what}" + (f" on {ref}" if ref else "") + " ended in time; a work-branch push starts no run: ask the EM for a dispatch on this exact sha")
         time.sleep(args.interval)
 
     print(f"{named(run)}  ref {run['prettyref']}  sha {run['commit_sha']}  {run['status']}")

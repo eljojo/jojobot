@@ -28,8 +28,8 @@ to block.
 Exit 0 permits landing, 1 names the red run to ticket to the EM, 3 means no gate
 has run on the trunk since it left main (the walk stops at the first run created
 before the merge-base of the trunk and main), 4 means the check could not read
-its inputs. This check does not replace the branch's own
-green run and independent review.
+its inputs. This check does not replace a dispatched green run on the branch's
+exact head and independent review. A work-branch push starts no run.
 
 A report that left a touched crate's jobs to the boundary cannot prove HEAD.
 A successful pull-request boundary run on that same SHA can supply the missing

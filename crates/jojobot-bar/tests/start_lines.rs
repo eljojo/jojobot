@@ -13,6 +13,33 @@ use jojobot_bar::{Run, RunHeader};
 mod support;
 
 #[test]
+fn work_branch_ci_requires_a_dispatch() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let workflow = fs::read_to_string(root.join(".forgejo/workflows/branch.yml")).unwrap();
+    let triggers = workflow
+        .split_once("\non:\n")
+        .unwrap()
+        .1
+        .split_once("\nconcurrency:")
+        .unwrap()
+        .0;
+    assert!(
+        !triggers.lines().any(|line| line == "  push:"),
+        "{triggers}"
+    );
+    assert!(
+        triggers.lines().any(|line| line == "  workflow_dispatch:"),
+        "{triggers}"
+    );
+    let pull_request =
+        fs::read_to_string(root.join(".forgejo/workflows/pull-request.yml")).unwrap();
+    assert!(
+        pull_request.lines().any(|line| line == "  pull_request:"),
+        "{pull_request}"
+    );
+}
+
+#[test]
 fn the_startup_branch_banner_waits_for_the_plan_to_select_jobs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let text = fs::read_to_string(root.join(".forgejo/workflows/branch.yml")).unwrap();

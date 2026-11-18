@@ -373,7 +373,7 @@ pub fn dependents_line(left_out: &BTreeSet<String>, branch: &str) -> String {
     let named: Vec<&str> = left_out.iter().map(String::as_str).collect();
     format!(
         "tests of the packages that depend on these were not run: {}. They are the branch \
-         run's: push {branch}, then read its run with scripts/wait-run {branch}",
+         run's: push {branch}, ask the EM to dispatch its exact head, then read its run with scripts/wait-run {branch}",
         named.join(", ")
     )
 }
