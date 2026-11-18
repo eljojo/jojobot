@@ -2376,7 +2376,9 @@ async fn what_sits_under_a_supplied_record_answers_over_the_real_store() {
         std::collections::BTreeMap::new(),
     )]);
     let served = Provisioned::new(
-        DoltMemory::open(pool.clone()).knowing(supplied.clone()),
+        jojobot_adapters::testing::writer_over_knowing(&pool, supplied.clone())
+            .await
+            .0,
         supplied,
     );
 
@@ -2490,7 +2492,9 @@ async fn dolt_satisfies_the_supplied_record_guard_contract() {
         },
         std::collections::BTreeMap::new(),
     )]);
-    let known = DoltMemory::open(pool.clone()).knowing(supplied.clone());
+    let known = jojobot_adapters::testing::writer_over_knowing(&pool, supplied.clone())
+        .await
+        .0;
     let bare = DoltMemory::open(pool.clone());
     // An archive is decided over the claims State a writer holds, which holds the
     // supplied record under its supply identity.
@@ -2538,7 +2542,9 @@ async fn dolt_carries_a_claim_on_a_supplied_record_into_its_one_document() {
         std::collections::BTreeMap::new(),
     )]);
     let served = Provisioned::new(
-        DoltMemory::open(pool.clone()).knowing(supplied.clone()),
+        jojobot_adapters::testing::writer_over_knowing(&pool, supplied.clone())
+            .await
+            .0,
         supplied,
     );
     memory::a_claim_on_a_supplied_record_is_in_its_one_document(&served).await;
@@ -2593,7 +2599,9 @@ async fn dolt_answers_every_entity_read_for_a_supplied_record() {
         },
         std::collections::BTreeMap::new(),
     )]);
-    let known = DoltMemory::open(pool).knowing(supplied);
+    let known = jojobot_adapters::testing::writer_over_knowing(&pool, supplied)
+        .await
+        .0;
 
     memory::every_entity_read_answers_for_a_supplied_record(&known).await;
 }
@@ -2629,8 +2637,10 @@ async fn dolt_answers_every_gated_read_alike_stored_and_supplied() {
         },
         std::collections::BTreeMap::new(),
     )]);
-    let stored = DoltMemory::open(pool.clone());
-    let known = DoltMemory::open(pool).knowing(supplied);
+    let stored = jojobot_adapters::testing::writer_over(&pool).await;
+    let known = jojobot_adapters::testing::writer_over_knowing(&pool, supplied)
+        .await
+        .0;
 
     memory::a_captured_claim_reads_through_every_gated_read_stored_and_supplied(&stored, &known)
         .await;
@@ -2846,7 +2856,9 @@ async fn a_record_the_build_ships_is_in_no_table_of_the_real_store() {
     // **Both halves are told the same set**, as the binary wires it: the layer
     // above resolves supplied records into answers, and the store below sees
     // them when its guard asks what exists.
-    let bare = DoltMemory::open(pool.clone()).knowing(supplied.clone());
+    let bare = jojobot_adapters::testing::writer_over_knowing(&pool, supplied.clone())
+        .await
+        .0;
     bare.add_entity(jojobot_domain::memory::NewEntity::new(
         theirs.clone(),
         "My People",
@@ -8061,7 +8073,9 @@ async fn dolt_gives_a_row_to_a_handle_whose_writes_outlived_its_record() {
         supplied_view(&retired, "Retired"),
         supplied_view(&still_supplied, "Shipped"),
     ]);
-    let writer = DoltMemory::open(pool.clone()).knowing(shipped_both);
+    let writer = jojobot_adapters::testing::writer_over_knowing(&pool, shipped_both)
+        .await
+        .0;
     for (subject, content) in [
         (&retired, "written while shipped"),
         (&still_supplied, "on a shipped view"),
@@ -9022,7 +9036,9 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
     booted(&pool).await;
     let first_build = supplied();
     let before = Provisioned::new(
-        DoltMemory::open(pool.clone()).knowing(first_build.clone()),
+        jojobot_adapters::testing::writer_over_knowing(&pool, first_build.clone())
+            .await
+            .0,
         first_build,
     );
     let named = EntityId("view:loops".into());
@@ -9045,7 +9061,9 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
         shipped_record_as("ready", "Ready board"),
     ]);
     let after = Provisioned::new(
-        DoltMemory::open(pool.clone()).knowing(second_build.clone()),
+        jojobot_adapters::testing::writer_over_knowing(&pool, second_build.clone())
+            .await
+            .0,
         second_build,
     );
     let listed = after.list_entities(None).await.expect("lists");
