@@ -767,6 +767,40 @@ mod optional;
         assert!(fates.iter().all(|fate| *fate == Fate::Delete));
     }
 
+    /// A glob that matches nothing counts 0 without a word, so a typo in the
+    /// shipped table would pass every other case. Each shipped pattern is read
+    /// against the files that exist under `crates/`.
+    #[test]
+    fn every_shipped_pattern_matches_a_real_path() {
+        fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|name| name != "target") {
+                        walk(&path, root, out);
+                    }
+                } else {
+                    let relative = path.strip_prefix(root).unwrap();
+                    out.push(relative.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut real = Vec::new();
+        walk(&root.join("crates"), &root, &mut real);
+        assert!(real.len() > 100, "the walk found {} files", real.len());
+        let text = include_str!("../../../../size-ratchet.toml");
+        let series = parse(text).unwrap().unwrap();
+        for entry in &series.retirements {
+            for pattern in &entry.paths {
+                assert!(
+                    real.iter().any(|path| matches(pattern, path)),
+                    "{pattern} matches no file under crates/"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_net_is_by_area_and_leaves_out_a_zero() {
         let now = held(&[
