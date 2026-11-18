@@ -31,12 +31,11 @@
 //! mechanism and are not here**: those are rows because the store enforces a
 //! kind's required keys by reading what it holds.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use jiff::civil::Date;
 
-use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::filter::{Filter, Test};
 use jojobot_domain::memory::holders;
 use jojobot_domain::memory::owned::{
@@ -49,6 +48,7 @@ use jojobot_domain::memory::{
     NewEntity, NewFact, Retraction, WriteSummary, guard, screen_entity_patch, search, types,
     validate_aliases, validate_field,
 };
+use jojobot_domain::{clock::Clock, log::claims::ClaimsLender, session::LeaseRenewal as Renewal};
 
 /// A store, plus what this build supplies over it.
 pub struct Provisioned<M> {
@@ -675,7 +675,6 @@ impl<M: Memory + Send + Sync> Memory for Provisioned<M> {
         echoed.sort();
         echoed
     }
-
     /// **Without the overlay's keys**, like every other read of the fields.
     async fn backing(
         &self,
@@ -694,15 +693,10 @@ impl<M: Memory + Send + Sync> Memory for Provisioned<M> {
     fn read_width(&self) -> usize {
         self.inner.read_width()
     }
-    fn claims_lender(
-        &self,
-    ) -> Option<std::sync::Arc<dyn jojobot_domain::log::claims::ClaimsLender>> {
+    fn claims_lender(&self) -> Option<Arc<dyn ClaimsLender>> {
         self.inner.claims_lender()
     }
-    async fn lease_renewals(
-        &self,
-        only: Option<&EntityId>,
-    ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
+    async fn lease_renewals(&self, only: Option<&EntityId>) -> Result<Vec<Renewal>, MemoryError> {
         self.inner.lease_renewals(only).await
     }
     async fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {

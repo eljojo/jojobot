@@ -2411,7 +2411,13 @@ impl Memory for InMemoryMemory {
         &self,
         only: Option<&EntityId>,
     ) -> Result<Vec<crate::session::LeaseRenewal>, MemoryError> {
-        let wanted = only.and_then(|role| self.storage_key(role));
+        let wanted = match only {
+            Some(role) => Some(match self.storage_key(role) {
+                Some(key) => key,
+                None => return Ok(Vec::new()),
+            }),
+            None => None,
+        };
         let hearts = self.heartbeats_now();
         Ok(hearts
             .into_iter()

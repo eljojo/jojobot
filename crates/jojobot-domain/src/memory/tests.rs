@@ -1908,6 +1908,25 @@ async fn a_plain_text_handle_under_an_undeclared_key_is_served_as_written_in_the
     assert_ne!(fields["blocks"], now.to_string(), "{fields:?}");
 }
 
+#[tokio::test]
+async fn fake_lease_renewals_of_an_unknown_role_are_empty() {
+    let memory = InMemoryMemory::booted();
+    contract::a_renewal_writes_the_lease_to_its_heartbeat_home(&memory, &memory).await;
+    let all = memory.lease_renewals(None).await.expect("all renewals");
+    assert_eq!(all.len(), 1);
+    let known = memory
+        .lease_renewals(Some(&all[0].role))
+        .await
+        .expect("known role");
+    assert_eq!(known.len(), 1);
+    assert_eq!(known[0].moment, all[0].moment);
+    let unknown = memory
+        .lease_renewals(Some(&EntityId("role:gamma".into())))
+        .await
+        .expect("unknown role");
+    assert!(unknown.is_empty(), "{unknown:?}");
+}
+
 /// A role's exclusivity against the fake — the same suite the gated
 /// integration test runs against real Dolt.
 #[tokio::test]
