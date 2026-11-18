@@ -75,7 +75,8 @@ fn replay_in(patch: &Path, rev: &str, index: &Path) -> Result<Reading, String> {
 /// to. The baseline is checked against the patch it was read from with this.
 pub fn count(patch: &Path) -> Result<Reading, String> {
     // From the top of the tree: inside a subdirectory `git apply` skips every
-    // path outside it and counts nothing.
+    // path outside it and counts nothing. A source copy with no `.git` (the Nix
+    // sandbox) has no top and no such rule, so the patch's own directory serves.
     let patch = patch
         .canonicalize()
         .map_err(|e| format!("{} could not be read: {e}", patch.display()))?;
@@ -84,7 +85,15 @@ pub fn count(patch: &Path) -> Result<Reading, String> {
         .current_dir(patch.parent().unwrap_or(Path::new(".")))
         .output()
         .map_err(|e| format!("git could not run: {e}"))?;
-    let top = String::from_utf8_lossy(&top.stdout).trim().to_string();
+    let top = if top.status.success() {
+        String::from_utf8_lossy(&top.stdout).trim().to_string()
+    } else {
+        patch
+            .parent()
+            .unwrap_or(Path::new("."))
+            .to_string_lossy()
+            .into_owned()
+    };
     let out = Command::new("git")
         .args(["apply", "--numstat"])
         .arg(&patch)

@@ -134,6 +134,24 @@ fn a_named_patch_is_replayed_at_a_named_commit() {
     assert!(said.contains("1 files, 4 diff lines at HEAD"), "{said}");
 }
 
+/// **A patch counts where no repository holds it.** The Nix sandbox builds from
+/// a source copy with no `.git`, so the count cannot ask git for a top of tree.
+#[test]
+fn a_patch_counts_outside_any_repository() {
+    let source = tree("bare");
+    let bare = Path::new("/tmp").join(jojobot_bar::scratch::name("jojobot-bar-benchmark-bare"));
+    fs::create_dir_all(&bare).unwrap();
+    let patch = bare.join("one-field.patch");
+    fs::copy(
+        source.join("crates/jojobot-bar/benchmark/one-field.patch"),
+        &patch,
+    )
+    .unwrap();
+    let counted = jojobot_bar::benchmark::count(&patch);
+    let _ = fs::remove_dir_all(&bare);
+    assert_eq!(counted.expect("the patch counts").files, 2);
+}
+
 /// **The baseline is the count of the patch it was read from**, by the rule the
 /// replay uses, so the two numbers beside each other are counted alike.
 #[test]
