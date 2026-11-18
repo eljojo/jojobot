@@ -191,10 +191,10 @@ async fn a_real_store(
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    jojobot_domain::memory::kinds::seed(&*memory)
+    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
+    let memory = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
     let writer = jojobot_adapters::testing::writer_over_store(&pool, memory.clone()).await;
     (store, memory, writer, dir)
 }

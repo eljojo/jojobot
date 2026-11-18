@@ -16,14 +16,14 @@ use jojobot_domain::memory::{EntityId, FactAddress, FactId, Memory, NewEntity, N
 
 use jojobot_adapters::testing::Scratch;
 
-async fn created(memory: &dyn Memory, handle: &str, name: &str) -> EntityId {
+async fn created(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.into());
-    memory
-        .add_entity(NewEntity::new(id.clone(), name, "assembled-stack-case"))
-        .await
-        .expect("the entity is created")
-        .written()
-        .expect("nothing collides on an empty store");
+    jojobot_adapters::testing::seed_entity_rows(
+        pool,
+        NewEntity::new(id.clone(), name, "assembled-stack-case"),
+    )
+    .await
+    .expect("the legacy entity row is seeded");
     id
 }
 
@@ -39,34 +39,29 @@ async fn the_stack_the_binary_builds_names_the_claim_a_survivor_cannot_serve_and
 
     let supplied = jojobot_mcp::provisions();
     let bare = DoltMemory::open(server.pool().clone()).knowing(supplied.clone());
-    let resolved = jojobot::wiring::open_provisioned(bare, supplied.clone())
+    jojobot_domain::memory::kinds::seed(&bare)
         .await
-        .expect("the build's provisions do not collide with an empty store");
-    let (folded, indexed) = jojobot::wiring::assemble_memory(resolved.clone(), supplied.clone())
-        .await
-        .expect("the index opens");
+        .expect("the kinds are seeded");
 
-    let homer = created(&**indexed, "person:homer", "Homer").await;
-    let apu = created(&**indexed, "person:apu", "Apu").await;
+    let homer = created(server.pool(), "person:homer", "Homer").await;
+    let apu = created(server.pool(), "person:apu", "Apu").await;
     for (who, what) in [(&homer, "keeps bees"), (&apu, "runs the store")] {
-        indexed
-            .capture(NewFact::about(who.clone(), what, date(2026, 9, 1)))
+        bare.capture(NewFact::about(who.clone(), what, date(2026, 9, 1)))
             .await
             .expect("capture ok")
             .written()
             .expect("nothing collides");
     }
-    indexed
-        .merge(
-            &apu,
-            &homer,
-            Some("filed twice"),
-            date(2026, 9, 2),
-            &EntityId("bot:assistant".into()),
-            None,
-        )
-        .await
-        .expect("the fold lands");
+    bare.merge(
+        &apu,
+        &homer,
+        Some("filed twice"),
+        date(2026, 9, 2),
+        &EntityId("bot:assistant".into()),
+        None,
+    )
+    .await
+    .expect("the fold lands");
 
     // A claim stored under the folded key that the merge event does not list,
     // present before the image is read: the store's own rows, as a restart finds
@@ -88,6 +83,14 @@ async fn the_stack_the_binary_builds_names_the_claim_a_survivor_cannot_serve_and
             .await
             .expect("the stray claim lands");
     }
+    let resolved = jojobot::wiring::open_provisioned(bare, supplied.clone())
+        .await
+        .expect("the build's provisions do not collide with an empty store");
+    jojobot_adapters::testing::import_claims_supplying(server.pool(), &supplied).await;
+    let (folded, indexed) = jojobot::wiring::assemble_memory(resolved.clone(), supplied.clone())
+        .await
+        .expect("the index opens");
+
     folded.rebuild().await.expect("the image is read again");
 
     let stray = FactAddress::new(apu.clone(), FactId("f9".into()));
