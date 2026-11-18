@@ -9,6 +9,8 @@ use std::process::Stdio;
 use std::time::Duration;
 #[path = "upgrade_gate/deaths.rs"]
 mod deaths;
+#[path = "upgrade_gate/mail_import_rows.rs"]
+mod mail_import_rows;
 #[path = "upgrade_gate/oracle.rs"]
 mod oracle;
 #[path = "upgrade_gate/recorded_r1.rs"]

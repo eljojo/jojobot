@@ -26,6 +26,7 @@ pub mod follower;
 pub mod ledger_log;
 pub(crate) mod ledger_seam;
 pub mod log_snapshot;
+pub mod mail_import;
 pub mod nudge;
 pub mod observe;
 pub mod owners;
