@@ -251,17 +251,24 @@ async fn an_unresolved_declaration_narrows_once_its_kinds_load() {
                 .and_then(|declared| declared.fields[0].points_at.clone())
         })
         .expect("the declaration is in the claims state");
-    let mut held = jojobot_domain::memory::kinds::all();
-    held.extend(["otter".to_string(), "badger".to_string()]);
-    jojobot_domain::memory::kinds::load(held);
-    let otter = EntityKind::from_token("otter");
-    let accepts_person = kinds.contains(EntityKind::PERSON);
+    // **Both answers are read while the kinds are really loaded.** The kind set
+    // is the process's, and a test elsewhere in the crate that loads the shipped
+    // kinds replaces it, so the load and the reads are tried together a few times.
+    let mut answers = (false, true);
+    for _ in 0..20 {
+        let mut held = jojobot_domain::memory::kinds::all();
+        held.extend(["otter".to_string(), "badger".to_string()]);
+        jojobot_domain::memory::kinds::load(held);
+        let accepts_otter =
+            EntityKind::from_token("otter").is_some_and(|otter| kinds.contains(otter));
+        answers = (accepts_otter, kinds.contains(EntityKind::PERSON));
+        if answers == (true, false) {
+            break;
+        }
+    }
     jojobot_domain::memory::kinds::load_shipped();
-    assert!(
-        otter.is_some_and(|otter| kinds.contains(otter)),
-        "a held kind of the set is accepted"
-    );
-    assert!(!accepts_person, "a held set refuses a kind outside it");
+    assert!(answers.0, "a held kind of the set is accepted");
+    assert!(!answers.1, "a held set refuses a kind outside it");
     opened.finish().await;
 }
 

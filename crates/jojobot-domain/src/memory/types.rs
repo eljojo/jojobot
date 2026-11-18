@@ -579,14 +579,25 @@ impl Origin {
 /// One kind is spelled as it always was (`place`), so a declaration stored
 /// before a key could name several reads back unchanged. Several are joined by
 /// [`Kinds::SEPARATOR`] (`bot|person`).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, schemars::JsonSchema)]
-#[serde(try_from = "Vec<EntityKind>")]
+#[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
+#[serde(try_from = "Vec<String>")]
 #[schemars(with = "Vec<EntityKind>")]
 pub struct Kinds(Repr);
 
+/// **Two sets are equal when they spell the same tokens**, however each was
+/// made. A declaration read before its kinds loaded and the same declaration
+/// written after they did name one set, so a redeclaration of it changes nothing.
+impl PartialEq for Kinds {
+    fn eq(&self, other: &Kinds) -> bool {
+        self.as_token() == other.as_token()
+    }
+}
+
+impl Eq for Kinds {}
+
 /// What a set holds: kinds this process has loaded, or the token of a set it
 /// could not resolve when a logged declaration was read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 enum Repr {
     Held(Vec<EntityKind>),
     /// **Only [`Kinds::of_logged_token`] makes this.** A committed log member
@@ -604,13 +615,15 @@ impl serde::Serialize for Kinds {
     }
 }
 
-/// **A set read back goes through the constructor**, so what is stored cannot be a set that
-/// [`Kinds::any_of`] would refuse: an empty one.
-impl TryFrom<Vec<EntityKind>> for Kinds {
+/// **A set read back goes through [`Kinds::of_logged_token`]**, so a snapshot
+/// holding a declaration of a retired kind reads as the log does, and what is
+/// stored cannot be a set that names no kind at all.
+impl TryFrom<Vec<String>> for Kinds {
     type Error = String;
 
-    fn try_from(kinds: Vec<EntityKind>) -> Result<Self, Self::Error> {
-        Kinds::any_of(&kinds).ok_or_else(|| "a reference names no kind".to_string())
+    fn try_from(tokens: Vec<String>) -> Result<Self, Self::Error> {
+        Kinds::of_logged_token(&tokens.join(&Kinds::SEPARATOR.to_string()))
+            .ok_or_else(|| "a reference names no kind".to_string())
     }
 }
 
@@ -678,6 +691,11 @@ impl Kinds {
     /// **The set a logged declaration names**, which always reads: a token no
     /// loaded set resolves is kept as written (see [`Repr::Unresolved`]). Only
     /// a token that names no kind at all is nothing.
+    ///
+    /// **Public only because the readers of logged and snapshotted declarations
+    /// sit in another crate** (the claims codec; the snapshot reads through
+    /// `Deserialize`). Nothing else makes an unresolved set: a write validates
+    /// its kinds through [`Kinds::of_token`] and refuses an unloaded one.
     pub fn of_logged_token(token: &str) -> Option<Kinds> {
         Kinds::of_token(token).or_else(|| {
             token

@@ -385,6 +385,62 @@ async fn reason_of(log: &InMemoryLog) -> Option<Skip> {
     restored(log, &validity).await.unwrap().err()
 }
 
+/// **A snapshot of a State that holds a declaration of a retired kind is read
+/// back.** The kind is in no loaded set, so the field's token is kept as written
+/// and the snapshot carries it; a boot that could not read it would replay the
+/// whole log and publish another snapshot it could not read.
+#[tokio::test]
+async fn a_snapshot_holding_a_declaration_of_a_retired_kind_is_used() {
+    use jojobot_domain::log::Event;
+    use jojobot_domain::log::claims::ClaimEvent;
+    use jojobot_domain::memory::types::{DeclaredType, Field, Fold, Kinds, Origin, ValueType};
+
+    let declaration = Event {
+        event_kind: String::new(),
+        meaning_version: 1,
+        actor: None,
+        run: Some(jojobot_domain::log::RunId("run-a".into())),
+        session_card: None,
+        request: None,
+        part: None,
+        occurred_at: None,
+        written_at: Some(jiff::Timestamp::UNIX_EPOCH),
+        imported_source_time: None,
+        payload: ClaimEvent::TypeDeclared {
+            kind: ObjectId("k5".into()),
+            declaration: DeclaredType {
+                name: "tally".into(),
+                fields: vec![Field {
+                    key: "owner".into(),
+                    holds: ValueType::Reference,
+                    points_at: Kinds::of_logged_token("retired-lemur|retired-stoat"),
+                    folds: Fold::Newest,
+                    required: false,
+                    list: false,
+                    one_of: None,
+                }],
+                origin: Origin::Declared,
+                must: None,
+            },
+        },
+    };
+    let log = InMemoryLog::default();
+    append(
+        &log,
+        "alpha",
+        vec![crate::claims_log::codec::encode(&declaration)],
+    )
+    .await;
+    take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
+        .await
+        .expect("a snapshot of the State is published");
+    assert_eq!(
+        reason_of(&log).await,
+        None,
+        "the snapshot reads back, token and all"
+    );
+}
+
 /// **One defect, one named reason.** The control is a good snapshot and a good
 /// validity; each row breaks exactly one thing, and the function that decides says
 /// which. A row that is not a defect (an erasure after the snapshot's last
