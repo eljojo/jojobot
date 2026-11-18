@@ -90,3 +90,70 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
     merged.expect("the fold lands");
     server.stop().await;
 }
+
+/// **An entity write is decided over the claims State a writer holds, and the
+/// decision reads that State while the write's transaction holds the pool's one
+/// connection.** On a pool of one connection each of the four writes finishes:
+/// the writer's own log reads do not ask the pool for a second connection.
+#[tokio::test]
+async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
+    use jojobot_adapters::fold::Folded;
+    use jojobot_domain::memory::{EntityId, EntityPatch, Memory, NewEntity};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    let scratch = Scratch::new("entity-one-connection");
+    let mut server = Dolt::start(&scratch.0, free_port())
+        .await
+        .expect("the store comes up");
+    let warm = migrated_database(&server, "entityone")
+        .await
+        .expect("a database of its own");
+    let bare = DoltMemory::open(warm.clone());
+    jojobot_domain::memory::kinds::seed(&bare)
+        .await
+        .expect("the kinds are seeded");
+    let homer = EntityId("person:homer".to_string());
+    bare.add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
+        .await
+        .expect("add")
+        .written()
+        .expect("not blocked");
+    jojobot_adapters::testing::import_claims_now(&warm).await;
+
+    let cold = server
+        .database_with("entityone", 1)
+        .await
+        .expect("a pool of one connection");
+    let writer = Folded::new(Arc::new(DoltMemory::open(cold).journaled()));
+    writer.rebuild().await.expect("the image fills");
+    tokio::time::timeout(Duration::from_secs(60), async {
+        writer
+            .update_entity(
+                &homer,
+                EntityPatch {
+                    name: Some("Homer J".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("the edit answers")
+            .written()
+            .expect("nothing blocks it");
+        writer
+            .set_prose(&homer, "A page.", None)
+            .await
+            .expect("the page is written");
+        writer
+            .archive_entity(&homer, "filed twice", None)
+            .await
+            .expect("the archive lands");
+        writer
+            .restore_entity(&homer, None)
+            .await
+            .expect("the restore lands");
+    })
+    .await
+    .expect("an entity write on one connection finishes");
+    server.stop().await;
+}

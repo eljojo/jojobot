@@ -2420,13 +2420,10 @@ async fn the_dolt_store_keeps_a_mention_as_a_badge_and_serves_it_as_a_handle() {
     .await;
 }
 
-/// **The real store's way of moving a handle**: the row is rewritten in place,
-/// badge and all.
-///
-/// There is no rename verb and this does not add one. What the mention layer
-/// claims is that text survives a handle moving, and the only way that state
-/// arises today is an edit made outside jojobot — so that is how the case
-/// produces it.
+/// **The store's way of moving a handle**: `rename_entity`, through the writer the
+/// case reads and writes through, which keeps the badge and leaves the former
+/// handle behind. An edit of the row from outside jojobot is no way to make the
+/// state, because the claims State would not know of it (decision 292).
 struct DoltRehandles(Arc<jojobot_adapters::fold::Folded>);
 
 #[async_trait::async_trait]
