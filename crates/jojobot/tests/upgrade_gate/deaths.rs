@@ -63,9 +63,10 @@ async fn a_death_inside_one_migration(version: &str, how: Interruption) {
 // Add a named pair here with each migration introduced beyond the cached
 // store's ledger.
 deaths_beyond_the_last_release!(
-    request_receipt_leaves => "0127_request_receipt_leaves",
-    request_part_leaves => "0128_request_part_leaves",
-    app_write_leaves => "0129_app_write_leaves",
+    ledger_rows_unparsed => "0127_ledger_rows_unparsed",
+    request_receipt_leaves => "0128_request_receipt_leaves",
+    request_part_leaves => "0129_request_part_leaves",
+    app_write_leaves => "0130_app_write_leaves",
 );
 
 #[tokio::test]

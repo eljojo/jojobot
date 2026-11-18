@@ -5,7 +5,7 @@ use crate::testing::{Scratch, plant_ledger_event};
 use jojobot_domain::log::{ObjectId, RequestId};
 use jojobot_domain::request::events::{LedgerEvent, LegacyRow};
 
-const FIRST_DROP: &str = "0127_request_receipt_leaves";
+const FIRST_DROP: &str = "0128_request_receipt_leaves";
 const TABLES: [&str; 3] = ["request_receipt", "request_part", "app_write"];
 
 /// A store migrated to the version before the first drop, holding the legacy rows
@@ -178,14 +178,28 @@ async fn events_that_cover_the_rows_let_the_drops_run() {
     plant_the_part_and_the_app_attempt(&pool).await;
     let applied = run(&pool).await.expect("the drops run");
     for version in [
-        "0127_request_receipt_leaves",
-        "0128_request_part_leaves",
-        "0129_app_write_leaves",
+        "0128_request_receipt_leaves",
+        "0129_request_part_leaves",
+        "0130_app_write_leaves",
     ] {
         assert!(applied.iter().any(|v| v == version), "{applied:?}");
     }
     assert_eq!(standing(&pool).await, [false, false, false]);
     store.stop().await;
+}
+
+/// An unreadable receipt with its own id and stamp: the log sink is shared by every case
+/// of the binary, and a case finds its line by the stamp it planted.
+async fn plant_an_unreadable_receipt_stamped(pool: &MySqlPool, id: &str, stamp: &str) {
+    sqlx::query(
+        "INSERT INTO request_receipt (bot_key, request_id, verb, args_digest, landed, written_at) \
+         VALUES ('bot-key-1', ?, 'capture', 'd', '{}', ?)",
+    )
+    .bind(id)
+    .bind(stamp)
+    .execute(pool)
+    .await
+    .expect("an unreadable legacy receipt lands");
 }
 
 /// A receipt row whose stamp the 9.3.3 import could not read, so it has no event.
@@ -226,28 +240,82 @@ async fn an_unreadable_row_does_not_block_the_drops_and_is_logged() {
             "the whole row is logged, missing {part}: {line}"
         );
     }
-    // The line names the commit that holds the row, and the row reads back from it
-    // after its table is gone.
-    let commit = line
-        .split("commit=")
-        .nth(1)
-        .and_then(|rest| rest.split_whitespace().next())
-        .unwrap_or_else(|| panic!("the commit is named: {line}"));
-    let kept: (String, String, String) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT args_digest, receipt, written_at FROM request_receipt AS OF '{commit}' \
-         WHERE request_id = 'rbad'"
-    )))
+    // The row reads back from the table that keeps it, after its own table is gone.
+    let kept: (String, String) = sqlx::query_as(
+        "SELECT source_key, row_json FROM ledger_rows_unparsed \
+         WHERE source_table = 'request_receipt'",
+    )
     .fetch_one(&pool)
     .await
-    .expect("the row reads back from the commit the log names");
-    assert_eq!(
-        kept,
-        (
-            "digest-of-rbad".into(),
-            "body-of-rbad".into(),
-            "sometime-lastweek".into()
-        )
-    );
+    .expect("the row reads back from ledger_rows_unparsed");
+    assert_eq!(kept.0, r#"["bot-key-1", "rbad"]"#);
+    for part in [
+        "rbad",
+        "digest-of-rbad",
+        "body-of-rbad",
+        "sometime-lastweek",
+    ] {
+        assert!(
+            kept.1.contains(part),
+            "the copy is whole, missing {part}: {}",
+            kept.1
+        );
+    }
+    store.stop().await;
+}
+
+/// **The migration makes no Dolt commit.** A schema migration must not write version
+/// history: a commit would take every pending change, other migrations' included.
+#[tokio::test]
+async fn the_drops_make_no_dolt_commit() {
+    let (mut store, pool, _scratch) = a_store_holding_legacy_rows("drop-no-commit").await;
+    plant_an_unreadable_receipt_stamped(&pool, "rnc", "sometime-nocommit").await;
+    plant_receipts(&pool).await;
+    plant_the_part_and_the_app_attempt(&pool).await;
+    let log =
+        || sqlx::query_scalar::<_, String>("SELECT commit_hash FROM dolt_log").fetch_all(&pool);
+    let before = log().await.expect("the commit log reads");
+    run(&pool).await.expect("the drops run");
+    assert_eq!(log().await.expect("the commit log reads"), before);
+    store.stop().await;
+}
+
+/// **A drop that runs again after a failure leaves one copy of a row.** The first run
+/// stopped after the copy was made, so the copy stands beside the source row.
+#[tokio::test]
+async fn a_second_run_over_a_kept_row_leaves_one_copy() {
+    let (mut store, pool, _scratch) = a_store_holding_legacy_rows("drop-rerun").await;
+    plant_an_unreadable_receipt_stamped(&pool, "rre", "sometime-rerun").await;
+    plant_receipts(&pool).await;
+    plant_the_part_and_the_app_attempt(&pool).await;
+    let at = MIGRATIONS
+        .iter()
+        .position(|m| m.version == FIRST_DROP)
+        .expect("the first drop ships");
+    apply(&pool, &MIGRATIONS[at - 1..at])
+        .await
+        .expect("the table that keeps the rows is built");
+    sqlx::query(
+        "INSERT INTO ledger_rows_unparsed (source_table, key_digest, source_key, row_json) \
+         SELECT 'request_receipt', SHA2(CAST(JSON_ARRAY(bot_key, request_id) AS CHAR), 256), \
+                CAST(JSON_ARRAY(bot_key, request_id) AS CHAR), \
+                CAST(JSON_OBJECT('bot_key', bot_key, 'request_id', request_id, 'verb', verb, \
+                'args_digest', args_digest, 'landed', landed, 'receipt', receipt, \
+                'written_at', written_at) AS CHAR) \
+         FROM request_receipt WHERE request_id = 'rre'",
+    )
+    .execute(&pool)
+    .await
+    .expect("the first run's copy stands");
+    run(&pool).await.expect("the drops run");
+    let copies: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ledger_rows_unparsed WHERE source_key LIKE '%rre%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("the copies count");
+    assert_eq!(copies, 1);
+    assert_eq!(standing(&pool).await, [false, false, false]);
     store.stop().await;
 }
 
@@ -280,32 +348,74 @@ async fn a_readable_row_without_its_event_still_refuses_beside_an_unreadable_one
     store.stop().await;
 }
 
-/// **A drop that would erase a row no commit holds is refused.** The receipt table is
-/// named in `dolt_ignore`, as a restored store can have it, so staging skips it and the
-/// commit cannot hold its unreadable row. The row is checked in the commit before the
-/// drop, and nothing is dropped.
+/// **A copy that cannot hold a row refuses the drop, and the source table stands.** The copy
+/// table already holds another row under the same key. `INSERT IGNORE` keeps the old row,
+/// the read-back finds the new one absent, and the refusal names the table. Nothing is
+/// dropped.
 #[tokio::test]
-async fn a_row_the_commit_does_not_hold_refuses_the_drops() {
-    let (mut store, pool, _scratch) = a_store_holding_legacy_rows("drop-ignored").await;
-    // Its own stamp: the log sink is shared by every case of the binary, and another
-    // case finds its line by the stamp it planted.
+async fn a_conflicting_copy_refuses_the_drop_and_keeps_the_table() {
+    let (mut store, pool, _scratch) = a_store_holding_legacy_rows("drop-conflict").await;
+    plant_an_unreadable_receipt_stamped(&pool, "rcf", "sometime-conflict").await;
+    plant_receipts(&pool).await;
+    plant_the_part_and_the_app_attempt(&pool).await;
+    let at = MIGRATIONS
+        .iter()
+        .position(|m| m.version == FIRST_DROP)
+        .expect("the first drop ships");
+    apply(&pool, &MIGRATIONS[at - 1..at])
+        .await
+        .expect("the table that keeps the rows is built");
     sqlx::query(
-        "INSERT INTO request_receipt (bot_key, request_id, verb, args_digest, landed, written_at) \
-         VALUES ('bot-key-1', 'rign', 'capture', 'd', '{}', 'sometime-ignored')",
+        "INSERT INTO ledger_rows_unparsed (source_table, key_digest, source_key, row_json) \
+         VALUES ('request_receipt', SHA2('[\"bot-key-1\", \"rcf\"]', 256), \
+                 '[\"bot-key-1\", \"rcf\"]', 'another row')",
     )
     .execute(&pool)
     .await
-    .expect("an unreadable legacy receipt lands");
+    .expect("a copy under the same key stands");
+    let refused = run(&pool).await.expect_err("the drops are refused");
+    let MigrateError::Failed { why, .. } = refused;
+    assert!(
+        why.contains("request_receipt") && why.contains("ledger_rows_unparsed"),
+        "{why}"
+    );
+    assert_eq!(standing(&pool).await, [true, true, true]);
+    store.stop().await;
+}
+
+/// **A key at the widest the source tables allow is kept whole.** Every character of the
+/// bot key and the request id is a quote or a backslash, so the JSON text of the key is
+/// far longer than either column, and the copy still lands and reads back.
+#[tokio::test]
+async fn a_key_full_of_quotes_and_backslashes_is_kept_whole() {
+    let (mut store, pool, _scratch) = a_store_holding_legacy_rows("drop-wide-key").await;
+    let bot_key = "\"\\".repeat(95) + "\"";
+    let request_id = "\\\"".repeat(64);
+    assert_eq!((bot_key.len(), request_id.len()), (191, 128));
+    sqlx::query(
+        "INSERT INTO request_receipt (bot_key, request_id, verb, args_digest, landed, written_at) \
+         VALUES (?, ?, 'capture', 'd', '{}', 'sometime-widekey')",
+    )
+    .bind(&bot_key)
+    .bind(&request_id)
+    .execute(&pool)
+    .await
+    .expect("a receipt with the widest key lands");
     plant_receipts(&pool).await;
     plant_the_part_and_the_app_attempt(&pool).await;
-    sqlx::query("INSERT INTO dolt_ignore VALUES ('request_receipt', true)")
-        .execute(&pool)
-        .await
-        .expect("the table is ignored");
-    let refused = run(&pool).await.expect_err("the drops are refused");
-    let MigrateError::Failed { version, why } = refused;
-    assert_eq!(version, FIRST_DROP);
-    assert!(why.contains("request_receipt"), "{why}");
-    assert_eq!(standing(&pool).await, [true, true, true]);
+    run(&pool).await.expect("the drops run");
+    let kept: String = sqlx::query_scalar(
+        "SELECT source_key FROM ledger_rows_unparsed WHERE source_table = 'request_receipt'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("the copy reads back");
+    assert!(
+        kept.len() > 512,
+        "the key is wider than a short column: {}",
+        kept.len()
+    );
+    let parsed: Vec<String> = serde_json::from_str(&kept).expect("the key is JSON");
+    assert_eq!(parsed, [bot_key, request_id]);
     store.stop().await;
 }

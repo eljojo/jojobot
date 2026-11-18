@@ -931,18 +931,23 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         leaves: Leaves::NoRows("event_log", "slot LIKE 'snapshot:%'"),
     },
     Migration {
-        version: "0127_request_receipt_leaves",
-        sql: include_str!("../../migrations/0127_request_receipt_leaves.sql"),
+        version: "0127_ledger_rows_unparsed",
+        sql: include_str!("../../migrations/0127_ledger_rows_unparsed.sql"),
+        leaves: Leaves::Table("ledger_rows_unparsed"),
+    },
+    Migration {
+        version: "0128_request_receipt_leaves",
+        sql: include_str!("../../migrations/0128_request_receipt_leaves.sql"),
         leaves: Leaves::NoTable("request_receipt"),
     },
     Migration {
-        version: "0128_request_part_leaves",
-        sql: include_str!("../../migrations/0128_request_part_leaves.sql"),
+        version: "0129_request_part_leaves",
+        sql: include_str!("../../migrations/0129_request_part_leaves.sql"),
         leaves: Leaves::NoTable("request_part"),
     },
     Migration {
-        version: "0129_app_write_leaves",
-        sql: include_str!("../../migrations/0129_app_write_leaves.sql"),
+        version: "0130_app_write_leaves",
+        sql: include_str!("../../migrations/0130_app_write_leaves.sql"),
         leaves: Leaves::NoTable("app_write"),
     },
 ];

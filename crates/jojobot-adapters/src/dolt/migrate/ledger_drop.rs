@@ -12,26 +12,29 @@ use crate::ledger_log;
 /// The versions that drop a ledger table. The first one reached checks all three, so a
 /// refusal drops nothing, and a table dropped by an earlier start is not asked again.
 const DROPS: [&str; 3] = [
-    "0127_request_receipt_leaves",
-    "0128_request_part_leaves",
-    "0129_app_write_leaves",
+    "0128_request_receipt_leaves",
+    "0129_request_part_leaves",
+    "0130_app_write_leaves",
 ];
 
-/// Each table with the SQL text of one whole row, as JSON text, so a row left out is
-/// logged and kept with every column it holds.
-const TABLES: [(&str, &str); 3] = [
+/// Each table with the SQL text of its primary key as a JSON array, and of one whole row
+/// as a JSON object, so a row left out is logged and kept with every column it holds.
+const TABLES: [(&str, &str, &str); 3] = [
     (
         "request_receipt",
+        "JSON_ARRAY(bot_key, request_id)",
         "JSON_OBJECT('bot_key', bot_key, 'request_id', request_id, 'verb', verb, \
          'args_digest', args_digest, 'landed', landed, 'receipt', receipt, 'written_at', written_at)",
     ),
     (
         "request_part",
+        "JSON_ARRAY(bot_key, request_id, part)",
         "JSON_OBJECT('bot_key', bot_key, 'request_id', request_id, 'part', part, 'verb', verb, \
          'args_digest', args_digest, 'landed', landed, 'note', note, 'written_at', written_at)",
     ),
     (
         "app_write",
+        "JSON_ARRAY(app_id, event_key)",
         "JSON_OBJECT('app_id', app_id, 'event_key', event_key, 'digest', digest, \
          'landed', landed, 'written_at', written_at)",
     ),
@@ -44,8 +47,9 @@ const TABLES: [(&str, &str); 3] = [
 /// so such a row is not counted. Nothing is dropped when a table is short, and the
 /// refusal names each short table's counts and the way out.
 ///
-/// **A row left out is logged, once, by the migration that drops its table**, with its
-/// table, its key and its raw `written_at`, so the drop erases nothing unseen.
+/// **A row left out is copied and logged once, by the migration that drops its table**, with
+/// its table, its key and its whole row. Each table is copied just before it drops, so a
+/// copy that fails leaves that table and the ones after it standing.
 pub(super) async fn refuse_unless_the_log_holds_the_rows(
     pool: &MySqlPool,
     version: &str,
@@ -76,22 +80,22 @@ pub(super) async fn refuse_unless_the_log_holds_the_rows(
     };
     let mut short = Vec::new();
     let mut unreadable = Vec::new();
-    for (kind, (table, key)) in TABLES.iter().enumerate() {
+    for (kind, (table, key, row)) in TABLES.iter().enumerate() {
         if !object_exists(pool, table).await? {
             continue;
         }
-        let stamps: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT CAST({key} AS CHAR), written_at FROM {table}"
+        let stamps: Vec<(String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT CAST({key} AS CHAR), CAST({row} AS CHAR), written_at FROM {table}"
         )))
         .fetch_all(pool)
         .await
         .map_err(|e| failure(version, e))?;
         let mut rows = 0;
-        for (row, written_at) in stamps {
+        for (key, row, written_at) in stamps {
             if written_at.parse::<jiff::Timestamp>().is_ok() {
                 rows += 1;
             } else if version == DROPS[kind] {
-                unreadable.push((*table, row, written_at));
+                unreadable.push((*table, key, row));
             }
         }
         let held = imported(kind);
@@ -100,17 +104,15 @@ pub(super) async fn refuse_unless_the_log_holds_the_rows(
         }
     }
     if short.is_empty() {
-        if !unreadable.is_empty() {
-            let commit = keep_the_rows(pool, version, &unreadable).await?;
-            for (table, row, _) in unreadable {
-                tracing::warn!(
-                    table,
-                    row,
-                    commit = %commit,
-                    "an old ledger row has an unreadable time and was never imported; \
-                     it is dropped with its table and stays readable in this commit"
-                );
-            }
+        keep_the_rows(pool, version, &unreadable).await?;
+        for (table, key, row) in unreadable {
+            tracing::warn!(
+                table,
+                key,
+                row,
+                "an old ledger row has an unreadable time and was never imported; \
+                 it is dropped with its table and kept in ledger_rows_unparsed"
+            );
         }
         return Ok(());
     }
@@ -125,64 +127,59 @@ pub(super) async fn refuse_unless_the_log_holds_the_rows(
     })
 }
 
-/// **Commit the store before a drop that erases a row nobody imported**, and return the
-/// commit that holds it. The row stays readable there, `AS OF` the commit, after its table
-/// is gone. A store that cannot make the commit refuses the drop: an erased row with no
-/// copy is the loss this guard exists to prevent. Nothing staged means the head already
-/// holds every row, so the head is the commit.
+/// **Copy each row the log lacks into `ledger_rows_unparsed` before its table drops.** The
+/// insert ignores a key already there, so a drop that runs again after a failure leaves one
+/// copy. `IGNORE` also turns other insert errors into warnings, so each row is read back
+/// whole, and a copy that does not hold it refuses the drop: an erased row with no copy is
+/// the loss this guard exists to prevent. No commit is made: a migration writes no history.
 async fn keep_the_rows(
     pool: &MySqlPool,
     version: &str,
     unreadable: &[(&str, String, String)],
-) -> Result<String, MigrateError> {
+) -> Result<(), MigrateError> {
     let kept = |e: sqlx::Error| {
         tracing::error!(version, error = %e, "the rows could not be kept before a drop");
         MigrateError::Failed {
             version: version.to_string(),
-            why: "the unreadable rows could not be committed, so nothing was dropped".into(),
+            why: "the unreadable rows could not be copied, so nothing was dropped".into(),
         }
     };
-    sqlx::query("CALL DOLT_ADD('-A')")
+    for (table, key, row) in unreadable {
+        sqlx::query(
+            "INSERT IGNORE INTO ledger_rows_unparsed (source_table, key_digest, source_key, row_json) \
+             VALUES (?, SHA2(?, 256), ?, ?)",
+        )
+        .bind(*table)
+        .bind(key)
+        .bind(key)
+        .bind(row)
         .execute(pool)
         .await
         .map_err(kept)?;
-    let staged: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dolt_status WHERE staged")
-        .fetch_one(pool)
-        .await
-        .map_err(kept)?;
-    if staged > 0 {
-        sqlx::query("CALL DOLT_COMMIT('-m', ?)")
-            .bind(format!("before {version}: keep the unreadable ledger rows"))
-            .execute(pool)
-            .await
-            .map_err(kept)?;
-    }
-    let commit: String = sqlx::query_scalar("SELECT commit_hash FROM dolt_log LIMIT 1")
-        .fetch_one(pool)
-        .await
-        .map_err(kept)?;
-    // **Staging skips a table that `dolt_ignore` names**, so the commit may not hold a
-    // row at all. Each row is read back from it, whole, before the drop is allowed.
-    for (table, row, _) in unreadable {
-        let (_, expression) = TABLES
-            .iter()
-            .find(|(name, _)| name == table)
-            .expect("a row comes from a listed table");
-        let held: Result<i64, sqlx::Error> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT COUNT(*) FROM {table} AS OF '{commit}' WHERE CAST({expression} AS CHAR) = ?"
-        )))
+        let held: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM ledger_rows_unparsed \
+             WHERE source_table = ? AND key_digest = SHA2(?, 256) AND row_json = ?",
+        )
+        .bind(*table)
+        .bind(key)
         .bind(row)
         .fetch_one(pool)
-        .await;
-        if !matches!(held, Ok(n) if n > 0) {
-            tracing::error!(version, table, row, commit = %commit, "the commit does not hold a row the drop would erase");
+        .await
+        .map_err(kept)?;
+        if held == 0 {
+            tracing::error!(
+                version,
+                table,
+                key,
+                "the copy does not hold a row the drop would erase"
+            );
             return Err(MigrateError::Failed {
                 version: version.to_string(),
                 why: format!(
-                    "the commit made before the drop does not hold a row of {table} that the log lacks, so nothing was dropped"
+                    "ledger_rows_unparsed does not hold a row of {table} that the log lacks, so nothing was dropped"
                 ),
             });
         }
     }
-    Ok(commit)
+    Ok(())
 }
