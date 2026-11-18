@@ -10,41 +10,24 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt::storage_check::DoltStorageCheck;
 use jojobot_adapters::testing::shared_database;
 
-use jojobot_domain::memory::{EntityId, Guarded, Memory, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
 use jojobot_domain::storage_check::{StorageCheck, StorageClass};
 
-async fn a_store(label: &str) -> (sqlx::MySqlPool, jojobot_adapters::fold::Folded) {
+async fn a_store(label: &str) -> (sqlx::MySqlPool, DoltMemory) {
     let pool = shared_database(label).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = DoltMemory::open(pool.clone());
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
     (pool, memory)
 }
 
-async fn thing(memory: &jojobot_adapters::fold::Folded, handle: &str, name: &str) -> EntityId {
+async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
-    let new = NewEntity::new(id.clone(), name, "fixture");
-    // Two things may wear one slug under two kinds; the screen asks the caller to
-    // say they are two, and the case does.
-    if let Guarded::Blocked {
-        attempted,
-        candidates,
-    } = memory.add_entity(new.clone()).await.expect("add")
-    {
-        let token = jojobot_domain::memory::guard::override_token(&attempted, &candidates);
-        memory
-            .add_entity(NewEntity {
-                override_token: Some(token),
-                override_reason: Some("a bot and a person that wear one slug".into()),
-                ..new
-            })
-            .await
-            .expect("add")
-            .written()
-            .expect("told apart");
-    }
+    jojobot_adapters::testing::seed_entity_rows(pool, NewEntity::new(id.clone(), name, "fixture"))
+        .await
+        .expect("legacy entity rows");
     id
 }
 
@@ -94,15 +77,15 @@ async fn badge_of(pool: &sqlx::MySqlPool, handle: &str) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_merge_made_before_merge_events_existed_gets_its_event_once() {
     let (pool, memory) = a_store("repair-old-merge").await;
-    thing(&memory, "bot:sigma", "Sigma").await;
+    thing(&pool, "bot:sigma", "Sigma").await;
     let mut folded_keys = Vec::new();
     for (kept, kept_name, gone, gone_name) in [
         ("person:krusty", "Krusty", "person:skinner", "Skinner"),
         ("person:homer", "Homer", "person:apu", "Apu"),
         ("person:otto", "Otto", "person:marge", "Marge"),
     ] {
-        let kept = thing(&memory, kept, kept_name).await;
-        let gone = thing(&memory, gone, gone_name).await;
+        let kept = thing(&pool, kept, kept_name).await;
+        let gone = thing(&pool, gone, gone_name).await;
         memory
             .merge(
                 &gone,
@@ -218,10 +201,10 @@ async fn a_merge_made_before_merge_events_existed_gets_its_event_once() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_old_merge_under_a_later_one_gets_its_event_with_the_middle_thing_as_survivor() {
     let (pool, memory) = a_store("repair-old-merge-chain").await;
-    thing(&memory, "bot:sigma", "Sigma").await;
-    let old = thing(&memory, "person:skinner", "Skinner").await;
-    let middle = thing(&memory, "person:krusty", "Krusty").await;
-    let last = thing(&memory, "person:homer", "Homer").await;
+    thing(&pool, "bot:sigma", "Sigma").await;
+    let old = thing(&pool, "person:skinner", "Skinner").await;
+    let middle = thing(&pool, "person:krusty", "Krusty").await;
+    let last = thing(&pool, "person:homer", "Homer").await;
     for (home, said) in [
         (&middle, "kept the first ledger"),
         (&middle, "kept the second ledger"),
