@@ -1,8 +1,9 @@
 //! The seam replays lazily, at the first writer job, and a declaration whose field
-//! points at kinds is read back through the kinds the process has loaded. The
-//! ledger serves requests and app attempts for every write, so a claims member the
-//! seam cannot read must not stop it: the claims state stays behind the log, the
-//! ledger keeps answering, and the claims state catches up once the kinds are held.
+//! points at kinds always reads: a kind no loaded set holds is kept as its token,
+//! narrows nothing, and narrows once the kind loads. The ledger serves requests
+//! and app attempts for every write, so a claims member the seam cannot read must
+//! not stop it: the claims state stays behind the log and the ledger keeps
+//! answering.
 //!
 //! Each case names kinds of its own, because the kind set is the process's and the
 //! cases run side by side.
@@ -76,6 +77,15 @@ fn declaration_naming(pair: &str) -> Vec<u8> {
     let stored = String::from_utf8(declaration_member()).expect("json is text");
     assert!(stored.contains("person|bot"), "{stored}");
     stored.replace("person|bot", pair).into_bytes()
+}
+
+/// The same declaration with a fold no build names, which no kind set can repair.
+fn declaration_unreadable() -> Vec<u8> {
+    let stored = String::from_utf8(declaration_member()).expect("json is text");
+    assert!(stored.contains("\"folds\":\"newest\""), "{stored}");
+    stored
+        .replace("\"folds\":\"newest\"", "\"folds\":\"unheard\"")
+        .into_bytes()
 }
 
 /// A ledger member: a request that spent its id, kept for the next minute.
@@ -197,19 +207,74 @@ async fn a_declaration_of_held_kinds_opens_with_the_claims_state_current() {
     opened.finish().await;
 }
 
+/// **A declaration of kinds no set holds still decodes.** A committed log member
+/// always reads: a build that stopped shipping a kind must not stop the claims
+/// state. The claims state is current, the field keeps the token as written, and
+/// it narrows nothing while no set holds the kinds.
+#[tokio::test]
+async fn a_declaration_of_kinds_no_set_holds_opens_current_with_its_token() {
+    let _kinds = KINDS.lock().await;
+    let opened = open_over(vec![vec![declaration_naming("lemur|stoat")]])
+        .await
+        .expect("the open does not fail");
+    assert!(!opened.seam.claims_behind());
+    let held = opened.seam.read_claims(|claims| {
+        claims
+            .declared(&ObjectId("k5".into()))
+            .map(|declared| declared.fields[0].points_at.clone())
+    });
+    let kinds = held
+        .expect("the declaration is in the claims state")
+        .expect("the field keeps its reference");
+    assert_eq!(kinds.as_token(), "lemur|stoat");
+    assert!(
+        kinds.contains(EntityKind::PERSON),
+        "a kind that is not held narrows nothing"
+    );
+    opened.finish().await;
+}
+
+/// **The narrowing applies from the moment the kinds load.** The declaration was
+/// read while no set held them; once the set holds them the same field accepts
+/// only those kinds.
+#[tokio::test]
+async fn an_unresolved_declaration_narrows_once_its_kinds_load() {
+    let _kinds = KINDS.lock().await;
+    let opened = open_over(vec![vec![declaration_naming("otter|badger")]])
+        .await
+        .expect("the open does not fail");
+    let kinds = opened
+        .seam
+        .read_claims(|claims| {
+            claims
+                .declared(&ObjectId("k5".into()))
+                .and_then(|declared| declared.fields[0].points_at.clone())
+        })
+        .expect("the declaration is in the claims state");
+    let mut held = jojobot_domain::memory::kinds::all();
+    held.extend(["otter".to_string(), "badger".to_string()]);
+    jojobot_domain::memory::kinds::load(held);
+    let otter = EntityKind::from_token("otter");
+    let accepts_person = kinds.contains(EntityKind::PERSON);
+    jojobot_domain::memory::kinds::load_shipped();
+    assert!(
+        otter.is_some_and(|otter| kinds.contains(otter)),
+        "a held kind of the set is accepted"
+    );
+    assert!(!accepts_person, "a held set refuses a kind outside it");
+    opened.finish().await;
+}
+
 /// **A claims member the seam cannot read leaves the ledger serving.** The log holds
-/// a request that spent its id and then a declaration of kinds no set holds. The
-/// open succeeds, the ledger answers the request, and the claims state is behind
-/// the log and says so; it is not served as if it were whole.
+/// a request that spent its id and then a declaration whose fold no build names.
+/// The open succeeds, the ledger answers the request, and the claims state is
+/// behind the log and says so; it is not served as if it were whole.
 #[tokio::test]
 async fn a_claims_member_the_seam_cannot_read_leaves_the_ledger_serving() {
     let _kinds = KINDS.lock().await;
-    let opened = open_over(vec![
-        vec![commit_member()],
-        vec![declaration_naming("lemur|stoat")],
-    ])
-    .await
-    .expect("an unreadable claims member does not fail the ledger's open");
+    let opened = open_over(vec![vec![commit_member()], vec![declaration_unreadable()]])
+        .await
+        .expect("an unreadable claims member does not fail the ledger's open");
     let answer = opened.seam.read(|state| {
         state
             .lookup(&actor(), &request_id(), jiff::Timestamp::now())
@@ -232,53 +297,6 @@ async fn a_claims_member_the_seam_cannot_read_leaves_the_ledger_serving() {
     opened.finish().await;
 }
 
-/// **The claims state catches up once the kinds are held.** The seam opens with a
-/// declaration of two kinds no set holds, the kinds load afterwards, and settling
-/// the claims reads the member again from where the claims state stopped: it is no
-/// longer behind and holds the declaration. Settling before the kinds load says
-/// the claims are still unreadable and changes nothing.
-#[tokio::test]
-async fn the_claims_state_catches_up_when_the_kinds_load_after_the_open() {
-    let _kinds = KINDS.lock().await;
-    let opened = open_over(vec![
-        vec![commit_member()],
-        vec![declaration_naming("otter|badger")],
-    ])
-    .await
-    .expect("the open does not fail");
-    assert!(opened.seam.claims_behind());
-    let refused = opened.seam.settle_claims().await;
-    assert!(
-        matches!(refused, Err(LedgerError::Store(_))),
-        "the kinds are still not held: {refused:?}"
-    );
-    assert!(opened.seam.claims_behind());
-
-    // **The kind set is the process's**, and a test elsewhere in the crate that loads
-    // the shipped kinds replaces it, so the load and the settle are tried together a
-    // few times: the claims catching up once the kinds are held is what is asked.
-    let mut settled = Err(LedgerError::Store("never tried".into()));
-    for _ in 0..20 {
-        let mut held = jojobot_domain::memory::kinds::all();
-        held.extend(["otter".to_string(), "badger".to_string()]);
-        jojobot_domain::memory::kinds::load(held);
-        settled = opened.seam.settle_claims().await;
-        if settled.is_ok() {
-            break;
-        }
-    }
-    jojobot_domain::memory::kinds::load_shipped();
-    settled.expect("with the kinds held the claims catch up");
-    assert!(!opened.seam.claims_behind());
-    assert!(
-        opened
-            .seam
-            .read_claims(|claims| claims.declared(&ObjectId("k5".into())).is_some()),
-        "the declaration is in the claims state now"
-    );
-    opened.finish().await;
-}
-
 /// **While the claims are behind, a write of the ledgers alone still lands and a
 /// write that carries claims is refused.** The ledger is what every id-spending
 /// write needs; a claims event prepared against a state that is behind the log
@@ -286,7 +304,7 @@ async fn the_claims_state_catches_up_when_the_kinds_load_after_the_open() {
 #[tokio::test]
 async fn while_the_claims_are_behind_ledger_writes_land_and_claims_writes_are_refused() {
     let _kinds = KINDS.lock().await;
-    let opened = open_over(vec![vec![declaration_naming("marten|ferret")]])
+    let opened = open_over(vec![vec![declaration_unreadable()]])
         .await
         .expect("the open does not fail");
     assert!(opened.seam.claims_behind());

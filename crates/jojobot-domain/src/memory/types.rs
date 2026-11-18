@@ -579,11 +579,30 @@ impl Origin {
 /// One kind is spelled as it always was (`place`), so a declaration stored
 /// before a key could name several reads back unchanged. Several are joined by
 /// [`Kinds::SEPARATOR`] (`bot|person`).
-#[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, schemars::JsonSchema)]
 #[serde(try_from = "Vec<EntityKind>")]
-pub struct Kinds(Vec<EntityKind>);
+#[schemars(with = "Vec<EntityKind>")]
+pub struct Kinds(Repr);
+
+/// What a set holds: kinds this process has loaded, or the token of a set it
+/// could not resolve when a logged declaration was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Repr {
+    Held(Vec<EntityKind>),
+    /// **Only [`Kinds::of_logged_token`] makes this.** A committed log member
+    /// always decodes, and a build that stopped shipping a kind (or has not
+    /// loaded it yet) must not stop the replay. The token stays as written and
+    /// narrows from the moment it resolves against the loaded kinds; until then
+    /// it narrows nothing.
+    Unresolved(String),
+}
+
+/// **A set crosses the wire as its kinds' tokens**, held or not.
+impl serde::Serialize for Kinds {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.as_token().split(Kinds::SEPARATOR))
+    }
+}
 
 /// **A set read back goes through the constructor**, so what is stored cannot be a set that
 /// [`Kinds::any_of`] would refuse: an empty one.
@@ -601,7 +620,7 @@ impl Kinds {
 
     /// A reference narrowed to one kind.
     pub fn one(kind: EntityKind) -> Kinds {
-        Kinds(vec![kind])
+        Kinds(Repr::Held(vec![kind]))
     }
 
     /// A reference narrowed to a set of kinds, or nothing for an empty set.
@@ -612,31 +631,39 @@ impl Kinds {
                 named.push(*kind);
             }
         }
-        (!named.is_empty()).then_some(Kinds(named))
+        (!named.is_empty()).then_some(Kinds(Repr::Held(named)))
     }
 
-    /// Whether a value of this kind may sit under the key.
+    /// Whether a value of this kind may sit under the key. **A set that names a
+    /// kind no loaded set holds narrows nothing**, and narrows from the moment
+    /// that kind loads.
     pub fn contains(&self, kind: EntityKind) -> bool {
-        self.0.contains(&kind)
+        match &self.0 {
+            Repr::Held(kinds) => kinds.contains(&kind),
+            Repr::Unresolved(token) => {
+                Kinds::of_token(token).is_none_or(|resolved| resolved.contains(kind))
+            }
+        }
     }
 
-    /// The kinds, in the order the declaration names them.
-    pub fn all(&self) -> &[EntityKind] {
-        &self.0
-    }
-
-    /// The first kind, which is the whole set when it names one.
-    pub fn first(&self) -> EntityKind {
-        self.0[0]
+    /// The first kind's token, which is the whole set when it names one.
+    pub fn first_token(&self) -> &str {
+        match &self.0 {
+            Repr::Held(kinds) => kinds[0].as_token(),
+            Repr::Unresolved(token) => token.split(Kinds::SEPARATOR).next().unwrap_or(token),
+        }
     }
 
     /// The set as the declaration spells it.
     pub fn as_token(&self) -> String {
-        self.0
-            .iter()
-            .map(|kind| kind.as_token())
-            .collect::<Vec<_>>()
-            .join(&Kinds::SEPARATOR.to_string())
+        match &self.0 {
+            Repr::Held(kinds) => kinds
+                .iter()
+                .map(|kind| kind.as_token())
+                .collect::<Vec<_>>()
+                .join(&Kinds::SEPARATOR.to_string()),
+            Repr::Unresolved(token) => token.clone(),
+        }
     }
 
     /// The set a token names, or nothing when any part names no kind.
@@ -646,6 +673,18 @@ impl Kinds {
             .map(|part| EntityKind::from_token(part.trim()))
             .collect::<Option<Vec<_>>>()?;
         Kinds::any_of(&kinds)
+    }
+
+    /// **The set a logged declaration names**, which always reads: a token no
+    /// loaded set resolves is kept as written (see [`Repr::Unresolved`]). Only
+    /// a token that names no kind at all is nothing.
+    pub fn of_logged_token(token: &str) -> Option<Kinds> {
+        Kinds::of_token(token).or_else(|| {
+            token
+                .split(Kinds::SEPARATOR)
+                .all(|part| !part.trim().is_empty())
+                .then(|| Kinds(Repr::Unresolved(token.to_string())))
+        })
     }
 }
 

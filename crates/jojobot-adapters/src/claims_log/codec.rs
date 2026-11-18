@@ -423,7 +423,7 @@ fn declaration_of(wire: DeclaredTypeWire) -> Result<DeclaredType, DecodeError> {
                     .ok_or_else(|| unreadable(format!("a value type named {}", field.holds)))?,
                 points_at: match field.points_at {
                     Some(token) => Some(
-                        Kinds::of_token(&token)
+                        Kinds::of_logged_token(&token)
                             .ok_or_else(|| unreadable(format!("kinds named {token}")))?,
                     ),
                     None => None,

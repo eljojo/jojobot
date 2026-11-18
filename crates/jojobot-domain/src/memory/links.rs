@@ -40,7 +40,7 @@ pub fn marked_field_links(
 }
 
 fn bare_reference_name(key: &str, item: &str, points_at: Option<&types::Kinds>) -> MemoryError {
-    let kind = points_at.map_or("kind", |kinds| kinds.first().as_token());
+    let kind = points_at.map_or("kind", |kinds| kinds.first_token());
     MemoryError::InvalidFact(format!(
         "'{key}' holds a reference, but '{item}' is a bare name. \
          Write the full handle '{kind}:{item}'."
