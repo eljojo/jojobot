@@ -30,12 +30,12 @@ async fn a_boot_over_a_metadata_row_no_event_carries_names_the_row_and_the_step(
         .await
         .expect("the kinds are seeded");
     let homer = EntityId("person:homer".to_string());
-    memory
-        .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
-        .await
-        .expect("add")
-        .written()
-        .expect("not blocked");
+    jojobot_adapters::testing::seed_entity_rows(
+        seeding.pool(),
+        NewEntity::new(homer.clone(), "Homer", "fixture"),
+    )
+    .await
+    .expect("the legacy entity row is seeded");
     memory
         .capture(NewFact::about(homer, "likes donuts", date(2026, 9, 2)))
         .await

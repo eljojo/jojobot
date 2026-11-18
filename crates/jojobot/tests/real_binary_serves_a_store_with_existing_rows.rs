@@ -67,14 +67,12 @@ async fn the_real_server_binary_serves_a_store_a_previous_process_already_wrote_
         .expect("the schema applies");
     let seeding = DoltMemory::open(seeding_server.pool().clone());
     kinds::seed(&seeding).await.expect("the kinds are declared");
-    seeding
-        .add_entity(NewEntity::new(
-            EntityId("bot:milhouse".into()),
-            "Milhouse",
-            "test",
-        ))
-        .await
-        .expect("a row lands before the binary under test ever opens this store");
+    jojobot_adapters::testing::seed_entity_rows(
+        seeding_server.pool(),
+        NewEntity::new(EntityId("bot:milhouse".into()), "Milhouse", "test"),
+    )
+    .await
+    .expect("the legacy entity row is seeded");
     seeding_server.stop().await;
     // This process's own copy of the kind set must not leak past the seeding
     // above: the binary under test loads its own, in its own process, and a
@@ -152,12 +150,12 @@ async fn the_real_server_binary_covers_the_claims_import_with_a_snapshot_at_boot
     let seeding = DoltMemory::open(seeding_server.pool().clone());
     kinds::seed(&seeding).await.expect("the kinds are declared");
     let homer = EntityId("person:homer".into());
-    seeding
-        .add_entity(NewEntity::new(homer.clone(), "Homer", "test"))
-        .await
-        .expect("a row lands")
-        .written()
-        .expect("not blocked");
+    jojobot_adapters::testing::seed_entity_rows(
+        seeding_server.pool(),
+        NewEntity::new(homer.clone(), "Homer", "test"),
+    )
+    .await
+    .expect("the legacy entity row is seeded");
     seeding
         .capture(NewFact::about(homer, "likes donuts", date(2026, 9, 2)))
         .await

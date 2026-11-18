@@ -56,12 +56,12 @@ async fn the_real_server_binary_logs_serving_before_it_mails_the_first_release_n
     let owners = Arc::new(MemoryOwners::new(memory.clone()));
     let mailboxes = DoltMailboxes::open(seeding_server.pool().clone(), owners);
     let bot = EntityId("bot:milhouse".into());
-    memory
-        .add_entity(NewEntity::new(bot.clone(), "Milhouse", "test"))
-        .await
-        .expect("the bot is written")
-        .written()
-        .expect("an empty board blocks nothing");
+    jojobot_adapters::testing::seed_entity_rows(
+        seeding_server.pool(),
+        NewEntity::new(bot.clone(), "Milhouse", "test"),
+    )
+    .await
+    .expect("the legacy entity row is seeded");
     mailboxes
         .create_mailbox(&MailboxName("milhouse".into()), &bot, None)
         .await

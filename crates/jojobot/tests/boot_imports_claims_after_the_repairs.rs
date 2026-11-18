@@ -16,14 +16,11 @@ use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::ClaimEvent;
 use jojobot_domain::memory::{EntityId, Memory, NewEntity};
 
-async fn thing(memory: &DoltMemory, handle: &str, name: &str) -> EntityId {
+async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
-    memory
-        .add_entity(NewEntity::new(id.clone(), name, "fixture"))
+    jojobot_adapters::testing::seed_entity_rows(pool, NewEntity::new(id.clone(), name, "fixture"))
         .await
-        .expect("add")
-        .written()
-        .expect("not blocked");
+        .expect("the legacy entity row is seeded");
     id
 }
 
@@ -51,9 +48,9 @@ async fn a_boot_over_a_merge_from_before_merge_events_imports_it_as_a_numbered_m
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
-    let homer = thing(&memory, "person:homer", "Homer").await;
-    let bart = thing(&memory, "person:bart", "Bart").await;
-    let me = thing(&memory, "bot:sigma", "Sigma").await;
+    let homer = thing(seeding.pool(), "person:homer", "Homer").await;
+    let bart = thing(seeding.pool(), "person:bart", "Bart").await;
+    let me = thing(seeding.pool(), "bot:sigma", "Sigma").await;
     memory
         .merge(
             &bart,

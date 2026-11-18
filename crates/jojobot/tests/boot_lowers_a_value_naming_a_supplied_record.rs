@@ -34,12 +34,12 @@ async fn a_boot_lowers_an_old_value_naming_a_record_the_build_supplies() {
     let seeding = DoltMemory::open(server.pool().clone());
     kinds::seed(&seeding).await.expect("the kinds are declared");
     let holder = EntityId("thing:handcart".into());
-    seeding
-        .add_entity(NewEntity::new(holder.clone(), "The Handcart", "test"))
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("nothing collides");
+    jojobot_adapters::testing::seed_entity_rows(
+        server.pool(),
+        NewEntity::new(holder.clone(), "The Handcart", "test"),
+    )
+    .await
+    .expect("the legacy entity row is seeded");
     let written = seeding
         .capture(NewFact {
             fields: [("watches".to_string(), "words".to_string())]

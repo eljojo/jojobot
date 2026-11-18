@@ -63,8 +63,11 @@ async fn seeded_with_one_over(memory: &dyn Memory) -> (String, String) {
 
 /// The case, over any store: the boot's pass names the one big record, and says
 /// nothing of the ordinary one.
-async fn the_scan_names_exactly_the_record_over_the_ceiling(memory: &dyn Memory) {
-    let (address, thing) = seeded_with_one_over(memory).await;
+async fn the_scan_names_exactly_the_record_over_the_ceiling(
+    memory: &dyn Memory,
+    writer: &dyn Memory,
+) {
+    let (address, thing) = seeded_with_one_over(writer).await;
     let scan = memory.scan().await.expect("the store scans");
     let found = stored_records_over_the_ceiling(&scan, jiff::Timestamp::now());
     assert_eq!(
@@ -86,10 +89,10 @@ async fn the_scan_names_exactly_the_record_over_the_ceiling(memory: &dyn Memory)
 }
 
 /// The pair: a store holding none reports none, and says it measured.
-async fn a_store_holding_none_reports_none(memory: &dyn Memory) {
+async fn a_store_holding_none_reports_none(memory: &dyn Memory, writer: &dyn Memory) {
     let today = date(2026, 10, 1);
     let id = EntityId("thing:jukebox".to_string());
-    let added = memory
+    let added = writer
         .add_entity(NewEntity::new(
             id.clone(),
             "Ordinary Spot".to_string(),
@@ -100,7 +103,7 @@ async fn a_store_holding_none_reports_none(memory: &dyn Memory) {
     for i in 0..3 {
         let note = NewFact::about(id.clone(), format!("a short note {i}"), today);
         assert!(matches!(
-            memory.capture(note).await,
+            writer.capture(note).await,
             Ok(Guarded::Written(_))
         ));
     }
@@ -116,7 +119,8 @@ async fn a_store_holding_none_reports_none(memory: &dyn Memory) {
 
 #[tokio::test]
 async fn over_the_fake_the_scan_names_exactly_the_record_over_the_ceiling() {
-    the_scan_names_exactly_the_record_over_the_ceiling(&InMemoryMemory::booted()).await;
+    let memory = InMemoryMemory::booted();
+    the_scan_names_exactly_the_record_over_the_ceiling(&memory, &memory).await;
 }
 
 #[tokio::test]
@@ -165,11 +169,19 @@ async fn the_scan_names_only_the_active_record_over_the_ceiling() {
 
 #[tokio::test]
 async fn over_the_fake_a_store_holding_none_reports_none() {
-    a_store_holding_none_reports_none(&InMemoryMemory::booted()).await;
+    let memory = InMemoryMemory::booted();
+    a_store_holding_none_reports_none(&memory, &memory).await;
 }
 
 /// A real store of this case's own, migrated and seeded with the kinds.
-async fn a_real_store(label: &str) -> (Dolt, DoltMemory, std::path::PathBuf) {
+async fn a_real_store(
+    label: &str,
+) -> (
+    Dolt,
+    std::sync::Arc<DoltMemory>,
+    jojobot_adapters::fold::Folded,
+    std::path::PathBuf,
+) {
     let dir = jojobot_adapters::testing::scratch_path(&format!("jojobot-stored-over-{label}"));
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     let store = start_unhurried(&dir, free_port())
@@ -179,25 +191,26 @@ async fn a_real_store(label: &str) -> (Dolt, DoltMemory, std::path::PathBuf) {
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool);
-    jojobot_domain::memory::kinds::seed(&memory)
+    let memory = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    jojobot_domain::memory::kinds::seed(&*memory)
         .await
         .expect("the kinds are seeded");
-    (store, memory, dir)
+    let writer = jojobot_adapters::testing::writer_over_store(&pool, memory.clone()).await;
+    (store, memory, writer, dir)
 }
 
 #[tokio::test]
 async fn over_the_real_store_the_scan_names_exactly_the_record_over_the_ceiling() {
-    let (mut store, memory, dir) = a_real_store("names").await;
-    the_scan_names_exactly_the_record_over_the_ceiling(&memory).await;
+    let (mut store, memory, writer, dir) = a_real_store("names").await;
+    the_scan_names_exactly_the_record_over_the_ceiling(&*memory, &writer).await;
     store.stop().await;
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]
 async fn over_the_real_store_a_store_holding_none_reports_none() {
-    let (mut store, memory, dir) = a_real_store("none").await;
-    a_store_holding_none_reports_none(&memory).await;
+    let (mut store, memory, writer, dir) = a_real_store("none").await;
+    a_store_holding_none_reports_none(&*memory, &writer).await;
     store.stop().await;
     let _ = std::fs::remove_dir_all(dir);
 }

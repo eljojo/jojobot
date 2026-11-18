@@ -40,15 +40,15 @@ async fn an_old_store(scratch: &Scratch, finished: bool) {
         .await
         .expect("the kinds are seeded");
     for (handle, parent) in [("project:atlas", None), (LATE, Some("project:atlas"))] {
-        memory
-            .add_entity(NewEntity {
+        jojobot_adapters::testing::seed_entity_rows(
+            store.pool(),
+            NewEntity {
                 parent: parent.map(|parent| EntityId(parent.into())),
                 ..NewEntity::new(EntityId(handle.into()), handle, "user-named")
-            })
-            .await
-            .expect("add")
-            .written()
-            .expect("not blocked");
+            },
+        )
+        .await
+        .expect("the legacy entity row is seeded");
     }
     let mut fact = NewFact::about(
         EntityId(LATE.into()),

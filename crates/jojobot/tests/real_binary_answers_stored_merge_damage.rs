@@ -46,12 +46,12 @@ async fn every_read_a_stored_merge_loop_touches_is_answered_as_damage_a_person_r
     kinds::seed(&seeding).await.expect("the kinds are declared");
     let (homer, apu) = (person("homer"), person("apu"));
     for (id, name) in [(&homer, "Homer"), (&apu, "Apu")] {
-        seeding
-            .add_entity(NewEntity::new(id.clone(), name, "test"))
-            .await
-            .expect("add")
-            .written()
-            .expect("not blocked");
+        jojobot_adapters::testing::seed_entity_rows(
+            seeding_server.pool(),
+            NewEntity::new(id.clone(), name, "test"),
+        )
+        .await
+        .expect("the legacy entity row is seeded");
     }
     for (id, what) in [(&homer, "keeps bees"), (&apu, "runs the store")] {
         seeding

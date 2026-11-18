@@ -3825,22 +3825,22 @@ async fn a_stored_cadence_days_rhythm_reads_the_same_on_the_head() {
     // The recording may already hold the thing the rhythm hangs off.
     let held = memory.list_entities(None).await.expect("the entities read");
     if !held.iter().any(|entity| entity.id == kettle) {
-        memory
-            .add_entity(NewEntity::new(kettle.clone(), "The Kettle", "test"))
-            .await
-            .expect("the kettle is written")
-            .written()
-            .expect("nothing collides");
+        jojobot_adapters::testing::seed_entity_rows(
+            &pool,
+            NewEntity::new(kettle.clone(), "The Kettle", "test"),
+        )
+        .await
+        .expect("the legacy entity row is seeded");
     }
-    memory
-        .add_entity(NewEntity {
+    jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity {
             parent: Some(kettle),
             ..NewEntity::new(descale.clone(), "Descale", "test")
-        })
-        .await
-        .expect("the rhythm is written")
-        .written()
-        .expect("nothing collides");
+        },
+    )
+    .await
+    .expect("the legacy entity row is seeded");
     let schedule = [
         ("cadence_days", "7"),
         ("advances_from", "due_date"),
@@ -3951,22 +3951,22 @@ async fn a_stored_cadence_days_rhythm_checks_in_on_the_head_as_it_did_before() {
     for (handle, name, parent, cadence, _) in &loops {
         let parent = EntityId((*parent).into());
         if !held.iter().any(|entity| entity.id == parent) {
-            memory
-                .add_entity(NewEntity::new(parent.clone(), "A thing", "test"))
-                .await
-                .expect("the thing is written")
-                .written()
-                .expect("nothing collides");
+            jojobot_adapters::testing::seed_entity_rows(
+                &pool,
+                NewEntity::new(parent.clone(), "A thing", "test"),
+            )
+            .await
+            .expect("the legacy entity row is seeded");
         }
-        memory
-            .add_entity(NewEntity {
+        jojobot_adapters::testing::seed_entity_rows(
+            &pool,
+            NewEntity {
                 parent: Some(parent),
                 ..NewEntity::new(EntityId((*handle).into()), *name, "test")
-            })
-            .await
-            .expect("the rhythm is written")
-            .written()
-            .expect("nothing collides");
+            },
+        )
+        .await
+        .expect("the legacy entity row is seeded");
         let schedule = [
             ("cadence_days", *cadence),
             ("advances_from", "check_in_date"),

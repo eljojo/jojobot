@@ -46,14 +46,11 @@ async fn boot_log(memory: &DoltMemory) -> String {
     String::from_utf8_lossy(&kept.0.lock().expect("log buffer")).into_owned()
 }
 
-async fn add(memory: &DoltMemory, handle: &str, name: &str) -> EntityId {
+async fn add(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
-    memory
-        .add_entity(NewEntity::new(id.clone(), name, "fixture"))
+    jojobot_adapters::testing::seed_entity_rows(pool, NewEntity::new(id.clone(), name, "fixture"))
         .await
-        .expect("add")
-        .written()
-        .expect("nothing collides");
+        .expect("the legacy entity row is seeded");
     id
 }
 
@@ -73,8 +70,8 @@ async fn a_text_value_warns_only_while_its_claim_stands() {
         jojobot_domain::memory::kinds::seed(&memory)
             .await
             .expect("the kinds are seeded");
-        add(&memory, "bot:beta", "Beta").await;
-        let holder = add(&memory, "work:alpha-queue", "Alpha queue").await;
+        add(&pool, "bot:beta", "Beta").await;
+        let holder = add(&pool, "work:alpha-queue", "Alpha queue").await;
         sqlx::query("INSERT INTO store_pass (name, finished_at) VALUES ('field value lowering', '2026-06-01T00:00:00Z')")
             .execute(&pool)
             .await

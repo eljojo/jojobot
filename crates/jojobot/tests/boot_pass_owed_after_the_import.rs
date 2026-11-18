@@ -118,14 +118,19 @@ fn boot(state: &Path, port: u16) -> Vec<String> {
 
 /// **A store as an earlier build left it**, seeded through the bare store, with the
 /// named pass marked finished so the first boot imports what it would repair as it is.
-async fn seeded(path: &Path, port: u16, pass: &str, plant: impl AsyncFnOnce(&DoltMemory)) {
+async fn seeded(
+    path: &Path,
+    port: u16,
+    pass: &str,
+    plant: impl AsyncFnOnce(&DoltMemory, &sqlx::MySqlPool),
+) {
     let mut seeding = Dolt::start(path, port).await.expect("the store comes up");
     migrate::run(seeding.pool()).await.expect("the schema");
     let rows = DoltMemory::open(seeding.pool().clone());
     jojobot_domain::memory::kinds::seed(&rows)
         .await
         .expect("the kinds are seeded");
-    plant(&rows).await;
+    plant(&rows, seeding.pool()).await;
     sqlx::query("INSERT INTO store_pass (name, finished_at) VALUES (?, '2026-09-01T00:00:00Z')")
         .bind(pass)
         .execute(seeding.pool())
@@ -148,16 +153,17 @@ async fn owed_again(path: &Path, port: u16, pass: &str, key: &str) -> usize {
     carried
 }
 
-async fn thing(rows: &DoltMemory, handle: &str, parent: Option<&str>) -> EntityId {
+async fn thing(pool: &sqlx::MySqlPool, handle: &str, parent: Option<&str>) -> EntityId {
     let id = EntityId(handle.into());
-    rows.add_entity(NewEntity {
-        parent: parent.map(|p| EntityId(p.into())),
-        ..NewEntity::new(id.clone(), handle, "user-named")
-    })
+    jojobot_adapters::testing::seed_entity_rows(
+        pool,
+        NewEntity {
+            parent: parent.map(|p| EntityId(p.into())),
+            ..NewEntity::new(id.clone(), handle, "user-named")
+        },
+    )
     .await
-    .expect("add ok")
-    .written()
-    .expect("not blocked");
+    .expect("the legacy entity row is seeded");
     id
 }
 
@@ -170,9 +176,9 @@ async fn a_due_day_stamped_by_a_pass_owed_after_the_import_is_carried_by_an_even
     let port = free_port();
 
     // A work item whose schedule cannot be read and that holds no due day.
-    seeded(&path, port, UNREADABLE_DUE_PASS, async |rows| {
-        thing(rows, "project:atlas", None).await;
-        let sigma = thing(rows, "work:sigma", Some("project:atlas")).await;
+    seeded(&path, port, UNREADABLE_DUE_PASS, async |rows, pool| {
+        thing(pool, "project:atlas", None).await;
+        let sigma = thing(pool, "work:sigma", Some("project:atlas")).await;
         rows.capture(memory::state(NewFact {
             fields: [
                 ("cadence_days", "often"),
@@ -227,8 +233,8 @@ async fn a_role_claim_moved_by_a_pass_owed_after_the_import_is_carried_by_an_eve
     let port = free_port();
 
     // A bot that holds a role the way an earlier build kept it: two keys on the bot.
-    seeded(&path, port, OLD_ROLE_CLAIMS_PASS, async |rows| {
-        let sigma = thing(rows, "bot:sigma", None).await;
+    seeded(&path, port, OLD_ROLE_CLAIMS_PASS, async |rows, pool| {
+        let sigma = thing(pool, "bot:sigma", None).await;
         rows.capture(memory::state(NewFact {
             fields: [
                 ("role/dev-alpha/holder", "session-alpha"),
@@ -367,9 +373,9 @@ async fn a_link_row_with_no_mark_is_not_marked_by_a_boot_after_the_import() {
     let scratch = Scratch(state.clone());
     let port = free_port();
 
-    seeded(&path, port, FIELD_MARKS_PASS, async |rows| {
-        let homer = thing(rows, "person:homer", None).await;
-        thing(rows, "person:marge", None).await;
+    seeded(&path, port, FIELD_MARKS_PASS, async |rows, pool| {
+        let homer = thing(pool, "person:homer", None).await;
+        thing(pool, "person:marge", None).await;
         rows.capture(memory::state(NewFact {
             fields: [("spouse", "person:marge")]
                 .iter()
@@ -425,10 +431,10 @@ async fn a_forward_made_placeable_is_not_repointed_by_a_boot_after_the_import() 
     let scratch = Scratch(state.clone());
     let port = free_port();
 
-    seeded(&path, port, FORWARDED_LINKS_PASS, async |rows| {
-        let homer = thing(rows, "person:homer", None).await;
-        let marge = thing(rows, "person:marge", None).await;
-        let lisa = thing(rows, "person:lisa", None).await;
+    seeded(&path, port, FORWARDED_LINKS_PASS, async |rows, pool| {
+        let homer = thing(pool, "person:homer", None).await;
+        let marge = thing(pool, "person:marge", None).await;
+        let lisa = thing(pool, "person:lisa", None).await;
         rows.capture(memory::state(NewFact {
             fields: [("spouse", "person:marge")]
                 .iter()
