@@ -15,7 +15,7 @@ use jojobot_adapters::testing::{claims_events, shared_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::claims::State;
 use jojobot_domain::memory::owned::Provisions;
-use jojobot_domain::memory::{EntityId, Guarded, Memory, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact, Provenance};
 
 /// A migrated store of this case's own, with the shipped kinds.
 async fn a_store(label: &str) -> sqlx::MySqlPool {
@@ -27,14 +27,11 @@ async fn a_store(label: &str) -> sqlx::MySqlPool {
     pool
 }
 
-async fn thing(memory: &DoltMemory, handle: &str, name: &str) -> EntityId {
+async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
-    memory
-        .add_entity(NewEntity::new(id.clone(), name, "fixture"))
+    jojobot_adapters::testing::seed_entity_rows(pool, NewEntity::new(id.clone(), name, "fixture"))
         .await
-        .expect("add")
-        .written()
-        .expect("not blocked");
+        .expect("legacy entity rows");
     id
 }
 
@@ -64,11 +61,11 @@ const CLAIMS_MOVED_BY_THE_MERGES: [usize; 10] = [1, 1, 1, 5, 1, 0, 2, 1, 2, 2];
 async fn claims_import_takes_ten_merges_of_the_shape_production_holds() {
     let pool = a_store("claims-import-production-merges").await;
     let memory = DoltMemory::open(pool.clone());
-    let me = thing(&memory, "bot:sigma", "Sigma").await;
+    let me = thing(&pool, "bot:sigma", "Sigma").await;
     let survivors = [
-        thing(&memory, "person:homer", "Homer").await,
-        thing(&memory, "person:marge", "Marge").await,
-        thing(&memory, "person:bart", "Bart").await,
+        thing(&pool, "person:homer", "Homer").await,
+        thing(&pool, "person:marge", "Marge").await,
+        thing(&pool, "person:bart", "Bart").await,
     ];
     let folded = [
         ("person:patty", "Patty"),
@@ -89,14 +86,12 @@ async fn claims_import_takes_ten_merges_of_the_shape_production_holds() {
         // names here are far from each other and from the survivors' (a short slug
         // one letter pair from another, or a name inside another, is refused).
         let duplicate = EntityId((*handle).to_string());
-        match memory
-            .add_entity(NewEntity::new(duplicate.clone(), *name, "fixture"))
-            .await
-            .expect("add")
-        {
-            Guarded::Written(_) => {}
-            blocked => panic!("{handle} was blocked: {blocked:?}"),
-        }
+        jojobot_adapters::testing::seed_entity_rows(
+            &pool,
+            NewEntity::new(duplicate.clone(), *name, "fixture"),
+        )
+        .await
+        .expect("legacy duplicate rows");
         for claim in 0..moved {
             let key = format!("moved_{at}_{claim}");
             let mut fact = NewFact::about(
@@ -249,7 +244,7 @@ async fn claims_import_takes_entities_that_have_no_entity_write_row() {
         ("person:bart", "Bart"),
         (kept, "Lenny"),
     ] {
-        let id = thing(&memory, handle, name).await;
+        let id = thing(&pool, handle, name).await;
         say_with_key(&memory, &id, &format!("{name} keeps a note"), "note").await;
     }
     // The rows are filed under the handle the entity wore when they were written
@@ -369,7 +364,7 @@ async fn claims_import_takes_entities_that_have_no_entity_write_row() {
 async fn claims_import_takes_a_claim_older_than_its_key_writes_and_one_with_no_first_time() {
     let pool = a_store("claims-import-old-claims").await;
     let memory = DoltMemory::open(pool.clone());
-    let homer = thing(&memory, "person:homer", "Homer").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
     let badge = badge_of(&pool, "person:homer").await;
     say_with_key(&memory, &homer, "dated early, key stamped later", "mood_a").await;
     say_with_key(&memory, &homer, "dated early, key unstamped", "mood_b").await;
@@ -522,7 +517,7 @@ async fn homer_with_a_claim(
 ) -> (sqlx::MySqlPool, DoltMemory, EntityId, String) {
     let pool = a_store(label).await;
     let memory = DoltMemory::open(pool.clone());
-    let homer = thing(&memory, "person:homer", "Homer").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
     let badge = badge_of(&pool, "person:homer").await;
     match key {
         Some(key) => say_with_key(&memory, &homer, what, key).await,

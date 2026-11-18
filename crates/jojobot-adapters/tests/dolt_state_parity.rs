@@ -18,30 +18,11 @@ use jojobot_domain::memory::{
     Override, Provenance, guard,
 };
 
-async fn thing(memory: &dyn Memory, handle: &str, name: &str) -> EntityId {
+async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
-    let new = NewEntity::new(id.clone(), name, "fixture");
-    match memory.add_entity(new.clone()).await.expect("add") {
-        // Things of one family share words, and the guard asks to be told apart.
-        Guarded::Blocked {
-            attempted,
-            candidates,
-        } => {
-            memory
-                .add_entity(NewEntity {
-                    override_token: Some(guard::override_token(&attempted, &candidates)),
-                    override_reason: Some("a fixture of the same family".into()),
-                    ..new
-                })
-                .await
-                .expect("add again")
-                .written()
-                .expect("not blocked twice");
-        }
-        other => {
-            other.written().expect("written");
-        }
-    }
+    jojobot_adapters::testing::seed_entity_rows(pool, NewEntity::new(id.clone(), name, "fixture"))
+        .await
+        .expect("legacy entity rows");
     id
 }
 
@@ -121,12 +102,12 @@ async fn written(label: &str) -> Written {
     // writer and the reads below ask the store under it.
     let (memory, store) = jojobot_adapters::testing::through_a_writer(&pool).await;
 
-    let homer = thing(&memory, "person:homer", "Homer").await;
-    let marge = thing(&memory, "person:marge", "Marge").await;
-    let bart = thing(&memory, "person:bart", "Bart").await;
-    let lisa = thing(&memory, "person:lisa", "Lisa").await;
-    let nelson = thing(&memory, "person:nelson", "Nelson").await;
-    let krusty = thing(&memory, "person:krusty", "Krusty").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
+    let marge = thing(&pool, "person:marge", "Marge").await;
+    let bart = thing(&pool, "person:bart", "Bart").await;
+    let lisa = thing(&pool, "person:lisa", "Lisa").await;
+    let nelson = thing(&pool, "person:nelson", "Nelson").await;
+    let krusty = thing(&pool, "person:krusty", "Krusty").await;
 
     let eats = say(&memory, &homer, "eats donuts", &[("mood", "happy")], 1).await;
     // A key whose value names another thing writes a link.

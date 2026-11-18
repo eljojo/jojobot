@@ -23,30 +23,11 @@ use jojobot_domain::memory::{
     NewFact, Override, Provenance, guard,
 };
 
-async fn thing(memory: &dyn Memory, handle: &str, name: &str) -> EntityId {
+async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
-    let new = NewEntity::new(id.clone(), name, "fixture");
-    match memory.add_entity(new.clone()).await.expect("add") {
-        // Things of one family share words, and the guard asks to be told apart.
-        Guarded::Blocked {
-            attempted,
-            candidates,
-        } => {
-            memory
-                .add_entity(NewEntity {
-                    override_token: Some(guard::override_token(&attempted, &candidates)),
-                    override_reason: Some("a fixture of the same family".into()),
-                    ..new
-                })
-                .await
-                .expect("add again")
-                .written()
-                .expect("not blocked twice");
-        }
-        other => {
-            other.written().expect("written");
-        }
-    }
+    jojobot_adapters::testing::seed_entity_rows(pool, NewEntity::new(id.clone(), name, "fixture"))
+        .await
+        .expect("legacy entity rows");
     id
 }
 
@@ -94,7 +75,7 @@ async fn a_metadata_row_is_read_with_its_claim_and_the_import_refuses_it_by_name
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
-    let homer = thing(&memory, "person:homer", "Homer").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
     say(&memory, &homer, "eats donuts", &[("mood", "happy")], 1).await;
     sqlx::query(
         "INSERT INTO fact_event_metadata (fact_home, fact_id, `key`, value) \
@@ -153,7 +134,7 @@ async fn a_shared_stored_row_keeps_both_former_owners_histories() {
         ("person:bart", "Bart", "person:lisa"),
         ("person:nelson", "Nelson", "person:ralph"),
     ] {
-        let before = thing(&memory, from, old_name).await;
+        let before = thing(&pool, from, old_name).await;
         let after = EntityId(to.into());
         let rename = |token: Option<String>| {
             let (memory, before, after) = (&memory, &before, &after);
@@ -189,8 +170,8 @@ async fn a_shared_stored_row_keeps_both_former_owners_histories() {
             }
         }
     }
-    thing(&memory, "person:bart", "Bart").await;
-    thing(&memory, "person:marge", "Marge").await;
+    thing(&pool, "person:bart", "Bart").await;
+    thing(&pool, "person:marge", "Marge").await;
 
     let read = memory.import_rows().await.expect("the reader reads");
     let events = import::import(&read.rows).expect("the rows map to events");
@@ -293,12 +274,12 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
     // writer and the reads below ask the store under it.
     let (memory, store) = jojobot_adapters::testing::through_a_writer(&pool).await;
 
-    let homer = thing(&memory, "person:homer", "Homer").await;
-    let marge = thing(&memory, "person:marge", "Marge").await;
-    let bart = thing(&memory, "person:bart", "Bart").await;
-    let lisa = thing(&memory, "person:lisa", "Lisa").await;
-    let nelson = thing(&memory, "person:nelson", "Nelson").await;
-    let krusty = thing(&memory, "person:krusty", "Krusty").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
+    let marge = thing(&pool, "person:marge", "Marge").await;
+    let bart = thing(&pool, "person:bart", "Bart").await;
+    let lisa = thing(&pool, "person:lisa", "Lisa").await;
+    let nelson = thing(&pool, "person:nelson", "Nelson").await;
+    let krusty = thing(&pool, "person:krusty", "Krusty").await;
 
     let eats = say(&memory, &homer, "eats donuts", &[("mood", "happy")], 1).await;
     // A key whose value names another thing writes a link.
@@ -775,7 +756,7 @@ async fn a_key_write_whose_claim_no_row_holds_is_skipped_and_named() {
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
-    let homer = thing(&memory, "person:homer", "Homer").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
     say(&memory, &homer, "eats donuts", &[("mood", "happy")], 1).await;
     let badge: String = sqlx::query_scalar("SELECT badge FROM entity WHERE id = ?")
         .bind(homer.as_str())
@@ -828,7 +809,7 @@ async fn an_imported_write_keeps_the_bot_behind_its_public_run_name() {
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds");
-    let homer = thing(&memory, "person:homer", "Homer").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
 
     for (id, sid, bot, state, day) in [
         ("run-alpha", "run-a", "bot:beta", "active", 1),

@@ -22,14 +22,11 @@ use jojobot_domain::memory::{
     Entity, EntityId, EntityKind, Memory, NewEntity, NewFact, Provenance,
 };
 
-async fn thing(memory: &DoltMemory, handle: &str, name: &str) -> EntityId {
+async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
-    memory
-        .add_entity(NewEntity::new(id.clone(), name, "fixture"))
+    jojobot_adapters::testing::seed_entity_rows(pool, NewEntity::new(id.clone(), name, "fixture"))
         .await
-        .expect("add")
-        .written()
-        .expect("not blocked");
+        .expect("legacy entity rows");
     id
 }
 
@@ -128,9 +125,9 @@ fn at() -> Timestamp {
 async fn claims_import_appends_what_the_rows_mean_once() {
     let pool = store("claims-import-once").await;
     let memory = DoltMemory::open(pool.clone());
-    let homer = thing(&memory, "person:homer", "Homer").await;
-    let bart = thing(&memory, "person:bart", "Bart").await;
-    let me = thing(&memory, "bot:sigma", "Sigma").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
+    let bart = thing(&pool, "person:bart", "Bart").await;
+    let me = thing(&pool, "bot:sigma", "Sigma").await;
     say(&memory, &homer, "likes donuts").await;
     say(&memory, &bart, "skates").await;
     memory
@@ -193,8 +190,8 @@ async fn claims_import_appends_what_the_rows_mean_once() {
 async fn claims_import_refuses_a_row_the_reader_will_not_place() {
     let pool = store("claims-import-finding").await;
     let memory = DoltMemory::open(pool.clone());
-    thing(&memory, "person:homer", "Homer").await;
-    thing(&memory, "person:marge", "Marge").await;
+    thing(&pool, "person:homer", "Homer").await;
+    thing(&pool, "person:marge", "Marge").await;
     sqlx::query("UPDATE entity SET parent = 'person:moe' WHERE id = 'person:marge'")
         .execute(&pool)
         .await
@@ -219,9 +216,9 @@ async fn claims_import_refuses_a_row_the_reader_will_not_place() {
 async fn claims_import_reads_a_merge_with_no_event_as_a_redirect() {
     let pool = store("claims-import-redirect").await;
     let memory = DoltMemory::open(pool.clone());
-    let homer = thing(&memory, "person:homer", "Homer").await;
-    let bart = thing(&memory, "person:bart", "Bart").await;
-    let me = thing(&memory, "bot:sigma", "Sigma").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
+    let bart = thing(&pool, "person:bart", "Bart").await;
+    let me = thing(&pool, "bot:sigma", "Sigma").await;
     memory
         .merge(
             &bart,
@@ -269,10 +266,10 @@ async fn claims_import_reads_a_merge_with_no_event_as_a_redirect() {
 async fn claims_import_keeps_a_gap_in_the_merge_numbers() {
     let pool = store("claims-import-gap").await;
     let memory = DoltMemory::open(pool.clone());
-    let homer = thing(&memory, "person:homer", "Homer").await;
-    let bart = thing(&memory, "person:bart", "Bart").await;
-    let lisa = thing(&memory, "person:lisa", "Lisa").await;
-    let me = thing(&memory, "bot:sigma", "Sigma").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
+    let bart = thing(&pool, "person:bart", "Bart").await;
+    let lisa = thing(&pool, "person:lisa", "Lisa").await;
+    let me = thing(&pool, "bot:sigma", "Sigma").await;
     for folded in [&bart, &lisa] {
         memory
             .merge(folded, &homer, None, date(2026, 9, 2), &me, None)
@@ -413,9 +410,9 @@ async fn claims_import_files_a_claim_under_a_supplied_record_at_its_supply_ident
 async fn claims_import_keeps_a_folded_things_claim_under_the_survivor() {
     let pool = store("claims-import-merged-claim").await;
     let memory = DoltMemory::open(pool.clone());
-    let bart = thing(&memory, "person:bart", "Bart").await;
-    let lisa = thing(&memory, "person:lisa", "Lisa").await;
-    let me = thing(&memory, "bot:sigma", "Sigma").await;
+    let bart = thing(&pool, "person:bart", "Bart").await;
+    let lisa = thing(&pool, "person:lisa", "Lisa").await;
+    let me = thing(&pool, "bot:sigma", "Sigma").await;
     // The survivor has a claim of its own, so the folded claim's local id is taken
     // under it and the merge gives the folded one another.
     let mut own = NewFact::about(bart.clone(), "skates", date(2026, 9, 1));
@@ -485,9 +482,9 @@ async fn claims_import_keeps_a_folded_things_claim_under_the_survivor() {
 async fn claims_import_points_a_citation_at_the_record_a_merged_claim_was_created_as() {
     let pool = store("claims-import-merged-citation").await;
     let memory = DoltMemory::open(pool.clone());
-    let bart = thing(&memory, "person:bart", "Bart").await;
-    let lisa = thing(&memory, "person:lisa", "Lisa").await;
-    let me = thing(&memory, "bot:sigma", "Sigma").await;
+    let bart = thing(&pool, "person:bart", "Bart").await;
+    let lisa = thing(&pool, "person:lisa", "Lisa").await;
+    let me = thing(&pool, "bot:sigma", "Sigma").await;
     say(&memory, &bart, "skates").await;
     say(&memory, &lisa, "plays the saxophone").await;
     memory
@@ -556,7 +553,7 @@ async fn claims_import_skips_and_names_the_claims_under_a_name_nothing_supplies(
     let loops = EntityId("view:loops".to_string());
     say(&memory, &loops, "the board is read on Mondays").await;
     say(&memory, &loops, "and on Fridays").await;
-    let homer = thing(&memory, "person:homer", "Homer").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
     say(&memory, &homer, "likes donuts").await;
 
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
@@ -595,7 +592,7 @@ async fn claims_import_places_an_edge_and_a_reference_on_a_supplied_record() {
     let pool = store("claims-import-supplied-edge").await;
     let supplied = supplied_view("view:loops");
     let memory = DoltMemory::open(pool.clone()).knowing(supplied.clone());
-    let bart = thing(&memory, "person:bart", "Bart").await;
+    let bart = thing(&pool, "person:bart", "Bart").await;
     let loops = EntityId("view:loops".to_string());
     let mut fact = NewFact::about(bart.clone(), "reads the board", date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
@@ -641,7 +638,7 @@ async fn claims_import_places_an_edge_and_a_reference_on_a_supplied_record() {
 async fn claims_import_leaves_a_stored_rows_handle_bound_to_the_stored_row() {
     let pool = store("claims-import-supplied-collision").await;
     let memory = DoltMemory::open(pool.clone());
-    thing(&memory, "view:loops", "A stored loops").await;
+    thing(&pool, "view:loops", "A stored loops").await;
 
     let imported = import_claims_once(
         &Writer::default(),
@@ -672,7 +669,7 @@ async fn claims_import_leaves_a_stored_rows_handle_bound_to_the_stored_row() {
 async fn claims_import_carries_the_day_of_a_rename_on_the_retirement() {
     let pool = store("claims-import-retired-day").await;
     let memory = DoltMemory::open(pool.clone());
-    let before = thing(&memory, "person:sigma", "Sigma").await;
+    let before = thing(&pool, "person:sigma", "Sigma").await;
     let after = EntityId("person:omega".to_string());
     memory
         .rename_entity(
@@ -859,8 +856,8 @@ async fn claims_import_over_an_empty_store_appends_the_event_that_ends_it() {
 async fn claims_import_refuses_a_claim_filed_under_a_handle_two_things_once_wore() {
     let pool = store("claims-import-ambiguous-home").await;
     let memory = DoltMemory::open(pool.clone());
-    thing(&memory, "person:homer", "Homer").await;
-    thing(&memory, "person:marge", "Marge").await;
+    thing(&pool, "person:homer", "Homer").await;
+    thing(&pool, "person:marge", "Marge").await;
     let badges: Vec<String> =
         sqlx::query_scalar("SELECT badge FROM entity WHERE badge IS NOT NULL ORDER BY id")
             .fetch_all(&pool)
@@ -918,9 +915,9 @@ async fn claims_import_refuses_a_claim_filed_under_a_handle_two_things_once_wore
 async fn claims_import_carries_a_pointer_at_a_name_nothing_holds_as_written() {
     let pool = store("claims-import-dangling-pointer").await;
     let memory = DoltMemory::open(pool.clone());
-    let marge = thing(&memory, "person:marge", "Marge").await;
-    let bart = thing(&memory, "person:bart", "Bart").await;
-    let homer = thing(&memory, "person:homer", "Homer").await;
+    let marge = thing(&pool, "person:marge", "Marge").await;
+    let bart = thing(&pool, "person:bart", "Bart").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
     let mut friend = NewFact::about(marge.clone(), "has a friend", date(2026, 9, 1));
     friend.provenance = Provenance::Testimony;
     friend.edge = Some(jojobot_domain::memory::Edge::new(
@@ -1051,8 +1048,8 @@ async fn claims_import_carries_a_pointer_at_a_name_nothing_holds_as_written() {
 async fn claims_import_still_refuses_a_pointer_at_a_name_two_things_wore() {
     let pool = store("claims-import-ambiguous-pointer").await;
     let memory = DoltMemory::open(pool.clone());
-    let marge = thing(&memory, "person:marge", "Marge").await;
-    let homer = thing(&memory, "person:homer", "Homer").await;
+    let marge = thing(&pool, "person:marge", "Marge").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
     let badges: Vec<String> =
         sqlx::query_scalar("SELECT badge FROM entity WHERE badge IS NOT NULL ORDER BY id")
             .fetch_all(&pool)
@@ -1187,7 +1184,7 @@ async fn claims_import_places_a_current_supplied_name_before_a_former_one() {
     let pool = store("claims-import-current-before-former").await;
     let supplied = supplied_view("view:loops");
     let memory = DoltMemory::open(pool.clone()).knowing(supplied.clone());
-    thing(&memory, "person:homer", "Homer").await;
+    thing(&pool, "person:homer", "Homer").await;
     let badge: String = sqlx::query_scalar("SELECT badge FROM entity WHERE id = 'person:homer'")
         .fetch_one(&pool)
         .await
@@ -1229,7 +1226,7 @@ async fn claims_import_places_a_current_supplied_name_before_a_former_one() {
 async fn claims_import_places_a_handle_one_thing_left_twice_on_that_thing() {
     let pool = store("claims-import-left-twice").await;
     let memory = DoltMemory::open(pool.clone());
-    thing(&memory, "person:homer", "Homer").await;
+    thing(&pool, "person:homer", "Homer").await;
     let badge: String = sqlx::query_scalar("SELECT badge FROM entity WHERE id = 'person:homer'")
         .fetch_one(&pool)
         .await
@@ -1430,7 +1427,7 @@ async fn claims_import_holds_a_declared_type_as_the_store_serves_it() {
 async fn a_hand_removed_thing_is_skipped(label: &str, removed_beside: &[&str]) {
     let pool = store(label).await;
     let memory = DoltMemory::open(pool.clone());
-    let marge = thing(&memory, "person:marge", "Marge").await;
+    let marge = thing(&pool, "person:marge", "Marge").await;
     let mut mood = NewFact::about(marge.clone(), "is calm", date(2026, 9, 1));
     mood.provenance = Provenance::Testimony;
     mood.fields.insert("mood".to_string(), "calm".to_string());
@@ -1441,7 +1438,7 @@ async fn a_hand_removed_thing_is_skipped(label: &str, removed_beside: &[&str]) {
         .expect("capture")
         .written()
         .expect("not blocked");
-    let homer = thing(&memory, "person:homer", "Homer").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
     say(&memory, &homer, "likes donuts").await;
 
     sqlx::query("DELETE FROM entity WHERE id = 'person:marge'")
@@ -1508,7 +1505,7 @@ async fn claims_import_skips_a_home_that_only_key_writes_name() {
         .expect("capture")
         .written()
         .expect("not blocked");
-    let homer = thing(&memory, "person:homer", "Homer").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
     say(&memory, &homer, "likes donuts").await;
     for table in ["fact", "fact_write"] {
         let statement = format!("DELETE FROM {table} WHERE entity = 'view:loops'");
@@ -1617,7 +1614,7 @@ async fn claims_import_skips_a_home_that_one_table_alone_names() {
 async fn claims_import_still_refuses_a_link_row_on_a_live_home_with_no_key_write() {
     let pool = store("claims-import-orphan-link-live").await;
     let memory = DoltMemory::open(pool.clone());
-    thing(&memory, "person:homer", "Homer").await;
+    thing(&pool, "person:homer", "Homer").await;
     sqlx::query(
         "INSERT INTO field_link (entity, `key`, ordinal, target) \
          SELECT COALESCE(badge, id), 'ruled_by', 1, COALESCE(badge, id) \
@@ -1702,7 +1699,7 @@ async fn claims_reconcile_withdraws_a_shipped_kind_the_build_stopped_shipping() 
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
     let pool = store("claims-reconcile-removed-kind").await;
     let memory = DoltMemory::open(pool.clone());
-    thing(&memory, "person:homer", "Homer").await;
+    thing(&pool, "person:homer", "Homer").await;
     memory
         .declare_type(
             DeclaredType::new("sketch", vec![Field::new("mood", ValueType::Text)]),
@@ -1814,8 +1811,8 @@ async fn claims_reconcile_keeps_a_shipped_name_the_compared_list_leaves_out() {
 async fn claims_import_carries_a_reference_and_a_mark_at_names_nothing_holds() {
     let pool = store("claims-import-dangling-ref-mark").await;
     let memory = DoltMemory::open(pool.clone());
-    let marge = thing(&memory, "person:marge", "Marge").await;
-    let homer = thing(&memory, "person:homer", "Homer").await;
+    let marge = thing(&pool, "person:marge", "Marge").await;
+    let homer = thing(&pool, "person:homer", "Homer").await;
     let source = memory
         .capture(NewFact::about(marge.clone(), "a note", date(2026, 9, 1)))
         .await
@@ -1899,7 +1896,7 @@ async fn homer_with_two_orphan_writes(
     memory: &DoltMemory,
     pool: &sqlx::MySqlPool,
 ) -> (EntityId, String) {
-    let homer = thing(memory, "person:homer", "Homer").await;
+    let homer = thing(pool, "person:homer", "Homer").await;
     let mut fact = NewFact::about(homer.clone(), "eats donuts", date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     fact.fields = [("mood".to_string(), "happy".to_string())]
@@ -2117,9 +2114,9 @@ async fn claims_import_agrees_with_the_stores_history_and_differs_on_its_ages_ov
 async fn claims_import_places_a_write_of_a_claim_a_merge_moved_on_the_row_it_was_moved_to() {
     let pool = store("claims-import-legacy-moved").await;
     let memory = DoltMemory::open(pool.clone());
-    let bart = thing(&memory, "person:bart", "Bart").await;
-    let lisa = thing(&memory, "person:lisa", "Lisa").await;
-    let me = thing(&memory, "bot:sigma", "Sigma").await;
+    let bart = thing(&pool, "person:bart", "Bart").await;
+    let lisa = thing(&pool, "person:lisa", "Lisa").await;
+    let me = thing(&pool, "bot:sigma", "Sigma").await;
     let mut own = NewFact::about(bart.clone(), "skates", date(2026, 9, 1));
     own.provenance = Provenance::Testimony;
     memory
