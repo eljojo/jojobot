@@ -1085,14 +1085,10 @@ pub async fn boot_store_observed(
     }
     let search = wired.search;
 
-    let registry = timed(
-        "startup-passes",
-        run_startup_passes(&sessions, &indexed.memory(), &mailboxes, &clock),
-    )
-    .await;
     // **Today's claims, fields and identities enter the event log once**, after
-    // every pass that rewrites that data and before anything serves. A log that
-    // already holds a claims event is never imported into twice.
+    // the legacy row repairs and before entity-creating startup passes. Entity
+    // creation is admitted over this State, so it cannot run before the import.
+    // A log that already holds a claims event is never imported into twice.
     match timed(
         "claims-import",
         Box::pin(jojobot_adapters::claims_import::import_claims_once(
@@ -1167,60 +1163,19 @@ pub async fn boot_store_observed(
         }
     }
 
-    // The log holds the State now: a refresh reads it.
+    // **Startup writes use the imported State and emit their own events.** The
+    // legacy repair rows are imported; entity seeds and role migration now write
+    // through the journal, before the supply reconcile and final search fill.
     if !import_done {
         folded.before_the_import(false);
-    }
-
-    // **A later boot binds the records a new build supplies**, directly after the
-    // import: the difference between the supply list and the log, in one batch, and
-    // nothing when the list is unchanged. A failure stops the boot, as the import's.
-    //
-    // **The store side of the shipped declarations is read from the bare store, never
-    // through the served stack**: the fold answers declared types from the State, so a
-    // reconcile fed by it would compare the State with itself and append nothing. Until
-    // declarations are events, the store is their authority and this reconcile is the
-    // one bridge to the log.
-    match timed(
-        "claims-reconcile",
-        Box::pin(reconcile_claims_supply(
-            &folded.writer(),
-            &store,
-            &supplied,
-            &bare_memory,
-            &clock,
-        )),
-    )
-    .await
-    {
-        Ok(0) => tracing::info!("claims reconcile: the log holds the supply list"),
-        Ok(events) => tracing::info!(events, "bound the records this build newly supplies"),
-        Err(why) => {
-            let line = supply_reconcile_failure(&why);
-            tracing::error!("{line}");
-            anyhow::bail!("{line}");
-        }
-    }
-
-    // **The search index fills from the State now that the import has run.** The
-    // import opened the ledgers and the State holds every claim.
-    if !import_done {
-        fill_search(&indexed).await;
-    }
-
-    // **The served store takes part in the event log from here** when the import
-    // had to run: the seeds, the repairs, the import and the reconcile wrote rows
-    // and emitted nothing of their own. It was already journaling when the import
-    // was done.
-    if !import_done {
         bare_memory.start_journaling();
     }
 
-    // **The old role claims are carried once the served store takes part in the log.** The
-    // pass writes each claim onto its role object through the served stack, which decides
-    // a write over the claims State, so it runs after the import has filled the State and
-    // the store journals. On the boot that imports, the keys it moves are on the bot in the
-    // State and the moves are events; the pass is marked finished as before.
+    let registry = timed(
+        "startup-passes",
+        run_startup_passes(&sessions, &indexed.memory(), &mailboxes, &clock),
+    )
+    .await;
     let seed_memory: Arc<dyn Memory> = indexed.memory();
     // **A role claimed before roles were objects is carried onto its object.** An
     // older build kept the holder and the moment on the bot, and nothing reads
@@ -1256,6 +1211,42 @@ pub async fn boot_store_observed(
             "OLD ROLE CLAIMS NOT ALL CARRIED — a role named above was not moved, so it reads as \
              empty until a restart repeats the pass."
         ),
+    }
+
+    // **A later boot binds the records a new build supplies**, after the startup
+    // seeds: the difference between the supply list and the log, in one batch, and
+    // nothing when the list is unchanged. A failure stops the boot, as the import's.
+    //
+    // **The store side of the shipped declarations is read from the bare store, never
+    // through the served stack**: the fold answers declared types from the State, so a
+    // reconcile fed by it would compare the State with itself and append nothing. Until
+    // declarations are events, the store is their authority and this reconcile is the
+    // one bridge to the log.
+    match timed(
+        "claims-reconcile",
+        Box::pin(reconcile_claims_supply(
+            &folded.writer(),
+            &store,
+            &supplied,
+            &bare_memory,
+            &clock,
+        )),
+    )
+    .await
+    {
+        Ok(0) => tracing::info!("claims reconcile: the log holds the supply list"),
+        Ok(events) => tracing::info!(events, "bound the records this build newly supplies"),
+        Err(why) => {
+            let line = supply_reconcile_failure(&why);
+            tracing::error!("{line}");
+            anyhow::bail!("{line}");
+        }
+    }
+
+    // **The search index fills from the State now that the import has run.** The
+    // import opened the ledgers and the State holds every claim.
+    if !import_done {
+        fill_search(&indexed).await;
     }
 
     Ok(Booted {

@@ -48,13 +48,13 @@ const STEPS: [&str; 19] = [
     "storage-check",
     "permanent-ids",
     "due-days",
-    "search-memory",
     "search-mail",
     "search-sessions",
+    "claims-import",
     "startup-passes",
     "old-role-claims",
-    "claims-import",
     "claims-reconcile",
+    "search-memory",
 ];
 
 #[tokio::test]
@@ -136,6 +136,12 @@ async fn a_boot_logs_the_time_of_every_step_that_touches_the_store() {
         text.find(&format!("step=\"{step}\""))
             .unwrap_or_else(|| panic!("no line names the step {step}"))
     };
+    for step in ["startup-passes", "old-role-claims"] {
+        assert!(
+            at("claims-import") < at(step),
+            "{step} ran before the claims import finished:\n{text}"
+        );
+    }
     assert!(
         at("claims-reconcile") < at("search-memory"),
         "the search scan ran before the import finished:\n{text}"
