@@ -49,14 +49,14 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
     let mut server = Dolt::start(&scratch.0, free_port())
         .await
         .expect("the store comes up");
-    let warm = DoltMemory::open(
-        migrated_database(&server, "kindscold")
-            .await
-            .expect("a database of its own"),
-    );
-    jojobot_domain::memory::kinds::seed(&warm)
+    let warm_pool = migrated_database(&server, "kindscold")
+        .await
+        .expect("a database of its own");
+    jojobot_domain::memory::kinds::seed(&DoltMemory::open(warm_pool.clone()))
         .await
         .expect("the kinds are seeded");
+    // Entities are made through a writer that holds the claims State.
+    let warm = jojobot_adapters::testing::writer_over(&warm_pool).await;
     let homer = EntityId("person:homer".to_string());
     let marge = EntityId("person:marge".to_string());
     for handle in [&homer, &marge] {
@@ -114,12 +114,13 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
         .await
         .expect("the kinds are seeded");
     let homer = EntityId("person:homer".to_string());
-    bare.add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
+    jojobot_adapters::testing::writer_over(&warm)
+        .await
+        .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
         .await
         .expect("add")
         .written()
         .expect("not blocked");
-    jojobot_adapters::testing::import_claims_now(&warm).await;
 
     let cold = server
         .database_with("entityone", 1)
