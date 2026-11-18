@@ -13,8 +13,13 @@ requests whose recorded head branch is TRUNK. Runs on the trunk tip, or an
 ancestor with an identical tree, count regardless of ref. The newest run that finished
 green or red decides, even on an older sha. A run the forge still lists as going has
 finished when only its cleanup job is going, as scripts/wait-run reads it. Pending,
-cancelled and skipped runs are skipped. A red passes only if every failed job has named tests, every name
-is known, and no other phase failed. No finished verdict means no red to block.
+cancelled and skipped runs are skipped. A red blocks only while its sha is the tip or an
+ancestor of it with an identical tree: a red on any other sha is a landing that was
+reverted or replaced, so it passes with a line that names the run and says it is not at
+the tip. A red whose sha this checkout cannot place against the tip is not waved
+through: that is exit 4. A red that blocks passes only if every failed job has named
+tests, every name is known, and no other phase failed. No finished verdict means no red
+to block.
 
 Exit 0 permits landing, 1 names the red run to ticket to the EM, 3 means no gate
 has run on the trunk since it left main (the walk stops at the first run created
@@ -79,6 +84,18 @@ def created_before(run, base):
         return False
 
 
+def at_tip(sha, tip):
+    """**Whether a run's sha is the trunk's tip or an ancestor of it with an identical tree.**
+    True or False; None when this checkout cannot say (a sha it does not hold)."""
+    if sha == tip:
+        return True
+    ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", sha, tip], capture_output=True)
+    if ancestor.returncode != 0:
+        return False if ancestor.returncode == 1 else None
+    same = subprocess.run(["git", "diff", "--quiet", sha, tip, "--"], capture_output=True)
+    return {0: True, 1: False}.get(same.returncode)
+
+
 def newest_verdict(trunk):
     tip = None
     base = None
@@ -102,13 +119,7 @@ def newest_verdict(trunk):
                     return run
                 if tip is None:
                     tip, _ = wr.resolve(trunk)
-                sha = run["commit_sha"]
-                if sha == tip:
-                    return run
-                if (subprocess.run(["git", "merge-base", "--is-ancestor", sha, tip],
-                                   capture_output=True).returncode == 0
-                        and subprocess.run(["git", "diff", "--quiet", sha, tip, "--"],
-                                           capture_output=True).returncode == 0):
+                if at_tip(run["commit_sha"], tip):
                     return run
         if len(runs) < wr.PAGE:
             return None
@@ -216,6 +227,14 @@ def main():
             print(f"pass: {args.trunk} has no finished gate verdict; no red to block")
             return 0
         label = f"{wr.named(run)} sha {run['commit_sha']} on {args.trunk}"
+        if run["status"] == "failure":
+            tip, _ = wr.resolve(args.trunk)
+            placed = at_tip(run["commit_sha"], tip)
+            if placed is None:
+                raise ValueError(f"this checkout cannot place {run['commit_sha']} against the tip {tip} of {args.trunk}; fetch it and run again")
+            if not placed:
+                print(f"pass: {label} is red but not at the tip (its sha is neither the tip nor an ancestor with an identical tree); it does not block")
+                return 0
         if run["status"] == "failure" and not only_known_reds(run, known):
             print(f"REFUSE: {label} is red outside known_reds; wait and ticket the EM")
             return 1

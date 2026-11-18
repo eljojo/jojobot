@@ -445,6 +445,9 @@ fn landing_gate_sha_ref_verdict_matches_the_tip_or_an_unchanged_ancestor() {
             } else {
                 "success"
             };
+            // The run the verdict falls back to stands on the tip, so a red there blocks.
+            let mut fallback = trunk_gate(101, opposite);
+            fallback["commit_sha"] = json!(tip);
             let mut candidate = trunk_gate(102, status);
             candidate["prettyref"] = json!(sha);
             candidate["commit_sha"] = json!(sha);
@@ -452,10 +455,7 @@ fn landing_gate_sha_ref_verdict_matches_the_tip_or_an_unchanged_ancestor() {
             candidate["trigger_event"] = json!("workflow_dispatch");
             let standing = stand(Forge {
                 branches: vec![("em-carry", tip.clone())],
-                runs: vec![
-                    (candidate, String::new()),
-                    (trunk_gate(101, opposite), String::new()),
-                ],
+                runs: vec![(candidate, String::new()), (fallback, String::new())],
                 ..Default::default()
             });
             let (code, output) = landing_in(&standing, json!({}), Some(&dir));
@@ -569,6 +569,9 @@ fn landing_gate_refuses_red_and_accepts_green_and_no_finished_run() {
 #[cfg(not(jojobot_sandbox))]
 fn landing_gate_reads_the_pull_request_head_and_ignores_other_workflows_and_branches() {
     let mut pr = trunk_gate(101, "failure");
+    // The red run is on the sha the trunk stands on, so it blocks; the other branch's run
+    // is on another sha and is ignored.
+    pr["commit_sha"] = json!(GREEN_SHA);
     pr["prettyref"] = json!("#68");
     pr["event_payload"] = json!(json!({"pull_request": {"head": {"ref": "em-carry"}}}).to_string());
     let mut other = trunk_gate(103, "success");
@@ -759,18 +762,20 @@ fn landing_gate_uses_the_last_finished_verdict_across_different_shas() {
         for older in ["success", "failure"] {
             let mut tip = trunk_gate(102, newest);
             tip["commit_sha"] = json!(GREEN_SHA);
+            let (status, sha) = if newest == "running" {
+                (older, RED_SHA)
+            } else {
+                (newest, GREEN_SHA)
+            };
+            // The trunk stands on the sha whose verdict decides, so a red blocks.
             let standing = stand(Forge {
+                branches: vec![("em-carry", sha.into())],
                 runs: vec![
                     (tip, String::new()),
                     (trunk_gate(101, older), String::new()),
                 ],
                 ..Default::default()
             });
-            let (status, sha) = if newest == "running" {
-                (older, RED_SHA)
-            } else {
-                (newest, GREEN_SHA)
-            };
             let (code, output) = landing(&standing);
             assert_eq!(code, i32::from(status == "failure"), "{output}");
             assert!(output.contains(sha), "{output}");
@@ -839,6 +844,99 @@ fn landing_gate_on_a_trunk_with_no_gate_run_says_so_without_reading_older_runs()
     });
     let (code, output) = landing_in(&standing, json!({}), Some(&dir));
     assert_eq!(code, 4, "{output}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// **A red trunk run blocks a landing only while its sha is the trunk's tip or an
+/// ancestor with an identical tree.** A red whose landing was reverted is older than the
+/// tip and differs from it, so it passes and the line names the run. A sha the checkout
+/// cannot place is not a pass: the check could not read its inputs.
+#[test]
+#[cfg(not(jojobot_sandbox))]
+fn landing_gate_a_red_run_blocks_only_while_its_sha_is_at_the_tip() {
+    let dir = std::env::temp_dir().join(jojobot_bar::scratch::name("jojobot-landing-red-tip"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args([
+                "-c",
+                "user.name=Case",
+                "-c",
+                "user.email=case@example.invalid",
+            ])
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    git(&["init", "-q", "-b", "em-carry"]);
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    std::fs::write(dir.join("alpha"), "alpha").unwrap();
+    git(&["add", "alpha"]);
+    git(&["commit", "-qm", "change"]);
+    let changed = git(&["rev-parse", "HEAD"]);
+    // The tip adds no file, so its tree is the one `changed` holds.
+    git(&["commit", "--allow-empty", "-qm", "tip"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    // A commit that is no ancestor of the tip.
+    git(&["switch", "-q", "-c", "side", &base]);
+    git(&["commit", "--allow-empty", "-qm", "side"]);
+    let side = git(&["rev-parse", "HEAD"]);
+    git(&["switch", "-q", "em-carry"]);
+
+    for (sha, blocks) in [
+        (&tip, true),
+        (&changed, true),
+        (&base, false),
+        (&side, false),
+    ] {
+        let mut red = trunk_gate(102, "failure");
+        red["commit_sha"] = json!(sha);
+        let standing = stand(Forge {
+            branches: vec![("em-carry", tip.clone())],
+            runs: vec![
+                (red, String::new()),
+                (trunk_gate(101, "success"), String::new()),
+            ],
+            ..Default::default()
+        });
+        let (code, output) = landing_in(&standing, json!({}), Some(&dir));
+        assert_eq!(code, i32::from(blocks), "{sha}: {output}");
+        assert!(output.contains("forge id 102"), "{sha}: {output}");
+        assert_eq!(
+            output.contains("not at the tip"),
+            !blocks,
+            "{sha}: a pass says why the red does not block: {output}"
+        );
+    }
+
+    // A green run on an older sha is unchanged: it passes, as before.
+    let mut green = trunk_gate(102, "success");
+    green["commit_sha"] = json!(base);
+    let standing = stand(Forge {
+        branches: vec![("em-carry", tip.clone())],
+        runs: vec![(green, String::new())],
+        ..Default::default()
+    });
+    let (code, output) = landing_in(&standing, json!({}), Some(&dir));
+    assert_eq!(code, 0, "{output}");
+
+    // A sha this checkout does not hold cannot be placed, so the red is not waved
+    // through: exit 4, naming the sha.
+    let unknown = "0123456789abcdef0123456789abcdef01234567";
+    let mut red = trunk_gate(102, "failure");
+    red["commit_sha"] = json!(unknown);
+    let standing = stand(Forge {
+        branches: vec![("em-carry", tip.clone())],
+        runs: vec![(red, String::new())],
+        ..Default::default()
+    });
+    let (code, output) = landing_in(&standing, json!({}), Some(&dir));
+    assert_eq!(code, 4, "{output}");
+    assert!(output.contains(unknown), "{output}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -919,7 +1017,12 @@ impl Standing {
 }
 
 /// A stand-in forge on a free local port, answering until the test ends.
-fn stand(forge: Forge) -> Standing {
+fn stand(mut forge: Forge) -> Standing {
+    // The trunk the landing cases name always exists on a real forge. Unless a case says
+    // where it stands, its tip is the sha the cases' red runs carry, so a red blocks.
+    if !forge.branches.iter().any(|(name, _)| *name == "em-carry") {
+        forge.branches.push(("em-carry", RED_SHA.into()));
+    }
     let listener = TcpListener::bind("127.0.0.1:0").expect("a local port");
     let addr = format!("http://{}", listener.local_addr().expect("an address"));
     let asked = Arc::new(Mutex::new(Vec::new()));
