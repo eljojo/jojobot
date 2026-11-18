@@ -400,7 +400,7 @@ async fn a_type_declared_and_redeclared_twice_leaves_three_writes_in_order() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     let keys = |names: &[&str]| -> Vec<Field> {
         names
             .iter()
@@ -1363,7 +1363,7 @@ async fn a_merge_that_would_leave_a_bot_above_itself_is_refused_in_every_shape()
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
         booted(&pool).await;
-        let memory = DoltMemory::open(pool.clone());
+        let memory = jojobot_adapters::testing::writer_over(&pool).await;
         for handle in ["bot:otto", "bot:sigma", "bot:gamma"] {
             memory
                 .add_entity(NewEntity::new(
@@ -1443,7 +1443,7 @@ async fn a_refused_write_is_not_reported_as_an_unreachable_store() {
     migrate::run(&pool).await.expect("the schema");
     let pool = gives_up_within(&pool, std::time::Duration::from_secs(5)).await;
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
     let first = EntityId("thing:contract-links-duplicate".into());
     let second = EntityId("thing:contract-links-survivor".into());
@@ -1512,7 +1512,7 @@ async fn renaming_a_row_with_no_badge_is_a_readable_error_not_a_panic() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
     let was = EntityId::person("person:contract-rename-no-badge-was");
     sqlx::query(
@@ -1568,7 +1568,7 @@ async fn a_rename_near_the_handle_length_limit_still_lands() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
     // "person:" is 7 characters, so 115 of these keeps the whole handle at
     // 122 — under the domain's 128-character limit and well past the
@@ -2282,7 +2282,7 @@ async fn a_write_with_no_kept_references_reads_as_not_recorded_and_a_damaged_one
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     let subject = EntityId::person("person:contract-kept-null");
     let pointed = EntityId::person("person:contract-kept-pointee");
     for (handle, name) in [(&subject, "The Subject"), (&pointed, "The Pointed")] {
@@ -3230,7 +3230,7 @@ async fn a_folded_values_backing_carries_the_note_its_record_carries() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
     let subject = EntityId::person("person:contract-noted-alpha");
     memory
@@ -3390,7 +3390,7 @@ async fn the_backfill_is_what_makes_a_claim_older_than_the_substrate_readable() 
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
     let subject = EntityId::person("person:contract-backfill-alpha");
     memory
@@ -3547,7 +3547,7 @@ async fn the_backfill_rewrites_every_retired_status_to_archived() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
     let subject = EntityId::person("person:contract-status-archived-alpha");
     memory
@@ -3647,7 +3647,7 @@ async fn a_memory_with_gamma() -> (DoltMemory, EntityId) {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    let memory = DoltMemory::open(pool);
+    let memory = DoltMemory::open(pool.clone());
     let gamma = EntityId::person("person:gamma");
     memory
         .add_entity(NewEntity::new(gamma.clone(), "Gamma", "user-named"))
@@ -3710,7 +3710,7 @@ async fn a_fields_miss_still_answers_with_its_near_candidates() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    let memory = DoltMemory::open(pool);
+    let memory = DoltMemory::open(pool.clone());
     let gamma = EntityId::person("person:gamma");
     memory
         .add_entity(NewEntity::new(gamma.clone(), "Gamma", "user-named"))
@@ -4147,7 +4147,7 @@ async fn the_pass_that_stamps_unreadable_due_days_runs_once_and_touches_only_wha
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     let today = date(2026, 10, 9);
 
     let thing = |handle: &str, name: &str, parent: Option<&str>| NewEntity {
@@ -4674,7 +4674,7 @@ async fn a_backing_hit_answers_with_no_full_listing_and_a_miss_still_gets_candid
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    let memory = DoltMemory::open(pool);
+    let memory = DoltMemory::open(pool.clone());
     let gamma = EntityId::person("person:gamma");
     memory
         .add_entity(NewEntity::new(gamma.clone(), "Gamma", "user-named"))
@@ -4870,7 +4870,7 @@ async fn write_summary_answers_the_real_store() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     // The empty store is read before a writer opens over it.
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
     let empty = memory
         .write_summary()
@@ -5601,7 +5601,7 @@ async fn a_write_that_conflicts_with_another_is_told_apart_from_a_failed_store()
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
     let bot = EntityId("bot:conflict-not-a-failure".into());
     memory
@@ -5677,7 +5677,7 @@ async fn two_captures_racing_for_the_last_slot_of_a_thread_cannot_both_land() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
     let thread = EntityId("thread:record-capacity-race".into());
     memory
@@ -5779,7 +5779,7 @@ async fn a_field_write_leaves_a_link_row_per_target_and_referring_to_reads_them(
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     memory
         .declare_type(
             DeclaredType::new(
@@ -5896,7 +5896,7 @@ async fn a_merge_leaves_the_link_rows_where_the_writes_were_made() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
     let duplicate = EntityId("thing:contract-links-duplicate".into());
     let survivor = EntityId("thing:contract-links-survivor".into());
@@ -5990,7 +5990,7 @@ async fn a_merge_of_two_things_holding_the_same_key_keeps_both_writes() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
     let duplicate = EntityId("thing:contract-links-duplicate".into());
     let survivor = EntityId("thing:contract-links-survivor".into());
@@ -6210,7 +6210,7 @@ async fn a_merge_places_a_keys_writes_by_the_stamp_the_store_gave_them() {
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
         booted(&pool).await;
-        let memory = DoltMemory::open(pool.clone());
+        let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
         let duplicate = EntityId("thing:contract-links-duplicate".into());
         let survivor = EntityId("thing:contract-links-survivor".into());
@@ -6295,7 +6295,7 @@ async fn a_merge_of_two_things_linking_the_same_target_under_one_key_keeps_both_
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
     let duplicate = EntityId("thing:contract-links-duplicate".into());
     let survivor = EntityId("thing:contract-links-survivor".into());
@@ -9692,7 +9692,7 @@ async fn a_review_stamp_is_not_a_later_change_than_its_own_write_in_the_real_sto
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool);
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     memory::a_review_stamp_is_not_a_later_change_than_the_write_that_carries_it(&memory).await;
 }
 
@@ -9705,7 +9705,7 @@ async fn a_creation_writes_the_records_beside_its_first_claim_in_the_real_store(
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool);
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     memory::a_creation_writes_the_records_beside_its_first_claim_in_one_act(&memory).await;
 }
 
@@ -10074,7 +10074,7 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     let sessions = DoltSessions::open(pool.clone());
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
@@ -10159,7 +10159,7 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
         ("bot:lisa", "Lisa"),

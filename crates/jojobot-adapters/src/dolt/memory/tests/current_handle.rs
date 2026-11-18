@@ -115,7 +115,8 @@ jojobot_domain::contract_parts!(tokio::test, current_handle_after_part:
 #[tokio::test]
 async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
     let pool = a_store_of_its_own("control").await;
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
 
     // Entities of one family share words, and the guard asks to be told apart.
     for n in 0..51 {
@@ -143,7 +144,7 @@ async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
         };
     }
 
-    let (checked, known) = compared_with_entity_wearing(&memory, &pool).await;
+    let (checked, known) = compared_with_entity_wearing(&dolt, &pool).await;
     assert!(
         known > 50,
         "the corpus should hold more than 50 entities, it holds {known}"
@@ -156,8 +157,7 @@ async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
     let mut tx = pool.begin().await.expect("a transaction");
     let missing = EntityId("person:contract-nobody".into());
     assert_eq!(
-        memory
-            .current_handle(&mut tx, &missing)
+        dolt.current_handle(&mut tx, &missing)
             .await
             .expect("current_handle answers"),
         missing,
@@ -192,7 +192,7 @@ async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
         .expect("the guard waves it through");
 
     let mut tx = pool.begin().await.expect("a transaction");
-    let known = memory.known(&mut tx).await.expect("the known rows read");
+    let known = dolt.known(&mut tx).await.expect("the known rows read");
     let badge = known
         .iter()
         .find(|e| e.id == now)
@@ -204,8 +204,7 @@ async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
         "the fixture itself should resolve the badge to the new handle",
     );
     assert_eq!(
-        memory
-            .current_handle(&mut tx, &EntityId(badge))
+        dolt.current_handle(&mut tx, &EntityId(badge))
             .await
             .expect("current_handle answers"),
         now,

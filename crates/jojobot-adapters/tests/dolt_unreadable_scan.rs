@@ -38,7 +38,7 @@ async fn a_row_the_store_cannot_scan_is_named_and_the_others_are_served() {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     for handle in ["thing:alpha", "thing:gamma", "thing:delta"] {
         thing(&memory, handle).await;
     }

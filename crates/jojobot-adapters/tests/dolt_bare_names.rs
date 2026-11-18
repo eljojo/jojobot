@@ -2,7 +2,6 @@
 //! store: no link row is written for it, on a capture or on an edit.
 
 use jiff::civil::date;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{booted, shared_database};
 use jojobot_domain::memory::EntityId;
@@ -31,7 +30,7 @@ async fn a_bare_line_name_is_refused_without_a_dangling_link() {
     let pool = shared_database("bare_line_name").await.expect("database");
     migrate::run(&pool).await.expect("schema");
     booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     memory
         .declare_type(
             DeclaredType::new(

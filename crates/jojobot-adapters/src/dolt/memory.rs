@@ -1809,76 +1809,6 @@ impl DoltMemory {
         Ok(self.assemble(tx, &rows).await?.pop())
     }
 
-    /// **A creation, in a transaction its caller owns.** The caller commits it only
-    /// when this answers `Written`. [`add_entity`](Memory::add_entity) is that, and so
-    /// is the creation that writes its own first claim before it commits.
-    async fn create_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        new: NewEntity,
-    ) -> Result<Guarded<Entity>, MemoryError> {
-        let index = self.known(tx).await?;
-        let parent = self.row_parent(tx, new.parent.as_ref()).await?;
-        if let guard::Decision::Block(candidates) = guard::decide_creating(
-            &new.id,
-            &new.labels(),
-            parent.as_ref(),
-            &index,
-            new.override_token.as_deref(),
-            new.override_reason.as_deref(),
-        ) {
-            return Ok(Guarded::Blocked {
-                attempted: new.id,
-                candidates,
-            });
-        }
-        let entity = Entity {
-            folded_names: Vec::new(),
-            kind: new.id.kind().expect("a validated id has a kind"),
-            id: new.id,
-            name: new.name.trim().to_string(),
-            aliases: new.aliases.iter().map(|a| a.trim().to_string()).collect(),
-            source: new.source.trim().to_string(),
-            crm: new.crm.map(|c| c.trim().to_string()),
-            parent,
-            boot: new.boot,
-            merged_into: None,
-            badge: None,
-            archived: None,
-        };
-        // The entity this one sits under must already exist, and must not be
-        // this one. Screened after the record is assembled because a
-        // self-parenting block reports the write itself.
-        if let Some(parent) = &entity.parent
-            && let guard::Decision::Block(candidates) =
-                guard::decide_parent(&entity, parent, &index)
-        {
-            return Ok(Guarded::Blocked {
-                attempted: parent.clone(),
-                candidates,
-            });
-        }
-        // **Stored as the badge the parent wears, never the handle it was
-        // named with** (rule 268). The check above already found it, so
-        // `resolve` cannot miss here. Kept apart from `entity`, which still
-        // carries the handle the caller sent and is served back exactly as
-        // written.
-        let stored = self.stored_form(tx, &entity).await?;
-        let badge = write_entity(
-            tx,
-            &self.draw,
-            &stored,
-            &self.clock,
-            self.journal(),
-            new.session.as_deref(),
-        )
-        .await?;
-        Ok(Guarded::Written(Entity {
-            badge: Some(badge),
-            ..entity
-        }))
-    }
-
     /// **A merge in a transaction its caller owns.** The caller commits it only
     /// when this answers `Ok`. [`merge`](Memory::merge) is that, and so is the
     /// merge that writes a claim in the same act.
@@ -4765,7 +4695,7 @@ fn entity_from(row: &sqlx::mysql::MySqlRow, aliases: Vec<String>) -> Result<Enti
             .map_err(store)?
             .map(EntityId),
         // **Read, never written from here.** A badge is minted by
-        // `write_entity` and carried across every rewrite; this is the read
+        // `project_entity_row` and carried across every rewrite; this is the read
         // that lets the layer above resolve a mention both ways.
         badge: row.try_get::<Option<String>, _>("badge").map_err(store)?,
         archived: {
@@ -4777,7 +4707,7 @@ fn entity_from(row: &sqlx::mysql::MySqlRow, aliases: Vec<String>) -> Result<Enti
                 .map_err(store)?
                 .and_then(|stamp| stamp.parse().ok());
             // **Both halves or neither.** A row carrying one without the
-            // other is damage no caller's write can produce — `write_entity`
+            // other is damage no caller's write can produce — `project_entity_row`
             // always sets them together — so it reads as not archived rather
             // than inventing the missing half.
             reason.zip(at).map(|(reason, at)| Archived { reason, at })
@@ -5035,9 +4965,9 @@ impl jojobot_domain::memory::merge::MergeReads for DoltFoldReads<'_, '_> {
 #[async_trait]
 impl Memory for DoltMemory {
     async fn add_entity(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
-        validate_new_entity(&new)?;
         let mut tx = self.pool.begin().await.map_err(store)?;
-        let created = self.create_in(&mut tx, new).await?;
+        let seam = self.entity_seam().await?;
+        let created = self.create_decided_in(&mut tx, &seam, new).await?;
         if let Guarded::Written(entity) = &created {
             super::requests::commit(tx, &self.clock, || {
                 serde_json::json!({ "handle": entity.id.to_string() }).to_string()
@@ -5070,12 +5000,12 @@ impl Memory for DoltMemory {
             }
             validate_new_fact_in(&self.own_kinds().await?, record)?;
         }
-        validate_new_entity(&new)?;
         validate_new_fact_in(&self.own_kinds().await?, &first)?;
         // **One transaction for both writes.** A refusal or a block of the claim
         // returns before the commit, so the entity is never stored without it.
         let mut tx = self.pool.begin().await.map_err(store)?;
-        let entity = match self.create_in(&mut tx, new).await? {
+        let seam = self.entity_seam().await?;
+        let entity = match self.create_decided_in(&mut tx, &seam, new).await? {
             Guarded::Written(entity) => entity,
             Guarded::Blocked {
                 attempted,
@@ -5476,7 +5406,7 @@ impl Memory for DoltMemory {
         // **A straight primary-key rewrite, never delete-then-insert.**
         // Every other column — the badge above all — rides along untouched:
         // nothing here asks "what was this row's badge" the way
-        // `write_entity`'s REPLACE would if handed a row that already
+        // `project_entity_row`'s REPLACE would if handed a row that already
         // carries the new id, which is exactly the shape that would mint a
         // fresh one and sever it from everything the old one wore.
         sqlx::query("UPDATE entity SET id = ?, kind = ?, parent = ? WHERE id = ?")
@@ -7428,34 +7358,13 @@ async fn mint_badge(tx: &mut Transaction<'_, MySql>, draw: &Draw) -> Result<Stri
         .ok_or_else(|| MemoryError::Store("no free entity badge could be drawn".into()))
 }
 
-/// **Hands back the badge the row wears afterwards**, so the caller's copy of
-/// the entity says what the row says. A receipt carrying no badge while the row
-/// wears one is the two halves disagreeing about the same record.
-async fn write_entity(
-    tx: &mut Transaction<'_, MySql>,
-    draw: &Draw,
-    entity: &Entity,
-    clock: &Clock,
-    journal: entity_events::Journal,
-    session: Option<&str>,
-) -> Result<String, MemoryError> {
-    let (badge, existed) = write_entity_row(tx, draw, entity, clock, session).await?;
-    // **Create, update, archive and restore all end here**, so the object's event
-    // is emitted once, for the row as the write left it.
-    let change = if existed {
-        entity_events::Change::Revised
-    } else {
-        entity_events::Change::Created
-    };
-    entity_events::emit_object_write(tx, &entity.id, change, clock, journal, session).await?;
-    Ok(badge)
-}
-
-/// **The row of an entity and the version kept for it, with no event.** A boot
-/// pass that gives a row to a handle calls this and not [`write_entity`], so it
-/// cannot emit whatever job it runs in: a pass that emitted would make the claims
-/// import skip. Hands back the badge and whether the row was there before.
-async fn write_entity_row(
+/// **The row of an entity and the version kept for it, with no event**: the
+/// projection of an object the claims State decided. A boot pass that gives a row
+/// to a handle calls it too, and emits nothing, so it cannot emit whatever job it
+/// runs in: a pass that emitted would make the claims import skip. A row that is
+/// not there yet takes the badge its entity carries, else a drawn one. Hands back
+/// the badge and whether the row was there before.
+async fn project_entity_row(
     tx: &mut Transaction<'_, MySql>,
     draw: &Draw,
     entity: &Entity,
@@ -7487,7 +7396,10 @@ async fn write_entity_row(
         .map_err(store)?;
     let badge = match held.flatten() {
         Some(already) => already,
-        None => mint_badge(tx, draw).await?,
+        None => match &entity.badge {
+            Some(decided) => decided.clone(),
+            None => mint_badge(tx, draw).await?,
+        },
     };
     sqlx::query(
         "REPLACE INTO entity (id, kind, name, source, crm, parent, boot, prose, badge, \
@@ -7826,7 +7738,10 @@ impl DoltMemory {
                 .map_err(|_| unreadable("an app write's receipt cannot be read"))?;
             return Ok(AppOutcome::Repeat(receipt));
         }
-        let entity = match self.create_in(&mut tx, event.entity.clone()).await? {
+        let entity = match self
+            .create_decided_in(&mut tx, &seam, event.entity.clone())
+            .await?
+        {
             Guarded::Written(entity) => entity,
             Guarded::Blocked {
                 attempted,

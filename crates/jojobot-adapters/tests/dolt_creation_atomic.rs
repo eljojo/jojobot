@@ -8,7 +8,6 @@
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact, Provenance};
 use sqlx::MySqlPool;
@@ -47,7 +46,7 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
     let pool = migrated_database(&server, "creationatomic")
         .await
         .expect("a database of its own");
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");

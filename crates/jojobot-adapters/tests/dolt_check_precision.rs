@@ -3,7 +3,6 @@
 //! which thing a handle meant when a merge landed, and which sources are checked.
 
 use jiff::civil::date;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt::storage_check::DoltStorageCheck;
 use jojobot_adapters::testing::shared_database;
@@ -11,17 +10,17 @@ use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact, Override};
 use jojobot_domain::request::{Request, RequestId, Scope, armed, digest_of, within};
 use jojobot_domain::storage_check::{StorageCheck, StorageClass};
 
-async fn a_store(label: &str) -> (sqlx::MySqlPool, DoltMemory) {
+async fn a_store(label: &str) -> (sqlx::MySqlPool, jojobot_adapters::fold::Folded) {
     let pool = shared_database(label).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
     (pool, memory)
 }
 
-async fn thing(memory: &DoltMemory, handle: &str, name: &str) -> EntityId {
+async fn thing(memory: &jojobot_adapters::fold::Folded, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
     memory
         .add_entity(NewEntity::new(id.clone(), name, "fixture"))
@@ -61,7 +60,9 @@ async fn found(pool: &sqlx::MySqlPool, class: StorageClass) -> (u64, Vec<String>
 
 /// A merge made as the verb makes it under a request id, so the store holds its
 /// receipt: person:skinner folded into person:krusty.
-async fn a_merge_under_a_request_id(label: &str) -> (sqlx::MySqlPool, DoltMemory) {
+async fn a_merge_under_a_request_id(
+    label: &str,
+) -> (sqlx::MySqlPool, jojobot_adapters::fold::Folded) {
     let (pool, memory) = a_store(label).await;
     let bot = thing(&memory, "bot:sigma", "Sigma").await;
     let kept = thing(&memory, "person:krusty", "Krusty").await;
@@ -73,11 +74,9 @@ async fn a_merge_under_a_request_id(label: &str) -> (sqlx::MySqlPool, DoltMemory
         digest: digest_of("{}"),
     });
     // A write under a request id runs as a job of the writer, which the fold owns.
-    let served =
-        jojobot_adapters::fold::Folded::new(std::sync::Arc::new(DoltMemory::open(pool.clone())));
     within(
         scope,
-        armed(served.merge(
+        armed(memory.merge(
             &gone,
             &kept,
             Some("filed twice"),
@@ -88,7 +87,6 @@ async fn a_merge_under_a_request_id(label: &str) -> (sqlx::MySqlPool, DoltMemory
     )
     .await
     .expect("the merge lands");
-    drop(served);
     (pool, memory)
 }
 

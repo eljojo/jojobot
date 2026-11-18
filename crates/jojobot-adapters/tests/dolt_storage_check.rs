@@ -39,7 +39,7 @@ async fn a_store_with_two_real_merges(label: &str) -> (Scratch, Dolt, sqlx::MySq
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     thing(&memory, "bot:sigma", "Sigma").await;
     for (kept, kept_name, gone, gone_name) in [
         ("person:krusty", "Krusty", "person:skinner", "Skinner"),
@@ -374,7 +374,7 @@ async fn the_check_over_a_large_store_does_not_test_every_claim_against_every_th
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     for n in 0..700 {
         let id = EntityId(format!("thing:{}", word(n)));
         memory

@@ -142,7 +142,7 @@ async fn a_handle_spelled_with_a_capital_does_not_read_the_thing_the_lower_case_
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
 
     let lower = EntityId("thing:kettle".into());
     memory

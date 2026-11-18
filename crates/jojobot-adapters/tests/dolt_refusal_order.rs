@@ -27,7 +27,7 @@ async fn dolt_still_names_a_missing_subject_before_it_judges_a_malformed_write()
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let memory = DoltMemory::open(pool);
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     let answer = contract::a_setting_with_no_value_on_a_missing_subject(&memory).await;
     store.stop().await;
     match answer {
@@ -47,7 +47,7 @@ async fn dolt_judges_two_missing_names_in_the_decided_order() {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let memory = DoltMemory::open(pool);
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     contract::a_missing_subject_is_refused_before_a_missing_edge_object(&memory).await;
     contract::a_missing_edge_object_is_refused_before_a_missing_ref(&memory).await;
     contract::a_missing_ref_is_refused_before_a_missing_reference_field(&memory).await;

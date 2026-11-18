@@ -38,7 +38,7 @@ async fn statements_of_a_fill(store: &Dolt, name: &str, things: usize) -> i64 {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     let ids: Vec<EntityId> = (0..things)
         .map(|n| {
             let slug = format!("contract-fill-{n}");

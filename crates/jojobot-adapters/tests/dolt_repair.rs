@@ -13,17 +13,17 @@ use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::{EntityId, Guarded, Memory, NewEntity, NewFact};
 use jojobot_domain::storage_check::{StorageCheck, StorageClass};
 
-async fn a_store(label: &str) -> (sqlx::MySqlPool, DoltMemory) {
+async fn a_store(label: &str) -> (sqlx::MySqlPool, jojobot_adapters::fold::Folded) {
     let pool = shared_database(label).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
     (pool, memory)
 }
 
-async fn thing(memory: &DoltMemory, handle: &str, name: &str) -> EntityId {
+async fn thing(memory: &jojobot_adapters::fold::Folded, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
     let new = NewEntity::new(id.clone(), name, "fixture");
     // Two things may wear one slug under two kinds; the screen asks the caller to

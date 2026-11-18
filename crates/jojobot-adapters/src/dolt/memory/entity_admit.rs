@@ -12,8 +12,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::claims::entity_write::{
-    ArchiveRequest, EntityRefusal, ProseRequest, entity_named, prepare_archive, prepare_restore,
-    prepare_set_prose, prepare_update_entity,
+    ArchiveRequest, EntityRefusal, ProseRequest, entity_named, prepare_add_entity, prepare_archive,
+    prepare_restore, prepare_set_prose, prepare_update_entity,
 };
 use jojobot_domain::log::claims::import::live;
 use jojobot_domain::log::claims::{ClaimEvent, ObjectBody};
@@ -52,13 +52,27 @@ impl DoltMemory {
         // **The events carry the stamp the write's own version row took**, so the
         // State and the store date one write alike.
         let mut at = at;
+        // A thing made in this batch is not in the State yet: its handle is the one
+        // the batch binds to it.
+        let bound: std::collections::BTreeMap<&ObjectId, &str> = events
+            .iter()
+            .filter_map(|event| match event {
+                ClaimEvent::AddressBound { object, address } => Some((object, address.as_str())),
+                _ => None,
+            })
+            .collect();
         for event in &events {
-            if let ClaimEvent::ObjectRevised { object, body } = event {
-                let entity = seam
-                    .read_claims(|state| row_of(state.handle(object), body))
-                    .ok_or_else(|| {
-                        MemoryError::Store("an admitted object wears no handle".to_string())
-                    })?;
+            if let ClaimEvent::ObjectRevised { object, body }
+            | ClaimEvent::ObjectCreated { object, body } = event
+            {
+                let handle = seam.read_claims(|state| state.handle(object)).or_else(|| {
+                    bound
+                        .get(object)
+                        .map(|address| EntityId((*address).to_string()))
+                });
+                let entity = row_of(handle, body).ok_or_else(|| {
+                    MemoryError::Store("an admitted object wears no handle".to_string())
+                })?;
                 // **The page is the object's, so the row takes it before the version
                 // is kept**, which reads the row back.
                 sqlx::query("UPDATE entity SET prose = ? WHERE id = ?")
@@ -67,7 +81,7 @@ impl DoltMemory {
                     .execute(&mut **tx)
                     .await
                     .map_err(store)?;
-                write_entity_row(tx, &self.draw, &entity, &self.clock, session).await?;
+                project_entity_row(tx, &self.draw, &entity, &self.clock, session).await?;
                 let stamped: Option<String> = sqlx::query_scalar(
                     "SELECT written_at FROM entity_write WHERE entity = ? \
                      ORDER BY ordinal DESC LIMIT 1",
@@ -154,6 +168,36 @@ impl DoltMemory {
             .map_err(store)?;
         }
         Ok(edited)
+    }
+
+    /// **A creation, in a transaction its caller owns.** The caller commits it only
+    /// when this answers `Written`. The identity is drawn free in this transaction,
+    /// the domain decides, and the row is written from the object it admitted.
+    pub(super) async fn create_decided_in(
+        &self,
+        tx: &mut Transaction<'_, MySql>,
+        seam: &Arc<Seam>,
+        new: NewEntity,
+    ) -> Result<Guarded<Entity>, MemoryError> {
+        let key = ObjectId(mint_badge(tx, &self.draw).await?);
+        let at = self.clock.now();
+        let (events, entity) = match seam.read_claims(|state| prepare_add_entity(state, &new, &key))
+        {
+            Ok(decided) => decided,
+            Err(EntityRefusal::Blocked {
+                attempted,
+                candidates,
+            }) => {
+                return Ok(Guarded::Blocked {
+                    attempted: EntityId(attempted),
+                    candidates,
+                });
+            }
+            Err(refused) => return Err(refused.error()),
+        };
+        self.write_entity_events(tx, seam, events, at, new.session.as_deref())
+            .await?;
+        Ok(Guarded::Written(entity))
     }
 
     pub(super) async fn archive_on_the_log(

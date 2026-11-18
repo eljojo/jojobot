@@ -842,27 +842,6 @@ impl DoltMemory {
         }
     }
 
-    /// **The entity as its row stores it**: the parent resolved back to the key
-    /// the row holds, so a write of the row never turns a badge-keyed parent
-    /// back into a handle.
-    pub(super) async fn stored_form(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        entity: &Entity,
-    ) -> Result<Entity, MemoryError> {
-        let Some(parent) = &entity.parent else {
-            return Ok(entity.clone());
-        };
-        let key = self
-            .resolve(tx, parent)
-            .await?
-            .map_or_else(|| parent.clone(), |(key, _)| key);
-        Ok(Entity {
-            parent: Some(key),
-            ..entity.clone()
-        })
-    }
-
     /// **The handle of the row an edit, an archive, a restore or a parent
     /// names**: a member's number is the member that holds it, and every other
     /// name is kept as sent, a former handle included, which these writes refuse.

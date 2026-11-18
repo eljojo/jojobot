@@ -17,10 +17,10 @@ use jojobot_domain::memory::{
 use sqlx::MySqlPool;
 
 /// A database of its own on the shared store: its pool and the memory over it.
-async fn store_of(name: &str) -> (MySqlPool, DoltMemory) {
+async fn store_of(name: &str) -> (MySqlPool, jojobot_adapters::fold::Folded) {
     let pool = shared_database(name).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");

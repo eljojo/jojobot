@@ -288,10 +288,21 @@ pub async fn import_claims_now(pool: &sqlx::MySqlPool) {
 /// imported now, and the fold answers a write through the writer that holds them.
 /// A case calls this after it has written what the State must know.
 pub async fn writer_over(pool: &sqlx::MySqlPool) -> crate::fold::Folded {
+    writer_over_store(
+        pool,
+        std::sync::Arc::new(crate::dolt::memory::DoltMemory::open(pool.clone()).journaled()),
+    )
+    .await
+}
+
+/// **The same writer, over a journaled store the case holds too**, for a case that
+/// writes through the fold and reads or repairs through the store's own methods.
+pub async fn writer_over_store(
+    pool: &sqlx::MySqlPool,
+    store: std::sync::Arc<crate::dolt::memory::DoltMemory>,
+) -> crate::fold::Folded {
     import_claims_now(pool).await;
-    let folded = crate::fold::Folded::new(std::sync::Arc::new(
-        crate::dolt::memory::DoltMemory::open(pool.clone()).journaled(),
-    ));
+    let folded = crate::fold::Folded::new(store);
     folded.rebuild().await.expect("the image fills");
     folded
 }

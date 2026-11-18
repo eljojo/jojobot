@@ -16,7 +16,8 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("schema");
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("kinds");
@@ -62,7 +63,7 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
         sqlx::query("INSERT INTO session (id, sid, bot, focus, started_at, state) VALUES (?, 'run-alpha', ?, 'writing', '2026-10-01T00:00:00Z', 'wrapped')")
             .bind(id).bind(bot).execute(&pool).await.expect("session row");
     }
-    let key = memory
+    let key = dolt
         .resolve(&mut pool.begin().await.expect("tx"), &bart)
         .await
         .expect("resolve")
@@ -110,7 +111,7 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
             .execute(&pool)
             .await
             .expect("beta order");
-        let imported = memory.import_rows().await.expect("import rows");
+        let imported = dolt.import_rows().await.expect("import rows");
         let imported_bot = imported
             .rows
             .facts
@@ -125,16 +126,14 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
         let other = expected != bart.as_str();
         let mut tx = pool.begin().await.expect("tx");
         assert_eq!(
-            memory
-                .another_bots_claim(&mut tx, &key, &thought.id, &key)
+            dolt.another_bots_claim(&mut tx, &key, &thought.id, &key)
                 .await
                 .expect("single reader"),
             other,
             "single reader: {state}, {alpha_time}, {beta_time}"
         );
         assert_eq!(
-            memory
-                .fill_writers_in(&mut tx, &thread)
+            dolt.fill_writers_in(&mut tx, &thread)
                 .await
                 .expect("thread writers"),
             vec![EntityId(expected.into())],
@@ -288,7 +287,8 @@ async fn a_claim_written_thousands_of_times_is_read_by_its_address_in_linear_tim
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
@@ -316,7 +316,7 @@ async fn a_claim_written_thousands_of_times_is_read_by_its_address_in_linear_tim
         .expect("the guard waves it through");
 
     let mut tx = pool.begin().await.expect("a transaction");
-    let (key, _) = memory
+    let (key, _) = dolt
         .resolve(&mut tx, &subject)
         .await
         .expect("resolve ok")
@@ -348,7 +348,7 @@ async fn a_claim_written_thousands_of_times_is_read_by_its_address_in_linear_tim
 
     let address = FactAddress::new(key.clone(), claim.id.clone());
     let started = std::time::Instant::now();
-    let read = memory
+    let read = dolt
         .fact_projected(&mut tx, &address)
         .await
         .expect("the substrate projects one");
@@ -364,7 +364,7 @@ async fn a_claim_written_thousands_of_times_is_read_by_its_address_in_linear_tim
     );
 
     let started = std::time::Instant::now();
-    let touched = memory
+    let touched = dolt
         .touched_moments(&mut tx, &key, std::slice::from_ref(&claim.id))
         .await
         .expect("the moments read");
@@ -401,7 +401,8 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
         .await
         .expect("the kinds are seeded");
 
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
     let first = EntityId::person("person:contract-badge-collision-holder");
     memory
         .add_entity(NewEntity::new(first.clone(), "First", "contract-fixture"))
@@ -411,7 +412,7 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
         .expect("the guard waves it through");
 
     let mut tx = pool.begin().await.expect("a transaction");
-    let known = memory.known(&mut tx).await.expect("the known rows read");
+    let known = dolt.known(&mut tx).await.expect("the known rows read");
     tx.commit().await.expect("the read commits");
     let taken = known
         .iter()
@@ -475,7 +476,8 @@ async fn a_badge_draw_that_never_frees_gives_up_rather_than_duplicating() {
         .await
         .expect("the kinds are seeded");
 
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
     let first = EntityId::person("person:contract-badge-collision-blocker");
     memory
         .add_entity(NewEntity::new(first.clone(), "First", "contract-fixture"))
@@ -485,7 +487,7 @@ async fn a_badge_draw_that_never_frees_gives_up_rather_than_duplicating() {
         .expect("the guard waves it through");
 
     let mut tx = pool.begin().await.expect("a transaction");
-    let known = memory.known(&mut tx).await.expect("the known rows read");
+    let known = dolt.known(&mut tx).await.expect("the known rows read");
     tx.commit().await.expect("the read commits");
     let taken = known
         .iter()
@@ -595,7 +597,7 @@ async fn a_key_held_by_an_unstamped_write_has_no_age() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
+    let memory = crate::testing::writer_over(&pool).await;
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
@@ -676,7 +678,7 @@ async fn a_key_write_with_no_pointer_names_no_run() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
+    let memory = crate::testing::writer_over(&pool).await;
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
@@ -740,7 +742,7 @@ async fn a_key_write_is_read_once_when_two_runs_share_a_sid() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
+    let memory = crate::testing::writer_over(&pool).await;
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
@@ -2087,7 +2089,8 @@ async fn forwarding_rows_that_loop_are_listed_and_left_by_the_link_pass() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
@@ -2111,10 +2114,7 @@ async fn forwarding_rows_that_loop_are_listed_and_left_by_the_link_pass() {
             .expect("the forward is written");
     }
 
-    let report = memory
-        .migrate_forwarded_links()
-        .await
-        .expect("the pass runs");
+    let report = dolt.migrate_forwarded_links().await.expect("the pass runs");
     assert_eq!(report.repointed, 0, "a loop repoints nothing: {report:?}");
     assert_eq!(
         report.skipped.len(),
@@ -2129,7 +2129,7 @@ async fn forwarding_rows_that_loop_are_listed_and_left_by_the_link_pass() {
         "{report:?}"
     );
     assert!(
-        !memory
+        !dolt
             .migrate_forwarded_links()
             .await
             .expect("a second pass runs")
@@ -2968,7 +2968,8 @@ async fn a_chain_of_merges_left_in_place_reads_like_the_chain_moved() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
@@ -3026,8 +3027,7 @@ async fn a_chain_of_merges_left_in_place_reads_like_the_chain_moved() {
     let mut keys = Vec::new();
     for handle in [&last, &middle, &first] {
         keys.push(
-            memory
-                .resolve(&mut tx, handle)
+            dolt.resolve(&mut tx, handle)
                 .await
                 .expect("resolve ok")
                 .expect("the thing exists")

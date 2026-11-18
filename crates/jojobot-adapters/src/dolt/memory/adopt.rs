@@ -24,7 +24,7 @@ use std::collections::BTreeSet;
 
 use jojobot_domain::memory::{Boot, Entity, EntityId, MemoryError};
 
-use super::{DoltMemory, store, write_entity_row};
+use super::{DoltMemory, project_entity_row, store};
 
 /// What the pass did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -125,7 +125,7 @@ impl DoltMemory {
             let mut tx = self.pool.begin().await.map_err(store)?;
             // The row only: this is a boot pass and never emits (rule c).
             let (badge, _) =
-                write_entity_row(&mut tx, &self.draw, &entity, &self.clock, None).await?;
+                project_entity_row(&mut tx, &self.draw, &entity, &self.clock, None).await?;
             Self::rekey_adopted(&mut tx, id.as_str(), &badge).await?;
             tx.commit().await.map_err(store)?;
             report.adopted.push(id);

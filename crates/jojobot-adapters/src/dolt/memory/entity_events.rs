@@ -45,8 +45,6 @@ impl Journal {
 
 /// What a writer did to the row, and so which events follow.
 pub(super) enum Change<'a> {
-    /// The row did not exist before: the object is created and its handle bound.
-    Created,
     /// The row was rewritten under the same handle.
     Revised,
     /// The row now answers to a new handle: the old one is retired and the new
@@ -127,7 +125,6 @@ pub(super) async fn emit_object_write(
         taken_in: None,
     };
     let change = match change {
-        Change::Created => EntityChange::Created,
         Change::Revised => EntityChange::Revised,
         Change::Renamed { from, day } => EntityChange::Renamed {
             from: from.as_str(),

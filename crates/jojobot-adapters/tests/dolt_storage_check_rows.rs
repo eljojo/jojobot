@@ -29,7 +29,7 @@ async fn a_store_with_a_derived_claim(label: &str) -> (Scratch, Dolt, sqlx::MySq
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     for (handle, name) in [("person:krusty", "Krusty"), ("person:skinner", "Skinner")] {
         memory
             .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
@@ -264,7 +264,7 @@ async fn rows_under_one_dangling_value_are_counted_as_rows() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_claim_derived_from_a_merged_in_claim_by_its_served_id_is_not_dangling() {
     let (_scratch, _server, pool) = a_store_with_a_derived_claim("storage-check-merged").await;
-    let memory = DoltMemory::open(pool.clone());
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
     let survivor = EntityId("person:krusty".into());
     memory
         .add_entity(NewEntity::new(
