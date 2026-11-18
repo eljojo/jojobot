@@ -330,8 +330,12 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
     let (_scratch, mut server, memory, writer, pool) = world("claim-events-merge").await;
     let homer = EntityId("person:homer".into());
     let marge = EntityId("person:marge".into());
-    DoltMemory::open(pool.clone())
-        .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
+    let (adding, new) = (
+        memory.clone(),
+        NewEntity::new(marge.clone(), "Marge", "fixture"),
+    );
+    writer
+        .run(async move { adding.add_entity(new).await })
         .await
         .expect("add")
         .written()
@@ -487,8 +491,12 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
     let (_scratch, mut server, memory, writer, pool) = world("claim-events-pointer").await;
     let homer = EntityId("person:homer".into());
     let marge = EntityId("person:marge".into());
-    DoltMemory::open(pool.clone())
-        .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
+    let (adding, new) = (
+        memory.clone(),
+        NewEntity::new(marge.clone(), "Marge", "fixture"),
+    );
+    writer
+        .run(async move { adding.add_entity(new).await })
         .await
         .expect("add")
         .written()
@@ -841,8 +849,12 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
     let homer = EntityId("person:homer".into());
     let marge = EntityId("person:marge".into());
     let sigma = EntityId("bot:sigma".into());
-    DoltMemory::open(pool.clone())
-        .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
+    let (adding, new) = (
+        memory.clone(),
+        NewEntity::new(marge.clone(), "Marge", "fixture"),
+    );
+    writer
+        .run(async move { adding.add_entity(new).await })
         .await
         .expect("add")
         .written()

@@ -1,6 +1,5 @@
 use super::*;
 use crate::dolt::memory::DoltMemory;
-use crate::fold::Folded;
 use crate::testing::{Scratch, free_port, migrated_database, start_unhurried};
 use jojobot_domain::memory::{Memory, NewEntity, NewFact};
 use jojobot_domain::request::{Request, Scope, armed, within};
@@ -22,7 +21,6 @@ async fn a_calls_fill_does_not_fill_a_newer_attempt() {
         .unwrap()
         .written()
         .unwrap();
-    let memory = Folded::new(Arc::new(memory));
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     let seam = ledger.seam().await.unwrap();
     let scope = Scope::new(Request {
@@ -129,8 +127,15 @@ async fn a_late_finish_does_not_complete_an_expired_part() {
                 .unwrap(),
         )
     };
-    let memory = DoltMemory::open(pool.clone()).on_clock(clock(0));
-    jojobot_domain::memory::kinds::seed(&memory).await.unwrap();
+    let dolt = Arc::new(
+        DoltMemory::open(pool.clone())
+            .on_clock(clock(0))
+            .journaled(),
+    );
+    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
+        .await
+        .unwrap();
+    let memory = crate::testing::writer_over_store(&pool, dolt).await;
     let bot = EntityId("bot:alpha".into());
     let subject = EntityId("thing:beta".into());
     for (id, name) in [(&bot, "Alpha"), (&subject, "Beta")] {
@@ -141,8 +146,6 @@ async fn a_late_finish_does_not_complete_an_expired_part() {
             .written()
             .unwrap();
     }
-    crate::testing::import_claims_now(&pool).await;
-    let memory = Folded::new(Arc::new(memory));
     let ledger = DoltRequests::new(pool.clone())
         .with_writer(memory.writer())
         .on_clock(clock(0));
@@ -222,8 +225,6 @@ async fn a_bots_identity_is_served_from_the_state_with_the_entity_tables_unreach
         .unwrap()
         .written()
         .unwrap();
-    crate::testing::import_claims_now(&pool).await;
-    let memory = Folded::new(Arc::new(memory));
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     ledger.seam().await.unwrap();
     let key = {

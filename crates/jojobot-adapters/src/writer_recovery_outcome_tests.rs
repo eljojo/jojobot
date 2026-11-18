@@ -153,6 +153,7 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
     jojobot_domain::memory::kinds::seed(&*native)
         .await
         .expect("kinds");
+    let seeding = crate::testing::writer_over(&pool).await;
     let date = jiff::civil::date(2026, 9, 1);
     let mut seeded = Vec::new();
     for name in [
@@ -160,13 +161,13 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
     ] {
         let id = EntityId(format!("topic:{name}"));
         let new = NewEntity::new(id.clone(), name, "writer-recovery");
-        let mut added = native.add_entity(new.clone()).await.expect("entity");
+        let mut added = seeding.add_entity(new.clone()).await.expect("entity");
         if let jojobot_domain::memory::Guarded::Blocked {
             attempted,
             candidates,
         } = added
         {
-            added = native
+            added = seeding
                 .add_entity(NewEntity {
                     override_token: Some(jojobot_domain::memory::guard::override_token(
                         &attempted,
@@ -185,7 +186,7 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
             "{id}: {added:?}"
         );
         for number in 0..10 {
-            native
+            seeding
                 .capture(state(NewFact::about(
                     id.clone(),
                     format!("{name} {number}"),
@@ -198,7 +199,7 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
         }
         seeded.push(id);
     }
-    crate::testing::import_claims_now(&pool).await;
+    drop(seeding);
     let served = Arc::new(DoltMemory::open(pool.clone()).journaled());
     let counted = Arc::new(Counted::new(served));
     let writer = crate::writer::Writer::default();
@@ -344,14 +345,16 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
     let pool = migrated_database(&server, "fence_drop")
         .await
         .expect("schema");
-    let native = Arc::new(DoltMemory::open(pool));
-    jojobot_domain::memory::kinds::seed(&*native)
+    let native = Arc::new(DoltMemory::open(pool.clone()).journaled());
+    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("kinds");
+    crate::testing::import_claims_now(&pool).await;
     let date = jiff::civil::date(2026, 9, 1);
     let id = EntityId("topic:alpha".into());
 
     let first = crate::writer::Writer::default();
+    crate::testing::open_seam(&first, &pool).await;
     let image = Arc::new(Folded::new(native.clone()).with_writer(first.clone()));
     image.rebuild().await.expect("published rail");
     let indexed = crate::search::IndexedMemory::with_writer(image, first.clone())
@@ -389,6 +392,7 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
     drop(first);
 
     let second = crate::writer::Writer::default();
+    crate::testing::open_seam(&second, &pool).await;
     let fresh = Folded::new(native.clone()).with_writer(second);
     fresh.rebuild().await.expect("published rail");
     let mut taken = false;
