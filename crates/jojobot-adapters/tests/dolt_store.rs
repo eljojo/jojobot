@@ -3782,7 +3782,7 @@ async fn a_lease_renewal_moves_the_version_the_cache_keys_on() {
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
 
     let scratch = Scratch::new("lease_renewal_version");
-    let mut store = Dolt::start(&scratch.0, free_port())
+    let mut store = jojobot_adapters::testing::start_unhurried(&scratch.0, free_port())
         .await
         .expect("the store comes up");
     let pool = store
@@ -3901,7 +3901,7 @@ async fn a_renewed_role_merged_into_a_thing_is_found_by_its_renewed_lease_moment
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
 
     let scratch = Scratch::new("lease_renewal_merged");
-    let mut store = Dolt::start(&scratch.0, free_port())
+    let mut store = jojobot_adapters::testing::start_unhurried(&scratch.0, free_port())
         .await
         .expect("the store comes up");
     let pool = store
@@ -5401,86 +5401,6 @@ async fn session_write_summary_answers_the_real_store() {
     );
 
     let _ = entry;
-}
-
-/// TEMPORARY(9.3.6) `q-933-capture-witnesses-retire`: kept Commit-conflict race.
-/// 🚨 **A conflict is not a store failure, and the caller must be told
-/// which one happened.** Two concurrent captures on one bot's own home
-/// entity, nothing shared between them but that home — no drop, no edge,
-/// no capacity gate. Dolt's own optimistic concurrency rejects the second
-/// commit with SQLSTATE `40001`, and that must read back as
-/// [`MemoryError::Conflict`], never [`MemoryError::Store`]: the store
-/// answered correctly and promptly, and the two call for opposite advice.
-///
-/// **Against the real store on purpose.** The in-memory double takes one
-/// lock per write, so two "concurrent" calls against it simply run one
-/// after the other with no suspension between — there is no race for it to
-/// lose, so a case built on it would prove nothing about which branch this
-/// is. Real Dolt's own network I/O genuinely yields, so `tokio::join!`
-/// here is an actual race rather than a simulated one.
-#[tokio::test]
-async fn a_write_that_conflicts_with_another_is_told_apart_from_a_failed_store() {
-    let pool = shared_database("conflict_not_a_failure")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
-
-    let bot = EntityId("bot:conflict-not-a-failure".into());
-    memory
-        .add_entity(NewEntity::new(
-            bot.clone(),
-            "SoftwareApplication",
-            "contract-fixture",
-        ))
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("nothing collides");
-
-    // **Whether the two commits overlap is timing, which nothing here controls**,
-    // so the race is run again, a bounded number of times, until one commit really
-    // loses. The assertion is made only on an attempt that conflicted.
-    const ATTEMPTS: usize = 20;
-    let mut loser = None;
-    for attempt in 0..ATTEMPTS {
-        let a = memory.capture(NewFact::about(
-            bot.clone(),
-            format!("racer A, attempt {attempt}"),
-            date(2026, 7, 2),
-        ));
-        let b = memory.capture(NewFact::about(
-            bot.clone(),
-            format!("racer B, attempt {attempt}"),
-            date(2026, 7, 2),
-        ));
-        let (ra, rb) = tokio::join!(a, b);
-        // **Exactly one side of a conflicting race is the loser** — a case that
-        // asserted on a fixed side would be asserting on scheduling order. Whichever
-        // one failed must have failed with the right word.
-        match (ra, rb) {
-            (Ok(_), Err(e)) | (Err(e), Ok(_)) => {
-                loser = Some(e);
-                break;
-            }
-            (Ok(_), Ok(_)) => continue,
-            (Err(a), Err(b)) => {
-                panic!("both racers failed, which is not the shape this proves: {a:?} / {b:?}")
-            }
-        }
-    }
-    let loser = loser.unwrap_or_else(|| {
-        panic!(
-            "no commit conflicted in {ATTEMPTS} attempts, so there is nothing here for \
-             MemoryError::Conflict to be proven against"
-        )
-    });
-    assert!(
-        matches!(loser, MemoryError::Conflict),
-        "a write that lost a genuine commit-time race must read back as Conflict, not a bare \
-         store failure: {loser:?}"
-    );
 }
 
 /// TEMPORARY(9.3.6) `q-933-capture-witnesses-retire`: kept Last-slot race.
@@ -8072,6 +7992,7 @@ async fn dolt_gives_a_row_to_a_handle_whose_writes_outlived_its_record() {
         supplied_view(&retired, "Retired"),
         supplied_view(&still_supplied, "Shipped"),
     ]);
+    drop(memory_store);
     let writer = jojobot_adapters::testing::writer_over_knowing(&pool, shipped_both)
         .await
         .0;
@@ -8174,7 +8095,7 @@ async fn dolt_gives_a_row_to_a_handle_whose_writes_outlived_its_record() {
         );
     }
     // Read back through the port, as any thing is.
-    let claims = memory_store.recall(&retired).await.expect("recall reads");
+    let claims = dolt.recall(&retired).await.expect("recall reads");
     assert!(
         claims
             .iter()
@@ -8182,8 +8103,7 @@ async fn dolt_gives_a_row_to_a_handle_whose_writes_outlived_its_record() {
         "the claim reads back: {claims:?}"
     );
     assert_eq!(
-        memory_store
-            .fields(&retired)
+        dolt.fields(&retired)
             .await
             .expect("fields read")
             .get("answer")
