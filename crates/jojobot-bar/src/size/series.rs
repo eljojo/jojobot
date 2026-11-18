@@ -746,6 +746,7 @@ mod optional;
             ("observe/memory.rs", Some(3)),
             ("observe/mailboxes.rs", Some(3)),
             ("observe/sessions.rs", Some(4)),
+            ("observe/teachings.rs", Some(4)),
             ("search/decorators.rs", Some(4)),
             ("fold/claims_view.rs", Some(6)),
             ("dolt/mailboxes.rs", Some(7)),
@@ -755,6 +756,7 @@ mod optional;
             ("dolt/memory.rs", Some(9)),
             ("dolt/memory/writer.rs", Some(9)),
             ("dolt/requests.rs", Some(10)),
+            ("observe/requests.rs", Some(10)),
             ("provisioned.rs", Some(11)),
             ("fold/uncertain.rs", None),
             ("observe.rs", None),
@@ -785,6 +787,18 @@ mod optional;
             }
         }
         assert_eq!(held_by_entry(&series, &now), expected);
+        // The counts above come from the code under test, so a wrong count would
+        // agree with itself. These are counted by another method (`wc -l` less the
+        // gated lines, found with `awk`): three files with no test code, and one with
+        // a gated inline module (lines 1079 to 1271) and `#[cfg(test)] mod tests;`.
+        for (path, lines) in [
+            ("dolt/memory/adopt.rs", 135),
+            ("observe/teachings.rs", 44),
+            ("observe/requests.rs", 38),
+            ("provisioned.rs", 1079),
+        ] {
+            assert_eq!(now.get(&format!("{a}/{path}")), Some(&lines), "{path}");
+        }
         let fates: Vec<Fate> = series.retirements.iter().map(|e| e.fate).collect();
         let (delete, mv, unsettled) = (Fate::Delete, Fate::Move, Fate::Unsettled);
         assert_eq!(

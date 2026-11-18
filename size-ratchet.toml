@@ -59,7 +59,7 @@ step = "9.3.6"
 fate = "delete"
 
 [[retirement]]
-paths = ["crates/jojobot-adapters/src/observe/sessions.rs", "crates/jojobot-adapters/src/search/decorators.rs"]
+paths = ["crates/jojobot-adapters/src/observe/sessions.rs", "crates/jojobot-adapters/src/observe/teachings.rs", "crates/jojobot-adapters/src/search/decorators.rs"]
 step = "9.3.7"
 fate = "delete"
 
@@ -89,7 +89,7 @@ step = "9.3.6"
 fate = "unsettled"
 
 [[retirement]]
-paths = ["crates/jojobot-adapters/src/dolt/requests*"]
+paths = ["crates/jojobot-adapters/src/dolt/requests*", "crates/jojobot-adapters/src/observe/requests.rs"]
 step = "9.3.10"
 fate = "unsettled"
 
