@@ -13,10 +13,12 @@
 //! writer emits a claims event; a boot that went on after it failed would serve
 //! a state with no history, and the first emission would make the import skip
 //! for good. A transient failure heals on the restart, because nothing was
-//! appended. The case drops `entity_former_handle` after the schema migration
-//! that creates it has been recorded: the server comes up, the repair that
-//! reads the table fails and is logged, and the import cannot read it either,
-//! so the boot stops and says why.
+//! appended. The case drops `entity_alias` after the schema migration
+//! that creates it has been recorded: the server comes up and the storage
+//! check, which does not read that table, passes; the import cannot read it,
+//! so the boot stops and says why. A table the check also reads would stop the
+//! boot at the check first, which `boot_stops_when_the_storage_check_cannot_read`
+//! pins.
 //!
 //! **A test binary of its own.** `boot_store` seeds the process-wide kind set
 //! on success, and a case running beside this one would see it already
@@ -38,12 +40,13 @@ async fn boot_store_stops_when_the_claims_import_cannot_read_a_healthy_store() {
     let port = free_port();
 
     // Bring the store up once, apply the schema, then break one table the
-    // schema ledger will not know to repair on the next start.
+    // schema ledger will not know to repair on the next start. The import reads
+    // it and the storage check does not.
     let mut server = Dolt::start(&path, port).await.expect("the store comes up");
     migrate::run(server.pool())
         .await
         .expect("the schema applies");
-    sqlx::raw_sql("DROP TABLE entity_former_handle")
+    sqlx::raw_sql("DROP TABLE entity_alias")
         .execute(server.pool())
         .await
         .expect("the table this case means to remove is droppable");
@@ -51,10 +54,9 @@ async fn boot_store_stops_when_the_claims_import_cannot_read_a_healthy_store() {
 
     // A fresh boot against the same data directory — the shape of a real
     // restart. The schema ledger records the migration that created
-    // `entity_former_handle` as already applied, so this run's own
-    // `migrate::run` will not recreate it: `resolve_stale_pointer_columns`
-    // will hit a real "table doesn't exist"
-    // error, while every other pass reads tables that are still there.
+    // `entity_alias` as already applied, so this run's own `migrate::run` will not
+    // recreate it: the import will hit a real "table doesn't exist" error, while
+    // the storage check reads tables that are still there.
     let refused = match jojobot::wiring::boot_store(&path, port, Clock::Real).await {
         Ok(booted) => {
             let mut store = booted.store;
