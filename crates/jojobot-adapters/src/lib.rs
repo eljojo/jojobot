@@ -20,6 +20,7 @@ pub use claims_patch::report_must;
 pub mod deferred_counts;
 pub mod dolt;
 pub mod dolt_log;
+pub mod family_codec;
 pub mod fold;
 pub mod follower;
 pub mod ledger_log;
