@@ -11,6 +11,10 @@ use jojobot_domain::memory::{EntityId, Guarded, Memory, NewEntity, NewFact, Want
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+/// **Counts the `Memory::fields` calls that reach the store through this wrapper**,
+/// and nothing else. A case that asserts zero reads asserts zero such calls: a read the
+/// store makes for itself in SQL, or through another method of the port, is not counted
+/// here.
 struct CountFields {
     inner: Arc<InMemoryMemory>,
     counting: AtomicBool,
