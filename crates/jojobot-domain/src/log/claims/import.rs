@@ -13,7 +13,8 @@
 //! writes of a key) maps one event for one row; a merge is not replayed, its
 //! result is: the writes of a folded thing arrive on the survivor at the place
 //! the merge ledger put them ([`merge::apply_merges`], the one rule), and
-//! [`ClaimEvent::ObjectsMerged`] then carries only the redirect.
+//! [`ClaimEvent::ObjectsMerged`] then records the redirect and the versions
+//! evidenced by the merge's own write. An all-None envelope adds no version.
 //!
 //! Not mapped, because [`ClaimEvent`] has no kind for them: `type_write`,
 //! `fact_event_metadata` and a claim's `event_kind`.
@@ -687,7 +688,12 @@ pub fn import(rows: &Rows) -> Result<Vec<Event<ClaimEvent>>, ImportError> {
     // equal moment fall in the order of their thing's key and ordinal, so the same
     // rows always give the same events. No moment is put in the place of a missing
     // one, and a row with no snapshot keeps none.
-    let mut written: Vec<&EntityWriteRow> = rows.entity_writes.iter().collect();
+    let suppressed = merge_version_rows(rows);
+    let mut written: Vec<&EntityWriteRow> = rows
+        .entity_writes
+        .iter()
+        .filter(|row| !suppressed.contains(&(row.thing.clone(), row.ordinal)))
+        .collect();
     written.sort_by(|a, b| {
         (a.written_at, &a.thing, a.ordinal).cmp(&(b.written_at, &b.thing, b.ordinal))
     });
@@ -844,12 +850,18 @@ pub fn import(rows: &Rows) -> Result<Vec<Event<ClaimEvent>>, ImportError> {
         }
         if counted > 0 {
             counted -= 1;
-            marked_merges.push_back(plain(ClaimEvent::ObjectsMerged {
-                folded: row.key.clone(),
-                survivor: survivor.clone(),
-                records: Vec::new(),
-                writes: Vec::new(),
-            }));
+            let own = merge_own_version(rows, &row.key, survivor);
+            marked_merges.push_back(envelope(
+                None,
+                own.and_then(|row| row.session.clone()),
+                own.and_then(|row| row.written_at),
+                ClaimEvent::ObjectsMerged {
+                    folded: row.key.clone(),
+                    survivor: survivor.clone(),
+                    records: Vec::new(),
+                    writes: Vec::new(),
+                },
+            ));
         } else {
             events.push(plain(ClaimEvent::ObjectRedirected {
                 folded: row.key.clone(),
@@ -884,8 +896,9 @@ pub fn import(rows: &Rows) -> Result<Vec<Event<ClaimEvent>>, ImportError> {
         number = step.no + 1;
         events.push(envelope(
             None,
-            step.session.clone(),
-            Some(step.merged_at),
+            merge_own_version(rows, &step.folded, &step.survivor)
+                .and_then(|row| row.session.clone()),
+            merge_own_version(rows, &step.folded, &step.survivor).and_then(|row| row.written_at),
             ClaimEvent::ObjectsMerged {
                 folded: step.folded.clone(),
                 survivor: step.survivor.clone(),
@@ -896,6 +909,62 @@ pub fn import(rows: &Rows) -> Result<Vec<Event<ClaimEvent>>, ImportError> {
         ));
     }
     Ok(events)
+}
+
+/// An unstamped row stays observed: its presence cannot be told from absence
+/// by an all-None merge envelope (rule 816).
+fn merge_own_version<'a>(
+    rows: &'a Rows,
+    folded: &ObjectId,
+    survivor: &ObjectId,
+) -> Option<&'a EntityWriteRow> {
+    rows.entity_writes
+        .iter()
+        .filter(|row| {
+            &row.thing == folded
+                && row
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.merged_into.as_ref() == Some(survivor))
+        })
+        .max_by_key(|row| row.ordinal)
+        .filter(|row| row.written_at.is_some() || row.session.is_some())
+}
+
+fn merge_version_rows(rows: &Rows) -> std::collections::BTreeSet<(ObjectId, u64)> {
+    let mut suppressed = std::collections::BTreeSet::new();
+    for entity in &rows.entities {
+        let Some(survivor) = &entity.merged_into else {
+            continue;
+        };
+        let Some(own) = merge_own_version(rows, &entity.key, survivor) else {
+            continue;
+        };
+        suppressed.insert((own.thing.clone(), own.ordinal));
+        for row in &rows.entity_writes {
+            if row.written_at != own.written_at
+                || row.session != own.session
+                || row
+                    .snapshot
+                    .as_ref()
+                    .is_none_or(|snapshot| snapshot.parent.as_ref() != Some(survivor))
+            {
+                continue;
+            }
+            let before = rows
+                .entity_writes
+                .iter()
+                .filter(|before| before.thing == row.thing && before.ordinal < row.ordinal)
+                .max_by_key(|before| before.ordinal);
+            if before
+                .and_then(|before| before.snapshot.as_ref())
+                .is_some_and(|before| before.parent.as_ref() == Some(&entity.key))
+            {
+                suppressed.insert((row.thing.clone(), row.ordinal));
+            }
+        }
+    }
+    suppressed
 }
 
 /// **The records each merge moves, in merge order.** A merge moves no row: the

@@ -678,6 +678,17 @@ impl State {
     /// After a merge changed the state: what the folded object held moves to its
     /// survivor, the moved claims take the labels they are served under, and
     /// every seat that can have changed is read again.
+    pub(super) fn children_before_merge(&self, object: &ObjectId) -> Vec<ObjectId> {
+        self.indexes
+            .children
+            .get(object)
+            .into_iter()
+            .flatten()
+            .filter(|child| !self.redirects.contains_key(*child))
+            .cloned()
+            .collect()
+    }
+
     pub(super) fn index_after_merge(
         &mut self,
         folded: &ObjectId,

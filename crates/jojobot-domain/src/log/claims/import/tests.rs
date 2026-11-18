@@ -855,7 +855,17 @@ fn a_merged_pair_arrives_interleaved_under_the_survivor() {
 /// other imported row keeps its own.
 #[test]
 fn a_merge_keeps_its_moment_and_its_run() {
-    let events = imported(&merged_pair());
+    let mut rows = merged_pair();
+    let mut snapshot = snapshot_of("Marge");
+    snapshot.merged_into = Some(object("k1"));
+    rows.entity_writes.push(entity_write(
+        "k2",
+        1,
+        Some(50),
+        Some("run-m"),
+        Some(snapshot),
+    ));
+    let events = imported(&rows);
     let merged: Vec<_> = events
         .iter()
         .filter(|event| matches!(event.payload, ClaimEvent::ObjectsMerged { .. }))
@@ -2470,4 +2480,83 @@ fn a_withdrawal_reads_the_build_s_names_apart_from_the_declarations_compared() {
             .is_empty(),
         "a name the build ships is never withdrawn, whatever list the reconcile compared"
     );
+}
+
+fn merge_version_rows() -> Rows {
+    let mut folded = entity("k2", "person:marge");
+    folded.merged_into = Some(object("k1"));
+    let mut child = entity("k3", "work:gamma");
+    child.parent = Some(object("k1"));
+    child.name = "Gamma later".into();
+    let mut moved = snapshot_of("Marge");
+    moved.merged_into = Some(object("k1"));
+    let mut before = snapshot_of("Gamma");
+    before.kind = "work".into();
+    before.parent = Some(object("k2"));
+    let mut after = before.clone();
+    after.parent = Some(object("k1"));
+    let mut later = after.clone();
+    later.name = "Gamma later".into();
+    Rows {
+        entities: vec![entity("k1", "person:homer"), folded, child],
+        entity_writes: vec![
+            entity_write("k1", 1, Some(1), None, Some(snapshot_of("Homer"))),
+            entity_write("k2", 1, Some(1), None, Some(snapshot_of("Marge"))),
+            entity_write("k2", 2, Some(2), Some("merge-run"), Some(moved)),
+            entity_write("k3", 1, Some(1), None, Some(before)),
+            entity_write("k3", 2, Some(2), Some("merge-run"), Some(after)),
+            entity_write("k3", 3, Some(3), None, Some(later)),
+        ],
+        merges: vec![MergeRow {
+            no: 1,
+            folded: object("k2"),
+            survivor: object("k1"),
+            merged_at: at(2).unwrap(),
+            session: Some("merge-run".into()),
+            claims: vec![],
+        }],
+        ..Rows::default()
+    }
+}
+
+#[test]
+fn merge_versions_import_suppresses_only_the_versions_apply_records() {
+    let rows = merge_version_rows();
+    let events = imported(&rows);
+    assert_eq!(observations(&events).len(), 4);
+    let state = State::replay(&events);
+    assert_eq!(state.entity_versions_of(&object("k1")).len(), 3);
+    let child = state.entity_versions_of(&object("k3"));
+    assert_eq!(child.len(), 3);
+    assert_eq!(child[1].snapshot.as_ref().unwrap().name, "Gamma");
+    assert_eq!(child[1].written_at, at(2));
+    assert_eq!(child[1].session.as_deref(), Some("merge-run"));
+    assert_eq!(
+        child[1].snapshot.as_ref().unwrap().parent,
+        Some(crate::memory::EntityId("person:homer".into()))
+    );
+}
+
+#[test]
+fn merge_versions_import_keeps_an_unstamped_row_and_invents_no_absent_row() {
+    for absent in [false, true] {
+        let mut rows = merge_version_rows();
+        rows.entity_writes.retain(|row| row.thing != object("k3"));
+        if absent {
+            rows.entity_writes
+                .retain(|row| !(row.thing == object("k2") && row.ordinal == 2));
+        } else {
+            let row = &mut rows.entity_writes[2];
+            row.written_at = None;
+            row.session = None;
+        }
+        let events = imported(&rows);
+        assert_eq!(observations(&events).len(), if absent { 2 } else { 3 });
+        let state = State::replay(&events);
+        assert_eq!(
+            state.entity_versions_of(&object("k1")).len(),
+            if absent { 2 } else { 3 }
+        );
+        assert!(state.versions.get(&object("k2")).is_none_or(Vec::is_empty));
+    }
 }

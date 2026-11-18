@@ -351,6 +351,8 @@ pub struct ObjectVersion {
     /// write was made before a merge folded it in.
     pub thing: ObjectId,
     pub body: ObjectBody,
+    /// History of the fold, separate from the object's current identity.
+    pub merged_into: Option<ObjectId>,
     pub actor: Option<Actor>,
     pub run: Option<RunId>,
     pub written_at: Option<Timestamp>,
@@ -702,19 +704,7 @@ impl State {
             }
             ClaimEvent::ObjectCreated { object, body }
             | ClaimEvent::ObjectRevised { object, body } => {
-                self.version_seq += 1;
-                self.versions
-                    .entry(object.clone())
-                    .or_default()
-                    .push(ObjectVersion {
-                        seq: self.version_seq,
-                        thing: object.clone(),
-                        body: body.clone(),
-                        actor: event.actor.clone(),
-                        run: event.run.clone(),
-                        written_at: event.imported_source_time.or(event.written_at),
-                        position,
-                    });
+                self.record_object_version(object, body.clone(), None, event, position);
                 let held = self.objects.insert(object.clone(), body.clone());
                 self.keep_object(held.as_ref(), body);
                 let before = held.map(|held| held.parent);
@@ -772,17 +762,20 @@ impl State {
                 survivor,
                 records,
                 writes,
-            } => self.merge(
-                folded,
-                survivor,
-                records,
-                writes,
-                Some((
-                    event.imported_source_time.or(event.written_at),
-                    event.run.clone(),
-                )),
-                position,
-            ),
+            } => {
+                self.record_merge_versions(folded, survivor, event, position);
+                self.merge(
+                    folded,
+                    survivor,
+                    records,
+                    writes,
+                    Some((
+                        event.imported_source_time.or(event.written_at),
+                        event.run.clone(),
+                    )),
+                    position,
+                );
+            }
             ClaimEvent::ObjectRedirected { folded, survivor } => {
                 self.merge(folded, survivor, &[], &[], None, position)
             }
@@ -1097,6 +1090,122 @@ impl State {
     /// Every declaration of a kind, oldest first.
     pub fn declarations_of(&self, kind: &ObjectId) -> &[DeclaredType] {
         self.declarations.get(kind).map_or(&[], Vec::as_slice)
+    }
+
+    fn record_object_version(
+        &mut self,
+        object: &ObjectId,
+        body: ObjectBody,
+        merged_into: Option<ObjectId>,
+        event: &Event<ClaimEvent>,
+        position: Position,
+    ) {
+        self.version_seq += 1;
+        self.versions
+            .entry(object.clone())
+            .or_default()
+            .push(ObjectVersion {
+                seq: self.version_seq,
+                thing: object.clone(),
+                body,
+                merged_into,
+                actor: event.actor.clone(),
+                run: event.run.clone(),
+                written_at: event.imported_source_time.or(event.written_at),
+                position,
+            });
+    }
+
+    fn record_merge_versions(
+        &mut self,
+        folded: &ObjectId,
+        survivor: &ObjectId,
+        event: &Event<ClaimEvent>,
+        position: Position,
+    ) {
+        let at = event.imported_source_time.or(event.written_at);
+        if at.is_none() && event.run.is_none() {
+            return;
+        }
+        if self.survivor(folded) == self.survivor(survivor) {
+            return;
+        }
+        let children = if self.observed.is_empty() {
+            self.children_before_merge(folded)
+        } else {
+            self.objects
+                .keys()
+                .filter(|child| {
+                    self.body_at_merge(child, at)
+                        .and_then(|body| body.parent)
+                        .is_some_and(|parent| self.survivor(&parent) == self.survivor(folded))
+                })
+                .cloned()
+                .collect()
+        };
+        for child in children {
+            if let Some(mut body) = self.body_at_merge(&child, at) {
+                body.parent = Some(survivor.clone());
+                self.record_object_version(&child, body, None, event, position);
+                if let Some(at) = at {
+                    self.note_moment(&child, at);
+                }
+            }
+        }
+        if let Some(body) = self.body_at_merge(folded, at) {
+            self.record_object_version(folded, body, Some(survivor.clone()), event, position);
+        }
+    }
+
+    // The import baselines today's row before it tells the older merges.
+    // A historical version therefore takes its value from the last earlier write.
+    fn body_at_merge(&self, object: &ObjectId, at: Option<Timestamp>) -> Option<ObjectBody> {
+        let mut body = self.objects.get(object)?.clone();
+        let observed = self
+            .observed
+            .get(object)
+            .into_iter()
+            .flatten()
+            .filter(|write| write.source_time <= at)
+            .max_by_key(|write| (write.source_time, write.ordinal));
+        if let Some(snapshot) = observed.and_then(|write| write.snapshot.as_ref()) {
+            body.kind = KindId(snapshot.kind.clone());
+            body.parent = snapshot.parent.clone();
+            body.name = snapshot.name.clone();
+            body.source = snapshot.source.clone();
+            body.aliases = snapshot.aliases.clone();
+            body.boot = Some(snapshot.boot.clone());
+            body.archived = snapshot.archived_reason.is_some();
+            for (key, value) in [
+                ("crm", snapshot.crm.clone()),
+                ("prose", Some(snapshot.prose.clone())),
+                ("archived_reason", snapshot.archived_reason.clone()),
+                ("archived_at", snapshot.archived_at.clone()),
+            ] {
+                match value {
+                    Some(value) => {
+                        body.metadata.insert(key.into(), value);
+                    }
+                    None => {
+                        body.metadata.remove(key);
+                    }
+                }
+            }
+        }
+        if let Some(version) = self
+            .versions
+            .get(object)
+            .into_iter()
+            .flatten()
+            .filter(|version| {
+                version.written_at <= at
+                    && observed.is_none_or(|write| version.written_at >= write.source_time)
+            })
+            .max_by_key(|version| (version.written_at, version.seq))
+        {
+            body = version.body.clone();
+        }
+        Some(body)
     }
 
     fn merge(

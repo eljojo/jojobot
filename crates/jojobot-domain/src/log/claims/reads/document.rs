@@ -122,12 +122,14 @@ fn observed_snapshot(state: &State, snapshot: &ObjectSnapshot) -> EntitySnapshot
 }
 
 fn entity_version(state: &State, ordinal: usize, version: &ObjectVersion) -> EntityVersion {
+    let mut body = snapshot(state, &version.body);
+    body.merged_into = version.merged_into.as_ref().map(|into| served(state, into));
     EntityVersion {
         ordinal,
         thing: state.handle_worn_by(&version.thing),
         written_at: version.written_at,
         session: version.run.as_ref().map(|run| run.0.clone()),
-        snapshot: Some(snapshot(state, &version.body)),
+        snapshot: Some(body),
     }
 }
 

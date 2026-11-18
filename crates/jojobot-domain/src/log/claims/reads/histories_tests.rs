@@ -474,3 +474,94 @@ fn a_child_of_a_folded_thing_is_a_merge_touched_thing() {
         "a child of the survivor"
     );
 }
+
+fn merge_version_events() -> Vec<Event<ClaimEvent>> {
+    let first = moment("2026-04-01T00:00:00Z");
+    let mut events: Vec<_> = things()
+        .into_iter()
+        .map(|event| stamped(Some(first), None, event))
+        .collect();
+    events.extend([
+        stamped(
+            Some(first),
+            None,
+            ClaimEvent::ObjectCreated {
+                object: object("work:gamma"),
+                body: ObjectBody {
+                    parent: Some(object("work:beta")),
+                    ..body("work", "Gamma")
+                },
+            },
+        ),
+        stamped(
+            Some(first),
+            None,
+            ClaimEvent::AddressBound {
+                object: object("work:gamma"),
+                address: "work:gamma".into(),
+            },
+        ),
+        Event {
+            written_at: Some(moment("2026-04-02T00:00:00Z")),
+            ..under(
+                Some(Actor::Operator),
+                Some("merge-run"),
+                ClaimEvent::ObjectsMerged {
+                    folded: object("work:beta"),
+                    survivor: object("work:alpha"),
+                    records: Vec::new(),
+                    writes: Vec::new(),
+                },
+            )
+        },
+    ]);
+    events
+}
+
+/// The merge's own envelope supplies the folded object's version.
+#[test]
+fn merge_versions_keep_the_folded_object_and_the_merge_envelope() {
+    let events = merge_version_events();
+    let mut state = State::default();
+    for event in &events {
+        state.apply(event);
+    }
+    assert_eq!(state, State::replay(&events));
+    let versions = state.entity_versions_of(&object("work:alpha"));
+    assert_eq!(versions.len(), 3, "{versions:?}");
+    let last = versions.last().unwrap();
+    assert_eq!(last.thing, EntityId("work:beta".into()));
+    assert_eq!(last.written_at, Some(moment("2026-04-02T00:00:00Z")));
+    assert_eq!(last.session.as_deref(), Some("merge-run"));
+    assert_eq!(
+        last.snapshot.as_ref().unwrap().merged_into,
+        Some(EntityId("work:alpha".into()))
+    );
+    assert_eq!(
+        state
+            .entity_versions(&object("work:alpha"))
+            .last()
+            .unwrap()
+            .actor,
+        Some(Actor::Operator)
+    );
+}
+
+/// A moved child keeps a version naming its new parent at the merge's moment.
+#[test]
+fn merge_versions_keep_each_moved_child_and_its_age() {
+    let state = State::replay(&merge_version_events());
+    let versions = state.entity_versions_of(&object("work:gamma"));
+    assert_eq!(versions.len(), 2, "{versions:?}");
+    let last = versions.last().unwrap();
+    assert_eq!(
+        last.snapshot.as_ref().unwrap().parent,
+        Some(EntityId("work:alpha".into()))
+    );
+    assert_eq!(last.written_at, Some(moment("2026-04-02T00:00:00Z")));
+    assert_eq!(last.session.as_deref(), Some("merge-run"));
+    assert_eq!(
+        state.field_ages_of(&object("work:gamma"), &[]).newest,
+        last.written_at
+    );
+}

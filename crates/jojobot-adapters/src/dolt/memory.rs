@@ -2096,7 +2096,7 @@ impl DoltMemory {
             tx,
             &folded_key,
             &survivor_key,
-            merged_at,
+            merged_at.clone(),
             session,
             &address_map,
         )
@@ -2107,7 +2107,7 @@ impl DoltMemory {
         // rewritten and its history would otherwise show no move.
         let bare = Self::folds_without_an_event(tx).await?;
         for child in self.children_served_under(tx, &folded_key, &bare).await? {
-            append_entity_version(tx, &child, Some(&survivor_key), self.clock.now(), session)
+            append_entity_version_at(tx, &child, Some(&survivor_key), merged_at.clone(), session)
                 .await?;
         }
 
@@ -2124,7 +2124,7 @@ impl DoltMemory {
         // exists to answer "has anything changed", never "which entity" —
         // see the migration's own doc — so a single write here is enough to
         // make a merge visible to it, whatever the sweep's fan-out was.
-        append_entity_write(tx, folded, &self.clock, session).await?;
+        append_entity_version_at(tx, folded, None, merged_at, session).await?;
 
         // **The survivor now serves what the duplicate held, so the floor of its
         // kind and the numbering are asked of that state.** A refusal here drops
@@ -7307,6 +7307,17 @@ async fn append_entity_version(
     at: jiff::Timestamp,
     session: Option<&str>,
 ) -> Result<(), MemoryError> {
+    append_entity_version_at(tx, entity, parent_served, at.to_string(), session).await
+}
+
+/// Versions made by one merge share the merge envelope's moment.
+async fn append_entity_version_at(
+    tx: &mut Transaction<'_, MySql>,
+    entity: &EntityId,
+    parent_served: Option<&EntityId>,
+    at: String,
+    session: Option<&str>,
+) -> Result<(), MemoryError> {
     let ordinal = ordinal::next(tx, "entity_write", &[("entity", entity.as_str())])
         .await
         .map_err(store)?;
@@ -7344,7 +7355,6 @@ async fn append_entity_version(
             Some(serde_json::to_string(&aliases).expect("a list of text is JSON"))
         }
     };
-    let at = at.to_string();
     let Some((
         kind,
         name,
