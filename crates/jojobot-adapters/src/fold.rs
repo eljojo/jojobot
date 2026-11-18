@@ -1901,6 +1901,8 @@ mod kind_tests;
 #[cfg(test)]
 mod landed_tests;
 #[cfg(test)]
+mod reads_differential_tests;
+#[cfg(test)]
 mod refresh_from_state_tests;
 #[cfg(test)]
 mod stalled_read;

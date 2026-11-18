@@ -1,0 +1,182 @@
+//! **The memory reads, served from the claims State through one handle.**
+//!
+//! A [`Reads`] holds the State's lender and a gate, and each read it offers is the
+//! State branch the fold already answers from, with the render a reader is served
+//! (a mention as the handle the thing wears now) done here, once, beside it. It
+//! keeps the port's read names, argument types and [`MemoryError`] results, so a
+//! caller changes its type and nothing else.
+//!
+//! **It reads the State and nothing else.** Where the State cannot answer (it is
+//! behind its log) the read is an error, not a read of the store: there is no store
+//! beneath. TEMPORARY(9.3.5): the State also declines a thing a merge touched, a
+//! role, and a supplied record, and those reads are an error here until each
+//! decline retires with its card.
+
+use std::sync::Arc;
+
+use super::{ClaimsLender, State};
+use crate::log::ObjectId;
+use crate::memory::{
+    Entity, EntityId, Fact, MemoryError, mention, search::DocScan, types::DeclaredType,
+};
+
+/// What a read asks first: whether the rail the State follows can be read now.
+pub type ReadGate = Arc<dyn Fn() -> Result<(), MemoryError> + Send + Sync>;
+
+/// **A cheap handle on the claims State for reads.**
+#[derive(Clone)]
+pub struct Reads {
+    lender: Arc<dyn ClaimsLender>,
+    gate: ReadGate,
+}
+
+impl Reads {
+    pub fn new(lender: Arc<dyn ClaimsLender>, gate: ReadGate) -> Reads {
+        Reads { lender, gate }
+    }
+
+    /// **One lend of the State, for a read that needs one position.** The gate
+    /// answers first; a State that cannot answer is an error.
+    pub fn at<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
+        (self.gate)()?;
+        let mut read = Some(read);
+        let mut out = None;
+        let answered = self.lender.lend(&mut |state| {
+            if let Some(read) = read.take() {
+                out = Some(read(state));
+            }
+        });
+        match (answered, out) {
+            (true, Some(out)) => Ok(out),
+            _ => Err(MemoryError::Store(
+                "the claims State cannot answer: it is behind its log".into(),
+            )),
+        }
+    }
+
+    /// **A read of one thing**, the thing a spelling answers to. A spelling nothing
+    /// answers to is the miss the port gives; a thing the State declines is an error.
+    fn served<T>(
+        &self,
+        entity: &EntityId,
+        read: impl FnOnce(&State, &ObjectId, &[DeclaredType]) -> Result<T, MemoryError>,
+    ) -> Result<T, MemoryError> {
+        self.at(|state| {
+            let found = state
+                .resolved_entity(entity)
+                .ok_or_else(|| state.unknown_entity(entity))?;
+            let object = state.resolve(&found.id.0).ok_or_else(|| declined(entity))?;
+            if state.was_merged(object) || state.holds_a_lease(object) {
+                return Err(declined(entity));
+            }
+            read(state, object, &state.declared_types_shared())
+        })?
+    }
+
+    /// **The claims on a thing, as a reader is served them.**
+    pub async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
+        self.served(subject, |state, object, declared| {
+            let mut facts = state
+                .document_scan(object, declared)
+                .ok_or_else(|| declined(subject))?
+                .facts;
+            if facts.is_empty() {
+                return Ok(facts);
+            }
+            let texts: Vec<&str> = facts
+                .iter()
+                .flat_map(|fact| mention::fact_texts(fact, declared))
+                .collect();
+            let known = known_among(state, &texts)?;
+            for fact in &mut facts {
+                mention::render_fact_for_reader(fact, &known, declared);
+            }
+            Ok(facts)
+        })
+    }
+
+    /// **A thing's document, as a reader is served it.** `None` for a spelling that is
+    /// not the thing's own handle.
+    pub async fn scan_entity(&self, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
+        self.served(entity, |state, object, declared| {
+            let found = state
+                .resolved_entity(entity)
+                .ok_or_else(|| state.unknown_entity(entity))?;
+            if found.id != *entity {
+                return Ok(None);
+            }
+            let mut doc = state
+                .document_scan(object, declared)
+                .ok_or_else(|| declined(entity))?;
+            if doc.prose.is_empty() && doc.facts.is_empty() {
+                return Ok(Some(doc));
+            }
+            let known = known_among(state, &mention::doc_texts(&doc, declared))?;
+            mention::render_scan_for_reader(&mut doc, &known, declared);
+            Ok(Some(doc))
+        })
+    }
+
+    /// **A thing's fields, as `fields` serves them**: an expression unbound.
+    pub async fn fields(
+        &self,
+        entity: &EntityId,
+    ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
+        self.served(entity, |state, object, declared| {
+            let mut fields = state.fields_served(object, declared);
+            if !fields
+                .keys()
+                .any(|key| mention::holds_an_expression(key, declared))
+            {
+                return Ok(fields);
+            }
+            let texts: Vec<String> = mention::field_texts(&fields, declared)
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+            let known = known_among(state, &texts)?;
+            mention::unbind_fields_for_reader(&mut fields, &known, declared);
+            Ok(fields)
+        })
+    }
+
+    /// **Every stored thing, optionally of one kind.**
+    pub async fn list_entities(
+        &self,
+        kind: Option<crate::memory::EntityKind>,
+    ) -> Result<Vec<Entity>, MemoryError> {
+        self.at(|state| {
+            state
+                .stored_listing()
+                .into_iter()
+                .filter(|entity| kind.is_none_or(|kind| entity.kind == kind))
+                .collect()
+        })
+    }
+}
+
+/// **The entities these texts name**, from the State: the things the stored marks
+/// they hold read as, and the things their handles wear. A text with no mention
+/// asks nothing.
+fn known_among(state: &State, texts: &[&str]) -> Result<Vec<Entity>, MemoryError> {
+    let wanted = mention::wanted_by(texts);
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    state
+        .names_read(&wanted)
+        .map(|names| names.known)
+        .ok_or_else(|| {
+            MemoryError::Store(
+                "the State declines a numbered address through a merged or archived collection"
+                    .into(),
+            )
+        })
+}
+
+fn declined(entity: &EntityId) -> MemoryError {
+    MemoryError::Store(format!(
+        "the claims State does not serve {entity} yet (a merged thing, a role, or a supplied record)"
+    ))
+}

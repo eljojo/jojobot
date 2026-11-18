@@ -1763,6 +1763,8 @@ mod indexes;
 pub mod job;
 mod prepare;
 mod reads;
+mod reads_handle;
+pub use reads_handle::{ReadGate, Reads};
 mod rules;
 pub mod type_change;
 pub use history_entries::{HistoryEntries, KeyWriteEntry};

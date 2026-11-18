@@ -798,7 +798,7 @@ fn bind_expression_fields(
 }
 
 /// Whether any declaration says this key holds an expression.
-fn holds_an_expression(key: &str, declared: &[super::types::DeclaredType]) -> bool {
+pub(crate) fn holds_an_expression(key: &str, declared: &[super::types::DeclaredType]) -> bool {
     declared
         .iter()
         .filter_map(|d| d.field(key))
@@ -807,7 +807,10 @@ fn holds_an_expression(key: &str, declared: &[super::types::DeclaredType]) -> bo
 
 /// **The strings of a fact a reader is served rendered**: its words, the reason an
 /// archive records, and the value of each key declared to hold an expression.
-fn fact_texts<'a>(fact: &'a super::Fact, declared: &[super::types::DeclaredType]) -> Vec<&'a str> {
+pub(crate) fn fact_texts<'a>(
+    fact: &'a super::Fact,
+    declared: &[super::types::DeclaredType],
+) -> Vec<&'a str> {
     let mut texts = vec![fact.content.as_str()];
     texts.extend(fact.details.as_deref());
     texts.extend(field_texts(&fact.fields, declared));
@@ -815,7 +818,7 @@ fn fact_texts<'a>(fact: &'a super::Fact, declared: &[super::types::DeclaredType]
 }
 
 /// The values of the fields a render reads: the archive reason, and each expression.
-fn field_texts<'a>(
+pub(crate) fn field_texts<'a>(
     fields: &'a std::collections::BTreeMap<String, String>,
     declared: &[super::types::DeclaredType],
 ) -> Vec<&'a str> {
@@ -827,7 +830,7 @@ fn field_texts<'a>(
 }
 
 /// The strings of a scanned document a reader is served rendered.
-fn doc_texts<'a>(
+pub(crate) fn doc_texts<'a>(
     doc: &'a super::search::DocScan,
     declared: &[super::types::DeclaredType],
 ) -> Vec<&'a str> {
@@ -837,6 +840,73 @@ fn doc_texts<'a>(
         texts.extend(fact_texts(fact, declared));
     }
     texts
+}
+
+/// **A claim's text as a reader is served it**: its words rendered, and its fields.
+/// The one rendering, shared by the layer over a store and by the claims State's
+/// reads, so the two cannot serve a claim differently.
+pub(crate) fn render_fact_for_reader(
+    fact: &mut super::Fact,
+    known: &[Entity],
+    declared: &[super::types::DeclaredType],
+) {
+    (fact.content, fact.details) = rendered_words(&fact.content, fact.details.as_deref(), known);
+    render_fields_for_reader(&mut fact.fields, known, declared);
+}
+
+/// **The field values that are words or expressions, as a reader is served them.**
+/// Every other value is returned as the store served it.
+///
+/// Used over a fact's own fields and over the folded fields a scan carries.
+/// [`Memory::fields`](super::Memory::fields) unbinds the same keys at its own
+/// door, so a thing's fields read the same by either.
+pub(crate) fn render_fields_for_reader(
+    fields: &mut std::collections::BTreeMap<String, String>,
+    known: &[Entity],
+    declared: &[super::types::DeclaredType],
+) {
+    for (key, value) in fields.iter_mut() {
+        // **The reason an archive records is words a reader is served.** It is
+        // made from the details the layer resolved on the way in, so it is kept
+        // with its mentions as badges and is rendered like the claim's own words.
+        if key == super::ARCHIVE_REASON {
+            *value = rendered(value, known);
+            continue;
+        }
+        if holds_an_expression(key, declared) {
+            *value = unbound_expression(value, known);
+        }
+    }
+}
+
+/// **A thing's fields as `fields` serves them**: each value of a key declared to hold
+/// an expression is unbound, and no other value changes.
+pub(crate) fn unbind_fields_for_reader(
+    fields: &mut std::collections::BTreeMap<String, String>,
+    known: &[Entity],
+    declared: &[super::types::DeclaredType],
+) {
+    for (key, value) in fields.iter_mut() {
+        if holds_an_expression(key, declared) {
+            *value = unbound_expression(value, known);
+        }
+    }
+}
+
+/// **A whole document as a reader is served it**: its page, its folded fields and
+/// every claim on it.
+pub(crate) fn render_scan_for_reader(
+    doc: &mut super::search::DocScan,
+    known: &[Entity],
+    declared: &[super::types::DeclaredType],
+) {
+    doc.prose = rendered(&doc.prose, known);
+    // The folded fields ride the scan, and a reader that takes them from it
+    // is served what `fields` serves: a saved expression unbound.
+    render_fields_for_reader(&mut doc.fields, known, declared);
+    for fact in &mut doc.facts {
+        render_fact_for_reader(fact, known, declared);
+    }
 }
 
 // --- the decorator ---------------------------------------------------------
@@ -1196,35 +1266,7 @@ impl Mentioning {
         known: &[Entity],
         declared: &[super::types::DeclaredType],
     ) {
-        (fact.content, fact.details) =
-            rendered_words(&fact.content, fact.details.as_deref(), known);
-        Self::render_fields(&mut fact.fields, known, declared);
-    }
-
-    /// **Render the field values that are words or expressions.** Every other
-    /// value is returned as the store served it.
-    ///
-    /// Used by [`Self::render_fact`], over a fact's own fields, and by
-    /// [`Self::render_scan`], over the folded fields a scan carries.
-    /// [`Memory::fields`](super::Memory::fields) unbinds the same keys at its own
-    /// door, so a thing's fields read the same by either.
-    fn render_fields(
-        fields: &mut std::collections::BTreeMap<String, String>,
-        known: &[Entity],
-        declared: &[super::types::DeclaredType],
-    ) {
-        for (key, value) in fields.iter_mut() {
-            // **The reason an archive records is words a reader is served.** It is
-            // made from the details the layer resolved on the way in, so it is kept
-            // with its mentions as badges and is rendered like the claim's own words.
-            if key == super::ARCHIVE_REASON {
-                *value = rendered(value, known);
-                continue;
-            }
-            if holds_an_expression(key, declared) {
-                *value = unbound_expression(value, known);
-            }
-        }
+        render_fact_for_reader(fact, known, declared);
     }
 
     async fn render_facts(&self, facts: &mut [super::Fact]) -> Result<(), super::MemoryError> {
@@ -1250,13 +1292,7 @@ impl Mentioning {
         known: &[Entity],
         declared: &[super::types::DeclaredType],
     ) {
-        doc.prose = rendered(&doc.prose, known);
-        // The folded fields ride the scan, and a reader that takes them from it
-        // is served what `fields` serves: a saved expression unbound.
-        Self::render_fields(&mut doc.fields, known, declared);
-        for fact in &mut doc.facts {
-            self.render_fact(fact, known, declared);
-        }
+        render_scan_for_reader(doc, known, declared);
     }
 
     /// **A write may not name something that is not there.**
@@ -1836,11 +1872,7 @@ impl super::Memory for Mentioning {
             .collect::<Vec<_>>();
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         let known = self.known_among(&texts).await?;
-        for (key, value) in fields.iter_mut() {
-            if holds_an_expression(key, &declared) {
-                *value = unbound_expression(value, &known);
-            }
-        }
+        unbind_fields_for_reader(&mut fields, &known, &declared);
         Ok(fields)
     }
     /// **A key's backing carries the note its record carried**, the same
