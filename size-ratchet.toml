@@ -26,6 +26,11 @@ test_file_bytes = 100000
 # pool. `fate` is delete (the lines go), move (the lines go to another place) or
 # unsettled (the end state has not decided; the projection shows it both ways). A
 # path counts for the first entry that matches it, so an exception goes above its pool.
+#
+# Every entry below is `delete`. The parts that move (memory admission, mail and
+# sessions) are not named yet, so the plan projection counts their lines as gone.
+# The `Mentioning` wrapper has no entry: it shares its files with code that stays,
+# and the bar counts whole files.
 
 [series]
 base = "deploy-9.2.4"
