@@ -77,7 +77,7 @@ fn counts(state: &State, name: &str) -> Counts {
 }
 
 #[test]
-fn a_post_counts_new_and_a_box_delivers_in_the_order_messages_came_in() {
+fn a_post_counts_new_and_a_box_delivers_oldest_first_by_the_declared_instant() {
     let state = state_after(&[
         created("alpha"),
         post("m2", "alpha", 20),
@@ -90,10 +90,21 @@ fn a_post_counts_new_and_a_box_delivers_in_the_order_messages_came_in() {
         .collect();
     assert_eq!(
         order,
-        ["m2", "m1"],
-        "the order of arrival, not of the clock"
+        ["m1", "m2"],
+        "by the declared instant, not by arrival"
     );
-    assert_eq!(state.oldest_new(&box_id("alpha")), Some(at(20)));
+    assert_eq!(state.oldest_new(&box_id("alpha")), Some(at(10)));
+    // The id breaks a tie between two messages declared at one instant.
+    let tied = state_after(&[
+        created("alpha"),
+        post("m9", "alpha", 5),
+        post("m3", "alpha", 5),
+    ]);
+    let order: Vec<&str> = tied
+        .unprocessed(&box_id("alpha"))
+        .map(|id| id.as_str())
+        .collect();
+    assert_eq!(order, ["m3", "m9"]);
     assert_eq!(state.served_state(&message("m1")), Some(MessageState::New));
 }
 

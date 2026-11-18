@@ -82,8 +82,6 @@ pub struct Step {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Row {
     posted: Posted,
-    /// Where the message sits in the order messages came in: the order a box delivers in.
-    order: u64,
     state: Stored,
     taken_by: Option<TakenBy>,
     notes: Option<String>,
@@ -128,10 +126,10 @@ pub struct State {
     names: BTreeMap<MailboxName, BoxId>,
     messages: BTreeMap<MessageId, Row>,
     /// Per box: the messages a delivery hands over or holds, `new` (not superseded) and
-    /// `read`, by order.
-    unprocessed: BTreeMap<BoxId, BTreeMap<u64, MessageId>>,
-    /// Per box: the `new` messages that are not superseded, by order.
-    waiting: BTreeMap<BoxId, BTreeMap<u64, MessageId>>,
+    /// `read`, oldest first by the instant the sender declared, the id breaking a tie.
+    unprocessed: BTreeMap<BoxId, BTreeSet<(Timestamp, MessageId)>>,
+    /// Per box: the `new` messages that are not superseded, in the same order.
+    waiting: BTreeMap<BoxId, BTreeSet<(Timestamp, MessageId)>>,
     /// Per box: the messages that were set aside.
     quarantined: BTreeMap<BoxId, BTreeSet<MessageId>>,
     by_sender: BTreeMap<String, BTreeSet<MessageId>>,
@@ -143,7 +141,6 @@ pub struct State {
     unreadable: BTreeMap<MessageId, Unreadable>,
     outbox: BTreeMap<MessageId, PushRow>,
     due: BTreeSet<(Timestamp, MessageId)>,
-    next_order: u64,
     imported: bool,
 }
 
@@ -302,13 +299,10 @@ impl State {
         if self.messages.contains_key(&posted.message) {
             return Err(ApplyError::MessageHeld(posted.message.clone()));
         }
-        let order = self.next_order;
-        self.next_order += 1;
         self.messages.insert(
             posted.message.clone(),
             Row {
                 posted: posted.clone(),
-                order,
                 state,
                 taken_by,
                 notes,
@@ -471,18 +465,19 @@ impl State {
             return;
         };
         let row = &self.messages[message];
-        let (box_id, order) = (row.posted.box_id.clone(), row.order);
+        let box_id = row.posted.box_id.clone();
+        let key = (row.posted.sent_at, message.clone());
         let counts = &mut self.boxes.get_mut(&box_id).expect("a held box").counts;
         match class {
             Class::New => {
                 counts.new -= 1;
-                remove(&mut self.unprocessed, &box_id, order);
-                remove(&mut self.waiting, &box_id, order);
+                remove(&mut self.unprocessed, &box_id, &key);
+                remove(&mut self.waiting, &box_id, &key);
             }
             Class::Superseded => counts.superseded -= 1,
             Class::Read => {
                 counts.read -= 1;
-                remove(&mut self.unprocessed, &box_id, order);
+                remove(&mut self.unprocessed, &box_id, &key);
             }
             Class::Processed => counts.processed -= 1,
             Class::Quarantined => {
@@ -500,7 +495,8 @@ impl State {
             return;
         };
         let row = &self.messages[message];
-        let (box_id, order) = (row.posted.box_id.clone(), row.order);
+        let box_id = row.posted.box_id.clone();
+        let key = (row.posted.sent_at, message.clone());
         let counts = &mut self.boxes.get_mut(&box_id).expect("a held box").counts;
         match class {
             Class::New => {
@@ -508,19 +504,13 @@ impl State {
                 self.unprocessed
                     .entry(box_id.clone())
                     .or_default()
-                    .insert(order, message.clone());
-                self.waiting
-                    .entry(box_id)
-                    .or_default()
-                    .insert(order, message.clone());
+                    .insert(key.clone());
+                self.waiting.entry(box_id).or_default().insert(key);
             }
             Class::Superseded => counts.superseded += 1,
             Class::Read => {
                 counts.read += 1;
-                self.unprocessed
-                    .entry(box_id)
-                    .or_default()
-                    .insert(order, message.clone());
+                self.unprocessed.entry(box_id).or_default().insert(key);
             }
             Class::Processed => counts.processed += 1,
             Class::Quarantined => {
@@ -559,17 +549,16 @@ impl State {
 
     /// When the oldest message still waiting in the box was sent.
     pub fn oldest_new(&self, id: &BoxId) -> Option<Timestamp> {
-        let first = self.waiting.get(id)?.values().next()?;
-        Some(self.messages[first].posted.sent_at)
+        self.waiting.get(id)?.iter().next().map(|(at, _)| *at)
     }
 
-    /// The messages a box owes, oldest first: `new` (not superseded), then `read`, by the
-    /// order they came in.
+    /// The messages a box owes, oldest first by the instant the sender declared, the id
+    /// breaking a tie: `new` (not superseded) and `read` together.
     pub fn unprocessed(&self, id: &BoxId) -> impl Iterator<Item = &MessageId> {
         self.unprocessed
             .get(id)
             .into_iter()
-            .flat_map(|set| set.values())
+            .flat_map(|set| set.iter().map(|(_, message)| message))
     }
 
     /// The messages of the box that were set aside.
@@ -665,8 +654,12 @@ impl State {
     }
 }
 
-fn remove(sets: &mut BTreeMap<BoxId, BTreeMap<u64, MessageId>>, box_id: &BoxId, order: u64) {
+fn remove(
+    sets: &mut BTreeMap<BoxId, BTreeSet<(Timestamp, MessageId)>>,
+    box_id: &BoxId,
+    key: &(Timestamp, MessageId),
+) {
     if let Some(set) = sets.get_mut(box_id) {
-        set.remove(&order);
+        set.remove(key);
     }
 }
