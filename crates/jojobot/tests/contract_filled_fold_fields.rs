@@ -255,9 +255,13 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
         claimed["session"]["run"].as_str(),
         "a claimed role remains visible to the renewal"
     );
-    assert_eq!(
-        memory.image_field(&role, jojobot_domain::session::ROLE_CLAIMED_AT),
-        None
+    let moment = memory
+        .image_field(&role, jojobot_domain::session::ROLE_CLAIMED_AT)
+        .flatten()
+        .expect("the State serves a claimed role's lease moment");
+    assert!(
+        moment.parse::<jiff::Timestamp>().is_ok(),
+        "the lease moment is a moment: {moment}"
     );
     counted.start();
     let another = surface
@@ -274,7 +278,10 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
         true,
         "{another}"
     );
-    assert_eq!(held_capture, 1, "only the held role needs its live lease");
+    assert_eq!(
+        held_capture, 0,
+        "the State's overlay holds the live lease, so the held role costs no store read"
+    );
     assert!(
         counted
             .reads
@@ -348,7 +355,11 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
             Some(Some(foreign_run.to_string()))
         );
     }
-    assert_eq!(foreign_reads, [vec![role.clone()], vec![role.clone()]]);
+    assert_eq!(
+        foreign_reads,
+        [Vec::<EntityId>::new(), Vec::<EntityId>::new()],
+        "a foreign role's lease, fresh or lapsed, is read from the State and not the store"
+    );
     let wrapped = surface
         .call(
             "wrap_session",
@@ -380,7 +391,7 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
 }
 
 #[tokio::test]
-async fn filled_fold_filters_role_holders_but_leaves_lease_moments_to_the_store() {
+async fn filled_fold_filters_role_holders_and_serves_lease_moments_from_the_state() {
     let (counted, folded, indexed) = fixture().await;
     let role = EntityId("role:alpha".into());
     let cold = jojobot_adapters::fold::Folded::new(counted.clone());
@@ -393,7 +404,11 @@ async fn filled_fold_filters_role_holders_but_leaves_lease_moments_to_the_store(
         .fields(&role)
         .await
         .expect("a full role read answers");
-    assert_eq!(counted.finish("role-lease-control"), 1);
+    assert_eq!(
+        counted.finish("role-lease-control"),
+        0,
+        "a role read is served from the State, whose overlay holds the lease"
+    );
     assert_eq!(
         indexed
             .memory()
@@ -404,7 +419,8 @@ async fn filled_fold_filters_role_holders_but_leaves_lease_moments_to_the_store(
         indexed
             .memory()
             .image_field(&role, jojobot_domain::session::ROLE_CLAIMED_AT),
-        None
+        Some(None),
+        "a role never claimed holds no lease moment, and the State says so"
     );
     assert_eq!(
         folded.image_field(
