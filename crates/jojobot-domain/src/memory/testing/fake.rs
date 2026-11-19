@@ -4650,6 +4650,14 @@ impl Memory for InMemoryMemory {
         // **Permission is judged on the same served folds the chain is asked
         // on.** A restated manager is the same bot whatever form the store keeps
         // it in, and only a change in who it names is a change.
+        // **An archive that changes the spec of a bot request makes the next number**,
+        // on a claim of its own, as the claims State does for the same act.
+        let number = if patch.status == Some(FactStatus::Archived) {
+            super::super::bot_request::generation_after_a_retract(&handle, &writes, &before, &after)
+        } else {
+            None
+        };
+        eprintln!();
         let (before, after) = (
             self.with_manager_served(&before),
             self.with_manager_served(&after),
@@ -4759,7 +4767,48 @@ impl Memory for InMemoryMemory {
         // **An edit rewrites the row and appends a write**, which is what makes
         // what the claim used to say readable after it stops being true.
         self.append_claim_write(&edited, patch.session.clone(), self.writing_bot(caller));
+        let existing = facts.iter().filter(|f| f.home == home).count();
         drop(facts);
+        if let Some(number) = number {
+            let numbered = Fact {
+                id: FactId(format!("f{}", existing + 1)),
+                content: format!("Set generation on @{handle}."),
+                provenance: crate::memory::Provenance::Inference,
+                standing: Standing::default_for(crate::memory::Provenance::Inference),
+                derived_from: None,
+                fields: [(
+                    super::super::bot_request::GENERATION.to_string(),
+                    number.to_string(),
+                )]
+                .into(),
+                reaching: [super::super::bot_request::GENERATION.to_string()].into(),
+                // The claim the number rides on is a live claim of its own, not the
+                // archived one it follows.
+                status: FactStatus::Active,
+                details: None,
+                edge: None,
+                refs: Vec::new(),
+                stands_for: Vec::new(),
+                sets: Default::default(),
+                happened_at: None,
+                happened_through: None,
+                ..edited.clone()
+            };
+            self.push_stored(Fact {
+                fields: Default::default(),
+                ..numbered.clone()
+            });
+            self.append_claim_write(&numbered, patch.session.clone(), None);
+            self.append_writes(
+                &numbered.home,
+                &numbered.id,
+                numbered
+                    .fields
+                    .iter()
+                    .map(|(field, value)| (field.clone(), Some(value.clone()))),
+                &Default::default(),
+            );
+        }
         // **Guarded and stored are different questions.** The guard just
         // above validated the patch's own handle-form values, exactly as a
         // caller wrote them (rule 268 needs the shape it named to check the
