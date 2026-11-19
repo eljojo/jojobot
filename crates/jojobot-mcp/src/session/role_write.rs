@@ -13,7 +13,7 @@
 
 use jiff::Timestamp;
 use jiff::civil::Date;
-use jojobot_domain::memory::{EntityId, EntityKind, FactPatch, Guarded, MemoryError, NewFact};
+use jojobot_domain::memory::{EntityId, EntityKind, Guarded, MemoryError, NewFact};
 use jojobot_domain::session::role_keys::{ensure_role_object, role_claim_content};
 pub(crate) use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, role_state};
@@ -42,94 +42,72 @@ impl Jojobot {
         write: RoleWrite<'_>,
         today: Date,
     ) -> Result<(), MemoryError> {
-        let object = EntityId::new(EntityKind::ROLE, role);
-        jojobot_domain::memory::validate_subject(&object)?;
-        let record = match self.role_claim_record(&object, role).await? {
-            Some(record) => record,
-            None => {
-                self.ensure_role_object(bot, &object, role).await?;
-                None
-            }
-        };
-        // **The claimant is the run acting**, so the claim, the renewal and the
-        // release each name the run that made them.
-        let session = match &write {
-            RoleWrite::Claim { claimant, .. }
-            | RoleWrite::Renew { claimant, .. }
-            | RoleWrite::Release { claimant } => Some((*claimant).to_string()),
-        };
-        let FactPatch {
-            fields,
-            derived,
-            role_move,
-            clear_fields: clear,
-            session: patch_session,
-            ..
-        } = write.patch(role);
-        let written = match (record, role_move) {
-            // The record exists: the write patches it in place, so a claim
-            // never multiplies records.
-            (Some(address), role_move) => self
-                .memory
-                .update_fact(
-                    &address,
-                    FactPatch {
-                        derived,
-                        fields,
-                        clear_fields: clear,
-                        role_move,
-                        session: patch_session,
-                        ..FactPatch::default()
-                    },
-                    bot,
-                )
-                .await
-                .map(|_| ()),
-            // The first claim ever made for a role: the record is captured
-            // with the claim's own fields, and the store decides it as a claim.
-            (None, None) => {
-                let mut fact = NewFact::about(object.clone(), role_claim_content(role), today);
-                // A lease is jojobot's own arithmetic on the role, so every key of it reaches.
-                fact.derived = derived;
-                fact.fields = fields;
-                fact.session = session.clone();
-                self.memory.capture(fact).await.map(|_| ())
-            }
-            // A renewal or a release of a role that has no record on its object
-            // yet. The record is made empty, so nothing is claimed by making
-            // it, and the move is applied to it under the store's own check.
-            (None, Some(role_move)) => {
-                let made = self
-                    .memory
-                    .capture(NewFact {
-                        session: session.clone(),
-                        ..NewFact::about(object.clone(), role_claim_content(role), today)
-                    })
-                    .await?;
-                let Guarded::Written(fact) = made else {
-                    return Err(MemoryError::InvalidFact(format!(
-                        "the claim record of {object} could not be made"
-                    )));
+        Box::pin(jojobot_domain::log::claims::job::within(
+            crate::memory::capture_job::engine_capture_job(self.clock()),
+            async {
+                let object = EntityId::new(EntityKind::ROLE, role);
+                jojobot_domain::memory::validate_subject(&object)?;
+                let record = match self.role_claim_record(&object, role).await? {
+                    Some(record) => record,
+                    None => {
+                        self.ensure_role_object(bot, &object, role).await?;
+                        None
+                    }
                 };
-                self.memory
-                    .update_fact(
-                        &fact.address(),
-                        FactPatch {
-                            derived,
-                            fields,
-                            clear_fields: clear,
-                            role_move: Some(role_move),
-                            session: patch_session,
-                            ..FactPatch::default()
-                        },
-                        bot,
-                    )
-                    .await
-                    .map(|_| ())
-            }
-        };
-        written?;
-        Ok(())
+                // **The claimant is the run acting**, so the claim, the renewal and the
+                // release each name the run that made them.
+                let session = match &write {
+                    RoleWrite::Claim { claimant, .. }
+                    | RoleWrite::Renew { claimant, .. }
+                    | RoleWrite::Release { claimant } => Some((*claimant).to_string()),
+                };
+                let patch = write.patch(role);
+                let written = match (record, patch.role_move.is_none()) {
+                    // The record exists: the write patches it in place, so a claim
+                    // never multiplies records.
+                    (Some(address), _) => self
+                        .memory
+                        .update_fact(&address, patch, bot)
+                        .await
+                        .map(|_| ()),
+                    // The first claim ever made for a role: the record is captured
+                    // with the claim's own fields, and the store decides it as a claim.
+                    (None, true) => {
+                        let mut fact =
+                            NewFact::about(object.clone(), role_claim_content(role), today);
+                        // A lease is jojobot's own arithmetic on the role, so every key of it reaches.
+                        fact.derived = patch.derived;
+                        fact.fields = patch.fields;
+                        fact.session = session.clone();
+                        self.memory.capture(fact).await.map(|_| ())
+                    }
+                    // A renewal or a release of a role that has no record on its object
+                    // yet. The record is made empty, so nothing is claimed by making
+                    // it, and the move is applied to it under the store's own check.
+                    (None, false) => {
+                        let made = self
+                            .memory
+                            .capture(NewFact {
+                                session: session.clone(),
+                                ..NewFact::about(object.clone(), role_claim_content(role), today)
+                            })
+                            .await?;
+                        let Guarded::Written(fact) = made else {
+                            return Err(MemoryError::InvalidFact(format!(
+                                "the claim record of {object} could not be made"
+                            )));
+                        };
+                        self.memory
+                            .update_fact(&fact.address(), patch, bot)
+                            .await
+                            .map(|_| ())
+                    }
+                };
+                written?;
+                Ok(())
+            },
+        ))
+        .await
     }
 
     /// **The bot a role belongs to, when it is not `claimant`.** A role

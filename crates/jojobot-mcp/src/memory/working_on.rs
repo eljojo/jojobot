@@ -112,6 +112,12 @@ impl Jojobot {
         what: Declared,
         today: jiff::civil::Date,
     ) -> Result<(), MemoryError> {
+        Box::pin(jojobot_domain::log::claims::job::within(
+            self.capture_job(
+                &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
+                std::sync::Arc::new(super::reads_left::ReadsLeft::default()),
+            ),
+            async {
         let session = Some(caller.sid.as_str().to_string());
         let record = self.working_on_record(&caller.bot).await?;
         match (record, what) {
@@ -161,6 +167,9 @@ impl Jojobot {
             (None, Declared::Nothing) => {}
         }
         Ok(())
+            },
+        ))
+        .await
     }
 
     /// **Point the acting bot at a piece of work it owns that this write moved

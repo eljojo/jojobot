@@ -130,9 +130,9 @@ impl Jojobot {
             .into_iter()
             .map(|(key, value)| (key.to_string(), value))
             .collect();
-        let written = self
-            .memory
-            .update_fact(
+        let written = Box::pin(jojobot_domain::log::claims::job::within(
+            crate::memory::capture_job::engine_capture_job(self.clock()),
+            self.memory.update_fact(
                 address,
                 FactPatch {
                     sets: fields.keys().cloned().collect(),
@@ -140,8 +140,9 @@ impl Jojobot {
                     ..FactPatch::default()
                 },
                 bot,
-            )
-            .await;
+            ),
+        ))
+        .await;
         match written {
             Ok(_) => Ok(()),
             // **A write that landed is a write**, whatever the fold says: the
@@ -598,9 +599,9 @@ impl Jojobot {
             if !held {
                 continue;
             }
-            let written = self
-                .memory
-                .update_fact(
+            let written = Box::pin(jojobot_domain::log::claims::job::within(
+                crate::memory::capture_job::engine_capture_job(self.clock()),
+                self.memory.update_fact(
                     &address,
                     FactPatch {
                         fields: [(
@@ -613,8 +614,9 @@ impl Jojobot {
                         ..FactPatch::default()
                     },
                     bot,
-                )
-                .await;
+                ),
+            ))
+            .await;
             match written {
                 Ok(_) | Err(MemoryError::FoldBehind { .. }) => voided += 1,
                 Err(e) => return Err(failed("write", voided, &e)),
@@ -794,6 +796,51 @@ mod tests {
         crate::mailboxes::testing::name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
         (jojobot, scripted)
+    }
+
+    #[tokio::test]
+    async fn bookkeeping_challenge_edits_carry_the_engine_prepare_job() {
+        use jojobot_domain::memory::Memory;
+        struct Prepared(Arc<dyn Memory>);
+        #[jojobot_domain::forward(jojobot_domain::forward_memory, via = 0)]
+        impl Memory for Prepared {
+            async fn update_fact(
+                &self,
+                address: &FactAddress,
+                patch: FactPatch,
+                caller: &EntityId,
+            ) -> Result<Guarded<Fact>, MemoryError> {
+                let job =
+                    jojobot_domain::log::claims::job::current().expect("challenge edit has a job");
+                let door = (job.door)(
+                    &jojobot_domain::log::claims::State::default(),
+                    &[],
+                    &NewFact::about(address.home.clone(), "challenge", day()),
+                )
+                .expect("a door");
+                assert!(matches!(
+                    door.actor,
+                    jojobot_domain::actor::Actor::System(_)
+                ));
+                self.0.update_fact(address, patch, caller).await
+            }
+        }
+        let (mut jojobot, _) = scripted_instance().await;
+        let (id, _) = asked(&jojobot).await;
+        let (address, _) = jojobot
+            .read_challenge(&id)
+            .await
+            .expect("read")
+            .expect("issued");
+        jojobot.memory = Arc::new(Prepared(jojobot.memory.clone()));
+        jojobot
+            .write_challenge(&address, &gamma(), [(challenge::STATE, "void".into())])
+            .await
+            .expect("voided");
+        assert_eq!(
+            jojobot.memory.recall(&id).await.expect("claims")[0].fields[challenge::STATE],
+            "void"
+        );
     }
 
     /// Ask for a code for `gamma` as the engine does, and read it out of the

@@ -65,68 +65,74 @@ impl Jojobot {
         content: String,
         today: Date,
     ) -> Result<EntityId, MemoryError> {
-        for _ in 0..DRAWS {
-            let slug = jojobot_domain::handle::draw(SLUG_LEN);
-            let id = EntityId::new(kind, &slug);
-            let new = NewEntity::new(id.clone(), format!("{kind} {slug}"), "jojobot");
-            // **The record's keys are the engine record's own state**, so every one
-            // of them is a setting that reaches the thing.
-            let first = NewFact {
-                sets: fields.keys().cloned().collect(),
-                fields: fields.clone(),
-                ..NewFact::about(id.clone(), content.clone(), today)
-            };
-            // **A creation that landed behind the fold is a creation.** The error
-            // carries what was written, so it is read as the write it reports.
-            let attempt = match self
-                .memory
-                .add_entity_with_first_claim(new.clone(), first.clone())
-                .await
-            {
-                Err(MemoryError::FoldBehind {
-                    landed: Landed::Creation(_),
-                    ..
-                }) => return Ok(id),
-                other => other?,
-            };
-            match attempt {
-                Guarded::Written(_) => return Ok(id),
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => {
-                    // **A block on another handle is a pointer at nothing**: a
-                    // target or a parent does not exist. Drawing again cannot
-                    // change that, so it is the answer.
-                    if attempted != id {
-                        return Err(MemoryError::InvalidFact(format!(
-                            "a {kind} points at '{attempted}', which jojobot does not know"
-                        )));
-                    }
-                    let token = guard::override_token(&attempted, &candidates);
-                    let new = NewEntity {
-                        override_token: Some(token),
-                        // A resemblance of the name alone takes a reason (rule 498).
-                        override_reason: Some(
-                            "an engine-written record is named for its holder".into(),
-                        ),
-                        ..new
+        Box::pin(jojobot_domain::log::claims::job::within(
+            crate::memory::capture_job::engine_capture_job(self.clock()),
+            async {
+                for _ in 0..DRAWS {
+                    let slug = jojobot_domain::handle::draw(SLUG_LEN);
+                    let id = EntityId::new(kind, &slug);
+                    let new = NewEntity::new(id.clone(), format!("{kind} {slug}"), "jojobot");
+                    // **The record's keys are the engine record's own state**, so every one
+                    // of them is a setting that reaches the thing.
+                    let first = NewFact {
+                        sets: fields.keys().cloned().collect(),
+                        fields: fields.clone(),
+                        ..NewFact::about(id.clone(), content.clone(), today)
                     };
-                    match self.memory.add_entity_with_first_claim(new, first).await {
-                        Ok(Guarded::Written(_))
-                        | Err(MemoryError::FoldBehind {
+                    // **A creation that landed behind the fold is a creation.** The error
+                    // carries what was written, so it is read as the write it reports.
+                    let attempt = match self
+                        .memory
+                        .add_entity_with_first_claim(new.clone(), first.clone())
+                        .await
+                    {
+                        Err(MemoryError::FoldBehind {
                             landed: Landed::Creation(_),
                             ..
                         }) => return Ok(id),
-                        Ok(Guarded::Blocked { .. }) => {}
-                        Err(e) => return Err(e),
+                        other => other?,
+                    };
+                    match attempt {
+                        Guarded::Written(_) => return Ok(id),
+                        Guarded::Blocked {
+                            attempted,
+                            candidates,
+                        } => {
+                            // **A block on another handle is a pointer at nothing**: a
+                            // target or a parent does not exist. Drawing again cannot
+                            // change that, so it is the answer.
+                            if attempted != id {
+                                return Err(MemoryError::InvalidFact(format!(
+                                    "a {kind} points at '{attempted}', which jojobot does not know"
+                                )));
+                            }
+                            let token = guard::override_token(&attempted, &candidates);
+                            let new = NewEntity {
+                                override_token: Some(token),
+                                // A resemblance of the name alone takes a reason (rule 498).
+                                override_reason: Some(
+                                    "an engine-written record is named for its holder".into(),
+                                ),
+                                ..new
+                            };
+                            match self.memory.add_entity_with_first_claim(new, first).await {
+                                Ok(Guarded::Written(_))
+                                | Err(MemoryError::FoldBehind {
+                                    landed: Landed::Creation(_),
+                                    ..
+                                }) => return Ok(id),
+                                Ok(Guarded::Blocked { .. }) => {}
+                                Err(e) => return Err(e),
+                            }
+                        }
                     }
                 }
-            }
-        }
-        Err(MemoryError::InvalidFact(format!(
-            "no free handle could be drawn for a {kind}"
-        )))
+                Err(MemoryError::InvalidFact(format!(
+                    "no free handle could be drawn for a {kind}"
+                )))
+            },
+        ))
+        .await
     }
 }
 
@@ -134,7 +140,192 @@ impl Jojobot {
 mod tests {
     use super::*;
     use crate::harness::*;
+    use jojobot_domain::actor::Actor;
+    use jojobot_domain::log::claims::{State, job};
+    use jojobot_domain::memory::Memory;
     use jojobot_domain::voucher::VoucherState;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct PreparedMemory {
+        inner: Arc<dyn Memory>,
+        captures: AtomicUsize,
+        edits: AtomicUsize,
+        actor: Actor,
+    }
+
+    impl PreparedMemory {
+        fn check_job(&self, fact: &NewFact) {
+            let job = job::current().expect("bookkeeping reached the store without prepare's job");
+            let door = (job.door)(&State::default(), &[], fact).expect("the engine's door");
+            assert_eq!(door.actor, self.actor);
+        }
+    }
+
+    #[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
+    impl Memory for PreparedMemory {
+        async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
+            self.check_job(&fact);
+            self.captures.fetch_add(1, Ordering::SeqCst);
+            self.inner.capture(fact).await
+        }
+
+        async fn add_entity_with_first_claim(
+            &self,
+            new: NewEntity,
+            first: NewFact,
+        ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
+            self.check_job(&first);
+            self.captures.fetch_add(1, Ordering::SeqCst);
+            self.inner.add_entity_with_first_claim(new, first).await
+        }
+
+        async fn update_fact(
+            &self,
+            address: &FactAddress,
+            patch: FactPatch,
+            caller: &EntityId,
+        ) -> Result<Guarded<Fact>, MemoryError> {
+            let mut fact = NewFact::about(address.home.clone(), "edit", today());
+            fact.session = patch.session.clone();
+            self.check_job(&fact);
+            self.edits.fetch_add(1, Ordering::SeqCst);
+            self.inner.update_fact(address, patch, caller).await
+        }
+    }
+
+    fn requiring_prepare(mut jojobot: Jojobot, actor: Actor) -> (Jojobot, Arc<PreparedMemory>) {
+        let checked = Arc::new(PreparedMemory {
+            inner: jojobot.memory.clone(),
+            captures: AtomicUsize::new(0),
+            edits: AtomicUsize::new(0),
+            actor,
+        });
+        jojobot.memory = checked.clone();
+        (jojobot, checked)
+    }
+
+    /// The engine's voucher creation carries the job the real store requires.
+    #[tokio::test]
+    async fn bookkeeping_voucher_writes_carry_the_engine_prepare_job() {
+        let jojobot = handler();
+        marge(&jojobot).await;
+        let (jojobot, checked) = requiring_prepare(jojobot, Actor::System("jojobot".into()));
+        let id = jojobot
+            .issue_voucher(&root(VoucherState::Held), today())
+            .await
+            .expect("the voucher lands");
+        assert_eq!(id.kind(), Some(EntityKind::VOUCHER));
+        assert!(checked.captures.load(Ordering::SeqCst) > 0);
+    }
+
+    /// A first role claim and its release both enter the prepared write path.
+    #[tokio::test]
+    async fn bookkeeping_role_writes_carry_the_engine_prepare_job() {
+        use crate::session::role_write::RoleWrite;
+        let jojobot = handler();
+        marge(&jojobot).await;
+        let (jojobot, checked) = requiring_prepare(jojobot, Actor::System("jojobot".into()));
+        let bot = EntityId("bot:marge".into());
+        jojobot
+            .write_role_keys(
+                &bot,
+                "alpha",
+                RoleWrite::Claim {
+                    claimant: "bk01",
+                    now: "2026-10-09T00:00:00Z".parse().expect("a fixed moment"),
+                    agent: None,
+                    runs_agent: None,
+                },
+                today(),
+            )
+            .await
+            .expect("the claim lands");
+        jojobot
+            .write_role_keys(
+                &bot,
+                "alpha",
+                RoleWrite::Release { claimant: "bk01" },
+                today(),
+            )
+            .await
+            .expect("the release lands");
+        assert!(checked.captures.load(Ordering::SeqCst) > 0);
+        assert!(checked.edits.load(Ordering::SeqCst) > 0);
+    }
+
+    #[tokio::test]
+    async fn bookkeeping_revocation_writes_carry_the_engine_prepare_job() {
+        let jojobot = handler();
+        marge(&jojobot).await;
+        let (jojobot, checked) = requiring_prepare(jojobot, Actor::System("jojobot".into()));
+        let voucher = root(VoucherState::Held);
+        let id = jojobot
+            .issue_voucher(&voucher, today())
+            .await
+            .expect("issued");
+        assert_eq!(
+            jojobot
+                .void_vouchers_held_by(&voucher.holder, &EntityId("bot:marge".into()))
+                .await
+                .expect("revoked"),
+            1
+        );
+        assert_eq!(
+            jojobot.memory.fields(&id).await.expect("fields")["state"],
+            "void"
+        );
+        assert_eq!(checked.edits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn bookkeeping_working_on_writes_carry_the_callers_prepare_job() {
+        use crate::memory::working_on::Declared;
+        let jojobot = handler();
+        marge(&jojobot).await;
+        let key = writing_as_bot(&jojobot, "bot:marge");
+        let caller = jojobot
+            .caller(Some(&key))
+            .expect("a caller")
+            .expect("bound");
+        let (jojobot, checked) = requiring_prepare(jojobot, Actor::Bot(caller.bot.clone()));
+        jojobot
+            .set_working_on(&caller, Declared::At(caller.bot.clone()), today())
+            .await
+            .expect("declared");
+        assert_eq!(
+            jojobot.memory.fields(&caller.bot).await.expect("fields")["working_on"],
+            caller.bot.as_str()
+        );
+        jojobot
+            .set_working_on(&caller, Declared::Nothing, today())
+            .await
+            .expect("cleared");
+        assert!(checked.captures.load(Ordering::SeqCst) > 0);
+        assert!(checked.edits.load(Ordering::SeqCst) > 0);
+        let records = jojobot.memory.recall(&caller.bot).await.expect("records");
+        let record = records
+            .iter()
+            .find(|record| record.content == jojobot_domain::memory::review::WORKING_ON_RECORD)
+            .expect("the working-on record");
+        let history = jojobot
+            .memory
+            .claim_history(&record.address())
+            .await
+            .expect("history");
+        assert_eq!(
+            history.last().expect("a write").session.as_deref(),
+            Some(caller.sid.as_str())
+        );
+        assert!(
+            !jojobot
+                .memory
+                .fields(&caller.bot)
+                .await
+                .expect("fields")
+                .contains_key("working_on")
+        );
+    }
 
     fn root(state: VoucherState) -> Voucher {
         Voucher {
