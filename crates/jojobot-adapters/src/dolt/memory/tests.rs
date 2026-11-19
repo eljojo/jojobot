@@ -1814,7 +1814,7 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
 
     // A second event for the same folded thing, giving the first claim another id.
     let at = merged
-        .dolt
+        .memory
         .merge_events(Some(&merged.survivor))
         .await
         .expect("events read")[0]
@@ -1847,14 +1847,14 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
 
     let old = FactAddress::new(merged.folded.clone(), FactId(first_was.clone()));
     let went_to = merged
-        .dolt
+        .memory
         .moved_address(&old)
         .await
         .expect("reads")
         .expect("the address moved");
     assert_eq!(went_to.local.as_str(), "f77", "the newest event decides");
     let listed = merged
-        .dolt
+        .memory
         .recall(&merged.survivor)
         .await
         .expect("recall reads");
@@ -1904,7 +1904,7 @@ async fn events_that_lead_back_to_where_they_began_are_an_error_and_not_an_answe
 
     // A later event that gives the claim its old address back.
     let at = merged
-        .dolt
+        .memory
         .merge_events(Some(&merged.survivor))
         .await
         .expect("events read")[0]
@@ -1936,7 +1936,7 @@ async fn events_that_lead_back_to_where_they_began_are_an_error_and_not_an_answe
     }
 
     let old = FactAddress::new(merged.folded.clone(), FactId(first_was.clone()));
-    let looped = merged.dolt.moved_address(&old).await;
+    let looped = merged.memory.moved_address(&old).await;
     let what = damage_of(looped, "a loop is damage");
     // **The things in the loop are named by their handles**, and the keys the
     // store files them under are told to nobody.
@@ -1950,7 +1950,7 @@ async fn events_that_lead_back_to_where_they_began_are_an_error_and_not_an_answe
     );
     let untouched = FactAddress::new(merged.folded.clone(), FactId(second_was.clone()));
     assert!(
-        merged.dolt.moved_address(&untouched).await.is_ok(),
+        merged.memory.moved_address(&untouched).await.is_ok(),
         "an address the loop does not touch still reads"
     );
 }
@@ -1969,12 +1969,12 @@ async fn a_pointer_into_a_loop_of_merged_things_is_an_error_and_not_an_answer() 
     let mut merged = Merged::before(pool.clone()).await;
     merged.fold().await;
     assert!(
-        merged.dolt.recall(&merged.pointing).await.is_ok(),
+        merged.memory.recall(&merged.pointing).await.is_ok(),
         "the read answers while the merges end"
     );
 
     let at = merged
-        .dolt
+        .memory
         .merge_events(Some(&merged.survivor))
         .await
         .expect("events read")[0]
@@ -1996,7 +1996,7 @@ async fn a_pointer_into_a_loop_of_merged_things_is_an_error_and_not_an_answer() 
     .await
     .expect("the loop's event lands");
 
-    let pointing = merged.dolt.recall(&merged.pointing).await;
+    let pointing = merged.memory.recall(&merged.pointing).await;
     let what = damage_of(pointing, "a pointer into a loop is damage");
     assert!(
         what.contains(merged.folded.as_str()) && what.contains(merged.survivor.as_str()),
