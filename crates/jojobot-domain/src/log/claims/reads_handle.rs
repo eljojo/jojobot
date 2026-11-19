@@ -411,7 +411,23 @@ impl Reads {
         &self,
         address: &FactAddress,
     ) -> Result<std::collections::BTreeSet<String>, MemoryError> {
-        self.served(&address.home, |state, object, _| {
+        self.served(&address.home, |state, object, declared| {
+            if state
+                .claim_chain_of(object, &address.local)
+                .is_none_or(|chain| chain.is_empty())
+            {
+                let scan = state
+                    .document_scan(object, declared)
+                    .ok_or_else(|| declined(&address.home))?;
+                return Err(MemoryError::UnknownFact {
+                    attempted: address.to_string(),
+                    nearest: scan
+                        .facts
+                        .iter()
+                        .map(|fact| fact.address().to_string())
+                        .collect(),
+                });
+            }
             Ok(state.keys_kept_off(object, &address.local))
         })
     }

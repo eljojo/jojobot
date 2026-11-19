@@ -53,9 +53,12 @@ async fn a_graph_with_mentions() -> (Arc<dyn Memory>, Reads, Vec<EntityId>, Fact
     let claim = port
         .capture(NewFact {
             details: Some("checks @pet:santas-little-helper".into()),
-            fields: [("selector".into(), "owner = pet:santas-little-helper".into())]
-                .into_iter()
-                .collect(),
+            fields: [
+                ("selector".into(), "owner = pet:santas-little-helper".into()),
+                ("purpose".into(), "fixture".into()),
+            ]
+            .into_iter()
+            .collect(),
             sets: ["selector".into()].into_iter().collect(),
             ..NewFact::about(
                 homer.clone(),
@@ -208,7 +211,27 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         .expect("the handle lists types");
     assert_eq!(by_reads, by_port, "declared_types");
 
+    let old = EntityId("thing:alpha".into());
+    port.add_entity(NewEntity::new(old.clone(), "Alpha", "user-named"))
+        .await
+        .expect("adds rename source")
+        .written()
+        .expect("lands");
+    let renamed = EntityId("thing:beta".into());
+    port.rename_entity(
+        &old,
+        &renamed,
+        None,
+        day(),
+        jojobot_domain::memory::Override::none(),
+        None,
+    )
+    .await
+    .expect("renames")
+    .written()
+    .expect("lands");
     let by_port = port.former_handles().await.expect("the port lists handles");
+    assert!(!by_port.is_empty());
     let by_reads = reads
         .former_handles()
         .await
@@ -223,7 +246,16 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         .keys_kept_off_the_thing(&claim)
         .await
         .expect("the handle reads kept keys");
+    assert_eq!(by_port, ["purpose".to_string()].into_iter().collect());
     assert_eq!(by_reads, by_port, "keys_kept_off_the_thing");
+    let missing = FactAddress {
+        home: claim.home.clone(),
+        local: jojobot_domain::memory::FactId("f999999".into()),
+    };
+    assert!(matches!(
+        reads.keys_kept_off_the_thing(&missing).await,
+        Err(jojobot_domain::memory::MemoryError::UnknownFact { .. })
+    ));
 
     let mut wanted = jojobot_domain::memory::Wanted::default();
     wanted.handles.insert(things[0].clone());
