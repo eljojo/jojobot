@@ -653,28 +653,6 @@ impl DoltMemory {
         Ok(())
     }
 
-    /// **A move changes which collections the thing and everything under it sit
-    /// in.** Each of them is held to the numbers of the collections it leaves and
-    /// of those it joins.
-    pub(super) async fn guard_reparent(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        thing: &EntityId,
-        thing_key: &EntityId,
-        new_parent: &EntityId,
-    ) -> Result<(), MemoryError> {
-        let moved = self.subtree_holding(tx, thing, thing_key).await?;
-        self.guard_numbering(
-            tx,
-            &Change {
-                moved,
-                ..Default::default()
-            },
-            Some(new_parent),
-        )
-        .await
-    }
-
     /// **A thing and every thing under it, with what each holds.** What a move
     /// carries with it: a read serves the children of everything folded into a
     /// thing as its own ([`Self::descendants_of_key`]), so a folded thing's

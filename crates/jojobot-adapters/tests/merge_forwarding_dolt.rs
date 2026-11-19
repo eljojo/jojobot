@@ -317,8 +317,9 @@ async fn an_adoption_moves_the_references_and_marks_a_write_kept_onto_the_badge(
         .expect("the pointers resolve");
 
     // Both things take a new handle; the writes that point at them serve it.
-    let adopted_now = rename(&later, &retired, "view:contract-renamed").await;
-    let plain_now = rename(&later, &plain, "person:lisa").await;
+    let renames = jojobot_adapters::testing::writer_over(&pool).await;
+    let adopted_now = rename(&renames, &retired, "view:contract-renamed").await;
+    let plain_now = rename(&renames, &plain, "person:lisa").await;
     for (pointing, thing_now, claim_now) in [
         (&pointing_plain, &plain_now, on_plain.home.clone()),
         (&pointing, &adopted_now, retired.clone()),

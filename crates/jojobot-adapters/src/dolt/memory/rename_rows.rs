@@ -1,4 +1,4 @@
-//! **The rows of a rename**, written once for the two routes that admit it: the
+//! **The rows of an admitted rename**, written from the claims State: the
 //! row's id, kind and parent, the forwarding rows that meant the thing, the former
 //! handle and the version row. Admission is not here.
 
@@ -140,6 +140,7 @@ impl DoltMemory {
             .await
             .map_err(|e| MemoryError::Store(e.to_string()))?;
         let request = RenameRequest {
+            inputs: jojobot_domain::log::claims::RenameInputs::current(),
             from: from.clone(),
             to: to.clone(),
             parent,

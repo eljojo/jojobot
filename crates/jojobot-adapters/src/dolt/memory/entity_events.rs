@@ -8,7 +8,7 @@
 //! repair never emits (it would make the import skip), and the merge is the claim
 //! writers' to emit.
 
-use jiff::{Timestamp, civil::Date};
+use jiff::Timestamp;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::claims::entity_change::{EntityChange, entity_change_events};
 use jojobot_domain::log::claims::import::EntityRow;
@@ -44,19 +44,16 @@ impl Journal {
 }
 
 /// What a writer did to the row, and so which events follow.
-pub(super) enum Change<'a> {
+pub(super) enum Change {
     /// The row was rewritten under the same handle.
     Revised,
-    /// The row now answers to a new handle: the old one is retired and the new
-    /// one bound.
-    Renamed { from: &'a EntityId, day: Date },
 }
 
 /// Emit the events of `entity`'s row as it stands in `tx`.
 pub(super) async fn emit_object_write(
     tx: &mut Transaction<'_, MySql>,
     entity: &EntityId,
-    change: Change<'_>,
+    change: Change,
     clock: &Clock,
     journal: Journal,
     session: Option<&str>,
@@ -126,10 +123,6 @@ pub(super) async fn emit_object_write(
     };
     let change = match change {
         Change::Revised => EntityChange::Revised,
-        Change::Renamed { from, day } => EntityChange::Renamed {
-            from: from.as_str(),
-            day,
-        },
     };
     // **The moment is the stamp the write's own version row took**, so the State
     // and the store date one write alike. A caller appends that row first.

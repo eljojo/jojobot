@@ -97,7 +97,7 @@ impl<'a> Chart<'a> {
 
     /// **The bots that head the chart**: each manager something reports to that
     /// has no manager of its own, archived things included.
-    fn heads(&self) -> Vec<EntityId> {
+    pub(super) fn heads(&self) -> Vec<EntityId> {
         let managers: BTreeSet<EntityId> = self
             .state
             .standing_objects()

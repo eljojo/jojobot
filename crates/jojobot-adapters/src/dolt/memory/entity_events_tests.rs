@@ -318,6 +318,58 @@ async fn a_rename_moves_the_spelling_and_keeps_the_object() {
     world.server.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rename_checks_the_boot_measure_after_the_writer_takes_ownership() {
+    use jojobot_domain::log::claims::{BootFloor, RenameInputs};
+    use jojobot_domain::memory::MemoryError;
+    let mut world = world("rename-inputs-writer").await;
+    let memory = world.memory.clone();
+    world
+        .job(async move {
+            memory
+                .add_entity(NewEntity::new(id("bot:alpha"), "Alpha", "fixture"))
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+        })
+        .await;
+    let inputs = RenameInputs {
+        boot: Some(BootFloor {
+            after: jojobot_domain::text::BOOT_ANSWER.budget + 1,
+            before: 1,
+            parts: vec![("rules".into(), jojobot_domain::text::BOOT_ANSWER.budget + 1)],
+            stamp_margin: 0,
+        }),
+        ..Default::default()
+    };
+    let memory = world.memory.clone();
+    let result = inputs
+        .within(world.job(async move {
+            memory
+                .rename_entity(
+                    &id("bot:alpha"),
+                    &id("bot:beta"),
+                    None,
+                    date(2026, 11, 5),
+                    Override::none(),
+                    None,
+                )
+                .await
+        }))
+        .await;
+    assert!(
+        matches!(&result, Err(MemoryError::BootTooHeavy { subject, .. }) if subject == "bot:beta"),
+        "the owned writer returned {result:?}"
+    );
+    let seam = world.writer.seam().expect("the seam is open");
+    assert!(seam.read_claims(
+        |state| state.resolve("bot:alpha").is_some() && state.resolve("bot:beta").is_none()
+    ));
+    world.writer.drain().await;
+    world.server.stop().await;
+}
+
 /// **A type declaration is an entity write too: it emits `TypeDeclared`, and only
 /// when the declaration differs from the one the State holds.** The first
 /// declaration and a changed one are events; declaring the same set again adds

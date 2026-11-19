@@ -62,145 +62,6 @@ impl Jojobot {
             ),
         }
     }
-
-    /// **Refuse a retype that would move the instance's operator out of the
-    /// person kind, whether or not their box exists yet.** The operator is a
-    /// person, and their box opens at the first post or code request, so a retype before it
-    /// leaves no box for the check below to find. The operator would be a bot,
-    /// and a later post to that handle would land in an ordinary bot's box,
-    /// readable by booting as the bot.
-    ///
-    /// The record's operator is compared as the handle `from` answers to now, so
-    /// a former handle of the operator is caught too. A record that cannot be
-    /// read refuses the rename with retry, because it cannot tell whether `from`
-    /// is the operator. A rename that stays inside the person kind is not this
-    /// check's business.
-    async fn rename_would_unseat_the_operator(
-        &self,
-        from: &EntityId,
-        to: &EntityId,
-    ) -> Option<CallToolResult> {
-        let person = Some(EntityKind::PERSON);
-        if to.kind() == person {
-            return None;
-        }
-        let operator = match self.instance_operator().await {
-            Ok(operator) => operator?,
-            Err(e) => {
-                tracing::warn!(error = %e, "the instance's record could not be read for a rename");
-                return Some(blocked_body(
-                    "RenameWouldUnseatTheOperator",
-                    to,
-                    &[],
-                    crate::answer::WayForward::memory_store_failure(format!(
-                        "Nothing was renamed. Whether '{from}' is the operator is {}.",
-                        crate::orientation::instance_zone::operator_unreadable(),
-                    )),
-                ));
-            }
-        };
-        let now = self.current_handle(from).await.ok()?;
-        (now == operator).then(|| {
-            blocked_body(
-                "RenameWouldUnseatTheOperator",
-                to,
-                &[],
-                format!(
-                    "Nothing was renamed. '{from}' is the instance's operator, and the operator \
-                     is a person, so moving it out of the person kind would leave the instance \
-                     with no operator and a later post to it in an ordinary bot's box. Rename \
-                     it within the person kind, or name another person as operator first."
-                ),
-            )
-        })
-    }
-
-    /// **Refuse a retype that would change whether a box's owner is a person,
-    /// before anything moves.** A box is private because a person owns it, and a
-    /// retype repoints the box with its owner. The operator renamed to a bot
-    /// would hand their box to a bot, readable by booting as it; a booted bot
-    /// renamed to a person would rebind its handles to the person, and the
-    /// person's mail would reach the old session. Either way, a rename that keeps
-    /// the owner a person, or keeps it something else, is untouched.
-    ///
-    /// `Ok(None)` when `from` owns no box, or when the move keeps its
-    /// person-ness. The box is found by owner on the board, so the question is
-    /// asked of the mail world and not of a guess about the kind.
-    async fn mailbox_rename_would_change_who_may_read(
-        &self,
-        from: &EntityId,
-        to: &EntityId,
-    ) -> Result<Option<CallToolResult>, McpError> {
-        let person = Some(EntityKind::PERSON);
-        if (from.kind() == person) == (to.kind() == person) {
-            return Ok(None);
-        }
-        let boxes = self
-            .mailboxes
-            .list_mailboxes()
-            .await
-            .map_err(crate::mailboxes::mailbox_error)?;
-        if !boxes.iter().any(|b| &b.owner == from) {
-            return Ok(None);
-        }
-        Ok(Some(blocked_body(
-            "MailboxRenameWouldChangeWhoMayRead",
-            to,
-            &[],
-            format!(
-                "Nothing was renamed. '{from}' owns a mailbox, and a mailbox is private exactly \
-                 when a person owns it, so moving it into or out of the person kind would change \
-                 who may read that mail. Keep the kind: rename it within its kind, or leave it \
-                 as it is."
-            ),
-        )))
-    }
-
-    /// **Refuse a rename before anything moves, when its destination mailbox
-    /// name is already worn by a different box.**
-    ///
-    /// `repoint_owner`'s own `UPDATE` collides on the mailbox table's own
-    /// primary key — the mailbox `name` — and by the time it runs the entity
-    /// rename has already committed, which is what makes that collision a
-    /// half-done rename rather than a clean refusal. This runs first, and this
-    /// one collision is predictable: the destination name is known before
-    /// anything moves, so it is checked before anything moves.
-    ///
-    /// `Ok(None)` when `from` owns no mailbox at all — nothing will be
-    /// repointed either way — or when the destination name is free.
-    async fn mailbox_rename_would_collide(
-        &self,
-        from: &EntityId,
-        to: &EntityId,
-    ) -> Result<Option<CallToolResult>, McpError> {
-        let boxes = self
-            .mailboxes
-            .list_mailboxes()
-            .await
-            .map_err(crate::mailboxes::mailbox_error)?;
-        if !boxes.iter().any(|b| &b.owner == from) {
-            return Ok(None);
-        }
-        let new_name = mailbox::MailboxName::named_for(to);
-        let new_name = new_name.as_str();
-        let Some(existing) = boxes
-            .iter()
-            .find(|b| b.name.as_str() == new_name && &b.owner != from)
-        else {
-            return Ok(None);
-        };
-        Ok(Some(blocked_body(
-            "MailboxRenameWouldCollide",
-            to,
-            &[],
-            format!(
-                "Nothing was renamed. The mailbox '{new_name}' already belongs to {}, so \
-                 renaming '{from}' to '{to}' would collide with it before the entity itself \
-                 moved. Choose a destination whose slug is not already a mailbox name.",
-                existing.owner.as_str(),
-            ),
-        )))
-    }
 }
 
 #[tool_router(router = rename_entity_router, vis = "pub(crate)")]
@@ -291,57 +152,18 @@ impl Jojobot {
                 )
                 .await;
         }
-        // **A voucher is issued, never moved.** Judged on the handle's kind.
-        if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&from) {
-            return memory_declined("rename_entity", refused);
-        }
-        // **Any change to a role object hands its name to somebody else**: a new
-        // parent moves the role to another bot, and a new slug or a new kind
-        // frees the name for a claim. So it is judged as archiving it is
-        // whatever the call changes.
-        let act = if args.parent.is_some() {
-            "move it to another bot"
-        } else {
-            "rename or retype it"
-        };
-        if let Some(refused) = self
-            .refuse_a_stranger_the_role_object(&caller.bot, &from, act)
-            .await
-        {
-            return Ok(refused);
-        }
         // **Always fully qualified — no bare-slug convenience here.** A
         // capture's subject reads a bare slug as `person:` because that is
         // the ordinary case; a rename's destination has no ordinary case, so
         // guessing a kind would be guessing the caller's intent about the
         // one thing this call exists to let them state.
         let to = EntityId(args.to.trim().to_string());
-        // **Nor is one made by a rename**: a thing retyped to a voucher's kind
-        // would be a grant written by hand.
-        if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&to) {
-            return memory_declined("rename_entity", refused);
-        }
-        if let Some(refused) = self.rename_would_unseat_the_operator(&from, &to).await {
-            return Ok(refused);
-        }
-        if let Some(refused) = self
-            .mailbox_rename_would_change_who_may_read(&from, &to)
-            .await?
-        {
-            return Ok(refused);
-        }
-        if let Some(refused) = self.mailbox_rename_would_collide(&from, &to).await? {
-            return Ok(refused);
-        }
-        // **A rename that would leave the bot's boot over the ceiling is refused
-        // before anything moves**: its handle is in the boot several times.
         let floor_reads = super::reads_left::ReadsLeft::default();
-        if let Some(refused) = self
-            .refuses_a_boot_floor_for_rename(&from, &to, &floor_reads)
-            .await
-        {
-            return memory_declined("rename_entity", refused);
-        }
+        let rename_inputs = jojobot_domain::log::claims::RenameInputs {
+            caller: Some(caller.bot.clone()),
+            mailboxes: Some(self.mailboxes.list_mailboxes().await),
+            boot: self.boot_floor_for_rename(&from, &to, &floor_reads).await,
+        };
         let parent = args.parent.as_deref().map(EntityId::person);
         let date = self
             .dated(args.recorded_at.as_deref(), args.sid.as_deref())
@@ -355,7 +177,7 @@ impl Jojobot {
         let renamed = match jojobot_domain::request::part(
             "rename",
             Some(from.to_string()),
-            self.memory.rename_entity(
+            rename_inputs.within(self.memory.rename_entity(
                 &from,
                 &to,
                 parent,
@@ -365,7 +187,7 @@ impl Jojobot {
                     args.override_reason.as_deref(),
                 ),
                 Some(caller.sid.as_str()),
-            ),
+            )),
         )
         .await
         {

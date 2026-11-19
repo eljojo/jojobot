@@ -1,8 +1,7 @@
 //! **A read of the instance's record that fails is never a record that says
 //! nothing** (rule 130). Each case runs two handlers over one store, the second
-//! unable to read `topic:instance`, and puts the failed read beside the healthy
-//! read of the same call: the verb answers a failure on the blind handler, and
-//! what the healthy handler answers is the thing the failure must not turn into.
+//! unable to read `topic:instance`. The paired answers distinguish failed store
+//! reads from the values a write's claims State already holds.
 
 use crate::harness::*;
 use crate::mailboxes::list_sent::ListSentArgs;
@@ -167,30 +166,45 @@ async fn rename_to(jojobot: &crate::Jojobot, handle: &str, to: &str) -> serde_js
     )
 }
 
-/// **A rename out of the person kind over an unreadable instance record is
-/// refused with retry and renames nothing**, because it cannot tell whether the
-/// person is the operator. Healthy, renaming the operator out of the person kind
-/// is refused as before, and a person who is not the operator is renamed.
+/// **Rename admission reads the operator from the claims State.** A failed
+/// legacy fields read leaves that identity known: the operator keeps the person
+/// kind, and another person can be retyped.
 #[tokio::test]
-async fn a_rename_out_of_the_person_kind_over_an_unreadable_instance_record_is_refused_with_retry()
-{
+async fn a_rename_uses_the_operator_in_state_when_the_legacy_instance_reader_fails() {
     let (healthy, blind) = blind_and_healthy();
     name_the_operator(&healthy, "milhouse").await;
     ensure(&healthy, "person:nelson").await;
 
-    let failed = rename_to(&blind, "person:nelson", "bot:nelson").await;
-    assert_eq!(failed["status"], "blocked", "{failed}");
-    assert_eq!(failed["fix_by"], "retry", "{failed}");
     assert!(
-        fields_of(&healthy, "person:nelson").await.is_object(),
-        "nothing was renamed: {failed}"
+        blind
+            .memory
+            .fields(&jojobot_domain::memory::EntityId("topic:instance".into()))
+            .await
+            .is_err(),
+        "the legacy instance reader must still fail"
     );
 
-    let operator = rename_to(&healthy, "person:milhouse", "bot:milhouse").await;
+    let operator = rename_to(&blind, "person:milhouse", "bot:milhouse").await;
     assert_eq!(operator["status"], "blocked", "{operator}");
-    assert_ne!(operator["fix_by"], "retry", "{operator}");
-    let renamed = rename_to(&healthy, "person:nelson", "bot:nelson").await;
-    assert_ne!(renamed["status"], "blocked", "{renamed}");
+    assert_eq!(operator["refusal_code"], "RenameWouldUnseatTheOperator");
+    assert_eq!(operator["fix_by"], "change", "{operator}");
+    let renamed = rename_to(&blind, "person:nelson", "bot:nelson").await;
+    assert_eq!(renamed["id"], "bot:nelson", "{renamed}");
+    let held = healthy
+        .memory
+        .list_entities(None)
+        .await
+        .expect("the rows read");
+    assert!(
+        held.iter()
+            .any(|entity| entity.id.as_str() == "person:milhouse")
+    );
+    assert!(held.iter().any(|entity| entity.id.as_str() == "bot:nelson"));
+    assert!(
+        !held
+            .iter()
+            .any(|entity| entity.id.as_str() == "person:nelson")
+    );
 }
 
 async fn ask_for_code(jojobot: &crate::Jojobot) -> serde_json::Value {

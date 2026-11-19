@@ -2,6 +2,11 @@ use jojobot_domain::memory::MemoryError;
 
 crate::answer::lane_refusal_codes! {
 memory_refusal_code, MEMORY_REFUSAL_CODES, MemoryError;
+    HandleDeclined { .. },
+    RenameWouldUnseatTheOperator { .. },
+    MailboxRenameWouldChangeWhoMayRead { .. },
+    MailboxRenameWouldCollide { .. },
+    MailboxRead(..),
     Indeterminate,
     InvalidFact(..),
     InvalidSubject(..),

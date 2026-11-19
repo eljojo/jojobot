@@ -5,6 +5,199 @@ use crate::log::claims::Declined;
 use crate::memory::types::DeclaredType;
 use crate::memory::{EntityId, MemoryError, marked_stored_handle};
 
+fn mailbox(owner: &str) -> crate::mailbox::Mailbox {
+    let owner = id(owner);
+    crate::mailbox::Mailbox {
+        name: crate::mailbox::MailboxName::named_for(&owner),
+        owner,
+        counts: Default::default(),
+        quarantined: Vec::new(),
+    }
+}
+
+fn heavy_boot() -> super::super::BootFloor {
+    super::super::BootFloor {
+        after: crate::text::BOOT_ANSWER.budget + 1,
+        before: 1,
+        parts: vec![("rules".into(), crate::text::BOOT_ANSWER.budget + 1)],
+        stamp_margin: 0,
+    }
+}
+
+#[test]
+fn role_ownership_precedes_the_destination_voucher_refusal() {
+    let mut state = world();
+    for event in thing("k-beta", "bot:beta", "Beta") {
+        apply(&mut state, &event);
+    }
+    for event in thing("k-alpha", "bot:alpha", "Alpha") {
+        apply(&mut state, &event);
+    }
+    let mut role = body("role", "Alpha");
+    role.parent = Some(object("k-alpha"));
+    apply(
+        &mut state,
+        &ClaimEvent::ObjectCreated {
+            object: object("k-role"),
+            body: role,
+        },
+    );
+    apply(
+        &mut state,
+        &ClaimEvent::AddressBound {
+            object: object("k-role"),
+            address: "role:alpha".into(),
+        },
+    );
+    let mut request = rename("role:alpha", "voucher:beta");
+    request.inputs.caller = Some(id("bot:beta"));
+    assert_eq!(
+        refused(&state, &request),
+        MemoryError::HandleDeclined {
+            role: id("role:alpha"),
+            reparent: false,
+            allowed: vec![id("bot:alpha")],
+        }
+    );
+    request.inputs.caller = Some(id("bot:alpha"));
+    assert_eq!(
+        refused(&state, &request),
+        MemoryError::VoucherIssued {
+            subject: "voucher:beta".into()
+        }
+    );
+    apply(
+        &mut state,
+        &created("r-manager", claim("f1", "k-alpha", "reports to beta", 1)),
+    );
+    for (ordinal, manager) in [
+        (1, "k-beta".to_string()),
+        (2, marked_stored_handle("k-beta")),
+    ] {
+        apply(
+            &mut state,
+            &write(
+                "r-manager",
+                "k-alpha",
+                crate::memory::REPORTS_TO,
+                ordinal,
+                &manager,
+            ),
+        );
+        request.inputs.caller = Some(id("bot:beta"));
+        assert_eq!(
+            refused(&state, &request),
+            MemoryError::VoucherIssued {
+                subject: "voucher:beta".into()
+            }
+        );
+    }
+}
+
+#[test]
+fn operator_identity_precedes_mailbox_privacy() {
+    let mut state = world();
+    for event in thing("k-instance", crate::memory::INSTANCE_RECORD, "Instance") {
+        apply(&mut state, &event);
+    }
+    apply(
+        &mut state,
+        &created("r-instance", claim("f1", "k-instance", "operator", 1)),
+    );
+    apply(
+        &mut state,
+        &write(
+            "r-instance",
+            "k-instance",
+            crate::memory::OPERATOR,
+            1,
+            &marked_stored_handle("k-homer"),
+        ),
+    );
+    let mut request = rename("person:homer", "bot:alpha");
+    request.inputs.mailboxes = Some(Ok(vec![mailbox("person:homer")]));
+    assert_eq!(
+        refused(&state, &request),
+        MemoryError::RenameWouldUnseatTheOperator {
+            from: id("person:homer"),
+            to: id("bot:alpha"),
+        }
+    );
+}
+
+#[test]
+fn mailbox_privacy_precedes_collision() {
+    let mut state = world();
+    for event in thing("k-alpha", "bot:alpha", "Alpha") {
+        apply(&mut state, &event);
+    }
+    let mut request = rename("person:homer", "bot:alpha");
+    request.inputs.mailboxes = Some(Ok(vec![mailbox("person:homer"), mailbox("bot:alpha")]));
+    assert_eq!(
+        refused(&state, &request),
+        MemoryError::MailboxRenameWouldChangeWhoMayRead {
+            from: id("person:homer"),
+            to: id("bot:alpha"),
+        }
+    );
+}
+
+#[test]
+fn mailbox_collision_precedes_boot_size() {
+    let mut state = world();
+    for event in thing("k-beta", "bot:beta", "Beta") {
+        apply(&mut state, &event);
+    }
+    for event in thing("k-alpha", "bot:alpha", "Alpha") {
+        apply(&mut state, &event);
+    }
+    let mut request = rename("bot:alpha", "bot:beta");
+    request.inputs.mailboxes = Some(Ok(vec![mailbox("bot:alpha"), mailbox("bot:beta")]));
+    request.inputs.boot = Some(heavy_boot());
+    assert_eq!(
+        refused(&state, &request),
+        MemoryError::MailboxRenameWouldCollide {
+            from: id("bot:alpha"),
+            to: id("bot:beta"),
+            name: "beta".into(),
+            owner: id("bot:beta"),
+        }
+    );
+}
+
+#[test]
+fn mailbox_read_failure_precedes_boot_size() {
+    let mut state = world();
+    for event in thing("k-alpha", "bot:alpha", "Alpha") {
+        apply(&mut state, &event);
+    }
+    let error = crate::mailbox::MailboxError::Store("offline".into());
+    let mut request = rename("bot:alpha", "bot:beta");
+    request.inputs.mailboxes = Some(Err(error.clone()));
+    request.inputs.boot = Some(heavy_boot());
+    assert_eq!(
+        refused(&state, &request),
+        MemoryError::MailboxRead(Box::new(error))
+    );
+    assert!(state.resolve("bot:alpha").is_some());
+    assert!(state.resolve("bot:beta").is_none());
+}
+
+#[test]
+fn growing_the_boot_past_its_ceiling_is_refused_before_any_write() {
+    let mut state = world();
+    for event in thing("k-alpha", "bot:alpha", "Alpha") {
+        apply(&mut state, &event);
+    }
+    let mut request = rename("bot:alpha", "bot:beta");
+    request.inputs.boot = Some(heavy_boot());
+    assert!(
+        matches!(refused(&state, &request), MemoryError::BootTooHeavy { subject, .. } if subject == "bot:beta")
+    );
+    assert!(state.resolve("bot:alpha").is_some());
+    assert!(state.resolve("bot:beta").is_none());
+}
+
 fn id(handle: &str) -> EntityId {
     EntityId(handle.to_string())
 }
@@ -12,10 +205,12 @@ fn id(handle: &str) -> EntityId {
 /// A thing filed under a permanent key, answering to `handle`.
 fn thing(key: &str, handle: &str, name: &str) -> Vec<ClaimEvent> {
     let kind = handle.split_once(':').map_or("thing", |(kind, _)| kind);
+    let mut held = body(kind, name);
+    held.metadata.insert("badge".into(), key.into());
     vec![
         ClaimEvent::ObjectCreated {
             object: object(key),
-            body: body(kind, name),
+            body: held,
         },
         ClaimEvent::AddressBound {
             object: object(key),
@@ -37,6 +232,7 @@ fn world() -> State {
 
 fn rename(from: &str, to: &str) -> RenameRequest {
     RenameRequest {
+        inputs: super::RenameInputs::default(),
         from: id(from),
         to: id(to),
         parent: None,
@@ -150,6 +346,7 @@ fn a_rename_is_refused_for_each_fault_it_meets() {
 fn a_same_handle_call_is_a_move_only_to_another_parent() {
     let mut state = world();
     let mut child = body("person", "Bart");
+    child.metadata.insert("badge".into(), "k-bart".into());
     child.parent = Some(object("k-homer"));
     apply(
         &mut state,
@@ -203,4 +400,29 @@ fn engine_issued_handles_are_refused_before_entity_lookup_on_both_sides() {
             "{from} -> {to}"
         );
     }
+}
+
+#[tokio::test]
+async fn rename_inputs_cross_an_owned_context_and_end_with_its_scope() {
+    let wanted = super::RenameInputs {
+        caller: Some(id("bot:alpha")),
+        mailboxes: Some(Ok(vec![mailbox("bot:alpha")])),
+        boot: Some(heavy_boot()),
+    };
+    let context = wanted
+        .clone()
+        .within(async { crate::request::context::Context::capture() })
+        .await;
+    assert_eq!(
+        super::RenameInputs::current(),
+        super::RenameInputs::default()
+    );
+    let actual = tokio::spawn(context.run(async { super::RenameInputs::current() }))
+        .await
+        .unwrap();
+    assert_eq!(actual, wanted);
+    assert_eq!(
+        super::RenameInputs::current(),
+        super::RenameInputs::default()
+    );
 }

@@ -10,6 +10,7 @@ pub struct Context {
     part: Option<Armed>,
     /// The capture job of the call, when it carries one.
     capture: Option<crate::log::claims::job::CaptureJob>,
+    rename: crate::log::claims::RenameInputs,
 }
 
 impl Context {
@@ -20,6 +21,7 @@ impl Context {
             armed: ARMED.try_with(|()| ()).is_ok(),
             part: PART.try_with(Clone::clone).ok(),
             capture: crate::log::claims::job::current(),
+            rename: crate::log::claims::RenameInputs::current(),
         }
     }
 
@@ -30,7 +32,10 @@ impl Context {
         // enough that one more copy overflows a 2 MiB test stack. This is partial:
         // the writer's `run` and its port macro hold the work by value too, and the
         // better site is one `Box::pin(work)` in `Writer::run`.
-        let work = Box::pin(crate::log::claims::job::carried(self.capture, work));
+        let work = Box::pin(
+            self.rename
+                .within(crate::log::claims::job::carried(self.capture, work)),
+        );
         let work = async {
             if self.armed {
                 ARMED.scope((), work).await

@@ -549,6 +549,12 @@ fn too_big_to_read(
 /// refusal: a fold that is behind says the write LANDED.
 pub(crate) fn memory_fix_by(e: &MemoryError) -> Option<FixBy> {
     match e {
+        MemoryError::MailboxRead(error) => crate::mailboxes::declined::mailbox_fix_by(error),
+        MemoryError::HandleDeclined { allowed, .. } if allowed.is_empty() => Some(FixBy::Person),
+        MemoryError::HandleDeclined { .. }
+        | MemoryError::RenameWouldUnseatTheOperator { .. }
+        | MemoryError::MailboxRenameWouldChangeWhoMayRead { .. }
+        | MemoryError::MailboxRenameWouldCollide { .. } => Some(FixBy::Change),
         MemoryError::InvalidFact { .. }
         | MemoryError::InvalidSubject { .. }
         | MemoryError::WeekOfUsageWritten { .. }
@@ -638,6 +644,9 @@ pub(crate) fn memory_declined(
     verb: &'static str,
     e: MemoryError,
 ) -> Result<CallToolResult, McpError> {
+    if let MemoryError::MailboxRead(error) = e {
+        return Err(crate::mailboxes::mailbox_error(*error));
+    }
     let code = memory_refusal_code(&e);
     let word = memory_fix_by(&e);
     memory_declined_arms(verb, e)
@@ -661,6 +670,73 @@ pub(crate) fn memory_declined(
 /// error. `Ok` here is the refusal; `Err` is still an error.
 fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolResult, McpError> {
     match e {
+        MemoryError::MailboxRead(error) => Err(crate::mailboxes::mailbox_error(*error)),
+        MemoryError::HandleDeclined {
+            role,
+            reparent,
+            allowed,
+        } => {
+            let act = if reparent {
+                "move it to another bot"
+            } else {
+                "rename or retype it"
+            };
+            let way = if allowed.is_empty() {
+                WayForward::person(format!(
+                    "This role object has no parent and the chart has no head, so no \
+                     bot may {act}. A person has to decide. Nothing was written."
+                ))
+            } else {
+                format!(
+                    "Only the bot this role object belongs to or a bot heading the chart may \
+                     {act}: {}. Nothing was written.",
+                    allowed
+                        .iter()
+                        .map(EntityId::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+                .into()
+            };
+            Ok(crate::caller::handle_declined(role.as_str(), way))
+        }
+        MemoryError::RenameWouldUnseatTheOperator { from, to } => Ok(blocked_body(
+            "RenameWouldUnseatTheOperator",
+            &to,
+            &[],
+            format!(
+                "Nothing was renamed. '{from}' is the instance's operator, and the operator \
+                 is a person, so moving it out of the person kind would leave the instance \
+                 with no operator and a later post to it in an ordinary bot's box. Rename \
+                 it within the person kind, or name another person as operator first."
+            ),
+        )),
+        MemoryError::MailboxRenameWouldChangeWhoMayRead { from, to } => Ok(blocked_body(
+            "MailboxRenameWouldChangeWhoMayRead",
+            &to,
+            &[],
+            format!(
+                "Nothing was renamed. '{from}' owns a mailbox, and a mailbox is private exactly \
+                 when a person owns it, so moving it into or out of the person kind would change \
+                 who may read that mail. Keep the kind: rename it within its kind, or leave it \
+                 as it is."
+            ),
+        )),
+        MemoryError::MailboxRenameWouldCollide {
+            from,
+            to,
+            name,
+            owner,
+        } => Ok(blocked_body(
+            "MailboxRenameWouldCollide",
+            &to,
+            &[],
+            format!(
+                "Nothing was renamed. The mailbox '{name}' already belongs to {owner}, so \
+                 renaming '{from}' to '{to}' would collide with it before the entity itself \
+                 moved. Choose a destination whose slug is not already a mailbox name."
+            ),
+        )),
         MemoryError::UnknownEntity { attempted, nearest } => Ok(blocked_result(
             &EntityId(attempted),
             &nearest,
@@ -2237,6 +2313,9 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
 /// (invalid params) from server-side failures.
 // TEMPORARY(9.3.8): off the composer, memory-store boundary paths.
 pub(crate) fn memory_error(e: MemoryError) -> McpError {
+    if let MemoryError::MailboxRead(error) = e {
+        return crate::mailboxes::mailbox_error(*error);
+    }
     let code = memory_refusal_code(&e);
     let word = memory_fix_by(&e);
     crate::answer::stamp_error_code(memory_error_arms(e), word, code)
@@ -2244,6 +2323,13 @@ pub(crate) fn memory_error(e: MemoryError) -> McpError {
 
 fn memory_error_arms(e: MemoryError) -> McpError {
     match e {
+        MemoryError::MailboxRead(error) => crate::mailboxes::mailbox_error(*error),
+        MemoryError::HandleDeclined { .. }
+        | MemoryError::RenameWouldUnseatTheOperator { .. }
+        | MemoryError::MailboxRenameWouldChangeWhoMayRead { .. }
+        | MemoryError::MailboxRenameWouldCollide { .. } => {
+            McpError::invalid_params(e.to_string(), None)
+        }
         // **Backstops, not the intended answer.** Every one of these is a
         // caller mistake and `memory_declined` answers all of them as blocked
         // results with a way forward (rule 68). They are reached only by a verb
@@ -3056,6 +3142,57 @@ pub(crate) mod tests {
 
         let s = |text: &str| text.to_string();
         let rows: Vec<(&str, MemoryError, Option<&str>)> = vec![
+            (
+                "HandleDeclined",
+                MemoryError::HandleDeclined {
+                    role: EntityId(s("role:alpha")),
+                    reparent: false,
+                    allowed: vec![EntityId(s("bot:alpha"))],
+                },
+                Some("change"),
+            ),
+            (
+                "HandleDeclinedWithoutOwner",
+                MemoryError::HandleDeclined {
+                    role: EntityId(s("role:alpha")),
+                    reparent: true,
+                    allowed: Vec::new(),
+                },
+                Some("person"),
+            ),
+            (
+                "RenameWouldUnseatTheOperator",
+                MemoryError::RenameWouldUnseatTheOperator {
+                    from: EntityId(s("person:homer")),
+                    to: EntityId(s("bot:alpha")),
+                },
+                Some("change"),
+            ),
+            (
+                "MailboxRenameWouldChangeWhoMayRead",
+                MemoryError::MailboxRenameWouldChangeWhoMayRead {
+                    from: EntityId(s("person:homer")),
+                    to: EntityId(s("bot:alpha")),
+                },
+                Some("change"),
+            ),
+            (
+                "MailboxRenameWouldCollide",
+                MemoryError::MailboxRenameWouldCollide {
+                    from: EntityId(s("bot:alpha")),
+                    to: EntityId(s("bot:beta")),
+                    name: s("beta"),
+                    owner: EntityId(s("bot:beta")),
+                },
+                Some("change"),
+            ),
+            (
+                "MailboxRead",
+                MemoryError::MailboxRead(Box::new(jojobot_domain::mailbox::MailboxError::Store(
+                    s("connection refused"),
+                ))),
+                Some("retry"),
+            ),
             (
                 "InvalidFact",
                 MemoryError::InvalidFact(s("empty")),

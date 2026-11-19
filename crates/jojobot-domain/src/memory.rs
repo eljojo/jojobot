@@ -5817,6 +5817,30 @@ pub enum Landed {
 /// these; the domain and the MCP layer speak only this vocabulary.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MemoryError {
+    /// The owner and chart heads are the callers that may change a role object.
+    #[error("the role '{role}' may only be changed by its owner or a chart head")]
+    HandleDeclined {
+        role: EntityId,
+        reparent: bool,
+        allowed: Vec<EntityId>,
+    },
+    /// The instance's operator must stay a person.
+    #[error("renaming '{from}' to '{to}' would unseat the operator")]
+    RenameWouldUnseatTheOperator { from: EntityId, to: EntityId },
+    /// Moving a box into or out of the person kind changes its readers.
+    #[error("renaming '{from}' to '{to}' would change who may read its mailbox")]
+    MailboxRenameWouldChangeWhoMayRead { from: EntityId, to: EntityId },
+    /// A different box already wears the name the destination would take.
+    #[error("renaming '{from}' to '{to}' would collide with mailbox '{name}'")]
+    MailboxRenameWouldCollide {
+        from: EntityId,
+        to: EntityId,
+        name: String,
+        owner: EntityId,
+    },
+    /// A mailbox read error keeps its lane's error shape and retry word.
+    #[error("{0}")]
+    MailboxRead(Box<crate::mailbox::MailboxError>),
     /// The commit may have landed, but no result can be reconstructed.
     #[error("{}", crate::request::INDETERMINATE_WRITE)]
     Indeterminate,

@@ -346,6 +346,7 @@ async fn link_rule_leftovers_an_unfinished_older_pass_allows_a_known_handle_to_c
 async fn link_rule_leftovers_a_finished_pass_keeps_mixed_text_through_name_reuse_and_restarts() {
     const DATABASE: &str = "links_by_mark_negative_history";
     let (scratch, mut store, mut pool, mut memory, [holder, alpha, _]) = world(DATABASE).await;
+    let mut writer = jojobot_adapters::testing::writer_over(&pool).await;
     let [was, now, ambiguous, moved] = [
         "work:contract-links-was",
         "work:contract-links-now",
@@ -353,13 +354,13 @@ async fn link_rule_leftovers_a_finished_pass_keeps_mixed_text_through_name_reuse
         "thing:contract-moved-fourth",
     ]
     .map(|id| EntityId(id.into()));
-    jojobot_adapters::testing::seed_entity_rows(
-        &pool,
-        NewEntity::new(ambiguous.clone(), "Earlier", "fixture"),
-    )
-    .await
-    .expect("the legacy entity row is seeded");
-    memory
+    writer
+        .add_entity(NewEntity::new(ambiguous.clone(), "Earlier", "fixture"))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    writer
         .rename_entity(
             &ambiguous,
             &moved,
@@ -372,13 +373,13 @@ async fn link_rule_leftovers_a_finished_pass_keeps_mixed_text_through_name_reuse
         .unwrap()
         .written()
         .unwrap();
-    jojobot_adapters::testing::seed_entity_rows(
-        &pool,
-        NewEntity::new(ambiguous.clone(), "Replacement", "fixture"),
-    )
-    .await
-    .expect("the legacy entity row is seeded");
-    memory
+    writer
+        .add_entity(NewEntity::new(ambiguous.clone(), "Replacement", "fixture"))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    writer
         .capture(memory::state(NewFact {
             fields: [("labels".into(), alpha.to_string())].into_iter().collect(),
             ..NewFact::about(
@@ -411,15 +412,15 @@ async fn link_rule_leftovers_a_finished_pass_keeps_mixed_text_through_name_reuse
     for stage in 0..4 {
         match stage {
             1 => {
-                jojobot_adapters::testing::seed_entity_rows(
-                    &pool,
-                    NewEntity::new(was.clone(), "Was", "fixture"),
-                )
-                .await
-                .expect("the legacy entity row is seeded");
+                writer
+                    .add_entity(NewEntity::new(was.clone(), "Was", "fixture"))
+                    .await
+                    .unwrap()
+                    .written()
+                    .unwrap();
             }
             2 => {
-                memory
+                writer
                     .rename_entity(&was, &now, None, date(2026, 8, 3), Default::default(), None)
                     .await
                     .unwrap()
@@ -427,16 +428,17 @@ async fn link_rule_leftovers_a_finished_pass_keeps_mixed_text_through_name_reuse
                     .unwrap();
             }
             3 => {
-                jojobot_adapters::testing::seed_entity_rows(
-                    &pool,
-                    NewEntity::new(was.clone(), "Newcomer", "fixture"),
-                )
-                .await
-                .expect("the legacy entity row is seeded");
+                writer
+                    .add_entity(NewEntity::new(was.clone(), "Newcomer", "fixture"))
+                    .await
+                    .unwrap()
+                    .written()
+                    .unwrap();
             }
             _ => {}
         }
         if stage >= 2 {
+            writer.writer().drain().await;
             pool.close().await;
             store.stop().await;
             store = Dolt::start(&scratch.0, free_port()).await.unwrap();
@@ -445,6 +447,7 @@ async fn link_rule_leftovers_a_finished_pass_keeps_mixed_text_through_name_reuse
             jojobot_domain::memory::kinds::reload(&memory)
                 .await
                 .unwrap();
+            writer = jojobot_adapters::testing::writer_over(&pool).await;
         }
         let report = memory.migrate_field_links_marked().await.unwrap();
         assert_eq!(report.lowered, 0, "stage {stage}: {report:?}");
@@ -875,7 +878,8 @@ async fn unmarked_handle_text_is_served_as_written_and_follows_no_rename() {
         .await
         .expect("the older pass's text is written");
     let renamed = EntityId("work:contract-links-now".into());
-    memory
+    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    writer
         .rename_entity(
             &alpha,
             &renamed,

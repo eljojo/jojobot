@@ -8,14 +8,13 @@
 use super::*;
 
 impl Jojobot {
-    /// **The refusal for a rename that would leave the bot's boot floor over the
-    /// ceiling**, or `None`.
-    pub(crate) async fn refuses_a_boot_floor_for_rename(
+    /// Measure the boot before and after a rename; prepare decides admission.
+    pub(crate) async fn boot_floor_for_rename(
         &self,
         from: &EntityId,
         to: &EntityId,
         reads: &ReadsLeft,
-    ) -> Option<MemoryError> {
+    ) -> Option<jojobot_domain::log::claims::BootFloor> {
         if from.kind() != Some(EntityKind::BOT) || to.kind() != Some(EntityKind::BOT) {
             return None;
         }
@@ -42,9 +41,6 @@ impl Jojobot {
             Self::floor_unmeasured(from, reads);
             return None;
         };
-        if after.total <= jojobot_domain::text::BOOT_ANSWER.budget {
-            return None;
-        }
         let Some(before) = self
             .boot_floor_if(from, &rules_in_force(&held), seats, None, None, None)
             .await
@@ -52,6 +48,11 @@ impl Jojobot {
             Self::floor_unmeasured(from, reads);
             return None;
         };
-        Self::over_the_ceiling(to, after, &before, 0)
+        Some(jojobot_domain::log::claims::BootFloor {
+            after: after.total,
+            before: before.total,
+            parts: after.parts,
+            stamp_margin: 0,
+        })
     }
 }

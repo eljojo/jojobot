@@ -115,8 +115,7 @@ jojobot_domain::contract_parts!(tokio::test, current_handle_after_part:
 #[tokio::test]
 async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
     let pool = a_store_of_its_own("control").await;
-    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
+    let (writer, memory) = crate::testing::through_a_writer(&pool).await;
 
     // Entities of one family share words, and the guard asks to be told apart.
     for n in 0..51 {
@@ -126,11 +125,11 @@ async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
             format!("Corpus member {n}"),
             "contract-fixture",
         );
-        match memory.add_entity(new.clone()).await.expect("add_entity ok") {
+        match writer.add_entity(new.clone()).await.expect("add_entity ok") {
             Guarded::Blocked {
                 attempted,
                 candidates,
-            } => memory
+            } => writer
                 .add_entity(NewEntity {
                     override_token: Some(guard::override_token(&attempted, &candidates)),
                     override_reason: Some("a fixture of the same family".into()),
@@ -167,7 +166,7 @@ async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
 
     let was = EntityId::person("person:contract-current-handle-was");
     let now = EntityId::person("person:contract-current-handle-now");
-    memory
+    writer
         .add_entity(NewEntity::new(
             was.clone(),
             "Current Handle Rename Subject",
@@ -177,7 +176,7 @@ async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
         .expect("add_entity ok")
         .written()
         .expect("the guard waves it through");
-    memory
+    writer
         .rename_entity(
             &was,
             &now,

@@ -1,14 +1,16 @@
 //! **A rename decided over the claims State writes only its own rows**, however
 //! many records name the handle. The tables are counted before and after, on a
-//! real store.
+//! real store. The SQL count stays the same with zero and 1,000 references.
 
 use jiff::civil::date;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::ClaimSize;
 use jojobot_domain::log::claims::job::{CaptureJob, within};
-use jojobot_domain::memory::{EntityId, Guarded, Memory, NewEntity, NewFact, Override};
+use jojobot_domain::memory::{Entity, EntityId, Guarded, Memory, NewEntity, NewFact, Override};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tracing_subscriber::layer::{Context, SubscriberExt};
 
 use super::DoltMemory;
 use crate::dolt::Dolt;
@@ -29,6 +31,30 @@ fn id(handle: &str) -> EntityId {
     EntityId(handle.to_string())
 }
 
+struct CountStatements(Arc<AtomicUsize>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CountStatements {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        if event.metadata().target() == "sqlx::query" {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+async fn rename(memory: &DoltMemory, writer: &Writer, from: &str, to: &str) -> Entity {
+    let (memory, from, to) = (memory.clone(), id(from), id(to));
+    writer
+        .run(async move {
+            memory
+                .rename_entity(&from, &to, None, date(2026, 4, 22), Override::none(), None)
+                .await
+        })
+        .await
+        .expect("the rename is admitted")
+        .written()
+        .expect("not blocked")
+}
+
 async fn counts(store: &sqlx::MySqlPool) -> Vec<i64> {
     let mut counted = Vec::new();
     for table in TABLES {
@@ -43,8 +69,13 @@ async fn counts(store: &sqlx::MySqlPool) -> Vec<i64> {
     counted
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+// The writer and caller share this thread's SQL tracing dispatcher.
+#[tokio::test]
 async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
+    let statements = Arc::new(AtomicUsize::new(0));
+    let _counting = tracing::subscriber::set_default(
+        tracing_subscriber::registry().with(CountStatements(statements.clone())),
+    );
     jojobot_domain::memory::kinds::load_shipped();
     let scratch = Scratch::new("rename-rows");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
@@ -65,6 +96,22 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
             .written()
             .expect("not blocked");
     }
+    let seam = writer.seam().expect("setup opened the claims State");
+    let original = seam
+        .read_claims(|state| state.resolve("person:homer").cloned())
+        .expect("the State holds the thing before the rename");
+    let start = statements.load(Ordering::SeqCst);
+    assert_eq!(
+        rename(&memory, &writer, "person:homer", "person:bart")
+            .await
+            .id,
+        id("person:bart")
+    );
+    let without_references = statements.load(Ordering::SeqCst) - start;
+    assert!(
+        without_references > 0,
+        "the SQL instrument saw no rename statement"
+    );
     let job = || {
         CaptureJob::new(
             &Actor::Operator,
@@ -79,13 +126,13 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
             None,
         )
     };
-    for n in 0..50 {
+    for n in 0..1000 {
         let mut fact = NewFact::about(
             id("person:marge"),
-            format!("names homer {n}"),
+            format!("names bart {n}"),
             date(2026, 4, 20),
         );
-        fact.fields = [(format!("friend{n}"), "person:homer".to_string())].into();
+        fact.fields = [(format!("friend{n}"), "person:bart".to_string())].into();
         fact.sets = [format!("friend{n}")].into();
         let memory = memory.clone();
         let work = writer.run(async move { memory.capture(fact).await });
@@ -94,38 +141,30 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
             blocked => panic!("the capture was blocked: {blocked:?}"),
         }
     }
-    let seam = writer.seam().expect("setup opened the claims State");
-    let original = seam
-        .read_claims(|state| state.resolve("person:homer").cloned())
-        .expect("the State holds the thing before the rename");
-    let before = counts(&store).await;
-    let renamed = {
-        let memory = memory.clone();
-        writer
-            .run(async move {
-                memory
-                    .rename_entity(
-                        &id("person:homer"),
-                        &id("person:bart"),
-                        None,
-                        date(2026, 4, 22),
-                        Override::none(),
-                        None,
-                    )
-                    .await
-            })
+    assert_eq!(
+        memory
+            .recall(&id("person:marge"))
             .await
-            .expect("the rename is admitted")
-            .written()
-            .expect("not blocked")
-    };
-    assert_eq!(renamed.id, id("person:bart"));
+            .expect("the records read")
+            .len(),
+        1000
+    );
+    let before = counts(&store).await;
+    let start = statements.load(Ordering::SeqCst);
+    let renamed = rename(&memory, &writer, "person:bart", "person:lisa").await;
+    let with_references = statements.load(Ordering::SeqCst) - start;
+    assert_eq!(
+        with_references, without_references,
+        "the SQL count grew with 1,000 referencing records"
+    );
+    assert_eq!(renamed.id, id("person:lisa"));
     seam.read_claims(|state| {
-        assert_eq!(state.resolve("person:bart"), Some(&original));
+        assert_eq!(state.resolve("person:lisa"), Some(&original));
+        assert_eq!(state.resolve("person:bart"), None);
         assert_eq!(state.resolve("person:homer"), None);
         assert_eq!(
             state.canonical_handle("person:homer"),
-            Some(id("person:bart"))
+            Some(id("person:lisa"))
         );
     });
     let after = counts(&store).await;
@@ -144,8 +183,9 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
         .fields(&id("person:marge"))
         .await
         .expect("the fields read");
+    assert_eq!(served.len(), 1000);
     assert!(
-        served.values().all(|value| value == "person:bart"),
+        served.values().all(|value| value == "person:lisa"),
         "every record serves the new handle: {served:?}"
     );
     server.stop().await;

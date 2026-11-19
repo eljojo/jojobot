@@ -3021,6 +3021,19 @@ impl Memory for InMemoryMemory {
         resemblance: crate::memory::Override<'_>,
         session: Option<&str>,
     ) -> Result<Guarded<Entity>, MemoryError> {
+        {
+            let state = self.claims.lock().expect("fake mutex poisoned");
+            crate::log::claims::RenameRequest {
+                inputs: crate::log::claims::RenameInputs::current(),
+                from: from.clone(),
+                to: to.clone(),
+                parent: parent.clone(),
+                day: date,
+                token: resemblance.token.map(str::to_string),
+                reason: resemblance.reason.map(str::to_string),
+            }
+            .check_context(&state, &state.declared_types())?;
+        }
         validate_write_subject_in(&self.own_kinds(), from)?;
         let from = &self.row_handle(from);
         // **A row, never a supplied record** — the same exception

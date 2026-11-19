@@ -15,6 +15,90 @@ vocabulary (WORK_STATUSES): someday, next, now, waiting, done
 status_word_note: 'nonsense' is not one of the words this work holds: someday, next, now, waiting, done. It counts as not finished. One write in `sets` binds it: add it to `columns` on topic:instance (every board), or write `status_word/nonsense` on topic:instance set to the shipped word it means, one of someday, next, now, waiting, done.
 ```
 
+### Memory refusal `HandleDeclined`
+
+```text
+reads: the role 'role:alpha' may only be changed by its owner or a chart head
+answer: {
+  "attempted": "role:alpha",
+  "fix_by": "change",
+  "how_to_proceed": "Only the bot this role object belongs to or a bot heading the chart may rename or retype it: bot:alpha. Nothing was written.",
+  "refusal_code": "HandleDeclined",
+  "status": "blocked",
+  "wrote": false
+}
+```
+
+### Memory refusal `HandleDeclinedWithoutOwner`
+
+```text
+reads: the role 'role:alpha' may only be changed by its owner or a chart head
+answer: {
+  "attempted": "role:alpha",
+  "fix_by": "person",
+  "how_to_proceed": "This role object has no parent and the chart has no head, so no bot may move it to another bot. A person has to decide. Nothing was written.",
+  "refusal_code": "HandleDeclined",
+  "status": "blocked",
+  "wrote": false
+}
+```
+
+### Memory refusal `RenameWouldUnseatTheOperator`
+
+```text
+reads: renaming 'person:homer' to 'bot:alpha' would unseat the operator
+answer: {
+  "attempted": "bot:alpha",
+  "candidates": [],
+  "fix_by": "change",
+  "how_to_proceed": "Nothing was renamed. 'person:homer' is the instance's operator, and the operator is a person, so moving it out of the person kind would leave the instance with no operator and a later post to it in an ordinary bot's box. Rename it within the person kind, or name another person as operator first.",
+  "refusal_code": "RenameWouldUnseatTheOperator",
+  "status": "blocked",
+  "wrote": false
+}
+```
+
+### Memory refusal `MailboxRenameWouldChangeWhoMayRead`
+
+```text
+reads: renaming 'person:homer' to 'bot:alpha' would change who may read its mailbox
+answer: {
+  "attempted": "bot:alpha",
+  "candidates": [],
+  "fix_by": "change",
+  "how_to_proceed": "Nothing was renamed. 'person:homer' owns a mailbox, and a mailbox is private exactly when a person owns it, so moving it into or out of the person kind would change who may read that mail. Keep the kind: rename it within its kind, or leave it as it is.",
+  "refusal_code": "MailboxRenameWouldChangeWhoMayRead",
+  "status": "blocked",
+  "wrote": false
+}
+```
+
+### Memory refusal `MailboxRenameWouldCollide`
+
+```text
+reads: renaming 'bot:alpha' to 'bot:beta' would collide with mailbox 'beta'
+answer: {
+  "attempted": "bot:beta",
+  "candidates": [],
+  "fix_by": "change",
+  "how_to_proceed": "Nothing was renamed. The mailbox 'beta' already belongs to bot:beta, so renaming 'bot:alpha' to 'bot:beta' would collide with it before the entity itself moved. Choose a destination whose slug is not already a mailbox name.",
+  "refusal_code": "MailboxRenameWouldCollide",
+  "status": "blocked",
+  "wrote": false
+}
+```
+
+### Memory refusal `MailboxRead`
+
+```text
+reads: store error: connection refused
+answer: protocol error: this call could not be completed — jojobot's own storage failed, which is not something your call did wrong and not something you can fix by calling differently. Nothing was written that you should rely on. Try once more; if it fails again, tell the operator, because it needs a person.
+{
+  "fix_by": "retry",
+  "refusal_code": "Store"
+}
+```
+
 ### Memory refusal `InvalidFact`
 
 ```text

@@ -92,7 +92,9 @@ async fn a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_pos
             None,
         )
         .await
-        .expect("rename_entity ok");
+        .expect("rename_entity ok")
+        .written()
+        .expect("the rename is admitted");
     // A rename today rewrites the forwarding rows that name the old handle. A
     // store an older build filled has the row as the fold left it, naming the
     // handle the survivor wore then.
@@ -129,5 +131,6 @@ async fn a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_pos
     let direct = send(&jojobot, "bot:gamma", "bart", "and again").await;
     assert_eq!(direct["mailbox"], "gamma", "{direct}");
     assert!(direct.get("folded").is_none(), "{direct}");
+    renames.writer().drain().await;
     store.stop().await;
 }

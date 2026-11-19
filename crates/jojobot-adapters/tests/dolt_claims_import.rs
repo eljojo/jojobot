@@ -669,7 +669,8 @@ async fn claims_import_carries_the_day_of_a_rename_on_the_retirement() {
     let memory = DoltMemory::open(pool.clone());
     let before = thing(&pool, "person:sigma", "Sigma").await;
     let after = EntityId("person:omega".to_string());
-    memory
+    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    writer
         .rename_entity(
             &before,
             &after,
@@ -683,12 +684,11 @@ async fn claims_import_carries_the_day_of_a_rename_on_the_retirement() {
         .written()
         .expect("the rename lands");
 
-    let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
-        .await
-        .expect("the import runs");
-    assert!(matches!(imported, Imported::Done { .. }), "{imported:?}");
-    let days: Vec<_> = logged(&pool)
-        .await
+    // The writer already imported the log. Its emitted rows are the independent
+    // oracle for the import's retirement mapping.
+    let rows = memory.import_rows().await.expect("the emitted rows read");
+    let events = jojobot_domain::log::claims::import::import(&rows.rows).expect("the rows map");
+    let days: Vec<_> = events
         .into_iter()
         .filter_map(|event| match event.payload {
             ClaimEvent::AddressRetired { address, day, .. } if address == "person:sigma" => {

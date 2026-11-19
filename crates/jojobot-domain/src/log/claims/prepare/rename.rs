@@ -3,15 +3,15 @@
 //! writes, or the one refusal it meets. Pure: no store, no clock, and the state is
 //! not changed.
 //!
-//! **A rename writes three events and no more**, however many records name the
-//! thing: the object's row, the old spelling retired and the new one bound.
+//! **A new handle writes three events**, however many records name the thing.
+//! A move to another parent under the same handle revises only the object's row.
 //! Everything that points at the thing holds its permanent id, and a read serves
 //! the handle it wears now, so no claim, field or document is rewritten.
 //!
-//! The order of refusal is the order the store's own rename read: the handle
-//! named, a forwarding row, a rename to itself, the new spelling, the screens
-//! for the name and the parent, the ceiling of a retyped kind, and the numbering
-//! of the collections a move leaves and joins.
+//! The context guards run first. The entity then faces the store's checks:
+//! the handle named, a forwarding row, a rename to itself, the new spelling,
+//! the name and parent screens, a missing badge, the ceiling of a retyped kind,
+//! and the numbering of the collections a move leaves and joins.
 
 use jiff::civil::Date;
 
@@ -23,10 +23,31 @@ use crate::memory::numbered::{Change, Reach};
 use crate::memory::types::DeclaredType;
 use crate::memory::{self, Entity, EntityId, MemoryError, capacity};
 
+/// Inputs the claims State cannot read, captured for this rename call.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RenameInputs {
+    pub caller: Option<EntityId>,
+    pub mailboxes: Option<Result<Vec<crate::mailbox::Mailbox>, crate::mailbox::MailboxError>>,
+    pub boot: Option<super::BootFloor>,
+}
+
+tokio::task_local! { static RENAME_INPUTS: RenameInputs; }
+
+impl RenameInputs {
+    pub fn current() -> Self {
+        RENAME_INPUTS.try_with(Clone::clone).unwrap_or_default()
+    }
+
+    pub async fn within<F: std::future::Future>(self, work: F) -> F::Output {
+        RENAME_INPUTS.scope(self, work).await
+    }
+}
+
 /// **One rename, as the caller asks it.** Every name is a spelling the caller
 /// typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenameRequest {
+    pub inputs: RenameInputs,
     pub from: EntityId,
     pub to: EntityId,
     /// The new parent, when the call names one.
@@ -39,6 +60,103 @@ pub struct RenameRequest {
     pub reason: Option<String>,
 }
 
+impl RenameRequest {
+    /// The admission that precedes the stored entity's own shape and name guards.
+    pub fn check_context(
+        &self,
+        state: &State,
+        declared: &[DeclaredType],
+    ) -> Result<(), MemoryError> {
+        use crate::memory::EntityKind;
+        let (from, to) = (&self.from, &self.to);
+        if let Some(refused) = crate::voucher::refuses_engine_only_write(from) {
+            return Err(refused);
+        }
+        if from.kind() == Some(EntityKind::ROLE)
+            && let Some(caller) = &self.inputs.caller
+            && let Some(role) = state.entity(from)
+        {
+            let heads = super::chart::Chart::new(state, declared, &Default::default()).heads();
+            if role.parent.as_ref() != Some(caller) && !heads.contains(caller) {
+                let mut allowed: Vec<_> = role.parent.into_iter().collect();
+                allowed.extend(heads);
+                return Err(MemoryError::HandleDeclined {
+                    role: from.clone(),
+                    reparent: self.parent.is_some(),
+                    allowed,
+                });
+            }
+        }
+        if let Some(refused) = crate::voucher::refuses_engine_only_write(to) {
+            return Err(refused);
+        }
+        let person = Some(EntityKind::PERSON);
+        if to.kind() != person
+            && let Some(instance) = state.resolve(crate::memory::INSTANCE_RECORD)
+        {
+            let held = state.fields_served(instance, declared);
+            let held = crate::memory::with_manager_served(&held, |stored| {
+                state
+                    .handle(&ObjectId(stored.to_string()))
+                    .unwrap_or_else(|| stored.clone())
+            });
+            if let Some(operator) = held.get(crate::memory::OPERATOR) {
+                let now = state
+                    .canonical_handle(from.as_str())
+                    .unwrap_or_else(|| from.clone());
+                if now.as_str() == operator.trim() {
+                    return Err(MemoryError::RenameWouldUnseatTheOperator {
+                        from: from.clone(),
+                        to: to.clone(),
+                    });
+                }
+            }
+        }
+        let boxes = match &self.inputs.mailboxes {
+            Some(Ok(boxes)) => boxes.as_slice(),
+            Some(Err(error)) => return Err(MemoryError::MailboxRead(Box::new(error.clone()))),
+            None => &[],
+        };
+        if boxes.iter().any(|mailbox| &mailbox.owner == from) {
+            if (from.kind() == person) != (to.kind() == person) {
+                return Err(MemoryError::MailboxRenameWouldChangeWhoMayRead {
+                    from: from.clone(),
+                    to: to.clone(),
+                });
+            }
+            let name = crate::mailbox::MailboxName::named_for(to);
+            if let Some(existing) = boxes
+                .iter()
+                .find(|mailbox| mailbox.name == name && &mailbox.owner != from)
+            {
+                return Err(MemoryError::MailboxRenameWouldCollide {
+                    from: from.clone(),
+                    to: to.clone(),
+                    name: name.0,
+                    owner: existing.owner.clone(),
+                });
+            }
+        }
+        if from.kind() == Some(EntityKind::BOT)
+            && to.kind() == Some(EntityKind::BOT)
+            && let Some(floor) = &self.inputs.boot
+        {
+            let budget = crate::text::BOOT_ANSWER.budget;
+            if floor.after > budget && floor.after > floor.before {
+                return Err(MemoryError::BootTooHeavy {
+                    subject: to.to_string(),
+                    floor: floor.after,
+                    budget,
+                    parts: floor.parts.clone(),
+                    stamp_margin: 0,
+                    purpose_cap: None,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
 /// **Decide one rename over the state.**
 pub fn prepare_rename(
     state: &State,
@@ -46,12 +164,9 @@ pub fn prepare_rename(
     request: &RenameRequest,
 ) -> Result<Vec<ClaimEvent>, Declined> {
     let (from, to) = (&request.from, &request.to);
-    if let Some(refused) = crate::voucher::refuses_engine_only_write(from) {
-        return Err(Declined::Refused(refused));
-    }
-    if let Some(refused) = crate::voucher::refuses_engine_only_write(to) {
-        return Err(Declined::Refused(refused));
-    }
+    request
+        .check_context(state, declared)
+        .map_err(Declined::Refused)?;
     memory::validate_write_subject(from).map_err(Declined::Refused)?;
     let Some(object) = state.resolve(&from.0).cloned() else {
         // A spelling a thing gave up is told where the thing went; any other is
@@ -73,7 +188,7 @@ pub fn prepare_rename(
             attempted: from.to_string(),
         }));
     }
-    if state.was_merged(&object) {
+    if state.survivor(&object) != &object {
         let into = state
             .canonical_handle(&from.0)
             .unwrap_or_else(|| from.clone());
@@ -117,6 +232,14 @@ pub fn prepare_rename(
         ..entity.clone()
     };
     screens(state, request, &renamed, parent.as_ref())?;
+    // The row projection cannot leave a former-handle row without its badge.
+    if entity.badge.is_none() {
+        return Err(Declined::Refused(MemoryError::Store(format!(
+            "{} carries no badge, so its document has no id — the startup fill did not \
+             reach it",
+            entity.id
+        ))));
+    }
     if renamed.kind != entity.kind {
         retype_fits(state, declared, &object, to, &renamed)?;
     }
