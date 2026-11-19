@@ -23,6 +23,19 @@ async fn a_graph_with_mentions() -> (Arc<dyn Memory>, Reads, Vec<EntityId>, Fact
     let folded = Arc::new(Folded::new(fake.clone()));
     let port: Arc<dyn Memory> = Arc::new(Mentioning::new(folded.clone()));
     folded.rebuild().await.expect("the fold loads");
+    use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
+    port.declare_type(
+        DeclaredType::new(
+            "alpha",
+            vec![
+                Field::new("rating", ValueType::Number),
+                Field::new("selector", ValueType::Expression),
+            ],
+        ),
+        None,
+    )
+    .await
+    .expect("declares fields");
     let homer = EntityId::person("person:homer");
     let marge = EntityId::person("person:marge");
     let dog = EntityId("pet:santas-little-helper".into());
@@ -38,11 +51,17 @@ async fn a_graph_with_mentions() -> (Arc<dyn Memory>, Reads, Vec<EntityId>, Fact
             .expect("lands");
     }
     let claim = port
-        .capture(NewFact::about(
-            homer.clone(),
-            "feeds @pet:santas-little-helper at dusk",
-            day(),
-        ))
+        .capture(NewFact {
+            details: Some("checks @pet:santas-little-helper".into()),
+            sets: [("selector".into(), "owner = pet:santas-little-helper".into())]
+                .into_iter()
+                .collect(),
+            ..NewFact::about(
+                homer.clone(),
+                "feeds @pet:santas-little-helper at dusk",
+                day(),
+            )
+        })
         .await
         .expect("captures")
         .written()
@@ -342,17 +361,478 @@ async fn reads_children_matches_the_port() {
 async fn reads_keys_holding_matches_the_port() {
     use jojobot_domain::memory::filter::Test;
     let (port, reads, things, _) = a_graph_with_dependents().await;
-    let test = Test::Equals("Homer".into());
+    let mut selection = NewFact::about(things[0].clone(), "holds a selection", day());
+    selection.sets.insert("rating".into(), "7".into());
+    port.capture(selection)
+        .await
+        .expect("captures selection")
+        .written()
+        .expect("lands");
+    let test = Test::Equals("7".into());
     let expected = port
-        .keys_holding("name", &test, None)
+        .keys_holding("rating", &test, None)
         .await
         .expect("port keys_holding");
     assert_eq!(expected, vec![things[0].clone()]);
     assert_eq!(
         reads
-            .keys_holding("name", &test, None)
+            .keys_holding("rating", &test, None)
             .await
             .expect("Reads keys_holding"),
         expected
+    );
+}
+
+#[tokio::test]
+async fn reads_backing_matches_the_rendered_port() {
+    let (port, reads, things, _) = a_graph_with_mentions().await;
+    let mut claim = NewFact::about(things[0].clone(), "keeps a rating", day());
+    claim.sets.insert("rating".into(), "7".into());
+    claim.details = Some("checks @pet:santas-little-helper".into());
+    port.capture(claim)
+        .await
+        .expect("captures rating")
+        .written()
+        .expect("lands");
+    let expected = port.backing(&things[0]).await.expect("port backing");
+    assert!(
+        expected
+            .get("rating")
+            .and_then(|held| held.note.as_deref())
+            .is_some_and(|note| note.contains("@pet:santas-little-helper"))
+    );
+    assert_eq!(
+        reads.backing(&things[0]).await.expect("Reads backing"),
+        expected
+    );
+}
+
+#[tokio::test]
+async fn reads_ordered_first_k_matches_the_port() {
+    use jojobot_domain::memory::{filter::Direction, types::ValueType};
+    let (port, reads, things, _) = a_graph_with_mentions().await;
+    let mut claim = NewFact::about(things[0].clone(), "keeps a rating", day());
+    claim.sets.insert("rating".into(), "7".into());
+    port.capture(claim)
+        .await
+        .expect("captures rating")
+        .written()
+        .expect("lands");
+    let expected = port
+        .ordered_first_k(
+            "rating",
+            ValueType::Number,
+            Direction::Ascending,
+            None,
+            None,
+            1,
+        )
+        .await
+        .expect("port order");
+    assert_eq!(expected.head, vec![(things[0].clone(), "7".into())]);
+    assert_eq!(
+        reads
+            .ordered_first_k(
+                "rating",
+                ValueType::Number,
+                Direction::Ascending,
+                None,
+                None,
+                1
+            )
+            .await
+            .expect("Reads order"),
+        expected
+    );
+}
+
+#[tokio::test]
+async fn reads_thought_writers_matches_the_port() {
+    use jojobot_domain::memory::{Edge, EdgeShape};
+    let (port, reads, _, _) = a_graph_with_mentions().await;
+    let bot = EntityId("bot:contract-order-lease-bot".into());
+    let thread = EntityId("thread:contract-order-ceiling".into());
+    for (id, name) in [(&bot, "Beta"), (&thread, "Gamma")] {
+        port.add_entity(NewEntity::new(id.clone(), name, "user-named"))
+            .await
+            .expect("adds")
+            .written()
+            .expect("lands");
+    }
+    let mut thought = NewFact::about(bot.clone(), "follow the thread", day());
+    thought.edge = Some(Edge::new(EdgeShape::Connection, thread.clone()));
+    port.capture(thought)
+        .await
+        .expect("captures thought")
+        .written()
+        .expect("lands");
+    let expected = port.thought_writers(&thread).await.expect("port writers");
+    assert_eq!(expected, vec![bot]);
+    assert_eq!(
+        reads.thought_writers(&thread).await.expect("Reads writers"),
+        expected
+    );
+}
+
+#[tokio::test]
+async fn reads_numbering_matches_the_port_with_a_taken_back_number() {
+    let (port, reads, things, _) = a_graph_with_dependents().await;
+    let root = &things[0];
+    let child = EntityId("thing:alpha".into());
+    let mut founding = NewFact::about(root.clone(), "numbers the collection", day());
+    founding.sets.insert("numbers_by".into(), "rank".into());
+    port.capture(founding)
+        .await
+        .expect("founds")
+        .written()
+        .expect("lands");
+    let mut first = NewFact::about(child.clone(), "holds the first number", day());
+    first.sets.insert("rank".into(), "7".into());
+    let first = port
+        .capture(first)
+        .await
+        .expect("numbers")
+        .written()
+        .expect("lands");
+    port.retract(&first.address(), None, day(), root, None)
+        .await
+        .expect("takes back number");
+    let mut second = NewFact::about(child.clone(), "holds another number", day());
+    second.sets.insert("rank".into(), "3".into());
+    port.capture(second)
+        .await
+        .expect("numbers again")
+        .written()
+        .expect("lands");
+    let expected = port.numbering_of(root).await.expect("port numbering");
+    assert_eq!(expected.as_ref().map(|scope| scope.next_number), Some(8));
+    assert_eq!(
+        reads.numbering_of(root).await.expect("Reads numbering"),
+        expected
+    );
+    let all = port.list_entities(None).await.expect("lists");
+    let expected = port.numbered_scope(root, &all).await.expect("port scope");
+    assert!(expected.as_ref().is_some_and(|scope| {
+        scope
+            .members
+            .iter()
+            .any(|member| member.retired.contains(&7))
+    }));
+    assert_eq!(
+        reads.numbered_scope(root, &all).await.expect("Reads scope"),
+        expected
+    );
+    let asked = EntityId(format!("{root}/99"));
+    let expected = port.numbers_held(&asked).await.expect("port numbers");
+    assert_eq!(expected.len(), 1);
+    assert_eq!(
+        reads.numbers_held(&asked).await.expect("Reads numbers"),
+        expected
+    );
+    let expected = port.former_handles().await.expect("port formers");
+    assert!(
+        expected
+            .iter()
+            .any(|former| former.former == EntityId(format!("{root}/3")))
+    );
+    assert_eq!(
+        reads.former_handles().await.expect("Reads formers"),
+        expected
+    );
+}
+
+#[tokio::test]
+async fn reads_scan_matches_the_rendered_port() {
+    let (port, reads, _, _) = a_graph_with_mentions().await;
+    let expected = port.scan().await.expect("port corpus");
+    assert!(!expected.is_empty());
+    let actual = reads.scan().await.expect("Reads corpus");
+    assert_eq!(actual, expected);
+    assert!(
+        actual
+            .iter()
+            .any(|doc| doc.prose.contains("@pet:santas-little-helper"))
+    );
+}
+
+#[tokio::test]
+async fn reads_merge_metadata_and_moved_dependencies_match_the_port() {
+    let (port, reads, things, _) = a_graph_with_dependents().await;
+    let moved_source = port
+        .recall(&things[1])
+        .await
+        .expect("recalls source")
+        .into_iter()
+        .find(|fact| fact.derived_from.is_some())
+        .expect("dependent exists")
+        .address();
+    let mut dependent = NewFact::about(
+        EntityId("thing:alpha".into()),
+        "follows @pet:santas-little-helper",
+        day(),
+    );
+    dependent.derived_from = Some(moved_source.clone());
+    port.capture(dependent)
+        .await
+        .expect("captures dependency")
+        .written()
+        .expect("lands");
+    port.merge(&things[1], &things[0], None, day(), &things[0], None)
+        .await
+        .expect("merges");
+    let expected = port.merge_events(None).await.expect("port merges");
+    assert!(!expected.is_empty());
+    assert_eq!(
+        reads.merge_events(None).await.expect("Reads merges"),
+        expected
+    );
+    assert_eq!(
+        reads
+            .merge_events(Some(&things[1]))
+            .await
+            .expect("Reads named merges"),
+        port.merge_events(Some(&things[1]))
+            .await
+            .expect("port named merges")
+    );
+    let expected = port
+        .moved_address(&moved_source)
+        .await
+        .expect("port moved address");
+    assert!(expected.is_some());
+    assert_eq!(
+        reads
+            .moved_address(&moved_source)
+            .await
+            .expect("Reads moved address"),
+        expected
+    );
+    let expected = port
+        .built_on(&moved_source)
+        .await
+        .expect("port moved dependencies");
+    assert!(!expected.is_empty());
+    assert_eq!(
+        reads
+            .built_on(&moved_source)
+            .await
+            .expect("Reads moved dependencies"),
+        expected
+    );
+    assert_eq!(
+        reads
+            .unmapped_claims(&things[0])
+            .await
+            .expect("Reads unmapped claims"),
+        port.unmapped_claims(&things[0])
+            .await
+            .expect("port unmapped claims")
+    );
+}
+
+#[tokio::test]
+async fn reads_missing_pages_and_composed_prose_match_the_port() {
+    let (port, reads, things, _) = a_graph_with_mentions().await;
+    let missing = EntityId("person:nelson".into());
+    assert_eq!(
+        reads
+            .scan_entity(&missing)
+            .await
+            .expect("Reads missing scan"),
+        port.scan_entity(&missing).await.expect("port missing scan")
+    );
+    assert_eq!(
+        reads
+            .has_prose(&missing)
+            .await
+            .expect("Reads missing prose"),
+        port.has_prose(&missing).await.expect("port missing prose")
+    );
+    let own = "  a replacement page  ";
+    assert_eq!(
+        reads
+            .composed_prose(&things[0], own)
+            .await
+            .expect("Reads composed prose"),
+        port.composed_prose(&things[0], own)
+            .await
+            .expect("port composed prose")
+    );
+    assert_eq!(
+        reads.image_field(&things[0], "name"),
+        port.image_field(&things[0], "name")
+    );
+    assert_eq!(reads.read_width(), port.read_width());
+    assert!(reads.claims_lender().is_some());
+    let expected = port
+        .declared_types_shared()
+        .await
+        .expect("port shared declarations");
+    assert_eq!(
+        reads
+            .declared_types_shared()
+            .await
+            .expect("Reads shared declarations"),
+        expected
+    );
+}
+
+#[tokio::test]
+async fn no_read_serves_a_badge_and_every_one_serves_the_handle() {
+    use jojobot_domain::memory::{Override, mention::MARK};
+    let (port, reads, things, source) = a_graph_with_dependents().await;
+    let now = EntityId("pet:brian".into());
+    port.rename_entity(&things[2], &now, None, day(), Override::none(), None)
+        .await
+        .expect("renames target")
+        .written()
+        .expect("lands");
+    let check = |door: &str, texts: Vec<String>| {
+        assert!(!texts.is_empty(), "{door} returned no text");
+        for text in texts {
+            assert!(!text.contains(MARK), "{door} served a badge: {text}");
+            assert!(
+                text.contains("pet:brian"),
+                "{door} missed the current handle: {text}"
+            );
+        }
+    };
+    check(
+        "recall",
+        reads
+            .recall(&things[0])
+            .await
+            .expect("recall")
+            .into_iter()
+            .flat_map(|fact| std::iter::once(fact.content).chain(fact.details))
+            .collect(),
+    );
+    check(
+        "claim_history",
+        reads
+            .claim_history(&source)
+            .await
+            .expect("chain")
+            .into_iter()
+            .flat_map(|write| std::iter::once(write.content).chain(write.details))
+            .collect(),
+    );
+    check(
+        "claim_histories",
+        reads
+            .claim_histories(&things[0])
+            .await
+            .expect("chains")
+            .into_values()
+            .flatten()
+            .flat_map(|write| std::iter::once(write.content).chain(write.details))
+            .collect(),
+    );
+    check(
+        "history",
+        reads
+            .history(&things[0], "selector")
+            .await
+            .expect("history")
+            .into_iter()
+            .filter_map(|write| write.note)
+            .collect(),
+    );
+    check(
+        "key_trails",
+        reads
+            .key_trails(&things[0])
+            .await
+            .expect("trails")
+            .history
+            .into_values()
+            .flatten()
+            .filter_map(|write| write.note)
+            .collect(),
+    );
+    check(
+        "backing",
+        reads
+            .backing(&things[0])
+            .await
+            .expect("backing")
+            .into_values()
+            .filter_map(|held| held.note)
+            .collect(),
+    );
+    check(
+        "fields",
+        vec![reads.fields(&things[0]).await.expect("fields")["selector"].clone()],
+    );
+    check(
+        "fields_versioned",
+        vec![
+            reads
+                .fields_versioned(&things[0])
+                .await
+                .expect("versioned fields")
+                .0["selector"]
+                .clone(),
+        ],
+    );
+    check(
+        "scan_entity",
+        vec![
+            reads
+                .scan_entity(&things[1])
+                .await
+                .expect("scan")
+                .expect("document")
+                .prose,
+        ],
+    );
+    check(
+        "scan",
+        reads
+            .scan()
+            .await
+            .expect("corpus")
+            .into_iter()
+            .map(|doc| doc.prose)
+            .filter(|prose| !prose.is_empty())
+            .collect(),
+    );
+    check(
+        "entity_history",
+        reads
+            .entity_history(&things[1])
+            .await
+            .expect("versions")
+            .into_iter()
+            .filter_map(|version| version.snapshot.map(|snapshot| snapshot.prose))
+            .filter(|prose| !prose.is_empty())
+            .collect(),
+    );
+    check(
+        "built_on",
+        reads
+            .built_on(&source)
+            .await
+            .expect("derived")
+            .into_iter()
+            .map(|fact| fact.content)
+            .collect(),
+    );
+    check(
+        "referring_to",
+        reads
+            .referring_to(&now)
+            .await
+            .expect("referring")
+            .into_iter()
+            .map(|fact| fact.content)
+            .collect(),
+    );
+    let listed = reads.list_entities(None).await.expect("listing");
+    assert!(
+        listed
+            .iter()
+            .filter_map(|entity| entity.archived.as_ref())
+            .all(|archived| !archived.reason.contains(MARK))
     );
 }

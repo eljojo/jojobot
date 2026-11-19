@@ -77,9 +77,209 @@ impl Reads {
         })?
     }
 
+    pub async fn merge_events(
+        &self,
+        entity: Option<&EntityId>,
+    ) -> Result<Vec<memory::MergeEvent>, MemoryError> {
+        self.at(|state| match entity {
+            Some(entity) => state.merge_events_of(entity),
+            None => state.merge_events(None),
+        })
+    }
+
+    pub async fn moved_address(
+        &self,
+        address: &FactAddress,
+    ) -> Result<Option<FactAddress>, MemoryError> {
+        self.at(|state| moved_address_in(state, address))?
+    }
+
+    pub async fn unmapped_claims(
+        &self,
+        entity: &EntityId,
+    ) -> Result<Vec<memory::unmapped::UnmappedClaim>, MemoryError> {
+        self.at(|state| {
+            let Some(found) = state.resolved_entity(entity) else {
+                return Vec::new();
+            };
+            if found.id != *entity {
+                return Vec::new();
+            }
+            state
+                .resolve(&found.id.0)
+                .map(|object| state.unmapped_claims_of(object))
+                .unwrap_or_default()
+        })
+    }
+
+    pub async fn composed_prose(
+        &self,
+        _entity: &EntityId,
+        own: &str,
+    ) -> Result<String, MemoryError> {
+        self.at(|_| own.trim().to_string())
+    }
+
+    pub fn image_field(&self, entity: &EntityId, key: &str) -> Option<Option<String>> {
+        self.at(|state| {
+            let found = state.resolved_entity(entity)?;
+            let object = state.resolve(&found.id.0)?;
+            if state.was_merged(object)
+                || (state.holds_a_lease(object) && key != crate::session::ROLE_HOLDER)
+            {
+                return None;
+            }
+            Some(
+                state
+                    .fields(object, &state.declared_types_shared())
+                    .get(key)
+                    .cloned(),
+            )
+        })
+        .ok()
+        .flatten()
+    }
+
+    pub fn read_width(&self) -> usize {
+        1
+    }
+
+    pub fn claims_lender(&self) -> Option<Arc<dyn ClaimsLender>> {
+        Some(self.lender.clone())
+    }
+
+    pub async fn numbering_of(
+        &self,
+        entity: &EntityId,
+    ) -> Result<Option<memory::numbered::Numbering>, MemoryError> {
+        memory::validate_subject(entity)?;
+        self.at(|state| {
+            let found = state
+                .resolved_entity(entity)
+                .ok_or_else(|| state.unknown_entity(entity))?;
+            Ok(
+                numbered_scope_in(state, &found.id, &state.stored_listing())?
+                    .as_ref()
+                    .map(memory::numbered::Numbering::from),
+            )
+        })?
+    }
+
+    pub async fn numbered_scope(
+        &self,
+        collection: &EntityId,
+        all: &[Entity],
+    ) -> Result<Option<memory::numbered::Numbered>, MemoryError> {
+        self.at(|state| numbered_scope_in(state, collection, all))?
+    }
+
+    pub async fn numbers_held(
+        &self,
+        asked: &EntityId,
+    ) -> Result<Vec<memory::guard::EntityMatch>, MemoryError> {
+        self.at(|state| {
+            let Some((collection, number)) = memory::numbered::numbered_handle(asked) else {
+                return Ok(Vec::new());
+            };
+            let Some(found) = state.resolved_entity(&collection) else {
+                return Ok(Vec::new());
+            };
+            let all = state.stored_listing();
+            let Some(scope) = numbered_scope_in(state, &found.id, &all)? else {
+                return Ok(Vec::new());
+            };
+            let mut fields = std::collections::BTreeMap::from([(
+                found.id.clone(),
+                std::collections::BTreeMap::from([(
+                    memory::numbered::NUMBERS_BY.to_string(),
+                    scope.key.clone(),
+                )]),
+            )]);
+            for member in &scope.members {
+                if let Some(value) = &member.value {
+                    fields.insert(
+                        member.handle.clone(),
+                        std::collections::BTreeMap::from([(scope.key.clone(), value.clone())]),
+                    );
+                }
+            }
+            Ok(memory::numbered::nearest_numbers(
+                &EntityId(format!("{}/{number}", found.id)),
+                &all,
+                &fields,
+            )
+            .unwrap_or_default())
+        })?
+    }
+
+    pub async fn scan(&self) -> Result<Vec<DocScan>, MemoryError> {
+        self.at(|state| {
+            let declared = state.declared_types_shared();
+            let mut docs = Vec::new();
+            for entity in state.stored_listing() {
+                let object = state
+                    .resolve(&entity.id.0)
+                    .ok_or_else(|| declined(&entity.id))?;
+                if state.was_merged(object) || state.holds_a_lease(object) {
+                    return Err(declined(&entity.id));
+                }
+                docs.push(
+                    state
+                        .document_scan(object, &declared)
+                        .ok_or_else(|| declined(&entity.id))?,
+                );
+            }
+            let texts: Vec<&str> = docs
+                .iter()
+                .flat_map(|doc| mention::doc_texts(doc, &declared))
+                .collect();
+            let known = known_among(state, &texts)?;
+            for doc in &mut docs {
+                mention::render_scan_for_reader(doc, &known, &declared);
+            }
+            Ok(docs)
+        })?
+    }
+
+    pub async fn backing(
+        &self,
+        entity: &EntityId,
+    ) -> Result<std::collections::BTreeMap<String, memory::FieldBacking>, MemoryError> {
+        self.served(entity, |state, object, declared| {
+            let mut backing = state.backing(object, declared);
+            let notes: Vec<&str> = backing
+                .values()
+                .filter_map(|held| held.note.as_deref())
+                .collect();
+            let known = known_among(state, &notes)?;
+            mention::render_backing_for_reader(&mut backing, &known);
+            Ok(backing)
+        })
+    }
+
+    pub async fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
+        memory::validate_subject(thread)?;
+        self.at(|state| state.thought_writers(thread))
+    }
+
+    pub async fn ordered_first_k(
+        &self,
+        key: &str,
+        holds: memory::types::ValueType,
+        direction: memory::filter::Direction,
+        kind: Option<memory::EntityKind>,
+        among: Option<&[EntityId]>,
+        k: usize,
+    ) -> Result<memory::holders::OrderedHead, MemoryError> {
+        self.at(|state| state.ordered_first_k(key, holds, direction, kind, among, k))
+    }
+
     pub async fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
         memory::validate_subject(&source.home)?;
-        self.at(|state| rendered_facts(state, state.built_on(source)))?
+        self.at(|state| {
+            let moved = moved_address_in(state, source)?;
+            rendered_facts(state, state.built_on(moved.as_ref().unwrap_or(source)))
+        })?
     }
 
     pub async fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
@@ -133,23 +333,28 @@ impl Reads {
     /// **A thing's document, as a reader is served it.** `None` for a spelling that is
     /// not the thing's own handle.
     pub async fn scan_entity(&self, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
-        self.served(entity, |state, object, declared| {
-            let found = state
-                .resolved_entity(entity)
-                .ok_or_else(|| state.unknown_entity(entity))?;
+        self.at(|state| {
+            let Some(found) = state.resolved_entity(entity) else {
+                return Ok(None);
+            };
             if found.id != *entity {
                 return Ok(None);
             }
+            let object = state.resolve(&found.id.0).ok_or_else(|| declined(entity))?;
+            if state.was_merged(object) || state.holds_a_lease(object) {
+                return Err(declined(entity));
+            }
+            let declared = state.declared_types_shared();
             let mut doc = state
-                .document_scan(object, declared)
+                .document_scan(object, &declared)
                 .ok_or_else(|| declined(entity))?;
             if doc.prose.is_empty() && doc.facts.is_empty() {
                 return Ok(Some(doc));
             }
-            let known = known_among(state, &mention::doc_texts(&doc, declared))?;
-            mention::render_scan_for_reader(&mut doc, &known, declared);
+            let known = known_among(state, &mention::doc_texts(&doc, &declared))?;
+            mention::render_scan_for_reader(&mut doc, &known, &declared);
             Ok(Some(doc))
-        })
+        })?
     }
 
     /// **A thing's fields, as `fields` serves them**: an expression unbound.
@@ -188,7 +393,7 @@ impl Reads {
     pub async fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
         self.at(|state| {
             let Some(found) = state.resolved_entity(entity) else {
-                return Err(state.unknown_entity(entity));
+                return Ok(false);
             };
             if found.id != *entity {
                 return Ok(false);
@@ -402,6 +607,140 @@ impl Reads {
             }
             Ok(versions)
         })
+    }
+}
+
+fn moved_address_in(
+    state: &State,
+    address: &FactAddress,
+) -> Result<Option<FactAddress>, MemoryError> {
+    use memory::claim_walk::{MergeLoop, follow_claim, moves_in};
+    let Some(home) = state.own_handle_named(&address.home) else {
+        return Ok(None);
+    };
+    let events = state.merge_events(None);
+    let moved = follow_claim::<_, MergeLoop>(home, address.local.clone(), moves_in(&events))?;
+    Ok(moved.map(|(home, local)| FactAddress::new(home, local)))
+}
+
+fn numbered_scope_in(
+    state: &State,
+    collection: &EntityId,
+    all: &[Entity],
+) -> Result<Option<memory::numbered::Numbered>, MemoryError> {
+    use memory::numbered::{self, Retired};
+    let found = state
+        .resolved_entity(collection)
+        .ok_or_else(|| state.unknown_entity(collection))?;
+    let object = state
+        .resolve(&found.id.0)
+        .ok_or_else(|| declined(collection))?;
+    if state.was_merged(object) || state.holds_a_lease(object) {
+        return Err(declined(collection));
+    }
+    let declared = state.declared_types_shared();
+    let held = fields_in(state, object, &declared)?;
+    let Some(key) = held
+        .get(numbered::NUMBERS_BY)
+        .map(|key| key.trim().to_string())
+        .filter(|key| !key.is_empty())
+    else {
+        return Ok(None);
+    };
+    let mut fields = std::collections::BTreeMap::from([(collection.clone(), held)]);
+    let mut retired = Retired::default();
+    let founded = state.key_history(object, numbered::NUMBERS_BY);
+    retired.founded.insert(
+        collection.clone(),
+        numbered::founded_at(founded.iter().map(|write| {
+            (
+                write.value.as_deref(),
+                write.status == memory::FactStatus::Active,
+                write.written_at,
+            )
+        })),
+    );
+    for member in numbered::descendants(collection, all) {
+        let object = state
+            .resolve(&member.id.0)
+            .ok_or_else(|| declined(&member.id))?;
+        if state.was_merged(object) || state.holds_a_lease(object) {
+            return Err(declined(&member.id));
+        }
+        if let Some(value) = fields_in(state, object, &declared)?.get(&key) {
+            fields.insert(
+                member.id.clone(),
+                std::collections::BTreeMap::from([(key.clone(), value.clone())]),
+            );
+        }
+        let writes = state.key_history(object, &key);
+        let taken = numbered::retired_numbers(writes.iter().map(|write| {
+            (
+                write.fact.to_string(),
+                write.value.as_deref(),
+                write.status == memory::FactStatus::Active,
+                write.written_at,
+            )
+        }));
+        if !taken.is_empty() {
+            retired.taken_back.insert(
+                member.id.clone(),
+                std::collections::BTreeMap::from([(key.clone(), taken)]),
+            );
+            numbered_versions_in(state, &member.id, collection, all, &mut retired);
+        }
+    }
+    Ok(numbered::collection_of(collection, all, &fields, &retired))
+}
+
+fn numbered_versions_in(
+    state: &State,
+    from: &EntityId,
+    collection: &EntityId,
+    all: &[Entity],
+    into: &mut memory::numbered::Retired,
+) {
+    use memory::numbered::{ParentVersion, last_parent};
+    let mut starts = vec![from.clone()];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(start) = starts.pop() {
+        let mut at = start;
+        while &at != collection && seen.insert(at.clone()) {
+            let held = state
+                .resolved_entity(&at)
+                .and_then(|entity| state.resolve(&entity.id.0))
+                .map(|object| state.entity_versions_of(object))
+                .unwrap_or_default();
+            let mut by_thing: std::collections::BTreeMap<EntityId, Vec<ParentVersion>> =
+                std::collections::BTreeMap::new();
+            for version in &held {
+                by_thing.entry(version.thing.clone()).or_default().push(
+                    version
+                        .snapshot
+                        .as_ref()
+                        .map(|snapshot| (snapshot.parent.clone(), version.written_at)),
+                );
+            }
+            into.versions
+                .insert(at.clone(), by_thing.remove(&at).unwrap_or_default());
+            for (folded, versions) in by_thing {
+                starts.extend(last_parent(&versions));
+                into.folded
+                    .entry(at.clone())
+                    .or_default()
+                    .push(folded.clone());
+                into.versions.insert(folded, versions);
+            }
+            let Some(parent) = all
+                .iter()
+                .find(|entity| entity.id == at)
+                .and_then(|entity| entity.parent.clone())
+                .or_else(|| last_parent(&into.versions[&at]))
+            else {
+                break;
+            };
+            at = parent;
+        }
     }
 }
 

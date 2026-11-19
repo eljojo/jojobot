@@ -886,6 +886,17 @@ pub(crate) fn render_write_note(write: &mut super::FieldWrite, known: &[Entity])
     }
 }
 
+pub(crate) fn render_backing_for_reader(
+    backing: &mut std::collections::BTreeMap<String, super::FieldBacking>,
+    known: &[Entity],
+) {
+    for held in backing.values_mut() {
+        if let Some(note) = &held.note {
+            held.note = Some(rendered(note, known));
+        }
+    }
+}
+
 /// **One wording of a claim, as a reader is served it.**
 pub(crate) fn render_claim_write(write: &mut super::ClaimWrite, known: &[Entity]) {
     (write.content, write.details) =
@@ -1910,11 +1921,7 @@ impl super::Memory for Mentioning {
         }
         let notes: Vec<&str> = backing.values().filter_map(|b| b.note.as_deref()).collect();
         let known = self.known_among(&notes).await?;
-        for held in backing.values_mut() {
-            if let Some(note) = &held.note {
-                held.note = Some(rendered(note, &known));
-            }
-        }
+        render_backing_for_reader(&mut backing, &known);
         Ok(backing)
     }
     /// **Both claims a retraction hands back are claims**, so both render.
