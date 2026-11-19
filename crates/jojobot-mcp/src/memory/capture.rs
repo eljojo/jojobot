@@ -842,14 +842,14 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<CaptureArgs>,
     ) -> Result<CallToolResult, McpError> {
-        super::receipt_owner::exit(self.capture_answered(args).await)
+        super::receipt_owner::exit(Box::pin(self.capture_answered(args)).await)
     }
 
     /// Every answer of a capture, which `capture` sends out through the receipt
     /// owner's one exit.
     async fn capture_answered(&self, args: CaptureArgs) -> Result<CallToolResult, McpError> {
         if args.entries.is_some() || args.ticks.is_some() {
-            return self.capture_batch(args).await;
+            return Box::pin(self.capture_batch(args)).await;
         }
         self.capture_one(args, Mode::default(), None).await
     }
