@@ -18,9 +18,7 @@
 
 use std::sync::Arc;
 
-use crate::memory::{
-    Entity, EntityId, FormerHandle, Memory, entity_wearing, mention, resolve_handle,
-};
+use crate::memory::{Entity, Memory, entity_wearing, mention};
 
 use super::{
     Delivered, Delivery, Mailbox, MailboxError, MailboxName, Mailboxes, Message, MessageEvent,
@@ -124,27 +122,13 @@ impl Mentioning {
         (texts, senders)
     }
 
-    /// Every rename this store still remembers — needed only to resolve a
-    /// `sender` handle that may itself be stale. Rendering never needs this:
-    /// [`entity_wearing`] finds the current wearer of a badge directly,
-    /// whatever it used to be called.
-    async fn former(&self) -> Result<Vec<FormerHandle>, MailboxError> {
-        self.memory
-            .former_handles()
-            .await
-            .map_err(|e| MailboxError::Store(e.to_string()))
-    }
-
     /// **The value `sender` is stored under**: the badge of whoever it
     /// resolves to, or the raw string unchanged when it does not resolve at
     /// all, or resolves to a row with no badge yet — the same fallback the
     /// real store's own pointer columns use, so posting is never blocked on
     /// this.
-    fn storage_sender_for(sender: &str, known: &[Entity], former: &[FormerHandle]) -> String {
-        match resolve_handle(&EntityId(sender.to_string()), known, former) {
-            Some(entity) => entity.badge.clone().unwrap_or_else(|| entity.id.0.clone()),
-            None => sender.to_string(),
-        }
+    fn storage_sender_for(sender: &str, known: &[Entity]) -> String {
+        mention::storage_key(sender, known)
     }
 
     /// **The handle `sender` renders as today**: whoever currently wears the
@@ -265,12 +249,14 @@ impl Mailboxes for Mentioning {
     /// things wear today and kept only when the sender renders as the one
     /// asked about, which is what the whole-board read always meant.
     async fn sent_by(&self, senders: &[&str]) -> Result<Vec<Message>, MailboxError> {
-        let known = self.known_of(&[], senders).await?;
-        let former = self.former().await?;
+        let known = mention::roster_for_with(&*self.memory, &[], senders)
+            .await
+            .map_err(|e| MailboxError::Store(e.to_string()))?
+            .known;
         let mut spellings: Vec<String> = Vec::new();
         for sender in senders {
             for spelling in [
-                Self::storage_sender_for(sender, &known, &former),
+                Self::storage_sender_for(sender, &known),
                 (*sender).to_string(),
             ] {
                 if !spellings.contains(&spelling) {
@@ -312,8 +298,7 @@ impl Mailboxes for Mentioning {
                 &message.sender,
             )
             .await?;
-        let former = self.former().await?;
-        let sender = Self::storage_sender_for(&message.sender, &known, &former);
+        let sender = Self::storage_sender_for(&message.sender, &known);
         let written = self
             .inner
             .post_message(NewMessage {
@@ -477,8 +462,8 @@ mod tests {
 
     use super::*;
     use crate::mailbox::testing::InMemoryMailboxes;
-    use crate::memory::NewEntity;
     use crate::memory::testing::InMemoryMemory;
+    use crate::memory::{EntityId, NewEntity};
 
     fn epoch() -> Timestamp {
         Timestamp::from_second(1_780_000_000).expect("a valid fixed instant")

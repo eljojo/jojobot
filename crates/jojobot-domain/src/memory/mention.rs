@@ -522,10 +522,19 @@ fn handle_at(text: &str, at: usize) -> Attempt {
 pub mod roster;
 use roster::mention_at;
 pub use roster::{
-    Offers, Roster, known_among, known_among_with, known_wanted, render_roster, roster_for,
-    roster_for_wanted, roster_for_whole, roster_for_with, served_names, wanted_by,
-    wanted_in_expression, wanted_names,
+    Offers, Roster, known_among, known_among_with, known_wanted, roster_for, roster_for_wanted,
+    roster_for_with, served_names, wanted_by, wanted_in_expression, wanted_names,
 };
+#[cfg(any(test, feature = "testing"))]
+pub use roster::{render_roster, roster_for_whole};
+
+/// The permanent key of a name resolved by the State's write roster. An
+/// unresolved name or a build-owned record with no badge keeps its spelling.
+pub fn storage_key(name: &str, known: &[Entity]) -> String {
+    super::resolve_handle(&EntityId(name.to_string()), known, &[])
+        .map(|entity| entity.badge.clone().unwrap_or_else(|| entity.id.0.clone()))
+        .unwrap_or_else(|| name.to_string())
+}
 
 /// **Whether a caller's text carries the stored mark.** [`rendered`] reads an
 /// `@` and `#` followed by a badge as a link to whatever wears that badge, so

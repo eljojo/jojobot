@@ -1090,13 +1090,8 @@ impl InMemoryMemory {
         self.push_stored(stored);
     }
 
-    /// **Move a row to another handle, keeping the badge it wears** — staged
-    /// past every verb, because no verb does this.
-    ///
-    /// There is no rename on the surface and the mention layer does not add
-    /// one. What it claims is that text survives a handle moving, and the only
-    /// way that state arises today is an edit made outside jojobot — so that is
-    /// how the case produces it.
+    /// Stage a rename past admission. Emit its decided events as a writer does,
+    /// so State-backed readers observe the same move as the fixture's rows.
     pub fn rehandle_past_the_guard(&self, from: &EntityId, to: &EntityId) {
         let mut rows = self.entities.lock().expect("fake mutex poisoned");
         let row = rows
@@ -1105,6 +1100,16 @@ impl InMemoryMemory {
             .expect("the row to move is there");
         row.id = to.clone();
         row.kind = to.kind().expect("a staged handle names a kind");
+        let changed = row.clone();
+        drop(rows);
+        self.emit_entity_change(
+            &changed,
+            crate::log::claims::entity_change::EntityChange::Renamed {
+                from: from.as_str(),
+                day: self.clock().today_in(&jiff::tz::TimeZone::UTC),
+            },
+            None,
+        );
     }
 
     /// **Stage a rename event** — the record a real rename verb would leave

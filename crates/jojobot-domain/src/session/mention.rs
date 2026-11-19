@@ -15,9 +15,7 @@
 
 use std::sync::Arc;
 
-use crate::memory::{
-    Entity, EntityId, FormerHandle, Memory, entity_wearing, mention, resolve_handle,
-};
+use crate::memory::{Entity, EntityId, Memory, entity_wearing, mention};
 
 use jiff::civil::Date;
 
@@ -106,32 +104,13 @@ impl Mentioning {
             .map_err(|e| SessionError::Store(e.to_string()))
     }
 
-    /// Every rename this store still remembers — needed only to resolve a
-    /// `bot` handle that may itself be stale (a `sid` whose in-process
-    /// registry was not, for whatever reason, updated live). Rendering never
-    /// needs this: [`entity_wearing`] finds the current wearer of a badge
-    /// directly, whatever it used to be called.
-    async fn former(&self) -> Result<Vec<FormerHandle>, SessionError> {
-        self.memory
-            .former_handles()
-            .await
-            .map_err(|e| SessionError::Store(e.to_string()))
-    }
-
     /// **The key `bot` is stored under**: the badge of whatever it resolves
     /// to, or `bot` itself unchanged when it does not resolve at all, or
     /// resolves to a row with no badge yet (a fake store, or a row from
     /// before badges existed) — the same fallback the real store's own
     /// pointer columns use, so a session is never blocked on this.
-    fn storage_key_for(bot: &EntityId, known: &[Entity], former: &[FormerHandle]) -> EntityId {
-        match resolve_handle(bot, known, former) {
-            Some(entity) => entity
-                .badge
-                .clone()
-                .map(EntityId)
-                .unwrap_or_else(|| entity.id.clone()),
-            None => bot.clone(),
-        }
+    fn storage_key_for(bot: &EntityId, known: &[Entity]) -> EntityId {
+        EntityId(mention::storage_key(bot.as_str(), known))
     }
 
     /// **The handle `bot` renders as today**: whoever currently wears the
@@ -223,9 +202,8 @@ impl Sessions for Mentioning {
     }
 
     async fn sessions_of(&self, bot: &EntityId) -> Result<Vec<Session>, SessionError> {
-        let known = self.known_of(&[], &[bot.as_str()]).await?;
-        let former = self.former().await?;
-        let key = Self::storage_key_for(bot, &known, &former);
+        let known = self.known_for_bot(&[], bot).await?;
+        let key = Self::storage_key_for(bot, &known);
         let mut sessions = self.inner.sessions_of(&key).await?;
         self.render_many(&mut sessions).await?;
         Ok(sessions)
@@ -237,9 +215,8 @@ impl Sessions for Mentioning {
     /// run in full.** Forwarding the caller's handle unchanged would miss a
     /// renamed bot's runs, which are stored under its badge.
     async fn summaries_of(&self, bot: &EntityId) -> Result<Vec<SessionSummary>, SessionError> {
-        let known = self.known_of(&[], &[bot.as_str()]).await?;
-        let former = self.former().await?;
-        let key = Self::storage_key_for(bot, &known, &former);
+        let known = self.known_for_bot(&[], bot).await?;
+        let key = Self::storage_key_for(bot, &known);
         let mut summaries = self.inner.summaries_of(&key).await?;
         let (texts, bots) = Self::summary_words(&summaries);
         let known = self.known_of(&texts, &bots).await?;
@@ -312,10 +289,9 @@ impl Sessions for Mentioning {
         let Some(bot) = &key.bot else {
             return self.inner.count_call(key).await;
         };
-        let known = self.known_of(&[], &[bot.as_str()]).await?;
-        let former = self.former().await?;
+        let known = self.known_for_bot(&[], bot).await?;
         let keyed = crate::usage::CallKey {
-            bot: Some(Self::storage_key_for(bot, &known, &former)),
+            bot: Some(Self::storage_key_for(bot, &known)),
             ..key.clone()
         };
         self.inner.count_call(&keyed).await
@@ -397,8 +373,7 @@ impl Sessions for Mentioning {
     async fn begin(&self, new: NewSession) -> Result<Session, SessionError> {
         refuse_forged(&[new.focus.as_str()])?;
         let known = self.known_for_bot(&[new.focus.as_str()], &new.bot).await?;
-        let former = self.former().await?;
-        let bot = Self::storage_key_for(&new.bot, &known, &former);
+        let bot = Self::storage_key_for(&new.bot, &known);
         let mut session = self
             .inner
             .begin(NewSession {
@@ -634,11 +609,10 @@ impl Sessions for Mentioning {
     /// between the boot and a restart does not leave the note naming a handle
     /// that no longer exists.
     async fn note_minted(&self, run: &super::MintedRun) -> Result<(), super::SessionError> {
-        let known = self.known_of(&[], &[run.bot.as_str()]).await?;
-        let former = self.former().await?;
+        let known = self.known_for_bot(&[], &run.bot).await?;
         self.inner
             .note_minted(&super::MintedRun {
-                bot: Self::storage_key_for(&run.bot, &known, &former),
+                bot: Self::storage_key_for(&run.bot, &known),
                 ..run.clone()
             })
             .await
@@ -668,12 +642,13 @@ impl Sessions for Mentioning {
         change: CharterChange,
         by_session: Option<&str>,
     ) -> Result<(), SessionError> {
-        let known = self
-            .known_of(&[], &[bot.as_str(), change.by.as_str()])
-            .await?;
-        let former = self.former().await?;
-        let key = Self::storage_key_for(bot, &known, &former);
-        let by = Self::storage_key_for(&change.by, &known, &former);
+        let known =
+            mention::roster_for_with(&*self.memory, &[], &[bot.as_str(), change.by.as_str()])
+                .await
+                .map_err(|e| SessionError::Store(e.to_string()))?
+                .known;
+        let key = Self::storage_key_for(bot, &known);
+        let by = Self::storage_key_for(&change.by, &known);
         self.inner
             .note_charter_change(&key, CharterChange { by, at: change.at }, by_session)
             .await
@@ -683,9 +658,8 @@ impl Sessions for Mentioning {
         &self,
         bot: &EntityId,
     ) -> Result<Option<CharterChange>, SessionError> {
-        let known = self.known_of(&[], &[bot.as_str()]).await?;
-        let former = self.former().await?;
-        let key = Self::storage_key_for(bot, &known, &former);
+        let known = self.known_for_bot(&[], bot).await?;
+        let key = Self::storage_key_for(bot, &known);
         let mut found = self.inner.charter_change_of(&key).await?;
         if let Some(change) = &mut found {
             let known = self.known_of(&[], &[change.by.as_str()]).await?;

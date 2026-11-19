@@ -1571,23 +1571,18 @@ impl Memory for Folded {
     /// through the image. A row changed past this process is seen after a
     /// restart, as the image itself is. With no image held the store answers.
     /// **The entities a set of texts names, answered from the claims State by key.**
-    /// With no image, or a numbered address through a merged or archived collection,
-    /// it answers `None` and the caller reads the whole roster. Other names use the State.
+    /// The readable gate and the State's lender apply to the shared reader.
     async fn names(
         &self,
         wanted: &jojobot_domain::memory::Wanted,
     ) -> Result<Option<jojobot_domain::memory::Names>, MemoryError> {
         self.readable()?;
-        if self.held().is_none() {
-            return Ok(None);
-        }
-        match self.claims(|state| state.names_read(wanted)) {
-            Ok(names) => Ok(names),
-            Err(_) => {
-                self.unheld()?;
-                Ok(None)
-            }
-        }
+        let lender = self.claims_lender().ok_or_else(|| {
+            MemoryError::Store("the claims State is unavailable for mentions".into())
+        })?;
+        jojobot_domain::log::claims::Reads::new(lender, Arc::new(|| Ok(())))
+            .names(wanted)
+            .await
     }
 
     async fn write_summary(&self) -> Result<Option<WriteSummary>, MemoryError> {

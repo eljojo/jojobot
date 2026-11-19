@@ -26,6 +26,8 @@ mod fake;
 pub use fake::{ClockHandle, InMemoryMemory};
 #[cfg(test)]
 mod fake_bare_names;
+#[cfg(test)]
+mod mention_state_reader_tests;
 
 mod without_built_on;
 pub use without_built_on::WithoutBuiltOn;

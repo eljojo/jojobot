@@ -13,9 +13,7 @@ use crate::memory::{Entity, EntityId, Names, Wanted};
 
 impl State {
     /// **What a set of texts asks for, as the renderers take it**: see [`Names`].
-    /// Never reads a store. Merged or archived numbered collections decline so
-    /// the whole roster preserves their numbering (rule 677). Supplied records
-    /// under a supply identity are left to the supply layer.
+    /// Never reads a store. A miss and its suggestions use this same State.
     pub fn names_read(&self, wanted: &Wanted) -> Option<Names> {
         let mut names = Names::default();
         let mut seen: BTreeSet<EntityId> = BTreeSet::new();
@@ -24,10 +22,16 @@ impl State {
                 names.known.push(entity);
             }
         };
-        for badge in &wanted.badges {
+        let objects = wanted.badges.iter().cloned().map(ObjectId).chain(
+            wanted
+                .handles
+                .iter()
+                .filter_map(|handle| self.wearer_of(&handle.0).cloned()),
+        );
+        for object in objects {
             // The badge is the object's own id; the row it wears forwards to its
             // survivor when a merge folded it away, and the survivor in its turn.
-            let mut at = ObjectId(badge.clone());
+            let mut at = object;
             let mut visited: BTreeSet<ObjectId> = BTreeSet::new();
             while visited.insert(at.clone())
                 && let Some(row) = self.listed_row(&at)
@@ -41,11 +45,73 @@ impl State {
         }
         for handle in &wanted.handles {
             match numbered_handle(handle) {
-                Some((collection, _)) => self.name_a_member(handle, &collection, &mut names)?,
+                Some((collection, _)) => self.name_a_member(handle, &collection, &mut names),
                 None => match self.row_wearing(handle) {
-                    Some(row) => known(row, &mut names),
+                    Some(row) => {
+                        if let Some(resolved) = self.resolved_entity(handle)
+                            && resolved.id != *handle
+                        {
+                            names.members.push(Entity {
+                                id: handle.clone(),
+                                ..resolved
+                            });
+                        }
+                        known(row, &mut names);
+                    }
                     None => names.missed.push(handle.clone()),
                 },
+            }
+        }
+        if !names.missed.is_empty() {
+            let markers: Vec<_> = names
+                .known
+                .iter()
+                .filter(|e| e.id.0.ends_with("/#"))
+                .cloned()
+                .collect();
+            names.known = self.stored_listing();
+            for entity in names.known.clone() {
+                if self
+                    .resolve(&entity.id.0)
+                    .and_then(|object| self.numbers_by(object))
+                    .is_some()
+                {
+                    names.known.push(Entity {
+                        id: EntityId(format!("{}/#", entity.id)),
+                        badge: None,
+                        ..entity
+                    });
+                }
+            }
+            for marker in markers {
+                if !names.known.iter().any(|e| e.id == marker.id) {
+                    names.known.push(marker);
+                }
+            }
+            for missed in &names.missed {
+                let numbered = numbered_handle(missed).and_then(|(collection, number)| {
+                    Some((
+                        collection.clone(),
+                        EntityId(format!(
+                            "{}/{number}",
+                            self.resolved_entity(&collection)?.id
+                        )),
+                    ))
+                });
+                let asked = numbered.as_ref().map_or(missed, |(_, canonical)| canonical);
+                let crate::memory::MemoryError::UnknownEntity { mut nearest, .. } =
+                    self.unknown_entity(asked)
+                else {
+                    unreachable!()
+                };
+                if let Some((collection, _)) = numbered {
+                    for offer in &mut nearest {
+                        if let Some((_, number)) = numbered_handle(&offer.handle) {
+                            offer.handle = EntityId(format!("{collection}/{number}"));
+                        }
+                    }
+                }
+                names.offers.push((missed.clone(), nearest));
             }
         }
         Some(names)
@@ -71,40 +137,29 @@ impl State {
     /// The collection, and each collection a chain passes through, enters
     /// `known` as the entity of its own handle and under its numbering marker when it
     /// numbers. An address no member holds is a miss.
-    fn name_a_member(
-        &self,
-        address: &EntityId,
-        collection: &EntityId,
-        names: &mut Names,
-    ) -> Option<()> {
+    fn name_a_member(&self, address: &EntityId, collection: &EntityId, names: &mut Names) {
         let member = self.resolved_entity(address);
         let mut at = Some(collection.clone());
         while let Some(handle) = at {
             let Some(container) = self.resolved_entity(&handle) else {
                 break;
             };
-            if container.archived.is_some()
-                || self
-                    .row_wearing(&handle)
-                    .is_some_and(|row| row.merged_into.is_some())
-            {
-                return None;
-            }
             let numbers = self
                 .resolve(&container.id.0)
                 .and_then(|object| self.numbers_by(object))
                 .is_some();
             if numbers {
-                // Under the id the thing wears, as the listing enters it, and not under
-                // the spelling the text used: a handle the thing gave up, or a numbered
-                // address of a member that numbers its own, names no marker of its own.
-                let marker = EntityId(format!("{}/#", container.id));
-                if !names.known.iter().any(|held| held.id == marker) {
-                    names.known.push(Entity {
-                        id: marker,
-                        badge: None,
-                        ..container.clone()
-                    });
+                // Keep both the current collection and the spelling the text used:
+                // an unheld number after a former or nested address is still a number.
+                for spelling in [&container.id, &handle] {
+                    let marker = EntityId(format!("{spelling}/#"));
+                    if !names.known.iter().any(|held| held.id == marker) {
+                        names.known.push(Entity {
+                            id: marker,
+                            badge: None,
+                            ..container.clone()
+                        });
+                    }
                 }
             }
             if !names.known.iter().any(|held| held.id == container.id) {
@@ -126,7 +181,6 @@ impl State {
             }
             None => names.missed.push(address.clone()),
         }
-        Some(())
     }
 
     /// **A thing's row as the listing serves it**: the handle it wore itself, and the

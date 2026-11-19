@@ -6977,11 +6977,13 @@ pub struct Names {
     /// reaches; the entity each wanted handle wears now; and the numbering marker of
     /// each numbered collection a wanted address names.
     pub known: Vec<Entity>,
-    /// Each wanted numbered address that names a member, as that member: what a write
-    /// resolves an address to. A read leaves them out.
+    /// Each numbered or former address as the thing it names. A write resolves
+    /// through these bindings; a read leaves them out.
     pub members: Vec<Entity>,
     /// The wanted handles and numbered addresses that name nothing.
     pub missed: Vec<EntityId>,
+    /// The State's suggestions for a missed address.
+    pub offers: mention::Offers,
 }
 
 /// The Memory port — six verbs over entities and the facts about them. One real
@@ -8060,12 +8062,15 @@ pub trait Memory: Send + Sync {
     /// to render the stored marks the texts hold and to resolve the handles they write.
     /// Answered by key, without listing the store.
     ///
-    /// **`None` means this store answers no scoped read.** That is the default, and the
-    /// caller then reads the listing as it always did. A decorator over another store
-    /// forwards this, or the store beneath cannot answer it from what it keeps.
+    /// The State is the only source. A missing or unreadable lender refuses the
+    /// read; mention resolution never falls back to entity rows.
     async fn names(&self, wanted: &Wanted) -> Result<Option<Names>, MemoryError> {
-        let _ = wanted;
-        Ok(None)
+        let lender = self.claims_lender().ok_or_else(|| {
+            MemoryError::Store("the claims State is unavailable for mentions".into())
+        })?;
+        crate::log::claims::Reads::new(lender, std::sync::Arc::new(|| Ok(())))
+            .names(wanted)
+            .await
     }
 
     /// **How many reads this store answers at once without making one wait.**

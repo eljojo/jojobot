@@ -6,10 +6,8 @@ pub use parent_follows_rename::a_childs_parent_pointer_follows_a_rename;
 
 /// **A store this suite can rename a handle in.**
 ///
-/// There is no rename verb and this slice does not add one, so the only way
-/// to move a handle is the way it really happens: an edit outside jojobot.
-/// Each store stages it in its own words, and the case that reads the
-/// result is written once.
+/// Each backend keeps its rows and claims State together when it stages the
+/// move. The case that reads the resulting permanent-id binding is written once.
 #[async_trait::async_trait]
 pub trait Rehandles: Send + Sync {
     /// Move a row from one handle to another, keeping the badge it wears.
@@ -2062,8 +2060,7 @@ async fn stored_of<M: Memory + ?Sized>(store: &M, subject: &EntityId, id: &FactI
         .content
 }
 
-/// **The fake's way of moving a handle**: rewrite the row in place, badge
-/// and all, which is what a hand edit outside jojobot does to a real store.
+/// Stage a rename without admission, keeping its row and emitted State together.
 pub struct FakeRehandles(pub std::sync::Arc<InMemoryMemory>);
 
 #[async_trait::async_trait]
