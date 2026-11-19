@@ -142,6 +142,13 @@ impl State {
         let member = self.resolved_entity(address);
         let mut at = Some(collection.clone());
         while let Some(handle) = at {
+            // A merged collection still wears its old handle in stored text.
+            // Keep its row beside the survivor that resolves its members.
+            if let Some(row) = self.row_wearing(&handle)
+                && !names.known.iter().any(|held| held.id == row.id)
+            {
+                names.known.push(row);
+            }
             let Some(container) = self.resolved_entity(&handle) else {
                 break;
             };

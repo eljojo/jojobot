@@ -272,6 +272,53 @@ async fn mentions_reader_a_declined_state_never_falls_back_to_rows() {
 }
 
 #[tokio::test]
+async fn mentions_reader_keeps_a_merged_collection_row_beside_its_survivor() {
+    let (bare, memory, _) = fixture().await;
+    for (id, parent, keys) in [
+        ("topic:gamma", None, [("numbers_by", "number")]),
+        ("topic:epsilon", None, [("numbers_by", "number")]),
+        ("work:delta", Some("topic:epsilon"), [("number", "1")]),
+    ] {
+        bare.add_entity(NewEntity {
+            parent: parent.map(|p| EntityId(p.into())),
+            ..NewEntity::new(
+                EntityId(id.into()),
+                EntityId(id.into()).slug(),
+                "contract-fixture",
+            )
+        })
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+        let mut fact = NewFact::about(EntityId(id.into()), "states its numbering", day());
+        for (key, value) in keys {
+            fact.sets.insert(key.into());
+            fact.fields.insert(key.into(), value.into());
+        }
+        bare.capture(fact).await.unwrap().written().unwrap();
+    }
+    bare.merge(
+        &EntityId("topic:gamma".into()),
+        &EntityId("topic:epsilon".into()),
+        Some("filed twice"),
+        day(),
+        &EntityId("bot:bart".into()),
+        None,
+    )
+    .await
+    .unwrap();
+    let text = "@topic:gamma/1";
+    let known = mention::known_among(&*memory, &[text]).await.unwrap();
+    assert!(known.iter().any(|row| row.id.0 == "topic:gamma"));
+    assert_eq!(mention::rendered(text, &known), text);
+    let roster = mention::roster_for(&*memory, &[text]).await.unwrap();
+    let stored = mention::resolved(text, &roster.known).unwrap();
+    let known = mention::known_among(&*memory, &[&stored]).await.unwrap();
+    assert_eq!(mention::rendered(&stored, &known), "@work:delta");
+}
+
+#[tokio::test]
 async fn mentions_reader_numbered_hits_misses_and_former_collections_use_state() {
     let (bare, memory, _) = fixture().await;
     for (id, parent, keys) in [
