@@ -162,8 +162,8 @@ jobs:
           name: test-bundle
           path: target/bundle.tar.gz
           retention-days: 1
-      # The bar's own log, kept a week. The job log carries only the summary,
-      # so a red case's output is in here or nowhere. v3: v4 refuses any host
+      # The bar's own log, kept a week, also covers successful runs whose
+      # output is not printed above. v3: v4 refuses any host
       # but GitHub. A failed upload never changes the bar's verdict.
       - if: ${{ !cancelled() }}
         continue-on-error: true
@@ -280,6 +280,12 @@ jobs:
           UPGRADE_FIXTURE_DIR: target/upgrade-fixture
           BOOT_STORE_DIR: target/boot-store
           SIZE_BASE: ${{ forgejo.event.pull_request.base.sha || 'origin/deploy-9' }}
+      - name: Print failed test output
+        if: ${{ failure() }}
+        run: |
+          for log in target/bar/check.log target/bar/narrow-*.log; do
+            [ ! -f "$log" ] || cat "$log"
+          done
       # The bar's own log, kept a week. The job log carries only the summary,
       # so a red case's output is in here or nowhere. v3: v4 refuses any host
       # but GitHub. A failed upload never changes the bar's verdict.
