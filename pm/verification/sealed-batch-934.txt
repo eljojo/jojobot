@@ -1,7 +1,7 @@
 Draft, not for review
 
 Base: 7fd349c512704244470697fc88d070d4e103ef81
-Push branch: dev-sol2-sealed-batch-934-work-r2
+Push branch: dev-sol2-sealed-batch-934-work-r3
 Provisional production net: -49 lines versus the -406 forecast.
 The estimate excludes inline tests and testing paths. It is not an acceptance measurement.
 
@@ -29,16 +29,16 @@ Original red-first cases, also selected by that filter:
 sealed_batch_a_late_section_refusal_keeps_the_document_unchanged
 sealed_batch_a_list_store_refusal_keeps_every_entry_unwritten
 
-New red-first cases, with fixes intentionally absent:
+Guard cases, observed at their intended assertions in run 6042:
 sealed_batch_grouped_captures_keep_the_provisioned_overlay_key_guard
 sealed_batch_a_legacy_document_chunk_receipt_blocks_duplicate_replay
 
 The overlay case travels through tools/call and Mentioning over Provisioned.
 It first checks that single capture refuses overlay_name. It then expects
 the grouped call to refuse and leave no entries. A plain group must still land.
-Provisioned currently inherits the port's default bulk refusal. The grouped
-refusal must identify overlay_name, as single capture does; a generic refusal
-cannot pass this guard case. The plain-group control must also succeed.
+The grouped refusal must identify overlay_name, as single capture does; a
+generic refusal cannot pass this guard case. The plain-group control must also
+succeed. Provisioned now screens every item's keys before forwarding the group.
 
 The legacy case obtains a scope from begin_request and stores a real chunk-0
 part through the memory port with a document section's own fields, as the
@@ -46,8 +46,8 @@ former put writer did. It does not send computed fields through public capture.
 It verifies the ledger's part name and returned address. An existing anchor
 and explicit after address keep the independent nonempty-document guard from
 masking the missing legacy receipt barrier. The resend goes through tools/call
-and must refuse without changing the two stored sections. No barrier is added
-in this draft.
+and must refuse without changing the two stored sections. The put now refuses
+a pending chunk-0 receipt before any grouped capture.
 
 Observed local proof
 nix develop -c make narrow CRATE=jojobot-mcp FILTER=sealed_batch_
@@ -67,7 +67,7 @@ Exit 0: size ok, roster ok (17 touched source files), commit-roster ok
 (zero branch commits before the draft commit), fmt-check ok, metrics-allowlist ok.
 
 Still owed
-CI runtime red for both new guard cases, then fixes and runtime green.
+CI runtime green after the two guard fixes and due-clear fixture correction.
 Sabotage and independent controls for the grouped-write rules.
 Served-text snapshot regeneration, final targeted checks, complete cold review,
 one non-author review and the release gates. No final test or sabotage claim.
@@ -97,6 +97,29 @@ Lint failed at capture_answered (20416 bytes) and capture_batch (18784 bytes).
 Their callers now pin those futures in a box. CI must verify the resulting
 sizes. Both guard fixes remain absent in the corrected draft; a new targeted
 run must reach their intended assertions before implementation continues.
+
+Targeted run 6042, corrected draft 6992de5b7
+Artifact 41932: bar-logs-targeted/narrow-jojobot-mcp.log.
+Runtime: FAILED, 6 passed; 3 failed; 1938 filtered; 0.65s. Lint: clean.
+Same-request replay now passes for both doors.
+Legacy is an intended red: the resend wrote document:alpha#f3 and #f4 instead
+of blocking. Overlay is an intended red at the protected-key assertion: the
+generic default refusal did not identify overlay_name. Those are the observed
+failures before the guard fixes in this head.
+
+Due-clear reached the captures-part assertion and resumed with count 3 and
+already_written 3, then expected three entries where four existed. The initial
+runs_out capture is also a list entry. This was another fixture fault, not a
+production regression. The case now pins the initial one-entry baseline,
+expects baseline plus three, and compares the exact address set after group
+commit with the address set after companion replay. It still requires the
+due moment to be absent and the next resend to return the cached receipt.
+
+The fixes use the existing Provisioned::refuse_overlay_keys for every grouped
+item before forwarding anything, and a read-only pending chunk-0 barrier in
+put_document. Shared request APIs and mail/paired-write routes are untouched.
+The -49 forecast remains provisional; these two guards add 18 production lines
+before the final acceptance measurement. No updated net acceptance is claimed.
 
 Growth reasons
 The bulk port adds native transaction grouping and provisional State reads;

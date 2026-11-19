@@ -1004,6 +1004,14 @@ mod tests {
             },
         )
         .await;
+        let entries_before = inner
+            .recall(&EntityId("list:alpha".into()))
+            .await
+            .unwrap()
+            .iter()
+            .filter(|fact| entries::is_entry(fact))
+            .count();
+        assert_eq!(entries_before, 1, "the setup claim is also a list entry");
         let failing = Jojobot::new(
             Arc::new(FailsOnCapture {
                 inner: inner.clone(),
@@ -1039,13 +1047,29 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["captures"]
         );
+        let after_group: std::collections::BTreeSet<_> = inner
+            .recall(&EntityId("list:alpha".into()))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|fact| fact.address().to_string())
+            .collect();
+        assert_eq!(after_group.len(), entries_before + 3);
         let finished = served(&healthy, "capture", args.clone()).await;
         assert_eq!(finished["count"], 3, "{finished}");
         assert_eq!(finished["finished_a_cut_batch"]["already_written"], 3);
         let facts = inner.recall(&EntityId("list:alpha".into())).await.unwrap();
         assert_eq!(
             facts.iter().filter(|fact| entries::is_entry(fact)).count(),
-            3
+            entries_before + 3
+        );
+        assert_eq!(
+            facts
+                .iter()
+                .map(|fact| fact.address().to_string())
+                .collect::<std::collections::BTreeSet<_>>(),
+            after_group,
+            "resuming the companion changes no capture address"
         );
         assert!(
             !inner
