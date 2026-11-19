@@ -29,6 +29,7 @@ pub(crate) fn request_of(
     caller: &EntityId,
     runs: BTreeMap<RunId, EntityId>,
     lease: Option<RoleState>,
+    today: jiff::civil::Date,
 ) -> PatchRequest {
     let door = Door {
         actor: Actor::Bot(caller.clone()),
@@ -44,6 +45,7 @@ pub(crate) fn request_of(
         patch,
         door,
         lease,
+        today,
     }
 }
 

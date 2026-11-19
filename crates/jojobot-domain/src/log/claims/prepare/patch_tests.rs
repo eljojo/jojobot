@@ -60,7 +60,33 @@ fn request(address: &str, patch: FactPatch) -> PatchRequest {
             aged_before: None,
         },
         lease: None,
+        today: jiff::civil::date(2026, 11, 18),
     }
+}
+
+/// **A type's rule is judged on the day the caller names, else on the writer's
+/// day.** A relative day in a rule reads against it, so an edit that omits the
+/// optional `must_day` is judged on the store clock's day, as the edit always
+/// was, and never on a default date. The judge itself is switched off in this
+/// release (`must::SWITCHED_OFF`), so the day is pinned where it is chosen.
+#[test]
+fn a_rule_is_judged_on_the_callers_day_else_the_writers() {
+    let plain = request("thing:alpha#f1", FactPatch::default());
+    assert_eq!(
+        super::patch::judged_on(&plain),
+        jiff::civil::date(2026, 11, 18)
+    );
+    let named = request(
+        "thing:alpha#f1",
+        FactPatch {
+            must_day: Some(jiff::civil::date(2026, 1, 2)),
+            ..FactPatch::default()
+        },
+    );
+    assert_eq!(
+        super::patch::judged_on(&named),
+        jiff::civil::date(2026, 1, 2)
+    );
 }
 
 /// A case: its name, the request, and what the refusal must be.

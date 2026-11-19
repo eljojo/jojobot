@@ -35,6 +35,14 @@ pub struct PatchRequest {
     /// TEMPORARY(9.3.4) `q-934-role-lease-read-from-heartbeat-home`: the writer hands
     /// prepare the lease then, and this goes.
     pub lease: Option<crate::session::RoleState>,
+    /// **The writer's current day**: a relative day in a type's rule is read against
+    /// it when the patch names no `must_day`.
+    pub today: jiff::civil::Date,
+}
+
+/// **The day a type's rule is judged on**: the caller's, else the writer's own.
+pub(super) fn judged_on(request: &PatchRequest) -> jiff::civil::Date {
+    request.patch.must_day.unwrap_or(request.today)
 }
 
 /// The claim an address names, or the refusal of an address that names none.
@@ -345,7 +353,7 @@ pub fn prepare_patch(
             &fact.fields,
             &named,
             patch.must_override.as_ref(),
-            patch.must_day.unwrap_or_default(),
+            judged_on(request),
         )
         .map_err(Refusal::Invalid)?;
     }

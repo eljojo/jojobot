@@ -2596,7 +2596,14 @@ impl DoltMemory {
         let renewal = Self::renewal_moment(&patch);
         let (staged, record) = match crate::claims_patch::admit_patch(
             &seam,
-            crate::claims_patch::request_of(address, patch, caller, runs, lease),
+            crate::claims_patch::request_of(
+                address,
+                patch,
+                caller,
+                runs,
+                lease,
+                self.clock.today_in(&jiff::tz::TimeZone::UTC),
+            ),
             self.clock.now(),
         )
         .await?
@@ -6377,7 +6384,14 @@ impl Memory for DoltMemory {
         let renewal = Self::renewal_moment(&patch);
         let (staged, edited, claimed) = match crate::claims_patch::admit_patch_with_claim(
             &seam,
-            crate::claims_patch::request_of(address, patch, caller, runs, lease),
+            crate::claims_patch::request_of(
+                address,
+                patch,
+                caller,
+                runs,
+                lease,
+                self.clock.today_in(&jiff::tz::TimeZone::UTC),
+            ),
             &claim,
             &job,
             self.clock.now(),
