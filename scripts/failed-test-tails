@@ -1,38 +1,30 @@
-#!/usr/bin/env python3
-"""Print at most eight failed binary tails, each at most 16 KiB."""
-import collections
-import glob
-import sys
-
-
-def print_tails(paths):
-    left = 8
-    for path in paths:
-        tail = collections.deque(maxlen=80)
-        failed = False
-        binary = ""
-
-        def emit():
-            nonlocal left
-            if failed and left:
-                print(f"{path}: {binary}")
-                sys.stdout.flush()
-                sys.stdout.buffer.write(b"".join(tail)[-16384:])
-                sys.stdout.buffer.flush()
-                left -= 1
-
-        with open(path, "rb") as log:
-            for line in log:
-                if line.lstrip().startswith(b"Running ") or line.startswith(b"$ "):
-                    emit()
-                    tail.clear()
-                    failed = False
-                    binary = line.decode("utf-8", errors="replace").strip()[:512]
-                tail.append(line[-16384:])
-                if line.startswith(b"test result: FAILED."):
-                    failed = True
-            emit()
-
-
-if __name__ == "__main__":
-    print_tails(path for pattern in sys.argv[1:] for path in glob.glob(pattern))
+#!/bin/sh
+# The failure step runs outside the dev shell. Use the runner's POSIX tools.
+for log do
+    [ ! -f "$log" ] || cat "$log"
+done | LC_ALL=C awk '
+function emit(    text, first, i) {
+    if (!failed || printed >= 8) return
+    text = ""
+    first = count > 80 ? count - 80 : 0
+    for (i = first; i < count; i++) text = text lines[i % 80]
+    if (length(text) > 16384) text = substr(text, length(text) - 16384 + 1)
+    print binary
+    printf "%s", text
+    printed++
+}
+/^[[:space:]]*Running / || /^\$ / {
+    emit()
+    count = 0
+    failed = 0
+    binary = substr($0, 1, 512)
+}
+{
+    line = $0 "\n"
+    if (length(line) > 16384) line = substr(line, length(line) - 16384 + 1)
+    lines[count % 80] = line
+    count++
+}
+/^test result: FAILED\./ { failed = 1 }
+END { emit() }
+'

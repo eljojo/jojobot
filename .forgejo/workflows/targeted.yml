@@ -72,7 +72,7 @@ jobs:
       - name: Print failed test output
         if: ${{ failure() }}
         run: |
-          python3 scripts/failed-test-tails target/bar/narrow-*.log
+          sh scripts/failed-test-tails target/bar/narrow-*.log
       - if: ${{ !cancelled() }}
         continue-on-error: true
         uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5
