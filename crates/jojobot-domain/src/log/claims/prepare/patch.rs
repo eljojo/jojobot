@@ -184,6 +184,26 @@ pub(super) fn prepare_patch_by(
 ) -> Result<(Admitted, memory::must::MustVerdict), Refusal> {
     let mut verdict = memory::must::MustVerdict::default();
     let patch = &request.patch;
+    if !matches!(&request.door.actor, crate::actor::Actor::System(_))
+        && let Some((home, _)) = request.address.rsplit_once('#')
+    {
+        let spelling = memory::EntityId(home.to_string());
+        let subject = state
+            .resolved_entity(&spelling)
+            .map(|entity| entity.id)
+            .unwrap_or(spelling);
+        let carried = if patch.status == Some(FactStatus::Archived) {
+            located(state, &request.address)
+                .ok()
+                .and_then(|record| state.fact(&record))
+        } else {
+            None
+        };
+        if let Some(refused) = memory::bookkeeping::refuses_patch(&subject, patch, carried.as_ref())
+        {
+            return Err(Refusal::Invalid(refused));
+        }
+    }
     if let Some(refused) = memory::refuses_an_unapplied_text_edit(patch) {
         return Err(Refusal::Invalid(refused));
     }

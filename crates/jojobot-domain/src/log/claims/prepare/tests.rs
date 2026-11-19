@@ -2787,3 +2787,37 @@ fn a_source_names_the_survivors_claim_when_an_unlisted_claim_shares_its_label() 
     };
     assert_eq!(claim.derived_from, Some(record("r1")));
 }
+
+fn bookkeeping_capture_guard(subject: &str, refused: MemoryError) {
+    let (state, declared) = world();
+    let mut sent = request(subject);
+    sent.fields.insert("due_on".into(), "forged".into());
+    assert_eq!(
+        prepare(&state, &declared, &sent),
+        Err(Refusal::Invalid(refused))
+    );
+    sent.route = Route::Engine;
+    assert!(
+        matches!(prepare(&state, &declared, &sent), Err(Refusal::UnknownSubject(home, _)) if home == subject)
+    );
+}
+
+#[test]
+fn bookkeeping_capture_keeps_vouchers_engine_only() {
+    bookkeeping_capture_guard(
+        "voucher:alpha",
+        MemoryError::VoucherIssued {
+            subject: "voucher:alpha".into(),
+        },
+    );
+}
+
+#[test]
+fn bookkeeping_capture_keeps_challenges_engine_only() {
+    bookkeeping_capture_guard(
+        "challenge:alpha",
+        MemoryError::ChallengeIssued {
+            subject: "challenge:alpha".into(),
+        },
+    );
+}

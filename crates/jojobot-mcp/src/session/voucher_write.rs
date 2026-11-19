@@ -149,6 +149,7 @@ mod tests {
 
     struct PreparedMemory {
         inner: Arc<dyn Memory>,
+        creates: AtomicUsize,
         captures: AtomicUsize,
         edits: AtomicUsize,
         actor: Actor,
@@ -163,6 +164,12 @@ mod tests {
 
     #[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
     impl Memory for PreparedMemory {
+        async fn add_entity(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
+            self.check_job();
+            self.creates.fetch_add(1, Ordering::SeqCst);
+            self.inner.add_entity(new).await
+        }
+
         async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
             self.check_job();
             self.captures.fetch_add(1, Ordering::SeqCst);
@@ -194,6 +201,7 @@ mod tests {
     fn requiring_prepare(mut jojobot: Jojobot, actor: Actor) -> (Jojobot, Arc<PreparedMemory>) {
         let checked = Arc::new(PreparedMemory {
             inner: jojobot.memory.clone(),
+            creates: AtomicUsize::new(0),
             captures: AtomicUsize::new(0),
             edits: AtomicUsize::new(0),
             actor,
@@ -247,6 +255,7 @@ mod tests {
             )
             .await
             .expect("the release lands");
+        assert!(checked.creates.load(Ordering::SeqCst) > 0);
         assert!(checked.captures.load(Ordering::SeqCst) > 0);
         assert!(checked.edits.load(Ordering::SeqCst) > 0);
     }

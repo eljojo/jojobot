@@ -353,15 +353,17 @@ pub fn prepare(
     declared: &[DeclaredType],
     request: &CaptureRequest,
 ) -> Result<Admitted, Refusal> {
-    // The guards only the verb applies come first: they read the request's own
-    // words and need no object. The engine's routes write a role's lease fields.
-    if request.route == Route::Verb
-        && let Some(MemoryError::RoleFieldGuarded { role, key }) = memory::refuses_role_fields(
-            &memory::EntityId(request.subject.clone()),
-            request.fields.keys(),
-        )
-    {
-        return Err(Refusal::RoleFieldGuarded { role, key });
+    if request.route == Route::Verb {
+        let subject = EntityId(request.subject.clone());
+        if let Some(refused) = memory::bookkeeping::refuses_capture(&subject, request.fields.keys())
+        {
+            return Err(match refused {
+                MemoryError::RoleFieldGuarded { role, key } => {
+                    Refusal::RoleFieldGuarded { role, key }
+                }
+                other => Refusal::Invalid(other),
+            });
+        }
     }
     if request.route == Route::Verb
         && let Some(key) = server_written_key(request.fields.keys(), &request.derived)

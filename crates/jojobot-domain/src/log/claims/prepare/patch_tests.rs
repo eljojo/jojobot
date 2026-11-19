@@ -362,3 +362,191 @@ fn an_edit_that_a_written_reason_lifted_carries_the_override_in_its_verdict() {
     assert!(!events.is_empty());
     assert_eq!(verdict.overridden, ["tally"]);
 }
+
+fn bookkeeping_world(kind: &str) -> State {
+    use crate::session::role_write::RoleWrite;
+    crate::memory::kinds::load_shipped();
+    let now = "2026-04-01T00:00:00Z".parse().expect("a moment");
+    let fields = match kind {
+        "role" => {
+            RoleWrite::Claim {
+                claimant: "alpha",
+                now,
+                agent: Some("alpha-agent"),
+                runs_agent: None,
+            }
+            .patch("alpha")
+            .fields
+        }
+        "voucher" => crate::voucher::Voucher {
+            right: "boot-as".into(),
+            target: "bot:marge".into(),
+            holder: "alpha".into(),
+            issuer: "beta".into(),
+            parent: None,
+            state: crate::voucher::VoucherState::Held,
+        }
+        .fields(),
+        "challenge" => crate::challenge::Challenge {
+            bot: EntityId("bot:marge".into()),
+            code_hash: "0".repeat(64),
+            state: crate::challenge::ChallengeState::Issued,
+            issued_at: now,
+            wrong_tries: 0,
+        }
+        .fields(),
+        _ => unreachable!(),
+    };
+    let mut events = vec![
+        ClaimEvent::ObjectCreated {
+            object: object("bookkeeping-bot"),
+            body: body("bot", "Marge"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("bookkeeping-bot"),
+            address: "bot:marge".into(),
+        },
+        ClaimEvent::ObjectCreated {
+            object: object("bookkeeping-home"),
+            body: ObjectBody {
+                parent: (kind == "role").then(|| object("bookkeeping-bot")),
+                ..body(kind, "Alpha")
+            },
+        },
+        ClaimEvent::AddressBound {
+            object: object("bookkeeping-home"),
+            address: format!("{kind}:alpha"),
+        },
+        created(
+            "r1",
+            ClaimBody {
+                provenance: Provenance::Inference,
+                standing: Standing::Open,
+                ..claim("f1", "bookkeeping-home", "engine record", 1)
+            },
+        ),
+    ];
+    for (key, value) in fields {
+        events.push(write("r1", "bookkeeping-home", &key, 1, &value));
+    }
+    replay(&events)
+}
+
+fn bookkeeping_grant_guard(kind: &str) {
+    let state = bookkeeping_world(kind);
+    let home = format!("{kind}:alpha");
+    let mut sent = request(
+        &format!("{home}#f1"),
+        FactPatch {
+            fields: [("state".into(), "void".into())].into(),
+            sets: ["state".into()].into(),
+            ..FactPatch::default()
+        },
+    );
+    let refused = if kind == "voucher" {
+        MemoryError::VoucherIssued { subject: home }
+    } else {
+        MemoryError::ChallengeIssued { subject: home }
+    };
+    assert_eq!(
+        prepare_patch(&state, &[], &sent),
+        Err(Refusal::Invalid(refused))
+    );
+    sent.door.actor = Actor::System("jojobot".into());
+    assert!(prepare_patch(&state, &[], &sent).is_ok());
+}
+
+#[test]
+fn bookkeeping_patch_keeps_vouchers_engine_only() {
+    bookkeeping_grant_guard("voucher");
+}
+
+#[test]
+fn bookkeeping_patch_keeps_challenges_engine_only() {
+    bookkeeping_grant_guard("challenge");
+}
+
+fn bookkeeping_role_guard(patch: FactPatch, key: &str) {
+    let state = bookkeeping_world("role");
+    assert_eq!(
+        prepare_patch(&state, &[], &request("role:alpha#f1", patch)),
+        Err(Refusal::Invalid(MemoryError::RoleFieldGuarded {
+            role: "alpha".into(),
+            key: key.into()
+        }))
+    );
+}
+
+#[test]
+fn bookkeeping_patch_guards_a_role_setting() {
+    bookkeeping_role_guard(
+        FactPatch {
+            fields: [("holder".into(), "beta".into())].into(),
+            sets: ["holder".into()].into(),
+            ..FactPatch::default()
+        },
+        "holder",
+    );
+}
+
+#[test]
+fn bookkeeping_patch_guards_a_role_clear() {
+    bookkeeping_role_guard(
+        FactPatch {
+            clear_fields: vec!["claimed_at".into()],
+            ..FactPatch::default()
+        },
+        "claimed_at",
+    );
+}
+
+#[test]
+fn bookkeeping_patch_guards_a_role_archive() {
+    bookkeeping_role_guard(
+        FactPatch {
+            status: Some(crate::memory::FactStatus::Archived),
+            ..FactPatch::default()
+        },
+        "claimed_at",
+    );
+}
+
+#[test]
+fn bookkeeping_patch_keeps_engine_and_ordinary_record_edits() {
+    let state = bookkeeping_world("role");
+    let mut engine = request(
+        "role:alpha#f1",
+        crate::session::role_write::RoleWrite::Release { claimant: "alpha" }.patch("alpha"),
+    );
+    engine.door.actor = Actor::System("jojobot".into());
+    assert!(prepare_patch(&state, &[], &engine).is_ok());
+    assert!(
+        prepare_patch(
+            &state,
+            &[],
+            &request(
+                "role:alpha#f1",
+                FactPatch {
+                    fields: [("agent".into(), "beta-agent".into())].into(),
+                    sets: ["agent".into()].into(),
+                    ..FactPatch::default()
+                },
+            ),
+        )
+        .is_ok()
+    );
+    assert!(
+        prepare_patch(
+            &world(),
+            &[],
+            &request(
+                "thing:alpha#f3",
+                FactPatch {
+                    fields: [("holder".into(), "beta".into())].into(),
+                    ..FactPatch::default()
+                }
+            )
+        )
+        .is_ok()
+    );
+}

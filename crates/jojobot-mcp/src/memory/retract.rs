@@ -132,41 +132,12 @@ impl Jojobot {
             .dated(args.recorded_at.as_deref(), args.sid.as_deref())
             .await?;
 
-        // **A retraction is archiving by another name.** Only writes carried
-        // by an active record fold, so taking this record back removes a
-        // role's holder or claimed_at from the fold exactly as archiving it
-        // through `update_fact` would — see that verb's own copy of this
-        // check. Checked against the record's OWN fields, the ones it was
-        // captured or last edited with.
-        //
-        // **A store that cannot be read refuses, it does not pass.** The guard
-        // cannot say the record carries no role field when it could not read
-        // the record, whatever the error was. A home that does not exist is
-        // the one miss with nothing to guard: the write below gives its own
-        // answer for it.
-        //
-        // **The record is found by its local id within the home the store
-        // resolves.** A read serves the current handle, so an address typed
-        // under a handle the bot wore before a rename never equals the address
-        // of the record it names, and the store resolves the typed handle
-        // itself, with one targeted read. Listing every entity to do it here
-        // would cost the size of the store on every retraction.
-        // **A voucher is voided by the engine, never taken back by a caller.**
-        if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&address.home) {
-            return memory_declined("retract", refused);
-        }
         let carried = match self.memory.recall(&address.home).await {
             Ok(carried) => carried,
             Err(MemoryError::UnknownEntity { .. }) => Vec::new(),
             Err(e) => return memory_declined("retract", e),
         };
         let record = carried.iter().find(|fact| fact.id == address.local);
-        let refused = record.and_then(|fact| {
-            jojobot_domain::memory::refuses_role_fields(&address.home, fact.fields.keys())
-        });
-        if let Some(refused) = refused {
-            return memory_declined("retract", refused);
-        }
         // What the thing holds before the record comes off it, for the receipt's
         // account of the keys that left.
         let held_before = match record {
@@ -183,12 +154,19 @@ impl Jojobot {
         // **Taking back a claim of a bot request that changes its folded spec
         // makes the next generation in the store**, on a claim of its own written
         // in the same act. The verb sends no number.
-        let withdrawn = jojobot_domain::request::armed(self.memory.retract(
-            &address,
-            args.reason.as_deref(),
-            date,
-            &caller.bot,
-            Some(caller.sid.as_str()),
+        let reads = std::sync::Arc::new(super::reads_left::ReadsLeft::default());
+        let withdrawn = Box::pin(jojobot_domain::log::claims::job::within(
+            self.capture_job(
+                &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
+                std::sync::Arc::clone(&reads),
+            ),
+            jojobot_domain::request::armed(self.memory.retract(
+                &address,
+                args.reason.as_deref(),
+                date,
+                &caller.bot,
+                Some(caller.sid.as_str()),
+            )),
         ))
         .await;
         let (taken_back, fold_behind) = match withdrawn {
@@ -208,7 +186,6 @@ impl Jojobot {
         // **The retraction landed, so a failed read of what rests on it is not a
         // failed retraction** (rule 130): it is named in `reads_left` and the
         // list is empty because it was not read.
-        let reads = super::reads_left::ReadsLeft::default();
         let standing_on = match self.memory.built_on(&address).await {
             Ok(standing_on) => standing_on,
             Err(e) => {

@@ -1591,6 +1591,32 @@ impl InMemoryMemory {
         Ok((entity.clone(), key))
     }
 
+    fn refuses_bookkeeping_patch(
+        &self,
+        address: &FactAddress,
+        patch: &FactPatch,
+    ) -> Option<MemoryError> {
+        let job = crate::log::claims::job::current()?;
+        if matches!(job.actor, crate::actor::Actor::System(_)) {
+            return None;
+        }
+        let resolved = self.resolve(&address.home);
+        let subject = resolved
+            .as_ref()
+            .map_or(&address.home, |(_, handle)| handle);
+        let carried = if patch.status == Some(FactStatus::Archived) {
+            resolved.as_ref().and_then(|(key, _)| {
+                self.facts_view()
+                    .iter()
+                    .find(|fact| &fact.home == key && fact.id == address.local)
+                    .map(|fact| self.projected(fact))
+            })
+        } else {
+            None
+        };
+        super::super::bookkeeping::refuses_patch(subject, patch, carried.as_ref())
+    }
+
     /// The key `entity` is held under, or the refusal that names what is nearest.
     fn key_of(&self, entity: &EntityId) -> Result<EntityId, MemoryError> {
         self.resolve(entity)
@@ -3452,8 +3478,16 @@ impl Memory for InMemoryMemory {
             // computed. The engine's own captures take the engine route, which does
             // not ask. The keys and the words are the decider's own.
             Some(job) => {
-                let by_the_engine = (job.door)(&crate::log::claims::State::default(), &[], &fact)
-                    .is_ok_and(|door| matches!(door.actor, crate::actor::Actor::System(_)));
+                let by_the_engine = matches!(job.actor, crate::actor::Actor::System(_));
+                let subject = self
+                    .resolve(&fact.subject)
+                    .map_or_else(|| fact.subject.clone(), |(_, handle)| handle);
+                if !by_the_engine
+                    && let Some(refused) =
+                        super::super::bookkeeping::refuses_capture(&subject, fact.fields.keys())
+                {
+                    return Err(refused);
+                }
                 if !by_the_engine
                     && let Some(key) =
                         crate::log::claims::server_written_key(fact.fields.keys(), &fact.derived)
@@ -4460,6 +4494,9 @@ impl Memory for InMemoryMemory {
     ) -> Result<Guarded<Fact>, MemoryError> {
         let moved = self.moved(address);
         let address = moved.as_ref().unwrap_or(address);
+        if let Some(refused) = self.refuses_bookkeeping_patch(address, &patch) {
+            return Err(refused);
+        }
         if let Some(refused) = super::super::refuses_an_unapplied_text_edit(&patch) {
             return Err(refused);
         }
@@ -5450,6 +5487,15 @@ impl Memory for InMemoryMemory {
     ) -> Result<Retraction, MemoryError> {
         let moved = self.moved(address);
         let address = moved.as_ref().unwrap_or(address);
+        if let Some(refused) = self.refuses_bookkeeping_patch(
+            address,
+            &FactPatch {
+                status: Some(FactStatus::Archived),
+                ..FactPatch::default()
+            },
+        ) {
+            return Err(refused);
+        }
         let (entity, key) = self.home_of(address)?;
         let handle = entity.id.clone();
 

@@ -904,23 +904,6 @@ impl Jojobot {
             }
             (true, true) | (false, false) => {}
         }
-        // **A voucher is issued, never edited**: its state and its other keys are
-        // the engine's, so any edit to the claim of one is turned back.
-        if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&address.home) {
-            return memory_declined("update_fact", refused);
-        }
-        // **A role's own two fields are the boot door's, whoever is asking.**
-        // The claim and renewal paths reach the Memory trait directly, never
-        // through this verb, so a write that reaches here naming either
-        // field — set or cleared — is, by construction, not one of those
-        // two. See `refuses_role_fields` and `capture`'s own copy of this
-        // check.
-        if let Some(refused) = jojobot_domain::memory::refuses_role_fields(
-            &address.home,
-            patch.fields.keys().chain(&patch.clear_fields),
-        ) {
-            return memory_declined("update_fact", refused);
-        }
         // **What THIS write sent, not what the fact ends up carrying.** The
         // fact's own edge can already be set from an earlier write this call
         // never touched, so the gate below reads the patch rather than the
@@ -931,34 +914,14 @@ impl Jojobot {
         // Whether the rhythm still shows a due moment AFTER this write is
         // read once the write lands — see [`Jojobot::still_has_a_due_moment`].
         let archives_this_write = patch.status == Some(FactStatus::Archived);
-        // **Archiving is the third way to take a role field off the fold**,
-        // beside `fields` and `clear_fields`: only writes carried by an
-        // active record fold at all, so archiving the record that carries a
-        // role's holder or claimed_at takes it out exactly as clearing the
-        // key would, without ever naming the key in this patch. Checked
-        // against the record's OWN fields — the ones it was captured or last
-        // edited with — because that is what would leave the fold.
         let mut held_before_archive = None;
         if archives_this_write {
-            // **A store that cannot be read refuses, it does not pass** — see
-            // `retract`'s own copy of this check.
-            //
-            // **Found by local id within the home the store resolves**, for the
-            // reason `retract`'s own copy gives: an address typed under a former
-            // handle never equals the address a read serves, and the store
-            // resolves the typed handle itself.
             let carried = match self.memory.recall(&address.home).await {
                 Ok(carried) => carried,
                 Err(MemoryError::UnknownEntity { .. }) => Vec::new(),
                 Err(e) => return memory_declined("update_fact", e),
             };
             let record = carried.iter().find(|fact| fact.id == address.local);
-            let refused = record.and_then(|fact| {
-                jojobot_domain::memory::refuses_role_fields(&address.home, fact.fields.keys())
-            });
-            if let Some(refused) = refused {
-                return memory_declined("update_fact", refused);
-            }
             // What the thing holds before the record comes off it, for the
             // receipt's account of the keys that left.
             if let Some(record) = record {
@@ -994,7 +957,7 @@ impl Jojobot {
         // **A star or a seat count that would take the bot's boot over its
         // ceiling is refused here**, before anything lands — see
         // `refuses_a_boot_floor_over`.
-        let reads = super::reads_left::ReadsLeft::default();
+        let reads = std::sync::Arc::new(super::reads_left::ReadsLeft::default());
         if let Some(refused) = self
             .refuses_a_boot_floor_for_edit(&address, &patch, &caller.bot, &reads)
             .await
@@ -1087,14 +1050,20 @@ impl Jojobot {
         } else {
             self.memory.fields(&address.home).await.ok()
         };
-        let writing = super::must_override::update_fact_lifting(
-            &*self.memory,
-            &address,
-            patch,
-            &caller.bot,
-            override_token.as_deref(),
-            override_reason.as_deref(),
-        );
+        let writing = Box::pin(jojobot_domain::log::claims::job::within(
+            self.capture_job(
+                &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
+                std::sync::Arc::clone(&reads),
+            ),
+            super::must_override::update_fact_lifting(
+                &*self.memory,
+                &address,
+                patch,
+                &caller.bot,
+                override_token.as_deref(),
+                override_reason.as_deref(),
+            ),
+        ));
         let writing = match &move_plan {
             Some(plan) => {
                 jojobot_domain::request::armed_part(
