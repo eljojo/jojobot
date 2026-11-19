@@ -295,8 +295,8 @@ async fn a_role_claim_in_the_old_shape_is_carried_on_the_boot_that_imports() {
         &path,
         port,
         "a pass this case does not name",
-        async |rows| {
-            let sigma = thing(rows, "bot:sigma", None).await;
+        async |rows, pool| {
+            let sigma = thing(pool, "bot:sigma", None).await;
             rows.capture(memory::state(NewFact {
                 fields: [
                     ("role/dev-alpha/holder", "session-alpha"),
