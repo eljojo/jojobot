@@ -134,12 +134,12 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
     let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
         "jojobot".into(),
     ));
-    jojobot_domain::log::claims::job::within(
+    Box::pin(jojobot_domain::log::claims::job::within(
         job,
         jojobot_domain::memory::testing::contract::a_renewal_that_carries_more_than_the_lease_is_applied_whole(
             &folded,
         ),
-    )
+    ))
     .await;
     let role = EntityId("role:contract-renew-whole".into());
     let native = store.field_ages(&role).await.expect("the stored ages");

@@ -529,7 +529,7 @@ async fn dolt_satisfies_the_role_claim_contract() {
     let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
         "jojobot".into(),
     ));
-    jojobot_domain::log::claims::job::within(job, async {
+    Box::pin(jojobot_domain::log::claims::job::within(job, async {
         jojobot_domain::memory::testing::contract::run_all_role_claims(&memory).await;
         jojobot_domain::memory::testing::contract::a_renewal_writes_the_lease_to_its_heartbeat_home(
             &memory,
@@ -561,7 +561,7 @@ async fn dolt_satisfies_the_role_claim_contract() {
             &Heartbeats(pool.clone()),
         )
         .await;
-    })
+    }))
     .await;
 }
 

@@ -3774,8 +3774,9 @@ async fn a_fields_miss_still_answers_with_its_near_candidates() {
 /// before and after, and reads the same moment through `Folded`.
 #[tokio::test]
 async fn a_lease_renewal_moves_the_version_the_cache_keys_on() {
-    use jojobot_domain::memory::{FactPatch, Guarded, NewEntity, NewFact};
-    use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
+    use jojobot_domain::memory::{Guarded, NewEntity, NewFact};
+    use jojobot_domain::session::role_write::RoleWrite;
+    use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
     let scratch = Scratch::new("lease_renewal_version");
     let mut store = jojobot_adapters::testing::start_unhurried(&scratch.0, free_port())
@@ -3838,15 +3839,11 @@ async fn a_lease_renewal_moves_the_version_the_cache_keys_on() {
     let renewed = folded
         .update_fact(
             &claim.address(),
-            jojobot_domain::memory::testing::contract::state_patch(FactPatch {
-                fields: fields_at(renewed_at),
-                role_move: Some(RoleMove {
-                    kind: RoleMoveKind::Renew,
-                    role: "lease-version".into(),
-                    claimant: "delta".into(),
-                }),
-                ..FactPatch::default()
-            }),
+            RoleWrite::Renew {
+                claimant: "delta",
+                at: renewed_at,
+            }
+            .patch("lease-version"),
             &bot,
         )
         .await
@@ -4237,8 +4234,9 @@ async fn a_renewal_older_than_the_survivors_claim_does_not_override_it_in_a_merg
 /// the next read of the role would not replace what the cache holds.
 #[tokio::test]
 async fn a_rename_after_lease_renewals_does_not_lower_the_version() {
-    use jojobot_domain::memory::{FactPatch, Guarded, NewEntity, NewFact};
-    use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
+    use jojobot_domain::memory::{Guarded, NewEntity, NewFact};
+    use jojobot_domain::session::role_write::RoleWrite;
+    use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
     let pool = shared_database("memory2")
         .await
@@ -4292,15 +4290,11 @@ async fn a_rename_after_lease_renewals_does_not_lower_the_version() {
         let renewed = folded
             .update_fact(
                 &claim.address(),
-                jojobot_domain::memory::testing::contract::state_patch(FactPatch {
-                    fields: fields_at(t0 + jiff::SignedDuration::from_mins(minutes)),
-                    role_move: Some(RoleMove {
-                        kind: RoleMoveKind::Renew,
-                        role: "lease-was".into(),
-                        claimant: "delta".into(),
-                    }),
-                    ..FactPatch::default()
-                }),
+                RoleWrite::Renew {
+                    claimant: "delta",
+                    at: t0 + jiff::SignedDuration::from_mins(minutes),
+                }
+                .patch("lease-was"),
                 &bot,
             )
             .await
