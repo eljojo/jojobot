@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::log::claims::job::CaptureJob;
 use jojobot_domain::log::claims::{
-    ClaimEvent, Declined, Door, PatchRequest, Refusal, prepare, prepare_patch,
+    ClaimEvent, Declined, Door, PatchRequest, Refusal, prepare_after_edit, prepare_patch,
 };
 use jojobot_domain::log::{RecordId, RunId};
 use jojobot_domain::memory::{EntityId, FactAddress, FactPatch, MemoryError, NewFact};
@@ -124,7 +124,17 @@ pub(crate) async fn admit_patch_with_claim(
             ))));
         }
         edited = Some(record);
-        admitted.extend(prepare(state, declared, &capture)?);
+        // **The claim is judged over the State the edit leaves**, as two calls would.
+        let beside = prepare_after_edit(
+            state,
+            declared,
+            &admitted,
+            &request.door.actor,
+            request.door.run.clone(),
+            at,
+            &capture,
+        )?;
+        admitted.extend(beside);
         Ok((admitted, capture.draft.recorded_at))
     })?;
     Ok(staged.map(|staged| {

@@ -109,6 +109,29 @@ fn held_classes(state: &State, record: &RecordId) -> BTreeMap<String, WriteClass
     held
 }
 
+/// **A claim decided after an edit of another, as one act.** The claim is judged
+/// against the State the edit leaves, as it was when the two were separate calls:
+/// a thought archived by the edit frees its seat for the claim, and one the edit
+/// makes takes a seat the claim then finds held.
+pub fn prepare_after_edit(
+    state: &State,
+    declared: &[DeclaredType],
+    edit: &[ClaimEvent],
+    by: &crate::actor::Actor,
+    run: Option<crate::log::claims::RunId>,
+    at: jiff::Timestamp,
+    capture: &super::CaptureRequest,
+) -> Result<Admitted, Refusal> {
+    let mut left = state.clone();
+    for payload in edit {
+        let mut event = crate::log::claims::import::live(payload.clone(), at, None);
+        event.actor = Some(by.clone());
+        event.run = run.clone();
+        left.apply(&event);
+    }
+    super::prepare(&left, declared, capture)
+}
+
 /// Decide one edit over the state. `declared` is what the types declare: the
 /// state does not hold it.
 pub fn prepare_patch(

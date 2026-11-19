@@ -130,7 +130,7 @@ fn fitting() -> Measures {
     }
 }
 
-fn request(subject: &str) -> CaptureRequest {
+pub(super) fn request(subject: &str) -> CaptureRequest {
     CaptureRequest {
         record: record("new"),
         route: Route::Verb,
@@ -2388,7 +2388,7 @@ fn a_thing_holds_no_more_live_records_than_its_ceiling() {
 
 /// A bot `alpha` with room for two thoughts, and `kept` thoughts of its own
 /// written by `by`, each touched at `touched`.
-fn roomy(kept: usize, by: Actor, touched: jiff::Timestamp) -> State {
+pub(super) fn roomy(kept: usize, by: Actor, touched: jiff::Timestamp) -> State {
     let mut state = State::default();
     let at = |actor: Actor, payload: ClaimEvent| {
         let mut event = under(Some(actor), None, payload);

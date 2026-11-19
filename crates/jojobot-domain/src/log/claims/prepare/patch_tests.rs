@@ -195,3 +195,72 @@ fn an_admitted_edit_is_one_revision_and_the_writes_of_the_keys_it_names() {
         .expect("words alone are admitted");
     assert_eq!(words_only.len(), 1);
 }
+
+/// A bot `alpha` with room for two thoughts: `kept` of them held, and a plain
+/// claim `f9` that is no thought.
+fn room_with_a_plain_claim(kept: usize) -> State {
+    let mut state = super::tests::roomy(
+        kept,
+        Actor::Operator,
+        "2026-04-01T10:00:00Z".parse().unwrap(),
+    );
+    for payload in [
+        created("p1", claim("f9", "bot:alpha", "a plain claim", 1)),
+        write("p1", "bot:alpha", "note", 1, "y"),
+    ] {
+        state.apply(&super::super::tests::under(
+            Some(Actor::Operator),
+            None,
+            payload,
+        ));
+    }
+    state
+}
+
+/// The edit and the thought written beside it, decided as the one act the caller
+/// asked for: the edit first, then the thought over the State the edit leaves.
+fn the_act(state: &State, edit: FactPatch, address: &str) -> Result<Vec<ClaimEvent>, Refusal> {
+    let at: jiff::Timestamp = "2026-04-02T10:00:00Z".parse().unwrap();
+    let edited = prepare_patch(state, &[], &request(address, edit))?;
+    let mut thought = super::tests::request("bot:alpha");
+    thought.edge = Some((EdgeShape::Connection, "bot:alpha".into()));
+    super::prepare_after_edit(state, &[], &edited, &Actor::Operator, None, at, &thought)
+}
+
+/// **A thought archived by the edit frees its seat for the thought beside it.**
+/// The room is full before the act; read before the edit, it still counts the
+/// archived thought and refuses the replacement.
+#[test]
+fn a_thought_archived_by_the_edit_frees_its_seat_for_the_claim_beside_it() {
+    crate::memory::kinds::load_shipped();
+    let state = room_with_a_plain_claim(2);
+    let archive = FactPatch {
+        status: Some(crate::memory::FactStatus::Archived),
+        ..FactPatch::default()
+    };
+    let landed = the_act(&state, archive, "bot:alpha#f2");
+    assert!(
+        landed.is_ok(),
+        "the seat is free once the edit lands: {landed:?}"
+    );
+}
+
+/// **A claim the edit makes a thought takes a seat the claim beside it finds
+/// held.** One seat is free before the act; the edit takes it.
+#[test]
+fn a_thought_the_edit_makes_takes_a_seat_the_claim_beside_it_finds_held() {
+    crate::memory::kinds::load_shipped();
+    let state = room_with_a_plain_claim(1);
+    let make_a_thought = FactPatch {
+        edge: Some(Edge {
+            shape: EdgeShape::Connection,
+            object: EntityId("bot:alpha".to_string()),
+        }),
+        ..FactPatch::default()
+    };
+    let landed = the_act(&state, make_a_thought, "bot:alpha#f9");
+    assert!(
+        matches!(landed, Err(Refusal::RoomFull { .. })),
+        "the room is full once the edit lands: {landed:?}"
+    );
+}

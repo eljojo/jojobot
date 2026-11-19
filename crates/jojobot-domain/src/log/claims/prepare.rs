@@ -45,7 +45,7 @@ use crate::memory::{
 };
 pub use declined::Declined;
 pub use limits::{BootFloor, ClaimSize, Measures};
-pub use patch::{PatchRequest, prepare_patch};
+pub use patch::{PatchRequest, prepare_after_edit, prepare_patch};
 
 /// **Which door the request came through.** The verb is the caller-facing
 /// surface; the engine writes its own records, and some of them carry keys the

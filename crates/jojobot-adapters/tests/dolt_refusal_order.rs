@@ -56,3 +56,18 @@ async fn dolt_judges_two_missing_names_in_the_decided_order() {
     contract::a_missing_source_is_refused_before_a_held_role(&memory).await;
     contract::a_write_after_a_merge_is_the_newest_of_its_key(&memory).await;
 }
+
+/// **The edit and the thought beside it are judged over what the edit leaves**, on
+/// the real store: the edit is decided over the State a writer holds.
+#[tokio::test]
+async fn dolt_judges_the_thought_beside_an_edit_over_what_the_edit_leaves() {
+    let pool = shared_database("companionroom")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let (written_through, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    contract::an_edit_and_the_thought_beside_it_are_judged_over_what_the_edit_leaves(
+        &written_through,
+    )
+    .await;
+}

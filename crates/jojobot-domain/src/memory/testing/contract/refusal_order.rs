@@ -264,3 +264,95 @@ pub async fn a_missing_source_is_refused_before_a_held_role<M: Memory>(store: &M
         other => panic!("the missing source is judged before the held role, got {other:?}"),
     }
 }
+
+/// **A thought and the edit that frees or fills its seat are one act, judged in
+/// order.** The room holds one thought. An edit that archives it makes room for
+/// the thought written beside it; an edit that turns a plain record into a thought
+/// takes the seat the thought beside it then finds held. Each is judged over what
+/// the edit leaves, as two calls would be.
+pub async fn an_edit_and_the_thought_beside_it_are_judged_over_what_the_edit_leaves<M: Memory>(
+    store: &M,
+) {
+    let owner = EntityId("thing:contract-order-companion-owner".into());
+    let first = EntityId("thing:contract-order-companion-first".into());
+    let second = EntityId("thing:contract-order-companion-second".into());
+    let caller = EntityId("bot:contract-order-companion-caller".into());
+    for handle in [&owner, &first, &second, &caller] {
+        ensure(store, handle).await;
+    }
+    let settings = super::support::state(NewFact {
+        fields: [(crate::memory::THOUGHT_CAPACITY.to_string(), "1".to_string())]
+            .into_iter()
+            .collect(),
+        ..NewFact::about(owner.clone(), "room of one", date(2026, 7, 1))
+    });
+    store.capture(settings).await.expect("the settings land");
+    let thought_about = |object: &EntityId, content: &str| NewFact {
+        edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
+        ..NewFact::about(owner.clone(), content, date(2026, 7, 2))
+    };
+    let filling = store
+        .capture(thought_about(&first, "fills the room"))
+        .await
+        .expect("the one thought lands")
+        .written()
+        .expect("not blocked");
+    let archive = FactPatch {
+        status: Some(FactStatus::Archived),
+        ..Default::default()
+    };
+    let (archived, replacement) = store
+        .update_fact_with_claim(
+            &filling.address(),
+            archive,
+            &caller,
+            thought_about(&second, "takes the freed seat"),
+        )
+        .await
+        .expect("the act answers")
+        .written()
+        .expect("the archived thought leaves its seat to the new one");
+    assert_eq!(archived.status, FactStatus::Archived);
+    assert_eq!(replacement.content, "takes the freed seat");
+
+    let plain = store
+        .capture(NewFact::about(
+            owner.clone(),
+            "a plain record",
+            date(2026, 7, 3),
+        ))
+        .await
+        .expect("a plain record lands")
+        .written()
+        .expect("not blocked");
+    // The room is full again with the replacement; free it, then fill it by edit.
+    let freed = store
+        .update_fact(
+            &replacement.address(),
+            FactPatch {
+                status: Some(FactStatus::Archived),
+                ..Default::default()
+            },
+            &caller,
+        )
+        .await
+        .expect("the replacement is archived")
+        .written();
+    assert!(freed.is_some(), "the room is empty again");
+    let make_a_thought = FactPatch {
+        edge: Some(Edge::new(EdgeShape::Connection, first)),
+        ..Default::default()
+    };
+    match store
+        .update_fact_with_claim(
+            &plain.address(),
+            make_a_thought,
+            &caller,
+            thought_about(&second, "finds the seat held"),
+        )
+        .await
+    {
+        Err(MemoryError::RoomFull { .. }) => {}
+        other => panic!("the edit took the one seat, got {other:?}"),
+    }
+}
