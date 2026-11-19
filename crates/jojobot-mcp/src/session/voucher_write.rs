@@ -141,7 +141,7 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use jojobot_domain::actor::Actor;
-    use jojobot_domain::log::claims::{State, job};
+    use jojobot_domain::log::claims::job;
     use jojobot_domain::memory::Memory;
     use jojobot_domain::voucher::VoucherState;
     use std::sync::Arc;
@@ -155,17 +155,16 @@ mod tests {
     }
 
     impl PreparedMemory {
-        fn check_job(&self, fact: &NewFact) {
+        fn check_job(&self) {
             let job = job::current().expect("bookkeeping reached the store without prepare's job");
-            let door = (job.door)(&State::default(), &[], fact).expect("the engine's door");
-            assert_eq!(door.actor, self.actor);
+            assert_eq!(job.actor, self.actor);
         }
     }
 
     #[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
     impl Memory for PreparedMemory {
         async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-            self.check_job(&fact);
+            self.check_job();
             self.captures.fetch_add(1, Ordering::SeqCst);
             self.inner.capture(fact).await
         }
@@ -175,7 +174,7 @@ mod tests {
             new: NewEntity,
             first: NewFact,
         ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-            self.check_job(&first);
+            self.check_job();
             self.captures.fetch_add(1, Ordering::SeqCst);
             self.inner.add_entity_with_first_claim(new, first).await
         }
@@ -186,9 +185,7 @@ mod tests {
             patch: FactPatch,
             caller: &EntityId,
         ) -> Result<Guarded<Fact>, MemoryError> {
-            let mut fact = NewFact::about(address.home.clone(), "edit", today());
-            fact.session = patch.session.clone();
-            self.check_job(&fact);
+            self.check_job();
             self.edits.fetch_add(1, Ordering::SeqCst);
             self.inner.update_fact(address, patch, caller).await
         }

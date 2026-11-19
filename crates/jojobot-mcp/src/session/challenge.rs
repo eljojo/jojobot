@@ -812,16 +812,7 @@ mod tests {
             ) -> Result<Guarded<Fact>, MemoryError> {
                 let job =
                     jojobot_domain::log::claims::job::current().expect("challenge edit has a job");
-                let door = (job.door)(
-                    &jojobot_domain::log::claims::State::default(),
-                    &[],
-                    &NewFact::about(address.home.clone(), "challenge", day()),
-                )
-                .expect("a door");
-                assert!(matches!(
-                    door.actor,
-                    jojobot_domain::actor::Actor::System(_)
-                ));
+                assert!(matches!(job.actor, jojobot_domain::actor::Actor::System(_)));
                 self.0.update_fact(address, patch, caller).await
             }
         }

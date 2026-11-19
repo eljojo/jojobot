@@ -10,7 +10,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jojobot_domain::actor::Actor;
-use jojobot_domain::log::claims::job::CaptureJob;
+use jojobot_domain::log::claims::job::{self, CaptureJob};
 use jojobot_domain::log::claims::{
     ClaimEvent, Declined, Door, PatchRequest, Refusal, Route, prepare_account_after_edit,
     prepare_after_edit, prepare_patch_judged, retraction_account,
@@ -34,7 +34,7 @@ pub(crate) fn request_of(
     today: jiff::civil::Date,
 ) -> PatchRequest {
     let door = Door {
-        actor: Actor::Bot(caller.clone()),
+        actor: job::current().map_or_else(|| Actor::Bot(caller.clone()), |job| job.actor),
         owned_keys: Default::default(),
         owner_revoked: false,
         measures: Default::default(),
@@ -231,4 +231,108 @@ pub(crate) async fn admit_act(
         account,
         claimed,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jojobot_domain::log::claims::job::{self, within};
+    use jojobot_domain::memory::{FactId, Memory, NewEntity};
+    use jojobot_domain::session::role_write::RoleWrite;
+
+    #[tokio::test]
+    async fn a_bookkeeping_patch_keeps_the_actor_of_its_prepared_job() {
+        let caller = EntityId("bot:marge".into());
+        let address = FactAddress::new(EntityId("role:alpha".into()), FactId("f1".into()));
+        let make = || {
+            request_of(
+                &address,
+                RoleWrite::Release { claimant: "alpha" }.patch("alpha"),
+                &caller,
+                BTreeMap::new(),
+                None,
+                jiff::civil::date(2026, 10, 9),
+            )
+        };
+        assert_eq!(make().door.actor, Actor::Bot(caller.clone()));
+        let engine = Actor::System("jojobot".into());
+        let request = within(job::test_job(&engine), async { make() }).await;
+        assert_eq!(request.door.actor, engine);
+        assert_eq!(request.door.run, Some(RunId("alpha".into())));
+    }
+
+    #[tokio::test]
+    async fn a_bookkeeping_patch_records_the_engine_actor_in_the_log() {
+        use crate::dolt::migrate;
+        let pool = crate::testing::shared_database("bookkeepingactor")
+            .await
+            .expect("a database");
+        migrate::run(&pool).await.expect("the schema");
+        let (memory, _) = crate::testing::through_a_writer(&pool).await;
+        let caller = EntityId("bot:marge".into());
+        let role = EntityId("role:alpha".into());
+        memory
+            .add_entity(NewEntity::new(caller.clone(), "Marge", "fixture"))
+            .await
+            .expect("created")
+            .written()
+            .expect("admitted");
+        let mut object = NewEntity::new(role.clone(), "Alpha", "fixture");
+        object.parent = Some(caller.clone());
+        memory
+            .add_entity(object)
+            .await
+            .expect("created")
+            .written()
+            .expect("admitted");
+        let now = Timestamp::now();
+        let patch = RoleWrite::Claim {
+            claimant: "alpha",
+            now,
+            agent: None,
+            runs_agent: None,
+        }
+        .patch("alpha");
+        let mut first = NewFact::about(
+            role.clone(),
+            jojobot_domain::session::role_keys::role_claim_content("alpha"),
+            now.to_zoned(jiff::tz::TimeZone::UTC).date(),
+        );
+        first.fields = patch.fields;
+        first.derived = patch.derived;
+        first.session = patch.session;
+        let engine = Actor::System("jojobot".into());
+        let fact = within(job::test_job(&engine), memory.capture(first))
+            .await
+            .expect("captured")
+            .written()
+            .expect("admitted");
+        within(
+            job::test_job(&engine),
+            memory.update_fact(
+                &fact.address(),
+                RoleWrite::Release { claimant: "alpha" }.patch("alpha"),
+                &caller,
+            ),
+        )
+        .await
+        .expect("released")
+        .written()
+        .expect("admitted");
+        let events = memory
+            .writer()
+            .shared_log(&pool)
+            .read_from(jojobot_domain::log::Position(0), 1000)
+            .await
+            .expect("the log");
+        let actors: Vec<_> = events
+            .iter()
+            .flat_map(|batch| batch.members().to_vec())
+            .filter_map(|member| crate::claims_log::codec::decode_own(&member).ok().flatten())
+            .filter(|event| matches!(event.payload, ClaimEvent::RecordRevised { .. }))
+            .map(|event| event.actor)
+            .collect();
+        assert_eq!(actors, vec![Some(engine)]);
+        assert_eq!(memory.fields(&role).await.expect("fields")["holder"], "");
+    }
 }
