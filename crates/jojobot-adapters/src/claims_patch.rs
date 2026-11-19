@@ -333,6 +333,9 @@ mod tests {
             .map(|event| event.actor)
             .collect();
         assert_eq!(actors, vec![Some(engine)]);
-        assert_eq!(memory.fields(&role).await.expect("fields")["holder"], "");
+        assert_eq!(
+            memory.fields(&role).await.expect("fields").get("holder"),
+            None
+        );
     }
 }
