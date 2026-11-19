@@ -204,10 +204,10 @@ fn helpers_of(file: &str) -> Vec<(String, String)> {
 
 /// **The calls in a body that reach a helper of the same file**, as the text of
 /// the call, in order and each once.
-fn calls_of<'a>(body: &str, helpers: &'a [(String, String)]) -> Vec<(String, &'a str)> {
+fn calls_of(body: &str, helpers: &[(String, String)]) -> Vec<(String, usize)> {
     let bytes = body.as_bytes();
-    let mut found: Vec<(String, &str)> = Vec::new();
-    for (name, helper_body) in helpers {
+    let mut found: Vec<(String, usize)> = Vec::new();
+    for (index, (name, _)) in helpers.iter().enumerate() {
         let mut from = 0;
         while let Some(n) = body[from..].find(name.as_str()) {
             let begin = from + n;
@@ -248,7 +248,7 @@ fn calls_of<'a>(body: &str, helpers: &'a [(String, String)]) -> Vec<(String, &'a
                 .collect::<Vec<_>>()
                 .join(" ");
             if !found.iter().any(|(seen, _)| *seen == call) {
-                found.push((call, helper_body.as_str()));
+                found.push((call, index));
             }
         }
     }
@@ -260,7 +260,15 @@ fn calls_of<'a>(body: &str, helpers: &'a [(String, String)]) -> Vec<(String, &'a
 /// assertion out of a helper changes the row of every test that calls it.
 pub fn assertions_through_helpers(body: &str, file: &str) -> Vec<String> {
     let shared = helpers_of(include_str!("room_harness.rs"));
+    let mut shared_names = shared.clone();
+    shared_names.extend(shared.iter().map(|(name, body)| {
+        (
+            format!("jojobot_exercise::room_harness::{name}"),
+            body.clone(),
+        )
+    }));
     let mut helpers = helpers_of(file);
+    let local_count = helpers.len();
     for import in file.split("use jojobot_exercise::room_harness::").skip(1) {
         let Some((names, _)) = import.split_once(';') else {
             continue;
@@ -292,21 +300,25 @@ pub fn assertions_through_helpers(body: &str, file: &str) -> Vec<String> {
         }
     }
     let mut found = Vec::new();
-    let mut pending = vec![body.to_string()];
+    let mut pending = vec![(body.to_string(), false)];
     let mut seen = Vec::new();
-    while let Some(text) = pending.pop() {
-        for (call, helper_body) in calls_of(&text, &helpers) {
-            if seen.contains(&call) {
+    while let Some((text, in_shared)) = pending.pop() {
+        let namespace = if in_shared { &shared_names } else { &helpers };
+        for (call, index) in calls_of(&text, namespace) {
+            let helper_body = &namespace[index].1;
+            if seen.contains(&(in_shared, call.clone())) {
                 continue;
             }
-            seen.push(call.clone());
+            seen.push((in_shared, call.clone()));
             let held = assertions_of(helper_body);
             if !held.is_empty() {
                 found.push(format!("{call} => {}", held.join("; ")));
             }
             // The signature line names the helper and is not a call.
             let inside = helper_body.split_once('\n').map_or("", |(_, rest)| rest);
-            pending.push(inside.to_string());
+            // Imported bodies keep their defining module's bindings.
+            let defined_in_shared = in_shared || index >= local_count;
+            pending.push((inside.to_string(), defined_in_shared));
         }
     }
     found

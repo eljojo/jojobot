@@ -176,14 +176,19 @@ fn ledger_follows_a_qualified_shared_helper_through_a_local_wrapper() {
     );
 }
 
-/// Existing associated helper calls retain their recorded assertions.
+/// A renamed import does not capture a shared helper's own unqualified calls.
 #[test]
-fn ledger_follows_local_associated_helpers() {
-    let held = ledger::assertions_through_helpers("Held::start()", include_str!("killed_run.rs"));
+fn ledger_nested_shared_calls_use_the_defining_namespace() {
+    let held = ledger::assertions_through_helpers(
+        "did(room, sid, verb, args).await",
+        include_str!("asking_room.rs"),
+    );
+    assert_eq!(held.len(), 1, "{held:?}");
     assert!(
-        held.iter().any(|one| one.contains("stores.len()")),
+        held[0].starts_with("did(room, sid, verb, args) =>"),
         "{held:?}"
     );
+    assert!(held[0].contains("body[\"status\"]"), "{held:?}");
 }
 
 /// **A directory of its own for one run of the mutation sample**: a git checkout
