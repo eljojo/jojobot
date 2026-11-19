@@ -175,12 +175,10 @@ impl State {
         Some(DocScan {
             doc_id: thing.object.0.clone(),
             title: entity.name.clone(),
-            prose: thing
-                .body
-                .metadata
-                .get("prose")
-                .cloned()
-                .unwrap_or_default(),
+            prose: crate::memory::owned::extended(
+                self.supplied_prose(&thing.object),
+                thing.body.metadata.get("prose").map_or("", String::as_str),
+            ),
             entity: Some(entity),
             facts,
             fields: thing.fields.clone(),

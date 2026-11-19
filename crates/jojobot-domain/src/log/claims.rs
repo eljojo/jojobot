@@ -1547,7 +1547,8 @@ impl State {
     ) -> BTreeMap<String, String> {
         #[cfg(test)]
         State::note_build();
-        let held = if std::ptr::eq(declared.as_ptr(), self.declared_snapshot.as_ptr())
+        let mut fields = self.supplied_fields(subject);
+        let own = if std::ptr::eq(declared.as_ptr(), self.declared_snapshot.as_ptr())
             && declared.len() == self.declared_snapshot.len()
         {
             self.held_fields
@@ -1563,7 +1564,8 @@ impl State {
         } else {
             self.fold_subject(subject, declared)
         };
-        self.with_lease(subject, held)
+        fields.extend(own);
+        self.with_lease(subject, fields)
     }
 
     /// **Whether `declared` is the list the held entries were folded under.**
@@ -1858,6 +1860,7 @@ mod reads;
 mod reads_handle;
 pub use reads_handle::{ReadGate, Reads};
 mod rules;
+pub mod supplied;
 pub mod type_change;
 pub use history_entries::{HistoryEntries, KeyWriteEntry};
 pub use indexes::Located;

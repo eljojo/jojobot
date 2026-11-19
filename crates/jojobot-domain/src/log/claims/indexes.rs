@@ -164,6 +164,7 @@ impl State {
             .get(self.survivor(home))
             .into_iter()
             .flatten()
+            .filter(|record| !super::supplied::is_defaults(record))
             .collect()
     }
 
