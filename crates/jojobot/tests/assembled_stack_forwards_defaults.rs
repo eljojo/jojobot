@@ -72,16 +72,9 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     migrate::run(server.pool()).await.expect("the schema");
 
     let supplied = supplied();
-    // Entity writes are decided over the claims State a writer holds, so the store
-    // is journaled and its claims are imported before the stack opens, as a boot
-    // leaves it.
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(server.pool().clone()))
-        .await
-        .expect("the kinds are seeded");
-    jojobot_adapters::testing::import_claims_supplying(server.pool(), &supplied).await;
-    let bare = DoltMemory::open(server.pool().clone())
-        .journaled()
-        .knowing(supplied.clone());
+    // Stage zero seeds kinds before the import. Only the writer emits events
+    // after the import completes, as the binary's boot does.
+    let bare = DoltMemory::open(server.pool().clone()).knowing(supplied.clone());
     // A clone shares the store's counters, and `open_provisioned` takes the
     // store itself.
     let counted = bare.clone();
@@ -92,7 +85,7 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     // the State that holds, so the case boots as the binary does.
     jojobot_adapters::testing::import_claims_supplying(server.pool(), &supplied).await;
     counted.start_journaling();
-    let (_folded, indexed) = jojobot::wiring::assemble_memory(resolved.clone(), supplied.clone())
+    let (folded, indexed) = jojobot::wiring::assemble_memory(resolved.clone(), supplied.clone())
         .await
         .expect("the index opens");
     let owners = Arc::new(MemoryOwners::new(indexed.memory()));
@@ -266,6 +259,9 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         )
         .await
         .expect("the declaration lands");
+    // The real store holds no State; the writer lends it for mention resolution.
+    assert!(counted.claims_lender().is_none());
+    assert!(folded.writer().claims_lender().is_some());
     let derived = indexed
         .capture(NewFact {
             derived_from: Some(tuned.address()),

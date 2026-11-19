@@ -1577,9 +1577,13 @@ impl Memory for Folded {
         wanted: &jojobot_domain::memory::Wanted,
     ) -> Result<Option<jojobot_domain::memory::Names>, MemoryError> {
         self.readable()?;
-        let lender = self.claims_lender().ok_or_else(|| {
-            MemoryError::Store("the claims State is unavailable for mentions".into())
-        })?;
+        let lender = self
+            .inner
+            .claims_lender()
+            .or_else(|| self.writer.claims_lender())
+            .ok_or_else(|| {
+                MemoryError::Store("the claims State is unavailable for mentions".into())
+            })?;
         jojobot_domain::log::claims::Reads::new(lender, Arc::new(|| Ok(())))
             .names(wanted)
             .await
