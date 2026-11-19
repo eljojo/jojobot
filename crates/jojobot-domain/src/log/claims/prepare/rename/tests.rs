@@ -402,6 +402,38 @@ fn engine_issued_handles_are_refused_before_entity_lookup_on_both_sides() {
     }
 }
 
+#[test]
+fn a_folded_source_is_refused_and_its_survivor_can_be_renamed() {
+    let mut state = world();
+    state.apply(&crate::log::claims::emit::merge(
+        object("k-lisa"),
+        object("k-homer"),
+        Vec::new(),
+        Vec::new(),
+        &Default::default(),
+    ));
+    let folded = rename("person:lisa", "person:bart");
+    assert_eq!(
+        refused(&state, &folded),
+        MemoryError::AlreadyMerged {
+            attempted: "person:lisa".into(),
+            into: "person:homer".into(),
+        }
+    );
+    let moved = prepare_rename(&state, &[], &rename("person:homer", "person:bart"))
+        .expect("the survivor may be renamed");
+    for event in &moved {
+        apply(&mut state, event);
+    }
+    assert_eq!(
+        refused(&state, &folded),
+        MemoryError::AlreadyMerged {
+            attempted: "person:lisa".into(),
+            into: "person:bart".into(),
+        }
+    );
+}
+
 #[tokio::test]
 async fn rename_inputs_cross_an_owned_context_and_end_with_its_scope() {
     let wanted = super::RenameInputs {

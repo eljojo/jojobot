@@ -168,7 +168,7 @@ pub fn prepare_rename(
         .check_context(state, declared)
         .map_err(Declined::Refused)?;
     memory::validate_write_subject(from).map_err(Declined::Refused)?;
-    let Some(object) = state.resolve(&from.0).cloned() else {
+    let Some(object) = state.address_object(&from.0).cloned() else {
         // A spelling a thing gave up is told where the thing went; any other is
         // a name nothing holds.
         return Err(Declined::Refused(match state.canonical_handle(&from.0) {
