@@ -1,14 +1,12 @@
 //! What each command decides: the guards in the order they are told, the events a
 //! success makes, and that applying them gives the State a replay gives.
 
-use super::tests::{box_id, created, post, state_after};
+use super::tests::{TestHandles, box_id, created, obj, party, post, state_after};
 use super::*;
 use crate::mailbox::guard::{self, MatchReason};
 use crate::mailbox::{Guarded, Mailbox, MailboxError, MailboxName, OwnerLookup};
-use crate::memory::EntityId;
-
-fn owner(name: &str) -> EntityId {
-    EntityId(format!("bot:{name}"))
+fn owner(name: &str) -> Party {
+    party(&format!("bot:{name}"))
 }
 
 fn name(text: &str) -> MailboxName {
@@ -61,7 +59,7 @@ fn a_box_is_opened_for_an_owner_that_resolves_with_one_event() {
         [MailEvent::MailboxCreated {
             box_id: box_id("alpha"),
             name: name("alpha"),
-            owner: owner("alpha"),
+            owner: owner("alpha").id,
         }]
     );
     let Guarded::Written(view) = &prepared.answer else {
@@ -101,7 +99,7 @@ fn a_name_is_judged_before_the_owner_and_the_owner_before_the_boxes_that_exist()
     assert!(prepared.events.is_empty());
     assert!(matches!(
         prepared.answer,
-        Guarded::UnknownOwner { ref attempted, .. } if attempted == &owner("alpha")
+        Guarded::UnknownOwner { ref attempted, .. } if attempted == &owner("alpha").handle
     ));
     // 3. The name collides with a box that exists.
     let prepared = create(&state, "alpha", None).expect("a refusal is an answer");
@@ -149,13 +147,14 @@ fn a_box_named_for_its_owners_handle_is_not_judged_a_near_miss_of_another() {
 fn a_repoint_moves_the_box_and_leaves_its_messages_and_reads_back_the_new_name() {
     let prefix = [created("alpha"), post("m1", "alpha", 10)];
     let state = state_after(&prefix);
-    let prepared = prepare_repoint(&state, &owner("alpha"), &owner("gamma")).expect("a repoint");
+    let prepared =
+        prepare_repoint(&state, &TestHandles, &owner("alpha"), &owner("gamma")).expect("a repoint");
     assert_eq!(
         prepared.events,
         [MailEvent::MailboxRepointed {
             box_id: box_id("alpha"),
-            from_owner: owner("alpha"),
-            to_owner: owner("gamma"),
+            from_owner: owner("alpha").id,
+            to_owner: owner("gamma").id,
             name_after: name("gamma"),
         }]
     );
@@ -171,11 +170,12 @@ fn a_repoint_moves_the_box_and_leaves_its_messages_and_reads_back_the_new_name()
 #[test]
 fn a_repoint_of_an_owner_with_no_box_changes_nothing_and_the_refusals_name_the_cause() {
     let state = state_after(&[created("alpha"), created("beta")]);
-    let none = prepare_repoint(&state, &owner("zeta"), &owner("gamma")).expect("no box");
+    let none =
+        prepare_repoint(&state, &TestHandles, &owner("zeta"), &owner("gamma")).expect("no box");
     assert!(none.events.is_empty() && none.answer.is_none());
     // A different owner already wears the name the move would take.
     assert!(matches!(
-        prepare_repoint(&state, &owner("alpha"), &owner("beta")),
+        prepare_repoint(&state, &TestHandles, &owner("alpha"), &owner("beta")),
         Err(MailboxError::NameTaken { .. })
     ));
     // An owner holding two boxes is refused, not guessed at.
@@ -184,11 +184,11 @@ fn a_repoint_of_an_owner_with_no_box_changes_nothing_and_the_refusals_name_the_c
         MailEvent::MailboxCreated {
             box_id: box_id("alpha-two"),
             name: name("alpha-two"),
-            owner: owner("alpha"),
+            owner: owner("alpha").id,
         },
     ]);
     assert!(matches!(
-        prepare_repoint(&two, &owner("alpha"), &owner("gamma")),
+        prepare_repoint(&two, &TestHandles, &owner("alpha"), &owner("gamma")),
         Err(MailboxError::OwnerHasMultipleBoxes { .. })
     ));
 }
@@ -205,7 +205,7 @@ fn world() -> Vec<MailEvent> {
         MailEvent::MailboxCreated {
             box_id: box_id("homer"),
             name: name("homer"),
-            owner: EntityId("person:homer".into()),
+            owner: obj("person:homer"),
         },
     ]
 }
@@ -235,8 +235,8 @@ fn held(
     let mut posted = Posted {
         message: message(id),
         box_id: box_id(to),
-        sender: sender.to_string(),
-        recipient: owner(to),
+        sender: obj(sender),
+        recipient: owner(to).id,
         subject: None,
         body: format!("body of {id}"),
         in_reply_to: None,
@@ -256,12 +256,15 @@ fn post_as(
     id: &str,
     caller_box: Option<&BoxId>,
 ) -> Result<Prepared<Guarded<Posting>>, MailboxError> {
+    let sender = obj(sent.sender.trim());
     prepare_post(
         state,
         Post {
             message: &sent,
             id: message(id),
             caller_box,
+            sender: &sender,
+            handles: &TestHandles,
             at: at(1_000),
         },
     )
@@ -296,8 +299,8 @@ fn a_post_is_one_event_that_holds_what_it_decided() {
     let [MailEvent::MessagePosted(posted)] = prepared.events.as_slice() else {
         panic!("a post to a bot's box is one event: {:?}", prepared.events);
     };
-    assert_eq!(posted.sender, "bot:beta", "the sender is trimmed");
-    assert_eq!(posted.recipient, owner("alpha"));
+    assert_eq!(posted.sender, obj("bot:beta"), "the sender is trimmed");
+    assert_eq!(posted.recipient, owner("alpha").id);
     assert_eq!(posted.box_id, box_id("alpha"));
     assert_eq!(posted.thread_root, message("m1"));
     assert_eq!(posted.subject.as_deref(), Some("a subject"));
@@ -589,8 +592,14 @@ fn ids(delivery: &Delivery) -> Vec<(&str, bool)> {
 fn taking_delivery_of_a_box_hands_over_what_it_owes_oldest_first_and_flags_the_leftovers() {
     let prefix = alpha_world();
     let state = state_after(&prefix);
-    let prepared =
-        prepare_read_box(&state, &name("alpha"), TakenBy::Reading, at(100)).expect("a read");
+    let prepared = prepare_read_box(
+        &state,
+        &TestHandles,
+        &name("alpha"),
+        TakenBy::Reading,
+        at(100),
+    )
+    .expect("a read");
     let Guarded::Written(delivery) = &prepared.answer else {
         panic!("a box is read: {:?}", prepared.answer);
     };
@@ -632,11 +641,23 @@ fn taking_delivery_of_a_box_hands_over_what_it_owes_oldest_first_and_flags_the_l
     for event in &prepared.events {
         after.apply(event).expect("applies");
     }
-    let again =
-        prepare_read_box(&after, &name("alpha"), TakenBy::Reading, at(101)).expect("a read");
+    let again = prepare_read_box(
+        &after,
+        &TestHandles,
+        &name("alpha"),
+        TakenBy::Reading,
+        at(101),
+    )
+    .expect("a read");
     assert!(again.events.is_empty());
-    let blocked =
-        prepare_read_box(&state, &name("alphb"), TakenBy::Reading, at(100)).expect("an answer");
+    let blocked = prepare_read_box(
+        &state,
+        &TestHandles,
+        &name("alphb"),
+        TakenBy::Reading,
+        at(100),
+    )
+    .expect("an answer");
     assert!(blocked.events.is_empty());
     assert!(matches!(blocked.answer, Guarded::Blocked { .. }));
 }
@@ -646,7 +667,7 @@ fn taking_one_message_by_id_moves_only_one_nobody_has_taken() {
     let mut prefix = alpha_world();
     prefix.push(moved("m6", MessageState::New, To::Quarantined, 41));
     let state = state_after(&prefix);
-    let read = |id: &str| prepare_read_message(&state, &message(id), at(100));
+    let read = |id: &str| prepare_read_message(&state, &TestHandles, &message(id), at(100));
 
     let new = read("m1").expect("a new message");
     assert!(!new.answer.seen_before);
@@ -679,7 +700,7 @@ fn closing_messages_is_all_or_none_and_leaves_a_finished_one_as_it_is() {
     let by = name("alpha");
     let close = |ids: &[&str], notes: Option<&str>| {
         let ids: Vec<MessageId> = ids.iter().map(|id| message(id)).collect();
-        prepare_process(&state, &ids, &by, notes, at(100))
+        prepare_process(&state, &TestHandles, &ids, &by, notes, at(100))
     };
 
     let prepared = close(&["m1", "m3", "m1", "m7", "m4"], Some("  done  ")).expect("a close");
@@ -726,7 +747,14 @@ fn setting_a_message_aside_is_refused_for_a_finished_or_replaced_one_and_is_fina
     let state = state_after(&prefix);
     let by = name("alpha");
     let aside = |id: &str, by: &MailboxName| {
-        prepare_quarantine(&state, &message(id), by, "  not for me ", at(100))
+        prepare_quarantine(
+            &state,
+            &TestHandles,
+            &message(id),
+            by,
+            "  not for me ",
+            at(100),
+        )
     };
 
     let prepared = aside("m1", &by).expect("set aside");
@@ -743,7 +771,7 @@ fn setting_a_message_aside_is_refused_for_a_finished_or_replaced_one_and_is_fina
         ("alpha", "not for me")
     );
     assert!(matches!(
-        prepare_quarantine(&after, &message("m1"), &by, "again", at(101)),
+        prepare_quarantine(&after, &TestHandles, &message("m1"), &by, "again", at(101)),
         Err(MailboxError::QuarantinedOnPurpose { .. })
     ));
 
@@ -769,13 +797,27 @@ fn setting_a_message_aside_is_refused_for_a_finished_or_replaced_one_and_is_fina
 fn setting_the_replacement_aside_gives_the_original_back_to_the_next_delivery() {
     let prefix = alpha_world();
     let state = state_after(&prefix);
-    let prepared = prepare_quarantine(&state, &message("m5"), &name("alpha"), "wrong", at(100))
-        .expect("the replacement is set aside");
+    let prepared = prepare_quarantine(
+        &state,
+        &TestHandles,
+        &message("m5"),
+        &name("alpha"),
+        "wrong",
+        at(100),
+    )
+    .expect("the replacement is set aside");
     let mut after = state.clone();
     for event in &prepared.events {
         after.apply(event).expect("applies");
     }
-    let read = prepare_read_box(&after, &name("alpha"), TakenBy::Reading, at(101)).expect("a read");
+    let read = prepare_read_box(
+        &after,
+        &TestHandles,
+        &name("alpha"),
+        TakenBy::Reading,
+        at(101),
+    )
+    .expect("a read");
     let Guarded::Written(delivery) = &read.answer else {
         panic!("read: {:?}", read.answer);
     };

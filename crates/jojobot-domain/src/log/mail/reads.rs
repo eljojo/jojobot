@@ -2,6 +2,7 @@
 //! nothing and appends nothing. A message that was set aside is on no board: it is
 //! counted apart and reported by its box, never listed with the mail that is.
 
+use super::Handles;
 use super::prepare::{mailbox_view, message_view};
 use super::{State, To};
 use crate::mailbox::{
@@ -11,44 +12,46 @@ use crate::mailbox::{
 
 /// **Every box, in the order the boxes were opened**, with its counts and the cards it
 /// holds that are set aside or could not be read.
-pub fn list_mailboxes(state: &State) -> Vec<Mailbox> {
+pub fn list_mailboxes(state: &State, handles: &dyn Handles) -> Vec<Mailbox> {
     state
         .boxes()
-        .filter_map(|(id, ..)| mailbox_view(state, id))
+        .filter_map(|(id, ..)| mailbox_view(state, handles, id))
         .collect()
 }
 
 /// **Every readable message**, oldest first by the instant its sender declared, the order
 /// the messages were filed in breaking a tie. A message set aside is not on the board.
-pub fn scan_messages(state: &State) -> Vec<Message> {
+pub fn scan_messages(state: &State, handles: &dyn Handles) -> Vec<Message> {
     state
         .filed_in_order()
         .into_iter()
-        .filter_map(|id| message_view(state, id))
+        .filter_map(|id| message_view(state, handles, id))
         .collect()
 }
 
 /// One message by id, or none when the State holds no readable message wearing it.
-pub fn message_by_id(state: &State, id: &MessageId) -> Option<Message> {
-    message_view(state, id)
+pub fn message_by_id(state: &State, handles: &dyn Handles, id: &MessageId) -> Option<Message> {
+    message_view(state, handles, id)
 }
 
 /// The readable messages among these ids, in board order.
-pub fn messages_by_id(state: &State, ids: &[MessageId]) -> Vec<Message> {
-    scan_messages(state)
+pub fn messages_by_id(state: &State, handles: &dyn Handles, ids: &[MessageId]) -> Vec<Message> {
+    scan_messages(state, handles)
         .into_iter()
         .filter(|message| ids.contains(&message.id))
         .collect()
 }
 
 /// **What these senders sent**, in board order. Nobody asked for is nobody found.
-pub fn sent_by(state: &State, senders: &[&str]) -> Vec<Message> {
-    if senders.is_empty() {
-        return Vec::new();
-    }
-    scan_messages(state)
+pub fn sent_by(state: &State, handles: &dyn Handles, senders: &[&str]) -> Vec<Message> {
+    let wanted: std::collections::BTreeSet<&MessageId> = senders
+        .iter()
+        .filter_map(|handle| handles.id_of(handle.trim()))
+        .flat_map(|sender| state.sent_by(&sender).collect::<Vec<_>>())
+        .collect();
+    scan_messages(state, handles)
         .into_iter()
-        .filter(|message| senders.contains(&message.sender.trim()))
+        .filter(|message| wanted.contains(&message.id))
         .collect()
 }
 

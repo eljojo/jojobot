@@ -1,7 +1,7 @@
 //! What the reads answer from the State: order, what a board leaves out, and what a
 //! history names.
 
-use super::tests::{at, created, message, moved, post, state_after};
+use super::tests::{TestHandles, at, created, message, moved, post, state_after};
 use super::*;
 use crate::mailbox::{MailboxName, MessageEventKind, MessageState};
 
@@ -18,7 +18,7 @@ fn the_boxes_list_in_the_order_they_were_opened_with_their_counts_and_set_aside_
         post("m2", "alpha", 11),
         moved("m2", MessageState::New, To::Quarantined, 12),
     ]);
-    let listed = list_mailboxes(&state);
+    let listed = list_mailboxes(&state, &TestHandles);
     let names: Vec<&str> = listed.iter().map(|held| held.name.as_str()).collect();
     assert_eq!(names, ["beta", "alpha"], "opening order, not name order");
     let alpha = &listed[1];
@@ -44,15 +44,15 @@ fn the_board_lists_oldest_first_by_the_declared_instant_with_the_filing_order_br
         post("m4", "alpha", 20),
         moved("m4", MessageState::New, To::Quarantined, 40),
     ]);
-    let board = scan_messages(&state);
+    let board = scan_messages(&state, &TestHandles);
     assert_eq!(
         ids(&board),
         ["m2", "m3", "m1"],
         "m2 and m3 share an instant and keep the order they were filed in; the set-aside m4 is not listed"
     );
-    assert!(message_by_id(&state, &message("m4")).is_none());
+    assert!(message_by_id(&state, &TestHandles, &message("m4")).is_none());
     assert_eq!(
-        message_by_id(&state, &message("m1")).map(|held| held.mailbox),
+        message_by_id(&state, &TestHandles, &message("m1")).map(|held| held.mailbox),
         Some(MailboxName("alpha".into()))
     );
 }
@@ -66,21 +66,28 @@ fn a_replaced_message_is_on_the_board_as_superseded_and_by_id_and_by_sender_read
         post("m1", "alpha", 10),
         MailEvent::MessagePosted(Box::new(replacement)),
     ]);
-    let board = scan_messages(&state);
+    let board = scan_messages(&state, &TestHandles);
     assert_eq!(ids(&board), ["m1", "m2"]);
     assert_eq!(board[0].state, MessageState::Superseded);
     assert_eq!(board[0].superseded_by, Some(message("m2")));
     assert_eq!(
-        ids(&messages_by_id(&state, &[message("m2"), message("zz9")])),
+        ids(&messages_by_id(
+            &state,
+            &TestHandles,
+            &[message("m2"), message("zz9")]
+        )),
         ["m2"],
         "an id the State does not hold is not found"
     );
-    assert_eq!(ids(&sent_by(&state, &["bot:beta"])), ["m1", "m2"]);
+    assert_eq!(
+        ids(&sent_by(&state, &TestHandles, &["bot:beta"])),
+        ["m1", "m2"]
+    );
     assert!(
-        sent_by(&state, &[]).is_empty(),
+        sent_by(&state, &TestHandles, &[]).is_empty(),
         "nobody asked for is nobody found"
     );
-    assert!(sent_by(&state, &["bot:nobody"]).is_empty());
+    assert!(sent_by(&state, &TestHandles, &["bot:nobody"]).is_empty());
 }
 
 #[test]

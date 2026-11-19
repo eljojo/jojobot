@@ -7,6 +7,7 @@
 //! same events from the same prefix gives, because both run [`State::apply`].
 
 mod events;
+mod handles;
 mod prepare;
 mod reads;
 mod state;
@@ -15,6 +16,7 @@ pub use events::{
     BoxId, Cause, Imported, ImportedState, ImportedStep, MailEvent, Posted, PushEnd, PushOutcome,
     RawCell, To, Transition, Unreadable,
 };
+pub use handles::{Handles, Party};
 pub use prepare::{
     Due, Post, Posting, Prepared, mailbox_view, message_view, prepare_create, prepare_post,
     prepare_process, prepare_push_result, prepare_push_start, prepare_quarantine, prepare_read_box,

@@ -17,8 +17,8 @@ use super::events::{
     BoxId, Imported, ImportedState, MailEvent, Posted, PushEnd, PushOutcome, To, Transition,
     Unreadable,
 };
+use crate::log::ObjectId;
 use crate::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
-use crate::memory::EntityId;
 
 /// Why an event cannot apply: it names something the State does not hold. Prepare never
 /// makes such an event; a log that holds one is damaged.
@@ -106,7 +106,7 @@ pub struct Counts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct BoxRow {
     name: MailboxName,
-    owner: EntityId,
+    owner: ObjectId,
     counts: Counts,
 }
 
@@ -134,7 +134,7 @@ pub struct State {
     waiting: BTreeMap<BoxId, BTreeSet<(Timestamp, MessageId)>>,
     /// Per box: the messages that were set aside.
     quarantined: BTreeMap<BoxId, BTreeSet<MessageId>>,
-    by_sender: BTreeMap<String, BTreeSet<MessageId>>,
+    by_sender: BTreeMap<ObjectId, BTreeSet<MessageId>>,
     /// The messages that answer a message.
     children: BTreeMap<MessageId, BTreeSet<MessageId>>,
     /// An original, and the message that replaced it.
@@ -550,12 +550,12 @@ impl State {
     }
 
     /// A box's name and owner.
-    pub fn box_of(&self, id: &BoxId) -> Option<(&MailboxName, &EntityId)> {
+    pub fn box_of(&self, id: &BoxId) -> Option<(&MailboxName, &ObjectId)> {
         self.boxes.get(id).map(|row| (&row.name, &row.owner))
     }
 
     /// Every box, by id.
-    pub fn boxes(&self) -> impl Iterator<Item = (&BoxId, &MailboxName, &EntityId, Counts)> {
+    pub fn boxes(&self) -> impl Iterator<Item = (&BoxId, &MailboxName, &ObjectId, Counts)> {
         self.box_order.iter().filter_map(|id| {
             let row = self.boxes.get(id)?;
             Some((id, &row.name, &row.owner, row.counts))
@@ -666,7 +666,7 @@ impl State {
     }
 
     /// The messages a sender sent, by id.
-    pub fn sent_by(&self, sender: &str) -> impl Iterator<Item = &MessageId> {
+    pub fn sent_by(&self, sender: &ObjectId) -> impl Iterator<Item = &MessageId> {
         self.by_sender.get(sender).into_iter().flatten()
     }
 

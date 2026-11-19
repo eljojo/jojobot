@@ -6,8 +6,8 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::log::ObjectId;
 use crate::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
-use crate::memory::EntityId;
 
 /// **A box's permanent identity.** A message holds it, so a rename or a new owner
 /// rewrites no message.
@@ -21,13 +21,13 @@ pub enum MailEvent {
     MailboxCreated {
         box_id: BoxId,
         name: MailboxName,
-        owner: EntityId,
+        owner: ObjectId,
     },
     /// A box moved to another owner and name; its messages stay in it.
     MailboxRepointed {
         box_id: BoxId,
-        from_owner: EntityId,
-        to_owner: EntityId,
+        from_owner: ObjectId,
+        to_owner: ObjectId,
         name_after: MailboxName,
     },
     /// A message was left in a box.
@@ -84,8 +84,8 @@ impl MailEvent {
 pub struct Posted {
     pub message: MessageId,
     pub box_id: BoxId,
-    pub sender: String,
-    pub recipient: EntityId,
+    pub sender: ObjectId,
+    pub recipient: ObjectId,
     pub subject: Option<String>,
     pub body: String,
     pub in_reply_to: Option<MessageId>,

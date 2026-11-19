@@ -7,7 +7,9 @@
 
 use jiff::Timestamp;
 
+use super::handles::{Handles, Party, label};
 use super::{BoxId, Cause, MailEvent, Posted, PushEnd, PushOutcome, State, To, Transition};
+use crate::log::ObjectId;
 use crate::mailbox::guard::{self, Decision};
 use crate::mailbox::{
     Delivered, Delivery, Guarded, Mailbox, MailboxError, MailboxName, Message, MessageId,
@@ -35,14 +37,16 @@ impl<T> Prepared<T> {
 }
 
 /// A box as the port reads it, from the State.
-pub fn mailbox_view(state: &State, id: &BoxId) -> Option<Mailbox> {
+pub fn mailbox_view(state: &State, handles: &dyn Handles, id: &BoxId) -> Option<Mailbox> {
     let (name, owner) = state.box_of(id)?;
     let counts = state.counts(id)?;
     let mut quarantined: Vec<_> = state.set_aside_in(id).cloned().collect();
     quarantined.extend(state.unreadable_in(id).map(|card| card.card.clone()));
     Some(Mailbox {
         name: name.clone(),
-        owner: owner.clone(),
+        owner: handles
+            .handle_of(owner)
+            .unwrap_or_else(|| EntityId(owner.0.clone())),
         counts: StateCounts {
             new: counts.new,
             read: counts.read,
@@ -60,22 +64,23 @@ pub fn mailbox_view(state: &State, id: &BoxId) -> Option<Mailbox> {
 pub fn prepare_create(
     state: &State,
     name: &MailboxName,
-    owner: &EntityId,
+    owner: &Party,
     owner_lookup: &OwnerLookup,
     override_token: Option<&str>,
     box_id: BoxId,
 ) -> Result<Prepared<Guarded<Mailbox>>, MailboxError> {
     validate_mailbox_name(name)?;
-    crate::memory::validate_subject(owner).map_err(|e| MailboxError::InvalidName(e.to_string()))?;
+    crate::memory::validate_subject(&owner.handle)
+        .map_err(|e| MailboxError::InvalidName(e.to_string()))?;
     if let OwnerLookup::Unknown(candidates) = owner_lookup {
         return Ok(Prepared::nothing(Guarded::UnknownOwner {
-            attempted: owner.clone(),
+            attempted: owner.handle.clone(),
             candidates: candidates.clone(),
         }));
     }
     let existing: Vec<MailboxName> = state.boxes().map(|(_, name, ..)| name.clone()).collect();
     if let Decision::Block(candidates) =
-        guard::decide_create_for(name, Some(owner.slug()), &existing, override_token)
+        guard::decide_create_for(name, Some(owner.handle.slug()), &existing, override_token)
     {
         return Ok(Prepared::nothing(Guarded::Blocked {
             attempted: name.clone(),
@@ -86,11 +91,11 @@ pub fn prepare_create(
         events: vec![MailEvent::MailboxCreated {
             box_id,
             name: name.clone(),
-            owner: owner.clone(),
+            owner: owner.id.clone(),
         }],
         answer: Guarded::Written(Mailbox {
             name: name.clone(),
-            owner: owner.clone(),
+            owner: owner.handle.clone(),
             counts: StateCounts::default(),
             quarantined: Vec::new(),
         }),
@@ -103,12 +108,13 @@ pub fn prepare_create(
 /// different owner already wearing the new name is refused before anything moves.
 pub fn prepare_repoint(
     state: &State,
-    from: &EntityId,
-    to: &EntityId,
+    handles: &dyn Handles,
+    from: &Party,
+    to: &Party,
 ) -> Result<Prepared<Option<Mailbox>>, MailboxError> {
     let held: Vec<(&BoxId, &MailboxName)> = state
         .boxes()
-        .filter(|(_, _, owner, _)| *owner == from)
+        .filter(|(_, _, owner, _)| **owner == from.id)
         .map(|(id, name, ..)| (id, name))
         .collect();
     let (box_id, old_name) = match held.as_slice() {
@@ -116,7 +122,7 @@ pub fn prepare_repoint(
         [one] => *one,
         many => {
             return Err(MailboxError::OwnerHasMultipleBoxes {
-                owner: from.to_string(),
+                owner: from.handle.to_string(),
                 names: many
                     .iter()
                     .map(|(_, name)| name.as_str().to_string())
@@ -124,26 +130,26 @@ pub fn prepare_repoint(
             });
         }
     };
-    let new_name = MailboxName::named_for(to);
+    let new_name = MailboxName::named_for(&to.handle);
     if *old_name != new_name
         && let Some((_, _, owner, _)) = state
             .boxes()
-            .find(|(_, name, owner, _)| **name == new_name && *owner != from)
+            .find(|(_, name, owner, _)| **name == new_name && **owner != from.id)
     {
         return Err(MailboxError::NameTaken {
             attempted: new_name.as_str().to_string(),
-            held_by: owner.to_string(),
+            held_by: label(handles, owner),
         });
     }
     let id = box_id.clone();
-    let mut view = mailbox_view(state, &id).expect("a held box reads");
+    let mut view = mailbox_view(state, handles, &id).expect("a held box reads");
     view.name = new_name.clone();
-    view.owner = to.clone();
+    view.owner = to.handle.clone();
     Ok(Prepared {
         events: vec![MailEvent::MailboxRepointed {
             box_id: id,
-            from_owner: from.clone(),
-            to_owner: to.clone(),
+            from_owner: from.id.clone(),
+            to_owner: to.id.clone(),
             name_after: new_name,
         }],
         answer: Some(view),
@@ -160,6 +166,10 @@ pub struct Post<'a> {
     /// The box the poster owns. A reply to a message in it closes that message, and the
     /// post takes delivery of what waits in it.
     pub caller_box: Option<&'a BoxId>,
+    /// The object the message names as its sender, resolved from the declared handle.
+    pub sender: &'a ObjectId,
+    /// The names of the objects mail points at, for the person-or-not guard.
+    pub handles: &'a dyn Handles,
     /// The moment of the call: when a push is owed from.
     pub at: Timestamp,
 }
@@ -245,7 +255,7 @@ pub fn prepare_post(
                 attempted: target.to_string(),
             })?;
         let attempted = target.to_string();
-        if old.sender != sender {
+        if old.sender != *post.sender {
             return Err(MailboxError::CannotSupersede(
                 SupersedeRefusal::OtherSender { attempted },
             ));
@@ -272,7 +282,10 @@ pub fn prepare_post(
     }
 
     let (_, recipient) = state.box_of(&box_id).expect("a held box");
-    let to_a_person = recipient.kind() == Some(crate::memory::EntityKind::PERSON);
+    let to_a_person = post
+        .handles
+        .handle_of(recipient)
+        .is_some_and(|handle| handle.kind() == Some(crate::memory::EntityKind::PERSON));
     let thread_root = message
         .in_reply_to
         .as_ref()
@@ -281,7 +294,7 @@ pub fn prepare_post(
     let posted = Posted {
         message: post.id.clone(),
         box_id: box_id.clone(),
-        sender: sender.clone(),
+        sender: post.sender.clone(),
         recipient: recipient.clone(),
         subject: normalize_subject(message.subject.as_deref()),
         body: normalize_body(&message.body),
@@ -352,7 +365,7 @@ pub fn prepare_post(
     // box, which only that person moves.
     if message.in_reply_to.is_some() && !to_a_person {
         let older: Vec<MessageId> = state
-            .sent_by(&sender)
+            .sent_by(post.sender)
             .filter(|id| {
                 let Some(held) = state.posted(id) else {
                     return false;
@@ -428,7 +441,7 @@ pub fn prepare_post(
 /// **A message as the port reads it**, from the State: its state is the one it is served
 /// in (`superseded` while its replacement stands), and the message that replaced it is
 /// named. `None` for a message the State does not hold or one that was set aside.
-pub fn message_view(state: &State, id: &MessageId) -> Option<Message> {
+pub fn message_view(state: &State, handles: &dyn Handles, id: &MessageId) -> Option<Message> {
     let posted = state.posted(id)?;
     let served = state.served_state(id)?;
     let (name, _) = state.box_of(&posted.box_id)?;
@@ -437,7 +450,7 @@ pub fn message_view(state: &State, id: &MessageId) -> Option<Message> {
         mailbox: name.clone(),
         body: posted.body.clone(),
         subject: posted.subject.clone(),
-        sender: posted.sender.clone(),
+        sender: label(handles, &posted.sender),
         sent_at: posted.sent_at,
         state: served,
         notes: state.notes(id).map(str::to_string),
@@ -471,6 +484,7 @@ fn took(id: &MessageId, box_id: &BoxId, taker: TakenBy, at: Timestamp) -> MailEv
 /// nothing, so a read that finds an empty box costs nothing and owes nothing.
 pub fn prepare_read_box(
     state: &State,
+    handles: &dyn Handles,
     name: &MailboxName,
     taken_by: TakenBy,
     at: Timestamp,
@@ -489,7 +503,7 @@ pub fn prepare_read_box(
     let mut events = Vec::new();
     let mut messages = Vec::new();
     for id in state.unprocessed(box_id) {
-        let Some(mut view) = message_view(state, id) else {
+        let Some(mut view) = message_view(state, handles, id) else {
             continue;
         };
         let seen_before = view.state == MessageState::Read;
@@ -516,14 +530,16 @@ pub fn prepare_read_box(
 /// recorded as read by somebody looking. Anything else comes back as it is, flagged as seen.
 pub fn prepare_read_message(
     state: &State,
+    handles: &dyn Handles,
     id: &MessageId,
     at: Timestamp,
 ) -> Result<Prepared<Delivered>, MailboxError> {
     validate_message_id(id)?;
     refuse_if_set_aside(state, id)?;
-    let mut view = message_view(state, id).ok_or_else(|| MailboxError::UnknownMessage {
-        attempted: id.to_string(),
-    })?;
+    let mut view =
+        message_view(state, handles, id).ok_or_else(|| MailboxError::UnknownMessage {
+            attempted: id.to_string(),
+        })?;
     let seen_before = view.state != MessageState::New;
     let mut events = Vec::new();
     if !seen_before {
@@ -547,6 +563,7 @@ pub fn prepare_read_message(
 /// replaced before it was taken, is left exactly as it is: no event and its notes stay.
 pub fn prepare_process(
     state: &State,
+    handles: &dyn Handles,
     ids: &[MessageId],
     by: &MailboxName,
     notes: Option<&str>,
@@ -560,9 +577,10 @@ pub fn prepare_process(
     for id in ids {
         validate_message_id(id)?;
         refuse_if_set_aside(state, id)?;
-        let view = message_view(state, id).ok_or_else(|| MailboxError::UnknownMessage {
-            attempted: id.to_string(),
-        })?;
+        let view =
+            message_view(state, handles, id).ok_or_else(|| MailboxError::UnknownMessage {
+                attempted: id.to_string(),
+            })?;
         if &view.mailbox != by {
             return Err(MailboxError::NotYourMessage {
                 attempted: id.to_string(),
@@ -610,6 +628,7 @@ pub fn prepare_process(
 /// finished record unreadable for good. No verb lifts it.
 pub fn prepare_quarantine(
     state: &State,
+    handles: &dyn Handles,
     id: &MessageId,
     by: &MailboxName,
     reason: &str,
@@ -617,7 +636,7 @@ pub fn prepare_quarantine(
 ) -> Result<Prepared<Quarantined>, MailboxError> {
     validate_message_id(id)?;
     refuse_if_set_aside(state, id)?;
-    let view = message_view(state, id).ok_or_else(|| MailboxError::UnknownMessage {
+    let view = message_view(state, handles, id).ok_or_else(|| MailboxError::UnknownMessage {
         attempted: id.to_string(),
     })?;
     if &view.mailbox != by {

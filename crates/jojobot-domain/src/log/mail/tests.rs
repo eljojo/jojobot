@@ -3,11 +3,40 @@
 use jiff::Timestamp;
 
 use super::*;
+use crate::log::ObjectId;
 use crate::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
 use crate::memory::EntityId;
 
 pub(super) fn at(second: i64) -> Timestamp {
     Timestamp::from_second(1_700_000_000 + second).expect("a moment")
+}
+
+/// The permanent id a test gives the object a handle names. It shares nothing with the
+/// handle's spelling, so a read that shows the id where a handle belongs is visible.
+pub(super) fn obj(handle: &str) -> ObjectId {
+    ObjectId(format!("obj-{}", handle.replace(':', "-")))
+}
+
+pub(super) fn party(handle: &str) -> Party {
+    Party {
+        id: obj(handle),
+        handle: EntityId(handle.to_string()),
+    }
+}
+
+/// Resolves the objects the tests name: `bot:` and `person:` handles over the ids [`obj`] makes.
+pub(super) struct TestHandles;
+
+impl Handles for TestHandles {
+    fn handle_of(&self, id: &ObjectId) -> Option<EntityId> {
+        let rest = id.0.strip_prefix("obj-")?;
+        let (kind, slug) = rest.split_once('-')?;
+        Some(EntityId(format!("{kind}:{slug}")))
+    }
+
+    fn id_of(&self, handle: &str) -> Option<ObjectId> {
+        handle.contains(':').then(|| obj(handle))
+    }
 }
 
 pub(super) fn box_id(name: &str) -> BoxId {
@@ -29,7 +58,7 @@ pub(super) fn created(name: &str) -> MailEvent {
     MailEvent::MailboxCreated {
         box_id: box_id(name),
         name: MailboxName(name.to_string()),
-        owner: EntityId(format!("bot:{name}")),
+        owner: obj(&format!("bot:{name}")),
     }
 }
 
@@ -37,8 +66,8 @@ pub(super) fn posted(id: &str, to: &str, second: i64) -> Posted {
     Posted {
         message: message(id),
         box_id: box_id(to),
-        sender: "bot:beta".to_string(),
-        recipient: EntityId(format!("bot:{to}")),
+        sender: obj("bot:beta"),
+        recipient: obj(&format!("bot:{to}")),
         subject: None,
         body: format!("body of {id}"),
         in_reply_to: None,
@@ -203,8 +232,8 @@ fn a_repoint_moves_the_name_and_owner_and_leaves_the_messages_in_the_box() {
         post("m1", "alpha", 10),
         MailEvent::MailboxRepointed {
             box_id: box_id("alpha"),
-            from_owner: EntityId("bot:alpha".into()),
-            to_owner: EntityId("bot:gamma".into()),
+            from_owner: obj("bot:alpha"),
+            to_owner: obj("bot:gamma"),
             name_after: MailboxName("gamma".into()),
         },
     ]);
@@ -214,7 +243,7 @@ fn a_repoint_moves_the_name_and_owner_and_leaves_the_messages_in_the_box() {
         Some(&box_id("alpha"))
     );
     let (name, owner) = state.box_of(&box_id("alpha")).expect("the box");
-    assert_eq!((name.as_str(), owner.as_str()), ("gamma", "bot:gamma"));
+    assert_eq!((name.as_str(), owner), ("gamma", &obj("bot:gamma")));
     assert_eq!(counts(&state, "alpha").new, 1);
 }
 
@@ -385,8 +414,8 @@ fn the_event_kinds_and_one_wire_shape_are_pinned_by_literal() {
         (
             MailEvent::MailboxRepointed {
                 box_id: box_id("alpha"),
-                from_owner: EntityId("bot:alpha".into()),
-                to_owner: EntityId("bot:gamma".into()),
+                from_owner: obj("bot:alpha"),
+                to_owner: obj("bot:gamma"),
                 name_after: MailboxName("gamma".into()),
             },
             "MailboxRepointed",
@@ -456,7 +485,7 @@ fn the_event_kinds_and_one_wire_shape_are_pinned_by_literal() {
     }
     assert_eq!(
         serde_json::to_string(&created("alpha")).expect("serializes"),
-        r#"{"MailboxCreated":{"box_id":"box-alpha","name":"alpha","owner":"bot:alpha"}}"#
+        r#"{"MailboxCreated":{"box_id":"box-alpha","name":"alpha","owner":"obj-bot-alpha"}}"#
     );
 }
 

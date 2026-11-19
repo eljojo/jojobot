@@ -4,12 +4,11 @@
 //! serialized State reads back equal, and every box's counts and delivery order are what
 //! the board says (a count that disagreed with a scan of the messages would be a lie).
 
-use super::tests::at;
+use super::tests::{TestHandles, at, obj, party};
 use super::*;
 use crate::mailbox::{
     Guarded, MailboxName, Message, MessageId, MessageState, NewMessage, OwnerLookup, TakenBy,
 };
-use crate::memory::EntityId;
 use crate::push::Policy;
 
 struct Scene {
@@ -57,8 +56,8 @@ impl Scene {
         let back: State = serde_json::from_slice(&bytes).expect("reads back");
         assert_eq!(back, self.state, "a serialized State reads back equal");
 
-        let board = scan_messages(&self.state);
-        for held in list_mailboxes(&self.state) {
+        let board = scan_messages(&self.state, &TestHandles);
+        for held in list_mailboxes(&self.state, &TestHandles) {
             let count = |wanted: MessageState| {
                 board
                     .iter()
@@ -87,7 +86,7 @@ impl Scene {
         let prepared = prepare_create(
             &self.state,
             &MailboxName(name.into()),
-            &EntityId(owner.into()),
+            &party(owner),
             &OwnerLookup::Known,
             None,
             BoxId(format!("box-{name}")),
@@ -126,6 +125,8 @@ impl Scene {
                 message: &sent,
                 id: id.clone(),
                 caller_box: own.as_ref(),
+                sender: &obj(from),
+                handles: &TestHandles,
                 at: at_call,
             },
         )
@@ -139,6 +140,7 @@ impl Scene {
         let at_call = self.now();
         let prepared = prepare_read_box(
             &self.state,
+            &TestHandles,
             &MailboxName(name.into()),
             TakenBy::Reading,
             at_call,
@@ -159,6 +161,7 @@ impl Scene {
         let ids: Vec<MessageId> = ids.iter().map(|id| (*id).clone()).collect();
         let prepared = prepare_process(
             &self.state,
+            &TestHandles,
             &ids,
             &MailboxName(by.into()),
             Some("done"),
@@ -172,6 +175,7 @@ impl Scene {
         let at_call = self.now();
         let prepared = prepare_quarantine(
             &self.state,
+            &TestHandles,
             id,
             &MailboxName(by.into()),
             "set aside",
@@ -250,8 +254,9 @@ fn a_long_script_keeps_every_step_in_agreement_with_a_replay_and_the_board() {
     // A box moves to a new owner and keeps its mail.
     let moved = prepare_repoint(
         &scene.state,
-        &EntityId("bot:alpha".into()),
-        &EntityId("bot:gamma".into()),
+        &TestHandles,
+        &party("bot:alpha"),
+        &party("bot:gamma"),
     )
     .expect("a repoint");
     scene.keep(moved);
@@ -260,7 +265,7 @@ fn a_long_script_keeps_every_step_in_agreement_with_a_replay_and_the_board() {
         "what the box owed is handed over again, flagged, under its new name"
     );
     assert!(
-        message_by_id(&scene.state, &m5)
+        message_by_id(&scene.state, &TestHandles, &m5)
             .is_some_and(|held| held.mailbox == MailboxName("gamma".into())),
         "the messages stay in the box under its new name"
     );

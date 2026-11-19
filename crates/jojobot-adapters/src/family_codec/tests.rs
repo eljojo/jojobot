@@ -3,12 +3,12 @@
 //! representation change that must be made on purpose.
 
 use jiff::Timestamp;
+use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::mail::{
     BoxId, Cause, Imported, ImportedState, ImportedStep, MailEvent, Posted, PushEnd, PushOutcome,
     RawCell, To, Transition, Unreadable,
 };
 use jojobot_domain::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
-use jojobot_domain::memory::EntityId;
 
 use super::*;
 
@@ -20,8 +20,8 @@ fn posted() -> Posted {
     Posted {
         message: MessageId("m1".into()),
         box_id: BoxId("box-alpha".into()),
-        sender: "bot:beta".into(),
-        recipient: EntityId("bot:alpha".into()),
+        sender: ObjectId("obj-beta".into()),
+        recipient: ObjectId("obj-alpha".into()),
         subject: Some("a subject".into()),
         body: "a body".into(),
         in_reply_to: None,
@@ -40,22 +40,22 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
             MailEvent::MailboxCreated {
                 box_id: BoxId("box-alpha".into()),
                 name: MailboxName("alpha".into()),
-                owner: EntityId("bot:alpha".into()),
+                owner: ObjectId("obj-alpha".into()),
             },
-            r#"{"event_kind":"MailMailboxCreated","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MailboxCreated":{"box_id":"box-alpha","name":"alpha","owner":"bot:alpha"}}}"#,
+            r#"{"event_kind":"MailMailboxCreated","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MailboxCreated":{"box_id":"box-alpha","name":"alpha","owner":"obj-alpha"}}}"#,
         ),
         (
             MailEvent::MailboxRepointed {
                 box_id: BoxId("box-alpha".into()),
-                from_owner: EntityId("bot:alpha".into()),
-                to_owner: EntityId("bot:gamma".into()),
+                from_owner: ObjectId("obj-alpha".into()),
+                to_owner: ObjectId("obj-gamma".into()),
                 name_after: MailboxName("gamma".into()),
             },
-            r#"{"event_kind":"MailMailboxRepointed","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MailboxRepointed":{"box_id":"box-alpha","from_owner":"bot:alpha","to_owner":"bot:gamma","name_after":"gamma"}}}"#,
+            r#"{"event_kind":"MailMailboxRepointed","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MailboxRepointed":{"box_id":"box-alpha","from_owner":"obj-alpha","to_owner":"obj-gamma","name_after":"gamma"}}}"#,
         ),
         (
             MailEvent::MessagePosted(Box::new(posted())),
-            r#"{"event_kind":"MailMessagePosted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessagePosted":{"message":"m1","box_id":"box-alpha","sender":"bot:beta","recipient":"bot:alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null}}}"#,
+            r#"{"event_kind":"MailMessagePosted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessagePosted":{"message":"m1","box_id":"box-alpha","sender":"obj-beta","recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null}}}"#,
         ),
         (
             MailEvent::MessageTransitioned(Transition {
@@ -117,7 +117,7 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
                     at: at(),
                 }],
             })),
-            r#"{"event_kind":"MailMessageImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessageImported":{"posted":{"message":"m1","box_id":"box-alpha","sender":"bot:beta","recipient":"bot:alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null},"state":{"Quarantined":{"by":"alpha","reason":"set aside","at":"2023-11-14T22:13:20Z"}},"taken_by":"reading","notes":"a note","history":[{"ordinal":1,"from":"new","to":"Read","by_box":"alpha","notes":null,"reason":null,"session":"run-one","at":"2023-11-14T22:13:20Z"}]}}}"#,
+            r#"{"event_kind":"MailMessageImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessageImported":{"posted":{"message":"m1","box_id":"box-alpha","sender":"obj-beta","recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null},"state":{"Quarantined":{"by":"alpha","reason":"set aside","at":"2023-11-14T22:13:20Z"}},"taken_by":"reading","notes":"a note","history":[{"ordinal":1,"from":"new","to":"Read","by_box":"alpha","notes":null,"reason":null,"session":"run-one","at":"2023-11-14T22:13:20Z"}]}}}"#,
         ),
         (
             MailEvent::UnreadableImported(Box::new(Unreadable {
