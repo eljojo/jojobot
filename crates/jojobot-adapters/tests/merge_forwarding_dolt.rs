@@ -245,8 +245,13 @@ async fn marked(pool: &MySqlPool, claim: &FactAddress, stands_for: &FactAddress)
 /// handle nothing answers to. Paired with a thing that was never adopted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_adoption_moves_the_references_and_marks_a_write_kept_onto_the_badge() {
-    let (pool, _memory) = store_of("adopted-references").await;
-    drop(_memory);
+    let pool = shared_database("adopted-references")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
+        .await
+        .expect("the kinds are seeded");
     let retired = EntityId("view:contract-retired".into());
     let writer = DoltMemory::open(pool.clone())
         .knowing(Provisions::new(vec![supplied_view(&retired, "Retired")]));
@@ -255,7 +260,13 @@ async fn an_adoption_moves_the_references_and_marks_a_write_kept_onto_the_badge(
     // under the handle's own text, and a claim of another thing that points at it
     // and stands for it.
     let on_view = say(&writer, &retired, "answers a question", &[]).await;
-    let author = thing(&writer, "person:krusty", "Krusty", None).await;
+    let author = jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(EntityId("person:krusty".into()), "Krusty", "fixture"),
+    )
+    .await
+    .expect("the legacy author is stored")
+    .id;
     let mut pointing = NewFact::about(author.clone(), "points at the view", date(2026, 9, 1));
     pointing.provenance = Provenance::Testimony;
     pointing.refs = vec![retired.clone()];
@@ -269,7 +280,13 @@ async fn an_adoption_moves_the_references_and_marks_a_write_kept_onto_the_badge(
     marked(&pool, &pointing, &on_view).await;
 
     // The control is a thing that was never supplied, pointed at the same way.
-    let plain = thing(&writer, "person:homer", "Homer", None).await;
+    let plain = jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(EntityId("person:homer".into()), "Homer", "fixture"),
+    )
+    .await
+    .expect("the legacy control is stored")
+    .id;
     let on_plain = say(&writer, &plain, "answers too", &[]).await;
     let mut pointing_plain = NewFact::about(author.clone(), "points at homer", date(2026, 9, 1));
     pointing_plain.provenance = Provenance::Testimony;

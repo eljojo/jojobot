@@ -180,7 +180,7 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
         .written()
         .expect("not blocked");
     // An edit is decided over the State a writer holds, so the edit and the merge after it run through one.
-    let (writer, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let writer = &memory;
     writer
         .update_fact(
             &setting.address(),
