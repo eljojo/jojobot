@@ -814,6 +814,16 @@ impl Story {
         self.requests().fail_the_next_commit_of(part);
     }
 
+    /// A failed whole-call commit leaves every row in its transaction unchanged.
+    pub fn fails_the_next_whole_commit(&self) {
+        self.requests().fail_the_next_whole_commit();
+    }
+
+    /// A constraint refuses the whole-call commit on every attempt.
+    pub fn refuses_whole_commits(&self, words: &str) {
+        self.requests().refuse_whole_commits(words);
+    }
+
     /// **Every commit of the part called `part` is refused by a rule**, with
     /// `words`, and stores nothing: a store that answers and says no, as against
     /// one that is down. The same call sent again is refused the same way.
@@ -2163,7 +2173,20 @@ impl Session {
         )
         .await
         {
-            Err(e) => json!({"status": "blocked", "client_error": e.to_string()}),
+            Err(e) => {
+                let mut body = match &e {
+                    rmcp::service::ServiceError::McpError(error) => error
+                        .data
+                        .as_ref()
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default(),
+                    _ => serde_json::Map::new(),
+                };
+                body.insert("status".into(), "blocked".into());
+                body.insert("client_error".into(), e.to_string().into());
+                Value::Object(body)
+            }
             Ok(result) => {
                 let text = result
                     .content

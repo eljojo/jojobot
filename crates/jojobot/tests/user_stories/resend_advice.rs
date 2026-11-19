@@ -7,6 +7,9 @@
 //! refusal, so the answer names the refusal and the call is not told to loop.
 //! Each case here is the refusal half of one case there, with the part the same
 //! and the first part standing.
+//!
+//! A document put is one atomic group. A refusal of its commit is still change,
+//! but the page stays empty on every attempt.
 
 use serde_json::{Value, json};
 
@@ -155,25 +158,25 @@ async fn a_capture_whose_due_moment_could_not_come_off_is_told_to_change() {
 /// The manual `request_ids_in_parts` puts: a heading and two sections.
 const MANUAL: &str = "# Fryer manual\n\nRead this before the first shift.\n\n## Opening\n\nSwitch the fryer on at six.\n\n## Closing\n\nDrain the oil and wipe the lid.\n";
 
+/// A rule refusing a document group says change on every attempt and writes no section.
 #[tokio::test]
-async fn a_document_put_whose_second_section_was_refused_is_told_to_change() {
+async fn sealed_batch_story_a_refused_document_group_is_change_and_keeps_the_page_empty() {
     let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("document:homer", "Fryer manual").await;
-    let args = json!({
-        "document": "document:homer", "markdown": MANUAL, "request_id": "put-9",
-    });
-
-    story.refuses_every_commit_of("chunk-1", RULE);
+    let args = json!({"document": "document:homer", "markdown": MANUAL, "request_id": "put-9"});
+    story.refuses_whole_commits(RULE);
     change_naming_the_rule(&s.refused("put_document", args.clone()).await);
-    let half = s
+    let empty = s
         .call("read_document", json!({"document": "document:homer"}))
         .await
         .json();
-    assert_eq!(
-        half["markdown"], "# Fryer manual\n\nRead this before the first shift.\n\n",
-        "{half}"
-    );
+    assert_eq!(empty["markdown"], "", "{empty}");
     change_naming_the_rule(&s.refused("put_document", args).await);
+    let still_empty = s
+        .call("read_document", json!({"document": "document:homer"}))
+        .await
+        .json();
+    assert_eq!(still_empty["markdown"], "", "{still_empty}");
 }
 
 #[tokio::test]

@@ -288,40 +288,24 @@ async fn the_single_forms_are_unchanged_and_a_batch_past_the_cap_is_refused() {
     assert_eq!(read_states(&s, "list:packing").await.len(), 51);
 }
 
-/// **An item that passes the check and fails at the write stops there, names its
-/// position, and the same `request_id` writes the rest and none twice.** The edge
-/// of the third entry points at a thing that does not exist yet: the store judges
-/// that at the write, so the first two land. The caller makes the thing and sends
-/// the same call again, and the list holds each entry once.
+/// A refused item leaves no partial list; repairing its target lets the whole call land once.
 #[tokio::test]
-async fn an_item_that_fails_at_the_write_stops_there_and_the_same_id_finishes_the_rest() {
+async fn sealed_batch_story_a_refused_item_leaves_no_entries_and_the_same_id_writes_all_once() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     let call = json!({"subject": "list:packing", "provenance": "testimony",
                       "request_id": "pack-2",
                       "entries": ["tent", "stove",
                                   {"content": "sharpen the axe", "shape": "about",
-                                   "object": "thing:kettle"},
-                                  "lantern"]});
-
+                                   "object": "thing:kettle"}, "lantern"]});
     let stopped = s.refused("capture", call.clone()).await;
-    // The store refused the edge, so the call is the caller's to change: the same
-    // call meets the same refusal until the thing exists.
-    stopped.holds_at("/fix_by", "change");
-    assert_eq!(
-        read_states(&s, "list:packing").await,
-        ["tent:open", "stove:open"],
-        "the two before the failed item landed and stay"
-    );
-
+    stopped.holds_at("/fix_by", "change").says("thing:kettle");
+    assert_eq!(stopped.json()["wrote"], false);
+    assert!(read_states(&s, "list:packing").await.is_empty());
     s.add("thing:kettle", "The Kettle").await;
-    let finished = s.call("capture", call).await;
-    assert_eq!(
-        finished.json()["finished_a_cut_batch"]["already_written"],
-        2,
-        "{}",
-        finished.raw()
-    );
+    let finished = s.call("capture", call.clone()).await.json();
+    assert_eq!(finished["count"], 4, "{finished}");
+    assert!(finished.get("finished_a_cut_batch").is_none(), "{finished}");
     assert_eq!(
         read_states(&s, "list:packing").await,
         [
@@ -329,9 +313,12 @@ async fn an_item_that_fails_at_the_write_stops_there_and_the_same_id_finishes_th
             "stove:open",
             "sharpen the axe:open",
             "lantern:open"
-        ],
-        "each entry once, in the order sent"
+        ]
     );
+    let repeated = s.call("capture", call).await.json();
+    assert_eq!(repeated["repeat"], true, "{repeated}");
+    assert_eq!(repeated["entries"], finished["entries"]);
+    assert_eq!(read_states(&s, "list:packing").await.len(), 4);
 }
 
 /// Homer's chore list with two chores, and their addresses.
@@ -342,41 +329,34 @@ async fn homer_chores(s: &Session) -> (String, String) {
     (a, b)
 }
 
-/// **A batch that drops one chore and ticks another is finished by the same call
-/// when the second write fails once.** The retry finds the drop recorded and does
-/// not judge it again against a list it has already changed: the lawn is dropped
-/// once, the car is done once, and nothing is refused.
+/// A failed tick group drops nothing; its retry drops and completes each entry once.
 #[tokio::test]
-async fn a_cut_batch_with_a_drop_is_finished_by_the_same_call_again() {
+async fn sealed_batch_story_a_failed_tick_group_keeps_the_drop_unwritten_until_retry() {
     let story = Story::begin("bot:gamma").await;
     let s = story.session().await.asking_whole();
     let (lawn, car) = homer_chores(&s).await;
+    let before = read_states(&s, "list:homer-chores").await;
     let call = json!({"subject": "list:homer-chores", "provenance": "testimony",
                       "request_id": "chores-1",
                       "ticks": [{"entry": lawn, "act": "dropped"},
                                 {"entry": car, "act": "done"}]});
-
-    story.fails_the_next_commit_of("item-1");
-    s.refused("capture", call.clone()).await;
-    assert_eq!(
-        ticks_of(&s, "list:homer-chores").await.len(),
-        1,
-        "the drop before the failed item landed"
-    );
-
-    let finished = s.call("capture", call).await;
-    assert_eq!(
-        finished.json()["finished_a_cut_batch"]["already_written"],
-        1,
-        "{}",
-        finished.raw()
-    );
+    story.fails_the_next_whole_commit();
+    let refused = s.refused("capture", call.clone()).await.json();
+    assert_eq!(refused["fix_by"], "retry", "{refused}");
+    assert!(ticks_of(&s, "list:homer-chores").await.is_empty());
+    assert_eq!(read_states(&s, "list:homer-chores").await, before);
+    let finished = s.call("capture", call.clone()).await.json();
+    assert_eq!(finished["count"], 2, "{finished}");
+    assert!(finished.get("finished_a_cut_batch").is_none(), "{finished}");
     assert_eq!(ticks_of(&s, "list:homer-chores").await.len(), 2);
     assert_eq!(
         read_states(&s, "list:homer-chores").await,
-        ["wash the car:done"],
-        "the lawn is dropped once and the car is done once"
+        ["wash the car:done"]
     );
+    let repeated = s.call("capture", call).await.json();
+    assert_eq!(repeated["repeat"], true, "{repeated}");
+    assert_eq!(repeated["ticks"], finished["ticks"]);
+    assert_eq!(ticks_of(&s, "list:homer-chores").await.len(), 2);
 }
 
 /// **A batch that ticks one chore twice in a way that cannot stand is refused
@@ -462,60 +442,32 @@ async fn ticks_are_judged_in_order_so_a_drop_undone_and_a_done_undone_both_land(
     assert_eq!(ticks_of(&s, "list:homer-chores").await.len(), 5);
 }
 
-/// **A batch with no `request_id` that stops partway says what landed and how to
-/// finish without writing it twice.** The third entry's edge points at a thing that
-/// does not exist yet, which the store judges at the write, so the first two land.
-/// The answer names both, does not say nothing was written, and does not advise
-/// sending the same call again, which would write them a second time. Sending the
-/// chore that failed alone lands it, and the list holds each chore once.
+/// Without an id, a refused group still writes nothing; its repaired whole call lands once.
 #[tokio::test]
-async fn a_batch_that_half_landed_without_an_id_says_what_landed_and_how_to_finish() {
+async fn sealed_batch_story_a_refusal_without_an_id_leaves_the_whole_list_unwritten() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "homer-chores", json!({"tick": "sink"})).await;
-    let stopped = s
-        .refused(
-            "capture",
-            json!({"subject": "list:homer-chores", "provenance": "testimony",
-                   "entries": ["mow the lawn", "wash the car",
-                               {"content": "fix the kettle", "shape": "about",
-                                "object": "thing:kettle"}]}),
-        )
-        .await;
-    stopped
-        .says("item 3")
-        .says("mow the lawn")
-        .says("wash the car");
+    let call = json!({"subject": "list:homer-chores", "provenance": "testimony",
+                      "entries": ["mow the lawn", "wash the car",
+                                  {"content": "fix the kettle", "shape": "about",
+                                   "object": "thing:kettle"}]});
+    let stopped = s.refused("capture", call.clone()).await;
+    stopped.says("thing:kettle");
     let body = stopped.json();
-    // The same call again would write the two chores twice, so the call must
-    // change: the refusal says so by who fixes it, and the batch is a part write.
     assert_eq!(body["fix_by"], "change", "{body}");
-    assert_eq!(body["wrote"], true, "{body}");
-    assert_eq!(
-        body["landed"].as_array().map(Vec::len),
-        Some(2),
-        "the two addresses that landed: {body}"
-    );
-    assert_eq!(
-        read_states(&s, "list:homer-chores").await,
-        ["mow the lawn:open", "wash the car:open"]
-    );
-
+    assert_eq!(body["wrote"], false, "{body}");
+    assert!(body.get("landed").is_none(), "{body}");
+    assert!(read_states(&s, "list:homer-chores").await.is_empty());
     s.add("thing:kettle", "The Kettle").await;
-    s.call(
-        "capture",
-        json!({"subject": "list:homer-chores", "provenance": "testimony",
-               "entries": [{"content": "fix the kettle", "shape": "about",
-                            "object": "thing:kettle"}]}),
-    )
-    .await;
+    let finished = s.call("capture", call).await.json();
+    assert_eq!(finished["count"], 3, "{finished}");
     assert_eq!(
         read_states(&s, "list:homer-chores").await,
         [
             "mow the lawn:open",
             "wash the car:open",
             "fix the kettle:open"
-        ],
-        "each chore once"
+        ]
     );
 }
 
@@ -561,52 +513,11 @@ async fn a_capture_with_no_words_on_a_list_names_the_ways_to_write_to_one() {
     assert_eq!(read_states(&s, "list:packing").await, ["tent:open"]);
 }
 
-/// **A batch with a `request_id` that half-landed says it wrote, and the answer
-/// agrees with the one a batch with no id gets, field for field.** The third
-/// chore's write fails once. The answer says `wrote` true, lists the first two
-/// with their words and addresses, and tells the caller to send the same call
-/// again; sending it writes the third alone. The same shape of batch with no id
-/// carries the same `wrote` and the same keys on each landed item.
+/// The presence of an id changes no atomic refusal: both lists remain empty.
 #[tokio::test]
-async fn a_half_landed_batch_with_an_id_says_it_wrote_and_agrees_with_the_one_without() {
-    let (story, s) = Story::begin_with_session("bot:gamma").await;
+async fn sealed_batch_story_refusals_with_and_without_ids_agree_that_nothing_landed() {
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "homer-chores", json!({"tick": "sink"})).await;
-    let call = json!({"subject": "list:homer-chores", "provenance": "testimony",
-                      "request_id": "r1",
-                      "entries": ["mow the lawn", "wash the car", "fix the kettle"]});
-
-    story.fails_the_next_commit_of("item-2");
-    let stopped = s.refused("capture", call.clone()).await;
-    stopped
-        .says("item 3")
-        .says("mow the lawn")
-        .says("wash the car");
-    let with_id = stopped.json();
-    assert_eq!(with_id["wrote"], true, "two chores landed: {with_id}");
-    assert_eq!(with_id["fix_by"], "retry", "{with_id}");
-    // The way forward is `retry`, and the resend below finishes the batch under
-    // the same id: the structure is what is asserted, not the advice's words.
-    assert_eq!(with_id["landed"].as_array().map(Vec::len), Some(2));
-
-    let finished = s.call("capture", call).await;
-    assert_eq!(
-        finished.json()["finished_a_cut_batch"]["already_written"],
-        2,
-        "{}",
-        finished.raw()
-    );
-    assert_eq!(
-        read_states(&s, "list:homer-chores").await,
-        [
-            "mow the lawn:open",
-            "wash the car:open",
-            "fix the kettle:open"
-        ],
-        "the third chore alone was written by the resend"
-    );
-
-    // The same batch with no id: the edge to a thing that does not exist fails
-    // the third write.
     s.call(
         "add_entity",
         json!({"kind": "list", "handle": "marge-errands", "name": "Errands",
@@ -614,110 +525,65 @@ async fn a_half_landed_batch_with_an_id_says_it_wrote_and_agrees_with_the_one_wi
                "sets": {"tick": "sink"}}),
     )
     .await;
-    let without_id = s
-        .refused(
-            "capture",
-            json!({"subject": "list:marge-errands", "provenance": "testimony",
-                   "entries": ["post the letter", "buy stamps",
-                               {"content": "fix the kettle", "shape": "about",
-                                "object": "thing:kettle"}]}),
-        )
-        .await
-        .json();
-    assert_eq!(without_id["wrote"], with_id["wrote"], "{without_id}");
-    // What landed, by value: the position, the item's words and the list the
-    // address sits on, on both paths.
-    let landed = |body: &Value, list: &str| -> Vec<(u64, String, bool)> {
-        body["landed"]
-            .as_array()
-            .expect("a list of what landed")
-            .iter()
-            .map(|item| {
-                (
-                    item["position"].as_u64().expect("a position"),
-                    item["item"].as_str().expect("the item's words").to_string(),
-                    item["address"]
-                        .as_str()
-                        .expect("an address")
-                        .starts_with(&format!("{list}#")),
-                )
-            })
-            .collect()
-    };
-    assert_eq!(
-        landed(&with_id, "list:homer-chores"),
-        [
-            (1, "mow the lawn".to_string(), true),
-            (2, "wash the car".to_string(), true)
-        ],
-        "{with_id}"
-    );
-    assert_eq!(
-        landed(&without_id, "list:marge-errands"),
-        [
-            (1, "post the letter".to_string(), true),
-            (2, "buy stamps".to_string(), true)
-        ],
-        "{without_id}"
-    );
-    // The list holds exactly what the batch without an id said it landed.
-    assert_eq!(
-        read_states(&s, "list:marge-errands").await,
-        ["post the letter:open", "buy stamps:open"],
-        "the third item failed and left nothing"
-    );
-}
-
-/// **A batch under a `request_id` whose third item is refused at the write tells
-/// the caller to change the call, and a store failure on the same item tells it
-/// to retry.** The refused item's edge names a thing that does not exist, which
-/// the store judges at the write, so the first two land. The refusal wears
-/// `change` and names item 3; the same call under the same id is refused at
-/// item 3 again. The items from 3 on, corrected, under a new id, land once. The
-/// pair: the third write failing in the store wears `retry`, and the same call
-/// under the same id finishes the batch.
-#[tokio::test]
-async fn a_refused_item_under_an_id_is_the_callers_to_change_and_a_store_failure_is_a_retry() {
-    let (story, s) = Story::begin_with_session("bot:gamma").await;
-    a_list_on_the_trip(&s, "homer-chores", json!({"tick": "sink"})).await;
-    let refused_third = json!({"subject": "list:homer-chores", "provenance": "testimony",
-                               "request_id": "r1",
-                               "entries": ["mow the lawn", "wash the car",
-                                           {"content": "fix the kettle", "shape": "about",
-                                            "object": "thing:kettle"}]});
-
-    let stopped = s.refused("capture", refused_third.clone()).await;
-    stopped
-        .says("item 3")
-        .says("mow the lawn")
-        .says("wash the car");
-    let body = stopped.json();
-    assert_eq!(body["fix_by"], "change", "{body}");
-    assert_eq!(body["wrote"], true, "{body}");
-    assert_eq!(body["landed"].as_array().map(Vec::len), Some(2), "{body}");
-
-    // The same call under the same id is refused at the same item again.
-    let again = s.refused("capture", refused_third).await.json();
-    assert_eq!(again["fix_by"], "change", "{again}");
-
-    // The items from 3 on, corrected, under a new id.
-    s.call(
-        "capture",
-        json!({"subject": "list:homer-chores", "provenance": "testimony", "request_id": "r2",
-               "entries": ["fix the kettle"]}),
-    )
-    .await;
+    let with_id = json!({"subject": "list:homer-chores", "provenance": "testimony",
+                         "request_id": "r1", "entries": ["mow the lawn", "wash the car",
+                         {"content": "fix the kettle", "shape": "about", "object": "thing:kettle"}]});
+    let without_id = json!({"subject": "list:marge-errands", "provenance": "testimony",
+                            "entries": ["post the letter", "buy stamps",
+                            {"content": "fix the kettle", "shape": "about", "object": "thing:kettle"}]});
+    let first = s.refused("capture", with_id.clone()).await.json();
+    let second = s.refused("capture", without_id.clone()).await.json();
+    for body in [&first, &second] {
+        assert_eq!(body["fix_by"], "change", "{body}");
+        assert_eq!(body["wrote"], false, "{body}");
+        assert!(body.get("landed").is_none(), "{body}");
+    }
+    assert_eq!(first["refusal_code"], second["refusal_code"]);
+    assert!(read_states(&s, "list:homer-chores").await.is_empty());
+    assert!(read_states(&s, "list:marge-errands").await.is_empty());
+    s.add("thing:kettle", "The Kettle").await;
+    let finished = s.call("capture", with_id.clone()).await.json();
+    s.call("capture", without_id).await;
     assert_eq!(
         read_states(&s, "list:homer-chores").await,
         [
             "mow the lawn:open",
             "wash the car:open",
             "fix the kettle:open"
-        ],
-        "each item once"
+        ]
     );
+    assert_eq!(
+        read_states(&s, "list:marge-errands").await,
+        [
+            "post the letter:open",
+            "buy stamps:open",
+            "fix the kettle:open"
+        ]
+    );
+    let repeated = s.call("capture", with_id).await.json();
+    assert_eq!(repeated["repeat"], true, "{repeated}");
+    assert_eq!(repeated["entries"], finished["entries"]);
+}
 
-    // The pair: the store fails on the third write, and the same id finishes it.
+/// An invalid group is change; a failed group commit is retry. Both write nothing.
+#[tokio::test]
+async fn sealed_batch_story_an_invalid_group_is_change_and_a_failed_commit_is_retry() {
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
+    a_list_on_the_trip(&s, "homer-chores", json!({"tick": "sink"})).await;
+    let invalid = json!({"subject": "list:homer-chores", "provenance": "testimony",
+                         "request_id": "r1", "entries": ["mow the lawn", "wash the car",
+                         {"content": "fix the kettle", "shape": "about", "object": "thing:kettle"}]});
+    let stopped = s.refused("capture", invalid.clone()).await;
+    stopped.holds_at("/fix_by", "change").says("thing:kettle");
+    assert_eq!(stopped.json()["wrote"], false);
+    assert!(read_states(&s, "list:homer-chores").await.is_empty());
+    s.refused("capture", invalid.clone())
+        .await
+        .holds_at("/fix_by", "change");
+    s.add("thing:kettle", "The Kettle").await;
+    s.call("capture", invalid).await;
+    assert_eq!(read_states(&s, "list:homer-chores").await.len(), 3);
+
     s.call(
         "add_entity",
         json!({"kind": "list", "handle": "marge-errands", "name": "Errands",
@@ -726,19 +592,22 @@ async fn a_refused_item_under_an_id_is_the_callers_to_change_and_a_store_failure
     )
     .await;
     let outage = json!({"subject": "list:marge-errands", "provenance": "testimony",
-                        "request_id": "r3",
-                        "entries": ["mow the lawn", "wash the car", "fix the kettle"]});
-    story.fails_the_next_commit_of("item-2");
+                        "request_id": "r3", "entries": ["mow the lawn", "wash the car", "fix the kettle"]});
+    story.fails_the_next_whole_commit();
     let down = s.refused("capture", outage.clone()).await.json();
     assert_eq!(down["fix_by"], "retry", "{down}");
-    s.call("capture", outage).await;
+    assert!(read_states(&s, "list:marge-errands").await.is_empty());
+    let finished = s.call("capture", outage.clone()).await.json();
+    assert_eq!(finished["count"], 3, "{finished}");
     assert_eq!(
         read_states(&s, "list:marge-errands").await,
         [
             "mow the lawn:open",
             "wash the car:open",
             "fix the kettle:open"
-        ],
-        "the resend under the same id finished the batch"
+        ]
     );
+    let repeated = s.call("capture", outage).await.json();
+    assert_eq!(repeated["repeat"], true, "{repeated}");
+    assert_eq!(repeated["entries"], finished["entries"]);
 }

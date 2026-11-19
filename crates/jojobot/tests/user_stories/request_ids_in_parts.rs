@@ -5,6 +5,9 @@
 //! by the second call, and the store holds each part once. Once every part is
 //! written the id is spent, and a third send answers from the first full
 //! receipt.
+//!
+//! Document puts commit their sections together. A failed commit leaves no
+//! section, and a successful retry is then replayed from its whole receipt.
 
 use serde_json::{Value, json};
 
@@ -578,88 +581,75 @@ async fn a_capture_that_ends_what_is_owed_and_landed_whole_is_a_repeat_when_sent
 
 const MANUAL: &str = "# Fryer manual\n\nRead this before the first shift.\n\n## Opening\n\nSwitch the fryer on at six.\n\n## Closing\n\nDrain the oil and wipe the lid.\n";
 
+/// A failed document commit leaves no section. Retrying its id writes the whole file once.
 #[tokio::test]
-async fn a_document_put_that_stopped_partway_is_finished_in_the_same_places_by_sending_it_again() {
+async fn sealed_batch_story_a_failed_document_group_retries_all_sections_once() {
     let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("document:homer", "Fryer manual").await;
-    let args = json!({
-        "document": "document:homer", "markdown": MANUAL, "request_id": "put-1",
-    });
-
-    // ── the first section lands, and the second does not ────────────────────
-    story.fails_the_next_commit_of("chunk-1");
-    let first = s.refused("put_document", args.clone()).await;
-    first.holds_at("/fix_by", "retry");
-    // The positive the negative rests on: the first part is there.
-    let half = s
+    let args = json!({"document": "document:homer", "markdown": MANUAL, "request_id": "put-1"});
+    story.fails_the_next_whole_commit();
+    s.refused("put_document", args.clone())
+        .await
+        .holds_at("/fix_by", "retry");
+    let empty = s
         .call("read_document", json!({"document": "document:homer"}))
         .await
         .json();
-    assert_eq!(
-        half["markdown"], "# Fryer manual\n\nRead this before the first shift.\n\n",
-        "{half}"
-    );
-
-    // ── the same call again writes the other two, after the first ───────────
+    assert_eq!(empty["markdown"], "", "{empty}");
     let finished = s.call("put_document", args.clone()).await.json();
-    assert_eq!(finished["repeat"], true, "{finished}");
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["chunk-0"]),
+    assert_eq!(finished["sections"], 3, "{finished}");
+    assert!(
+        finished.get("parts_already_written").is_none(),
         "{finished}"
     );
-    assert_eq!(finished["sections"], 3, "{finished}");
     let read = s
         .call("read_document", json!({"document": "document:homer"}))
         .await
         .json();
     assert_eq!(read["markdown"], MANUAL, "{read}");
-    let held = s
-        .shape(
-            "what the document holds",
-            json!({ "subject": "document:homer", "facts": true }),
-        )
-        .await;
+    let held = s.recall("document:homer").await.json();
     assert_eq!(
-        held.json()["objects"][0]["facts"]
-            .as_array()
-            .map_or(0, Vec::len),
-        3,
-        "each section was written once: {}",
-        held.raw()
+        held["objects"][0]["facts"].as_array().map(Vec::len),
+        Some(3),
+        "{held}"
     );
-
-    // ── a third send answers from the finished write ────────────────────────
-    let third = s.call("put_document", args).await.json();
-    assert_eq!(third["repeat"], true, "{third}");
-    assert!(third.get("parts_already_written").is_none(), "{third}");
+    let repeated = s.call("put_document", args).await.json();
+    assert_eq!(repeated["repeat"], true, "{repeated}");
+    assert_eq!(repeated["addresses"], finished["addresses"]);
+    assert!(
+        repeated.get("parts_already_written").is_none(),
+        "{repeated}"
+    );
 }
 
+/// A failed group after an anchor changes no neighbour; retry preserves the requested order.
 #[tokio::test]
-async fn a_put_after_a_section_that_stopped_partway_finishes_in_the_places_the_first_call_chose() {
+async fn sealed_batch_story_a_failed_put_after_an_anchor_keeps_neighbors_until_retry() {
     let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("document:homer", "Fryer manual").await;
+    let original = "# Intro\n\nHello.\n\n# Outro\n\nBye.\n";
     s.call(
         "put_document",
-        json!({
-            "document": "document:homer",
-            "markdown": "# Intro\n\nHello.\n\n# Outro\n\nBye.\n",
-        }),
+        json!({"document": "document:homer", "markdown": original}),
     )
     .await;
     let intro = s.recall("document:homer").await.json()["objects"][0]["facts"][0]["address"]
         .as_str()
         .expect("a section has an address")
         .to_string();
-    let args = json!({
-        "document": "document:homer", "after": intro, "request_id": "put-2",
-        "markdown": "# Middle\n\nIn between.\n\n## Deeper\n\nDeep.\n\n## Deepest\n\nBottom.\n",
-    });
-
-    story.fails_the_next_commit_of("chunk-1");
-    s.refused("put_document", args.clone()).await;
-    s.call("put_document", args).await;
-
+    let args = json!({"document": "document:homer", "after": intro, "request_id": "put-2",
+        "markdown": "# Middle\n\nIn between.\n\n## Deeper\n\nDeep.\n\n## Deepest\n\nBottom.\n"});
+    story.fails_the_next_whole_commit();
+    s.refused("put_document", args.clone())
+        .await
+        .holds_at("/fix_by", "retry");
+    let unchanged = s
+        .call("read_document", json!({"document": "document:homer"}))
+        .await
+        .json();
+    assert_eq!(unchanged["markdown"], original, "{unchanged}");
+    let finished = s.call("put_document", args.clone()).await.json();
+    assert_eq!(finished["sections"], 3, "{finished}");
     let read = s
         .call("read_document", json!({"document": "document:homer"}))
         .await
@@ -667,8 +657,11 @@ async fn a_put_after_a_section_that_stopped_partway_finishes_in_the_places_the_f
     assert_eq!(
         read["markdown"],
         "# Intro\n\nHello.\n\n# Middle\n\nIn between.\n\n## Deeper\n\nDeep.\n\n## Deepest\n\nBottom.\n\n# Outro\n\nBye.\n",
-        "the section after starts on a line of its own, though the put was finished by a resend: {read}"
+        "{read}"
     );
+    let repeated = s.call("put_document", args).await.json();
+    assert_eq!(repeated["repeat"], true, "{repeated}");
+    assert_eq!(repeated["addresses"], finished["addresses"]);
 }
 
 /// A paragraph of about a thousand characters, ending in a blank line.
@@ -676,31 +669,52 @@ fn paragraph() -> String {
     format!("{}\n\n", "word ".repeat(200).trim_end())
 }
 
+/// A failed long-section group writes no pieces. Retry links every chunk to its heading.
 #[tokio::test]
-async fn a_long_section_put_in_cut_pieces_finishes_with_every_piece_linked_to_its_heading() {
+async fn sealed_batch_story_a_failed_long_section_retries_with_every_chunk_linked() {
     let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("document:homer", "Fryer manual").await;
     let mut text = String::from("# Big\n\n");
     for _ in 0..60 {
         text.push_str(&paragraph());
     }
-    let args = json!({ "document": "document:homer", "markdown": text, "request_id": "put-3" });
-
-    // ── the heading's record lands, and the piece that follows it does not ──
-    story.fails_the_next_commit_of("chunk-1");
-    s.refused("put_document", args.clone()).await;
-    let finished = s.call("put_document", args).await.json();
+    let args = json!({"document": "document:homer", "markdown": text, "request_id": "put-3"});
+    story.fails_the_next_whole_commit();
+    s.refused("put_document", args.clone())
+        .await
+        .holds_at("/fix_by", "retry");
+    let empty = s
+        .call("read_document", json!({"document": "document:homer"}))
+        .await
+        .json();
+    assert_eq!(empty["markdown"], "", "{empty}");
+    let finished = s.call("put_document", args.clone()).await.json();
     assert!(
         finished["cut_for_size"].as_u64().is_some_and(|n| n >= 1),
-        "the section is cut for size: {finished}"
-    );
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["chunk-0"]),
         "{finished}"
     );
-
-    // ── read whole, every piece where it belongs ────────────────────────────
+    assert!(
+        finished.get("parts_already_written").is_none(),
+        "{finished}"
+    );
+    let held = s.recall("document:homer").await.json();
+    let facts = held["objects"][0]["facts"]
+        .as_array()
+        .expect("the cut pieces");
+    assert!(facts.len() >= 2, "{held}");
+    let heading = facts[0]["address"]
+        .as_str()
+        .unwrap()
+        .rsplit('#')
+        .next()
+        .unwrap();
+    assert!(facts[0]["fields"].get("continues").is_none(), "{held}");
+    assert!(
+        facts[1..]
+            .iter()
+            .all(|f| f["fields"]["continues"] == heading),
+        "{held}"
+    );
     let mut read = String::new();
     let mut offset = 0;
     loop {
@@ -718,6 +732,9 @@ async fn a_long_section_put_in_cut_pieces_finishes_with_every_piece_linked_to_it
         }
     }
     assert_eq!(read, text, "the document reads back byte for byte");
+    let repeated = s.call("put_document", args).await.json();
+    assert_eq!(repeated["repeat"], true, "{repeated}");
+    assert_eq!(repeated["addresses"], finished["addresses"]);
 }
 
 #[tokio::test]

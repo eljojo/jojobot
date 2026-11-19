@@ -1,6 +1,7 @@
 //! An in-memory [`Requests`], standing for the one table a real store keeps.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::{PartRow, Receipt, Recorded, RequestError, RequestId, Requests, Reservation, Stored};
@@ -27,6 +28,8 @@ pub struct InMemoryRequests {
     /// The words of the refusal the last failed commit met, for the store that
     /// asked to turn the failure into its own error.
     last_refusal: Mutex<Option<String>>,
+    whole_failed: AtomicBool,
+    whole_refused: Mutex<Option<String>>,
 }
 
 impl InMemoryRequests {
@@ -68,6 +71,22 @@ impl InMemoryRequests {
     pub fn spend(&self, reservation: Reservation, landed: impl Into<String>) -> bool {
         let request = reservation.request().clone();
         let key = (request.bot.0.clone(), request.id.as_str().to_string());
+        if reservation.part().is_none() {
+            if self.whole_failed.swap(false, Ordering::SeqCst) {
+                reservation.failed();
+                return false;
+            }
+            if let Some(words) = self
+                .whole_refused
+                .lock()
+                .expect("the ledger is poisoned")
+                .clone()
+            {
+                *self.last_refusal.lock().expect("the ledger is poisoned") = Some(words);
+                reservation.failed();
+                return false;
+            }
+        }
         if let Some(part) = reservation.part().map(str::to_string) {
             let landed = landed.into();
             if self
@@ -162,6 +181,16 @@ impl InMemoryRequests {
             .lock()
             .expect("the ledger is poisoned")
             .insert(part.to_string());
+    }
+
+    /// The next whole-call commit fails; its transaction must restore every row.
+    pub fn fail_the_next_whole_commit(&self) {
+        self.whole_failed.store(true, Ordering::SeqCst);
+    }
+
+    /// A constraint refuses every whole-call commit without spending its id.
+    pub fn refuse_whole_commits(&self, words: &str) {
+        *self.whole_refused.lock().expect("the ledger is poisoned") = Some(words.to_string());
     }
 
     /// **Every commit of the part called `part` is refused by a rule**, with

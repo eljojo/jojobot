@@ -1,6 +1,6 @@
 //! **A batch on a list that owes something**: a list that carries `runs_out` falls
 //! due, and a batch whose `sets` end it takes the stored due moment off the list.
-//! The batch does that once, after its last item. A step that fails there leaves
+//! The items commit together before that one ending step. A failure there leaves
 //! every item written and says so, and the same call under the same `request_id`
 //! finishes it without writing any item twice.
 //!
@@ -145,14 +145,10 @@ async fn a_batch_whose_ending_step_fails_names_every_item_landed_and_a_resend_fi
     assert_eq!(due_on(&s, "list:marge-errands").await, None);
 }
 
-/// **A batch that ends what a list owes and is cut at its third item is finished
-/// by the same call, each item once.** The third item's write fails in the store.
-/// The resend skips the two that landed, writes the third, and takes the stored
-/// due moment off, and the server answers it (it used to stop on the resend).
+/// A failed capture group leaves every chore and the due moment unchanged; retry lands all.
 #[tokio::test]
-async fn a_cut_batch_that_ends_what_a_list_owes_is_finished_by_the_same_call_each_item_once() {
+async fn sealed_batch_story_a_failed_ending_group_keeps_the_list_owed_until_retry() {
     let story = Story::begin("bot:gamma").await;
-    // Reads the list again after the resend, unchanged since the last read, and wants each chore in it.
     let s = story.session().await.asking_whole();
     a_list_on_the_trip(
         &s,
@@ -160,36 +156,37 @@ async fn a_cut_batch_that_ends_what_a_list_owes_is_finished_by_the_same_call_eac
         json!({"tick": "sink", "runs_out": "2099-12-01"}),
     )
     .await;
-
-    story.fails_the_next_commit_of("item-2");
+    story.fails_the_next_commit_of("captures");
     let stopped = s
         .refused("capture", ending("list:homer-chores", "r1"))
         .await
         .json();
-    assert_eq!(stopped["wrote"], true, "{stopped}");
-    assert_eq!(stopped["landed"].as_array().map(Vec::len), Some(2));
+    assert_eq!(stopped["fix_by"], "retry", "{stopped}");
+    assert!(read_states(&s, "list:homer-chores").await.is_empty());
     assert_eq!(
-        read_states(&s, "list:homer-chores").await,
-        ["mow the lawn:active", "wash the car:active"]
+        due_on(&s, "list:homer-chores").await.as_deref(),
+        Some("2099-12-01")
     );
-
     let finished = s
         .call("capture", ending("list:homer-chores", "r1"))
         .await
         .json();
-    assert_eq!(
-        finished["finished_a_cut_batch"]["already_written"], 2,
-        "{finished}"
-    );
-    assert_eq!(finished["finished_a_cut_batch"]["written_now"], 1);
+    assert_eq!(finished["count"], 3, "{finished}");
+    assert!(finished.get("finished_a_cut_batch").is_none(), "{finished}");
     assert_eq!(
         read_states(&s, "list:homer-chores").await,
         [
             "mow the lawn:active",
             "wash the car:active",
             "fix the kettle:active"
-        ],
-        "each chore once"
+        ]
     );
     assert_eq!(due_on(&s, "list:homer-chores").await, None);
+    let repeated = s
+        .call("capture", ending("list:homer-chores", "r1"))
+        .await
+        .json();
+    assert_eq!(repeated["repeat"], true, "{repeated}");
+    assert_eq!(repeated["entries"], finished["entries"]);
+    assert_eq!(read_states(&s, "list:homer-chores").await.len(), 3);
 }

@@ -6,8 +6,8 @@
 //! also name a thing the session knows, or teach the rule a first claim of a
 //! kind needs. Those notes are spent once per session, so a batch that kept only
 //! the first item's would use up the rest and deliver none of them. And a batch
-//! that stops partway must spend nothing it did not deliver: the same call sent
-//! again delivers what the items it already wrote earned.
+//! whose commit fails must spend nothing it did not deliver: the same call sent
+//! again writes the whole group and delivers the notes it earned.
 
 use serde_json::json;
 
@@ -101,38 +101,53 @@ async fn a_batch_carries_every_teaching_its_items_earned_once() {
     assert_eq!(got, expected, "{}", batch.raw());
 }
 
-/// A batch cut at the second item spends nothing it did not deliver, and the same
-/// call sent again delivers the note the first item earned.
+/// A failed group spends no note. Its retry delivers the earned note once.
 #[tokio::test]
-async fn a_cut_batch_resent_delivers_the_note_its_first_item_earned() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+async fn sealed_batch_story_a_failed_group_retry_delivers_its_unspent_note() {
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     s.add("person:homer", "Homer").await;
+    s.add("thing:kettle", "The Kettle").await;
     let call = json!({"subject": "list:packing", "provenance": "testimony",
                       "request_id": "errands-1",
                       "entries": ["call Homer",
                                   {"content": "tell Homer about the axe", "shape": "about",
                                    "object": "thing:kettle"}]});
-
-    // The second item points at a thing that does not exist yet, so it fails at
-    // the write and the first has landed.
-    s.refused("capture", call.clone()).await;
-    s.add("thing:kettle", "The Kettle").await;
-
-    let finished = s.call("capture", call).await;
-    assert_eq!(
-        finished.json()["finished_a_cut_batch"]["already_written"],
-        1,
-        "{}",
-        finished.raw()
-    );
-    let note = finished.json()["possible_subject_note"].clone();
+    story.fails_the_next_whole_commit();
+    let refused = s.refused("capture", call.clone()).await.json();
+    assert_eq!(refused["fix_by"], "retry", "{refused}");
+    assert!(refused.get("possible_subject_note").is_none(), "{refused}");
+    let held = s.recall("list:packing").await.json();
     assert!(
-        note.as_str()
-            .is_some_and(|said| said.contains("person:homer")),
-        "the finishing receipt delivers the note the first item earned: {}",
-        finished.raw()
+        held["objects"][0]["entries"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "{held}"
     );
+
+    let finished = s.call("capture", call.clone()).await.json();
+    assert_eq!(finished["count"], 2, "{finished}");
+    assert!(finished.get("finished_a_cut_batch").is_none(), "{finished}");
+    let note = finished["possible_subject_note"]
+        .as_str()
+        .expect("the earned note rides");
+    assert!(note.contains("person:homer"), "{finished}");
+    assert_eq!(note.split("\n\n").count(), 1, "{finished}");
+    let repeated = s.call("capture", call).await.json();
+    assert_eq!(repeated["repeat"], true, "{repeated}");
+    assert_eq!(repeated["entries"], finished["entries"]);
+    assert_eq!(
+        repeated["possible_subject_note"],
+        finished["possible_subject_note"]
+    );
+    let later = s
+        .call(
+            "capture",
+            json!({"subject": "list:packing", "content": "phone Homer"}),
+        )
+        .await
+        .json();
+    assert!(later.get("possible_subject_note").is_none(), "{later}");
 }
 
 /// **A batch's receipt serves one suggestion, and the one it drops is not
