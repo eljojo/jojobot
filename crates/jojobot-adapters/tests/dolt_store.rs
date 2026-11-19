@@ -4101,7 +4101,7 @@ async fn a_rename_after_lease_renewals_does_not_lower_the_version() {
         .expect("not blocked");
     // The renewals are decided over the State a writer holds, which reads the rows the
     // captures above wrote.
-    let folded = folded_over(&pool).await;
+    let folded = &memory;
     for minutes in [2, 4, 6] {
         let renewed = folded
             .update_fact(
