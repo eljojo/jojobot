@@ -5,6 +5,17 @@ use super::compose::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+fn within(answer: &Answer, ceiling: usize, taught: &BTreeSet<&str>) -> Composed {
+    compose(
+        answer,
+        Budget {
+            layers: usize::MAX,
+            ceiling,
+        },
+        taught,
+    )
+}
+
 /// A layer whose served cost is exactly `cost` characters: the text is padded
 /// so that `{"name":"xxx"}` measures out.
 fn sized(name: &'static str, kind: Kind, tier: Tier, cost: usize) -> Layer {
@@ -95,7 +106,7 @@ fn account_names(account: &Value) -> Vec<String> {
 
 fn run(layers: Vec<Layer>, extra_room: usize, taught: &[&str]) -> Composed {
     let taught: BTreeSet<&str> = taught.iter().copied().collect();
-    compose_within(
+    within(
         &Answer::new(core(), layers),
         core_len() + extra_room,
         &taught,
@@ -116,7 +127,7 @@ fn rule_1_core_is_served_whole() {
         );
     }
     // A core over the whole limit is served anyway.
-    let composed = compose_within(
+    let composed = within(
         &Answer::new(core(), vec![sized("a", Kind::Detail, Tier::High, 30)]),
         0,
         &BTreeSet::new(),
@@ -343,23 +354,21 @@ fn rule_6_a_tighter_budget_only_drops_layers() {
 
 #[test]
 fn the_two_budgets_are_two_levels_from_the_setting() {
-    assert_eq!(Budget::of_setting(false), Budget::Lean);
-    assert_eq!(Budget::of_setting(true), Budget::Strict);
-    assert!(Budget::Strict.limit() < Budget::Lean.limit());
+    assert_eq!(Budget::of_setting(false).layers, 2400);
+    assert_eq!(Budget::of_setting(true).layers, 160);
+    assert_eq!(Budget::of_setting(false).ceiling, 28_000);
+    assert_eq!(Budget::of_setting(true).ceiling, 28_000);
 }
 
 #[test]
-fn the_entry_uses_the_setting_budget_at_its_boundary() {
+fn a1_the_entry_uses_the_setting_budget_at_its_boundary() {
     for (saving, charged, kept) in [
         (false, 2400, true),
         (false, 2401, false),
         (true, 160, true),
         (true, 161, false),
     ] {
-        let answer = Answer::new(
-            core(),
-            vec![sized("a", Kind::Detail, Tier::High, charged - core_len())],
-        );
+        let answer = Answer::new(core(), vec![sized("a", Kind::Detail, Tier::High, charged)]);
         let composed = compose(&answer, Budget::of_setting(saving), &BTreeSet::new());
         assert_eq!(composed.served["id"], "thing:kettle");
         assert_eq!(
@@ -410,10 +419,10 @@ fn the_core_is_identical_and_served_layers_nest_across_every_limit() {
         } else {
             [].into()
         };
-        let all = compose_within(&answer, usize::MAX, &taught);
+        let all = within(&answer, usize::MAX, &taught);
         let mut previous: Option<BTreeSet<String>> = None;
         for limit in (0..400).step_by(7) {
-            let composed = compose_within(&answer, limit, &taught);
+            let composed = within(&answer, limit, &taught);
             assert_eq!(composed.served["id"], all.served["id"]);
             let served: BTreeSet<String> = names(&composed).into_iter().collect();
             assert!(served.is_subset(&names(&all).into_iter().collect()));
@@ -465,9 +474,9 @@ fn six_dear() -> Vec<Layer> {
 fn six_omissions_under_strict_fit_by_the_grouped_form() {
     assert_eq!(core_len(), 21);
     let answer = Answer::new(core(), six_dear());
-    let composed = compose_within(&answer, Budget::Strict.limit(), &BTreeSet::new());
+    let composed = within(&answer, Budget::of_setting(true).limit(), &BTreeSet::new());
     assert_eq!(composed.over_budget, None);
-    assert!(crate::answer::served_len(&composed.served) <= Budget::Strict.limit());
+    assert!(crate::answer::served_len(&composed.served) <= Budget::of_setting(true).limit());
     assert_eq!(composed.form, Form::Grouped);
     assert_eq!(left(&composed), ["a", "b", "c", "d", "e", "f"]);
     assert_eq!(
@@ -604,9 +613,9 @@ fn a_layer_is_served_before_the_account_is_enriched() {
 #[test]
 fn a_floor_over_the_limit_is_served_and_its_size_said() {
     let answer = Answer::new(core(), six_dear());
-    let all = compose_within(&answer, 0, &BTreeSet::new()).left_out;
+    let all = within(&answer, 0, &BTreeSet::new()).left_out;
     let floor = core_len() + account_cost(Form::Floor, &all);
-    let composed = compose_within(&answer, core_len() + 10, &BTreeSet::new());
+    let composed = within(&answer, core_len() + 10, &BTreeSet::new());
     assert_eq!(composed.over_budget, Some(floor));
     assert_eq!(composed.served[OVER_BUDGET_KEY], json!(floor));
     assert_eq!(composed.form, Form::Floor);
@@ -616,7 +625,7 @@ fn a_floor_over_the_limit_is_served_and_its_size_said() {
         ["a", "b", "c", "d", "e", "f"]
     );
     // A core with no layer at all, over the limit, says so as well.
-    let bare = compose_within(&Answer::new(core(), vec![]), 0, &BTreeSet::new());
+    let bare = within(&Answer::new(core(), vec![]), 0, &BTreeSet::new());
     assert_eq!(bare.over_budget, Some(core_len()));
     assert_eq!(bare.served["id"], "thing:kettle");
 }
@@ -728,7 +737,14 @@ fn a_layer_outside_the_budget_ships_over_the_limit_and_crowds_out_a_suggestion()
             sized("hint", Kind::Suggestion, Tier::High, 30),
         ]
     };
-    let composed = run(layers(), 100, &[]);
+    let composed = compose(
+        &Answer::new(core(), layers()),
+        Budget {
+            layers: 100,
+            ceiling: 1000,
+        },
+        &BTreeSet::new(),
+    );
     assert_eq!(
         composed.served["teaching"],
         json!(["taught ".repeat(30)]),
@@ -744,6 +760,291 @@ fn a_layer_outside_the_budget_ships_over_the_limit_and_crowds_out_a_suggestion()
     );
 
     // With room for both, the suggestion ships beside the note.
-    let roomy = run(layers(), 1000, &[]);
+    let roomy = compose(
+        &Answer::new(core(), layers()),
+        Budget {
+            layers: 1000,
+            ceiling: 1000,
+        },
+        &BTreeSet::new(),
+    );
     assert_eq!(names(&roomy), ["hint", "teaching"], "{}", roomy.served);
+}
+
+fn page_layer(items: Vec<PageItem>, offset: usize, limit: usize, total: usize) -> Layer {
+    Layer::items(
+        "entities",
+        Kind::Core,
+        Tier::High,
+        "list_entities",
+        Page {
+            items,
+            what: "entities",
+            offset,
+            limit,
+            total,
+            not_shown: "not_shown",
+        },
+    )
+}
+
+fn paged(layer: Layer, ceiling: usize) -> Composed {
+    compose(
+        &Answer::new(core(), vec![layer]),
+        Budget { layers: 0, ceiling },
+        &BTreeSet::new(),
+    )
+}
+
+#[test]
+fn a1_pages_tile_with_a_limit_and_no_item_twice() {
+    let all = ["alpha", "beta", "gamma", "delta", "epsilon"];
+    let mut offset = 0;
+    let mut seen = Vec::new();
+    while offset < all.len() {
+        let layer = page_layer(
+            all[offset..]
+                .iter()
+                .map(|id| PageItem::new(json!({"id": id})))
+                .collect(),
+            offset,
+            2,
+            all.len(),
+        );
+        let composed = paged(layer, 400);
+        let items = composed.served["entities"].as_array().unwrap();
+        assert_eq!(items.len(), 2.min(all.len() - offset));
+        seen.extend(
+            items
+                .iter()
+                .map(|item| item["id"].as_str().unwrap().to_owned()),
+        );
+        offset += items.len();
+        if offset < all.len() {
+            assert_eq!(composed.served["not_shown"]["offset"], offset);
+            assert_eq!(composed.served["not_shown"]["count"], all.len() - offset);
+        } else {
+            assert!(composed.served.get("not_shown").is_none());
+        }
+        assert!(composed.over_budget.is_none());
+        assert!(crate::answer::served_len(&composed.served) <= 400);
+    }
+    assert_eq!(seen, all);
+    let values: Vec<_> = all.iter().map(|id| json!({"id": id})).collect();
+    let ceiling = crate::answer::served_len(&json!({"id": "thing:kettle", "entities": values}));
+    let complete = paged(
+        page_layer(
+            values.into_iter().map(PageItem::new).collect(),
+            0,
+            all.len(),
+            all.len(),
+        ),
+        ceiling,
+    );
+    assert_eq!(
+        complete.served["entities"].as_array().unwrap().len(),
+        all.len()
+    );
+    assert!(complete.served.get("not_shown").is_none());
+    assert!(complete.over_budget.is_none());
+}
+
+#[test]
+fn a1_first_item_is_whole_then_degraded_then_the_smallest_over_budget_floor() {
+    let whole = json!({"id": "alpha", "body": "x".repeat(300)});
+    let small = json!({"id": "alpha"});
+    let larger = json!({"id": "alpha", "body": "x".repeat(500)});
+    let size = |item: &Value| {
+        crate::answer::served_len(&json!({"id": "thing:kettle", "entities": [item]}))
+    };
+    for (degrade, ceiling, expected, over) in [
+        (Some(small.clone()), size(&whole), whole.clone(), false),
+        (Some(small.clone()), size(&whole) - 1, small.clone(), false),
+        (Some(small.clone()), size(&small), small.clone(), false),
+        (Some(small.clone()), size(&small) - 1, small.clone(), true),
+        (None, size(&whole) - 1, whole.clone(), true),
+        (Some(larger), 0, whole.clone(), true),
+    ] {
+        let mut item = PageItem::new(whole.clone());
+        if let Some(degrade) = degrade {
+            item = item.degrade(degrade);
+        }
+        let composed = paged(page_layer(vec![item], 0, 1, 1), ceiling);
+        assert_eq!(
+            composed.served["entities"],
+            json!([expected]),
+            "ceiling {ceiling}"
+        );
+        assert_eq!(composed.over_budget.is_some(), over, "ceiling {ceiling}");
+        if over {
+            assert_eq!(composed.served["over_budget"], size(&expected));
+            assert_eq!(composed.over_budget, Some(size(&expected)));
+        } else {
+            assert!(crate::answer::served_len(&composed.served) <= ceiling);
+        }
+    }
+}
+
+#[test]
+fn a1_a_tail_is_counted_inside_the_ceiling_and_keeps_its_named_key() {
+    let values: Vec<_> = ["alpha", "beta", "gamma"]
+        .into_iter()
+        .map(|id| json!({"id": id, "body": "x".repeat(150)}))
+        .collect();
+    let ceiling = 450;
+    let mut layer = page_layer(values.iter().cloned().map(PageItem::new).collect(), 0, 3, 3);
+    layer.items.as_mut().unwrap().items[0] =
+        PageItem::new(values[0].clone()).degrade(json!({"id": "alpha"}));
+    layer.items.as_mut().unwrap().not_shown = "facts_not_shown";
+    let composed = paged(layer, ceiling);
+    let shown = composed.served["entities"].as_array().unwrap().len();
+    assert_eq!(
+        shown, 1,
+        "the second record plus the continuation cannot fit"
+    );
+    assert!(crate::answer::served_len(&composed.served) <= ceiling);
+    assert_eq!(composed.served["facts_not_shown"]["offset"], shown);
+    assert_eq!(composed.served["facts_not_shown"]["count"], 3 - shown);
+    assert!(
+        composed.served["facts_not_shown"]["how_to_proceed"]
+            .as_str()
+            .unwrap()
+            .contains(&shown.to_string())
+    );
+    assert!(composed.served.get("not_shown").is_none());
+    assert!(composed.over_budget.is_none());
+    let how = composed.served["facts_not_shown"]["how_to_proceed"]
+        .as_str()
+        .unwrap();
+    assert!(!how.contains('\n') && !how.contains("  "));
+    assert_eq!(
+        composed.served["entities"][0], values[0],
+        "the first whole form fits beside the continuation"
+    );
+}
+
+#[test]
+fn a1_past_the_end_differs_from_an_empty_population() {
+    let past = paged(page_layer(vec![], 9, 2, 5), 500);
+    assert_eq!(past.served["entities"], json!([]));
+    assert!(past.served["past_the_end"].is_string());
+    let text = past.served["past_the_end"].as_str().unwrap();
+    assert!(!text.contains('\n') && !text.contains("  "));
+    assert!(past.served.get("not_shown").is_none());
+    let empty = paged(page_layer(vec![], 0, 2, 0), 500);
+    assert_eq!(empty.served["entities"], json!([]));
+    assert!(empty.served.get("past_the_end").is_none());
+    assert!(empty.served.get("not_shown").is_none());
+}
+
+#[test]
+fn a1_layer_budget_does_not_charge_the_core_but_the_ceiling_does() {
+    let core = json!({"id": "thing:kettle", "body": "x".repeat(1000)});
+    let layer = sized("a", Kind::Detail, Tier::High, 160);
+    let expected = layer.body.clone();
+    let answer = Answer::new(core.clone(), vec![layer]);
+    let strict = compose(&answer, Budget::of_setting(true), &BTreeSet::new());
+    assert_eq!(strict.served["a"], expected);
+    assert_eq!(strict.served["body"], core["body"]);
+    let capped = compose(
+        &answer,
+        Budget {
+            layers: 2400,
+            ceiling: 1100,
+        },
+        &BTreeSet::new(),
+    );
+    assert!(capped.served.get("a").is_none());
+    assert_eq!(capped.served["body"], core["body"]);
+    assert!(crate::answer::served_len(&capped.served) <= 1100);
+}
+
+#[test]
+fn a1_core_pages_use_the_ceiling_and_auxiliary_pages_use_the_layer_allowance() {
+    let make = |kind| {
+        let mut layer = page_layer(
+            (0..4)
+                .map(|n| PageItem::new(json!({"id": n, "body": "x".repeat(150)})))
+                .collect(),
+            0,
+            4,
+            4,
+        );
+        layer.kind = kind;
+        layer.outside_budget = false;
+        layer
+    };
+    for layers in [0, 160] {
+        let core = compose(
+            &Answer::new(core(), vec![make(Kind::Core)]),
+            Budget {
+                layers,
+                ceiling: 500,
+            },
+            &BTreeSet::new(),
+        );
+        assert_eq!(core.served["entities"].as_array().unwrap().len(), 1);
+        assert!(core.over_budget.is_none());
+        assert!(crate::answer::served_len(&core.served) <= 500);
+    }
+    let auxiliary = compose(
+        &Answer::new(core(), vec![make(Kind::Detail)]),
+        Budget {
+            layers: 160,
+            ceiling: 1000,
+        },
+        &BTreeSet::new(),
+    );
+    assert!(auxiliary.served.get("entities").is_none());
+    assert_eq!(left(&auxiliary), ["entities"]);
+    let partial = compose(
+        &Answer::new(core(), vec![make(Kind::Detail)]),
+        Budget {
+            layers: 400,
+            ceiling: 1000,
+        },
+        &BTreeSet::new(),
+    );
+    assert_eq!(partial.served["entities"].as_array().unwrap().len(), 1);
+    assert_eq!(partial.served["not_shown"]["offset"], 1);
+    let note = sized("note", Kind::Detail, Tier::High, 160);
+    let expected = note.body.clone();
+    let with_note = compose(
+        &Answer::new(core(), vec![make(Kind::Core), note]),
+        Budget {
+            layers: 160,
+            ceiling: 1000,
+        },
+        &BTreeSet::new(),
+    );
+    assert_eq!(with_note.served["note"], expected);
+    assert_eq!(with_note.served["entities"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn a1_page_metadata_cannot_overwrite_the_core_or_another_layer() {
+    for key in ["not_shown", "past_the_end"] {
+        let core = json!({key: "alpha"});
+        assert!(
+            std::panic::catch_unwind(|| Answer::new(core, vec![page_layer(vec![], 0, 1, 0)]))
+                .is_err(),
+            "core key {key}"
+        );
+    }
+    let first = page_layer(vec![], 0, 1, 0);
+    let second = Layer::items(
+        "records",
+        Kind::Detail,
+        Tier::High,
+        "recall",
+        Page {
+            items: vec![],
+            what: "records",
+            offset: 0,
+            limit: 1,
+            total: 0,
+            not_shown: "not_shown",
+        },
+    );
+    assert!(std::panic::catch_unwind(|| Answer::new(core(), vec![first, second])).is_err());
 }

@@ -24,6 +24,7 @@ pub(crate) const LEFT_OUT_KEY: &str = "left_out";
 /// What a layer is. Only one suggestion ships (rule 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
+    Core,
     Note,
     Suggestion,
     Detail,
@@ -61,6 +62,7 @@ pub(crate) struct Layer {
     /// it. It still counts toward the limit, which is why it can crowd out a
     /// layer that the limit does bound.
     pub(crate) outside_budget: bool,
+    pub(crate) items: Option<Page>,
 }
 
 impl Layer {
@@ -82,7 +84,28 @@ impl Layer {
             body,
             slot: None,
             outside_budget: false,
+            items: None,
         }
+    }
+
+    pub(crate) fn items(
+        name: &'static str,
+        kind: Kind,
+        tier: Tier,
+        returned_by: &'static str,
+        page: Page,
+    ) -> Self {
+        let mut layer = Self::new(name, kind, tier, returned_by, json!([]));
+        let candidates = page.items.len().min(page.limit.max(1));
+        layer.cost += page
+            .items
+            .iter()
+            .take(candidates)
+            .map(|item| item.cost)
+            .sum::<usize>()
+            + candidates.saturating_sub(1);
+        layer.items = Some(page);
+        layer
     }
 
     /// Serve the layer whatever the limit says; see [`Layer::outside_budget`].
@@ -130,6 +153,19 @@ impl Answer {
             );
         }
         for layer in &layers {
+            if let Some(page) = &layer.items {
+                assert!(
+                    names.insert(page.not_shown) && !core.contains_key(page.not_shown),
+                    "page continuation key {} is held twice",
+                    page.not_shown
+                );
+                assert!(
+                    !core.contains_key("past_the_end") && !names.contains("past_the_end"),
+                    "past_the_end is the pager's key"
+                );
+            }
+        }
+        for layer in &layers {
             if let Some(slot) = layer.slot {
                 assert!(
                     !core.contains_key(slot) && !names.contains(slot),
@@ -147,37 +183,132 @@ impl Answer {
     }
 }
 
-/// How strict the bot's setting makes the answer. Two levels; a call never
-/// picks one (rule 695).
+/// The layer allowance and the ceiling of the complete answer. Core collections
+/// use the ceiling; token saving only tightens the layer allowance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Budget {
-    /// `setting_token_saving` off, the default.
-    Lean,
-    /// `setting_token_saving` on.
-    Strict,
+pub(crate) struct Budget {
+    pub(crate) layers: usize,
+    pub(crate) ceiling: usize,
 }
 
 impl Budget {
     pub(crate) fn of_setting(token_saving: bool) -> Self {
-        if token_saving {
-            Budget::Strict
-        } else {
-            Budget::Lean
+        Self {
+            layers: if token_saving { 160 } else { 2400 },
+            ceiling: jojobot_domain::text::ANSWER_CEILING,
         }
     }
 
-    /// Served characters the whole answer, core included, may take.
+    /// The layer allowance for clients of the scalar entry point.
     pub(crate) fn limit(self) -> usize {
-        match self {
-            Budget::Lean => LEAN_LIMIT,
-            Budget::Strict => STRICT_LIMIT,
-        }
+        self.layers
     }
 }
 
-/// Measured from the receipts today's capture serves; see the card's report.
-pub(crate) const LEAN_LIMIT: usize = 2400;
-pub(crate) const STRICT_LIMIT: usize = 160;
+/// A rendered candidate with its measured whole form and optional smaller form.
+#[derive(Clone, Debug)]
+pub(crate) struct PageItem {
+    body: Value,
+    cost: usize,
+    degrade: Option<Value>,
+}
+
+impl PageItem {
+    pub(crate) fn new(body: Value) -> Self {
+        Self {
+            cost: super::served_len(&body),
+            body,
+            degrade: None,
+        }
+    }
+
+    pub(crate) fn degrade(mut self, body: Value) -> Self {
+        self.degrade = Some(body);
+        self
+    }
+}
+
+/// Candidates already start at `offset`, as the read's rendered window does.
+/// `total` counts the full population, not just that window.
+#[derive(Clone, Debug)]
+pub(crate) struct Page {
+    pub(crate) items: Vec<PageItem>,
+    pub(crate) what: &'static str,
+    pub(crate) offset: usize,
+    pub(crate) limit: usize,
+    pub(crate) total: usize,
+    pub(crate) not_shown: &'static str,
+}
+
+impl Page {
+    fn frame(&self, name: &str, count: usize, served: &mut Map<String, Value>) {
+        served.insert(name.into(), json!([]));
+        let next = self.offset.saturating_add(count);
+        let remaining = self.total.saturating_sub(next);
+        if remaining > 0 {
+            served.insert(
+                self.not_shown.into(),
+                super::not_shown(remaining, next, self.what),
+            );
+        } else {
+            served.remove(self.not_shown);
+        }
+        if self.offset > 0 && self.total > 0 && self.offset >= self.total {
+            served.insert("past_the_end".into(), json!(format!(
+                "offset {} is past the last of the {} {} this read lists, so nothing is left to read",
+                self.offset, self.total, self.what
+            )));
+        }
+    }
+
+    fn fit(&self, name: &str, served: &mut Map<String, Value>, ceiling: usize) {
+        let candidates = &self.items[..self.items.len().min(self.limit.max(1))];
+        let fits = |served: &mut Map<String, Value>, count: usize, cost: usize| {
+            self.frame(name, count, served);
+            super::served_len(&Value::Object(served.clone())) + cost + count.saturating_sub(1)
+                <= ceiling
+        };
+        let whole_cost = candidates.iter().map(|item| item.cost).sum();
+        // Finishing the collection removes its continuation. Do not reject an
+        // early prefix for a pointer that the complete page would not carry.
+        let kept: Vec<&Value> = if fits(served, candidates.len(), whole_cost) {
+            candidates.iter().map(|item| &item.body).collect()
+        } else {
+            let mut kept = Vec::new();
+            let mut cost = 0;
+            for item in candidates {
+                if fits(served, kept.len() + 1, cost + item.cost) {
+                    kept.push(&item.body);
+                    cost += item.cost;
+                    continue;
+                }
+                if let Some(degrade) = &item.degrade {
+                    let smaller_cost = super::served_len(degrade);
+                    if fits(served, kept.len() + 1, cost + smaller_cost) {
+                        kept.push(degrade);
+                        cost += smaller_cost;
+                        continue;
+                    }
+                }
+                if kept.is_empty() {
+                    kept.push(
+                        item.degrade
+                            .as_ref()
+                            .filter(|body| super::served_len(body) < item.cost)
+                            .unwrap_or(&item.body),
+                    );
+                }
+                break;
+            }
+            kept
+        };
+        self.frame(name, kept.len(), served);
+        served.insert(
+            name.into(),
+            Value::Array(kept.into_iter().cloned().collect()),
+        );
+    }
+}
 
 /// An omission: the layer's name and the call that returns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -263,7 +394,7 @@ pub(crate) struct Composed {
     /// The form the account of `left_out` is written in; `Full` when nothing
     /// was left out.
     pub(crate) form: Form,
-    /// Set when even the floor does not fit the limit: the floor's size.
+    /// Set when the floor exceeds the complete answer's ceiling: its size.
     pub(crate) over_budget: Option<usize>,
 }
 
@@ -280,11 +411,6 @@ impl Composed {
 }
 
 pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Composed {
-    compose_within(answer, budget.limit(), taught)
-}
-
-/// [`compose`] against a number of characters, so the proof can walk every limit.
-pub(crate) fn compose_within(answer: &Answer, limit: usize, taught: &BTreeSet<&str>) -> Composed {
     // A taught once-per-session layer is dropped: no layer, no omission
     // (table: taught_domain).
     let mut ranked: Vec<&Layer> = answer
@@ -300,7 +426,14 @@ pub(crate) fn compose_within(answer: &Answer, limit: usize, taught: &BTreeSet<&s
     // Suggestions are dropped before notes and details, so fill them last.
     // Within each group, tier first, then the cheaper layer;
     // the sort is stable, so ties keep declared order (table: rank_order).
-    ranked.sort_by_key(|layer| (layer.kind == Kind::Suggestion, layer.tier, layer.cost));
+    ranked.sort_by_key(|layer| {
+        (
+            layer.kind != Kind::Core,
+            layer.kind == Kind::Suggestion,
+            layer.tier,
+            layer.cost,
+        )
+    });
 
     // Only the best-ranked suggestion may ship (table: one_suggestion). The
     // later ones never fill, but each is named in the account with the call that
@@ -316,7 +449,10 @@ pub(crate) fn compose_within(answer: &Answer, limit: usize, taught: &BTreeSet<&s
     });
     // A layer outside the budget always ships and is charged; the limit bounds
     // the rest, which the prefix below fills.
-    let fillable = ranked.iter().filter(|layer| !layer.outside_budget).count();
+    let fillable = ranked
+        .iter()
+        .filter(|layer| !layer.outside_budget && layer.kind != Kind::Core)
+        .count();
 
     // The fill is a prefix of the eligible ranking, and the account of the
     // rest is paid for inside the limit (table: prefix_fill). The largest
@@ -327,12 +463,28 @@ pub(crate) fn compose_within(answer: &Answer, limit: usize, taught: &BTreeSet<&s
         let mut left_out = Vec::new();
         let mut taken = 0;
         let mut layers_cost = 0;
+        let mut pages = Vec::new();
+        let mut core_layers = Vec::new();
         for layer in &ranked {
-            if layer.outside_budget || taken < k {
-                if !layer.outside_budget {
+            let mandatory = layer.outside_budget || layer.kind == Kind::Core;
+            if mandatory || taken < k {
+                if !mandatory {
                     taken += 1;
                 }
-                layers_cost += layer.cost;
+                if layer.kind == Kind::Core {
+                    core_layers.push(*layer);
+                } else {
+                    layers_cost += if layer.items.is_some() {
+                        super::served_len(&json!({ layer.name: [] }))
+                    } else {
+                        layer.cost
+                    };
+                }
+                if let Some(page) = &layer.items {
+                    served.insert(layer.name.into(), json!([]));
+                    pages.push((*layer, page));
+                    continue;
+                }
                 match layer.slot {
                     Some(slot) => served
                         .entry(slot.to_string())
@@ -360,25 +512,59 @@ pub(crate) fn compose_within(answer: &Answer, limit: usize, taught: &BTreeSet<&s
         if !left_out.is_empty() {
             served.insert(LEFT_OUT_KEY.to_string(), account(&left_out, form));
         }
+        let account_cost = served
+            .get(LEFT_OUT_KEY)
+            .map_or(0, |body| super::served_len(&json!({ LEFT_OUT_KEY: body })));
+        for (layer, page) in pages {
+            let before = super::served_len(&Value::Object(served.clone()));
+            let ceiling = if layer.kind == Kind::Core {
+                budget.ceiling
+            } else {
+                budget
+                    .ceiling
+                    .min(before + budget.layers.saturating_sub(layers_cost + account_cost))
+            };
+            page.fit(layer.name, &mut served, ceiling);
+            if layer.kind != Kind::Core {
+                layers_cost +=
+                    super::served_len(&Value::Object(served.clone())).saturating_sub(before);
+            }
+        }
         // The core and the account as they stand, plus what each served layer
         // is charged: the charge the fill has always made, which is one
         // character over what a layer adds to an object.
         let mut bare = answer.core.clone();
+        for layer in core_layers {
+            let key = layer.slot.unwrap_or(layer.name);
+            bare.insert(key.into(), served[key].clone());
+            if let Some(page) = &layer.items {
+                for key in [page.not_shown, "past_the_end"] {
+                    if let Some(value) = served.get(key) {
+                        bare.insert(key.into(), value.clone());
+                    }
+                }
+            }
+        }
         if let Some(account) = served.get(LEFT_OUT_KEY) {
             bare.insert(LEFT_OUT_KEY.to_string(), account.clone());
         }
         let bare_len = super::served_len(&Value::Object(bare));
+        let actual = super::served_len(&Value::Object(served.clone()));
         (
             Value::Object(served),
             left_out,
-            bare_len + layers_cost,
-            bare_len,
+            if k == 0 {
+                actual
+            } else {
+                actual.max(bare_len + layers_cost)
+            },
+            layers_cost + account_cost,
         )
     };
     for k in (0..=fillable).rev() {
         for form in Form::RICHEST_FIRST {
-            let (served, left_out, len, _) = attempt(k, form);
-            if len <= limit {
+            let (served, left_out, len, layers_cost) = attempt(k, form);
+            if len <= budget.ceiling && layers_cost <= budget.layers {
                 return Composed {
                     served,
                     left_out,
@@ -392,30 +578,31 @@ pub(crate) fn compose_within(answer: &Answer, limit: usize, taught: &BTreeSet<&s
             }
         }
     }
-    // Only layers outside the budget overshoot: the core and the account fit, so
-    // serve them with everything bounded left out and name no overshoot
-    // (table: outside_the_budget).
-    for form in Form::RICHEST_FIRST {
-        let (served, left_out, _, bare_len) = attempt(0, form);
-        if bare_len <= limit {
-            return Composed {
-                served,
-                left_out,
-                form,
-                over_budget: None,
-            };
-        }
-    }
-    // Not even the floor fits: serve it anyway and say how big it is
-    // (table: core_over_budget).
-    let (mut served, left_out, floor, _) = attempt(0, Form::Floor);
-    if let Value::Object(served) = &mut served {
+    // Mandatory parts and the minimum account survive a tight layer allowance.
+    // A floor that also exceeds the answer ceiling says how big it is.
+    let (mut served, left_out, _, _) = attempt(0, Form::Floor);
+    let floor = super::served_len(&served);
+    let over_budget = (floor > budget.ceiling).then_some(floor);
+    if let (Some(_), Value::Object(served)) = (over_budget, &mut served) {
         served.insert(OVER_BUDGET_KEY.to_string(), json!(floor));
     }
     Composed {
         served,
         left_out,
         form: Form::Floor,
-        over_budget: Some(floor),
+        over_budget,
     }
+}
+
+/// Existing scalar clients supply a layer allowance. The complete answer still
+/// uses the one ceiling; dispatch can pass both limits through [`compose`].
+pub(crate) fn compose_within(answer: &Answer, layers: usize, taught: &BTreeSet<&str>) -> Composed {
+    compose(
+        answer,
+        Budget {
+            layers,
+            ..Budget::of_setting(false)
+        },
+        taught,
+    )
 }

@@ -564,7 +564,7 @@ fn compose_receipt(body: Value, notes: &[TeachingNote]) -> Composed {
 mod tests {
     use super::TeachingNote;
     use crate::CaptureArgs;
-    use crate::answer::compose::{LEAN_LIMIT, Tier};
+    use crate::answer::compose::{Budget, Tier};
     use crate::harness::*;
     use crate::memory::testing::*;
     use crate::memory::unlocks::OwedUnlock;
@@ -717,7 +717,8 @@ mod tests {
     #[test]
     fn a_compact_account_of_the_composer_keeps_its_marks_and_the_items() {
         let marks = json!([{"layer": "hint", "call": "recall"}]);
-        let compact = (0..LEAN_LIMIT)
+        let ceiling = Budget::of_setting(false).ceiling;
+        let compact = (ceiling - 400..=ceiling)
             .map(|pad| {
                 super::own_batch_receipt(a_merged_batch_receipt(marks.clone(), pad), Vec::new()).0
             })
@@ -1122,7 +1123,7 @@ mod tests {
         assert_eq!(served["hint"], "a hint", "{served}");
     }
 
-    /// **A first capture whose core and teaching pass the budget keeps its
+    /// **A first capture whose teaching passes the layer allowance keeps its
     /// teaching and carries no suggestion**: the budget bounds the suggestion,
     /// which drops and is named, and the teaching ships and is spent.
     #[tokio::test]
@@ -1133,7 +1134,7 @@ mod tests {
             .own_capture_receipt(
                 json!({
                     "address": "thing:delta#f1",
-                    "padding": "x".repeat(LEAN_LIMIT - 200),
+                    "padding": "x".repeat(Budget::of_setting(false).layers - 200),
                     "hint": "a hint"
                 }),
                 &caller,
@@ -1143,14 +1144,14 @@ mod tests {
                 vec![note(
                     "teaching:one",
                     "owner-test:one",
-                    &"taught ".repeat(30),
+                    &"taught ".repeat(420),
                     Tier::High,
                 )],
             )
             .await;
         assert_eq!(
             served["teaching"],
-            json!(["taught ".repeat(30)]),
+            json!(["taught ".repeat(420)]),
             "the teaching ships over the budget: {served}"
         );
         assert!(
@@ -1174,7 +1175,7 @@ mod tests {
     /// **A token-saving bot's receipt is composed at the strict limit.** Single
     /// writes are compacted afterwards, but a batch is not, so the owner's own
     /// answer is what the bot reads: the suggestion drops and is named, and a
-    /// core over the limit says so with `over_budget`, the size of what is left.
+    /// its core stays whole without being charged to the layer allowance.
     #[tokio::test]
     async fn a_token_saving_receipt_is_composed_at_the_strict_limit() {
         let jojobot = handler();
@@ -1185,7 +1186,7 @@ mod tests {
                     json!({
                         "address": "thing:delta#f1",
                         "padding": "x".repeat(300),
-                        "hint": "a hint"
+                        "hint": "a hint ".repeat(30)
                     }),
                     &the_caller(),
                     false,
@@ -1197,7 +1198,8 @@ mod tests {
             .await;
         assert!(served.get("hint").is_none(), "{served}");
         assert!(served["left_out"].to_string().contains("hint"), "{served}");
-        assert!(served["over_budget"].as_u64().is_some(), "{served}");
+        assert_eq!(served["padding"], "x".repeat(300));
+        assert!(served.get("over_budget").is_none(), "{served}");
     }
 
     /// **Steps come out by key, not by sentence.** Two keys share one sentence and
