@@ -270,9 +270,9 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    // An edit is decided over the State a writer holds, so the writes pass through a
-    // writer and the reads below ask the store under it.
-    let (memory, store) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
+        .await
+        .expect("the kinds are seeded");
 
     let homer = thing(&pool, "person:homer", "Homer").await;
     let marge = thing(&pool, "person:marge", "Marge").await;
@@ -280,6 +280,10 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
     let lisa = thing(&pool, "person:lisa", "Lisa").await;
     let nelson = thing(&pool, "person:nelson", "Nelson").await;
     let krusty = thing(&pool, "person:krusty", "Krusty").await;
+
+    // An edit is decided over the State a writer holds, so the writes pass through a
+    // writer and the reads below ask the store under it.
+    let (memory, store) = jojobot_adapters::testing::through_a_writer(&pool).await;
 
     let eats = say(&memory, &homer, "eats donuts", &[("mood", "happy")], 1).await;
     // A key whose value names another thing writes a link.
@@ -398,7 +402,7 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
         .await
         .expect("the declaration lands");
 
-    // Every write above went through the writer; the checks read the store itself.
+    // Claims and later changes went through the writer; the checks read the store itself.
     let memory = store;
     let read = memory.import_rows().await.expect("the reader reads");
     assert!(
