@@ -753,20 +753,39 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
             "a write of {text:?}"
         );
     }
-    for address in [
-        format!("{folded_collection}/1"),
-        format!("{folded_collection}/9"),
-        format!("{surviving_collection}/1"),
+    for (address, member) in [
+        (format!("{folded_collection}/1"), Some(&folded_member)),
+        (format!("{folded_collection}/9"), None),
+        (format!("{surviving_collection}/1"), Some(&folded_member)),
     ] {
         let text = format!("saw @{address} again");
         let scoped = known_among(&*provisioned, &[&text]).await.unwrap();
         assert_eq!(rendered(&text, &scoped), rendered(&text, &whole), "{text}");
         let scoped = roster_for(&*provisioned, &[&text]).await.unwrap();
-        let reference = roster_for_whole(&*provisioned, &[&text]).await.unwrap();
+        // The retired row path lost a merged collection's numbering and bound
+        // only its root. State resolves the member, or refuses the whole address.
+        let stored = member.map_or_else(
+            || text.clone(),
+            |member| format!("saw @#{} again", badge_of(member)),
+        );
         assert_eq!(
             resolved(&text, &scoped.known),
-            resolved(&text, &reference.known)
+            Ok(stored),
+            "a write of {text:?}"
         );
+        if member.is_none() {
+            let Some(jojobot_domain::memory::MemoryError::UnknownEntity { attempted, nearest }) =
+                jojobot_domain::memory::mention::refusal_for_text(&[&text], &scoped)
+            else {
+                panic!("the unheld member is refused")
+            };
+            assert_eq!(attempted, address);
+            assert!(
+                nearest
+                    .iter()
+                    .any(|offer| offer.handle.0 == format!("{folded_collection}/1"))
+            );
+        }
     }
     for (address, member) in [
         (format!("{collection}/2"), &second),

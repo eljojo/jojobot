@@ -316,6 +316,11 @@ async fn mentions_reader_keeps_a_merged_collection_row_beside_its_survivor() {
     let stored = mention::resolved(text, &roster.known).unwrap();
     let known = mention::known_among(&*memory, &[&stored]).await.unwrap();
     assert_eq!(mention::rendered(&stored, &known), "@work:delta");
+    let missing_text = "@topic:gamma/99";
+    let known = mention::known_among(&*memory, &[missing_text])
+        .await
+        .unwrap();
+    assert_eq!(mention::rendered(missing_text, &known), missing_text);
 }
 
 #[tokio::test]

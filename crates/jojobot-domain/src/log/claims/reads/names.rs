@@ -72,6 +72,7 @@ impl State {
             names.known = self.stored_listing();
             for entity in names.known.clone() {
                 if entity.archived.is_none()
+                    && entity.merged_into.is_none()
                     && self
                         .resolve(&entity.id.0)
                         .and_then(|object| self.numbers_by(object))
