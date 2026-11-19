@@ -1757,9 +1757,15 @@ async fn an_unknown_kind_of_the_ledgers_own_family_stops_the_first_write() {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let plain = DoltMemory::open(pool.clone());
-    let milhouse = thing(&plain, "person:milhouse", "Milhouse").await;
-    thing(&plain, "bot:sigma", "Sigma").await;
+    let milhouse = EntityId("person:milhouse".into());
+    for (handle, name) in [("person:milhouse", "Milhouse"), ("bot:sigma", "Sigma")] {
+        jojobot_adapters::testing::seed_entity_rows(
+            &pool,
+            NewEntity::new(EntityId(handle.into()), name, "fixture"),
+        )
+        .await
+        .expect("legacy entity rows");
+    }
     jojobot_adapters::testing::import_claims_now(&pool).await;
     let memory = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
     let _ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
