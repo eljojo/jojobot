@@ -224,7 +224,9 @@ pub fn prepare_rename(
     };
     let parent = request.parent.as_ref().map(|spelled| {
         state
-            .canonical_handle(&spelled.0)
+            .member_numbered(spelled)
+            .and_then(|object| state.handle(object))
+            .or_else(|| state.canonical_handle(&spelled.0))
             .unwrap_or_else(|| spelled.clone())
     });
     if from == to && unchanged(state, &entity, parent.as_ref()) {

@@ -355,6 +355,28 @@ fn a_member_cannot_move_out_after_its_number_is_taken_back() {
     );
 }
 
+#[test]
+fn a_numbered_parent_moves_the_thing_under_the_member() {
+    let mut state = numbered_source_world("person:bart", "Bart");
+    let request = RenameRequest {
+        parent: Some(id("bot:alpha/2")),
+        ..rename("person:homer", "person:homer")
+    };
+    assert_eq!(
+        state.member_numbered(request.parent.as_ref().unwrap()),
+        Some(&object("k-member"))
+    );
+    let events =
+        prepare_rename(&state, &[], &request).expect("the numbered parent admits the move");
+    for event in events {
+        apply(&mut state, &event);
+    }
+    assert_eq!(
+        state.entity(&id("person:homer")).unwrap().parent,
+        Some(id("person:bart"))
+    );
+}
+
 fn shapes(events: &[ClaimEvent]) -> Vec<&'static str> {
     events
         .iter()
