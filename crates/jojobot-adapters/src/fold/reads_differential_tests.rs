@@ -53,9 +53,10 @@ async fn a_graph_with_mentions() -> (Arc<dyn Memory>, Reads, Vec<EntityId>, Fact
     let claim = port
         .capture(NewFact {
             details: Some("checks @pet:santas-little-helper".into()),
-            sets: [("selector".into(), "owner = pet:santas-little-helper".into())]
+            fields: [("selector".into(), "owner = pet:santas-little-helper".into())]
                 .into_iter()
                 .collect(),
+            sets: ["selector".into()].into_iter().collect(),
             ..NewFact::about(
                 homer.clone(),
                 "feeds @pet:santas-little-helper at dusk",
@@ -362,7 +363,8 @@ async fn reads_keys_holding_matches_the_port() {
     use jojobot_domain::memory::filter::Test;
     let (port, reads, things, _) = a_graph_with_dependents().await;
     let mut selection = NewFact::about(things[0].clone(), "holds a selection", day());
-    selection.sets.insert("rating".into(), "7".into());
+    selection.fields.insert("rating".into(), "7".into());
+    selection.sets.insert("rating".into());
     port.capture(selection)
         .await
         .expect("captures selection")
@@ -387,7 +389,8 @@ async fn reads_keys_holding_matches_the_port() {
 async fn reads_backing_matches_the_rendered_port() {
     let (port, reads, things, _) = a_graph_with_mentions().await;
     let mut claim = NewFact::about(things[0].clone(), "keeps a rating", day());
-    claim.sets.insert("rating".into(), "7".into());
+    claim.fields.insert("rating".into(), "7".into());
+    claim.sets.insert("rating".into());
     claim.details = Some("checks @pet:santas-little-helper".into());
     port.capture(claim)
         .await
@@ -412,7 +415,8 @@ async fn reads_ordered_first_k_matches_the_port() {
     use jojobot_domain::memory::{filter::Direction, types::ValueType};
     let (port, reads, things, _) = a_graph_with_mentions().await;
     let mut claim = NewFact::about(things[0].clone(), "keeps a rating", day());
-    claim.sets.insert("rating".into(), "7".into());
+    claim.fields.insert("rating".into(), "7".into());
+    claim.sets.insert("rating".into());
     port.capture(claim)
         .await
         .expect("captures rating")
@@ -480,14 +484,16 @@ async fn reads_numbering_matches_the_port_with_a_taken_back_number() {
     let root = &things[0];
     let child = EntityId("thing:alpha".into());
     let mut founding = NewFact::about(root.clone(), "numbers the collection", day());
-    founding.sets.insert("numbers_by".into(), "rank".into());
+    founding.fields.insert("numbers_by".into(), "rank".into());
+    founding.sets.insert("numbers_by".into());
     port.capture(founding)
         .await
         .expect("founds")
         .written()
         .expect("lands");
     let mut first = NewFact::about(child.clone(), "holds the first number", day());
-    first.sets.insert("rank".into(), "7".into());
+    first.fields.insert("rank".into(), "7".into());
+    first.sets.insert("rank".into());
     let first = port
         .capture(first)
         .await
@@ -498,7 +504,8 @@ async fn reads_numbering_matches_the_port_with_a_taken_back_number() {
         .await
         .expect("takes back number");
     let mut second = NewFact::about(child.clone(), "holds another number", day());
-    second.sets.insert("rank".into(), "3".into());
+    second.fields.insert("rank".into(), "3".into());
+    second.sets.insert("rank".into());
     port.capture(second)
         .await
         .expect("numbers again")
