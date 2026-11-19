@@ -291,7 +291,8 @@ async fn the_single_forms_are_unchanged_and_a_batch_past_the_cap_is_refused() {
 /// A refused item leaves no partial list; repairing its target lets the whole call land once.
 #[tokio::test]
 async fn sealed_batch_story_a_refused_item_leaves_no_entries_and_the_same_id_writes_all_once() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+    let story = Story::begin("bot:gamma").await;
+    let s = story.session().await.asking_whole();
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     let call = json!({"subject": "list:packing", "provenance": "testimony",
                       "request_id": "pack-2",
