@@ -784,6 +784,13 @@ mod tests {
         )
         .await;
         assert_eq!(single["status"], "blocked", "{single}");
+        assert!(
+            single["how_to_proceed"]
+                .as_str()
+                .unwrap()
+                .contains("overlay_name"),
+            "the refusal identifies the protected key: {single}"
+        );
         let grouped = served(
             &jojobot,
             "capture",
@@ -796,6 +803,13 @@ mod tests {
         assert_eq!(
             grouped["status"], "blocked",
             "grouped captures must keep Provisioned's overlay-key guard: {grouped}"
+        );
+        assert!(
+            grouped["how_to_proceed"]
+                .as_str()
+                .unwrap()
+                .contains("overlay_name"),
+            "a generic bulk refusal is not the overlay-key guard: {grouped}"
         );
         assert!(
             jojobot
@@ -865,26 +879,28 @@ mod tests {
             "edges": sections.iter().map(|section| document::record_fields(section, "V")[document::EDGES].clone()).collect::<Vec<_>>(),
         }).to_string();
         let section = &sections[0];
+        let mut new = NewFact::about(
+            EntityId("document:alpha".into()),
+            section.first_line.clone(),
+            jiff::civil::Date::constant(2026, 11, 18),
+        );
+        new.details = Some(section.body.clone());
+        new.fields = document::record_fields(section, &orders[0]);
+        new.session = Some(TEST_SID.into());
+        // The former put writer sent computed section fields straight to the
+        // memory port. The public capture door correctly refuses those fields.
         let first = jojobot_domain::request::within(
             scope,
-            jojobot_domain::request::armed_part(
-                "chunk-0",
-                Some(plan),
-                capture_ok(
-                    &jojobot,
-                    CaptureArgs {
-                        details: Some(section.body.clone()),
-                        fields: Some(document::record_fields(section, &orders[0])),
-                        ..capture_args("document:alpha", &section.first_line)
-                    },
-                ),
-            ),
+            jojobot_domain::request::armed_part("chunk-0", Some(plan), jojobot.memory.capture(new)),
         )
-        .await;
+        .await
+        .unwrap()
+        .written()
+        .expect("the former section writer lands its first chunk");
         drop(flight);
         let parts = ledger
             .parts(
-                &EntityId("bot:gamma".into()),
+                &jojobot.registry.lookup_key(TEST_SID).unwrap().bot,
                 &RequestId::parse("legacy-document-alpha").unwrap(),
             )
             .await
@@ -892,7 +908,7 @@ mod tests {
         assert_eq!(parts.len(), 1, "{parts:?}");
         assert_eq!(parts[0].part, "chunk-0");
         let landed: serde_json::Value = serde_json::from_str(&parts[0].recorded.landed).unwrap();
-        assert_eq!(landed["address"], first["address"]);
+        assert_eq!(landed["address"], first.address().to_string());
         let before = jojobot
             .memory
             .recall(&EntityId("document:alpha".into()))
@@ -919,7 +935,7 @@ mod tests {
     async fn sealed_batch_same_request_returns_the_first_receipt_for_both_doors() {
         let (jojobot, ledger) = handler_with_ledger();
         ensure(&jojobot, "list:alpha").await;
-        ensure(&jojobot, "document:alpha").await;
+        ensure(&jojobot, "document:beta").await;
         for (verb, subject, args) in [
             (
                 "capture",
@@ -931,9 +947,9 @@ mod tests {
             ),
             (
                 "put_document",
-                "document:alpha",
+                "document:beta",
                 serde_json::json!({
-                    "document": "document:alpha", "markdown": "# Alpha\n\nfirst\n\n# Beta\n\nsecond\n\n# Gamma\n\nthird\n",
+                    "document": "document:beta", "markdown": "# Alpha\n\nfirst\n\n# Beta\n\nsecond\n\n# Gamma\n\nthird\n",
                     "request_id": "document-alpha",
                 }),
             ),
@@ -961,7 +977,7 @@ mod tests {
             assert_eq!(orders.len(), 3, "each item has its own place");
             let parts = jojobot_domain::request::Requests::parts(
                 &*ledger,
-                &EntityId("bot:gamma".into()),
+                &jojobot.registry.lookup_key(TEST_SID).unwrap().bot,
                 &jojobot_domain::request::RequestId::parse(args["request_id"].as_str().unwrap())
                     .unwrap(),
             )
@@ -1011,7 +1027,7 @@ mod tests {
         assert_eq!(cut["wrote"], true, "{cut}");
         let parts = jojobot_domain::request::Requests::parts(
             &*ledger,
-            &EntityId("bot:gamma".into()),
+            &healthy.registry.lookup_key(TEST_SID).unwrap().bot,
             &jojobot_domain::request::RequestId::parse("ending-alpha").unwrap(),
         )
         .await

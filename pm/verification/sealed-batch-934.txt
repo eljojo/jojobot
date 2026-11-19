@@ -1,7 +1,7 @@
 Draft, not for review
 
 Base: 7fd349c512704244470697fc88d070d4e103ef81
-Push branch: dev-sol2-sealed-batch-934-work-r1
+Push branch: dev-sol2-sealed-batch-934-work-r2
 Provisional production net: -49 lines versus the -406 forecast.
 The estimate excludes inline tests and testing paths. It is not an acceptance measurement.
 
@@ -36,10 +36,13 @@ sealed_batch_a_legacy_document_chunk_receipt_blocks_duplicate_replay
 The overlay case travels through tools/call and Mentioning over Provisioned.
 It first checks that single capture refuses overlay_name. It then expects
 the grouped call to refuse and leave no entries. A plain group must still land.
-The current generated bulk forwarding has no Provisioned overlay-key check.
+Provisioned currently inherits the port's default bulk refusal. The grouped
+refusal must identify overlay_name, as single capture does; a generic refusal
+cannot pass this guard case. The plain-group control must also succeed.
 
 The legacy case obtains a scope from begin_request and stores a real chunk-0
-part through the single capture writer with a document section's own fields.
+part through the memory port with a document section's own fields, as the
+former put writer did. It does not send computed fields through public capture.
 It verifies the ledger's part name and returned address. An existing anchor
 and explicit after address keep the independent nonempty-document guard from
 masking the missing legacy receipt barrier. The resend goes through tools/call
@@ -68,6 +71,32 @@ CI runtime red for both new guard cases, then fixes and runtime green.
 Sabotage and independent controls for the grouped-write rules.
 Served-text snapshot regeneration, final targeted checks, complete cold review,
 one non-author review and the release gates. No final test or sabotage claim.
+
+Targeted run 6029, original draft 201c5fe935
+Artifact 41792: bar-logs-targeted/narrow-jojobot-mcp.log.
+Runtime: FAILED, 5 passed; 4 failed; 1938 filtered; 1.10s.
+Passed: late-section refusal, list store refusal, real-writer refusal,
+refused-item due preservation and store-error due preservation.
+
+The four failures did not prove the two missing guards:
+- Legacy setup failed at public capture's computed edges guard before its
+  chunk receipt existed. The fixture now calls the former memory-port path.
+- Provisioned refused every bulk call through the trait default. The forged
+  call was blocked for that reason; the plain-group control failed. The guard
+  assertion now checks that the refusal identifies overlay_name as well.
+- Same-request replay used list:alpha and document:alpha in one store. The
+  second entity never existed because the same-name screen refused it. The
+  document now uses beta. This was a fixture failure, not a production replay
+  regression and not a red-first receipt proof.
+- Due-clear replay read parts for bot:gamma although seeded_registry writes
+  as bot:otto. The query returned an empty list. Ledger queries now use the
+  registry's actual caller. This was a fixture failure, not a production
+  due-clear regression and not a red-first companion proof.
+
+Lint failed at capture_answered (20416 bytes) and capture_batch (18784 bytes).
+Their callers now pin those futures in a box. CI must verify the resulting
+sizes. Both guard fixes remain absent in the corrected draft; a new targeted
+run must reach their intended assertions before implementation continues.
 
 Growth reasons
 The bulk port adds native transaction grouping and provisional State reads;
