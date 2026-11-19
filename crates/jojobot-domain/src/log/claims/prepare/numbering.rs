@@ -22,9 +22,8 @@ fn handle(state: &State, object: &ObjectId) -> EntityId {
         .unwrap_or_else(|| EntityId(object.0.clone()))
 }
 
-/// **A container read as a collection numbering by `key`**: every object under
-/// it with what it holds under the key. The numbers issued and taken back ride
-/// on one member that holds nothing, because no member owns them.
+/// The capture view needs global reservations. A move uses
+/// `collection_for_move` to keep each reservation with its member.
 pub(super) fn collection(
     state: &State,
     declared: &[DeclaredType],
@@ -50,6 +49,41 @@ pub(super) fn collection(
         key: key.to_string(),
         members,
     }
+}
+
+/// **A container read as a collection numbering by `key`**: every object under
+/// it with what it holds under the key. A number taken back stays with the
+/// member that carried it; any unplaced issued number stays reserved at the root.
+pub(super) fn collection_for_move(
+    state: &State,
+    declared: &[DeclaredType],
+    container: &ObjectId,
+    key: &str,
+) -> Numbered {
+    let fields = state
+        .members_below(container)
+        .iter()
+        .map(|member| (handle(state, member), state.fields(member, declared)))
+        .collect();
+    let collection = handle(state, container);
+    let all = state.listing();
+    let retired =
+        super::super::reads_handle::retired_numbers_in(state, container, &collection, key, &all);
+    let unheld = state.issued_unheld(container, key);
+    let mut scope = crate::memory::numbered::numbered_by(&collection, key, &all, &fields, &retired);
+    let mut owned = BTreeSet::new();
+    for member in &mut scope.members {
+        // Held numbers use the live-value guard. The reserved set stays exactly
+        // the set the State issued and nobody holds now.
+        member.retired.retain(|number| unheld.contains(number));
+        owned.extend(member.retired.iter().copied());
+    }
+    scope.members.push(Member {
+        handle: collection,
+        value: None,
+        retired: unheld.difference(&owned).copied().collect(),
+    });
+    scope
 }
 
 /// The thing as it stands once the write has landed: what it holds now, with

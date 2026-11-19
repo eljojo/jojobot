@@ -1,4 +1,6 @@
-use super::super::super::tests::{apply, body, claim, created, day, object, replay, write};
+use super::super::super::tests::{
+    apply, archived, body, claim, created, day, object, replay, write,
+};
 use super::super::super::{ClaimEvent, KindId, State};
 use super::{RenameRequest, prepare_rename};
 use crate::log::claims::Declined;
@@ -325,6 +327,32 @@ fn a_numbered_source_faces_its_members_role_ownership_guard() {
     };
     assert_eq!(request.check_context(&state, &[]), Err(expected.clone()));
     assert_eq!(refused(&state, &request), expected);
+}
+
+#[test]
+fn a_member_cannot_move_out_after_its_number_is_taken_back() {
+    let mut state = numbered_source_world("person:bart", "Bart");
+    apply(&mut state, &archived("r-number", "f1", "k-member"));
+    assert!(
+        !state
+            .fields(&object("k-member"), &[])
+            .contains_key("number")
+    );
+    assert!(state.number_issued(&object("k-alpha"), "number", 2));
+    let request = RenameRequest {
+        parent: Some(id("person:homer")),
+        ..rename("person:bart", "person:bart")
+    };
+    assert_eq!(
+        refused(&state, &request),
+        MemoryError::NumberFreed {
+            collection: "bot:alpha".into(),
+            key: "number".into(),
+            number: 2,
+            holder: "person:bart".into(),
+            taken_back: true,
+        }
+    );
 }
 
 fn shapes(events: &[ClaimEvent]) -> Vec<&'static str> {

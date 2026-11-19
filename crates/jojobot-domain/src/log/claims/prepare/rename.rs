@@ -374,7 +374,7 @@ fn reparent_numbers(
     // A collection is judged once, and the chain marks it even when a touched
     // thing already brought its scope in.
     let add = |container: &ObjectId, key: &str, chain: bool, reach: &mut Reach| {
-        let scope = numbering::collection(state, declared, container, key);
+        let scope = numbering::collection_for_move(state, declared, container, key);
         if chain {
             reach.chain.insert(scope.collection.clone());
         }

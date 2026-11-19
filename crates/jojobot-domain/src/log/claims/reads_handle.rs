@@ -644,7 +644,7 @@ fn numbered_scope_in(
     collection: &EntityId,
     all: &[Entity],
 ) -> Result<Option<memory::numbered::Numbered>, MemoryError> {
-    use memory::numbered::{self, Retired};
+    use memory::numbered;
     let found = state
         .resolved_entity(collection)
         .ok_or_else(|| state.unknown_entity(collection))?;
@@ -664,6 +664,34 @@ fn numbered_scope_in(
         return Ok(None);
     };
     let mut fields = std::collections::BTreeMap::from([(collection.clone(), held)]);
+    for member in numbered::descendants(collection, all) {
+        let object = state
+            .resolve(&member.id.0)
+            .ok_or_else(|| declined(&member.id))?;
+        if state.was_merged(object) || state.holds_a_lease(object) {
+            return Err(declined(&member.id));
+        }
+        if let Some(value) = fields_in(state, object, &declared)?.get(&key) {
+            fields.insert(
+                member.id.clone(),
+                std::collections::BTreeMap::from([(key.clone(), value.clone())]),
+            );
+        }
+    }
+    let retired = retired_numbers_in(state, object, collection, &key, all);
+    Ok(numbered::collection_of(collection, all, &fields, &retired))
+}
+
+/// A taken-back number stays with its member while that member stays in the
+/// collection. Both reads and move admission need its founding and parent history.
+pub(super) fn retired_numbers_in(
+    state: &State,
+    object: &ObjectId,
+    collection: &EntityId,
+    key: &str,
+    all: &[Entity],
+) -> memory::numbered::Retired {
+    use memory::numbered::{self, Retired};
     let mut retired = Retired::default();
     let founded = state.key_history(object, numbered::NUMBERS_BY);
     retired.founded.insert(
@@ -679,17 +707,8 @@ fn numbered_scope_in(
     for member in numbered::descendants(collection, all) {
         let object = state
             .resolve(&member.id.0)
-            .ok_or_else(|| declined(&member.id))?;
-        if state.was_merged(object) || state.holds_a_lease(object) {
-            return Err(declined(&member.id));
-        }
-        if let Some(value) = fields_in(state, object, &declared)?.get(&key) {
-            fields.insert(
-                member.id.clone(),
-                std::collections::BTreeMap::from([(key.clone(), value.clone())]),
-            );
-        }
-        let writes = state.key_history(object, &key);
+            .expect("a listed member is bound");
+        let writes = state.key_history(object, key);
         let taken = numbered::retired_numbers(writes.iter().map(|write| {
             (
                 write.fact.to_string(),
@@ -701,12 +720,12 @@ fn numbered_scope_in(
         if !taken.is_empty() {
             retired.taken_back.insert(
                 member.id.clone(),
-                std::collections::BTreeMap::from([(key.clone(), taken)]),
+                std::collections::BTreeMap::from([(key.to_string(), taken)]),
             );
             numbered_versions_in(state, &member.id, collection, all, &mut retired);
         }
     }
-    Ok(numbered::collection_of(collection, all, &fields, &retired))
+    retired
 }
 
 fn numbered_versions_in(
