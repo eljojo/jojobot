@@ -738,6 +738,15 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
         let reference = roster_for_whole(&*provisioned, &[text.as_str()])
             .await
             .expect("the whole roster");
+        if text == &format!("saw @{renamed} again") {
+            // The State resolves a former handle at write time; the retired
+            // listing path left it as text. Pin the permanent id instead.
+            assert_eq!(
+                resolved(text, &scoped.known),
+                Ok(format!("saw @#{} again", badge_of(&new_name)))
+            );
+            continue;
+        }
         assert_eq!(
             resolved(text, &scoped.known),
             resolved(text, &reference.known),

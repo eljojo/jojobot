@@ -71,10 +71,11 @@ impl State {
                 .collect();
             names.known = self.stored_listing();
             for entity in names.known.clone() {
-                if self
-                    .resolve(&entity.id.0)
-                    .and_then(|object| self.numbers_by(object))
-                    .is_some()
+                if entity.archived.is_none()
+                    && self
+                        .resolve(&entity.id.0)
+                        .and_then(|object| self.numbers_by(object))
+                        .is_some()
                 {
                     names.known.push(Entity {
                         id: EntityId(format!("{}/#", entity.id)),
@@ -148,7 +149,7 @@ impl State {
                 .resolve(&container.id.0)
                 .and_then(|object| self.numbers_by(object))
                 .is_some();
-            if numbers {
+            if numbers && container.archived.is_none() {
                 // Keep both the current collection and the spelling the text used:
                 // an unheld number after a former or nested address is still a number.
                 for spelling in [&container.id, &handle] {
