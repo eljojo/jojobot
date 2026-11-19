@@ -272,3 +272,87 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         "the prose keeps its mention: {marge:?}"
     );
 }
+
+async fn a_graph_with_dependents() -> (Arc<dyn Memory>, Reads, Vec<EntityId>, FactAddress) {
+    let (port, reads, things, source) = a_graph_with_mentions().await;
+    let mut derived = NewFact::about(things[1].clone(), "checks @pet:santas-little-helper", day());
+    derived.derived_from = Some(source.clone());
+    derived.fields.insert("about".into(), things[2].to_string());
+    port.capture(derived)
+        .await
+        .expect("captures dependent")
+        .written()
+        .expect("lands");
+    let mut child = NewEntity::new(EntityId("thing:alpha".into()), "Alpha", "user-named");
+    child.parent = Some(things[0].clone());
+    port.add_entity(child)
+        .await
+        .expect("adds child")
+        .written()
+        .expect("lands");
+    (port, reads, things, source)
+}
+
+#[tokio::test]
+async fn reads_built_on_matches_the_rendered_port() {
+    let (port, reads, _, source) = a_graph_with_dependents().await;
+    let expected = port.built_on(&source).await.expect("port built_on");
+    assert!(!expected.is_empty());
+    let actual = reads.built_on(&source).await.expect("Reads built_on");
+    assert_eq!(actual, expected);
+    assert!(
+        actual
+            .iter()
+            .any(|fact| fact.content.contains("@pet:santas-little-helper"))
+    );
+}
+
+#[tokio::test]
+async fn reads_referring_to_matches_the_rendered_port() {
+    let (port, reads, things, _) = a_graph_with_dependents().await;
+    let expected = port
+        .referring_to(&things[2])
+        .await
+        .expect("port referring_to");
+    assert!(!expected.is_empty());
+    let actual = reads
+        .referring_to(&things[2])
+        .await
+        .expect("Reads referring_to");
+    assert_eq!(actual, expected);
+    assert!(
+        actual
+            .iter()
+            .any(|fact| fact.content.contains("@pet:santas-little-helper"))
+    );
+}
+
+#[tokio::test]
+async fn reads_children_matches_the_port() {
+    let (port, reads, things, _) = a_graph_with_dependents().await;
+    let expected = port.children(&things[0]).await.expect("port children");
+    assert_eq!(expected, vec![EntityId("thing:alpha".into())]);
+    assert_eq!(
+        reads.children(&things[0]).await.expect("Reads children"),
+        expected
+    );
+}
+
+#[tokio::test]
+async fn reads_keys_holding_matches_the_port() {
+    use jojobot_domain::memory::filter::Test;
+    let (port, reads, things, _) = a_graph_with_dependents().await;
+    let test = Test::Equals("Homer".into());
+    let expected = port
+        .keys_holding("name", &test, None)
+        .await
+        .expect("port keys_holding");
+    assert_eq!(expected, vec![things[0].clone()]);
+    assert_eq!(
+        reads
+            .keys_holding("name", &test, None)
+            .await
+            .expect("Reads keys_holding"),
+        expected
+    );
+}

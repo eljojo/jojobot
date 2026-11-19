@@ -77,25 +77,56 @@ impl Reads {
         })?
     }
 
+    pub async fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
+        memory::validate_subject(&source.home)?;
+        self.at(|state| rendered_facts(state, state.built_on(source)))?
+    }
+
+    pub async fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
+        memory::validate_subject(target)?;
+        self.at(|state| rendered_facts(state, state.referring(target)))?
+    }
+
+    pub async fn children(&self, parent: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
+        memory::validate_subject(parent)?;
+        self.at(|state| {
+            let found = state
+                .resolved_entity(parent)
+                .ok_or_else(|| state.unknown_entity(parent))?;
+            let all = state.stored_listing();
+            let mut children: Vec<EntityId> = memory::children_in(&all, &found.id)
+                .into_iter()
+                .map(|child| child.id.clone())
+                .collect();
+            children.sort();
+            Ok(children)
+        })?
+    }
+
+    pub async fn keys_holding(
+        &self,
+        key: &str,
+        test: &memory::filter::Test,
+        kind: Option<memory::EntityKind>,
+    ) -> Result<Vec<EntityId>, MemoryError> {
+        self.at(|state| {
+            if !state.declined_among(kind).is_empty() {
+                return Err(MemoryError::Store(
+                    "the State declines a thing in the key selection".into(),
+                ));
+            }
+            Ok(state.keys_holding(key, test, kind))
+        })?
+    }
+
     /// **The claims on a thing, as a reader is served them.**
     pub async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         self.served(subject, |state, object, declared| {
-            let mut facts = state
+            let facts = state
                 .document_scan(object, declared)
                 .ok_or_else(|| declined(subject))?
                 .facts;
-            if facts.is_empty() {
-                return Ok(facts);
-            }
-            let texts: Vec<&str> = facts
-                .iter()
-                .flat_map(|fact| mention::fact_texts(fact, declared))
-                .collect();
-            let known = known_among(state, &texts)?;
-            for fact in &mut facts {
-                mention::render_fact_for_reader(fact, &known, declared);
-            }
-            Ok(facts)
+            rendered_facts(state, facts)
         })
     }
 
@@ -372,6 +403,22 @@ impl Reads {
             Ok(versions)
         })
     }
+}
+
+fn rendered_facts(state: &State, mut facts: Vec<Fact>) -> Result<Vec<Fact>, MemoryError> {
+    if facts.is_empty() {
+        return Ok(facts);
+    }
+    let declared = state.declared_types_shared();
+    let texts: Vec<&str> = facts
+        .iter()
+        .flat_map(|fact| mention::fact_texts(fact, &declared))
+        .collect();
+    let known = known_among(state, &texts)?;
+    for fact in &mut facts {
+        mention::render_fact_for_reader(fact, &known, &declared);
+    }
+    Ok(facts)
 }
 
 /// **A thing's fields as `fields` serves them**: an expression unbound.
