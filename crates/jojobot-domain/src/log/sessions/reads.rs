@@ -1,0 +1,519 @@
+//! Family reads expose permanent owners. Address resolution belongs to the caller's graph join.
+
+use super::{State, Unreadable, UsageKey, Verifier, Window};
+use crate::log::{ObjectId, RunId, SessionCardId};
+use crate::session::{
+    EntryId, JournalEntry, MINTED_NOTE_KEPT, RetiredBy, SessionError, SessionState,
+    history::{ChangeKind, SessionChange, Wording},
+};
+use crate::usage::{CallOutcome, Reset};
+use jiff::Timestamp;
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetiredVerifier {
+    pub verifier: Verifier,
+    pub by: RetiredBy,
+    pub at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyTrail {
+    pub retired: Option<RetiredVerifier>,
+    pub taken_at: Option<Timestamp>,
+    pub displaced_by: Option<RunId>,
+}
+
+/// An internal read model, deliberately not a serde response containing verifiers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    pub run: RunId,
+    pub id: SessionCardId,
+    pub bot: ObjectId,
+    pub agent: Option<String>,
+    pub focus: String,
+    pub started_at: Timestamp,
+    pub state: SessionState,
+    pub entries: Vec<JournalEntry>,
+    pub timezone: Option<String>,
+    pub started_on: Option<jiff::civil::Date>,
+    pub stated_day: Option<jiff::civil::Date>,
+    pub served_chars: u64,
+    pub window: Window,
+    pub charter_told_at: Option<Timestamp>,
+    pub key_trail: KeyTrail,
+}
+
+impl Run {
+    pub fn last_beat(&self) -> Timestamp {
+        crate::session::history::last_beat(
+            self.started_at,
+            self.entries.iter().map(|e| (e.at, e.touched)),
+        )
+    }
+    pub fn closing_entry(&self) -> Option<&JournalEntry> {
+        self.entries.iter().rev().find(|e| e.closing).or_else(|| {
+            self.entries
+                .iter()
+                .rev()
+                .find(|e| e.closing_focus.is_some())
+        })
+    }
+    pub fn wrapped_at(&self) -> Timestamp {
+        self.closing_entry()
+            .map_or_else(|| self.last_beat(), |e| e.at)
+    }
+    pub fn takes_writes(&self) -> bool {
+        self.state == SessionState::Active
+            || (self.state == SessionState::Wrapped && matches!(self.window, Window::Open(_)))
+    }
+    pub fn window_lapsed_at(&self, now: Timestamp) -> bool {
+        self.state == SessionState::Wrapped
+            && self.window != Window::Closed
+            && self
+                .wrapped_at()
+                .checked_add(jiff::SignedDuration::from_hours(
+                    crate::session::WRAP_WINDOW_HOURS,
+                ))
+                .is_ok_and(|end| now >= end)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Summary {
+    pub run: RunId,
+    pub id: SessionCardId,
+    pub bot: ObjectId,
+    pub focus: String,
+    pub started_at: Timestamp,
+    pub started_on: Option<jiff::civil::Date>,
+    pub state: SessionState,
+    pub entry_count: usize,
+    pub last_beat: Timestamp,
+    pub served_chars: u64,
+    pub compactions: u64,
+    pub served_set_back: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Totals {
+    pub run: RunId,
+    pub bot: ObjectId,
+    pub started_at: Timestamp,
+    pub started_on: Option<jiff::civil::Date>,
+    pub served_chars: u64,
+    pub resets: Vec<Reset>,
+    pub dated_from: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyView {
+    pub run: RunId,
+    pub bot: ObjectId,
+    pub verifier: Verifier,
+    pub minted_at: Timestamp,
+    pub zone: Option<String>,
+    pub day: Option<jiff::civil::Date>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharterNotice {
+    pub by: ObjectId,
+    pub at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageCount {
+    pub key: UsageKey,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunCount {
+    pub run: RunId,
+    pub verb: String,
+    pub outcome: CallOutcome,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServedDay {
+    pub run: RunId,
+    pub card: SessionCardId,
+    pub bot: ObjectId,
+    pub day: jiff::civil::Date,
+    pub chars: u64,
+}
+
+pub(super) fn missing(run: &RunId) -> SessionError {
+    SessionError::UnknownSession {
+        attempted: run.0.clone(),
+    }
+}
+
+pub fn session(state: &State, run: &RunId) -> Result<Run, SessionError> {
+    let row = state.runs.get(run).ok_or_else(|| missing(run))?;
+    let key = state.keys.get(run);
+    Ok(Run {
+        run: run.clone(),
+        id: row.started.card.clone(),
+        bot: row.started.bot.clone(),
+        agent: row.agent.clone(),
+        focus: row.started.focus.clone(),
+        started_at: row.started.started_at,
+        state: row.state,
+        entries: row.entries.clone(),
+        timezone: row.started.timezone.clone(),
+        started_on: row.started.started_on,
+        stated_day: row.stated_day,
+        served_chars: state.total(run).map_err(|e| SessionError::Unreadable {
+            what: e.to_string(),
+        })?,
+        window: row.window.clone(),
+        charter_told_at: row.charter_told,
+        key_trail: KeyTrail {
+            retired: key
+                .and_then(|k| k.retired.as_ref())
+                .map(|(verifier, by, at)| RetiredVerifier {
+                    verifier: verifier.clone(),
+                    by: *by,
+                    at: *at,
+                }),
+            taken_at: key.and_then(|k| k.taken_at),
+            displaced_by: row.displaced_by.clone(),
+        },
+    })
+}
+
+pub fn session_by_card(state: &State, card: &SessionCardId) -> Result<Run, SessionError> {
+    crate::session::validate_session_id(&crate::session::SessionId(card.0.clone()))?;
+    let run = state
+        .cards
+        .get(card)
+        .ok_or_else(|| SessionError::UnknownSession {
+            attempted: card.0.clone(),
+        })?;
+    session(state, run)
+}
+
+/// A card identity takes precedence over an equal public run name.
+pub fn run_named(state: &State, name: &str) -> Result<Option<Run>, SessionError> {
+    let run = state
+        .cards
+        .get(&SessionCardId(name.into()))
+        .cloned()
+        .unwrap_or_else(|| RunId(name.into()));
+    if state.runs.contains_key(&run) {
+        session(state, &run).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+fn ordered(state: &State) -> Vec<(&RunId, &super::state::Row)> {
+    let mut rows: Vec<_> = state.runs.iter().collect();
+    rows.sort_by(|(_, a), (_, b)| {
+        (b.started.started_at, &b.started.card).cmp(&(a.started.started_at, &a.started.card))
+    });
+    rows
+}
+
+pub fn all_sessions(state: &State) -> Result<Vec<Run>, SessionError> {
+    ordered(state)
+        .iter()
+        .map(|(r, _)| session(state, r))
+        .collect()
+}
+
+pub fn sessions_of(state: &State, bot: &ObjectId) -> Result<Vec<Run>, SessionError> {
+    ordered(state)
+        .iter()
+        .filter(|(_, row)| &row.started.bot == bot)
+        .map(|(r, _)| session(state, r))
+        .collect()
+}
+
+/// Hashes and wrap verifiers never enter the public history projection.
+pub fn session_history(state: &State, run: &RunId) -> Result<Vec<SessionChange>, SessionError> {
+    let row = state.runs.get(run).ok_or_else(|| missing(run))?;
+    let mut records: Vec<_> = row
+        .history
+        .iter()
+        .map(|h| SessionChange {
+            ordinal: h.ordinal as usize,
+            changed: h.kind.as_deref().and_then(ChangeKind::from_token),
+            value: h.value.clone(),
+            written_at: h.at,
+        })
+        .collect();
+    records.extend(
+        state
+            .unreadable
+            .iter()
+            .filter(|u| &u.run == run)
+            .map(|u| SessionChange {
+                ordinal: u.ordinal as usize,
+                changed: None,
+                value: None,
+                written_at: u.at,
+            }),
+    );
+    records.sort_by_key(|h| h.ordinal);
+    Ok(records)
+}
+
+pub fn journal_history(
+    state: &State,
+    run: &RunId,
+    entry: &EntryId,
+) -> Result<Vec<Wording>, SessionError> {
+    let row = state.runs.get(run).ok_or_else(|| missing(run))?;
+    Ok(row
+        .wordings
+        .get(entry)
+        .into_iter()
+        .flatten()
+        .map(|w| Wording {
+            revision: w.ordinal as usize,
+            text: w.text.clone(),
+            touched: w.touched,
+            written_at: w.at,
+        })
+        .collect())
+}
+
+/// A summary never clones journal text.
+pub fn summaries_of(state: &State, bot: &ObjectId) -> Result<Vec<Summary>, SessionError> {
+    ordered(state)
+        .into_iter()
+        .filter(|(_, row)| &row.started.bot == bot)
+        .map(|(run, row)| {
+            let resets =
+                crate::session::resets_of(&session_history(state, run)?, row.started.started_on);
+            let set_back = resets
+                .iter()
+                .try_fold(0u64, |n, r| n.checked_add(r.total))
+                .ok_or_else(|| SessionError::Unreadable {
+                    what: "served resets overflow".into(),
+                })?;
+            Ok(Summary {
+                run: run.clone(),
+                id: row.started.card.clone(),
+                bot: row.started.bot.clone(),
+                focus: row.started.focus.clone(),
+                started_at: row.started.started_at,
+                started_on: row.started.started_on,
+                state: row.state,
+                entry_count: row.entries.len(),
+                last_beat: crate::session::history::last_beat(
+                    row.started.started_at,
+                    row.entries.iter().map(|e| (e.at, e.touched)),
+                ),
+                served_chars: state.total(run).map_err(|e| SessionError::Unreadable {
+                    what: e.to_string(),
+                })?,
+                compactions: resets.len() as u64,
+                served_set_back: set_back,
+            })
+        })
+        .collect()
+}
+
+pub fn run_starts(state: &State, bot: Option<&ObjectId>) -> Vec<crate::session::RunStart> {
+    ordered(state)
+        .into_iter()
+        .filter(|(_, row)| bot.is_none_or(|b| b == &row.started.bot))
+        .map(|(_, row)| crate::session::RunStart {
+            started_at: row.started.started_at,
+            state: row.state,
+            readable: true,
+        })
+        .collect()
+}
+
+pub fn run_totals(state: &State) -> Result<Vec<Totals>, SessionError> {
+    ordered(state)
+        .into_iter()
+        .map(|(run, row)| {
+            let history = session_history(state, run)?;
+            Ok(Totals {
+                run: run.clone(),
+                bot: row.started.bot.clone(),
+                started_at: row.started.started_at,
+                started_on: row.started.started_on,
+                served_chars: state.total(run).map_err(|e| SessionError::Unreadable {
+                    what: e.to_string(),
+                })?,
+                resets: crate::session::resets_of(&history, row.started.started_on),
+                dated_from: history.iter().filter_map(|h| h.written_at).min(),
+            })
+        })
+        .collect()
+}
+
+fn fresh(state: &State, run: &RunId, now: Timestamp) -> bool {
+    state.runs.contains_key(run)
+        || state.keys.get(run).is_some_and(|k| {
+            k.minted_at >= now.checked_sub(MINTED_NOTE_KEPT).unwrap_or(Timestamp::MIN)
+        })
+}
+
+pub fn resolve_verifier<'a>(
+    state: &'a State,
+    verifier: &Verifier,
+    now: Timestamp,
+) -> Option<&'a RunId> {
+    state
+        .verifiers
+        .get(verifier)
+        .filter(|run| fresh(state, run, now))
+}
+
+pub fn key_verifiers(state: &State, now: Timestamp) -> Vec<KeyView> {
+    state
+        .keys
+        .iter()
+        .filter(|(run, _)| fresh(state, run, now))
+        .filter_map(|(run, key)| {
+            Some(KeyView {
+                run: run.clone(),
+                bot: key.bot.clone(),
+                verifier: key.verifier.clone()?,
+                minted_at: key.minted_at,
+                zone: key.timezone.clone(),
+                day: key.day,
+            })
+        })
+        .collect()
+}
+
+pub fn minted_without_a_card(state: &State, now: Timestamp) -> Vec<KeyView> {
+    let mut keys: Vec<_> = key_verifiers(state, now)
+        .into_iter()
+        .filter(|k| !state.runs.contains_key(&k.run))
+        .collect();
+    keys.sort_by(|a, b| (a.minted_at, &a.run).cmp(&(b.minted_at, &b.run)));
+    keys
+}
+
+pub fn snapshot(state: &State, now: Timestamp) -> State {
+    let mut out = state.clone();
+    out.keys.retain(|run, _| fresh(state, run, now));
+    out.verifiers.retain(|_, run| out.keys.contains_key(run));
+    out
+}
+
+pub fn wrapped_by_agent(state: &State, agent: &str) -> Result<Option<Run>, SessionError> {
+    let run = state
+        .agents
+        .get(agent)
+        .into_iter()
+        .flatten()
+        .filter_map(|r| state.runs.get(r).map(|row| (r, row)))
+        .filter(|(_, row)| row.state == SessionState::Wrapped)
+        .max_by_key(|(r, row)| (row.wrapped_at, *r));
+    run.map(|(r, _)| session(state, r)).transpose()
+}
+
+pub fn live_by_agent(state: &State, agent: &str) -> Result<Option<Run>, SessionError> {
+    let run = state
+        .agents
+        .get(agent)
+        .into_iter()
+        .flatten()
+        .filter_map(|r| state.runs.get(r).map(|row| (r, row)))
+        .filter(|(_, row)| row.state == SessionState::Active)
+        .max_by_key(|(r, row)| (row.started.started_at, *r));
+    run.map(|(r, _)| session(state, r)).transpose()
+}
+
+pub fn charter_change(state: &State, bot: &ObjectId) -> Option<CharterNotice> {
+    state.charters.get(bot).map(|(by, at)| CharterNotice {
+        by: by.clone(),
+        at: *at,
+    })
+}
+
+pub fn unreadable_observations(state: &State) -> &[Unreadable] {
+    &state.unreadable
+}
+
+pub fn call_counts(state: &State) -> Result<Vec<UsageCount>, SessionError> {
+    let mut counts = BTreeMap::<UsageKey, u64>::new();
+    for (key, n) in &state.usage {
+        CallOutcome::from_tokens(
+            &key.outcome,
+            key.fix_by.as_deref().unwrap_or(""),
+            key.code.as_deref().unwrap_or(""),
+        )
+        .ok_or_else(|| SessionError::Unreadable {
+            what: "usage outcome".into(),
+        })?;
+        let mut grouped = key.clone();
+        grouped.run = None;
+        let total = counts.entry(grouped).or_default();
+        *total = total
+            .checked_add(*n)
+            .ok_or_else(|| SessionError::Unreadable {
+                what: "usage count overflow".into(),
+            })?;
+    }
+    Ok(counts
+        .into_iter()
+        .map(|(key, count)| UsageCount { key, count })
+        .collect())
+}
+
+pub fn run_calls(state: &State, run: &RunId) -> Result<Vec<RunCount>, SessionError> {
+    let mut counts = BTreeMap::<(String, CallOutcome), u64>::new();
+    for (key, n) in state
+        .usage
+        .iter()
+        .filter(|(key, _)| key.run.as_ref() == Some(run))
+    {
+        let outcome = CallOutcome::from_tokens(
+            &key.outcome,
+            key.fix_by.as_deref().unwrap_or(""),
+            key.code.as_deref().unwrap_or(""),
+        )
+        .ok_or_else(|| SessionError::Unreadable {
+            what: "usage outcome".into(),
+        })?;
+        let total = counts.entry((key.verb.clone(), outcome)).or_default();
+        *total = total
+            .checked_add(*n)
+            .ok_or_else(|| SessionError::Unreadable {
+                what: "run count overflow".into(),
+            })?;
+    }
+    Ok(counts
+        .into_iter()
+        .map(|((verb, outcome), count)| RunCount {
+            run: run.clone(),
+            verb,
+            outcome,
+            count,
+        })
+        .collect())
+}
+
+pub fn served_days(state: &State) -> Vec<ServedDay> {
+    state
+        .served
+        .iter()
+        .flat_map(|(run, days)| {
+            days.iter()
+                .filter(|(_, n)| **n != 0)
+                .filter_map(|(day, chars)| {
+                    let row = state.runs.get(run)?;
+                    Some(ServedDay {
+                        run: run.clone(),
+                        card: row.started.card.clone(),
+                        bot: row.started.bot.clone(),
+                        day: *day,
+                        chars: *chars,
+                    })
+                })
+        })
+        .collect()
+}

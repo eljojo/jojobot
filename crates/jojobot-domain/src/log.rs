@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 pub mod claims;
 pub mod projection;
+pub mod sessions;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

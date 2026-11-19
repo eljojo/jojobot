@@ -1,0 +1,348 @@
+use super::tests::{at, began, hash, issue, keep, ready, started};
+use super::*;
+use crate::log::ObjectId;
+use crate::log::{RunId, SessionCardId};
+use crate::session::{EntryId, NewEntry, RetiredBy, SessionError, SessionState};
+
+#[test]
+fn sessions_family_a_new_run_closes_the_old_window_permanently() {
+    let (mut state, mut events) = began();
+    let run = RunId("abc123".into());
+    let plan = prepare_close(&state, &run, SessionState::Wrapped, None, at(1)).unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_wrap_window(&state, &run, Window::Offered(hash('a')), at(2)).unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_wrap_window(&state, &run, Window::Open(hash('a')), at(3)).unwrap();
+    keep(&mut state, &mut events, plan);
+    let mut next = started();
+    next.run = RunId("abc124".into());
+    next.card = SessionCardId("beta".into());
+    next.started_at = at(4);
+    let plan = prepare_start(&state, next).unwrap();
+    assert_eq!(plan.events.len(), 2);
+    keep(&mut state, &mut events, plan);
+    assert_eq!(session(&state, &run).unwrap().window, Window::Closed);
+    assert!(prepare_focus(&state, &run, "closed", at(5)).is_err());
+    assert!(prepare_wrap_window(&state, &run, Window::Offered(hash('b')), at(5)).is_err());
+}
+
+#[test]
+fn sessions_family_start_guards_identity_focus_and_import() {
+    let empty = State::default();
+    assert!(prepare_start(&empty, started()).is_err());
+    assert!(prepare_issue_key(&empty, issue("abc123", "alpha", 'a')).is_err());
+    let (state, _) = ready();
+    for focus in [
+        "".into(),
+        "two\nlines".into(),
+        "`quoted`".into(),
+        "a".repeat(201),
+    ] {
+        let mut new = started();
+        new.focus = focus;
+        assert!(matches!(
+            prepare_start(&state, new),
+            Err(SessionError::InvalidEntry(_))
+        ));
+    }
+    let mut new = started();
+    new.run = RunId("alpha".into());
+    assert!(prepare_start(&state, new).is_err());
+    let mut new = started();
+    new.card = SessionCardId("bad/card".into());
+    assert!(prepare_start(&state, new).is_err());
+    let (mut state, mut events) = began();
+    assert!(prepare_start(&state, started()).unwrap().events.is_empty());
+    let mut reused = started();
+    reused.run = RunId("abc124".into());
+    assert!(prepare_start(&state, reused).is_err());
+    let mut rebound = started();
+    rebound.bot = ObjectId("beta".into());
+    assert!(prepare_start(&state, rebound).is_err());
+    let plan = prepare_close(
+        &state,
+        &RunId("abc123".into()),
+        SessionState::Wrapped,
+        None,
+        at(1),
+    )
+    .unwrap();
+    keep(&mut state, &mut events, plan);
+    assert!(prepare_start(&state, started()).is_err());
+}
+
+#[test]
+fn sessions_family_keys_bind_one_bot_and_one_verifier() {
+    let (carded, _) = began();
+    assert!(
+        prepare_issue_key(&carded, issue("abc123", "beta", 'a')).is_err(),
+        "a card already binds the run even before its key is issued"
+    );
+    let (mut state, mut events) = ready();
+    let a = issue("abc123", "alpha", 'a');
+    let plan = prepare_issue_key(&state, a.clone()).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(
+        resolve_verifier(&state, &hash('a'), at(1)),
+        Some(&RunId("abc123".into()))
+    );
+    let note = minted_without_a_card(&state, at(1));
+    assert_eq!(note.len(), 1);
+    assert_eq!(note[0].zone.as_deref(), Some("UTC"));
+    assert_eq!(note[0].day, Some(jiff::civil::date(2026, 9, 1)));
+    assert!(prepare_issue_key(&state, a).unwrap().events.is_empty());
+    assert!(prepare_issue_key(&state, issue("abc124", "alpha", 'a')).is_err());
+    assert!(prepare_issue_key(&state, issue("abc123", "beta", 'b')).is_err());
+    assert!(prepare_issue_key(&state, issue("abc123", "alpha", 'b')).is_err());
+    let mut wrong = started();
+    wrong.bot = ObjectId("beta".into());
+    assert!(prepare_start(&state, wrong).is_err());
+    let plan = prepare_start(&state, started()).unwrap();
+    keep(&mut state, &mut events, plan);
+    let run = RunId("abc123".into());
+    assert!(prepare_retire_key(&state, &run, &hash('c'), RetiredBy::Resumed, at(2), None).is_err());
+    assert!(
+        prepare_retire_key(
+            &state,
+            &run,
+            &hash('a'),
+            RetiredBy::Resumed,
+            at(2),
+            Some(hash('a'))
+        )
+        .is_err()
+    );
+    let plan = prepare_retire_key(
+        &state,
+        &run,
+        &hash('a'),
+        RetiredBy::Resumed,
+        at(2),
+        Some(hash('b')),
+    )
+    .unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(resolve_verifier(&state, &hash('a'), at(3)), None);
+    assert_eq!(resolve_verifier(&state, &hash('b'), at(3)), Some(&run));
+    let view = session(&state, &run).unwrap();
+    assert_eq!(view.key_trail.retired.unwrap().by, RetiredBy::Resumed);
+    assert_eq!(view.key_trail.taken_at, Some(at(2)));
+    assert!(
+        session_history(&state, &run)
+            .unwrap()
+            .iter()
+            .filter(|h| h.changed == Some(crate::session::history::ChangeKind::Key))
+            .all(|h| h.value.is_none())
+    );
+}
+
+#[test]
+fn sessions_family_journal_preserves_order_and_revises_only_the_right_entry() {
+    let (mut state, mut events) = began();
+    let run = RunId("abc123".into());
+    assert!(matches!(
+        prepare_amend_last(&state, &run, "corrected", at(1)),
+        Err(SessionError::NoEntries { .. })
+    ));
+    assert!(
+        prepare_append(
+            &state,
+            &run,
+            EntryId("alpha".into()),
+            NewEntry::manual(" \r\n ", at(1), None)
+        )
+        .is_err()
+    );
+    let plan = prepare_append(
+        &state,
+        &run,
+        EntryId("alpha".into()),
+        NewEntry::manual(
+            " first\r\nline ",
+            at(3),
+            Some(jiff::civil::date(2026, 9, 1)),
+        ),
+    )
+    .unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_append(
+        &state,
+        &run,
+        EntryId("beta".into()),
+        NewEntry::beat("read", "one read", at(2), None),
+    )
+    .unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_append(
+        &state,
+        &run,
+        EntryId("gamma".into()),
+        NewEntry::beat("read", "two reads", at(4), None),
+    )
+    .unwrap();
+    assert_eq!(plan.answer, EntryId("beta".into()));
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_amend_last(&state, &run, " corrected ", at(5)).unwrap();
+    assert_eq!(plan.answer, EntryId("alpha".into()));
+    keep(&mut state, &mut events, plan);
+    assert!(matches!(
+        prepare_amend_beat(&state, &run, &EntryId("alpha".into()), "wrong", at(6)),
+        Err(SessionError::NotABeat { .. })
+    ));
+    assert!(prepare_amend_beat(&state, &run, &EntryId("delta".into()), "missing", at(6)).is_err());
+    assert!(
+        prepare_append(
+            &state,
+            &run,
+            EntryId("alpha".into()),
+            NewEntry::manual("duplicate", at(7), None)
+        )
+        .is_err()
+    );
+    let view = session(&state, &run).unwrap();
+    assert_eq!(
+        view.entries
+            .iter()
+            .map(|e| e.id.0.as_str())
+            .collect::<Vec<_>>(),
+        ["alpha", "beta"]
+    );
+    assert_eq!(view.entries[0].text, "corrected");
+    assert_eq!(view.entries[1].at, at(2));
+    assert_eq!(view.entries[1].touched, Some(at(4)));
+    let words = journal_history(&state, &run, &EntryId("alpha".into())).unwrap();
+    assert_eq!(
+        words
+            .iter()
+            .map(|w| (w.revision, w.text.as_str()))
+            .collect::<Vec<_>>(),
+        [(1, "first\nline"), (2, "corrected")]
+    );
+    assert_eq!(
+        journal_history(&state, &run, &EntryId("beta".into()))
+            .unwrap()
+            .len(),
+        2
+    );
+    let (auto_only, _) = {
+        let (mut s, mut e) = began();
+        let p = prepare_append(
+            &s,
+            &run,
+            EntryId("alpha".into()),
+            NewEntry::beat("read", "one read", at(1), None),
+        )
+        .unwrap();
+        keep(&mut s, &mut e, p);
+        (s, e)
+    };
+    assert!(matches!(
+        prepare_amend_last(&auto_only, &run, "wrong", at(8)),
+        Err(SessionError::NoEntries { .. })
+    ));
+}
+
+#[test]
+fn sessions_family_closed_runs_keep_the_lifecycle_asymmetry() {
+    let (mut state, mut events) = began();
+    let run = RunId("abc123".into());
+    assert!(prepare_focus(&state, &run, "two\nlines", at(1)).is_err());
+    assert!(prepare_focus(&state, &RunId("abc124".into()), "working", at(1)).is_err());
+    assert!(prepare_focus(&state, &RunId("bad/run".into()), "working", at(1)).is_err());
+    assert!(matches!(
+        prepare_wrap_window(&state, &run, Window::Offered(hash('a')), at(1)),
+        Err(SessionError::NotWrapped { .. })
+    ));
+    assert!(prepare_close(&state, &run, SessionState::Active, None, at(1)).is_err());
+    let plan = prepare_close_displaced(&state, &run, RunId("abc124".into()), at(2)).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(
+        session(&state, &run)
+            .unwrap()
+            .key_trail
+            .displaced_by
+            .unwrap()
+            .0,
+        "abc124"
+    );
+    assert!(prepare_focus(&state, &run, "working", at(3)).is_err());
+    assert!(prepare_timezone(&state, &run, Some("UTC"), at(3)).is_err());
+    assert!(prepare_stated_day(&state, &run, None, at(3)).is_err());
+    assert!(prepare_agent(&state, &run, "alpha", at(3)).is_err());
+    assert!(
+        prepare_append(
+            &state,
+            &run,
+            EntryId("alpha".into()),
+            NewEntry::manual("closed", at(3), None)
+        )
+        .is_err()
+    );
+    assert!(prepare_amend_last(&state, &run, "closed", at(3)).is_err());
+    let plan = prepare_charter_told(&state, &run, at(3)).unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_served(&state, &run, jiff::civil::date(2026, 9, 2), 4).unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_reopen(&state, &run, None, at(4)).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert!(
+        prepare_reopen(&state, &run, None, at(5))
+            .unwrap()
+            .events
+            .is_empty()
+    );
+    let plan = prepare_close(&state, &run, SessionState::Wrapped, None, at(6)).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert!(prepare_reopen(&state, &run, None, at(7)).is_err());
+    assert!(prepare_close(&state, &run, SessionState::Abandoned, None, at(7)).is_err());
+}
+
+#[test]
+fn sessions_family_wrap_windows_expire_and_never_revive_a_run() {
+    let (mut state, mut events) = began();
+    let run = RunId("abc123".into());
+    let plan = prepare_agent(&state, &run, "alpha", at(1)).unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_append(
+        &state,
+        &run,
+        EntryId("alpha".into()),
+        NewEntry::manual("closing story", at(5), None).closing(Some("unfinished".into())),
+    )
+    .unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_close(&state, &run, SessionState::Wrapped, None, at(5)).unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_wrap_window(&state, &run, Window::Offered(hash('a')), at(6)).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert!(prepare_focus(&state, &run, "closed", at(7)).is_err());
+    assert!(prepare_wrap_window(&state, &run, Window::Open(hash('b')), at(7)).is_err());
+    let plan = prepare_wrap_window(&state, &run, Window::Open(hash('a')), at(7)).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert!(prepare_reopen(&state, &run, None, at(8)).is_err());
+    assert!(prepare_close_displaced(&state, &run, RunId("abc124".into()), at(8)).is_err());
+    assert!(prepare_close(&state, &run, SessionState::Abandoned, None, at(8)).is_err());
+    assert!(prepare_focus(&state, &run, "too late", at(7205)).is_err());
+    assert!(prepare_wrap_window(&state, &run, Window::Open(hash('a')), at(7205)).is_err());
+    let plan = prepare_focus(&state, &run, "corrected", at(8)).unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_close(&state, &run, SessionState::Wrapped, None, at(9)).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert!(prepare_wrap_window(&state, &run, Window::Offered(hash('b')), at(10)).is_err());
+    assert_eq!(session(&state, &run).unwrap().state, SessionState::Wrapped);
+    assert_eq!(
+        session(&state, &run).unwrap().closing_entry().unwrap().text,
+        "closing story"
+    );
+    let mut next = started();
+    next.run = RunId("abc124".into());
+    next.card = SessionCardId("beta".into());
+    next.started_at = at(11);
+    let plan = prepare_start(&state, next).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert!(prepare_agent(&state, &RunId("abc124".into()), "alpha", at(12)).is_err());
+    assert_eq!(
+        wrapped_by_agent(&state, "alpha").unwrap().unwrap().id.0,
+        "alpha"
+    );
+}
