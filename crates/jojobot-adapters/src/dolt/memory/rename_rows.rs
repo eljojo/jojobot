@@ -17,6 +17,7 @@ impl DoltMemory {
         badge: &str,
         stored_parent: Option<&EntityId>,
         date: Date,
+        at: jiff::Timestamp,
         session: Option<&str>,
     ) -> Result<(), MemoryError> {
         // **Which forwarding rows meant this thing is decided before its handle
@@ -109,7 +110,7 @@ impl DoltMemory {
             .await
             .map_err(store)?;
         }
-        append_entity_write(tx, to, &self.clock, session).await?;
+        append_entity_version(tx, to, None, at, session).await?;
         Ok(())
     }
 }
@@ -175,6 +176,7 @@ impl DoltMemory {
                 .map(|parent| EntityId(parent.0.clone())),
             _ => None,
         });
+        let at = self.clock.now();
         self.write_rename_rows(
             &mut tx,
             from,
@@ -182,10 +184,10 @@ impl DoltMemory {
             &object.0,
             stored_parent.as_ref(),
             date,
+            at,
             session,
         )
         .await?;
-        let at = self.clock.now();
         let events: Vec<_> = payloads
             .into_iter()
             .map(|payload| jojobot_domain::log::Event {
@@ -208,10 +210,6 @@ impl DoltMemory {
         })
         .await
         .map_err(store)?;
-        seam.read_claims(|state| state.entity(to))
-            .map(Guarded::Written)
-            .ok_or_else(|| {
-                MemoryError::Store("the rename committed and its thing is not held".to_string())
-            })
+        Self::entity_after(seam, to).map(Guarded::Written)
     }
 }

@@ -104,7 +104,7 @@ impl DoltMemory {
 
     /// **The thing as the State lists it after the commit applied the batch**, with
     /// the names of what was folded into it, which only a listing names.
-    fn entity_after(seam: &Arc<Seam>, handle: &EntityId) -> Result<Entity, MemoryError> {
+    pub(super) fn entity_after(seam: &Arc<Seam>, handle: &EntityId) -> Result<Entity, MemoryError> {
         seam.read_claims(|state| state.listing().into_iter().find(|row| &row.id == handle))
             .ok_or_else(|| {
                 MemoryError::Store("the write committed and its thing is not held".to_string())

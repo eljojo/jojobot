@@ -2762,9 +2762,7 @@ mod tests {
             .await
             .expect("the kinds are seeded");
 
-        let dolt =
-            std::sync::Arc::new(crate::dolt::memory::DoltMemory::open(pool.clone()).journaled());
-        let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
+        let (memory, direct) = crate::testing::through_a_writer(&pool).await;
         memory
             .add_entity(NewEntity::new(
                 EntityId("bot:contract-migrate-bot-column-gamma".to_string()),
@@ -2775,9 +2773,8 @@ mod tests {
             .expect("add_entity should succeed")
             .written()
             .expect("the guard must not block a fresh handle");
-        dolt.badge_the_unbadged().await.expect("badges are drawn");
 
-        let sessions = DoltSessions::open(pool.clone());
+        let sessions = DoltSessions::open(pool.clone()).with_writer(memory.writer());
         let session = sessions
             .begin(NewSession {
                 bot: EntityId("bot:contract-migrate-bot-column-gamma".to_string()),
@@ -2820,11 +2817,11 @@ mod tests {
             .written()
             .expect("the guard must not block the second rename");
 
-        let known = memory
+        let known = direct
             .list_entities(None)
             .await
             .expect("list_entities should succeed");
-        let former = memory
+        let former = direct
             .former_handles()
             .await
             .expect("former_handles should succeed");

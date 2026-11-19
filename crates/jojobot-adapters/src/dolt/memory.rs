@@ -2107,7 +2107,8 @@ impl DoltMemory {
         // rewritten and its history would otherwise show no move.
         let bare = Self::folds_without_an_event(tx).await?;
         for child in self.children_served_under(tx, &folded_key, &bare).await? {
-            append_entity_version(tx, &child, Some(&survivor_key), &self.clock, session).await?;
+            append_entity_version(tx, &child, Some(&survivor_key), self.clock.now(), session)
+                .await?;
         }
 
         // **The folded row stays and starts forwarding.** Written last, so a
@@ -7243,7 +7244,7 @@ async fn append_entity_write(
     clock: &Clock,
     session: Option<&str>,
 ) -> Result<(), MemoryError> {
-    append_entity_version(tx, entity, None, clock, session).await
+    append_entity_version(tx, entity, None, clock.now(), session).await
 }
 
 /// **The same version, naming `parent` when the row still holds the key of a
@@ -7255,7 +7256,7 @@ async fn append_entity_version(
     tx: &mut Transaction<'_, MySql>,
     entity: &EntityId,
     parent_served: Option<&EntityId>,
-    clock: &Clock,
+    at: jiff::Timestamp,
     session: Option<&str>,
 ) -> Result<(), MemoryError> {
     let ordinal = ordinal::next(tx, "entity_write", &[("entity", entity.as_str())])
@@ -7295,7 +7296,7 @@ async fn append_entity_version(
             Some(serde_json::to_string(&aliases).expect("a list of text is JSON"))
         }
     };
-    let at = clock.now().to_string();
+    let at = at.to_string();
     let Some((
         kind,
         name,
