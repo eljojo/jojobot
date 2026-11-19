@@ -8,9 +8,9 @@
 //!
 //! **It reads the State and nothing else.** Where the State cannot answer (it is
 //! behind its log) the read is an error, not a read of the store: there is no store
-//! beneath. TEMPORARY(9.3.5): the State also declines a thing a merge touched, a
-//! role, and a supplied record, and those reads are an error here until each
-//! decline retires with its card.
+//! beneath. TEMPORARY(9.3.5): the State also declines a thing a merge touched and a
+//! supplied record, and those reads are an error here until each decline retires
+//! with its card.
 
 use std::sync::Arc;
 
@@ -837,6 +837,6 @@ fn known_among(state: &State, texts: &[&str]) -> Result<Vec<Entity>, MemoryError
 
 fn declined(entity: &EntityId) -> MemoryError {
     MemoryError::Store(format!(
-        "the claims State does not serve {entity} yet (a merged thing, a role, or a supplied record)"
+        "the claims State does not serve {entity} yet (a merged thing or a supplied record)"
     ))
 }

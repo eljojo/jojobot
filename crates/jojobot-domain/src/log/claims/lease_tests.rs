@@ -58,6 +58,46 @@ fn claimed_at(state: &State) -> Option<String> {
         .remove(ROLE_CLAIMED_AT)
 }
 
+#[tokio::test]
+async fn a_renewal_is_served_through_the_reads_handle() {
+    use std::sync::{Arc, Mutex};
+
+    let held = Arc::new(Mutex::new(a_claimed_role()));
+    let reads = super::Reads::new(held.clone(), Arc::new(|| Ok(())));
+    let role = EntityId("role:alpha".into());
+    assert_eq!(
+        reads.fields(&role).await.expect("the role reads")[ROLE_CLAIMED_AT],
+        CLAIMED
+    );
+    assert!(
+        held.lock()
+            .expect("the State")
+            .note_lease("role:alpha", RENEWED, at(RENEWED))
+    );
+    assert_eq!(
+        reads.fields(&role).await.expect("the renewed role reads")[ROLE_CLAIMED_AT],
+        RENEWED
+    );
+    assert_eq!(
+        reads.image_field(&role, ROLE_CLAIMED_AT),
+        Some(Some(RENEWED.into()))
+    );
+    assert!(
+        reads
+            .scan_entity(&role)
+            .await
+            .expect("the role document reads")
+            .is_some()
+    );
+    assert_eq!(reads.scan().await.expect("the corpus reads").len(), 1);
+    assert!(
+        !reads
+            .has_prose(&role)
+            .await
+            .expect("the role's prose reads")
+    );
+}
+
 #[test]
 fn a_renewal_is_what_every_read_of_the_lease_serves() {
     let state = a_claimed_role();
