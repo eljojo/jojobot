@@ -140,7 +140,7 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
             "thread reader"
         );
         tx.rollback().await.expect("rollback");
-        let recalled = memory.recall(&bart).await.expect("assembled claims");
+        let recalled = dolt.recall(&bart).await.expect("assembled claims");
         assert_eq!(
             recalled
                 .iter()
@@ -401,24 +401,15 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
         .await
         .expect("the kinds are seeded");
 
-    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
     let first = EntityId::person("person:contract-badge-collision-holder");
-    memory
-        .add_entity(NewEntity::new(first.clone(), "First", "contract-fixture"))
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("the guard waves it through");
-
-    let mut tx = pool.begin().await.expect("a transaction");
-    let known = dolt.known(&mut tx).await.expect("the known rows read");
-    tx.commit().await.expect("the read commits");
-    let taken = known
-        .iter()
-        .find(|e| e.id == first)
-        .and_then(|e| e.badge.clone())
-        .expect("the first entity was badged");
+    let taken = crate::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(first.clone(), "First", "contract-fixture"),
+    )
+    .await
+    .expect("the first row is seeded")
+    .badge
+    .expect("the first entity was badged");
 
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let rigged: Draw = {
@@ -434,7 +425,9 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
         })
     };
 
-    let colliding = DoltMemory::open_drawing(pool.clone(), rigged);
+    let colliding_store =
+        std::sync::Arc::new(DoltMemory::open_drawing(pool.clone(), rigged).journaled());
+    let colliding = crate::testing::writer_over_store(&pool, colliding_store.clone()).await;
     let second = EntityId::person("person:contract-badge-collision-retried");
     colliding
         .add_entity(NewEntity::new(second.clone(), "Second", "contract-fixture"))
@@ -449,7 +442,10 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
     );
 
     let mut tx = pool.begin().await.expect("a transaction");
-    let known = colliding.known(&mut tx).await.expect("the known rows read");
+    let known = colliding_store
+        .known(&mut tx)
+        .await
+        .expect("the known rows read");
     tx.commit().await.expect("the read commits");
     let landed = known
         .iter()
@@ -476,24 +472,15 @@ async fn a_badge_draw_that_never_frees_gives_up_rather_than_duplicating() {
         .await
         .expect("the kinds are seeded");
 
-    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
     let first = EntityId::person("person:contract-badge-collision-blocker");
-    memory
-        .add_entity(NewEntity::new(first.clone(), "First", "contract-fixture"))
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("the guard waves it through");
-
-    let mut tx = pool.begin().await.expect("a transaction");
-    let known = dolt.known(&mut tx).await.expect("the known rows read");
-    tx.commit().await.expect("the read commits");
-    let taken = known
-        .iter()
-        .find(|e| e.id == first)
-        .and_then(|e| e.badge.clone())
-        .expect("the first entity was badged");
+    let taken = crate::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(first.clone(), "First", "contract-fixture"),
+    )
+    .await
+    .expect("the first row is seeded")
+    .badge
+    .expect("the first entity was badged");
 
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let never_frees: Draw = {
@@ -505,7 +492,11 @@ async fn a_badge_draw_that_never_frees_gives_up_rather_than_duplicating() {
         })
     };
 
-    let stuck = DoltMemory::open_drawing(pool.clone(), never_frees);
+    let stuck = crate::testing::writer_over_store(
+        &pool,
+        std::sync::Arc::new(DoltMemory::open_drawing(pool.clone(), never_frees).journaled()),
+    )
+    .await;
     let second = EntityId::person("person:contract-badge-collision-stuck");
     let result = stuck
         .add_entity(NewEntity::new(second.clone(), "Second", "contract-fixture"))
@@ -597,7 +588,8 @@ async fn a_key_held_by_an_unstamped_write_has_no_age() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = crate::testing::writer_over(&pool).await;
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
@@ -627,7 +619,7 @@ async fn a_key_held_by_an_unstamped_write_has_no_age() {
         .expect("capture ok")
         .written()
         .expect("the guard waves it through");
-    let stamped = memory.field_ages(&subject).await.expect("ages read");
+    let stamped = dolt.field_ages(&subject).await.expect("ages read");
     assert!(
         stamped.keys.contains_key("colour"),
         "the positive: a stamped write gives the key an age: {stamped:?}"
@@ -637,7 +629,7 @@ async fn a_key_held_by_an_unstamped_write_has_no_age() {
         .execute(&pool)
         .await
         .expect("the stamps are taken off");
-    let unstamped = memory.field_ages(&subject).await.expect("ages read");
+    let unstamped = dolt.field_ages(&subject).await.expect("ages read");
     assert!(
         !unstamped.keys.contains_key("colour"),
         "a write nobody stamped was given an age: {unstamped:?}"
@@ -653,7 +645,7 @@ async fn a_key_held_by_an_unstamped_write_has_no_age() {
         .expect("capture ok")
         .written()
         .expect("the guard waves it through");
-    let again = memory.field_ages(&subject).await.expect("ages read");
+    let again = dolt.field_ages(&subject).await.expect("ages read");
     assert!(
         again.keys.contains_key("colour"),
         "a later stamped write gives the key an age again: {again:?}"
@@ -678,7 +670,8 @@ async fn a_key_write_with_no_pointer_names_no_run() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = crate::testing::writer_over(&pool).await;
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
@@ -706,7 +699,7 @@ async fn a_key_write_with_no_pointer_names_no_run() {
         .expect("capture ok")
         .written()
         .expect("the guard waves it through");
-    let pointed = memory.history(&subject, "colour").await.expect("history");
+    let pointed = dolt.history(&subject, "colour").await.expect("history");
     assert_eq!(
         pointed[0].run.as_deref(),
         Some("run-alpha"),
@@ -717,7 +710,7 @@ async fn a_key_write_with_no_pointer_names_no_run() {
         .execute(&pool)
         .await
         .expect("the pointers are taken off");
-    let unpointed = memory.history(&subject, "colour").await.expect("history");
+    let unpointed = dolt.history(&subject, "colour").await.expect("history");
     assert_eq!(unpointed[0].value.as_deref(), Some("red"), "{unpointed:?}");
     assert_eq!(unpointed[0].writer, None, "{unpointed:?}");
     assert_eq!(unpointed[0].run, None, "{unpointed:?}");
@@ -742,7 +735,8 @@ async fn a_key_write_is_read_once_when_two_runs_share_a_sid() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = crate::testing::writer_over(&pool).await;
+    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
@@ -807,7 +801,7 @@ async fn a_key_write_is_read_once_when_two_runs_share_a_sid() {
         .expect("capture ok")
         .written()
         .expect("the guard waves it through");
-    let history = memory.history(&subject, "colour").await.expect("history");
+    let history = dolt.history(&subject, "colour").await.expect("history");
     assert_eq!(history.len(), 1, "the write comes back once: {history:?}");
     assert_eq!(history[0].run.as_deref(), Some("cnf1"), "{history:?}");
     assert!(
@@ -1820,7 +1814,7 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
 
     // A second event for the same folded thing, giving the first claim another id.
     let at = merged
-        .memory
+        .dolt
         .merge_events(Some(&merged.survivor))
         .await
         .expect("events read")[0]
@@ -1853,14 +1847,14 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
 
     let old = FactAddress::new(merged.folded.clone(), FactId(first_was.clone()));
     let went_to = merged
-        .memory
+        .dolt
         .moved_address(&old)
         .await
         .expect("reads")
         .expect("the address moved");
     assert_eq!(went_to.local.as_str(), "f77", "the newest event decides");
     let listed = merged
-        .memory
+        .dolt
         .recall(&merged.survivor)
         .await
         .expect("recall reads");
@@ -1910,7 +1904,7 @@ async fn events_that_lead_back_to_where_they_began_are_an_error_and_not_an_answe
 
     // A later event that gives the claim its old address back.
     let at = merged
-        .memory
+        .dolt
         .merge_events(Some(&merged.survivor))
         .await
         .expect("events read")[0]
@@ -1942,7 +1936,7 @@ async fn events_that_lead_back_to_where_they_began_are_an_error_and_not_an_answe
     }
 
     let old = FactAddress::new(merged.folded.clone(), FactId(first_was.clone()));
-    let looped = merged.memory.moved_address(&old).await;
+    let looped = merged.dolt.moved_address(&old).await;
     let what = damage_of(looped, "a loop is damage");
     // **The things in the loop are named by their handles**, and the keys the
     // store files them under are told to nobody.
@@ -1956,7 +1950,7 @@ async fn events_that_lead_back_to_where_they_began_are_an_error_and_not_an_answe
     );
     let untouched = FactAddress::new(merged.folded.clone(), FactId(second_was.clone()));
     assert!(
-        merged.memory.moved_address(&untouched).await.is_ok(),
+        merged.dolt.moved_address(&untouched).await.is_ok(),
         "an address the loop does not touch still reads"
     );
 }
@@ -1975,12 +1969,12 @@ async fn a_pointer_into_a_loop_of_merged_things_is_an_error_and_not_an_answer() 
     let mut merged = Merged::before(pool.clone()).await;
     merged.fold().await;
     assert!(
-        merged.memory.recall(&merged.pointing).await.is_ok(),
+        merged.dolt.recall(&merged.pointing).await.is_ok(),
         "the read answers while the merges end"
     );
 
     let at = merged
-        .memory
+        .dolt
         .merge_events(Some(&merged.survivor))
         .await
         .expect("events read")[0]
@@ -2002,7 +1996,7 @@ async fn a_pointer_into_a_loop_of_merged_things_is_an_error_and_not_an_answer() 
     .await
     .expect("the loop's event lands");
 
-    let pointing = merged.memory.recall(&merged.pointing).await;
+    let pointing = merged.dolt.recall(&merged.pointing).await;
     let what = damage_of(pointing, "a pointer into a loop is damage");
     assert!(
         what.contains(merged.folded.as_str()) && what.contains(merged.survivor.as_str()),
