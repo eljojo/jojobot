@@ -671,12 +671,11 @@ async fn a_scan_whose_whole_read_fails_reads_the_declined_things_on_their_own() 
     assert_eq!(scanned.len(), 7, "every thing is listed");
 }
 
-/// **The history of a claim that holds no mention reads no roster.** The roster is
-/// every thing the store holds, listed for each call, and the search index asks the
-/// history of every thing it scans: a boot over thousands of things listed them all
-/// thousands of times. Text with no at sign has nothing to render, so the history of
-/// such a claim comes back as the store gave it; a claim with a mention still reads
-/// the roster, which is the pair.
+/// **The history of a claim that holds no mention reads no roster.** Listing every
+/// thing for each history makes an index rebuild repeat a whole-store scan for
+/// every thing. Text with no at sign has nothing to render, so the history of
+/// such a claim comes back as the store gave it; a claim with a mention asks the
+/// State for its names without listing stored rows, which is the pair.
 #[tokio::test]
 async fn the_history_of_a_claim_with_no_mention_reads_no_roster() {
     use jojobot_domain::memory::mention::Mentioning;
@@ -735,22 +734,24 @@ async fn the_history_of_a_claim_with_no_mention_reads_no_roster() {
         None,
         "a claim with no mention read the roster: {seen:?}"
     );
+    assert_eq!(seen.get("names"), None, "no names are needed: {seen:?}");
     // The chain is what the store gave: the claim, its one write, words as written.
     assert_eq!(chains.len(), 1, "{chains:?}");
     let write = &chains[&written[0].id][0];
     assert_eq!(write.content, "plays the saxophone");
 
     for (about, fact) in [(&mentioning, &written[1]), (&in_details, &written[2])] {
-        // A layer of its own holds no roster yet, so the read below is the one that
-        // builds it.
+        // A fresh layer resolves the stored marks through the State reader.
         let fresh = Mentioning::new(counted.clone());
         counted.reset();
         let chains = fresh.claim_histories(about).await.expect("histories");
         let seen = counted.seen();
-        assert!(
-            seen.contains_key("list_entities"),
-            "a claim with a mention reads the roster: {seen:?}"
+        assert_eq!(
+            seen.get("names"),
+            Some(&1),
+            "a claim with a mention asks the State reader once: {seen:?}"
         );
+        assert_eq!(seen.get("list_entities"), None, "no row listing: {seen:?}");
         let rendered = &chains[&fact.id][0];
         let text = format!(
             "{} {}",
