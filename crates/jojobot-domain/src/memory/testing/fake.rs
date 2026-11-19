@@ -491,6 +491,16 @@ impl InMemoryMemory {
         *self.clock.lock().expect("fake mutex poisoned")
     }
 
+    fn newest_row_write(&self, key: &EntityId) -> Option<jiff::Timestamp> {
+        self.entity_writes
+            .lock()
+            .expect("fake mutex poisoned")
+            .iter()
+            .filter(|(held, _)| held == key)
+            .map(|(_, at)| *at)
+            .max()
+    }
+
     /// **Leave the moment a thing's own row was written**, under the key the
     /// real store keeps it: the badge the row wears, else its handle.
     fn touched(&self, entity: &Entity, session: Option<&str>) {
@@ -2203,9 +2213,9 @@ impl InMemoryMemory {
     /// claim and a release still append and clear the home, as does every other
     /// key.
     ///
-    /// `false` when the role holds no moment yet (its first renewal is an
+    /// `None` when the role holds no moment yet (its first renewal is an
     /// append): the caller then writes as it always did.
-    fn keep_renewal_in_home(&self, home: &EntityId, handle: &EntityId, moment: &str) -> bool {
+    fn keep_renewal_in_home(&self, home: &EntityId, moment: &str) -> Option<jiff::Timestamp> {
         let now = self.clock().now();
         self.edits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let holds_a_moment = self
@@ -2216,19 +2226,14 @@ impl InMemoryMemory {
             .filter(|w| &w.entity == home && w.key == crate::session::ROLE_CLAIMED_AT)
             .max_by_key(|w| w.ordinal)
             .is_some_and(|w| w.value.is_some());
-        if holds_a_moment {
-            self.lease_heartbeats
-                .lock()
-                .expect("fake mutex poisoned")
-                .insert(home.clone(), (moment.to_string(), now));
-            // The State the admission reads holds no event of a renewal.
-            self.claims.lock().expect("fake mutex poisoned").note_lease(
-                handle.as_str(),
-                moment,
-                now,
-            );
+        if !holds_a_moment {
+            return None;
         }
-        holds_a_moment
+        self.lease_heartbeats
+            .lock()
+            .expect("fake mutex poisoned")
+            .insert(home.clone(), (moment.to_string(), now));
+        Some(now)
     }
 
     /// **A thing's fields with its heartbeat laid over `claimed_at`**, when the
@@ -2459,6 +2464,7 @@ impl Memory for InMemoryMemory {
                     role: thing.id.clone(),
                     moment,
                     kept_at,
+                    changed_at: self.newest_row_write(&key),
                 })
             })
             .collect())
@@ -4585,11 +4591,19 @@ impl Memory for InMemoryMemory {
         if role_state.is_some()
             && super::super::is_a_plain_renewal(&patch)
             && let Some(moment) = patch.fields.get(crate::session::ROLE_CLAIMED_AT)
-            && self.keep_renewal_in_home(&fact.home, &handle, moment)
+            && let Some(kept_at) = self.keep_renewal_in_home(&fact.home, moment)
         {
             // The signal the real store files so that the thing reads as written
             // although no claim write was added.
             self.touched(&entity, patch.session.as_deref());
+            let changed_at = self.newest_row_write(&fact.home);
+            // The State the admission reads holds no event of a renewal.
+            self.claims.lock().expect("fake mutex poisoned").note_lease(
+                handle.as_str(),
+                moment,
+                kept_at,
+                changed_at,
+            );
             return Ok(Guarded::Written(self.served(self.projected(fact), &handle)));
         }
         // **The patch is applied to the record as it reads now**, so a set that

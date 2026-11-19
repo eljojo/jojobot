@@ -1614,6 +1614,7 @@ impl State {
             .things
             .get(self.survivor(subject))
             .and_then(|held| held.newest)
+            .max(self.lease_change(subject))
     }
 
     /// **Note a write that may be the thing's newest change**, when it counts as

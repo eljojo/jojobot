@@ -670,6 +670,8 @@ pub struct LeaseRenewal {
     pub moment: String,
     /// When the store kept it.
     pub kept_at: Timestamp,
+    /// The newest stored write of the role's row, including its renewal signal.
+    pub changed_at: Option<Timestamp>,
 }
 
 /// **The fields of a thing with its renewal laid over `claimed_at`**, when the

@@ -17,7 +17,7 @@ use jojobot_adapters::fold_battery::{
     walk_every_kind_of_write,
 };
 use jojobot_adapters::testing::shared_database;
-use jojobot_domain::memory::Memory;
+use jojobot_domain::memory::{EntityId, Memory};
 
 /// The reads the image serves. Each is added in the commit that switches it.
 const SWITCHED: &[&str] = &[
@@ -124,4 +124,38 @@ async fn a_merge_and_a_rename_among_holders_leave_the_image_as_the_real_store_an
     // Whether the real store holds engine records that point at names is not assumed: the case
     // requires the ordinary records to outnumber them, and every name to answer as the store does.
     the_fold_answers_who_points_at_every_name_as_the_store_does(&fresh, &*store).await;
+}
+
+#[tokio::test]
+async fn a_renewals_ages_match_the_native_store_after_fill() {
+    let pool = shared_database("renewalages").await.expect("a database");
+    migrate::run(&pool).await.expect("the schema");
+    let (store, counted, folded) = loaded(pool).await;
+    let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
+        "jojobot".into(),
+    ));
+    jojobot_domain::log::claims::job::within(
+        job,
+        jojobot_domain::memory::testing::contract::a_renewal_that_carries_more_than_the_lease_is_applied_whole(
+            &folded,
+        ),
+    )
+    .await;
+    let role = EntityId("role:contract-renew-whole".into());
+    let native = store.field_ages(&role).await.expect("the stored ages");
+    assert!(
+        native.newest.expect("the signal") > native.keys[jojobot_domain::session::ROLE_CLAIMED_AT],
+        "the store's signal follows its heartbeat: {native:?}"
+    );
+    counted.reset();
+    assert_eq!(folded.field_ages(&role).await.unwrap(), native, "live");
+    assert_eq!(counted.calls(), 0, "the live age read uses the image");
+    folded.rebuild().await.expect("the image fills");
+    counted.reset();
+    assert_eq!(
+        folded.field_ages(&role).await.unwrap(),
+        native,
+        "after fill"
+    );
+    assert_eq!(counted.calls(), 0, "the filled age read uses the image");
 }

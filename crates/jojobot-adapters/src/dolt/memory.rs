@@ -5437,10 +5437,16 @@ impl Memory for DoltMemory {
             let Some(kept_at) = parse_stamp(Some(written_at), role.as_str()) else {
                 continue;
             };
+            let mut changed_at = None;
+            for row in entity_writes_of(&mut tx, &handle, &role, "written_at").await? {
+                changed_at =
+                    changed_at.max(parse_stamp(row.try_get(0).map_err(store)?, role.as_str()));
+            }
             renewals.push(jojobot_domain::session::LeaseRenewal {
                 role: handle,
                 moment,
                 kept_at,
+                changed_at,
             });
         }
         commit_native(tx).await.map_err(store)?;

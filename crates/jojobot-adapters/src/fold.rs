@@ -227,7 +227,12 @@ impl Folded {
             Ok(kept) => {
                 if let Some(kept) = kept.first() {
                     let _ = self.claims(|state| {
-                        state.note_lease(kept.role.as_str(), &kept.moment, kept.kept_at)
+                        state.note_lease(
+                            kept.role.as_str(),
+                            &kept.moment,
+                            kept.kept_at,
+                            kept.changed_at,
+                        )
                     });
                 }
                 Ok(())

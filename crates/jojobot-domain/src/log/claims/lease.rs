@@ -15,9 +15,11 @@ use super::State;
 use crate::log::ObjectId;
 use crate::session::ROLE_CLAIMED_AT;
 
-/// The last renewal of each role: its moment and when the heartbeat was kept.
+type KeptLease = (String, Timestamp, Option<Timestamp>);
+
+/// The last renewal of each role, with its heartbeat and row-write timestamps.
 #[derive(Debug, Default)]
-pub(super) struct LeaseOverlay(RwLock<BTreeMap<ObjectId, (String, Timestamp)>>);
+pub(super) struct LeaseOverlay(RwLock<BTreeMap<ObjectId, KeptLease>>);
 
 impl Clone for LeaseOverlay {
     fn clone(&self) -> Self {
@@ -38,7 +40,13 @@ impl Eq for LeaseOverlay {}
 
 impl State {
     /// **Keep a role's renewal.** `false` when no thing answers to `role`.
-    pub fn note_lease(&self, role: &str, moment: &str, kept_at: Timestamp) -> bool {
+    pub fn note_lease(
+        &self,
+        role: &str,
+        moment: &str,
+        kept_at: Timestamp,
+        changed_at: Option<Timestamp>,
+    ) -> bool {
         let Some(object) = self.resolve(role) else {
             return false;
         };
@@ -46,16 +54,19 @@ impl State {
             .0
             .write()
             .expect("lease overlay lock")
-            .insert(object.clone(), (moment.to_string(), kept_at));
+            .insert(object.clone(), (moment.to_string(), kept_at, changed_at));
         true
     }
 
     /// **Drop every renewal held** and keep `rows` instead, for the fold's fill. A
     /// row naming no thing is skipped.
-    pub fn load_leases<'a>(&self, rows: impl IntoIterator<Item = (&'a str, &'a str, Timestamp)>) {
+    pub fn load_leases<'a>(
+        &self,
+        rows: impl IntoIterator<Item = (&'a str, &'a str, Timestamp, Option<Timestamp>)>,
+    ) {
         self.leases.0.write().expect("lease overlay lock").clear();
-        for (role, moment, kept_at) in rows {
-            self.note_lease(role, moment, kept_at);
+        for (role, moment, kept_at, changed_at) in rows {
+            self.note_lease(role, moment, kept_at, changed_at);
         }
     }
 
@@ -80,8 +91,17 @@ impl State {
             .read()
             .expect("lease overlay lock")
             .get(target)
-            .filter(|(_, kept_at)| written.is_none_or(|written| *kept_at > written))
-            .cloned()
+            .filter(|(_, kept_at, _)| written.is_none_or(|written| *kept_at > written))
+            .map(|(moment, kept_at, _)| (moment.clone(), *kept_at))
+    }
+
+    pub(super) fn lease_change(&self, subject: &ObjectId) -> Option<Timestamp> {
+        self.leases
+            .0
+            .read()
+            .expect("lease overlay lock")
+            .get(self.survivor(subject))
+            .and_then(|(_, _, changed_at)| *changed_at)
     }
 
     /// A write of `claimed_at` is a claim, a release or a renewal that carries
