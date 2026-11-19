@@ -272,6 +272,61 @@ async fn a_role_claim_moved_by_a_pass_owed_after_the_import_is_carried_by_an_eve
     drop(scratch);
 }
 
+/// **A role claim in the old shape is carried on the boot that imports**, before the
+/// log holds any claim. The pass writes through the served store, which decides a
+/// write over the claims State, and the State holds nothing until the import has run.
+/// So the pass runs after the import, where the State holds the bot and its keys.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_role_claim_in_the_old_shape_is_carried_on_the_boot_that_imports() {
+    let state = jojobot_adapters::testing::scratch_path("jojobot-role-pass-first-boot");
+    let path = state.join("db");
+    std::fs::create_dir_all(&path).expect("a scratch directory");
+    let scratch = Scratch(state.clone());
+    let port = free_port();
+
+    // The pass is owed: only an unrelated pass is marked finished.
+    seeded(
+        &path,
+        port,
+        "a pass this case does not name",
+        async |rows| {
+            let sigma = thing(rows, "bot:sigma", None).await;
+            rows.capture(memory::state(NewFact {
+                fields: [
+                    ("role/dev-alpha/holder", "session-alpha"),
+                    ("role/dev-alpha/claimed_at", "2026-09-01T00:00:00Z"),
+                ]
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+                ..NewFact::about(sigma, "held a role", date(2026, 9, 1))
+            }))
+            .await
+            .expect("capture ok");
+        },
+    )
+    .await;
+    let said = boot(&state, port);
+
+    let mut store = Dolt::start(&path, port).await.expect("the store reopens");
+    let on_the_role: Vec<Option<String>> =
+        sqlx::query_scalar("SELECT value FROM field_write WHERE `key` = 'claimed_at'")
+            .fetch_all(store.pool())
+            .await
+            .expect("the rows read");
+    let events = logged(store.pool()).await;
+    store.stop().await;
+    assert!(
+        !said.iter().any(|line| line.contains("OLD ROLE CLAIMS NOT")),
+        "the pass did not carry the claim: {said:?}"
+    );
+    assert!(
+        !on_the_role.is_empty() && writes_of(&events, "claimed_at") > 0,
+        "the claim moment is on a role object in the rows {on_the_role:?} and in the log"
+    );
+    drop(scratch);
+}
+
 /// The stored names of the one-time passes that rewrite claims rows of the linking
 /// store. Written out here: nothing outside this process declares the spelling, so a
 /// rename in the code must fail a case and not follow silently.

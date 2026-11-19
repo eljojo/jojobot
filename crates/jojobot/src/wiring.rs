@@ -1090,43 +1090,6 @@ pub async fn boot_store_observed(
         run_startup_passes(&sessions, &indexed.memory(), &mailboxes, &clock),
     )
     .await;
-    let seed_memory: Arc<dyn Memory> = indexed.memory();
-    // **A role claimed before roles were objects is carried onto its object.** An
-    // older build kept the holder and the moment on the bot, and nothing reads
-    // them as a lease now, so a store restored from before the change would seat a
-    // second session in every such role. Each claim is written onto its role
-    // object, the keys come off the bot, and the pass is marked finished. Not
-    // fatal: a pass that failed or was skipped is owed again at the next boot, and
-    // the keys of a role that could not be moved stay where they are.
-    match timed("old-role-claims", async {
-        jojobot_adapters::dolt::move_old_role_claims_once(
-            store.pool(),
-            seed_memory.as_ref(),
-            the_day_of_this_boot(seed_memory.as_ref(), &clock).await,
-        )
-        .await
-    })
-    .await
-    {
-        jojobot_adapters::dolt::Migrated::Ran(moved) => {
-            tracing::info!(moved, "carried the old role claims onto their role objects")
-        }
-        jojobot_adapters::dolt::Migrated::Settled => {
-            tracing::info!("old role claims: already carried")
-        }
-        jojobot_adapters::dolt::Migrated::Skipped(reason) => tracing::warn!(
-            error = %reason,
-            "OLD ROLE CLAIMS NOT CARRIED — the bots could not be read at startup. Nothing was \
-             written; a role claimed in the old shape reads as empty until a restart repeats \
-             the pass."
-        ),
-        jojobot_adapters::dolt::Migrated::Failed(reason) => tracing::warn!(
-            error = %reason,
-            "OLD ROLE CLAIMS NOT ALL CARRIED — a role named above was not moved, so it reads as \
-             empty until a restart repeats the pass."
-        ),
-    }
-
     // **Today's claims, fields and identities enter the event log once**, after
     // every pass that rewrites that data and before anything serves. A log that
     // already holds a claims event is never imported into twice.
@@ -1251,6 +1214,48 @@ pub async fn boot_store_observed(
     // was done.
     if !import_done {
         bare_memory.start_journaling();
+    }
+
+    // **The old role claims are carried once the served store takes part in the log.** The
+    // pass writes each claim onto its role object through the served stack, which decides
+    // a write over the claims State, so it runs after the import has filled the State and
+    // the store journals. On the boot that imports, the keys it moves are on the bot in the
+    // State and the moves are events; the pass is marked finished as before.
+    let seed_memory: Arc<dyn Memory> = indexed.memory();
+    // **A role claimed before roles were objects is carried onto its object.** An
+    // older build kept the holder and the moment on the bot, and nothing reads
+    // them as a lease now, so a store restored from before the change would seat a
+    // second session in every such role. Each claim is written onto its role
+    // object, the keys come off the bot, and the pass is marked finished. Not
+    // fatal: a pass that failed or was skipped is owed again at the next boot, and
+    // the keys of a role that could not be moved stay where they are.
+    match timed("old-role-claims", async {
+        jojobot_adapters::dolt::move_old_role_claims_once(
+            store.pool(),
+            seed_memory.as_ref(),
+            the_day_of_this_boot(seed_memory.as_ref(), &clock).await,
+        )
+        .await
+    })
+    .await
+    {
+        jojobot_adapters::dolt::Migrated::Ran(moved) => {
+            tracing::info!(moved, "carried the old role claims onto their role objects")
+        }
+        jojobot_adapters::dolt::Migrated::Settled => {
+            tracing::info!("old role claims: already carried")
+        }
+        jojobot_adapters::dolt::Migrated::Skipped(reason) => tracing::warn!(
+            error = %reason,
+            "OLD ROLE CLAIMS NOT CARRIED — the bots could not be read at startup. Nothing was \
+             written; a role claimed in the old shape reads as empty until a restart repeats \
+             the pass."
+        ),
+        jojobot_adapters::dolt::Migrated::Failed(reason) => tracing::warn!(
+            error = %reason,
+            "OLD ROLE CLAIMS NOT ALL CARRIED — a role named above was not moved, so it reads as \
+             empty until a restart repeats the pass."
+        ),
     }
 
     Ok(Booted {
