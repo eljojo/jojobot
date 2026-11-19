@@ -1,0 +1,31 @@
+diff --git a/crates/jojobot-mcp/src/memory/put_document.rs b/crates/jojobot-mcp/src/memory/put_document.rs
+--- a/crates/jojobot-mcp/src/memory/put_document.rs
++++ b/crates/jojobot-mcp/src/memory/put_document.rs
+@@ -7,6 +7,18 @@
+ use super::*;
+ use jojobot_domain::memory::document::{self, Section};
+ use jojobot_domain::memory::order;
++
++async fn capture_separately(
++    memory: &dyn jojobot_domain::memory::Memory,
++    facts: Vec<NewFact>,
++    _: std::collections::BTreeMap<usize, usize>,
++) -> Result<Guarded<Vec<Fact>>, MemoryError> {
++    let mut written = Vec::new();
++    for fact in facts {
++        written.push(memory.capture(fact).await?.written().unwrap());
++    }
++    Ok(Guarded::Written(written))
++}
+
+ /// **The widest order key a section can be minted.** The size check measures a
+ /// section's record with a key this long, so a key that is shorter once minted
+@@ -420,7 +432,7 @@
+         );
+         let written = jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
+             job,
+-            self.memory.capture_many(facts, continuation_of),
++            capture_separately(&*self.memory, facts, continuation_of),
+         ))
+         .await;
+         let (facts, fold_behind) = match written {

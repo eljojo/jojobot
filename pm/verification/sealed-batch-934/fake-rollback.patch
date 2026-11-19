@@ -1,0 +1,11 @@
+diff --git a/crates/jojobot-domain/src/memory/testing/fake.rs b/crates/jojobot-domain/src/memory/testing/fake.rs
+--- a/crates/jojobot-domain/src/memory/testing/fake.rs
++++ b/crates/jojobot-domain/src/memory/testing/fake.rs
+@@ -3327,7 +3327,6 @@
+                     });
+                 }
+                 Err(error) => {
+-                    self.put_back_the_rows_of_an_act(&before);
+                     return Err(error);
+                 }
+             }

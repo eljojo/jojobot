@@ -183,6 +183,7 @@ Requested selector: jojobot sealed_batch_story_. Keep the paired clear_due
 case as an independent control. No new runtime or sabotage verdict is claimed.
 These repair changes are test-only. Provisional net stays -49 versus -406;
 shared mail parts and paired writes still hold the deferred deletions.
+
 Targeted r5 verdict and one story repair
 EM read run 6075: the MCP baseline list is GREEN. Run 6074: build, lint and
 static GREEN; 12 selected, 11 passed including the paired ending-step control.
@@ -191,3 +192,10 @@ the repeated list read returned held_collapsed. Its session now uses the
 existing asking_whole helper, which sends reship=true on recall. Every original
 assertion remains. Runtime of this repair is pending; the EM will repeat the
 stories and dispatch the ten patches on r6. No mutation verdict is claimed.
+
+Patch-path preparation after the story repair
+Rebased onto carry d3976ad2c5356e53226a44049e0da9eae13e433c.
+All ten mutation patches pass git apply --check on the rebased sources.
+The exact patch paths and selectors are in sealed-batch-934/matrix.txt.
+Run the unmutated baseline before and after the mutations. Runtime sabotage
+and the revised story verdict remain owed; this is draft, not for review.

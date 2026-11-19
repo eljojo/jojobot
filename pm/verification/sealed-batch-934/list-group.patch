@@ -1,0 +1,31 @@
+diff --git a/crates/jojobot-mcp/src/memory/capture_batch.rs b/crates/jojobot-mcp/src/memory/capture_batch.rs
+--- a/crates/jojobot-mcp/src/memory/capture_batch.rs
++++ b/crates/jojobot-mcp/src/memory/capture_batch.rs
+@@ -8,6 +8,18 @@
+ use super::capture::{BATCH_CAP, CaptureArgs, EntryItem, Mode, TickArg};
+ use super::*;
+ use jojobot_domain::memory::entries;
++
++async fn capture_separately(
++    memory: &dyn jojobot_domain::memory::Memory,
++    facts: Vec<NewFact>,
++    _: std::collections::BTreeMap<usize, usize>,
++) -> Result<Guarded<Vec<Fact>>, MemoryError> {
++    let mut written = Vec::new();
++    for fact in facts {
++        written.push(memory.capture(fact).await?.written().unwrap());
++    }
++    Ok(Guarded::Written(written))
++}
+
+ /// **Every note the items of a batch earned**, gathered into one block for the
+ /// receipt (rule 498: one place builds a receipt's notes). A teaching line is kept
+@@ -545,7 +557,7 @@
+                 );
+                 let work = jojobot_domain::log::claims::job::within(
+                     job,
+-                    self.memory.capture_many(facts, Default::default()),
++                    capture_separately(&*self.memory, facts, Default::default()),
+                 );
+                 let result = if ends_later.load(std::sync::atomic::Ordering::SeqCst) {
+                     jojobot_domain::request::armed_part(

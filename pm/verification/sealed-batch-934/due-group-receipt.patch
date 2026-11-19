@@ -1,0 +1,12 @@
+diff --git a/crates/jojobot-mcp/src/memory/capture_batch.rs b/crates/jojobot-mcp/src/memory/capture_batch.rs
+--- a/crates/jojobot-mcp/src/memory/capture_batch.rs
++++ b/crates/jojobot-mcp/src/memory/capture_batch.rs
+@@ -549,7 +549,7 @@
+                 );
+                 let result = if ends_later.load(std::sync::atomic::Ordering::SeqCst) {
+                     jojobot_domain::request::armed_part(
+-                        "captures",
++                        "capture",
+                         Some(super::due::CLEARS_DUE_ON.into()),
+                         work,
+                     )

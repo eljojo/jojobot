@@ -1,0 +1,78 @@
+Patch-path proof inputs: prepared, not executed
+These are proof artifacts. No patch is applied to production source in this branch.
+Rebased onto the EM-named carry d3976ad2c before dispatch.
+Run the unmutated baseline before any mutation and again after the mutations.
+Use crate jojobot-mcp for every dispatch. For the baseline use LIST:
+pm/verification/sealed-batch-934/baseline.list
+
+For each row below use the exact candidate SHA, patch_path, and FILTER.
+Do not combine the patches. No isolated fault head is needed.
+A formatting or compilation refusal is not runtime red. The named failing
+assertion and the independent passing control must both appear in the output.
+These inputs do not claim local scripts/sabotage execution or probe verdicts;
+they use the PM-directed targeted.yml patch_path route in a disposable CI tree.
+All expected verdicts below remain unproven until their CI outputs are read.
+Local preparation checked one unique source needle and git apply --check per
+patch. Recheck each patch after the authorized rebase before dispatching it.
+Snapshots were compared mechanically to source, not run through the renderer.
+The baseline list includes the production renderer comparison.
+
+patch_path: pm/verification/sealed-batch-934/overlay-key.patch
+FILTER: sealed_batch_grouped_captures_keep_the_provisioned_overlay_key_guard sealed_batch_a_legacy_document_chunk_receipt_blocks_duplicate_replay
+Expected runtime RED: sealed_batch_grouped_captures_keep_the_provisioned_overlay_key_guard
+Expected runtime GREEN: sealed_batch_a_legacy_document_chunk_receipt_blocks_duplicate_replay
+Pass an empty iterator to the existing grouped overlay screen. The forged group must land and fail the blocked assertion; the legacy barrier remains independent.
+
+patch_path: pm/verification/sealed-batch-934/legacy-chunk.patch
+FILTER: sealed_batch_a_legacy_document_chunk_receipt_blocks_duplicate_replay sealed_batch_grouped_captures_keep_the_provisioned_overlay_key_guard
+Expected runtime RED: sealed_batch_a_legacy_document_chunk_receipt_blocks_duplicate_replay
+Expected runtime GREEN: sealed_batch_grouped_captures_keep_the_provisioned_overlay_key_guard
+Look for chunk-1 instead of the stored chunk-0. The legacy resend must write duplicates and fail the blocked assertion; the overlay screen remains independent.
+
+patch_path: pm/verification/sealed-batch-934/document-group.patch
+FILTER: sealed_batch_a_late_section_refusal_keeps_the_document_unchanged sealed_batch_over_the_real_writer_a_refusal_keeps_the_log_unchanged sealed_batch_a_list_store_refusal_keeps_every_entry_unwritten
+Expected runtime RED: sealed_batch_a_late_section_refusal_keeps_the_document_unchanged sealed_batch_over_the_real_writer_a_refusal_keeps_the_log_unchanged
+Expected runtime GREEN: sealed_batch_a_list_store_refusal_keeps_every_entry_unwritten
+Replace the document group call with sequential captures. The late refusal must leave partial records and stored batches. The list group must remain atomic. An unrelated panic is not the intended red.
+
+patch_path: pm/verification/sealed-batch-934/list-group.patch
+FILTER: sealed_batch_a_list_store_refusal_keeps_every_entry_unwritten sealed_batch_a_late_section_refusal_keeps_the_document_unchanged
+Expected runtime RED: sealed_batch_a_list_store_refusal_keeps_every_entry_unwritten
+Expected runtime GREEN: sealed_batch_a_late_section_refusal_keeps_the_document_unchanged
+Replace the list group call with sequential captures. A store refusal must leave its first entry. The document group must remain atomic. An unrelated panic is not the intended red.
+
+patch_path: pm/verification/sealed-batch-934/document-request-id.patch
+FILTER: sealed_batch_same_request_returns_the_first_receipt_for_both_doors sealed_batch_a_legacy_document_chunk_receipt_blocks_duplicate_replay
+Expected runtime RED: sealed_batch_same_request_returns_the_first_receipt_for_both_doors
+Expected runtime GREEN: sealed_batch_a_legacy_document_chunk_receipt_blocks_duplicate_replay
+Remove only the document whole-call request arm. The document resend must fail the repeat assertion; the legacy barrier is independent.
+
+patch_path: pm/verification/sealed-batch-934/list-request-id.patch
+FILTER: sealed_batch_same_request_returns_the_first_receipt_for_both_doors sealed_batch_a_late_section_refusal_keeps_the_document_unchanged
+Expected runtime RED: sealed_batch_same_request_returns_the_first_receipt_for_both_doors
+Expected runtime GREEN: sealed_batch_a_late_section_refusal_keeps_the_document_unchanged
+Remove only the list whole-call request arm. The list resend must fail the repeat assertion; the no-id document refusal is independent.
+
+patch_path: pm/verification/sealed-batch-934/list-places.patch
+FILTER: sealed_batch_same_request_returns_the_first_receipt_for_both_doors sealed_batch_a_late_section_refusal_keeps_the_document_unchanged
+Expected runtime RED: sealed_batch_same_request_returns_the_first_receipt_for_both_doors
+Expected runtime GREEN: sealed_batch_a_late_section_refusal_keeps_the_document_unchanged
+Mint one shared placement for a three-entry group. Distinct stored order keys must fail; the document admission is independent.
+
+patch_path: pm/verification/sealed-batch-934/due-group-receipt.patch
+FILTER: sealed_batch_the_due_clear_resumes_the_group_without_new_entries sealed_batch_same_request_returns_the_first_receipt_for_both_doors
+Expected runtime RED: sealed_batch_the_due_clear_resumes_the_group_without_new_entries
+Expected runtime GREEN: sealed_batch_same_request_returns_the_first_receipt_for_both_doors
+Write the companion group under capture instead of the stored captures key. The literal part-name assertion must fail; ordinary whole-call groups are independent.
+
+patch_path: pm/verification/sealed-batch-934/fake-rollback.patch
+FILTER: sealed_batch_a_late_section_refusal_keeps_the_document_unchanged sealed_batch_over_the_real_writer_a_refusal_keeps_the_log_unchanged
+Expected runtime RED: sealed_batch_a_late_section_refusal_keeps_the_document_unchanged
+Expected runtime GREEN: sealed_batch_over_the_real_writer_a_refusal_keeps_the_log_unchanged
+Omit fake capture-group rollback after an error. The fake document must keep partial rows; the real writer uses its own transaction and must stay green.
+
+patch_path: pm/verification/sealed-batch-934/continuation-link.patch
+FILTER: a_section_too_long_for_a_record_is_cut_at_blank_lines_and_reads_back_whole sealed_batch_same_request_returns_the_first_receipt_for_both_doors
+Expected runtime RED: a_section_too_long_for_a_record_is_cut_at_blank_lines_and_reads_back_whole
+Expected runtime GREEN: sealed_batch_same_request_returns_the_first_receipt_for_both_doors
+Give fake continuation cells a missing heading label. The stored continuation assertion must fail; short documents and list replay have no continuation and stay green.

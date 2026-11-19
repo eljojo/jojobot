@@ -1,0 +1,12 @@
+diff --git a/crates/jojobot-mcp/src/memory/put_document.rs b/crates/jojobot-mcp/src/memory/put_document.rs
+--- a/crates/jojobot-mcp/src/memory/put_document.rs
++++ b/crates/jojobot-mcp/src/memory/put_document.rs
+@@ -174,7 +174,7 @@
+             }
+             (Some(markdown), None) => markdown,
+         };
+-        if jojobot_domain::request::recorded("chunk-0").is_some() {
++        if jojobot_domain::request::recorded("chunk-1").is_some() {
+             return Ok(crate::caller::handle_declined(
+                 "put_document",
+                 crate::answer::WayForward::person(

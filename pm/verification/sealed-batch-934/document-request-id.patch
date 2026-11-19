@@ -1,0 +1,16 @@
+diff --git a/crates/jojobot-mcp/src/memory/put_document.rs b/crates/jojobot-mcp/src/memory/put_document.rs
+--- a/crates/jojobot-mcp/src/memory/put_document.rs
++++ b/crates/jojobot-mcp/src/memory/put_document.rs
+@@ -418,10 +418,10 @@
+             &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
+             std::sync::Arc::new(super::reads_left::ReadsLeft::default()),
+         );
+-        let written = jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
++        let written = jojobot_domain::log::claims::job::within(
+             job,
+             self.memory.capture_many(facts, continuation_of),
+-        ))
++        )
+         .await;
+         let (facts, fold_behind) = match written {
+             Ok(Guarded::Written(facts)) => (facts, None),

@@ -1,0 +1,12 @@
+diff --git a/crates/jojobot-mcp/src/memory/capture_batch.rs b/crates/jojobot-mcp/src/memory/capture_batch.rs
+--- a/crates/jojobot-mcp/src/memory/capture_batch.rs
++++ b/crates/jojobot-mcp/src/memory/capture_batch.rs
+@@ -441,7 +441,7 @@
+                 entries::Setting::of(&fields),
+                 &subject,
+                 &placement,
+-                count,
++                1,
+             ) {
+                 Ok(places) => places,
+                 Err(error) => {

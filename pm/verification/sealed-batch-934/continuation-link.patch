@@ -1,0 +1,12 @@
+diff --git a/crates/jojobot-domain/src/memory/testing/fake.rs b/crates/jojobot-domain/src/memory/testing/fake.rs
+--- a/crates/jojobot-domain/src/memory/testing/fake.rs
++++ b/crates/jojobot-domain/src/memory/testing/fake.rs
+@@ -3311,7 +3311,7 @@
+                 };
+                 fact.fields.insert(
+                     super::super::document::CONTINUES.to_string(),
+-                    heading.id.0.clone(),
++                    format!("{}-missing", heading.id.0),
+                 );
+             }
+             match self.capture(fact).await {

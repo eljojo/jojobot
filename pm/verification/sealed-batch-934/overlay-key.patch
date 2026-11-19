@@ -1,0 +1,12 @@
+diff --git a/crates/jojobot-adapters/src/provisioned.rs b/crates/jojobot-adapters/src/provisioned.rs
+--- a/crates/jojobot-adapters/src/provisioned.rs
++++ b/crates/jojobot-adapters/src/provisioned.rs
+@@ -835,7 +835,7 @@
+         continuation_of: BTreeMap<usize, usize>,
+     ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
+         for fact in &facts {
+-            Self::refuse_overlay_keys(fact.fields.keys())?;
++            Self::refuse_overlay_keys(fact.fields.keys().take(0))?;
+         }
+         self.inner.capture_many(facts, continuation_of).await
+     }

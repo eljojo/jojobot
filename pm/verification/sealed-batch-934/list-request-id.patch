@@ -1,0 +1,12 @@
+diff --git a/crates/jojobot-mcp/src/memory/capture_batch.rs b/crates/jojobot-mcp/src/memory/capture_batch.rs
+--- a/crates/jojobot-mcp/src/memory/capture_batch.rs
++++ b/crates/jojobot-mcp/src/memory/capture_batch.rs
+@@ -555,7 +555,7 @@
+                     )
+                     .await
+                 } else {
+-                    jojobot_domain::request::armed(work).await
++                    work.await
+                 };
+                 match result {
+                     Ok(Guarded::Written(facts)) => (facts, plans, None, 0),
