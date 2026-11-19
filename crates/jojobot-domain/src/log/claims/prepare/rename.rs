@@ -46,6 +46,12 @@ pub fn prepare_rename(
     request: &RenameRequest,
 ) -> Result<Vec<ClaimEvent>, Declined> {
     let (from, to) = (&request.from, &request.to);
+    if let Some(refused) = crate::voucher::refuses_engine_only_write(from) {
+        return Err(Declined::Refused(refused));
+    }
+    if let Some(refused) = crate::voucher::refuses_engine_only_write(to) {
+        return Err(Declined::Refused(refused));
+    }
     memory::validate_write_subject(from).map_err(Declined::Refused)?;
     let Some(object) = state.resolve(&from.0).cloned() else {
         // A spelling a thing gave up is told where the thing went; any other is

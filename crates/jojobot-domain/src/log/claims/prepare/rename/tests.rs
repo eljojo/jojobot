@@ -178,3 +178,29 @@ fn a_same_handle_call_is_a_move_only_to_another_parent() {
     let moved = prepare_rename(&state, &[], &under("person:lisa")).expect("another parent moves");
     assert_eq!(shapes(&moved), ["revised"]);
 }
+
+#[test]
+fn engine_issued_handles_are_refused_before_entity_lookup_on_both_sides() {
+    let state = world();
+    for (from, to, subject, voucher) in [
+        ("voucher:alpha", "challenge:beta", "voucher:alpha", true),
+        ("challenge:alpha", "voucher:beta", "challenge:alpha", false),
+        ("person:homer", "voucher:alpha", "voucher:alpha", true),
+        ("person:homer", "challenge:alpha", "challenge:alpha", false),
+    ] {
+        let expected = if voucher {
+            MemoryError::VoucherIssued {
+                subject: subject.into(),
+            }
+        } else {
+            MemoryError::ChallengeIssued {
+                subject: subject.into(),
+            }
+        };
+        assert_eq!(
+            refused(&state, &rename(from, to)),
+            expected,
+            "{from} -> {to}"
+        );
+    }
+}

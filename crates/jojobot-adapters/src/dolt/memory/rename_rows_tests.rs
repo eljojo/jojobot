@@ -94,6 +94,10 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
             blocked => panic!("the capture was blocked: {blocked:?}"),
         }
     }
+    let seam = writer.seam().expect("setup opened the claims State");
+    let original = seam
+        .read_claims(|state| state.resolve("person:homer").cloned())
+        .expect("the State holds the thing before the rename");
     let before = counts(&store).await;
     let renamed = {
         let memory = memory.clone();
@@ -116,6 +120,14 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
             .expect("not blocked")
     };
     assert_eq!(renamed.id, id("person:bart"));
+    seam.read_claims(|state| {
+        assert_eq!(state.resolve("person:bart"), Some(&original));
+        assert_eq!(state.resolve("person:homer"), None);
+        assert_eq!(
+            state.canonical_handle("person:homer"),
+            Some(id("person:bart"))
+        );
+    });
     let after = counts(&store).await;
     let grew: Vec<(&str, i64)> = TABLES
         .iter()
