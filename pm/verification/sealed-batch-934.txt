@@ -121,6 +121,20 @@ put_document. Shared request APIs and mail/paired-write routes are untouched.
 The -49 forecast remains provisional; these two guards add 18 production lines
 before the final acceptance measurement. No updated net acceptance is claimed.
 
+Served-text checkpoint
+The entries argument, put_document description and put_document request_id
+argument in served-texts/tools.md now describe atomic groups and cached replay.
+A read-only comparison checked the two argument blocks against their source
+doc comments and the description against its source literal with the same
+sentence_per_line transformation: all three matched, command exit 0. This is
+not the production renderer test; that comparison remains owed in CI.
+
+Runtime route
+The EM dispatched run 6047 on exact head 5f69b8980 for sealed_batch_.
+Do not prepare isolated fault heads. The PM's sabotage route is targeted.yml's
+patch_path input, supplied by the CI-output card after review. The EM will name
+the base to rebase onto. No rebase or sabotage execution is claimed here.
+
 Growth reasons
 The bulk port adds native transaction grouping and provisional State reads;
 the fold adds one refresh boundary and reports committed groups truthfully.

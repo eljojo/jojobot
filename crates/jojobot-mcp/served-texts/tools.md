@@ -738,12 +738,11 @@ call's provenance and standing, and they land in the order sent: at the
 end, or as one run behind the entry `after` names. The receipt lists the
 address of each, by position.
 
-**All or nothing for anything you can fix.** Every item is checked first,
+**All or nothing.** Every item is checked first,
 by the same rules a single entry meets; one that fails refuses the whole
 call, names the item by its position and writes nothing. At most 50 items
-a call. Send `request_id` on the first call: if a store failure stops the
-batch partway, the receipt says how many landed, and the same call again
-with the same `request_id` writes the rest and none twice. Not beside
+a call. The entries commit together or none are written. Send `request_id`
+on the first call: a resend returns its first receipt and writes none twice. Not beside
 `content`, `tick` or `ticks`.
 ```
 
@@ -2026,10 +2025,10 @@ The document must already exist (add_entity, kind document).
 Onto a document with sections the call is refused unless it names `after`, a section's address, so an edited file put twice cannot double the text.
 `restore_to` (a day or an instant) instead of `markdown` puts the document back as `read_document` showed it then: a section that differs is edited back to its old wording; one archived since, or with testimony in either version, comes back as a new claim that names the old one as what it derives from, and a standing one is archived; one made since is archived; over testimony it needs `confirmed_by_user`.
 Every section's size and links are checked before any is written.
+The sections commit together or none are written.
 Answers with a receipt, not the text.
 The receipt's `changed` lists changes, or is `nothing` or `not_read`.
-A refusal before any section lands is an answer with status: blocked and nothing written; one after some landed also carries the addresses that landed and where the rest begins (with a `request_id`, a count).
-A `request_id` makes a resend of a put finish the sections that did not land.
+A `request_id` returns the first receipt on a resend and writes no section twice.
 ```
 
 #### `put_document` — structure
@@ -2115,10 +2114,9 @@ run is in.
 ```text
 **A name of your choosing for this write**, up to 128 bytes.
 **Send it on the first call of a put of `markdown`**, because a call sent
-without one cannot be repeated safely. The put is one claim per section:
-if an answer is lost or the store stops partway, send the same call again
-with the same `request_id` and the sections that landed are not written
-again and the rest are, in the places the first call chose. It needs a
+without one cannot be repeated safely. The sections commit together.
+If an answer is lost, send the same call again with the same `request_id`
+to receive the first receipt without writing the sections again. It needs a
 `sid`, and a call that wrote nothing spends no id. A `restore_to` takes
 none: putting a document back to a moment twice writes nothing the second
 time.
