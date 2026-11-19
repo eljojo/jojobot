@@ -7,7 +7,8 @@ use jojobot_adapters::dolt::{memory::DoltMemory, migrate};
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{import_claims_now, open_seam, shared_database};
 use jojobot_domain::memory::{
-    EntityId, EntityPatch, EntityVersion, FieldAges, Memory, NewEntity, NewFact,
+    EntityId, EntityPatch, EntityVersion, FactAddress, FactId, FactPatch, FieldAges, Memory,
+    NewEntity, NewFact,
 };
 
 async fn merged(label: &str) -> (sqlx::MySqlPool, Arc<DoltMemory>, Folded) {
@@ -189,4 +190,51 @@ async fn merge_versions_import_keeps_the_childs_historic_snapshot_and_ages() {
         state.field_ages_of(object, &state.declared_types_shared()),
         store.field_ages(&child).await.expect("store ages")
     );
+}
+
+/// A folded row is still a stored row. Its empty page and its own history do
+/// not become the survivor's page merely because address resolution follows it.
+#[tokio::test]
+async fn merge_versions_folded_reads_match_the_store() {
+    let (_pool, store, folded) = merged("merge-versions-folded-reads").await;
+    let gone = EntityId("person:bart".into());
+    let mut differences = Vec::new();
+    macro_rules! same {
+        ($method:ident $(, $arg:expr)*) => {{
+            let actual = format!("{:?}", folded.$method(&gone $(, $arg)*).await);
+            let expected = format!("{:?}", store.$method(&gone $(, $arg)*).await);
+            if actual != expected {
+                differences.push(format!("{}: State {actual}; store {expected}", stringify!($method)));
+            }
+        }};
+    }
+    same!(recall);
+    same!(fields);
+    same!(fields_versioned);
+    same!(field_ages);
+    same!(entity_history);
+    same!(claim_histories);
+    same!(key_trails);
+    same!(backing);
+    same!(scan_entity);
+    same!(children);
+    same!(thought_writers);
+    same!(history, "engine_record");
+    assert_eq!(folded.image_field(&gone, "engine_record"), Some(None));
+    folded
+        .update_fact(
+            &FactAddress::new(EntityId("person:homer".into()), FactId("f1".into())),
+            FactPatch {
+                content: Some("revised after the merge".into()),
+                ..Default::default()
+            },
+            &EntityId("bot:beta".into()),
+        )
+        .await
+        .expect("revise the moved claim")
+        .written()
+        .expect("accepted");
+    same!(field_ages);
+    same!(fields_versioned);
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
 }

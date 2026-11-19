@@ -47,16 +47,13 @@ impl State {
         })
     }
 
-    /// **The things a browse offers that this State does not decide a read of**: a role,
-    /// whose plain renewal overwrites the `claimed_at` write and keeps the moment in the
-    /// heartbeat home with no event, and a thing a merge touched, which may have had a
-    /// role folded into it (the merge moves the State's older stream and the store folds
-    /// the renewed moment under the survivor) and lacks the version row the move appended.
-    /// TEMPORARY(9.3.5) `q-934-role-lease-read-from-heartbeat-home` and
-    /// `q-934-merge-version-row-in-state`. A holder query leaves them to the store.
+    /// **The things a browse offers that this State does not decide a read of**:
+    /// roles whose plain renewal keeps its moment in the heartbeat home without
+    /// an event. TEMPORARY(9.3.5) `q-934-role-lease-read-from-heartbeat-home`.
+    /// A holder query leaves them to the store.
     pub fn declined_among(&self, kind: Option<EntityKind>) -> Vec<EntityId> {
         self.browse(kind)
-            .filter(|(object, _)| self.was_merged(object) || self.holds_a_lease(object))
+            .filter(|(object, _)| self.holds_a_lease(object))
             .map(|(_, handle)| EntityId(handle.to_string()))
             .collect()
     }

@@ -23,7 +23,7 @@ impl State {
     /// hold.
     pub fn has_prose(&self, object: &ObjectId) -> bool {
         self.objects
-            .get(self.survivor(object))
+            .get(object)
             .and_then(|body| body.metadata.get("prose"))
             .is_some_and(|prose| !prose.trim().is_empty())
     }
@@ -109,6 +109,36 @@ impl State {
                 }
             })
             .collect()
+    }
+
+    /// The document at its own current handle, including a folded row's empty
+    /// forwarding stub. Aliases and retired handles have no document of their own.
+    pub fn document_scan_named(
+        &self,
+        handle: &EntityId,
+        declared: &[DeclaredType],
+    ) -> Option<DocScan> {
+        let object = self.addresses.get(&handle.0)?;
+        if self.own_handle_of(object).as_ref() != Some(handle) {
+            return None;
+        }
+        let Some(survivor) = self.redirects.get(object) else {
+            return self.document_scan(object, declared);
+        };
+        let body = self.objects.get(object)?;
+        let mut entity = self.entity_row(body, handle.clone())?;
+        entity.merged_into = Some(self.handle_worn_by(survivor));
+        Some(DocScan {
+            doc_id: object.0.clone(),
+            title: entity.name.clone(),
+            prose: body.metadata.get("prose").cloned().unwrap_or_default(),
+            entity: Some(entity),
+            facts: Vec::new(),
+            fields: Default::default(),
+            field_links: Default::default(),
+            owner: None,
+            unmapped: Vec::new(),
+        })
     }
 
     /// **The document of one thing as its scan serves it**, from the State

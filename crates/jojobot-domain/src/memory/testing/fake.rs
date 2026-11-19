@@ -499,11 +499,20 @@ impl InMemoryMemory {
     /// thing's key.** A merge moves no row; the version it appends for a child
     /// says the child sits under the survivor.
     fn touched_naming(&self, entity: &Entity, parent: Option<&EntityId>, session: Option<&str>) {
+        self.touched_naming_at(entity, parent, session, self.clock().now());
+    }
+
+    fn touched_naming_at(
+        &self,
+        entity: &Entity,
+        parent: Option<&EntityId>,
+        session: Option<&str>,
+        now: jiff::Timestamp,
+    ) {
         let key = match &entity.badge {
             Some(badge) => EntityId(badge.clone()),
             None => entity.id.clone(),
         };
-        let now = self.clock().now();
         self.entity_writes
             .lock()
             .expect("fake mutex poisoned")
@@ -5254,7 +5263,7 @@ impl Memory for InMemoryMemory {
             let before = &merges[..merges.len() - 1];
             for entity in entities.iter() {
                 if entity.id == *folded {
-                    self.touched(entity, session);
+                    self.touched_naming_at(entity, None, session, merged_at);
                 }
             }
             for entity in entities.iter() {
@@ -5262,7 +5271,7 @@ impl Memory for InMemoryMemory {
                     continue;
                 };
                 if entity.merged_into.is_none() && ended_at(before, parent.clone()) == folded_key {
-                    self.touched_naming(entity, Some(&survivor_key), session);
+                    self.touched_naming_at(entity, Some(&survivor_key), session, merged_at);
                 }
             }
         }

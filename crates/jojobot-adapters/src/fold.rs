@@ -443,10 +443,9 @@ impl Folded {
     /// **One thing's read from the claims State**, the thing a spelling answers to:
     /// the handle it wears now, one it wore, or a number under a collection. `None`
     /// sends the read to the store, which answers it as it always did: no image or
-    /// no State, a spelling nothing answers to, and the two declines the State
-    /// does not serve. TEMPORARY(9.3.5) `q-934-merge-version-row-in-state` for a
-    /// thing a merge touched, and TEMPORARY(9.3.5)
-    /// `q-934-role-lease-read-from-heartbeat-home` for a role.
+    /// no State, a spelling nothing answers to, or a role whose heartbeat is
+    /// still read from the store. TEMPORARY(9.3.5)
+    /// `q-934-role-lease-read-from-heartbeat-home`.
     fn stated<T>(
         &self,
         id: &EntityId,
@@ -454,9 +453,9 @@ impl Folded {
     ) -> Option<T> {
         self.held()?;
         self.claims(|state| {
-            let entity = state.resolved_entity(id)?;
-            let object = state.resolve(&entity.id.0)?;
-            if state.was_merged(object) || state.holds_a_lease(object) {
+            let entity = state.stored_entity_named(id)?;
+            let object = state.stored_object_named(&entity.id)?;
+            if state.holds_a_lease(object) {
                 return None;
             }
             read(state, &entity, &state.declared_types_shared())
@@ -465,16 +464,12 @@ impl Folded {
         .flatten()
     }
 
-    /// **A thing's document as the claims State serves it**: `Some(None)` for a
-    /// spelling that is not the thing's own handle, `None` when the State declines
-    /// the thing (see [`stated`](Folded::stated)).
+    /// **A thing's document as the claims State serves it**, including a folded
+    /// row's forwarding stub. A spelling with no document of its own gets
+    /// `Some(None)`; a declined thing gets `None` (see [`stated`](Folded::stated)).
     fn scan_from_state(&self, entity: &EntityId) -> Option<Option<DocScan>> {
-        self.stated(entity, |state, found, declared| {
-            if found.id != *entity {
-                return Some(None);
-            }
-            let object = state.resolve(&found.id.0)?;
-            Some(Some(state.document_scan(object, declared)?))
+        self.stated(entity, |state, _, declared| {
+            Some(state.document_scan_named(entity, declared))
         })
     }
 
@@ -491,7 +486,7 @@ impl Folded {
         ) -> T,
     ) -> Option<T> {
         self.stated(id, |state, found, declared| {
-            let object = state.resolve(&found.id.0)?;
+            let object = state.stored_object_named(&found.id)?;
             Some(pick(state, object, declared))
         })
     }
@@ -501,7 +496,15 @@ impl Folded {
     /// when the State cannot say.
     fn chain_of(&self, address: &FactAddress) -> Option<Result<Vec<ClaimWrite>, MemoryError>> {
         self.stated(&address.home, |state, found, declared| {
-            let object = state.resolve(&found.id.0)?;
+            if let Some(error) = jojobot_domain::memory::already_merged(&address.home, found) {
+                let canonical = FactAddress::new(found.id.clone(), address.local.clone());
+                let object = state.stored_object_named(&found.id)?;
+                if let Some(chain) = state.unmapped_chains_of(object).remove(&canonical) {
+                    return Some(Ok(chain));
+                }
+                return Some(Err(error));
+            }
+            let object = state.stored_object_named(&found.id)?;
             if let Some(chain) = state.claim_chain_of(object, &address.local)
                 && !chain.is_empty()
             {
@@ -589,12 +592,13 @@ impl Memory for Folded {
     fn image_field(&self, entity: &EntityId, key: &str) -> Option<Option<String>> {
         self.held()?;
         self.claims(|state| {
-            let found = state.resolved_entity(entity)?;
+            let found = state.stored_entity_named(entity)?;
+            if found.merged_into.is_some() {
+                return Some(None);
+            }
             let object = state.resolve(&found.id.0)?;
             // A role's holder is logged; its lease moment changes on unlogged heartbeats.
-            if state.was_merged(object)
-                || (state.holds_a_lease(object) && key != jojobot_domain::session::ROLE_HOLDER)
-            {
+            if state.holds_a_lease(object) && key != jojobot_domain::session::ROLE_HOLDER {
                 return None;
             }
             Some(
@@ -953,6 +957,9 @@ impl Memory for Folded {
     async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         self.readable()?;
         let stated = self.stated(subject, |state, entity, declared| {
+            if entity.merged_into.is_some() {
+                return Some(Vec::new());
+            }
             let object = state.resolve(&entity.id.0)?;
             Some(state.document_scan(object, declared)?.facts)
         });
@@ -1026,7 +1033,7 @@ impl Memory for Folded {
     ) -> Result<Vec<jojobot_domain::memory::unmapped::UnmappedClaim>, MemoryError> {
         self.readable()?;
         let stated = self.stated(entity, |state, found, _declared| {
-            if found.id != *entity {
+            if found.id != *entity || found.merged_into.is_some() {
                 return Some(Vec::new());
             }
             let object = state.resolve(&found.id.0)?;
@@ -1042,13 +1049,14 @@ impl Memory for Folded {
         }
     }
 
-    /// **The writes of a claim, answered from the claims State.** An address from
-    /// before a merge, and a claim on a thing a merge touched, are the store's:
-    /// it keeps the merge's own version rows, which the State does not hold yet.
-    /// TEMPORARY(9.3.5) `q-934-merge-version-row-in-state`.
+    /// **The writes of a claim, answered from the claims State.**
     async fn claim_history(&self, address: &FactAddress) -> Result<Vec<ClaimWrite>, MemoryError> {
         self.readable()?;
-        if let Some(answer) = self.chain_of(address) {
+        let moved = match self.moved_by_state(address) {
+            Some(answer) => answer?,
+            None => None,
+        };
+        if let Some(answer) = self.chain_of(moved.as_ref().unwrap_or(address)) {
             return answer;
         }
         // **A claim a merge left under the folded thing's key** is no claim of the
@@ -1069,9 +1077,8 @@ impl Memory for Folded {
         self.inner.claim_history(address).await
     }
 
-    /// **Answered from the claims State**: the versions of one thing's own row.
-    /// A child a merge moved is the store's, which holds the version the move
-    /// appended. TEMPORARY(9.3.5) `q-934-merge-version-row-in-state`.
+    /// **Answered from the claims State**: the versions of one thing's own row,
+    /// including the version a merge appends when it moves a child.
     async fn entity_history(
         &self,
         entity: &EntityId,
@@ -1169,6 +1176,9 @@ impl Memory for Folded {
     async fn fields(&self, entity: &EntityId) -> Result<BTreeMap<String, String>, MemoryError> {
         self.readable()?;
         let stated = self.stated(entity, |state, found, declared| {
+            if found.merged_into.is_some() {
+                return Some(BTreeMap::new());
+            }
             let object = state.resolve(&found.id.0)?;
             Some(state.fields_served(object, declared))
         });
@@ -1190,9 +1200,13 @@ impl Memory for Folded {
     ) -> Result<(BTreeMap<String, String>, u64), MemoryError> {
         self.readable()?;
         let stated = self.stated(entity, |state, found, declared| {
-            let object = state.resolve(&found.id.0)?;
+            let object = state.stored_object_named(&found.id)?;
             Some((
-                state.fields_served(object, declared),
+                if found.merged_into.is_some() {
+                    BTreeMap::new()
+                } else {
+                    state.fields_served(object, declared)
+                },
                 state.write_marker(object),
             ))
         });
@@ -1472,7 +1486,7 @@ impl Memory for Folded {
         self.readable()?;
         // **Each listed thing's document is its own scan**, built from the State
         // and not held; a thing the State declines is read from the store, as its
-        // own scan reads it. TEMPORARY(9.3.5) `q-934-merge-version-row-in-state` and
+        // own scan reads it. TEMPORARY(9.3.5)
         // `q-934-role-lease-read-from-heartbeat-home`: **the loss is that a scan which
         // lists such a thing is refused whole while the rail is uncertain**, since the
         // one read for it may not cross the rail (pinned by
@@ -1495,7 +1509,7 @@ impl Memory for Folded {
         // each made a boot last minutes. A read of the whole store costs about one
         // read of a thing a row (measured over a real store), so it is cheaper than
         // reading each declined thing only when nearly all of them are declined;
-        // with a few declined (a role, a thing a merge touched) each is read on its
+        // with a few declined roles each is read on its
         // own, and a row the State serves is never read from the store.
         let slots: Vec<Result<Option<DocScan>, &EntityId>> = listed
             .iter()
@@ -1573,7 +1587,7 @@ impl Memory for Folded {
             if found.id != *entity {
                 return Some(false);
             }
-            let object = state.resolve(&found.id.0)?;
+            let object = state.stored_object_named(&found.id)?;
             Some(state.has_prose(object))
         });
         match stated {
@@ -1654,6 +1668,9 @@ impl Memory for Folded {
     ) -> Result<BTreeMap<String, FieldBacking>, MemoryError> {
         self.readable()?;
         let stated = self.stated(entity, |state, found, declared| {
+            if found.merged_into.is_some() {
+                return Some(BTreeMap::new());
+            }
             let object = state.resolve(&found.id.0)?;
             Some(state.backing(object, declared))
         });
@@ -1744,13 +1761,11 @@ impl Memory for Folded {
         }) {
             Ok((mut held, declined)) => {
                 // **A thing the State declines is read from the store**, by the one
-                // predicate every read of the fold shares: a role, whose plain renewal
-                // overwrites the lease moment without an event, and a thing a merge
-                // touched, which may carry a role's value onto the survivor. Each is read
+                // predicate every read of the fold shares: a role whose plain renewal
+                // overwrites the lease moment without an event. Each is read
                 // through the fields the fold serves for it, which come from the store and
                 // refuse while the rail is uncertain. The State answers for every other
-                // thing. TEMPORARY(9.3.5) `q-934-role-lease-read-from-heartbeat-home` and
-                // `q-934-merge-version-row-in-state`, which end the declines.
+                // thing. TEMPORARY(9.3.5) `q-934-role-lease-read-from-heartbeat-home`.
                 if !declined.is_empty() {
                     let leaf = jojobot_domain::memory::filter::Filter::leaf(
                         Some(key.trim()),

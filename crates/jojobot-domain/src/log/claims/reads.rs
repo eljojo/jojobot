@@ -561,6 +561,10 @@ impl State {
     /// answering for a later state. A lease renewal is a heartbeat kept off the
     /// log and adds none.
     pub fn write_marker(&self, subject: &ObjectId) -> u64 {
+        if self.redirects.contains_key(subject) {
+            return (self.own_entity_versions(subject).len() + self.own_observed(subject).len())
+                as u64;
+        }
         let subject = self.survivor(subject);
         let claim_writes: usize = self
             .records_homed_on(subject)
@@ -569,6 +573,21 @@ impl State {
             .sum();
         (claim_writes + self.own_entity_versions(subject).len() + self.own_observed(subject).len())
             as u64
+    }
+
+    /// Whether the original row's forwarding chain passes through `target`.
+    /// Stopping there preserves the history of a survivor that was later folded.
+    pub(super) fn folded_through(&self, source: &ObjectId, target: &ObjectId) -> bool {
+        let mut at = source;
+        loop {
+            if at == target {
+                return true;
+            }
+            let Some(next) = self.redirects.get(at) else {
+                return false;
+            };
+            at = next;
+        }
     }
 
     /// **The writes of a thing's own row that were filed under the thing itself.**

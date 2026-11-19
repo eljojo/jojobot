@@ -41,13 +41,10 @@ pub struct Probe<'a> {
 }
 
 impl Probe<'_> {
-    /// **Whether the store answers a read of this subject by design**, so the
-    /// read may reach it: a thing a merge touched, folded or survivor, a child a
-    /// merge moved, and a role.
-    /// The State keeps neither a merge's own row nor a lease's heartbeats yet.
-    /// TEMPORARY(9.3.5) `q-934-merge-version-row-in-state` and
-    /// `q-934-role-lease-read-from-heartbeat-home`. The subject is read as a
-    /// handle, or as the first word of an address (`handle#label`).
+    /// **Whether the store answers a read of this subject by design**: a role
+    /// whose lease moment is still read from the heartbeat home.
+    /// TEMPORARY(9.3.5) `q-934-role-lease-read-from-heartbeat-home`.
+    /// The subject is a handle or the first word of an address (`handle#label`).
     async fn store_answers(&self, subject: &str) -> bool {
         let asked = subject.split(['#', ',']).next().unwrap_or(subject);
         let listed = self
@@ -71,28 +68,7 @@ impl Probe<'_> {
                 e.id.as_str() == asked || e.badge.as_ref().is_some_and(|b| badges.contains(b))
             })
             .collect();
-        let merges = self
-            .direct
-            .merge_events(None)
-            .await
-            .expect("the store lists its merges");
-        named.iter().any(|e| {
-            e.kind == EntityKind::ROLE
-                || merges
-                    .iter()
-                    .any(|event| event.folded == e.id || event.survivor == e.id)
-                // A child a merge moved: the store appended a version of it naming
-                // the survivor as its parent.
-                // The store lists the moved child under the survivor, so the survivor
-                // is the only parent the listing shows.
-                || e.parent.as_ref().is_some_and(|parent| {
-                    merges
-                        .iter()
-                        .any(|event| &event.folded == parent || &event.survivor == parent)
-                })
-        }) || merges
-            .iter()
-            .any(|event| event.folded.as_str() == asked || event.survivor.as_str() == asked)
+        named.iter().any(|entity| entity.kind == EntityKind::ROLE)
     }
 
     /// Whether the store answers for any thing it lists.

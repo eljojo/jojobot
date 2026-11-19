@@ -64,6 +64,27 @@ impl State {
             .or_else(|| self.resolved_entity(spelling).map(|found| found.id))
     }
 
+    /// The stored row named by a spelling, before following a merge. A rename
+    /// still names the same row; a folded row keeps its own page and history.
+    pub fn stored_object_named(&self, spelling: &EntityId) -> Option<&ObjectId> {
+        self.addresses
+            .get(&spelling.0)
+            .or_else(|| self.retired_addresses.get(&spelling.0))
+            .or_else(|| self.resolve(&spelling.0))
+    }
+
+    /// The stored row, including a folded row's forwarding mark.
+    pub fn stored_entity_named(&self, spelling: &EntityId) -> Option<Entity> {
+        let object = self.stored_object_named(spelling)?;
+        let body = self.objects.get(object)?;
+        let Some(survivor) = self.redirects.get(object) else {
+            return self.entity_of(object, body);
+        };
+        let mut entity = self.entity_row(body, self.own_handle_of(object)?)?;
+        entity.merged_into = Some(self.handle_worn_by(survivor));
+        Some(entity)
+    }
+
     /// **The miss a read of a spelling nothing answers to gets**, as the store
     /// gives it: the handle asked, with what it nearly was. A numbered handle
     /// whose collection numbers its members offers the numbers the collection

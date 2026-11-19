@@ -121,11 +121,10 @@ async fn a_holder_query_over_a_declined_thing_is_refused_while_the_rail_is_uncer
     }
 }
 
-/// **A holder query that must read a merge-touched survivor is refused while the rail
-/// is uncertain**, as one over a role is: the survivor of a merge is a thing the State
-/// does not decide a read of, and the store beyond the rail is not read for it.
+/// A merge-touched document and its holders are served whole from the State
+/// while the rail is uncertain, without crossing into the store.
 #[tokio::test]
-async fn a_holder_query_over_a_merge_survivor_is_refused_while_the_rail_is_uncertain() {
+async fn a_merge_survivor_is_served_whole_while_the_rail_is_uncertain() {
     let counted = Arc::new(Counted::new(Arc::new(InMemoryMemory::booted())));
     let folded = Folded::new(counted.clone());
     folded.rebuild().await.expect("the fold loads");
@@ -143,6 +142,16 @@ async fn a_holder_query_over_a_merge_survivor_is_refused_while_the_rail_is_uncer
             .expect("not blocked");
     }
     folded
+        .capture(NewFact {
+            fields: BTreeMap::from([("agent".into(), caller.0.clone())]),
+            sets: ["agent".into()].into(),
+            ..NewFact::about(gone.clone(), "assigned", date(2026, 9, 2))
+        })
+        .await
+        .expect("captured")
+        .written()
+        .expect("accepted");
+    folded
         .merge(
             &gone,
             &survivor,
@@ -156,12 +165,35 @@ async fn a_holder_query_over_a_merge_survivor_is_refused_while_the_rail_is_uncer
     folded.writer().mark_uncertain("memory");
     counted.reset();
     let test = jojobot_domain::memory::filter::Test::NotEquals(String::new());
-    let refused = folded.keys_holding("agent", &test, None).await;
-    assert!(
-        matches!(&refused, Err(MemoryError::Store(why)) if why.contains("uncertain")),
-        "a holder query over a merge survivor went on: {refused:?}"
+    let served = folded
+        .scan()
+        .await
+        .expect("the whole scan comes from the State");
+    assert_eq!(served.len(), 3);
+    let stub = served
+        .iter()
+        .find(|doc| doc.entity.as_ref().is_some_and(|entity| entity.id == gone))
+        .expect("the forwarding stub is listed");
+    assert_eq!(
+        stub.entity.as_ref().unwrap().merged_into,
+        Some(survivor.clone())
     );
-    assert_eq!(counted.calls(), 0, "the refused query crossed the rail");
+    assert!(stub.facts.is_empty());
+    let document = served
+        .iter()
+        .find(|doc| {
+            doc.entity
+                .as_ref()
+                .is_some_and(|entity| entity.id == survivor)
+        })
+        .expect("the survivor is listed");
+    assert!(document.facts.iter().any(|fact| fact.content == "assigned"));
+    let held = folded
+        .keys_holding("agent", &test, None)
+        .await
+        .expect("holders from the State");
+    assert_eq!(held, vec![survivor]);
+    assert_eq!(counted.calls(), 0, "the reads crossed the rail");
 }
 
 /// **Paired: with nothing declined the holder query is served from the State.**

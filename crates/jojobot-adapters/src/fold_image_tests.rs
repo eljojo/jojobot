@@ -439,57 +439,14 @@ fn spelled(n: usize) -> String {
         .collect()
 }
 
-/// **A scan that lists many things the State declines reads the store once.** Every
-/// child of a merged parent declines (the store appends a version of such a child for
-/// the move), so a boot scan over a store whose merged parent holds thousands of
-/// children made one read of the store for each: minutes, where the image it replaced
-/// made none. The declined documents come out of one whole read, in the listing's
-/// order, and the thing the State serves is not read again.
+/// A scan with many declined roles reads the store once. Its documents stay in
+/// listing order, and the thing served by the State is not read again.
 #[tokio::test]
 async fn a_scan_listing_many_declined_things_reads_the_store_once() {
-    use jojobot_domain::memory::{EntityId, Memory, NewEntity};
+    use jojobot_domain::memory::Memory;
 
-    let (_, counted, folded) = a_loaded_fold().await;
-    let handle = |kind: &str, n: usize| EntityId(format!("{kind}:{}", spelled(n)));
-    let (survivor, merged) = (handle("project", 1), handle("project", 2));
-    for parent in [&survivor, &merged] {
-        folded
-            .add_entity(NewEntity::new(parent.clone(), &parent.0, "fold-image"))
-            .await
-            .expect("add")
-            .written()
-            .expect("not blocked");
-    }
-    for n in 10..60 {
-        let child = handle("work", n);
-        let mut entity = NewEntity::new(child.clone(), &child.0, "fold-image");
-        entity.parent = Some(merged.clone());
-        folded
-            .add_entity(entity)
-            .await
-            .expect("add")
-            .written()
-            .expect("not blocked");
-    }
-    let held = handle("project", 3);
-    folded
-        .add_entity(NewEntity::new(held.clone(), &held.0, "fold-image"))
-        .await
-        .expect("add")
-        .written()
-        .expect("not blocked");
-    folded
-        .merge(
-            &merged,
-            &survivor,
-            Some("filed twice"),
-            jiff::civil::date(2026, 9, 2),
-            &EntityId("bot:sigma".into()),
-            None,
-        )
-        .await
-        .expect("merged");
-
+    let counted = Arc::new(Counted::new(Arc::new(InMemoryMemory::booted())));
+    let folded = declined_and_served(counted.clone(), 52, 1).await;
     counted.reset();
     let scanned = folded.scan().await.expect("the fold scans");
     let seen = counted.seen();
@@ -513,40 +470,10 @@ async fn a_scan_listing_many_declined_things_reads_the_store_once() {
 /// thing is declined (see the case above).
 #[tokio::test]
 async fn a_scan_listing_a_few_declined_things_reads_only_those_things() {
-    use jojobot_domain::memory::{EntityId, Memory, NewEntity};
+    use jojobot_domain::memory::Memory;
 
-    let (_, counted, folded) = a_loaded_fold().await;
-    let handle = |kind: &str, n: usize| EntityId(format!("{kind}:{}", spelled(n)));
-    for n in 100..140 {
-        let plain = handle("project", n);
-        folded
-            .add_entity(NewEntity::new(plain.clone(), &plain.0, "fold-image"))
-            .await
-            .expect("add")
-            .written()
-            .expect("not blocked");
-    }
-    let (survivor, merged) = (handle("project", 1), handle("project", 2));
-    for parent in [&survivor, &merged] {
-        folded
-            .add_entity(NewEntity::new(parent.clone(), &parent.0, "fold-image"))
-            .await
-            .expect("add")
-            .written()
-            .expect("not blocked");
-    }
-    folded
-        .merge(
-            &merged,
-            &survivor,
-            Some("filed twice"),
-            jiff::civil::date(2026, 9, 2),
-            &EntityId("bot:sigma".into()),
-            None,
-        )
-        .await
-        .expect("merged");
-
+    let counted = Arc::new(Counted::new(Arc::new(InMemoryMemory::booted())));
+    let folded = declined_and_served(counted.clone(), 2, 40).await;
     counted.reset();
     let scanned = folded.scan().await.expect("the fold scans");
     let seen = counted.seen();
@@ -554,7 +481,7 @@ async fn a_scan_listing_a_few_declined_things_reads_only_those_things() {
     let read = seen.get("scan_entity").copied().unwrap_or(0);
     assert!(
         (1..=3).contains(&read),
-        "only the merged things are read from the store: {seen:?}"
+        "only the roles are read from the store: {seen:?}"
     );
     assert!(scanned.len() > 40, "the scan lists the rest from the State");
 }
@@ -575,58 +502,28 @@ impl jojobot_domain::memory::Memory for WholeScanFails {
     }
 }
 
-/// **A merged parent with `children` children and `served` plain things beside
-/// it**: `children + 2` things the State declines, `served` it serves.
+/// Declined roles beside ordinary things served from the State. These exercise
+/// the scan's store-read boundary without relying on the retired merge decline.
 async fn declined_and_served(
     store: Arc<dyn jojobot_domain::memory::Memory>,
-    children: usize,
+    declined: usize,
     served: usize,
 ) -> Folded {
     use jojobot_domain::memory::{EntityId, Memory, NewEntity};
 
     let folded = Folded::new(store);
     folded.rebuild().await.expect("the fold loads");
-    let handle = |kind: &str, n: usize| EntityId(format!("{kind}:{}", spelled(n)));
-    let (survivor, merged) = (handle("project", 1), handle("project", 2));
-    for parent in [&survivor, &merged] {
-        folded
-            .add_entity(NewEntity::new(parent.clone(), &parent.0, "fold-image"))
-            .await
-            .expect("add")
-            .written()
-            .expect("not blocked");
+    for (kind, count, offset) in [("role", declined, 10), ("project", served, 100)] {
+        for n in 0..count {
+            let id = EntityId(format!("{kind}:{}", spelled(offset + n)));
+            folded
+                .add_entity(NewEntity::new(id.clone(), &id.0, "fold-image"))
+                .await
+                .expect("add")
+                .written()
+                .expect("not blocked");
+        }
     }
-    for n in 0..children {
-        let child = handle("work", 10 + n);
-        let mut entity = NewEntity::new(child.clone(), &child.0, "fold-image");
-        entity.parent = Some(merged.clone());
-        folded
-            .add_entity(entity)
-            .await
-            .expect("add")
-            .written()
-            .expect("not blocked");
-    }
-    for n in 0..served {
-        let plain = handle("project", 100 + n);
-        folded
-            .add_entity(NewEntity::new(plain.clone(), &plain.0, "fold-image"))
-            .await
-            .expect("add")
-            .written()
-            .expect("not blocked");
-    }
-    folded
-        .merge(
-            &merged,
-            &survivor,
-            Some("filed twice"),
-            jiff::civil::date(2026, 9, 2),
-            &EntityId("bot:sigma".into()),
-            None,
-        )
-        .await
-        .expect("merged");
     folded
 }
 
@@ -636,21 +533,21 @@ async fn declined_and_served(
 #[tokio::test]
 async fn a_scan_reads_the_whole_store_past_five_in_six_declined_and_not_at_five() {
     use jojobot_domain::memory::Memory;
-    for (children, served, whole) in [(4, 1, true), (3, 1, false)] {
+    for (declined, served, whole) in [(6, 1, true), (5, 1, false)] {
         let store = Arc::new(InMemoryMemory::booted());
         let counted = Arc::new(Counted::new(store));
-        let folded = declined_and_served(counted.clone(), children, served).await;
+        let folded = declined_and_served(counted.clone(), declined, served).await;
         counted.reset();
         folded.scan().await.expect("the fold scans");
         let seen = counted.seen();
         match whole {
             true => {
-                assert_eq!(seen.get("scan"), Some(&1), "{children} declined: {seen:?}");
+                assert_eq!(seen.get("scan"), Some(&1), "{declined} declined: {seen:?}");
                 assert_eq!(seen.get("scan_entity"), None, "{seen:?}");
             }
             false => {
-                assert_eq!(seen.get("scan"), None, "{children} declined: {seen:?}");
-                assert_eq!(seen.get("scan_entity"), Some(&(children + 2)), "{seen:?}");
+                assert_eq!(seen.get("scan"), None, "{declined} declined: {seen:?}");
+                assert_eq!(seen.get("scan_entity"), Some(&declined), "{seen:?}");
             }
         }
     }
@@ -663,7 +560,7 @@ async fn a_scan_reads_the_whole_store_past_five_in_six_declined_and_not_at_five(
 async fn a_scan_whose_whole_read_fails_reads_the_declined_things_on_their_own() {
     use jojobot_domain::memory::Memory;
     let store = Arc::new(InMemoryMemory::booted());
-    let folded = declined_and_served(Arc::new(WholeScanFails(store)), 4, 1).await;
+    let folded = declined_and_served(Arc::new(WholeScanFails(store)), 6, 1).await;
     let scanned = folded
         .scan()
         .await

@@ -1123,89 +1123,26 @@ impl State {
         event: &Event<ClaimEvent>,
         position: Position,
     ) {
-        let at = event.imported_source_time.or(event.written_at);
-        if at.is_none() && event.run.is_none() {
+        // Imported logs already carry the store's merge versions as observations.
+        if event.imported_source_time.is_some() {
             return;
         }
+        let Some(at) = event.written_at else {
+            return;
+        };
         if self.survivor(folded) == self.survivor(survivor) {
             return;
         }
-        let children = if self.observed.is_empty() {
-            self.children_before_merge(folded)
-        } else {
-            self.objects
-                .keys()
-                .filter(|child| {
-                    self.body_at_merge(child, at)
-                        .and_then(|body| body.parent)
-                        .is_some_and(|parent| self.survivor(&parent) == self.survivor(folded))
-                })
-                .cloned()
-                .collect()
-        };
-        for child in children {
-            if let Some(mut body) = self.body_at_merge(&child, at) {
+        for child in self.children_before_merge(folded) {
+            if let Some(mut body) = self.objects.get(&child).cloned() {
                 body.parent = Some(survivor.clone());
                 self.record_object_version(&child, body, None, event, position);
-                if let Some(at) = at {
-                    self.note_moment(&child, at);
-                }
+                self.note_moment(&child, at);
             }
         }
-        if let Some(body) = self.body_at_merge(folded, at) {
+        if let Some(body) = self.objects.get(folded).cloned() {
             self.record_object_version(folded, body, Some(survivor.clone()), event, position);
         }
-    }
-
-    // The import baselines today's row before it tells the older merges.
-    // A historical version therefore takes its value from the last earlier write.
-    fn body_at_merge(&self, object: &ObjectId, at: Option<Timestamp>) -> Option<ObjectBody> {
-        let mut body = self.objects.get(object)?.clone();
-        let observed = self
-            .observed
-            .get(object)
-            .into_iter()
-            .flatten()
-            .filter(|write| write.source_time <= at)
-            .max_by_key(|write| (write.source_time, write.ordinal));
-        if let Some(snapshot) = observed.and_then(|write| write.snapshot.as_ref()) {
-            body.kind = KindId(snapshot.kind.clone());
-            body.parent = snapshot.parent.clone();
-            body.name = snapshot.name.clone();
-            body.source = snapshot.source.clone();
-            body.aliases = snapshot.aliases.clone();
-            body.boot = Some(snapshot.boot.clone());
-            body.archived = snapshot.archived_reason.is_some();
-            for (key, value) in [
-                ("crm", snapshot.crm.clone()),
-                ("prose", Some(snapshot.prose.clone())),
-                ("archived_reason", snapshot.archived_reason.clone()),
-                ("archived_at", snapshot.archived_at.clone()),
-            ] {
-                match value {
-                    Some(value) => {
-                        body.metadata.insert(key.into(), value);
-                    }
-                    None => {
-                        body.metadata.remove(key);
-                    }
-                }
-            }
-        }
-        if let Some(version) = self
-            .versions
-            .get(object)
-            .into_iter()
-            .flatten()
-            .filter(|version| {
-                version.written_at <= at
-                    && observed.is_none_or(|write| version.written_at >= write.source_time)
-            })
-            .max_by_key(|version| (version.written_at, version.seq))
-        {
-            body = version.body.clone();
-        }
-        Some(body)
     }
 
     fn merge(
@@ -1375,33 +1312,6 @@ impl State {
     pub fn holds_a_lease(&self, object: &ObjectId) -> bool {
         self.object(object)
             .is_some_and(|body| body.kind.0 == crate::memory::EntityKind::ROLE.as_token())
-    }
-
-    /// **Whether a merge touched this object**: it was folded into another,
-    /// something was folded into it, or its own row, at any version the State
-    /// holds, names a folded thing as its parent. The store appends a version of
-    /// such a child for the move, naming the survivor, which the State does not
-    /// hold yet. TEMPORARY(9.3.5) `q-934-merge-version-row-in-state`.
-    pub fn was_merged(&self, object: &ObjectId) -> bool {
-        let survivor = self.survivor(object);
-        survivor != object
-            || self.folded_under.contains_key(survivor)
-            || self.names_a_folded_parent(object)
-    }
-
-    /// Whether the row of `object`, now or at an earlier version, names a thing a
-    /// merge folded away as its parent.
-    fn names_a_folded_parent(&self, object: &ObjectId) -> bool {
-        let folded = |parent: &ObjectId| self.redirects.contains_key(parent);
-        self.object(object)
-            .and_then(|body| body.parent.as_ref())
-            .is_some_and(folded)
-            || self
-                .versions
-                .get(object)
-                .into_iter()
-                .flatten()
-                .any(|version| version.body.parent.as_ref().is_some_and(folded))
     }
 
     /// **The spellings an object answers to now**, in order.

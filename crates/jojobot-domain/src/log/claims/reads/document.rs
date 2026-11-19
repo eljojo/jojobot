@@ -184,6 +184,9 @@ impl State {
     /// **The writes of every claim homed on the thing**, each claim by its label:
     /// one chain for each claim and nothing else built.
     pub fn claim_chains_of(&self, object: &ObjectId) -> HashMap<FactId, Vec<ClaimWrite>> {
+        if self.redirects.contains_key(object) {
+            return HashMap::new();
+        }
         let subject = self.survivor(object);
         self.records_homed_on(subject)
             .into_iter()
@@ -196,6 +199,13 @@ impl State {
     /// **A thing's key trails as the port serves them**: the homes of the writes
     /// are the handles their things answer to now.
     pub fn key_trails_served(&self, object: &ObjectId) -> KeyTrails {
+        if self.redirects.contains_key(object) {
+            return KeyTrails {
+                history: Default::default(),
+                kept_off: Default::default(),
+                record_writes: Vec::new(),
+            };
+        }
         let mut trails = self.key_trails(object);
         for write in trails.history.values_mut().flatten() {
             write.fact.home = served(self, &ObjectId(write.fact.home.0.clone()));
@@ -206,6 +216,9 @@ impl State {
     /// **The writes of one key on a thing**, oldest first, built for that key and
     /// for no other.
     pub fn key_history(&self, object: &ObjectId, key: &str) -> Vec<crate::memory::FieldWrite> {
+        if self.redirects.contains_key(object) {
+            return Vec::new();
+        }
         let mut writes = self
             .trails_of(object, Some(key))
             .history
@@ -225,7 +238,15 @@ impl State {
         object: &ObjectId,
         label: &FactId,
     ) -> std::collections::BTreeSet<String> {
-        let Some(record) = self.record_at(object, label) else {
+        let original = self.record_at_origin(object, &label.0).or_else(|| {
+            let imported = super::super::import::record_id(object, &label.0);
+            self.records.contains_key(&imported).then_some(imported)
+        });
+        let Some(record) = (if self.redirects.contains_key(object) {
+            original.as_ref()
+        } else {
+            self.record_at(object, label)
+        }) else {
             return Default::default();
         };
         let mut kept = std::collections::BTreeSet::new();
@@ -255,6 +276,23 @@ impl State {
     /// **A thing's field ages**: the newest change of the thing and when each held
     /// key was last set. No scan of the thing is built.
     pub fn field_ages_of(&self, object: &ObjectId, declared: &[DeclaredType]) -> FieldAges {
+        if self.redirects.contains_key(object) {
+            // The folded row serves no claims or fields. Later edits of a moved
+            // claim therefore change its survivor, not this forwarding stub.
+            let own = self
+                .own_entity_versions(object)
+                .into_iter()
+                .filter_map(|version| version.written_at)
+                .chain(
+                    self.own_observed(object)
+                        .into_iter()
+                        .filter_map(|write| write.source_time),
+                );
+            return FieldAges {
+                newest: own.max(),
+                keys: Default::default(),
+            };
+        }
         FieldAges {
             newest: self.newest_change(object),
             keys: self.held_since(object, declared).into_iter().collect(),
@@ -266,6 +304,7 @@ impl State {
         let mut versions: Vec<EntityVersion> = self
             .observed_chain(object)
             .into_iter()
+            .filter(|(thing, _)| self.folded_through(thing, object))
             .map(|(thing, write)| EntityVersion {
                 ordinal: 0,
                 thing: self.handle_worn_by(thing),
@@ -279,6 +318,7 @@ impl State {
             .chain(
                 self.entity_versions(object)
                     .into_iter()
+                    .filter(|version| self.folded_through(&version.thing, object))
                     .map(|version| entity_version(self, 0, version)),
             )
             .collect();

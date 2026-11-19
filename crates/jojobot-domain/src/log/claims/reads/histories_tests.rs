@@ -433,13 +433,10 @@ fn a_lineage_follows_the_label_a_merge_gave_the_claim() {
     assert_eq!(write.stands_for, Some(vec![moved]), "the stand-in");
 }
 
-/// **A child a merge moved is a merge-touched thing**: the store appends a version
-/// of the child for the move, which the State does not hold yet, so a read of the
-/// child's versions and ages is the store's. A child of a thing no merge folded,
-/// and the survivor's other holders, are not touched.
-/// TEMPORARY(9.3.5) `q-934-merge-version-row-in-state`.
+/// A merge appends a version only for the children it moves. The survivor's
+/// existing children keep their histories unchanged.
 #[test]
-fn a_child_of_a_folded_thing_is_a_merge_touched_thing() {
+fn a_merge_versions_only_the_children_it_moves() {
     let mut state = State::default();
     let child = |name: &str, parent: &str| {
         [
@@ -466,11 +463,16 @@ fn a_child_of_a_folded_thing_is_a_merge_touched_thing() {
         writes: Vec::new(),
     });
     for event in events {
-        state.apply(&stamped(None, None, event));
+        state.apply(&stamped(Some(moment("2026-04-02T00:00:00Z")), None, event));
     }
-    assert!(state.was_merged(&object("work:delta")), "the moved child");
-    assert!(
-        !state.was_merged(&object("work:epsilon")),
+    assert_eq!(
+        state.entity_versions_of(&object("work:delta")).len(),
+        2,
+        "the moved child"
+    );
+    assert_eq!(
+        state.entity_versions_of(&object("work:epsilon")).len(),
+        1,
         "a child of the survivor"
     );
 }
