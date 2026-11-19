@@ -150,10 +150,17 @@ impl DoltMemory {
             reason: resemblance.reason.map(str::to_string),
         };
         let decided = seam.read_claims(|state| {
-            let object = state.resolve(&from.0).cloned();
-            prepare_rename(state, &state.declared_types(), &request).map(|events| (events, object))
+            prepare_rename(state, &state.declared_types(), &request).map(|events| {
+                let source = events.iter().find_map(|event| match event {
+                    ClaimEvent::ObjectRevised { object, .. } => {
+                        Some((object.clone(), state.handle(object)?))
+                    }
+                    _ => None,
+                });
+                (events, source)
+            })
         });
-        let (payloads, object) = match decided {
+        let (payloads, source) = match decided {
             Ok(decided) => decided,
             Err(Declined::Blocked {
                 attempted,
@@ -166,7 +173,7 @@ impl DoltMemory {
             }
             Err(Declined::Refused(error)) => return Err(error),
         };
-        let object = object.ok_or_else(|| {
+        let (object, from) = source.ok_or_else(|| {
             MemoryError::Store("a rename was admitted for a handle nothing holds".into())
         })?;
         let stored_parent = payloads.iter().find_map(|payload| match payload {
@@ -179,7 +186,7 @@ impl DoltMemory {
         let at = self.clock.now();
         self.write_rename_rows(
             &mut tx,
-            from,
+            &from,
             to,
             &object.0,
             stored_parent.as_ref(),

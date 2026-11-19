@@ -249,6 +249,84 @@ fn refused(state: &State, request: &RenameRequest) -> MemoryError {
     }
 }
 
+fn numbered_source_world(member: &str, name: &str) -> State {
+    let mut state = world();
+    for event in thing("k-alpha", "bot:alpha", "Alpha")
+        .into_iter()
+        .chain(thing("k-beta", "bot:beta", "Beta"))
+    {
+        apply(&mut state, &event);
+    }
+    for mut event in thing("k-member", member, name) {
+        if let ClaimEvent::ObjectCreated { body, .. } = &mut event {
+            body.parent = Some(object("k-alpha"));
+        }
+        apply(&mut state, &event);
+    }
+    for (record, subject, key, value) in [
+        ("r-numbers", "k-alpha", "numbers_by", "number"),
+        ("r-number", "k-member", "number", "2"),
+    ] {
+        apply(
+            &mut state,
+            &created(record, claim("f1", subject, "number", 1)),
+        );
+        apply(&mut state, &write(record, subject, key, 1, value));
+    }
+    state
+}
+
+#[test]
+fn a_numbered_source_retires_the_current_member_handle_after_the_collection_moves() {
+    let mut state = numbered_source_world("person:bart", "Bart");
+    for request in [
+        rename("person:bart", "person:ralph"),
+        rename("bot:alpha", "bot:sigma"),
+    ] {
+        for event in prepare_rename(&state, &[], &request).unwrap() {
+            apply(&mut state, &event);
+        }
+    }
+    assert_eq!(
+        state.member_numbered(&id("bot:alpha/2")),
+        Some(&object("k-member"))
+    );
+    let events = prepare_rename(&state, &[], &rename("bot:alpha/2", "person:nelson"))
+        .expect("the number still names its member through the collection's former handle");
+    assert!(matches!(
+        &events[1],
+        ClaimEvent::AddressRetired { object: member, address, .. }
+            if member == &object("k-member") && address == "person:ralph"
+    ));
+    for event in events {
+        apply(&mut state, &event);
+    }
+    assert_eq!(state.resolve("person:nelson"), Some(&object("k-member")));
+    assert_eq!(
+        state.canonical_handle("person:ralph"),
+        Some(id("person:nelson"))
+    );
+    assert!(state.address_object("bot:alpha/2").is_none());
+}
+
+#[test]
+fn a_numbered_source_faces_its_members_role_ownership_guard() {
+    let state = numbered_source_world("role:gamma", "Gamma");
+    assert_eq!(
+        state.member_numbered(&id("bot:alpha/2")),
+        Some(&object("k-member"))
+    );
+    let mut request = rename("bot:alpha/2", "role:delta");
+    request.inputs.caller = Some(id("bot:beta"));
+    let expected = MemoryError::HandleDeclined {
+        role: id("role:gamma"),
+        reparent: false,
+        allowed: vec![id("bot:alpha")],
+    };
+    assert_eq!(request.check_context(&state, &[]), Err(expected.clone()));
+    assert_eq!(refused(&state, &request), expected);
+}
+
 fn shapes(events: &[ClaimEvent]) -> Vec<&'static str> {
     events
         .iter()

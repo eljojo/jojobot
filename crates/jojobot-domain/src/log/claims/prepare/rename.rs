@@ -61,6 +61,17 @@ pub struct RenameRequest {
 }
 
 impl RenameRequest {
+    // A number names its member before kind and ownership admission. A direct
+    // binding keeps its spelling so a folded source still meets its refusal.
+    fn numbered_source(&self, state: &State) -> Option<EntityId> {
+        if state.address_object(self.from.as_str()).is_some() {
+            return None;
+        }
+        state
+            .member_numbered(&self.from)
+            .and_then(|object| state.handle(object))
+    }
+
     /// The admission that precedes the stored entity's own shape and name guards.
     pub fn check_context(
         &self,
@@ -68,7 +79,8 @@ impl RenameRequest {
         declared: &[DeclaredType],
     ) -> Result<(), MemoryError> {
         use crate::memory::EntityKind;
-        let (from, to) = (&self.from, &self.to);
+        let numbered = self.numbered_source(state);
+        let (from, to) = (numbered.as_ref().unwrap_or(&self.from), &self.to);
         if let Some(refused) = crate::voucher::refuses_engine_only_write(from) {
             return Err(refused);
         }
@@ -163,6 +175,11 @@ pub fn prepare_rename(
     declared: &[DeclaredType],
     request: &RenameRequest,
 ) -> Result<Vec<ClaimEvent>, Declined> {
+    let numbered = request.numbered_source(state).map(|from| RenameRequest {
+        from,
+        ..request.clone()
+    });
+    let request = numbered.as_ref().unwrap_or(request);
     let (from, to) = (&request.from, &request.to);
     request
         .check_context(state, declared)

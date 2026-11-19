@@ -908,6 +908,22 @@ async fn the_link_contract_runs_on_the_real_store() {
     // The contract archives, which is decided over the claims State a writer holds.
     let writer = jojobot_adapters::testing::writer_over(&pool).await;
     memory::run_all_link_at_write(&writer).await;
+    let former: Vec<String> = sqlx::query_scalar(
+        "SELECT f.former_handle FROM entity_former_handle f \
+         JOIN entity e ON f.badge = e.badge WHERE e.id = ? ORDER BY f.former_handle",
+    )
+    .bind("person:contract-typed-renamed-again")
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        former,
+        [
+            "person:contract-typed-guest",
+            "person:contract-typed-renamed"
+        ],
+        "the numbered rename moves the stored member and retires only its real handles"
+    );
 }
 
 #[tokio::test]
