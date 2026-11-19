@@ -3821,8 +3821,8 @@ async fn a_lease_renewal_moves_the_version_the_cache_keys_on() {
         .written()
         .expect("not blocked");
 
-    let folded = folded_over(&pool).await;
-    let (_, before) = memory
+    let folded = memory;
+    let (_, before) = dolt
         .fields_versioned(&role)
         .await
         .expect("a versioned read answers");
@@ -3846,7 +3846,7 @@ async fn a_lease_renewal_moves_the_version_the_cache_keys_on() {
         .expect("update ok");
     assert!(matches!(renewed, Guarded::Written(_)), "{renewed:?}");
 
-    let (held, after) = memory
+    let (held, after) = dolt
         .fields_versioned(&role)
         .await
         .expect("a versioned read answers");
@@ -3951,7 +3951,7 @@ async fn a_renewed_role_merged_into_a_thing_is_found_by_its_renewed_lease_moment
         .written()
         .expect("not blocked");
 
-    let folded = folded_over(&pool).await;
+    let folded = memory;
     jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
 
     let lease_writes = || async {
@@ -9070,12 +9070,12 @@ async fn a_stored_row_at_a_supplied_handle_still_takes_a_legacy_claim() {
     booted(&pool).await;
     let handle = EntityId("view:loops".into());
     // The operator's own row, made before the build supplied the handle.
-    DoltMemory::open(pool.clone())
-        .add_entity(NewEntity::new(handle.clone(), "My rounds", "user-named"))
-        .await
-        .expect("the row is stored")
-        .written()
-        .expect("nothing blocks the row");
+    jojobot_adapters::testing::seed_entity_rows(
+        &pool,
+        NewEntity::new(handle.clone(), "My rounds", "user-named"),
+    )
+    .await
+    .expect("the row is stored");
     let provisions = supplied();
     jojobot_adapters::testing::import_claims_supplying(&pool, &provisions).await;
     let served = SuppliedOverFold::new(
