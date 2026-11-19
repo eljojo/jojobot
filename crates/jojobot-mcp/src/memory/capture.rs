@@ -417,12 +417,11 @@ pub struct CaptureArgs {
     /// end, or as one run behind the entry `after` names. The receipt lists the
     /// address of each, by position.
     ///
-    /// **All or nothing for anything you can fix.** Every item is checked first,
+    /// **All or nothing.** Every item is checked first,
     /// by the same rules a single entry meets; one that fails refuses the whole
     /// call, names the item by its position and writes nothing. At most 50 items
-    /// a call. Send `request_id` on the first call: if a store failure stops the
-    /// batch partway, the receipt says how many landed, and the same call again
-    /// with the same `request_id` writes the rest and none twice. Not beside
+    /// a call. The entries commit together or none are written. Send `request_id`
+    /// on the first call: a resend returns its first receipt and writes none twice. Not beside
     /// `content`, `tick` or `ticks`.
     #[serde(default)]
     pub(crate) entries: Option<Vec<EntryItem>>,
@@ -496,14 +495,12 @@ impl super::declined::AcceptsOverride for CaptureArgs {
 
 /// **How one pass of the capture path is used.** The default is a single
 /// capture: it writes, and it takes the placement lock itself.
-#[derive(Debug, Default, Clone)]
+#[derive(Default, Clone)]
 pub(crate) struct Mode {
     /// Run every guard and stop before the write.
     pub(super) check_only: bool,
     /// The batch already holds the list's placement lock.
     pub(super) placing_held: bool,
-    /// The part of a write under a `request_id` this claim is.
-    pub(super) part: Option<String>,
     /// **The state a tick's entry is judged in**, when a batch has already
     /// worked out what the ticks before this one leave it. `None` judges the
     /// entry as the list reads it now, which is every single tick.
@@ -511,6 +508,8 @@ pub(crate) struct Mode {
     /// **Set by an item of a batch that ends what is owed**, in place of that item
     /// ending it: the batch ends it once, after its last item.
     pub(super) ends_later: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub(super) prepared: Option<std::sync::Arc<std::sync::Mutex<Vec<Captured<NewFact>>>>>,
+    pub(super) placement: Option<jojobot_domain::memory::entries::Moved>,
 }
 
 /// A plain capture still carries any due moment it computes in that same
@@ -533,8 +532,26 @@ pub(super) const WHY_THIS_BASIS_IS_HAND_TYPED: &str = "counts_from on this recor
 pub(super) const WHY_THIS_BASIS_WAS_DERIVED: &str = "This check-in opened the loop: it held a cadence and no basis, so counts_from was derived \
     from this check-in's own date,";
 
-pub(crate) struct Captured {
-    captured: Fact,
+pub(crate) struct Captured<T = Fact> {
+    pub(super) captured: T,
+    context: CaptureContext,
+}
+
+impl<T> Captured<T> {
+    pub(super) fn with_record(
+        mut self,
+        captured: Fact,
+        behind: Option<jojobot_domain::memory::search::Behind>,
+    ) -> Captured {
+        self.context.fold_behind = self.context.fold_behind.or(behind);
+        Captured {
+            captured,
+            context: self.context,
+        }
+    }
+}
+
+struct CaptureContext {
     fold_behind: Option<jojobot_domain::memory::search::Behind>,
     before: Result<Option<jojobot_domain::memory::search::DocScan>, ()>,
     unread: super::instance_unread::InstanceUnread,
@@ -559,7 +576,7 @@ impl Captured {
             address: self.captured.address().to_string(),
             subject: self.captured.subject.to_string(),
             recorded_at: self.captured.recorded_at.to_string(),
-            fold_behind: self.fold_behind.is_some(),
+            fold_behind: self.context.fold_behind.is_some(),
         }
     }
 }
@@ -864,28 +881,9 @@ impl Jojobot {
             return self.capture_finished(&args, &caller, recorded).await;
         }
         let day = self.dated(None, args.sid.as_deref()).await?;
-        let declared = Declared::of(&args);
         let mut writing_args = args.clone();
         writing_args.sid = None;
-        let Captured {
-            captured,
-            fold_behind,
-            before,
-            unread,
-            reads,
-            checked_in,
-            due_on_set,
-            due_on_computed,
-            opened_basis,
-            sets_named,
-            dropped_keys,
-            own_sent,
-            sent_field_keys,
-            ticked,
-            echoed_defaults,
-            check_in_dates_disagree,
-            _placing,
-        } = match self
+        let written = match self
             .capture_write(
                 Attribution::bot(&Actor::Bot(caller.bot.clone())),
                 writing_args,
@@ -899,6 +897,40 @@ impl Jojobot {
             Ok(written) => written,
             Err(answer) => return Ok(answer),
         };
+        self.capture_receipt(args, mode.placing_held, caller, written)
+            .await
+    }
+
+    pub(super) async fn capture_receipt(
+        &self,
+        args: CaptureArgs,
+        placing_held: bool,
+        caller: crate::caller::Caller,
+        written: Captured,
+    ) -> Result<CallToolResult, McpError> {
+        let declared = Declared::of(&args);
+        let Captured {
+            captured,
+            context:
+                CaptureContext {
+                    fold_behind,
+                    before,
+                    unread,
+                    reads,
+                    checked_in,
+                    due_on_set,
+                    due_on_computed,
+                    opened_basis,
+                    sets_named,
+                    dropped_keys,
+                    own_sent,
+                    sent_field_keys,
+                    ticked,
+                    echoed_defaults,
+                    check_in_dates_disagree,
+                    _placing,
+                },
+        } = written;
         let fact = captured;
         let recorded_at = fact.recorded_at;
         self.beat("capture", fact.subject.as_str(), args.sid.as_deref())
@@ -978,7 +1010,7 @@ impl Jojobot {
         // **A batch decides this once, for its final receipt**, so an item of one
         // never leaves the sentence behind.
         let mut carry_hint = false;
-        if !mode.placing_held
+        if !placing_held
             && let Some((entry, ..)) = &ticked
             && body.get("hint").is_none()
             && let Ok(address) = FactAddress::parse(entry)
@@ -1604,9 +1636,12 @@ impl Jojobot {
                 };
             // **Placed as a move is**: against the order the list reads now, so an
             // entry behind a turned entry reads behind it.
-            let placed = placement.and_then(|placement| {
-                jojobot_domain::memory::entries::place_new(&held, setting, &subject, &placement)
-            });
+            let placed = match &mode.placement {
+                Some(placed) => Ok(placed.clone()),
+                None => placement.and_then(|placement| {
+                    jojobot_domain::memory::entries::place_new(&held, setting, &subject, &placement)
+                }),
+            };
             match placed {
                 Ok(placed) => {
                     use jojobot_domain::memory::entries::{HELD_SINCE, HELD_TURN};
@@ -1752,23 +1787,61 @@ impl Jojobot {
             if let Err(refused) = jojobot_domain::memory::validate_new_fact(&new) {
                 return memory_declined("capture", refused).map(Err);
             }
-            return json_result(&serde_json::json!({ "checked": true })).map(Err);
+            if mode.prepared.is_none() {
+                return json_result(&serde_json::json!({ "checked": true })).map(Err);
+            }
         }
         let before = self.as_it_stands(&new.subject).await;
         let moves_to_now = self.moves_to_now(&new.fields, &new.sets).await;
+        let mut context = CaptureContext {
+            fold_behind: None,
+            before,
+            unread,
+            reads,
+            checked_in,
+            due_on_set,
+            due_on_computed,
+            opened_basis,
+            sets_named,
+            dropped_keys,
+            own_sent,
+            sent_field_keys,
+            ticked,
+            echoed_defaults,
+            check_in_dates_disagree,
+            _placing,
+        };
+        if mode.check_only {
+            if clears_due_on && let Some(ends) = &mode.ends_later {
+                ends.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            mode.prepared
+                .as_ref()
+                .expect("a prepared pass has its collector")
+                .lock()
+                .expect("the prepared captures are not poisoned")
+                .push(Captured {
+                    captured: new,
+                    context,
+                });
+            return json_result(&serde_json::json!({ "checked": true })).map(Err);
+        }
         // **A capture that finishes a thing is two parts**: the claim, and the
         // taking off of the stored due moment from the record that carries it.
         // The claim keeps that plan in its note, so a resend finishes it.
         // **The store decides the claim over the claims State it holds**, with the
         // door, the sizes, the boot and the runs this call hands its job.
-        let job = self.capture_job(actor, std::sync::Arc::clone(&reads));
+        let job = self.capture_job(actor, std::sync::Arc::clone(&context.reads));
         let write = Box::pin(jojobot_domain::log::claims::job::within(
             job,
-            self.write_the_claim(
-                mode.part.as_deref(),
+            super::due::writing_a_claim(
                 clears_due_on && !checked_in,
-                new,
-                (override_token.as_deref(), override_reason.as_deref()),
+                super::must_override::capture_lifting(
+                    &*self.memory,
+                    new,
+                    override_token.as_deref(),
+                    override_reason.as_deref(),
+                ),
             ),
         ));
         let writing = match &schedule {
@@ -1776,10 +1849,6 @@ impl Jojobot {
                 jojobot_domain::request::armed_part("claim", Some(schedule.frozen()), write).await
             }
             None => write.await,
-        };
-        let writing = match writing {
-            super::capture_batch::ClaimWrite::Ran(written) => *written,
-            super::capture_batch::ClaimWrite::Early(answer) => return answer.map(Err),
         };
         let (captured, fold_behind) = match writing {
             Ok(captured) => (captured, None),
@@ -1812,7 +1881,7 @@ impl Jojobot {
                     schedule,
                     author,
                     by_session,
-                    std::sync::Arc::clone(&reads),
+                    std::sync::Arc::clone(&context.reads),
                 )
                 .await
             {
@@ -1832,7 +1901,7 @@ impl Jojobot {
         // and does not point the bot at its work again. A seeded write names
         // no caller, so it points nobody.
         if let Some(caller) = working_on {
-            self.fill_working_on(caller, &captured.subject, &moves_to_now, &unread)
+            self.fill_working_on(caller, &captured.subject, &moves_to_now, &context.unread)
                 .await;
         }
         if clears_due_on
@@ -1846,25 +1915,8 @@ impl Jojobot {
         if checked_in {
             jojobot_domain::request::finished();
         }
-        Ok(Ok(Captured {
-            captured,
-            fold_behind,
-            before,
-            unread,
-            reads,
-            checked_in,
-            due_on_set,
-            due_on_computed,
-            opened_basis,
-            sets_named,
-            dropped_keys,
-            own_sent,
-            sent_field_keys,
-            ticked,
-            echoed_defaults,
-            check_in_dates_disagree,
-            _placing,
-        }))
+        context.fold_behind = fold_behind;
+        Ok(Ok(Captured { captured, context }))
     }
 }
 

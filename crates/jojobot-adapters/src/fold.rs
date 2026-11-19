@@ -889,6 +889,35 @@ impl Memory for Folded {
         .await
     }
 
+    async fn capture_many(
+        &self,
+        facts: Vec<NewFact>,
+        continuation_of: std::collections::BTreeMap<usize, usize>,
+    ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
+        owned!(
+            self,
+            this,
+            [],
+            this.capture_many(facts, continuation_of).await
+        );
+        self.scoped(async {
+            match self.inner.capture_many(facts, continuation_of).await? {
+                Guarded::Written(facts) => {
+                    let homes: std::collections::BTreeSet<_> =
+                        facts.iter().map(|fact| fact.home.clone()).collect();
+                    for home in homes {
+                        if let Err(source) = self.refresh_claims(&home).await {
+                            return Err(fold_behind(Landed::Facts(facts), source));
+                        }
+                    }
+                    Ok(Guarded::Written(facts))
+                }
+                blocked => Ok(blocked),
+            }
+        })
+        .await
+    }
+
     async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
         owned!(self, this, [], this.capture(fact).await);
         self.scoped(async {

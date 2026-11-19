@@ -42,6 +42,22 @@ tokio::task_local! {
     static READER: MySqlPool;
     /// The writer whose job this is, so a writer inside it can read the State.
     static JOB_WRITER: Writer;
+    static PREPARED: std::sync::Arc<std::sync::Mutex<jojobot_domain::log::claims::State>>;
+}
+
+/// Later admissions see earlier events of this call without publishing them.
+pub(crate) async fn preparing<F: Future>(
+    state: jojobot_domain::log::claims::State,
+    work: F,
+) -> F::Output {
+    PREPARED
+        .scope(std::sync::Arc::new(std::sync::Mutex::new(state)), work)
+        .await
+}
+
+pub(crate) fn prepared()
+-> Option<std::sync::Arc<std::sync::Mutex<jojobot_domain::log::claims::State>>> {
+    PREPARED.try_with(Clone::clone).ok()
 }
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -109,6 +125,12 @@ pub(super) fn handled() {
 /// writer never stages a batch of its own. Outside a writer job there is no
 /// batch to join, and the call fails.
 pub(crate) fn emit(events: Vec<Event<ClaimEvent>>) -> Result<(), sqlx::Error> {
+    if let Some(state) = prepared() {
+        let mut state = state.lock().expect("the prepared state is not poisoned");
+        for event in &events {
+            state.apply(event);
+        }
+    }
     NATIVE
         .try_with(|native| native.borrow_mut().emitted.extend(events))
         .map_err(|_| {

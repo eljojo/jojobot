@@ -1,0 +1,77 @@
+Draft, not for review
+
+Base: 7fd349c512704244470697fc88d070d4e103ef81
+Push branch: dev-sol2-sealed-batch-934-work-r1
+Provisional production net: -49 lines versus the -406 forecast.
+The estimate excludes inline tests and testing paths. It is not an acceptance measurement.
+
+Scope
+Document sections and list captures use one grouped capture port. The native
+writer keeps one transaction and applies earlier admissions to a private State
+for later admissions. The public State changes after the commit. Mention
+preparation and receipt rendering are shared with the single-capture path.
+List placements share one pair of bounds. Document continuations resolve the
+earlier heading's local label inside the group.
+
+Held deletions
+Shared request parts, request::armed_part and adapter request storage remain
+for mailbox first-post, post_message and mark_processed_many until 9.3.6.
+The shared due-clear companion keeps one group part until it finishes.
+The paired-writes and update_fact/entity replay paths are not converted here.
+M2 remains 3618ac09f. A1 remains paused locally at 07dbf8b8a.
+
+CI selection
+Workflow: targeted.yml
+Crate: jojobot-mcp
+FILTER: sealed_batch_
+
+Original red-first cases, also selected by that filter:
+sealed_batch_a_late_section_refusal_keeps_the_document_unchanged
+sealed_batch_a_list_store_refusal_keeps_every_entry_unwritten
+
+New red-first cases, with fixes intentionally absent:
+sealed_batch_grouped_captures_keep_the_provisioned_overlay_key_guard
+sealed_batch_a_legacy_document_chunk_receipt_blocks_duplicate_replay
+
+The overlay case travels through tools/call and Mentioning over Provisioned.
+It first checks that single capture refuses overlay_name. It then expects
+the grouped call to refuse and leave no entries. A plain group must still land.
+The current generated bulk forwarding has no Provisioned overlay-key check.
+
+The legacy case obtains a scope from begin_request and stores a real chunk-0
+part through the single capture writer with a document section's own fields.
+It verifies the ledger's part name and returned address. An existing anchor
+and explicit after address keep the independent nonempty-document guard from
+masking the missing legacy receipt barrier. The resend goes through tools/call
+and must refuse without changing the two stored sections. No barrier is added
+in this draft.
+
+Observed local proof
+nix develop -c make narrow CRATE=jojobot-mcp FILTER=sealed_batch_
+Before document conversion: FAILED, 0 passed; 1 failed; 1947 filtered; 0.21s.
+The late-section refusal left three records instead of the original one.
+After document conversion, before list conversion: FAILED, 1 passed; 1 failed;
+1947 filtered; 0.06s. The document case passed; list store refusal left an entry.
+These are runtime test verdicts. The subsequent lint phases were interrupted.
+
+The current implementation's workspace build finished in 1m24s. Its selected
+all-feature MCP test binary was still compiling at 4m50s, so the owning bar
+process group was stopped with SIGINT: make exited 2 with Error 130. This is
+no test or lint verdict. No runtime run was repeated for this draft upload.
+
+nix develop -c make static
+Exit 0: size ok, roster ok (17 touched source files), commit-roster ok
+(zero branch commits before the draft commit), fmt-check ok, metrics-allowlist ok.
+
+Still owed
+CI runtime red for both new guard cases, then fixes and runtime green.
+Sabotage and independent controls for the grouped-write rules.
+Served-text snapshot regeneration, final targeted checks, complete cold review,
+one non-author review and the release gates. No final test or sabotage claim.
+
+Growth reasons
+The bulk port adds native transaction grouping and provisional State reads;
+the fold adds one refresh boundary and reports committed groups truthfully.
+Stored/mention wrappers retain the existing text guards for grouped writes.
+The fake models atomic rollback and one ledger spend. Capture context carries
+the existing single-capture receipt inputs across grouped preparation.

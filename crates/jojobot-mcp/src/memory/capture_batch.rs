@@ -1,25 +1,13 @@
 //! `capture` with `entries` or `ticks` — many entries or many ticks on one list
 //! in one call.
 //!
-//! **Every item goes through the one path a single entry or tick goes through**
-//! ([`Jojobot::capture_one`], rule 498): first as a check of every item, which
-//! writes nothing, and then as the write of each item, one part of the write
-//! under the call's `request_id`. A check that refuses names the item by its
-//! position. A write that stops partway leaves the id open, and the same call
-//! again writes the rest and none twice.
+//! Every item uses the single capture's guarded preparation (rule 498), then
+//! the writer commits the captures as one batch. A refused item leaves none.
+//! Only a companion due clear keeps a group part for the paired-write path.
 
 use super::capture::{BATCH_CAP, CaptureArgs, EntryItem, Mode, TickArg};
 use super::*;
-use crate::stopped::Stopped;
 use jojobot_domain::memory::entries;
-
-/// What one pass of the single path answered.
-enum Item {
-    /// The pass went on: the answer's body.
-    Went(serde_json::Value),
-    /// The pass refused: why, in the refusal's own words.
-    Refused(String),
-}
 
 /// **Every note the items of a batch earned**, gathered into one block for the
 /// receipt (rule 498: one place builds a receipt's notes). A teaching line is kept
@@ -186,117 +174,12 @@ impl Notes {
     }
 }
 
-/// **The address a part under a `request_id` landed**, read back from what the
-/// ledger kept for it.
-fn address_of(recorded: &jojobot_domain::request::Recorded) -> Option<String> {
-    serde_json::from_str::<serde_json::Value>(&recorded.landed)
-        .ok()?
-        .get("address")?
-        .as_str()
-        .map(str::to_string)
-}
-
 /// **The local id of the entry a tick names**, when it names one on this list.
 fn entry_of(list: &EntityId, tick: &TickArg) -> Option<String> {
     FactAddress::parse(tick.entry.trim())
         .ok()
         .filter(|address| &address.home == list)
         .map(|address| address.local.0)
-}
-
-/// **How the caller finishes a batch that stopped partway.**
-#[derive(Clone, Copy)]
-enum Finish {
-    /// The call carried no `request_id`: a resend would write the landed items
-    /// again, so the caller sends only the items from the failed one on.
-    SendTheRest,
-    /// The call carried a `request_id`: the same call again writes the rest and
-    /// none twice.
-    ResendTheId,
-}
-
-impl Finish {
-    /// The way to finish the batch in flight: its `request_id` when it carries
-    /// one, and the items from the failed one on when it does not.
-    fn now() -> Finish {
-        if jojobot_domain::request::carries_an_id() {
-            Finish::ResendTheId
-        } else {
-            Finish::SendTheRest
-        }
-    }
-}
-
-/// **The answer for a batch that stopped after `written` landed**, with or
-/// without a `request_id`: the items that landed with their words and addresses,
-/// and how to finish. It is a refusal of the item that failed, built as every
-/// refusal is, and it says `wrote: true` because items did land. One builder for
-/// both paths, so they agree field for field on `wrote` and `landed`.
-fn half_landed(
-    failed: usize,
-    count: usize,
-    label: &str,
-    cause: Stopped,
-    written: &[(usize, String)],
-    labels: &[String],
-    finish: Finish,
-) -> CallToolResult {
-    let landed: Vec<serde_json::Value> = written
-        .iter()
-        .map(|(at, address)| {
-            serde_json::json!({"position": at + 1, "item": labels[*at], "address": address})
-        })
-        .collect();
-    let named: Vec<String> = written
-        .iter()
-        .map(|(at, address)| format!("item {} ({}, {address})", at + 1, labels[*at]))
-        .collect();
-    let why = match &cause {
-        Stopped::Refused(why) => why.as_str(),
-        Stopped::Store => "the store could not write it",
-        Stopped::Unexplained => "it ended in an error that is not a refusal",
-    };
-    let said = format!(
-        "item {} of {count} ({label}) failed: {why}. {} landed and stay.",
-        failed + 1,
-        named.join(", "),
-    );
-    let from_here = format!("Send only the items from item {} on", failed + 1);
-    let way: crate::answer::WayForward = match (&cause, finish) {
-        // **A refusal is the call's to change** (rule 130). The same call again
-        // meets it at the same item, so it never reads as a retry.
-        (Stopped::Refused(_), Finish::SendTheRest) => format!(
-            "{said} {from_here}, with item {} changed so it is accepted. Sending the same call \
-             again would write the landed items a second time.",
-            failed + 1,
-        )
-        .into(),
-        (Stopped::Refused(_), Finish::ResendTheId) => format!(
-            "{said} The same call is refused at item {} again until what the refusal names is \
-             fixed. Fix that, then send the same call again with the same request_id and it \
-             writes the rest and none twice. Or {}, with item {} changed, under a new \
-             request_id.",
-            failed + 1,
-            from_here.to_lowercase(),
-            failed + 1,
-        )
-        .into(),
-        (Stopped::Store, Finish::SendTheRest) => crate::answer::WayForward::retry(format!(
-            "{said} Sending the same call again would write the landed items a second time. \
-             {from_here} once the store answers, or send a request_id with the first call next \
-             time so the same call can finish the batch."
-        )),
-        (Stopped::Store, Finish::ResendTheId) => crate::answer::WayForward::retry(format!(
-            "{said} Send the same call again with the same request_id and it writes the rest \
-             and none twice."
-        )),
-        // An error nobody can name is not an outage that ends by waiting.
-        (Stopped::Unexplained, _) => crate::answer::WayForward::person(format!(
-            "{said} The server log holds the error. Do not send the same call again until a \
-             person has read it."
-        )),
-    };
-    marked_landed(crate::caller::handle_declined("capture", way), landed)
 }
 
 /// **An answer that says the items in it landed**: `wrote` true and each item with
@@ -340,7 +223,7 @@ fn read_body(answered: &CallToolResult) -> serde_json::Value {
 const NOTHING_MISSING: &str = " Nothing is missing from the store";
 
 /// Read one pass's answer as a body, and tell a refusal from a success.
-fn read_item(answered: &CallToolResult) -> Item {
+fn read_item(answered: &CallToolResult) -> Option<String> {
     let body = read_body(answered);
     if body["status"] == "blocked" {
         let said = body["how_to_proceed"]
@@ -359,64 +242,9 @@ fn read_item(answered: &CallToolResult) -> Item {
             .trim_end()
             .trim_end_matches('.')
             .to_string();
-        return Item::Refused(why);
+        return Some(why);
     }
-    Item::Went(body)
-}
-
-/// **What writing one claim came to**: the write's own result, or an answer that
-/// ends the capture at once.
-pub(super) enum ClaimWrite {
-    Ran(Box<Result<Guarded<Fact>, MemoryError>>),
-    Early(Result<CallToolResult, McpError>),
-}
-
-impl Jojobot {
-    /// **The write of one claim.** An item of a batch is one part under its own
-    /// name, written once under a `request_id`, and keeps in the part's note that
-    /// it ends what is owed, so a resend knows the batch still has that to do. A
-    /// part an earlier call wrote is not written again: its address is read back.
-    /// Any other claim is the whole write, armed as the first of two parts when it
-    /// ends what is owed.
-    pub(super) async fn write_the_claim(
-        &self,
-        part: Option<&str>,
-        clears_due_on: bool,
-        new: NewFact,
-        lifting: (Option<&str>, Option<&str>),
-    ) -> ClaimWrite {
-        let (override_token, override_reason) = lifting;
-        let write = super::due::writing_a_claim(
-            clears_due_on && part.is_none(),
-            super::must_override::capture_lifting(
-                &*self.memory,
-                new,
-                override_token,
-                override_reason,
-            ),
-        );
-        let Some(name) = part else {
-            return ClaimWrite::Ran(Box::new(write.await));
-        };
-        let note = clears_due_on.then(|| super::due::CLEARS_DUE_ON.to_string());
-        match jojobot_domain::request::part(name, note, Box::pin(write)).await {
-            jojobot_domain::request::Part::Ran(written) => ClaimWrite::Ran(Box::new(written)),
-            jojobot_domain::request::Part::Recorded(recorded) => {
-                ClaimWrite::Early(match address_of(&recorded) {
-                    Some(address) => {
-                        json_result(&serde_json::json!({ "address": address, "recorded": true }))
-                    }
-                    None => Ok(crate::caller::handle_declined(
-                        "capture",
-                        crate::answer::WayForward::person(
-                            "A claim was written under this request_id, but its address \
-                             cannot be read back, so the rest cannot be finished.",
-                        ),
-                    )),
-                })
-            }
-        }
-    }
+    None
 }
 
 impl Jojobot {
@@ -436,28 +264,6 @@ impl Jojobot {
         let setting = entries::Setting::of(&self.memory.fields(list).await?);
         let states = entries::view(&held, setting).states;
         Ok((setting, states))
-    }
-
-    /// **What the items that landed ended is taken off before a batch stops
-    /// partway.** A batch makes the clear once after its last item, and a batch
-    /// cut before then returns early: with no `request_id` no resend comes to
-    /// make it. The clear does not finish the id, so a resend under one still
-    /// writes the rest. A clear that fails is logged, and the thing keeps its due
-    /// moment as it did before.
-    async fn end_what_landed_items_ended(
-        &self,
-        ends_later: &std::sync::atomic::AtomicBool,
-        subject: &EntityId,
-        caller: &crate::caller::Caller,
-    ) {
-        if ends_later.load(std::sync::atomic::Ordering::SeqCst)
-            && self
-                .clear_stored_due_moment(subject, &caller.bot, Some(caller.sid.as_str()))
-                .await
-                .is_err()
-        {
-            tracing::warn!(thing = %subject, "a batch stopped partway and its due moment could not be taken off");
-        }
     }
 
     /// **Add many entries to a list, or tick many, in one call.**
@@ -558,13 +364,22 @@ impl Jojobot {
             Ok(guard) => guard,
             Err(e) => return memory_declined("capture", e),
         };
-        let part_of = |at: usize| format!("item-{at}");
+        if (0..count).any(|at| jojobot_domain::request::recorded(&format!("item-{at}")).is_some()) {
+            return Ok(crate::caller::handle_declined(
+                "capture",
+                crate::answer::WayForward::person(
+                    "This request_id holds entries from the former per-item writer. Read the list and send only its missing entries under a new request_id.",
+                ),
+            ));
+        }
+        let resuming = jojobot_domain::request::skip("captures");
+        let prepared = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let ends_later =
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(resuming.is_some()));
 
         // **The ceiling is asked once for the items still to write**, before any is
         // checked or written: an item an earlier call wrote already holds its slot.
-        let adding = (0..items.len())
-            .filter(|at| jojobot_domain::request::recorded(&part_of(*at)).is_none())
-            .count();
+        let adding = if resuming.is_some() { 0 } else { count };
         if let Some(refused) = self
             .refuses_a_batch_over_the_ceiling(
                 &subject,
@@ -583,7 +398,7 @@ impl Jojobot {
         // **Each tick is judged against the list as the ticks before it leave
         // it**, by the one tick judge, so a batch that cannot stand is refused
         // whole and one that only stands in order is not.
-        let mut standing = if ticking {
+        let mut standing = if ticking && resuming.is_none() {
             match self.tick_standing(&subject).await {
                 Ok(standing) => Some(standing),
                 Err(e) => return memory_declined("capture", e),
@@ -601,9 +416,44 @@ impl Jojobot {
         } else {
             subject.clone()
         };
+        let places = if !ticking && resuming.is_none() {
+            let held = match self.memory.recall(&subject).await {
+                Ok(held) => held,
+                Err(error) => return memory_declined("capture", error),
+            };
+            let fields = match self.memory.fields(&subject).await {
+                Ok(fields) => fields,
+                Err(error) => return memory_declined("capture", error),
+            };
+            let placement = match entries::parse_placement(args.after.as_deref()) {
+                Ok(entries::Placement::After(address)) => match self.served_address(&address).await
+                {
+                    Ok(address) => entries::Placement::After(address),
+                    Err(error) => return memory_declined("capture", error),
+                },
+                Ok(placement) => placement,
+                Err(error) => {
+                    return memory_declined("capture", super::list_move::refused(&subject, error));
+                }
+            };
+            match entries::place_new_many(
+                &held,
+                entries::Setting::of(&fields),
+                &subject,
+                &placement,
+                count,
+            ) {
+                Ok(places) => places,
+                Err(error) => {
+                    return memory_declined("capture", super::list_move::refused(&subject, error));
+                }
+            }
+        } else {
+            Vec::new()
+        };
         for (at, (one, label)) in items.iter().enumerate() {
-            if jojobot_domain::request::recorded(&part_of(at)).is_some() {
-                continue;
+            if resuming.is_some() {
+                break;
             }
             let named = one.tick.as_ref().and_then(|tick| entry_of(&list_now, tick));
             let tick_state = standing
@@ -616,14 +466,15 @@ impl Jojobot {
                     Mode {
                         check_only: true,
                         placing_held: true,
-                        part: None,
                         tick_state,
-                        ends_later: None,
+                        ends_later: Some(ends_later.clone()),
+                        prepared: Some(prepared.clone()),
+                        placement: places.get(at).cloned(),
                     },
                     Some(caller.clone()),
                 )
                 .await?;
-            if let Item::Refused(why) = read_item(&checked) {
+            if let Some(why) = read_item(&checked) {
                 return refuse(format!(
                     "item {} of {count} ({label}) is refused, so nothing was written: {why}",
                     at + 1
@@ -643,13 +494,90 @@ impl Jojobot {
         let labels: Vec<String> = items.iter().map(|(_, label)| label.clone()).collect();
         let before = self.as_it_stands(&subject).await;
         let mut written: Vec<(usize, String)> = Vec::with_capacity(count);
-        // **How many items an earlier call wrote**, counted by item and not by the
-        // parts the ledger names.
-        let mut already_written = 0usize;
-        // **Set by an item that ends what is owed**: the batch takes the stored due
-        // moment off once, after its last item, so no item finishes the batch's
-        // id before the rest are written.
-        let ends_later = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (facts, plans, fold_behind, already_written) = match resuming {
+            Some(recorded) => {
+                let unreadable = || {
+                    Ok(crate::caller::handle_declined(
+                        "capture",
+                        crate::answer::WayForward::person(
+                            "The stored capture group cannot be read, so its companion cannot be finished. Repair this request_id's receipt before retrying.",
+                        ),
+                    ))
+                };
+                let body: serde_json::Value = match serde_json::from_str(&recorded.landed) {
+                    Ok(body) => body,
+                    Err(_) => return unreadable(),
+                };
+                let addresses: Vec<String> = match serde_json::from_value(body["addresses"].clone())
+                {
+                    Ok(addresses) => addresses,
+                    Err(_) => return unreadable(),
+                };
+                if addresses.len() != count {
+                    return unreadable();
+                }
+                let held = self.memory.recall(&subject).await.map_err(memory_error)?;
+                let mut facts = Vec::with_capacity(count);
+                for named in addresses {
+                    let address = match FactAddress::parse(&named) {
+                        Ok(address) => address,
+                        Err(_) => return unreadable(),
+                    };
+                    let address = self.served_address(&address).await.map_err(memory_error)?;
+                    let Some(fact) = held.iter().find(|fact| fact.address() == address).cloned()
+                    else {
+                        return unreadable();
+                    };
+                    facts.push(fact);
+                }
+                (facts, Vec::new(), None, count)
+            }
+            None => {
+                let plans: Vec<super::capture::Captured<NewFact>> = std::mem::take(
+                    &mut *prepared
+                        .lock()
+                        .expect("the prepared captures are not poisoned"),
+                );
+                let facts = plans.iter().map(|plan| plan.captured.clone()).collect();
+                let job = self.capture_job(
+                    &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
+                    std::sync::Arc::new(super::reads_left::ReadsLeft::default()),
+                );
+                let work = jojobot_domain::log::claims::job::within(
+                    job,
+                    self.memory.capture_many(facts, Default::default()),
+                );
+                let result = if ends_later.load(std::sync::atomic::Ordering::SeqCst) {
+                    jojobot_domain::request::armed_part(
+                        "captures",
+                        Some(super::due::CLEARS_DUE_ON.into()),
+                        work,
+                    )
+                    .await
+                } else {
+                    jojobot_domain::request::armed(work).await
+                };
+                match result {
+                    Ok(Guarded::Written(facts)) => (facts, plans, None, 0),
+                    Err(MemoryError::FoldBehind {
+                        landed: Landed::Facts(facts),
+                        behind,
+                        ..
+                    }) => (facts, plans, Some(behind), 0),
+                    Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    }) => {
+                        return Ok(blocked_result(
+                            &attempted,
+                            &candidates,
+                            Blocked::MustExist("capture"),
+                        ));
+                    }
+                    Err(error) => return memory_declined("capture", error),
+                }
+            }
+        };
         // **The notes the items earn are held back and delivered together**: each
         // item's ledger spends wait in `spends`, and the receipt carries the notes.
         let spends = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -659,119 +587,42 @@ impl Jojobot {
             super::receipt_owner::ServedParts::default(),
         ));
         let mut notes = Notes::default();
-        for (at, (mut one, label)) in items.into_iter().enumerate() {
-            // **An item an earlier call wrote is not written, or judged, again**:
-            // the list has moved on since, and a drop it made would be refused
-            // against the list it changed. Its address is read back.
-            let earlier = jojobot_domain::request::recorded(&part_of(at));
-            if let Some(address) = earlier.as_ref().and_then(address_of) {
-                let _ = jojobot_domain::request::skip(&part_of(at));
-                already_written += 1;
-                // **An item that ended what is owed leaves the batch that still
-                // has to take it off**, whether or not that was done before the cut.
-                if earlier.as_ref().and_then(|r| r.note.as_deref())
-                    == Some(super::due::CLEARS_DUE_ON)
-                {
-                    ends_later.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut plans = plans.into_iter();
+        for (at, (fact, (one, _))) in facts.into_iter().zip(items).enumerate() {
+            written.push((at, fact.address().to_string()));
+            let said = match plans.next() {
+                Some(plan) => {
+                    let answered = crate::teaching::BATCH_SERVED
+                        .scope(
+                            served.clone(),
+                            crate::teaching::BATCH_SPENDS.scope(
+                                spends.clone(),
+                                self.capture_receipt(
+                                    one,
+                                    true,
+                                    caller.clone(),
+                                    plan.with_record(fact, fold_behind),
+                                ),
+                            ),
+                        )
+                        .await?;
+                    read_body(&answered)
                 }
-                // **What that item earned is told now**: the call that wrote it was
-                // cut before it delivered, and held back what it would have spent.
-                if let Ok(held) = self.memory.recall(&subject).await
-                    && let Some(fact) = held.iter().find(|f| f.address().to_string() == address)
-                {
+                None => {
                     let mut said = serde_json::json!({});
                     crate::teaching::BATCH_SERVED
                         .scope(
                             served.clone(),
                             crate::teaching::BATCH_SPENDS.scope(
                                 spends.clone(),
-                                self.note_possible_subject(fact, &caller, &mut said),
+                                self.note_possible_subject(&fact, &caller, &mut said),
                             ),
                         )
                         .await;
-                    notes.collect(&said);
+                    said
                 }
-                written.push((at, address));
-                continue;
-            }
-            if !ticking && at > 0 {
-                one.after = written.last().map(|(_, address)| address.clone());
-            }
-            let answered = crate::teaching::BATCH_SERVED
-                .scope(
-                    served.clone(),
-                    crate::teaching::BATCH_SPENDS.scope(
-                        spends.clone(),
-                        self.capture_one(
-                            one,
-                            Mode {
-                                check_only: false,
-                                placing_held: true,
-                                part: Some(part_of(at)),
-                                tick_state: None,
-                                ends_later: Some(ends_later.clone()),
-                            },
-                            Some(caller.clone()),
-                        ),
-                    ),
-                )
-                .await;
-            let answered = match answered {
-                Ok(answered) => answered,
-                // **A store that fails partway answers as an error, not as a
-                // refusal of the item**, and the items before it have landed: the
-                // answer says so rather than that nothing was written.
-                Err(e) if !written.is_empty() => {
-                    tracing::warn!(error = %e.message, "a batch item ended in an error after earlier items landed");
-                    self.end_what_landed_items_ended(&ends_later, &subject, &caller)
-                        .await;
-                    return Ok(half_landed(
-                        at,
-                        count,
-                        &label,
-                        Stopped::of_error(&e),
-                        &written,
-                        &labels,
-                        Finish::now(),
-                    ));
-                }
-                Err(e) => return Err(e),
             };
-            match read_item(&answered) {
-                Item::Went(body) => {
-                    let Some(address) = body["address"].as_str() else {
-                        return refuse(format!(
-                            "item {} of {count} ({label}) was written but its address could not \
-                             be read back",
-                            at + 1
-                        ));
-                    };
-                    notes.collect(&body);
-                    written.push((at, address.to_string()));
-                }
-                Item::Refused(why) => {
-                    // **Stopped at the item that failed.** With an id the batch is
-                    // not finished, and the same call finishes it.
-                    let landed = written.len();
-                    if landed > 0 {
-                        self.end_what_landed_items_ended(&ends_later, &subject, &caller)
-                            .await;
-                        return Ok(half_landed(
-                            at,
-                            count,
-                            &label,
-                            Stopped::Refused(why.to_string()),
-                            &written,
-                            &labels,
-                            Finish::now(),
-                        ));
-                    }
-                    return refuse(format!(
-                        "item {} of {count} ({label}) failed: {why}. {landed} items landed and stay",
-                        at + 1
-                    ));
-                }
-            }
+            notes.collect(&said);
         }
         // **Every item has landed. What they ended is taken off once.** A failure
         // here leaves all of them written and the same call to finish it.
@@ -843,72 +694,457 @@ impl Jojobot {
 mod tests {
     use super::*;
 
-    /// The `fix_by` word an answer wears.
-    fn word(answered: &CallToolResult) -> String {
-        read_body(answered)["fix_by"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string()
-    }
-
-    fn stopped_at_three(cause: Stopped, finish: Finish) -> CallToolResult {
-        let labels = vec!["post".to_string(), "buy".to_string(), "fix".to_string()];
-        let written = vec![
-            (0, "list:homer-chores#f2".to_string()),
-            (1, "list:homer-chores#f3".to_string()),
-        ];
-        half_landed(2, 3, "fix", cause, &written, &labels, finish)
-    }
-
-    /// **Who fixes a batch that stopped is decided by why it stopped, and an
-    /// id changes only how the rest is sent.** A refused item is the call's to
-    /// change with an id and without one; a store failure is a retry both ways; an
-    /// error that is no store failure is a person's.
-    #[test]
-    fn a_batch_that_stopped_wears_the_word_its_cause_earns_with_an_id_and_without() {
-        for finish in [Finish::SendTheRest, Finish::ResendTheId] {
-            let refused =
-                stopped_at_three(Stopped::Refused("the edge names nothing".into()), finish);
-            assert_eq!(word(&refused), "change");
-            let store = stopped_at_three(Stopped::Store, finish);
-            assert_eq!(word(&store), "retry");
-            let unexplained = stopped_at_three(Stopped::Unexplained, finish);
-            assert_eq!(word(&unexplained), "person");
-        }
-    }
-
-    /// **An error is told as the cause its own word names**: `retry` is a store
-    /// failure, `change` is a refusal and carries the error's words, and an error
-    /// that wears neither is not told as either. A store that answered and refused
-    /// after earlier items landed arrives as an error that wears `change`, and the
-    /// batch answer for it is the call's to change, with and without an id.
-    #[test]
-    fn an_error_is_told_as_the_cause_its_own_word_names() {
-        let outage = crate::memory::declined::memory_error(MemoryError::Store("down".into()));
-        assert!(matches!(Stopped::of_error(&outage), Stopped::Store));
-
-        let refusal = crate::memory::declined::memory_error(MemoryError::Refused(
-            "the store refused the row".into(),
-        ));
-        let Stopped::Refused(why) = Stopped::of_error(&refusal) else {
-            panic!("a store refusal is told as a refusal");
-        };
-        assert!(why.contains("refused"), "the error's own words: {why}");
-        for finish in [Finish::SendTheRest, Finish::ResendTheId] {
-            assert_eq!(
-                word(&stopped_at_three(Stopped::of_error(&refusal), finish)),
-                "change"
-            );
-        }
-
-        let other = McpError::internal_error("a bug", None);
-        assert!(matches!(Stopped::of_error(&other), Stopped::Unexplained));
-    }
-
     use crate::harness::*;
     use crate::memory::testing::*;
     use jojobot_domain::memory::testing::InMemoryMemory;
     use jojobot_domain::request::testing::InMemoryRequests;
+
+    #[tokio::test]
+    async fn sealed_batch_a_list_store_refusal_keeps_every_entry_unwritten() {
+        let inner = Arc::new(InMemoryMemory::seeded());
+        let healthy = handler_over(inner.clone());
+        ensure(&healthy, "list:alpha").await;
+        let store = Arc::new(FailsOnCapture {
+            inner: inner.clone(),
+            fails_from: 2,
+            seen: Default::default(),
+            edits_fail_from: usize::MAX,
+            edits_seen: Default::default(),
+        });
+        let failing = Jojobot::new(
+            store.clone(),
+            Arc::new(SpySearch::default()),
+            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
+            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+            seeded_registry(),
+        );
+        let _answered = failing
+            .capture(Parameters(CaptureArgs {
+                entries: Some(vec![
+                    EntryItem::Text("alpha".into()),
+                    EntryItem::Text("beta".into()),
+                    EntryItem::Text("gamma".into()),
+                ]),
+                ..capture_args("list:alpha", "")
+            }))
+            .await;
+        assert!(store.seen.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+        assert!(
+            inner
+                .recall(&EntityId("list:alpha".into()))
+                .await
+                .unwrap()
+                .is_empty(),
+            "a store refusal leaves no entry from its call"
+        );
+    }
+
+    async fn served(
+        server: &Jojobot,
+        verb: &str,
+        mut args: serde_json::Value,
+    ) -> serde_json::Value {
+        use rmcp::{RoleServer, model::*, service::serve_directly, transport::OneshotTransport};
+        args["sid"] = TEST_SID.into();
+        let request = serde_json::from_value(serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": verb, "arguments": args}
+        }))
+        .unwrap();
+        let (transport, mut replies) = OneshotTransport::<RoleServer>::new(request);
+        let running = serve_directly(server.clone(), transport, Some(ClientInfo::default()));
+        let reply = replies.recv().await.unwrap();
+        let reply = serde_json::to_value(reply).unwrap();
+        running.cancel().await.unwrap();
+        if let Some(error) = reply.get("error") {
+            return serde_json::json!({"error": error});
+        }
+        let text = reply["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a tool body: {reply}"));
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[tokio::test]
+    async fn sealed_batch_grouped_captures_keep_the_provisioned_overlay_key_guard() {
+        let memory = jojobot_adapters::provisioned::Provisioned::new(
+            InMemoryMemory::seeded(),
+            Default::default(),
+        );
+        let jojobot = handler_over_mentions(Arc::new(memory));
+        ensure(&jojobot, "list:alpha").await;
+        let single = served(
+            &jojobot,
+            "capture",
+            serde_json::json!({
+                "subject": "list:alpha", "content": "alpha",
+                "fields": {"overlay_name": "Alpha"},
+            }),
+        )
+        .await;
+        assert_eq!(single["status"], "blocked", "{single}");
+        let grouped = served(
+            &jojobot,
+            "capture",
+            serde_json::json!({
+                "subject": "list:alpha", "entries": ["alpha", "beta"],
+                "fields": {"overlay_name": "Alpha"},
+            }),
+        )
+        .await;
+        assert_eq!(
+            grouped["status"], "blocked",
+            "grouped captures must keep Provisioned's overlay-key guard: {grouped}"
+        );
+        assert!(
+            jojobot
+                .memory
+                .recall(&EntityId("list:alpha".into()))
+                .await
+                .unwrap()
+                .is_empty(),
+            "a refused group writes none of its entries"
+        );
+        let ordinary = served(
+            &jojobot,
+            "capture",
+            serde_json::json!({"subject": "list:alpha", "entries": ["alpha", "beta"]}),
+        )
+        .await;
+        assert_eq!(ordinary["count"], 2, "{ordinary}");
+    }
+
+    #[tokio::test]
+    async fn sealed_batch_a_legacy_document_chunk_receipt_blocks_duplicate_replay() {
+        use jojobot_domain::memory::document;
+        use jojobot_domain::request::{RequestId, Requests};
+
+        let (jojobot, ledger) = handler_with_ledger();
+        ensure(&jojobot, "document:alpha").await;
+        let anchor = served(
+            &jojobot,
+            "put_document",
+            serde_json::json!({
+                "document": "document:alpha", "markdown": "# Gamma\n\nanchor\n",
+            }),
+        )
+        .await;
+        assert_eq!(anchor["sections"], 1, "{anchor}");
+        let anchored = jojobot
+            .memory
+            .recall(&EntityId("document:alpha".into()))
+            .await
+            .unwrap();
+        assert_eq!(anchored.len(), 1);
+        let markdown = "# Alpha\n\nfirst\n\n# Beta\n\nsecond\n";
+        let args = serde_json::json!({
+            "document": "document:alpha", "markdown": markdown,
+            "after": anchor["first"],
+            "request_id": "legacy-document-alpha", "sid": TEST_SID,
+        });
+        let call = serde_json::from_value(serde_json::json!({
+            "name": "put_document", "arguments": args.clone(),
+        }))
+        .unwrap();
+        let crate::request::Begun::Fresh(scope, flight) =
+            jojobot.begin_request(&call, Some(TEST_SID)).await
+        else {
+            panic!("a new document request has a scope");
+        };
+        let sections = document::split(markdown).unwrap();
+        let orders = jojobot_domain::memory::order::spread(
+            Some(&anchored[0].fields["order"]),
+            None,
+            sections.len(),
+        )
+        .unwrap();
+        let plan = serde_json::json!({
+            "orders": orders,
+            "ordinal": anchored.len() + markdown.len(),
+            "edges": sections.iter().map(|section| document::record_fields(section, "V")[document::EDGES].clone()).collect::<Vec<_>>(),
+        }).to_string();
+        let section = &sections[0];
+        let first = jojobot_domain::request::within(
+            scope,
+            jojobot_domain::request::armed_part(
+                "chunk-0",
+                Some(plan),
+                capture_ok(
+                    &jojobot,
+                    CaptureArgs {
+                        details: Some(section.body.clone()),
+                        fields: Some(document::record_fields(section, &orders[0])),
+                        ..capture_args("document:alpha", &section.first_line)
+                    },
+                ),
+            ),
+        )
+        .await;
+        drop(flight);
+        let parts = ledger
+            .parts(
+                &EntityId("bot:gamma".into()),
+                &RequestId::parse("legacy-document-alpha").unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(parts.len(), 1, "{parts:?}");
+        assert_eq!(parts[0].part, "chunk-0");
+        let landed: serde_json::Value = serde_json::from_str(&parts[0].recorded.landed).unwrap();
+        assert_eq!(landed["address"], first["address"]);
+        let before = jojobot
+            .memory
+            .recall(&EntityId("document:alpha".into()))
+            .await
+            .unwrap();
+        assert_eq!(before.len(), 2);
+        let repeated = served(&jojobot, "put_document", args).await;
+        assert_eq!(
+            repeated["status"], "blocked",
+            "a pending legacy chunk receipt must block a new grouped put: {repeated}"
+        );
+        assert_eq!(
+            jojobot
+                .memory
+                .recall(&EntityId("document:alpha".into()))
+                .await
+                .unwrap(),
+            before,
+            "a legacy receipt must never duplicate the document's first section"
+        );
+    }
+
+    #[tokio::test]
+    async fn sealed_batch_same_request_returns_the_first_receipt_for_both_doors() {
+        let (jojobot, ledger) = handler_with_ledger();
+        ensure(&jojobot, "list:alpha").await;
+        ensure(&jojobot, "document:alpha").await;
+        for (verb, subject, args) in [
+            (
+                "capture",
+                "list:alpha",
+                serde_json::json!({
+                    "subject": "list:alpha", "entries": ["alpha", "beta", "gamma"],
+                    "request_id": "list-alpha",
+                }),
+            ),
+            (
+                "put_document",
+                "document:alpha",
+                serde_json::json!({
+                    "document": "document:alpha", "markdown": "# Alpha\n\nfirst\n\n# Beta\n\nsecond\n\n# Gamma\n\nthird\n",
+                    "request_id": "document-alpha",
+                }),
+            ),
+        ] {
+            let mut first = served(&jojobot, verb, args.clone()).await;
+            assert!(first.get("error").is_none(), "{first}");
+            assert_ne!(first["status"], "blocked", "{first}");
+            let mut repeated = served(&jojobot, verb, args.clone()).await;
+            assert_eq!(repeated["repeat"], true, "{repeated}");
+            for key in ["repeat", "repeat_note", "held_changed", "status_bar"] {
+                first.as_object_mut().unwrap().remove(key);
+                repeated.as_object_mut().unwrap().remove(key);
+            }
+            assert_eq!(repeated, first, "{verb} replays the receipt");
+            let facts = jojobot
+                .memory
+                .recall(&EntityId(subject.into()))
+                .await
+                .unwrap();
+            assert_eq!(facts.len(), 3, "{verb} writes once");
+            let orders: std::collections::BTreeSet<_> = facts
+                .iter()
+                .map(|fact| fact.fields["order"].clone())
+                .collect();
+            assert_eq!(orders.len(), 3, "each item has its own place");
+            let parts = jojobot_domain::request::Requests::parts(
+                &*ledger,
+                &EntityId("bot:gamma".into()),
+                &jojobot_domain::request::RequestId::parse(args["request_id"].as_str().unwrap())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+            assert!(
+                parts.is_empty(),
+                "an ordinary group keeps no request parts: {parts:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn sealed_batch_the_due_clear_resumes_the_group_without_new_entries() {
+        let ledger = InMemoryRequests::new();
+        let inner = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
+        let healthy = handler_over(inner.clone()).with_requests(ledger.clone());
+        ensure(&healthy, "list:alpha").await;
+        capture_ok(
+            &healthy,
+            CaptureArgs {
+                sets: Some([("runs_out".into(), "2026-11-01".into())].into()),
+                ..capture_args("list:alpha", "the list runs out in november")
+            },
+        )
+        .await;
+        let failing = Jojobot::new(
+            Arc::new(FailsOnCapture {
+                inner: inner.clone(),
+                fails_from: usize::MAX,
+                seen: Default::default(),
+                edits_fail_from: 1,
+                edits_seen: Default::default(),
+            }),
+            Arc::new(SpySearch::default()),
+            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
+            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+            seeded_registry(),
+        )
+        .with_requests(ledger.clone());
+        let args = serde_json::json!({
+            "subject": "list:alpha", "entries": ["alpha", "beta", "gamma"],
+            "sets": {"ended": "2026-10-20"}, "request_id": "ending-alpha",
+        });
+        let cut = served(&failing, "capture", args.clone()).await;
+        assert_eq!(cut["wrote"], true, "{cut}");
+        let parts = jojobot_domain::request::Requests::parts(
+            &*ledger,
+            &EntityId("bot:gamma".into()),
+            &jojobot_domain::request::RequestId::parse("ending-alpha").unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            parts
+                .iter()
+                .map(|part| part.part.as_str())
+                .collect::<Vec<_>>(),
+            ["captures"]
+        );
+        let finished = served(&healthy, "capture", args.clone()).await;
+        assert_eq!(finished["count"], 3, "{finished}");
+        assert_eq!(finished["finished_a_cut_batch"]["already_written"], 3);
+        let facts = inner.recall(&EntityId("list:alpha".into())).await.unwrap();
+        assert_eq!(
+            facts.iter().filter(|fact| entries::is_entry(fact)).count(),
+            3
+        );
+        assert!(
+            !inner
+                .fields(&EntityId("list:alpha".into()))
+                .await
+                .unwrap()
+                .contains_key("due_on")
+        );
+        let repeated = served(&healthy, "capture", args).await;
+        assert_eq!(repeated["repeat"], true, "{repeated}");
+    }
+
+    #[tokio::test]
+    async fn sealed_batch_over_the_real_writer_a_refusal_keeps_the_log_unchanged() {
+        let scratch = jojobot_adapters::testing::Scratch::new("sealed-batch-alpha");
+        let store =
+            jojobot_adapters::dolt::Dolt::start(&scratch.0, jojobot_adapters::testing::free_port())
+                .await
+                .unwrap();
+        jojobot_adapters::dolt::migrate::run(store.pool())
+            .await
+            .unwrap();
+        jojobot_adapters::dolt::migrate::seed_kinds(store.pool())
+            .await
+            .unwrap();
+        jojobot_adapters::testing::seed_entity_rows(
+            store.pool(),
+            jojobot_domain::memory::NewEntity::new(
+                EntityId("bot:gamma".into()),
+                "Gamma",
+                "fixture",
+            ),
+        )
+        .await
+        .unwrap();
+        let memory = Arc::new(jojobot_adapters::testing::writer_over(store.pool()).await);
+        let jojobot = Jojobot::new(
+            memory,
+            Arc::new(SpySearch::default()),
+            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
+            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+            seeded_registry(),
+        );
+        ensure(&jojobot, "document:alpha").await;
+        ensure(&jojobot, "document:beta").await;
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sets: Some([("record_capacity".into(), "3".into())].into()),
+                ..capture_args("document:alpha", "the document holds three records")
+            },
+        )
+        .await;
+        let before = jojobot
+            .memory
+            .recall(&EntityId("document:alpha".into()))
+            .await
+            .unwrap();
+        assert_eq!(before.len(), 1);
+        let count = || async {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM event_log WHERE first_position IS NOT NULL",
+            )
+            .fetch_one(store.pool())
+            .await
+            .unwrap()
+        };
+        let before_log = count().await;
+        let text = "# Alpha\n\nfirst\n\n# Beta\n\nsecond\n\n# Gamma\n\nthird\n";
+        let refused = served(
+            &jojobot,
+            "put_document",
+            serde_json::json!({
+                "document": "document:alpha", "markdown": text,
+            }),
+        )
+        .await;
+        assert_eq!(refused["status"], "blocked", "{refused}");
+        assert_eq!(count().await, before_log, "a refusal appends no batch");
+        assert_eq!(
+            jojobot
+                .memory
+                .recall(&EntityId("document:alpha".into()))
+                .await
+                .unwrap(),
+            before
+        );
+        let written = served(
+            &jojobot,
+            "put_document",
+            serde_json::json!({
+                "document": "document:beta", "markdown": text,
+            }),
+        )
+        .await;
+        assert_eq!(written["sections"], 3, "{written}");
+        assert_eq!(
+            count().await,
+            before_log + 1,
+            "all three sections share one sealed batch"
+        );
+        let facts = jojobot
+            .memory
+            .recall(&EntityId("document:beta".into()))
+            .await
+            .unwrap();
+        assert_eq!(
+            facts
+                .iter()
+                .map(|fact| fact.id.0.as_str())
+                .collect::<Vec<_>>(),
+            ["f1", "f2", "f3"]
+        );
+    }
 
     /// A handler whose writes under a `request_id` are kept in a ledger the case
     /// holds, so it can make one part of a write fail once.
@@ -918,35 +1154,6 @@ mod tests {
         // store does in its own table.
         let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
         (handler_over(memory).with_requests(ledger.clone()), ledger)
-    }
-
-    /// **A capture sent as the dispatch sends one that carries a `request_id`**: the id
-    /// is looked up, the verb runs inside the scope that lookup made, and the
-    /// answer is handed back to the ledger. A direct call to the verb has no scope,
-    /// so a part would never be recorded.
-    async fn sent_under_its_id(
-        jojobot: &Jojobot,
-        args: CaptureArgs,
-    ) -> Result<CallToolResult, rmcp::ErrorData> {
-        let id = args.request_id.clone().expect("a request id");
-        let params = rmcp::model::CallToolRequestParams::new("capture").with_arguments(
-            serde_json::json!({ "request_id": id })
-                .as_object()
-                .expect("an object")
-                .clone(),
-        );
-        let crate::request::Begun::Fresh(scope, _flight) =
-            jojobot.begin_request(&params, Some(TEST_SID)).await
-        else {
-            panic!("the id is new or only partly written");
-        };
-        let ran =
-            jojobot_domain::request::within(scope.clone(), jojobot.capture(Parameters(args))).await;
-        if let Ok(answered) = &ran {
-            let complete = rmcp::model::CallToolResponse::Complete(answered.clone());
-            let _ = jojobot.end_request(&scope, &complete).await;
-        }
-        ran
     }
 
     /// A list with two chores, and their addresses.
@@ -1016,61 +1223,6 @@ mod tests {
         (ticks, states)
     }
 
-    /// **A batch cut after its first item is finished by the same call sent again.**
-    /// The drop landed before the cut. The resend finds it recorded under its
-    /// `request_id`, reads its address back and does not judge it again against a
-    /// list it has already changed, which would refuse it. The lawn is dropped
-    /// once and the car is done once.
-    #[tokio::test]
-    async fn a_cut_batch_with_a_drop_is_finished_by_the_same_call_again() {
-        let (jojobot, ledger) = handler_with_ledger();
-        let (lawn, car) = two_chores(&jojobot).await;
-        let batch = || ticking(&[(&lawn, "dropped"), (&car, "done")], Some("chores-1"));
-
-        ledger.fail_the_next_commit_of("item-1");
-        let cut = json_of(
-            &sent_under_its_id(&jojobot, batch())
-                .await
-                .expect("a cut batch answers"),
-        );
-        // **The cut is told as the half-landed answer it is**: a store that
-        // stopped between two items is a `retry` that says an item landed.
-        assert_eq!(cut["status"], "blocked", "{cut}");
-        assert_eq!(cut["fix_by"], "retry", "{cut}");
-        assert_eq!(cut["wrote"], true, "{cut}");
-        assert_eq!(cut["landed"].as_array().map(Vec::len), Some(1), "{cut}");
-        assert_eq!(
-            the_list(&jojobot).await.0,
-            1,
-            "the drop before the cut landed"
-        );
-
-        let finished = json_of(
-            &sent_under_its_id(&jojobot, batch())
-                .await
-                .expect("the resend answers"),
-        );
-        assert_ne!(
-            finished["status"], "blocked",
-            "the resend is not refused: {finished}"
-        );
-        assert_eq!(
-            finished["finished_a_cut_batch"]["already_written"], 1,
-            "{finished}"
-        );
-        assert_eq!(
-            finished["finished_a_cut_batch"]["written_now"], 1,
-            "{finished}"
-        );
-        let (ticks, states) = the_list(&jojobot).await;
-        assert_eq!(ticks, 2, "no tick was written twice");
-        assert_eq!(
-            states,
-            ["wash the car:done"],
-            "the lawn is dropped once and the car is done once"
-        );
-    }
-
     /// A batch of entries on the chores list, as one call.
     fn entries_of(words: &[&str], request_id: Option<&str>) -> CaptureArgs {
         CaptureArgs {
@@ -1137,103 +1289,6 @@ mod tests {
         );
     }
 
-    /// **A batch cut after its first item spends no note, and the resend delivers
-    /// the note the first item earned, once.** The first item names Marge and
-    /// lands; the second is cut. The cut call held back what it would have spent,
-    /// so the resend, which does not write the first item again, still tells her.
-    /// Paired: a plain capture naming Marge afterwards is told nothing, because the
-    /// resend delivered it.
-    #[tokio::test]
-    async fn a_cut_batch_spends_no_note_and_its_resend_delivers_it_once() {
-        let (jojobot, ledger) = handler_with_ledger();
-        ensure(&jojobot, "list:homer-chores").await;
-        ensure(&jojobot, "person:marge").await;
-        let batch = || entries_of(&["call marge", "wash the car"], Some("errands-1"));
-
-        ledger.fail_the_next_commit_of("item-1");
-        let cut = sent_under_its_id(&jojobot, batch()).await;
-        assert!(
-            cut.as_ref()
-                .map_or(true, |answered| json_of(answered)["status"] == "blocked"),
-            "the cut item fails the call: {cut:?}"
-        );
-
-        let finished = json_of(
-            &sent_under_its_id(&jojobot, batch())
-                .await
-                .expect("the resend answers"),
-        );
-        assert_eq!(
-            finished["finished_a_cut_batch"]["already_written"], 1,
-            "{finished}"
-        );
-        assert!(
-            finished["possible_subject_note"]
-                .as_str()
-                .is_some_and(|note| note.contains("person:marge")),
-            "the resend delivers the note the first item earned: {finished}"
-        );
-        assert_eq!(note_paragraphs(&finished), 1, "once");
-
-        let later = capture_ok(
-            &jojobot,
-            CaptureArgs {
-                provenance: Some("testimony".into()),
-                ..capture_args("list:homer-chores", "ring marge again")
-            },
-        )
-        .await;
-        assert!(
-            later.get("possible_subject_note").is_none(),
-            "the resend delivered it, so it is spent: {later}"
-        );
-    }
-
-    /// **A resent batch that loses the row of the item it writes now keeps the note
-    /// the earlier item earned.** The first item names Marge and lands, the second
-    /// is cut; another call of the session spends Lisa's row before the resend
-    /// writes it. The resend tells Marge's note from the item it does not write
-    /// again, and Lisa's from the item it writes now: the note names Marge alone.
-    #[tokio::test]
-    async fn a_resent_batch_that_loses_a_new_row_keeps_the_note_of_the_item_it_resumed() {
-        let ledger = InMemoryRequests::new();
-        let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
-        let jojobot = Jojobot::new(
-            memory,
-            Arc::new(SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            Arc::new(notes_cases::AnotherCallWinsTheFirstNote::winning(1)),
-            seeded_registry(),
-        )
-        .with_requests(ledger.clone());
-        ensure(&jojobot, "list:homer-chores").await;
-        ensure(&jojobot, "person:marge").await;
-        ensure(&jojobot, "person:lisa").await;
-        jojobot
-            .capture(Parameters(capture_args("person:marge", "plays go")))
-            .await
-            .expect("the first capture answers");
-        let batch = || entries_of(&["call marge", "email lisa"], Some("errands-2"));
-
-        ledger.fail_the_next_commit_of("item-1");
-        let _cut = sent_under_its_id(&jojobot, batch()).await;
-        let finished = json_of(
-            &sent_under_its_id(&jojobot, batch())
-                .await
-                .expect("the resend answers"),
-        );
-        assert_eq!(
-            finished["finished_a_cut_batch"]["already_written"], 1,
-            "{finished}"
-        );
-        let note = finished["possible_subject_note"]
-            .as_str()
-            .unwrap_or_else(|| panic!("the resumed item's note ships: {finished}"));
-        assert!(note.contains("person:marge"), "{note}");
-        assert!(!note.contains("person:lisa"), "{note}");
-    }
-
     /// **Each tick of a batch is judged against the list the ticks before it
     /// leave**, so a batch that cannot stand is refused whole, naming the item,
     /// and one that only stands in order lands in order.
@@ -1289,160 +1344,6 @@ mod tests {
         assert_eq!(ticks, 5);
         assert_eq!(states, ["wash the car:open", "mow the lawn:done"]);
     }
-    /// **A batch of three entries on a list, cut at its second item**, sent with
-    /// or without a `request_id`. The first entry lands, so the answer is the
-    /// half-landed one. `cut` says how the second fails: the store fails the
-    /// write for a cause, or the item itself is refused.
-    async fn a_batch_cut_at_its_second_item(
-        cut: Cut2,
-        request_id: Option<&str>,
-    ) -> serde_json::Value {
-        // **An item the guard refuses needs no failing store**: the handler that
-        // works answers both.
-        let (healthy, blind) = healthy_and_down(Down::WritesAfter(
-            1,
-            Default::default(),
-            match cut {
-                Cut2::Store(cause) => cause,
-                Cut2::Item => crate::memory::testing::Cause::Outage,
-            },
-        ));
-        healthy
-            .add_entity(Parameters(add_args("list", "list:errands", "Errands")))
-            .await
-            .expect("add ok");
-        let second = match cut {
-            Cut2::Store(_) => EntryItem::Text("second".into()),
-            // An edge to a thing that does not exist: the store takes the first
-            // entry and the guard refuses this one.
-            Cut2::Item => EntryItem::Full {
-                content: "second".into(),
-                details: None,
-                shape: Some("about".into()),
-                object: Some("thing:kettle".into()),
-            },
-        };
-        let handler = match cut {
-            Cut2::Store(_) => &blind,
-            Cut2::Item => &healthy,
-        };
-        let call = handler.capture(Parameters(CaptureArgs {
-            entries: Some(vec![
-                EntryItem::Text("first".into()),
-                second,
-                EntryItem::Text("third".into()),
-            ]),
-            request_id: request_id.map(Into::into),
-            provenance: Some("testimony".into()),
-            ..capture_args("list:errands", "")
-        }));
-        // The dispatch puts a call that sent an id inside the id's scope.
-        let answered = match request_id {
-            Some(id) => {
-                let scope = jojobot_domain::request::Scope::new(jojobot_domain::request::Request {
-                    bot: jojobot_domain::memory::EntityId("bot:gamma".into()),
-                    id: jojobot_domain::request::RequestId::parse(id).expect("a valid id"),
-                    verb: "capture".into(),
-                    digest: "digest".into(),
-                });
-                jojobot_domain::request::within(scope, call).await
-            }
-            None => call.await,
-        }
-        .expect("a half-landed batch is an answer");
-        json_of(&answered)
-    }
-
-    #[derive(Clone, Copy)]
-    enum Cut2 {
-        Store(crate::memory::testing::Cause),
-        Item,
-    }
-
-    /// What one cut answers: the word, and whether the way forward sends the
-    /// same call again or only the rest.
-    fn cut_answer(body: &serde_json::Value) -> (String, bool, bool) {
-        let how = body["how_to_proceed"].as_str().unwrap_or_default();
-        (
-            body["fix_by"].as_str().unwrap_or_default().to_string(),
-            how.contains("same call again with the same request_id"),
-            how.contains("Send only the items from item 2 on"),
-        )
-    }
-
-    /// **Every way a batch is cut, through the surface**, each reached
-    /// by a cut that picks it and checked on the word and on what the way forward
-    /// tells the caller to do. The items that landed are named in every one.
-    /// **Paired by the arms beside each other**: the word is the error's class,
-    /// so no arm passes on a build where every cut answers the same word.
-    #[tokio::test]
-    async fn a_half_landed_batch_wears_the_class_of_the_cut_and_says_how_to_finish() {
-        use crate::memory::testing::Cause;
-        // (cut, request id, word, resend-with-id advice, send-the-rest advice)
-        let arms = [
-            // An outage, with an id: resend the id.
-            (
-                Cut2::Store(Cause::Outage),
-                Some("arm-outage"),
-                "retry",
-                true,
-                false,
-            ),
-            // An outage, no id: retry, but send only the rest.
-            (Cut2::Store(Cause::Outage), None, "retry", false, true),
-            // Stored damage is a person's, with or without an id.
-            (
-                Cut2::Store(Cause::Damage("a row edited by hand")),
-                Some("arm-damage"),
-                "person",
-                false,
-                false,
-            ),
-            (
-                Cut2::Store(Cause::Damage("a row edited by hand")),
-                None,
-                "person",
-                false,
-                false,
-            ),
-            // A store refusal with no id: the call must change, and send only the rest.
-            (
-                Cut2::Store(Cause::Refusal("a constraint")),
-                None,
-                "change",
-                false,
-                true,
-            ),
-            // A store refusal with an id: the call must change before the same id
-            // finishes the batch.
-            (
-                Cut2::Store(Cause::Refusal("a constraint")),
-                Some("arm-refusal"),
-                "change",
-                true,
-                false,
-            ),
-            // An item the guard refused, with no id: change, send only the rest.
-            (Cut2::Item, None, "change", false, true),
-            // An item the guard refused, with an id.
-            (Cut2::Item, Some("arm-item"), "change", true, false),
-        ];
-        for (cut, id, word, resend, rest) in arms {
-            let body = a_batch_cut_at_its_second_item(cut, id).await;
-            assert_eq!(body["wrote"], true, "{id:?}: {body}");
-            assert_eq!(
-                body["landed"].as_array().map(Vec::len),
-                Some(1),
-                "{id:?}: {body}"
-            );
-            assert_eq!(
-                cut_answer(&body),
-                (word.to_string(), resend, rest),
-                "{id:?}: {body}"
-            );
-        }
-    }
-
     /// **A single capture under a request id wears the class of the store error
     /// that refused it**, as it does without one: a rule the store enforces is a
     /// `change`, an outage is a `retry`, and damage is a `person`. The id changes

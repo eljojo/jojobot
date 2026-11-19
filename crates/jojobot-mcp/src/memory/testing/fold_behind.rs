@@ -14,6 +14,17 @@ pub(crate) struct FoldBehindMemory(pub(crate) Arc<InMemoryMemory>);
 
 #[jojobot_domain::forward(jojobot_domain::forward_memory, via = 0)]
 impl Memory for FoldBehindMemory {
+    async fn capture_many(
+        &self,
+        facts: Vec<NewFact>,
+        continuation_of: std::collections::BTreeMap<usize, usize>,
+    ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
+        match self.0.capture_many(facts, continuation_of).await? {
+            Guarded::Written(facts) => Err(fold_behind(Landed::Facts(facts))),
+            blocked => Ok(blocked),
+        }
+    }
+
     async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
         match self.0.capture(fact).await? {
             Guarded::Written(fact) => Err(fold_behind(Landed::Fact(Box::new(fact)))),

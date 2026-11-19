@@ -5226,6 +5226,54 @@ impl Memory for DoltMemory {
         Ok(written)
     }
 
+    async fn capture_many(
+        &self,
+        facts: Vec<NewFact>,
+        continuation_of: std::collections::BTreeMap<usize, usize>,
+    ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
+        let job = jojobot_domain::log::claims::job::current()
+            .ok_or_else(|| MemoryError::Store("a capture group has no admission job".into()))?;
+        let mut tx = self.pool.begin().await.map_err(store)?;
+        let seam = self.entity_seam().await?;
+        let state = seam.read_claims(Clone::clone);
+        crate::writer::sql::preparing(state, async {
+            let mut written: Vec<Fact> = Vec::with_capacity(facts.len());
+            for (at, mut fact) in facts.into_iter().enumerate() {
+                if let Some(heading) = continuation_of.get(&at) {
+                    let heading = written.get(*heading).ok_or_else(|| {
+                        MemoryError::InvalidFact("a continuation must follow its heading".into())
+                    })?;
+                    fact.fields.insert(
+                        jojobot_domain::memory::document::CONTINUES.to_string(),
+                        heading.id.0.clone(),
+                    );
+                }
+                validate_new_fact_in(&self.own_kinds().await?, &fact)?;
+                let admitted = match crate::claims_capture::admit_fact(
+                    &seam, &fact, &job, self.clock.now(),
+                ).await? {
+                    Ok(admitted) => admitted,
+                    Err(jojobot_domain::log::claims::Declined::Blocked { attempted, candidates }) => {
+                        return Ok(Guarded::Blocked { attempted, candidates });
+                    }
+                    Err(jojobot_domain::log::claims::Declined::Refused(error)) => return Err(error),
+                };
+                self.write_admitted(&mut tx, &seam, &admitted.events, &admitted.places).await?;
+                let stored = seam.read_claims(|state| state.fact(&admitted.record))
+                    .ok_or_else(|| MemoryError::Store("an admitted capture is not held".into()))?;
+                written.push(stored);
+            }
+            if !written.is_empty() {
+                super::requests::commit(tx, &self.clock, || {
+                    serde_json::json!({
+                        "addresses": written.iter().map(|fact| fact.address().to_string()).collect::<Vec<_>>()
+                    }).to_string()
+                }).await.map_err(store)?;
+            }
+            Ok(Guarded::Written(written))
+        }).await
+    }
+
     async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         let mut tx = self.pool.begin().await.map_err(store)?;
         // An unknown entity is a miss with its near candidates — never an

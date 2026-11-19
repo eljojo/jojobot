@@ -694,7 +694,15 @@ pub fn move_entry(
         }
         Some(_) => {}
     }
-    place(&seen, facts, &entry.home, Some(&entry.local.0), placement)
+    place(
+        &seen,
+        facts,
+        &entry.home,
+        Some(&entry.local.0),
+        placement,
+        1,
+    )
+    .map(|mut places| places.remove(0))
 }
 
 /// **Place a new entry where the caller asked, and say what to write.** The same
@@ -707,7 +715,18 @@ pub fn place_new(
     list: &super::EntityId,
     placement: &Placement,
 ) -> Result<Moved, PlaceError> {
-    place(&view(facts, setting), facts, list, None, placement)
+    place_new_many(facts, setting, list, placement, 1).map(|mut places| places.remove(0))
+}
+
+/// Mint the places of one call between the same neighbours, in input order.
+pub fn place_new_many(
+    facts: &[Fact],
+    setting: Setting,
+    list: &super::EntityId,
+    placement: &Placement,
+    count: usize,
+) -> Result<Vec<Moved>, PlaceError> {
+    place(&view(facts, setting), facts, list, None, placement, count)
 }
 
 /// The addresses of the open entries, in the order the list reads them.
@@ -724,7 +743,8 @@ fn place(
     list: &super::EntityId,
     moving: Option<&str>,
     placement: &Placement,
-) -> Result<Moved, PlaceError> {
+    count: usize,
+) -> Result<Vec<Moved>, PlaceError> {
     let others: Vec<&Slot> = seen
         .slots
         .iter()
@@ -774,13 +794,17 @@ fn place(
             (behind.bucket, Some(behind.order.as_str()), next)
         }
     };
-    let order =
-        super::order::between(lower, upper).map_err(|e| PlaceError::NoRoom(e.to_string()))?;
-    Ok(Moved {
-        order,
-        held_turn: bucket,
-        held_since: facts.iter().filter_map(claim_number).max().unwrap_or(0),
-    })
+    let orders =
+        super::order::spread(lower, upper, count).map_err(|e| PlaceError::NoRoom(e.to_string()))?;
+    let held_since = facts.iter().filter_map(claim_number).max().unwrap_or(0);
+    Ok(orders
+        .into_iter()
+        .map(|order| Moved {
+            order,
+            held_turn: bucket,
+            held_since,
+        })
+        .collect())
 }
 
 /// **Why a tick cannot be recorded on this list as it stands**, or nothing. The

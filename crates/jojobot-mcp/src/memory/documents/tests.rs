@@ -358,64 +358,31 @@ async fn a_handle_in_prose_that_names_nothing_refuses_the_put_with_nothing_lande
     assert!(records(&jojobot, "document:homer").await.is_empty());
 }
 
-/// **A store that stops partway leaves the sections that landed, says which they
-/// are and where the rest begins, and the rest goes in after the last of them.**
-/// Nothing is taken back behind the caller.
 #[tokio::test]
-async fn a_store_that_stops_midway_names_what_landed_and_where_the_rest_begins() {
-    let inner = Arc::new(InMemoryMemory::seeded());
-    let failing = Jojobot::new(
-        Arc::new(FailsOnCapture {
-            inner: inner.clone(),
-            fails_from: 3,
-            seen: Default::default(),
-            edits_fail_from: usize::MAX,
-            edits_seen: Default::default(),
-        }),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
-    ensure(&failing, "document:homer").await;
-    let text = "# One\n\nfirst\n\n# Two\n\nsecond\n\n# Three\n\nthird\n";
-    let stopped = failing
-        .put_document(Parameters(put_args("document:homer", text).await))
-        .await
-        .expect_err("a store that stopped is an error");
-    let body = stopped.data.clone().expect("the error carries data");
-    assert_eq!(body["fix_by"], "retry", "{body}");
-    assert_eq!(body["landed"].as_array().map(Vec::len), Some(2), "{body}");
-    assert_eq!(body["not_written"], 1);
-    let from = body["rest_begins_at_byte"].as_u64().expect("a byte offset") as usize;
-    assert_eq!(&text[..from], "# One\n\nfirst\n\n# Two\n\nsecond\n\n");
-    assert!(
-        stopped.message.contains("landed and stay"),
-        "the words say what is true: {}",
-        stopped.message
-    );
+async fn sealed_batch_a_late_section_refusal_keeps_the_document_unchanged() {
+    let jojobot = handler();
+    ensure(&jojobot, "document:alpha").await;
+    capture_ok(
+        &jojobot,
+        CaptureArgs {
+            sets: Some([("record_capacity".to_string(), "3".to_string())].into()),
+            ..capture_args("document:alpha", "the document holds three records")
+        },
+    )
+    .await;
+    let before = records(&jojobot, "document:alpha").await;
+    assert_eq!(before.len(), 1);
+    let text = "# Alpha\n\nfirst\n\n# Beta\n\nsecond\n\n# Gamma\n\nthird\n";
+    let answered = jojobot
+        .put_document(Parameters(put_args("document:alpha", text).await))
+        .await;
+    let refused = answered.expect("a capacity refusal answers the call");
+    assert_eq!(json_of(&refused)["status"], "blocked");
     assert_eq!(
-        read_all(&failing, "document:homer").await,
-        &text[..from],
-        "what landed stays, and nothing was taken back"
+        records(&jojobot, "document:alpha").await,
+        before,
+        "a refused section leaves every section of its call unwritten"
     );
-
-    // The store is back. The rest goes in behind the last section that landed.
-    let healthy = handler_over(inner);
-    let landed = body["landed"][1].as_str().expect("an address").to_string();
-    let finished = json_of(
-        &put(
-            &healthy,
-            PutDocumentArgs {
-                after: Some(landed),
-                ..put_args("document:homer", &text[from..]).await
-            },
-        )
-        .await,
-    );
-    assert_ne!(finished["status"], "blocked", "{finished}");
-    assert_eq!(read_all(&healthy, "document:homer").await, text);
 }
 
 /// **A write that landed is never reported as failed.** A store whose fold falls

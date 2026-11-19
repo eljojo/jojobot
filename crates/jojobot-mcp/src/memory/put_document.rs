@@ -81,10 +81,9 @@ pub struct PutDocumentArgs {
     pub(crate) sid: Option<String>,
     /// **A name of your choosing for this write**, up to 128 bytes.
     /// **Send it on the first call of a put of `markdown`**, because a call sent
-    /// without one cannot be repeated safely. The put is one claim per section:
-    /// if an answer is lost or the store stops partway, send the same call again
-    /// with the same `request_id` and the sections that landed are not written
-    /// again and the rest are, in the places the first call chose. It needs a
+    /// without one cannot be repeated safely. The sections commit together.
+    /// If an answer is lost, send the same call again with the same `request_id`
+    /// to receive the first receipt without writing the sections again. It needs a
     /// `sid`, and a call that wrote nothing spends no id. A `restore_to` takes
     /// none: putting a document back to a moment twice writes nothing the second
     /// time.
@@ -117,12 +116,10 @@ impl Jojobot {
                        archived; over testimony it needs \
                        `confirmed_by_user`. Every \
                        section's size and links are checked before any is written. \
-                       Answers with a receipt, not the text. The receipt's `changed` lists changes, or is `nothing` or `not_read`. A refusal before any section \
-                       lands is an answer with status: blocked and nothing written; one after \
-                       some landed also carries the addresses that landed and where the rest begins \
-                       (with a `request_id`, a count). A \
-                       `request_id` makes a resend of a put finish the sections that did not \
-                       land."
+                       The sections commit together or none are written. Answers with a receipt, \
+                       not the text. The receipt's `changed` lists changes, or is `nothing` or \
+                       `not_read`. A `request_id` returns the first receipt on a resend and \
+                       writes no section twice."
     )]
     // TEMPORARY(9.3.8): off the composer, put_document.
     pub(crate) async fn put_document(
@@ -207,22 +204,13 @@ impl Jojobot {
             Err(e) => return memory_declined("put_document", e),
         };
         let live = live_sections(&held);
-        // **The plan an earlier call under this id froze**, kept in the note of its
-        // first section: where the sections go, and the count that sized their
-        // cut. A call that finds it is finishing the put, and what the document
-        // holds now is its own first sections, so the checks below that read the
-        // document are not asked again.
-        let frozen = jojobot_domain::request::recorded("chunk-0")
-            .and_then(|recorded| recorded.note)
-            .and_then(|note| serde_json::from_str::<serde_json::Value>(&note).ok());
         // **The section a put goes behind.** Its trailing separator, with the new
         // section's lead, is what the new heading needs to start on a line of its
         // own.
         let mut behind: Option<(document::Edges, Option<String>)> = None;
-        let (lower, upper) = match (frozen.is_some(), args.after.as_deref()) {
-            (true, _) => (None, None),
-            (false, None) if live.is_empty() => (None, None),
-            (false, None) => {
+        let (lower, upper) = match args.after.as_deref() {
+            None if live.is_empty() => (None, None),
+            None => {
                 return memory_declined(
                     "put_document",
                     MemoryError::InvalidFact(format!(
@@ -236,7 +224,7 @@ impl Jojobot {
                     )),
                 );
             }
-            (false, Some(named)) => {
+            Some(named) => {
                 let address = FactAddress::parse(named).map_err(memory_error)?;
                 let Some(at) = live
                     .iter()
@@ -287,12 +275,7 @@ impl Jojobot {
         };
 
         let room = self.room_for_records(&subject).await;
-        let ordinal = frozen
-            .as_ref()
-            .and_then(|plan| plan["ordinal"].as_u64())
-            .map_or(held.len() + markdown.len().min(99_999), |frozen| {
-                frozen as usize
-            });
+        let ordinal = held.len() + markdown.len().min(99_999);
         let widest = "z".repeat(WIDEST_ORDER_KEY);
         let record_of = |section: &Section, order: &str| {
             let mut new = NewFact::about(subject.clone(), section.first_line.clone(), recorded_at);
@@ -347,27 +330,7 @@ impl Jojobot {
             chunks.extend(pieces);
         }
         let cut_for_size = chunks.iter().filter(|c| c.continues).count();
-        let frozen_orders: Option<Vec<String>> = frozen.as_ref().and_then(|plan| {
-            plan["orders"]
-                .as_array()?
-                .iter()
-                .map(|order| order.as_str().map(str::to_string))
-                .collect()
-        });
-        let orders = match frozen_orders {
-            Some(orders) if orders.len() == chunks.len() => Ok(orders),
-            Some(_) => {
-                return Ok(crate::caller::handle_declined(
-                    "put_document",
-                    crate::answer::WayForward::person(
-                        "This request_id began a put whose plan no longer matches this text, so \
-                         the rest cannot be finished under it. Put the rest with `after` and a \
-                         new request_id.",
-                    ),
-                ));
-            }
-            None => order::spread(lower.as_deref(), upper.as_deref(), chunks.len()),
-        };
+        let orders = order::spread(lower.as_deref(), upper.as_deref(), chunks.len());
         let orders = match orders {
             Ok(orders) => orders,
             Err(e) => {
@@ -395,7 +358,7 @@ impl Jojobot {
             Ok(known) => known,
             Err(e) => return memory_declined("put_document", e),
         };
-        for new in facts.iter().filter(|_| frozen.is_none()) {
+        for new in facts.iter() {
             if let Some(refused) = jojobot_domain::memory::mention::refusal_for_words(
                 &new.content,
                 new.details.as_deref(),
@@ -411,7 +374,7 @@ impl Jojobot {
         // on the new sections only, the lead of the first and the tail of the last,
         // so the section behind it and the section after it keep the edges their
         // writers gave them and read back the same.
-        if let (Some((old, next_lead)), None) = (behind, frozen.as_ref()) {
+        if let Some((old, next_lead)) = behind {
             let edges_of = |new: &NewFact| {
                 new.fields
                     .get(document::EDGES)
@@ -431,143 +394,47 @@ impl Jojobot {
                     .insert(document::EDGES.to_string(), edges.encode());
             }
         }
-        // **A resend writes the edges the first call chose.** The seams are worked
-        // out from the sections around the put as they stood then, and a resend
-        // finishes the put in a place where the first sections have landed, so it
-        // takes the edges from the plan and works nothing out again. A plan an
-        // earlier build kept holds none, and its sections keep the edges they
-        // were cut with.
-        if let Some(kept) = frozen
-            .as_ref()
-            .and_then(|plan| plan["edges"].as_array())
-            .filter(|kept| kept.len() == facts.len())
-        {
-            for (new, edges) in facts.iter_mut().zip(kept) {
-                if let Some(edges) = edges.as_str() {
-                    new.fields
-                        .insert(document::EDGES.to_string(), edges.to_string());
-                }
-            }
-        }
-        // **What a resend must find, kept with the first section.**
-        let plan = serde_json::json!({
-            "orders": orders,
-            "ordinal": ordinal,
-            "edges": facts
-                .iter()
-                .map(|new| new.fields.get(document::EDGES).cloned())
-                .collect::<Vec<_>>(),
-        })
-        .to_string();
-
         // **The document as it stands before the first section is written**,
         // for the receipt's account of which sections the write added.
         let before = self.as_it_stands(&subject).await;
-        let mut landed: Vec<FactAddress> = Vec::new();
-        let mut landed_bytes = 0;
-        let mut fold_behind = None;
-        // The record that holds the heading of the section being written: the link
-        // every chunk that carries it on points at.
-        let mut heading_record: Option<String> = None;
-        for (at, (mut new, chunk)) in facts.into_iter().zip(&chunks).enumerate() {
+        let mut continuation_of = std::collections::BTreeMap::new();
+        let mut heading = 0;
+        for (at, chunk) in chunks.iter().enumerate() {
             if chunk.continues {
-                new.fields.insert(
-                    document::CONTINUES.to_string(),
-                    heading_record
-                        .clone()
-                        .expect("a chunk that carries a section on comes after its heading"),
-                );
+                continuation_of.insert(at, heading);
+            } else {
+                heading = at;
             }
-            // **Each section is a part, written once under a `request_id`**, and
-            // the first keeps the plan.
-            let written = match jojobot_domain::request::part(
-                &format!("chunk-{at}"),
-                (at == 0).then(|| plan.clone()),
-                self.memory.capture(new),
-            )
-            .await
-            {
-                jojobot_domain::request::Part::Ran(written) => written,
-                // An earlier call wrote this section. Its address is in `landed`,
-                // and the link the next section of the same heading needs is its
-                // record.
-                jojobot_domain::request::Part::Recorded(recorded) => {
-                    let Some(address) = serde_json::from_str::<serde_json::Value>(&recorded.landed)
-                        .ok()
-                        .and_then(|landed| landed.get("address")?.as_str().map(str::to_string))
-                        .and_then(|address| FactAddress::parse(&address).ok())
-                    else {
-                        return Ok(crate::caller::handle_declined(
-                            "put_document",
-                            crate::answer::WayForward::person(
-                                "A section was written under this request_id, but its address \
-                                 cannot be read back, so the rest cannot be finished.",
-                            ),
-                        ));
-                    };
-                    if !chunk.continues {
-                        heading_record = Some(address.local.0.clone());
-                    }
-                    landed.push(address);
-                    landed_bytes += document::join(std::slice::from_ref(chunk)).len();
-                    continue;
-                }
-            };
-            let refused = match written {
-                Ok(Guarded::Written(fact)) => {
-                    if !chunk.continues {
-                        heading_record = Some(fact.id.0.clone());
-                    }
-                    landed.push(fact.address());
-                    landed_bytes += document::join(std::slice::from_ref(chunk)).len();
-                    continue;
-                }
-                Err(MemoryError::FoldBehind {
-                    landed: Landed::Fact(fact),
-                    behind,
-                    ..
-                }) => {
-                    if !chunk.continues {
-                        heading_record = Some(fact.id.0.clone());
-                    }
-                    landed.push(fact.address());
-                    landed_bytes += document::join(std::slice::from_ref(chunk)).len();
-                    fold_behind = Some(behind);
-                    continue;
-                }
-                Ok(Guarded::Blocked {
-                    attempted,
-                    candidates,
-                }) => Ok(blocked_result(
+        }
+        let job = self.capture_job(
+            &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
+            std::sync::Arc::new(super::reads_left::ReadsLeft::default()),
+        );
+        let written = jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
+            job,
+            self.memory.capture_many(facts, continuation_of),
+        ))
+        .await;
+        let (facts, fold_behind) = match written {
+            Ok(Guarded::Written(facts)) => (facts, None),
+            Err(MemoryError::FoldBehind {
+                landed: Landed::Facts(facts),
+                behind,
+                ..
+            }) => (facts, Some(behind)),
+            Ok(Guarded::Blocked {
+                attempted,
+                candidates,
+            }) => {
+                return Ok(blocked_result(
                     &attempted,
                     &candidates,
                     Blocked::MustExist("put_document"),
-                )),
-                Err(e) => memory_declined("put_document", e),
-            };
-            // **With an id the put is not finished, and the same call finishes
-            // it**: the answer says so, and `after` is not needed.
-            if jojobot_domain::request::carries_an_id() && !landed.is_empty() {
-                let cause = match &refused {
-                    Ok(answered) => crate::stopped::Stopped::of_answer(answered),
-                    Err(error) => crate::stopped::Stopped::of_error(error),
-                };
-                return Ok(crate::caller::handle_declined(
-                    "put_document",
-                    cause.unfinished(
-                        &format!(
-                            "{} of {} sections landed and stay.",
-                            landed.len(),
-                            chunks.len()
-                        ),
-                        "Send the same call again with the same request_id and it writes the \
-                         rest, in the places the first call chose.",
-                    ),
                 ));
             }
-            return stopped_midway(refused, &landed, chunks.len(), landed_bytes);
-        }
-        jojobot_domain::request::finished();
+            Err(error) => return memory_declined("put_document", error),
+        };
+        let landed: Vec<FactAddress> = facts.iter().map(|fact| fact.address()).collect();
 
         self.beat("put_document", subject.as_str(), args.sid.as_deref())
             .await;
@@ -582,10 +449,9 @@ impl Jojobot {
         if cut_for_size > 0 {
             body["cut_for_size"] = cut_for_size.into();
         }
-        let resumed = crate::request::note_resumed(&mut body);
-        let changed = match (fold_behind, resumed) {
-            (None, false) => self.changed_on(&before, &subject).await,
-            _ => crate::changed::Changed::not_read(),
+        let changed = match fold_behind {
+            None => self.changed_on(&before, &subject).await,
+            Some(_) => crate::changed::Changed::not_read(),
         };
         crate::changed::note_changed(&mut body, changed);
         if let Some(behind) = fold_behind {
@@ -647,43 +513,6 @@ fn section_too_big(
              clear_fields"
         )
     })
-}
-
-/// **A refusal that came after some sections had landed**, carrying what landed
-/// and where the rest of the text begins. Nothing is taken back behind the
-/// caller: the sections that are there stay, and `after` the last of them is
-/// where a second call writes the rest.
-///
-/// A store that failed answers as an error whose stock words say nothing was
-/// written, which is false here, so those words are replaced.
-// TEMPORARY(9.3.8): off the composer, put_document.
-fn stopped_midway(
-    refused: Result<CallToolResult, McpError>,
-    landed: &[FactAddress],
-    total: usize,
-    landed_bytes: usize,
-) -> Result<CallToolResult, McpError> {
-    if landed.is_empty() {
-        return refused;
-    }
-    let to_finish = format!(
-        "{} of {} sections landed and stay. Put the markdown from byte {landed_bytes} on, with \
-         after: {}",
-        landed.len(),
-        total,
-        landed.last().map(ToString::to_string).unwrap_or_default()
-    );
-    let carried = serde_json::json!({
-        "landed": landed.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        "not_written": total - landed.len(),
-        "rest_begins_at_byte": landed_bytes,
-        "to_finish": to_finish,
-    });
-    super::documents::stopped_with(
-        refused,
-        carried,
-        format!("the store stopped partway: {to_finish}"),
-    )
 }
 
 #[cfg(test)]

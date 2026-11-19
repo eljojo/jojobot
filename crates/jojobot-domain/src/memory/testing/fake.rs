@@ -3311,6 +3311,63 @@ impl Memory for InMemoryMemory {
         Ok(Guarded::Written(renamed))
     }
 
+    async fn capture_many(
+        &self,
+        facts: Vec<NewFact>,
+        continuation_of: std::collections::BTreeMap<usize, usize>,
+    ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
+        let claim = crate::request::take();
+        let before = self.rows_before_an_act();
+        let mut written: Vec<Fact> = Vec::with_capacity(facts.len());
+        for (at, mut fact) in facts.into_iter().enumerate() {
+            if let Some(heading) = continuation_of.get(&at) {
+                let Some(heading) = written.get(*heading) else {
+                    self.put_back_the_rows_of_an_act(&before);
+                    return Err(MemoryError::InvalidFact(
+                        "a continuation must follow its heading".into(),
+                    ));
+                };
+                fact.fields.insert(
+                    super::super::document::CONTINUES.to_string(),
+                    heading.id.0.clone(),
+                );
+            }
+            match self.capture(fact).await {
+                Ok(Guarded::Written(fact)) => written.push(fact),
+                Ok(Guarded::Blocked {
+                    attempted,
+                    candidates,
+                }) => {
+                    self.put_back_the_rows_of_an_act(&before);
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+                Err(error) => {
+                    self.put_back_the_rows_of_an_act(&before);
+                    return Err(error);
+                }
+            }
+        }
+        if !written.is_empty()
+            && let Err(error) = self.spend_claim(claim, || {
+                format!(
+                    "{{\"addresses\":[{}]}}",
+                    written
+                        .iter()
+                        .map(|fact| crate::request::json_text(&fact.address().to_string()))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            })
+        {
+            self.put_back_the_rows_of_an_act(&before);
+            return Err(error);
+        }
+        Ok(Guarded::Written(written))
+    }
+
     async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
         let composite = COMPOSITE_CLAIM.try_with(|_| ()).is_ok();
         match crate::log::claims::job::current() {

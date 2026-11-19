@@ -931,6 +931,21 @@ pub(crate) struct FailsOnCapture {
 
 #[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
 impl Memory for FailsOnCapture {
+    async fn capture_many(
+        &self,
+        facts: Vec<NewFact>,
+        continuation_of: std::collections::BTreeMap<usize, usize>,
+    ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
+        let first = self
+            .seen
+            .fetch_add(facts.len(), std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        if first.saturating_add(facts.len().saturating_sub(1)) >= self.fails_from {
+            return Err(MemoryError::Store("the store stopped taking writes".into()));
+        }
+        self.inner.capture_many(facts, continuation_of).await
+    }
+
     async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
         let nth = self.seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         if nth >= self.fails_from {

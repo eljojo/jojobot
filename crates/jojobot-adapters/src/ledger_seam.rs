@@ -750,6 +750,9 @@ impl Seam {
         &self,
         read: impl FnOnce(&jojobot_domain::log::claims::State) -> T,
     ) -> T {
+        if let Some(state) = sql::prepared() {
+            return read(&state.lock().expect("the prepared state is not poisoned"));
+        }
         read(&self.lock().claims)
     }
 }

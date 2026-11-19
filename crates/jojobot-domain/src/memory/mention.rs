@@ -1419,6 +1419,58 @@ impl Mentioning {
     }
 }
 
+impl Mentioning {
+    async fn prepare_capture(
+        &self,
+        fact: super::NewFact,
+    ) -> Result<super::Guarded<(super::NewFact, Roster)>, super::MemoryError> {
+        let known = self
+            .known_for(&[
+                fact.content.as_str(),
+                fact.details.as_deref().unwrap_or(""),
+                fact.drop_because.as_deref().unwrap_or(""),
+            ])
+            .await?;
+        refuse_forged(
+            &[
+                fact.content.as_str(),
+                fact.details.as_deref().unwrap_or(""),
+                // A store keeps the reason a thought is dropped as the details of the
+                // claim it archives.
+                fact.drop_because.as_deref().unwrap_or(""),
+            ],
+            &known,
+        )?;
+        if let Some(blocked) = Self::screen_words(&fact.content, fact.details.as_deref(), &known) {
+            return Ok(blocked);
+        }
+        let mut fields = fact.fields.clone();
+        self.bind_where(&mut fields, &known, &fact.subject).await?;
+        let (content, details) =
+            resolved_words(&fact.content, fact.details.as_deref(), &known).map_err(unloaded)?;
+        // **A new list entry that names one thing is about it**: the edge is drawn
+        // from the words the author wrote, and an object the caller sent wins.
+        let edge = match (&fact.edge, super::entries::is_new_entry(&fact)) {
+            (None, true) => match super::entries::named_in(&fact.content, &fact.subject) {
+                super::entries::Named::One(object) => {
+                    Some(super::Edge::new(super::EdgeShape::Connection, object))
+                }
+                _ => None,
+            },
+            _ => fact.edge.clone(),
+        };
+        let fact = super::NewFact {
+            fields,
+            content,
+            details,
+            edge,
+            drop_because: roster::resolved_reason(fact.drop_because.as_deref(), &known)?,
+            ..fact
+        };
+        Ok(super::Guarded::Written((fact, known)))
+    }
+}
+
 #[async_trait::async_trait]
 impl super::Memory for Mentioning {
     fn image_field(&self, entity: &EntityId, key: &str) -> Option<Option<String>> {
@@ -1636,53 +1688,19 @@ impl super::Memory for Mentioning {
         &self,
         fact: super::NewFact,
     ) -> Result<super::Guarded<super::Fact>, super::MemoryError> {
-        let known = self
-            .known_for(&[
-                fact.content.as_str(),
-                fact.details.as_deref().unwrap_or(""),
-                fact.drop_because.as_deref().unwrap_or(""),
-            ])
-            .await?;
-        refuse_forged(
-            &[
-                fact.content.as_str(),
-                fact.details.as_deref().unwrap_or(""),
-                // A store keeps the reason a thought is dropped as the details of the
-                // claim it archives.
-                fact.drop_because.as_deref().unwrap_or(""),
-            ],
-            &known,
-        )?;
-        if let Some(blocked) = Self::screen_words(&fact.content, fact.details.as_deref(), &known) {
-            return Ok(blocked);
-        }
-        let mut fields = fact.fields.clone();
-        self.bind_where(&mut fields, &known, &fact.subject).await?;
-        let (content, details) =
-            resolved_words(&fact.content, fact.details.as_deref(), &known).map_err(unloaded)?;
-        // **A new list entry that names one thing is about it**: the edge is drawn
-        // from the words the author wrote, and an object the caller sent wins.
-        let edge = match (&fact.edge, super::entries::is_new_entry(&fact)) {
-            (None, true) => match super::entries::named_in(&fact.content, &fact.subject) {
-                super::entries::Named::One(object) => {
-                    Some(super::Edge::new(super::EdgeShape::Connection, object))
-                }
-                _ => None,
-            },
-            _ => fact.edge.clone(),
+        let (fact, known) = match self.prepare_capture(fact).await? {
+            super::Guarded::Written(prepared) => prepared,
+            super::Guarded::Blocked {
+                attempted,
+                candidates,
+            } => {
+                return Ok(super::Guarded::Blocked {
+                    attempted,
+                    candidates,
+                });
+            }
         };
-        let written = self
-            .inner
-            .capture(super::NewFact {
-                fields,
-                content,
-                details,
-                edge,
-                drop_because: roster::resolved_reason(fact.drop_because.as_deref(), &known)?,
-                ..fact
-            })
-            .await?
-            .open();
+        let written = self.inner.capture(fact).await?.open();
         Ok(match written {
             super::Guarded::Written(mut stored) => {
                 let declared = self.declared().await?;
@@ -1691,6 +1709,39 @@ impl super::Memory for Mentioning {
             }
             blocked => blocked,
         })
+    }
+    async fn capture_many(
+        &self,
+        facts: Vec<super::NewFact>,
+        continuation_of: std::collections::BTreeMap<usize, usize>,
+    ) -> Result<super::Guarded<Vec<super::Fact>>, super::MemoryError> {
+        let mut prepared = Vec::with_capacity(facts.len());
+        for fact in facts {
+            match self.prepare_capture(fact).await? {
+                super::Guarded::Written((fact, _)) => prepared.push(fact),
+                super::Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => {
+                    return Ok(super::Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+            }
+        }
+        match self
+            .inner
+            .capture_many(prepared, continuation_of)
+            .await?
+            .open()
+        {
+            super::Guarded::Written(mut facts) => {
+                self.render_facts(&mut facts).await?;
+                Ok(super::Guarded::Written(facts))
+            }
+            blocked => Ok(blocked),
+        }
     }
     async fn recall(&self, subject: &EntityId) -> Result<Vec<super::Fact>, super::MemoryError> {
         let mut facts = self.inner.recall(subject).await?.open();

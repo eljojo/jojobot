@@ -169,6 +169,11 @@ pub trait StoredMemory: Send + Sync {
         &self,
         fact: super::NewFact,
     ) -> Result<Stored<super::Guarded<super::Fact>>, super::MemoryError>;
+    async fn capture_many(
+        &self,
+        facts: Vec<super::NewFact>,
+        continuation_of: std::collections::BTreeMap<usize, usize>,
+    ) -> Result<Stored<super::Guarded<Vec<super::Fact>>>, super::MemoryError>;
     async fn recall(
         &self,
         subject: &EntityId,
@@ -438,6 +443,16 @@ impl StoredMemory for Unrendered {
         fact: super::NewFact,
     ) -> Result<Stored<super::Guarded<super::Fact>>, super::MemoryError> {
         self.0.capture(fact).await.map(Stored::new)
+    }
+    async fn capture_many(
+        &self,
+        facts: Vec<super::NewFact>,
+        continuation_of: std::collections::BTreeMap<usize, usize>,
+    ) -> Result<Stored<super::Guarded<Vec<super::Fact>>>, super::MemoryError> {
+        self.0
+            .capture_many(facts, continuation_of)
+            .await
+            .map(Stored::new)
     }
     async fn recall(
         &self,

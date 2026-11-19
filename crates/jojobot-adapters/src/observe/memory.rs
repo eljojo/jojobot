@@ -205,6 +205,18 @@ impl Memory for Observed<dyn Memory> {
         )
         .await
     }
+    async fn capture_many(
+        &self,
+        facts: Vec<NewFact>,
+        continuation_of: BTreeMap<usize, usize>,
+    ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
+        self.result(
+            Operation::Memory(MemoryOperation::Capture),
+            self.inner.capture_many(facts, continuation_of),
+        )
+        .await
+    }
+
     async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
         self.result(
             Operation::Memory(MemoryOperation::Capture),

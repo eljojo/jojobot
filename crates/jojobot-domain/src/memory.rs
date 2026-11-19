@@ -5804,6 +5804,8 @@ impl<T> Guarded<T> {
 pub enum Landed {
     /// What [`Memory::capture`] or [`Memory::update_fact`] wrote.
     Fact(Box<Fact>),
+    /// The captures of one call, committed together.
+    Facts(Vec<Fact>),
     /// What [`Memory::add_entity_with_first_claim`] or
     /// [`Memory::update_entity_with_claim`] wrote: the thing and its claim.
     Creation(Box<(Entity, Fact)>),
@@ -7621,6 +7623,19 @@ pub trait Memory: Send + Sync {
     /// ([`guard::decide_existing`]); this verb never creates one, so a handle it
     /// cannot resolve comes back [`Guarded::Blocked`].
     async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError>;
+
+    /// Capture one call's records together, or write none. Each continuation
+    /// maps an item's index to the earlier heading whose local label it keeps.
+    async fn capture_many(
+        &self,
+        facts: Vec<NewFact>,
+        continuation_of: std::collections::BTreeMap<usize, usize>,
+    ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
+        let _ = (facts, continuation_of);
+        Err(MemoryError::InvalidFact(
+            "this store cannot capture several records in one act".into(),
+        ))
+    }
 
     /// Read back every fact belonging to `subject`, in an unspecified order:
     /// facts *about* it, and facts **homed in its doc** whatever their subject
