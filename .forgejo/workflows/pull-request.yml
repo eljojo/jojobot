@@ -283,9 +283,7 @@ jobs:
       - name: Print failed test output
         if: ${{ failure() }}
         run: |
-          for log in target/bar/check.log target/bar/narrow-*.log; do
-            [ ! -f "$log" ] || cat "$log"
-          done
+          python3 scripts/failed-test-tails target/bar/check.log target/bar/narrow-*.log
       # The bar's own log, kept a week. The job log carries only the summary,
       # so a red case's output is in here or nowhere. v3: v4 refuses any host
       # but GitHub. A failed upload never changes the bar's verdict.

@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Print at most eight failed binary tails, each at most 16 KiB."""
+import collections
+import glob
+import sys
+
+
+def print_tails(paths):
+    left = 8
+    for path in paths:
+        tail = collections.deque(maxlen=80)
+        failed = False
+        binary = ""
+
+        def emit():
+            nonlocal left
+            if failed and left:
+                print(f"{path}: {binary}")
+                sys.stdout.flush()
+                sys.stdout.buffer.write(b"".join(tail)[-16384:])
+                sys.stdout.buffer.flush()
+                left -= 1
+
+        with open(path, "rb") as log:
+            for line in log:
+                if line.lstrip().startswith(b"Running ") or line.startswith(b"$ "):
+                    emit()
+                    tail.clear()
+                    failed = False
+                    binary = line.decode("utf-8", errors="replace").strip()[:512]
+                tail.append(line[-16384:])
+                if line.startswith(b"test result: FAILED."):
+                    failed = True
+            emit()
+
+
+if __name__ == "__main__":
+    print_tails(path for pattern in sys.argv[1:] for path in glob.glob(pattern))
