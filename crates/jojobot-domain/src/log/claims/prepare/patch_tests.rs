@@ -61,6 +61,7 @@ fn request(address: &str, patch: FactPatch) -> PatchRequest {
         },
         lease: None,
         today: jiff::civil::date(2026, 11, 18),
+        retraction: false,
     }
 }
 
@@ -289,4 +290,75 @@ fn a_thought_the_edit_makes_takes_a_seat_the_claim_beside_it_finds_held() {
         matches!(landed, Err(Refusal::RoomFull { .. })),
         "the room is full once the edit lands: {landed:?}"
     );
+}
+
+/// **The account of a retraction names the claim it takes back**, under a key only
+/// jojobot writes, and says why when the caller did. A claim already taken back
+/// and one that names nothing are refused before any account exists.
+#[test]
+fn the_account_of_a_retraction_names_the_claim_it_takes_back() {
+    let state = world();
+    let day = jiff::civil::date(2026, 11, 18);
+    let account = super::retraction_account(&state, "thing:alpha#f1", Some("written wrong"), day)
+        .expect("a live claim can be taken back");
+    assert_eq!(account.subject, EntityId("thing:alpha".to_string()));
+    assert_eq!(account.content, "written wrong");
+    assert_eq!(
+        account
+            .fields
+            .get(crate::memory::RETRACTS)
+            .map(String::as_str),
+        Some("thing:alpha#f1")
+    );
+    let unsaid = super::retraction_account(&state, "thing:alpha#f1", None, day).unwrap();
+    assert_eq!(unsaid.content, "retracted; no reason was given");
+    assert!(matches!(
+        super::retraction_account(&state, "thing:alpha#f2", None, day),
+        Err(Refusal::Invalid(MemoryError::AlreadyRetracted { .. }))
+    ));
+    assert!(matches!(
+        super::retraction_account(&state, "thing:alpha#f99", None, day),
+        Err(Refusal::UnknownSourceClaim(_))
+    ));
+    assert!(matches!(
+        super::retraction_account(&state, "thing:omega#f1", None, day),
+        Err(Refusal::UnknownSourceHome(_))
+    ));
+}
+
+/// **A rule a written reason lifted reaches the writer, which reports it** (rule
+/// 545). An edit that does not meet the rule of a type, sent with the token and a
+/// reason, is admitted, and its verdict names the type. The judge is the rule's own
+/// while the release has the rule switched off.
+#[test]
+fn an_edit_that_a_written_reason_lifted_carries_the_override_in_its_verdict() {
+    crate::memory::kinds::load_shipped();
+    let state = world();
+    let declared = vec![
+        crate::memory::types::DeclaredType::new(
+            "tally",
+            vec![crate::memory::types::Field::new(
+                "a",
+                crate::memory::types::ValueType::Text,
+            )],
+        )
+        .with_must("a"),
+    ];
+    let address = "thing:alpha#f3";
+    let sent = request(
+        address,
+        FactPatch {
+            must_override: Some(crate::memory::must::Override {
+                token: crate::memory::must::override_token(address, "tally", "a"),
+                reason: "because".to_string(),
+            }),
+            clear_fields: vec!["a".to_string()],
+            ..FactPatch::default()
+        },
+    );
+    let (events, verdict) =
+        super::patch::prepare_patch_by(&state, &declared, &sent, crate::memory::must::guard_must)
+            .expect("the written reason lifts the rule");
+    assert!(!events.is_empty());
+    assert_eq!(verdict.overridden, ["tally"]);
 }

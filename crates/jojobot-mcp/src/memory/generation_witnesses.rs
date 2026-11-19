@@ -159,34 +159,6 @@ async fn an_update_of_a_requests_spec_waits_for_the_requests_lock() {
 }
 
 #[tokio::test]
-async fn taking_back_a_requests_spec_claim_waits_for_the_requests_lock() {
-    let jojobot = handler();
-    writing_as(&jojobot);
-    a_request_otto_manages(&jojobot).await;
-    let claim = capture_ok(
-        &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [("desired".to_string(), "stopped".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args(REQUEST, "stop it")
-        },
-    )
-    .await;
-    let address = claim["address"].as_str().expect("an address").to_string();
-    waits_for_the_requests_lock(
-        &jojobot,
-        REQUEST,
-        jojobot.retract(Parameters(args(serde_json::json!({
-            "address": address, "reason": "written in error", "sid": TEST_SID,
-        })))),
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn a_merge_into_a_request_waits_for_the_requests_lock() {
     let jojobot = handler();
     let sid = writing_as(&jojobot);
@@ -312,21 +284,6 @@ async fn editing_a_claim_through_its_merged_away_address_carries_the_next_genera
         Some("3"),
         "the spec changed, and the number names it"
     );
-}
-
-#[tokio::test]
-async fn a_retraction_through_a_merged_away_address_waits_for_the_requests_lock() {
-    let jojobot = handler();
-    let sid = writing_as(&jojobot);
-    let address = a_request_with_a_merged_note(&jojobot, &sid).await;
-    waits_for_the_requests_lock(
-        &jojobot,
-        REQUEST,
-        jojobot.retract(Parameters(args(serde_json::json!({
-            "address": address, "reason": "written in error", "sid": TEST_SID,
-        })))),
-    )
-    .await;
 }
 
 /// **Taking back a spec claim writes one generation claim, never two.** The

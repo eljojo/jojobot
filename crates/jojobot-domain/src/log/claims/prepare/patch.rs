@@ -38,6 +38,10 @@ pub struct PatchRequest {
     /// **The writer's current day**: a relative day in a type's rule is read against
     /// it when the patch names no `must_day`.
     pub today: jiff::civil::Date,
+    /// **This edit is the archive a retraction makes.** A retraction takes a claim
+    /// back and writes nothing new, so the thing's kind, the rule of a type and the
+    /// thing's numbering do not judge it.
+    pub retraction: bool,
 }
 
 /// **The day a type's rule is judged on**: the caller's, else the writer's own.
@@ -46,7 +50,7 @@ pub(super) fn judged_on(request: &PatchRequest) -> jiff::civil::Date {
 }
 
 /// The claim an address names, or the refusal of an address that names none.
-fn located(state: &State, address: &str) -> Result<RecordId, Refusal> {
+pub(super) fn located(state: &State, address: &str) -> Result<RecordId, Refusal> {
     state
         .claim_at_before_merges(address)
         .or_else(|| state.claim_at(address))
@@ -147,6 +151,38 @@ pub fn prepare_patch(
     declared: &[DeclaredType],
     request: &PatchRequest,
 ) -> Result<Admitted, Refusal> {
+    prepare_patch_by(state, declared, request, memory::must::judge).map(|(admitted, _)| admitted)
+}
+
+/// **The edit and what the rules of the types found besides a refusal**: the types
+/// whose rule could not be read, and the claims a written reason lifted (rule 545).
+/// The writer reports both, so the override outlives the answer.
+pub fn prepare_patch_judged(
+    state: &State,
+    declared: &[DeclaredType],
+    request: &PatchRequest,
+) -> Result<(Admitted, memory::must::MustVerdict), Refusal> {
+    prepare_patch_by(state, declared, request, memory::must::judge)
+}
+
+/// The edit decided with `judge` as the judge of a type's rule: [`memory::must::judge`],
+/// or the rule itself while that is switched off, which a case calls to pin what the
+/// verdict carries.
+pub(super) fn prepare_patch_by(
+    state: &State,
+    declared: &[DeclaredType],
+    request: &PatchRequest,
+    judge: impl Fn(
+        &[DeclaredType],
+        &str,
+        Option<&BTreeMap<String, String>>,
+        &BTreeMap<String, String>,
+        &[String],
+        Option<&memory::must::Override>,
+        jiff::civil::Date,
+    ) -> Result<memory::must::MustVerdict, MemoryError>,
+) -> Result<(Admitted, memory::must::MustVerdict), Refusal> {
+    let mut verdict = memory::must::MustVerdict::default();
     let patch = &request.patch;
     if let Some(refused) = memory::refuses_an_unapplied_text_edit(patch) {
         return Err(Refusal::Invalid(refused));
@@ -327,26 +363,28 @@ pub fn prepare_patch(
     // stand now: a write may not drop a thing below its kind.
     let before_fold = memory::folded_fields(&writes, declared);
     let after_fold = memory::stood_after(&writes, &fact, &patch, &carried, declared);
-    if let Some(refused) = kind::refuses_a_kind_change(
-        state,
-        declared,
-        &home,
-        &served(state, &before_fold),
-        &served(state, &after_fold),
-        classes
-            .get(memory::kinds::STATUS)
-            .is_some_and(|class| memory::reaches_the_thing(*class)),
-    ) {
+    if !request.retraction
+        && let Some(refused) = kind::refuses_a_kind_change(
+            state,
+            declared,
+            &home,
+            &served(state, &before_fold),
+            &served(state, &after_fold),
+            classes
+                .get(memory::kinds::STATUS)
+                .is_some_and(|class| memory::reaches_the_thing(*class)),
+        )
+    {
         return Err(Refusal::BreaksKind(refused));
     }
-    if fact.app_stamp.is_none() {
+    if fact.app_stamp.is_none() && !request.retraction {
         let named: Vec<String> = patch
             .fields
             .keys()
             .chain(patch.clear_fields.iter())
             .cloned()
             .collect();
-        memory::must::judge(
+        verdict = judge(
             declared,
             &address.to_string(),
             Some(&fields_before),
@@ -357,8 +395,9 @@ pub fn prepare_patch(
         )
         .map_err(Refusal::Invalid)?;
     }
-    if let Some(refused) =
-        super::numbering::refuses_an_edit(state, declared, &home, &after_fold, &patch)
+    if !request.retraction
+        && let Some(refused) =
+            super::numbering::refuses_an_edit(state, declared, &home, &after_fold, &patch)
     {
         return Err(refused);
     }
@@ -447,7 +486,7 @@ pub fn prepare_patch(
             key,
         });
     }
-    Ok(events)
+    Ok((events, verdict))
 }
 
 fn whole(fold: &BTreeMap<String, String>, key: &str) -> Option<usize> {

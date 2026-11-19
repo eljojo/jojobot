@@ -2701,10 +2701,18 @@ async fn dolt_lands_a_retraction_alike_stored_and_supplied() {
         },
         std::collections::BTreeMap::new(),
     )]);
-    let stored = DoltMemory::open(pool.clone());
-    let known = DoltMemory::open(pool).knowing(supplied);
+    // A retraction is decided over the State a writer holds, so one writer-backed store
+    // that knows the supplied record serves both the stored claim and the supplied one.
+    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
+        .await
+        .expect("the kinds are seeded");
+    jojobot_adapters::testing::import_claims_supplying(&pool, &supplied).await;
+    let known = Folded::new(Arc::new(
+        DoltMemory::open(pool).journaled().knowing(supplied),
+    ));
+    known.rebuild().await.expect("the image fills");
 
-    memory::a_retraction_on_a_captured_claim_lands_stored_and_supplied(&stored, &known).await;
+    memory::a_retraction_on_a_captured_claim_lands_stored_and_supplied(&known, &known).await;
 }
 
 /// **…and a fact address minted before a fold, over the real store's own
@@ -4836,85 +4844,6 @@ async fn a_claim_history_hit_answers_with_no_full_listing_and_both_misses_still_
         ))
         .await
         .expect_err("an address with no writes must not resolve");
-    assert!(
-        matches!(err, MemoryError::UnknownFact { .. }),
-        "expected UnknownFact, got {err:?}"
-    );
-    assert!(
-        memory.index_listings() > before,
-        "the fact-miss branch must still build the listing, which is what the already-merged \
-         check reads"
-    );
-}
-
-/// **`retract` deferred, and it has the same two miss branches
-/// `claim_history` does.**
-#[tokio::test]
-async fn a_retract_hit_answers_with_no_full_listing_and_both_misses_still_build_the_listing() {
-    let (memory, gamma) = a_memory_with_gamma().await;
-    let claim = memory
-        .capture(NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1)))
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("not blocked");
-
-    let before = memory.index_listings();
-    memory
-        .retract(
-            &FactAddress::new(gamma.clone(), claim.id.clone()),
-            Some("no longer true"),
-            date(2026, 9, 8),
-            &EntityId("bot:sigma".into()),
-            None,
-        )
-        .await
-        .expect("retract ok");
-    assert_eq!(
-        memory.index_listings(),
-        before,
-        "the hit must not build the full listing"
-    );
-
-    // First miss branch: the handle itself does not resolve.
-    let before = memory.index_listings();
-    let err = memory
-        .retract(
-            &FactAddress::new(EntityId::person("person:gama"), claim.id.clone()),
-            None,
-            date(2026, 9, 8),
-            &EntityId("bot:sigma".into()),
-            None,
-        )
-        .await
-        .expect_err("an unwritten near-miss handle must not resolve");
-    match err {
-        MemoryError::UnknownEntity { nearest, .. } => {
-            assert!(
-                !nearest.is_empty(),
-                "a near-miss must still come back with candidates"
-            )
-        }
-        other => panic!("expected UnknownEntity, got {other:?}"),
-    }
-    assert!(
-        memory.index_listings() > before,
-        "the handle-miss branch must still build the listing"
-    );
-
-    // Second miss branch: the handle resolves, the fact id does not (and is
-    // no longer active besides, having just been retracted above).
-    let before = memory.index_listings();
-    let err = memory
-        .retract(
-            &FactAddress::new(gamma.clone(), jojobot_domain::memory::FactId("f99".into())),
-            None,
-            date(2026, 9, 8),
-            &EntityId("bot:sigma".into()),
-            None,
-        )
-        .await
-        .expect_err("an address with no fact must not resolve");
     assert!(
         matches!(err, MemoryError::UnknownFact { .. }),
         "expected UnknownFact, got {err:?}"

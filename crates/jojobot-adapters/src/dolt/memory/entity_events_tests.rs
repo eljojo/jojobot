@@ -1262,32 +1262,9 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
     )
     .await;
     let before = rows(world.store.clone()).await;
-    let refused = {
-        let (memory, held) = (memory.clone(), held.clone());
-        world
-            .job(async move {
-                // An edit is decided over the State, which holds no loop the rows
-                // hold, so the write that meets the damage here is the one that
-                // still reads the rows.
-                memory
-                    .retract(
-                        &held,
-                        Some("a retraction the loop refuses"),
-                        date(2026, 9, 1),
-                        &EntityId(jojobot_domain::memory::ASSISTANT.into()),
-                        None,
-                    )
-                    .await
-            })
-            .await
-    };
-    assert!(
-        matches!(
-            &refused,
-            Err(jojobot_domain::memory::MemoryError::StoredDamage { .. })
-        ),
-        "a claim served from itself refuses the write as damage in the store: {refused:?}"
-    );
+    // **No write reads the rows for this address any more**: an edit and a retraction
+    // are decided over the State, which holds no loop the rows hold, so the walk is
+    // held to the damage directly.
     let mut tx = world.store.begin().await.expect("a transaction");
     let walked = DoltMemory::served_address(&mut tx, &alpha_key, held.local.as_str()).await;
     assert!(

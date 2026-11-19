@@ -44,8 +44,7 @@ use jojobot_domain::memory::{
     kinds::{self, KindSet, NotAKind},
     merge_account,
     must::judge,
-    normalize_content, normalize_details, referenced_by, retraction_of, search, standing_of,
-    stood_after, stood_after_capture,
+    normalize_content, normalize_details, referenced_by, search, standing_of, stood_after_capture,
     types::{
         DeclaredType, Displaced, Field, Fold, HeldKindKey, Origin, ValueType, guard_replacement,
         plan_kind_keys, validate_type,
@@ -2256,204 +2255,143 @@ impl DoltMemory {
         })
     }
 
-    /// **A retraction in a transaction its caller owns.** The caller commits it
-    /// only when this answers `Ok`. [`retract`](Memory::retract) is that, and so
-    /// is the retraction that writes a claim in the same act.
-    async fn retract_in(
+    /// **An edit, with what is written beside it, decided over the claims State the
+    /// writer holds.** A retraction is an archive of the claim with its account
+    /// beside it, and a companion claim may follow either. `admit_act` decides them
+    /// in that order over the State each leaves, and the rows they stand for are
+    /// written with them in one transaction. Answers the claim edited or taken
+    /// back, the account of a retraction and the companion claim, as the State
+    /// holds them after the commit.
+    async fn act_on_the_log(
         &self,
-        tx: &mut Transaction<'_, MySql>,
+        address: &FactAddress,
+        patch: FactPatch,
+        caller: &EntityId,
+        retraction: Option<(Option<&str>, Date)>,
+        claim: Option<NewFact>,
+    ) -> Result<Guarded<(Fact, Option<Fact>, Option<Fact>)>, MemoryError> {
+        use jojobot_domain::log::claims::Declined;
+        if let Some(claim) = &claim {
+            validate_new_fact_in(&self.own_kinds().await?, claim)?;
+        }
+        // A call that carries no job names no writer for the companion claim, measures
+        // no claim and weighs no boot, as the store's writes without a job always did.
+        let job = jojobot_domain::log::claims::job::current().unwrap_or_else(|| {
+            jojobot_domain::log::claims::job::CaptureJob::new(
+                &jojobot_domain::actor::Actor::System(
+                    if retraction.is_some() {
+                        "retract"
+                    } else {
+                        "update_fact"
+                    }
+                    .into(),
+                ),
+                None,
+                std::sync::Arc::new(|_, _| {
+                    Some(jojobot_domain::log::claims::ClaimSize {
+                        size: 0,
+                        room: usize::MAX,
+                        row: None,
+                    })
+                }),
+                None,
+            )
+        });
+        let seam = self.open_claims_seam().await?;
+        let runs = self.bots_of_the_runs_behind(&seam, address, &patch).await?;
+        let lease = self.lease_behind(address).await?;
+        let mut tx = self.pool.begin().await.map_err(store)?;
+        let renewal = Self::renewal_moment(&patch);
+        let landed = match crate::claims_patch::admit_act(
+            &seam,
+            crate::claims_patch::request_of(
+                address,
+                patch,
+                caller,
+                runs,
+                lease,
+                self.clock.today_in(&jiff::tz::TimeZone::UTC),
+            ),
+            retraction,
+            claim.as_ref(),
+            &job,
+            self.clock.now(),
+        )
+        .await?
+        {
+            Ok(landed) => landed,
+            Err(Declined::Blocked {
+                attempted,
+                candidates,
+            }) => {
+                return Ok(Guarded::Blocked {
+                    attempted,
+                    candidates,
+                });
+            }
+            Err(Declined::Refused(error)) => return Err(error),
+        };
+        self.write_admitted(&mut tx, &seam, &landed.staged.events, &landed.staged.places)
+            .await?;
+        self.keep_the_renewal(&mut tx, &seam, &landed.edited, renewal.as_deref())
+            .await?;
+        let receipt = match retraction {
+            Some(_) => serde_json::json!({ "address": address.to_string() }).to_string(),
+            None => Self::landed(&seam, address, &landed.edited),
+        };
+        super::requests::commit(tx, &self.clock, || receipt)
+            .await
+            .map_err(store)?;
+        let held = |record: &jojobot_domain::log::RecordId| {
+            seam.read_claims(|state| state.fact(record)).ok_or_else(|| {
+                MemoryError::Store("the act committed and its claim is not held".to_string())
+            })
+        };
+        Ok(Guarded::Written((
+            held(&landed.edited)?,
+            landed.account.as_ref().map(held).transpose()?,
+            landed.claimed.as_ref().map(held).transpose()?,
+        )))
+    }
+
+    /// **A retraction**, with a companion claim when one is given: the claim archived
+    /// and its account written beside it.
+    async fn retract_on_the_log(
+        &self,
         address: &FactAddress,
         reason: Option<&str>,
         date: Date,
         caller: &EntityId,
         session: Option<&str>,
-    ) -> Result<Retraction, MemoryError> {
-        let moved = self.moved_in(tx, address).await?;
-        let address = moved.as_ref().unwrap_or(address);
-        // **The full listing is built only on a miss** — two miss branches
-        // below can reach one, each building its own: a handle that resolves
-        // to nothing, or a resolved handle with no fact at this address.
-        let Some((key, handle)) = self.resolve(tx, &address.home).await? else {
-            let index = self.index(tx).await?;
-            return Err(MemoryError::UnknownEntity {
-                attempted: address.home.to_string(),
-                nearest: self.nearest(tx, &address.home, &index).await?,
-            });
+        claim: Option<NewFact>,
+    ) -> Result<Guarded<(Retraction, Option<Fact>)>, MemoryError> {
+        let archive = FactPatch {
+            status: Some(FactStatus::Archived),
+            session: session.map(str::to_string),
+            ..FactPatch::default()
         };
-        let resolved_address = FactAddress::new(key.clone(), address.local.clone());
-        // Everything is decided before anything moves, so a refusal leaves the
-        // row exactly as it was.
-        let Some(mut target) = self.read_fact(tx, &resolved_address).await? else {
-            let index = self.index(tx).await?;
-            if let Some(resolved) = index.iter().find(|e| e.id == handle)
-                && let Some(err) = jojobot_domain::memory::already_merged(&address.home, resolved)
+        Ok(
+            match self
+                .act_on_the_log(address, archive, caller, Some((reason, date)), claim)
+                .await?
             {
-                return Err(err);
-            }
-            return Err(MemoryError::UnknownFact {
-                attempted: address.to_string(),
-                nearest: self.addresses_in(tx, &key).await?,
-            });
-        };
-        // **Lowered back to the storage form it was read under, every
-        // pointer-bearing field at once** (rule 268) — this row is about to
-        // be written again, twice: once retracted, once as the account
-        // built from it. Neither write-back may leave a served handle
-        // behind in a column that answers to the badge.
-        self.lower_pointers(tx, &mut target, &key).await?;
-        // **`retraction_of` addresses the claim it takes back in a field
-        // value, as free text** — served under the handle, exactly as any
-        // other address a reader is given, never under the storage key.
-        let served_target = Fact {
-            home: handle.clone(),
-            subject: handle.clone(),
-            ..target.clone()
-        };
-        let account = retraction_of(&served_target, reason, date)?;
-        let standing = standing_of(&account);
-        let record = Fact {
-            app_stamp: None,
-            written_by_another: false,
-            sets: Default::default(),
-            // Unclassed keys of an engine-written record are own fields that reach.
-            reaching: account.fields.keys().cloned().collect(),
-            field_links: Default::default(),
-            id: Self::mint(tx, &key).await?,
-            home: key.clone(),
-            subject: key.clone(),
-            content: account.content,
-            details: account.details,
-            provenance: account.provenance,
-            standing,
-            status: account.status,
-            recorded_at: account.recorded_at,
-            happened_at: account.happened_at,
-            happened_through: account.happened_through,
-            edge: account.edge,
-            fields: account.fields,
-            refs: account.refs,
-            derived_from: account.derived_from,
-            stands_for: Vec::new(),
-            // A retraction is a record in its own right, taken in now.
-            inserted_at: Some(self.clock.now()),
-            stale_after: None,
-            receipt: None,
-        };
-        let retracted = Fact {
-            status: FactStatus::Archived,
-            ..target
-        };
-        // **The ceiling, on the state this retraction leaves behind.** A
-        // retraction carries no `FactPatch` of its own, so `stood_after`
-        // takes an empty one — the only thing it needs from the patch is
-        // the record's own new status, which `retracted` already carries.
-        let held = self.writes_on(tx, &key).await?;
-        let declared = Self::types_in(tx).await?;
-        let before_fold = folded_fields(&held, &declared);
-        let after_fold = stood_after(
-            &held,
-            &retracted,
-            &FactPatch::default(),
-            &Default::default(),
-            &declared,
-        );
-        let chart_before = self.with_manager_rendered(tx, &before_fold).await?;
-        let chart_after = self.with_manager_rendered(tx, &after_fold).await?;
-        let lineage = match jojobot_domain::memory::chart_wanted_by_change(
-            &handle,
-            &chart_before,
-            &chart_after,
-        ) {
-            Some(named) => Some(self.lineage_in(tx, &handle, named).await?),
-            None => None,
-        };
-        if let Some(err) = jojobot_domain::memory::bot_request::refuses_withdrawing_the_generation(
-            &handle,
-            &retracted.fields,
-        ) {
-            return Err(err);
-        }
-        if let Some(err) = jojobot_domain::memory::refuses_unlicensed_change(
-            &handle,
-            caller,
-            &chart_before,
-            &chart_after,
-            lineage.as_ref(),
-        ) {
-            return Err(err);
-        }
-        let retracted_on_disk = self.as_stored(tx, &retracted).await?;
-        let bot = self.writing_bot(tx, caller).await?;
-        self.write_fact(tx, &retracted_on_disk, &self.clock, session, bot.as_ref())
-            .await?;
-        let claim_write = self
-            .write_fact(tx, &record, &self.clock, session, bot.as_ref())
-            .await?;
-        // The account is a record like any other, and the key naming what it
-        // takes back is a write of its own. The record being taken back writes
-        // no key: what changed there is its status.
-        self.append_writes(
-            tx,
-            &record.home,
-            &record.id,
-            written_keys(&record),
-            &Default::default(),
-            claim_write,
+                Guarded::Written((retracted, Some(record), claimed)) => {
+                    Guarded::Written((Retraction { retracted, record }, claimed))
+                }
+                Guarded::Written(_) => {
+                    return Err(MemoryError::Store(
+                        "the retraction committed and its account is not held".to_string(),
+                    ));
+                }
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => Guarded::Blocked {
+                    attempted,
+                    candidates,
+                },
+            },
         )
-        .await?;
-        // **A retract that changes the spec of a request makes the next number**,
-        // on a claim of its own beside the account, as the claims State works it
-        // out for the same act: the rows and the log write the same claims.
-        if let Some(number) = jojobot_domain::memory::bot_request::generation_after_a_retract(
-            &handle,
-            &held,
-            &before_fold,
-            &after_fold,
-        ) {
-            let numbered = Fact {
-                id: Self::mint(tx, &key).await?,
-                content: format!("Set generation on @{handle}."),
-                provenance: jojobot_domain::memory::Provenance::Inference,
-                standing: jojobot_domain::memory::Standing::default_for(
-                    jojobot_domain::memory::Provenance::Inference,
-                ),
-                derived_from: None,
-                fields: [(
-                    jojobot_domain::memory::bot_request::GENERATION.to_string(),
-                    number.to_string(),
-                )]
-                .into(),
-                reaching: [jojobot_domain::memory::bot_request::GENERATION.to_string()].into(),
-                ..record.clone()
-            };
-            let numbered_write = self
-                .write_fact(tx, &numbered, &self.clock, session, bot.as_ref())
-                .await?;
-            self.append_writes(
-                tx,
-                &numbered.home,
-                &numbered.id,
-                written_keys(&numbered),
-                &Default::default(),
-                numbered_write,
-            )
-            .await?;
-        }
-        // **Served under the handle, stored under the key.**
-        let served_retracted = Fact {
-            home: handle.clone(),
-            subject: handle.clone(),
-            ..retracted
-        };
-        let served_record = Fact {
-            home: handle.clone(),
-            subject: handle,
-            ..record
-        };
-        Ok(Retraction {
-            retracted: served_retracted,
-            record: served_record,
-        })
     }
 
     /// **The moment a renewal of a role's lease carries**, for an edit that is one.
@@ -2704,25 +2642,6 @@ impl DoltMemory {
             subject: handle,
             ..fact
         }))
-    }
-
-    /// **What the rules of the declared types found besides a refusal.** A rule
-    /// that cannot be read does not refuse a write, and the type is named in the
-    /// log so the damage is seen. A claim a written reason lifted is
-    /// named too, so the override outlives the answer (rule 545).
-    fn report_must(&self, verdict: jojobot_domain::memory::must::MustVerdict) {
-        for name in verdict.unreadable {
-            tracing::warn!(
-                r#type = %name,
-                "the `must` stored for this type does not read, so it was not applied"
-            );
-        }
-        for name in verdict.overridden {
-            tracing::warn!(
-                r#type = %name,
-                "a claim that did not meet the `must` of this type was written under a written reason"
-            );
-        }
     }
 
     /// **A capture, in a transaction its caller owns.** The caller begins the
@@ -3155,7 +3074,7 @@ impl DoltMemory {
         // **A rule a type declares for its claims**, judged on the record's own
         // fields as they will stand. The engine's own records are exempt.
         if stored.app_stamp.is_none() {
-            self.report_must(judge(
+            crate::claims_patch::report_must(judge(
                 &declared,
                 subject_handle.as_str(),
                 None,
@@ -6359,71 +6278,26 @@ impl Memory for DoltMemory {
         caller: &EntityId,
         claim: NewFact,
     ) -> Result<Guarded<(Fact, Fact)>, MemoryError> {
-        use jojobot_domain::log::claims::Declined;
-        validate_new_fact_in(&self.own_kinds().await?, &claim)?;
-        // A call that carries no job names no writer for the companion claim, measures
-        // no claim and weighs no boot, as the store's writes without a job always did.
-        let job = jojobot_domain::log::claims::job::current().unwrap_or_else(|| {
-            jojobot_domain::log::claims::job::CaptureJob::new(
-                &jojobot_domain::actor::Actor::System("update_fact".into()),
-                None,
-                std::sync::Arc::new(|_, _| {
-                    Some(jojobot_domain::log::claims::ClaimSize {
-                        size: 0,
-                        room: usize::MAX,
-                        row: None,
-                    })
-                }),
-                None,
-            )
-        });
-        let seam = self.open_claims_seam().await?;
-        let runs = self.bots_of_the_runs_behind(&seam, address, &patch).await?;
-        let lease = self.lease_behind(address).await?;
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let renewal = Self::renewal_moment(&patch);
-        let (staged, edited, claimed) = match crate::claims_patch::admit_patch_with_claim(
-            &seam,
-            crate::claims_patch::request_of(
-                address,
-                patch,
-                caller,
-                runs,
-                lease,
-                self.clock.today_in(&jiff::tz::TimeZone::UTC),
-            ),
-            &claim,
-            &job,
-            self.clock.now(),
-        )
-        .await?
-        {
-            Ok(admitted) => admitted,
-            Err(Declined::Blocked {
-                attempted,
-                candidates,
-            }) => {
-                return Ok(Guarded::Blocked {
+        Ok(
+            match self
+                .act_on_the_log(address, patch, caller, None, Some(claim))
+                .await?
+            {
+                Guarded::Written((edited, _, Some(claimed))) => Guarded::Written((edited, claimed)),
+                Guarded::Written(_) => {
+                    return Err(MemoryError::Store(
+                        "the act committed and its claim is not held".to_string(),
+                    ));
+                }
+                Guarded::Blocked {
                     attempted,
                     candidates,
-                });
-            }
-            Err(Declined::Refused(error)) => return Err(error),
-        };
-        self.write_admitted(&mut tx, &seam, &staged.events, &staged.places)
-            .await?;
-        self.keep_the_renewal(&mut tx, &seam, &edited, renewal.as_deref())
-            .await?;
-        let landed = Self::landed(&seam, address, &edited);
-        super::requests::commit(tx, &self.clock, || landed)
-            .await
-            .map_err(store)?;
-        let held = |record: &jojobot_domain::log::RecordId| {
-            seam.read_claims(|state| state.fact(record)).ok_or_else(|| {
-                MemoryError::Store("the edit committed and its claim is not held".to_string())
-            })
-        };
-        Ok(Guarded::Written((held(&edited)?, held(&claimed)?)))
+                } => Guarded::Blocked {
+                    attempted,
+                    candidates,
+                },
+            },
+        )
     }
 
     async fn merge(
@@ -6511,6 +6385,8 @@ impl Memory for DoltMemory {
         }
     }
 
+    /// **A retraction**: the claim archived and a dated account written beside it,
+    /// in one transaction, decided over the claims State the writer holds.
     async fn retract(
         &self,
         address: &FactAddress,
@@ -6519,16 +6395,15 @@ impl Memory for DoltMemory {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Retraction, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let taken_back = self
-            .retract_in(&mut tx, address, reason, date, caller, session)
-            .await?;
-        super::requests::commit(tx, &self.clock, || {
-            serde_json::json!({ "address": address.to_string() }).to_string()
-        })
-        .await
-        .map_err(store)?;
-        Ok(taken_back)
+        match self
+            .retract_on_the_log(address, reason, date, caller, session, None)
+            .await?
+        {
+            Guarded::Written((taken_back, _)) => Ok(taken_back),
+            Guarded::Blocked { .. } => Err(MemoryError::Store(
+                "a retraction with no companion claim was blocked".to_string(),
+            )),
+        }
     }
 
     /// **The retraction and its companion claim in one transaction.** A refusal or
@@ -6543,41 +6418,28 @@ impl Memory for DoltMemory {
         session: Option<&str>,
         claim: NewFact,
     ) -> Result<Guarded<(Retraction, Fact)>, MemoryError> {
-        validate_new_fact_in(&self.own_kinds().await?, &claim)?;
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let taken_back = self
-            .retract_in(&mut tx, address, reason, date, caller, session)
-            .await?;
-        // **The same thing, by whichever spelling it is named**: the address is
-        // resolved under a handle the thing wore before a rename, so the claim
-        // beside it may carry that spelling too.
-        let same_thing = match self.resolve(&mut tx, &claim.subject).await? {
-            Some((_, handle)) => handle == taken_back.retracted.subject,
-            None => false,
-        };
-        if !same_thing {
-            return Err(MemoryError::InvalidFact(format!(
-                "the claim is about {}, and the claim taken back is about {}",
-                claim.subject, taken_back.retracted.subject
-            )));
-        }
-        match self.capture_in(&mut tx, claim).await? {
-            Guarded::Written(fact) => {
-                super::requests::commit(tx, &self.clock, || {
-                    serde_json::json!({ "address": address.to_string() }).to_string()
-                })
-                .await
-                .map_err(store)?;
-                Ok(Guarded::Written((taken_back, fact)))
-            }
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } => Ok(Guarded::Blocked {
-                attempted,
-                candidates,
-            }),
-        }
+        Ok(
+            match self
+                .retract_on_the_log(address, reason, date, caller, session, Some(claim))
+                .await?
+            {
+                Guarded::Written((taken_back, Some(claimed))) => {
+                    Guarded::Written((taken_back, claimed))
+                }
+                Guarded::Written(_) => {
+                    return Err(MemoryError::Store(
+                        "the act committed and its claim is not held".to_string(),
+                    ));
+                }
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => Guarded::Blocked {
+                    attempted,
+                    candidates,
+                },
+            },
+        )
     }
 
     /// **One read of the writes, folded by the domain's own rule.** The default

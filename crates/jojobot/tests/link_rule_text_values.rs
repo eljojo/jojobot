@@ -110,7 +110,10 @@ async fn a_text_value_warns_only_while_its_claim_stands() {
                 .written()
                 .expect("lands");
         } else if state == "archived" {
-            memory
+            // An archive is decided over the State a writer holds, which is built from
+            // the rows as they stand now, the older pass's text among them.
+            let (writer, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+            writer
                 .update_fact(
                     &fact.address(),
                     FactPatch {

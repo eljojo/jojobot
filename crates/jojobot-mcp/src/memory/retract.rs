@@ -183,13 +183,6 @@ impl Jojobot {
         // **Taking back a claim of a bot request that changes its folded spec
         // makes the next generation in the store**, on a claim of its own written
         // in the same act. The verb sends no number.
-        // The request's lock stays until the writer's job replaces it.
-        // TEMPORARY(9.3.4) `q-934-jobless-writes-decided-by-old-route`:
-        // prepare in the one writer replaces the lock.
-        let spec_lock = match self.hold_for_a_request_spec(&address.home).await {
-            Ok(guard) => guard,
-            Err(e) => return memory_declined("retract", e),
-        };
         let withdrawn = jojobot_domain::request::armed(self.memory.retract(
             &address,
             args.reason.as_deref(),
@@ -198,7 +191,6 @@ impl Jojobot {
             Some(caller.sid.as_str()),
         ))
         .await;
-        drop(spec_lock);
         let (taken_back, fold_behind) = match withdrawn {
             Ok(taken_back) => (taken_back, None),
             Err(MemoryError::FoldBehind {
