@@ -150,12 +150,17 @@ impl State {
                 .and_then(|object| self.numbers_by(object))
                 .is_some();
             if numbers && container.archived.is_none() {
-                // Keep both the current collection and the spelling the text used:
-                // an unheld number after a former or nested address is still a number.
+                // Reads keep only current collection markers. A write also needs
+                // the typed former or nested address to refuse its whole number.
                 for spelling in [&container.id, &handle] {
                     let marker = EntityId(format!("{spelling}/#"));
-                    if !names.known.iter().any(|held| held.id == marker) {
-                        names.known.push(Entity {
+                    let markers = if spelling == &container.id {
+                        &mut names.known
+                    } else {
+                        &mut names.members
+                    };
+                    if !markers.iter().any(|held| held.id == marker) {
+                        markers.push(Entity {
                             id: marker,
                             badge: None,
                             ..container.clone()

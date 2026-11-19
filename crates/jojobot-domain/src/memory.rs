@@ -6977,8 +6977,8 @@ pub struct Names {
     /// reaches; the entity each wanted handle wears now; and the numbering marker of
     /// each numbered collection a wanted address names.
     pub known: Vec<Entity>,
-    /// Each numbered or former address as the thing it names. A write resolves
-    /// through these bindings; a read leaves them out.
+    /// Write bindings for numbered or former addresses, including their numbering
+    /// markers. A read leaves them out.
     pub members: Vec<Entity>,
     /// The wanted handles and numbered addresses that name nothing.
     pub missed: Vec<EntityId>,

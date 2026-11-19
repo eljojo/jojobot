@@ -301,6 +301,11 @@ async fn mentions_reader_numbered_hits_misses_and_former_collections_use_state()
     let read = mention::known_among(&*memory, &[&stored]).await.unwrap();
     assert_eq!(mention::rendered(&stored, &read), "see @work:delta");
     rename(&bare, "topic:gamma", "topic:epsilon").await;
+    let read = mention::known_among(&*memory, &["see @topic:gamma/99"])
+        .await
+        .unwrap();
+    assert!(!read.iter().any(|e| e.id.0 == "topic:gamma/#"));
+    assert!(read.iter().any(|e| e.id.0 == "topic:epsilon/#"));
     let missing = mention::roster_for(&*memory, &["see @topic:gamma/99"])
         .await
         .unwrap();
