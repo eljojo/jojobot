@@ -1132,7 +1132,7 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
                 };
                 patch.derived = patch.fields.keys().cloned().collect();
                 let job = jojobot_domain::log::claims::job::test_job(
-                    &jojobot_domain::actor::Actor::Bot(bot.clone()),
+                    &jojobot_domain::actor::Actor::System("jojobot".into()),
                 );
                 jojobot_domain::log::claims::job::within(
                     job,

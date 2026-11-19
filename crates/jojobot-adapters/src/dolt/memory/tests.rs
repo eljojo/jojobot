@@ -526,36 +526,42 @@ async fn dolt_satisfies_the_role_claim_contract() {
         .expect("the kinds are seeded");
 
     let (memory, _) = crate::testing::through_a_writer(&pool).await;
-    jojobot_domain::memory::testing::contract::run_all_role_claims(&memory).await;
-    jojobot_domain::memory::testing::contract::a_renewal_writes_the_lease_to_its_heartbeat_home(
-        &memory,
-        &Heartbeats(pool.clone()),
-    )
-    .await;
-    jojobot_domain::memory::testing::contract::a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal(
-        &memory,
-        &Heartbeats(pool.clone()),
-    )
-    .await;
-    jojobot_domain::memory::testing::contract::a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles(
-        &memory,
-        &Heartbeats(pool.clone()),
-    )
-    .await;
-    jojobot_domain::memory::testing::contract::the_heartbeat_home_follows_a_noted_renewal_a_release_and_a_new_claim(
-        &memory,
-        &Heartbeats(pool.clone()),
-    )
-    .await;
-    jojobot_domain::memory::testing::contract::a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was(
-        &memory,
-        &Heartbeats(pool.clone()),
-    )
-    .await;
-    jojobot_domain::memory::testing::contract::a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was(
-        &memory,
-        &Heartbeats(pool.clone()),
-    )
+    let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
+        "jojobot".into(),
+    ));
+    jojobot_domain::log::claims::job::within(job, async {
+        jojobot_domain::memory::testing::contract::run_all_role_claims(&memory).await;
+        jojobot_domain::memory::testing::contract::a_renewal_writes_the_lease_to_its_heartbeat_home(
+            &memory,
+            &Heartbeats(pool.clone()),
+        )
+        .await;
+        jojobot_domain::memory::testing::contract::a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal(
+            &memory,
+            &Heartbeats(pool.clone()),
+        )
+        .await;
+        jojobot_domain::memory::testing::contract::a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles(
+            &memory,
+            &Heartbeats(pool.clone()),
+        )
+        .await;
+        jojobot_domain::memory::testing::contract::the_heartbeat_home_follows_a_noted_renewal_a_release_and_a_new_claim(
+            &memory,
+            &Heartbeats(pool.clone()),
+        )
+        .await;
+        jojobot_domain::memory::testing::contract::a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was(
+            &memory,
+            &Heartbeats(pool.clone()),
+        )
+        .await;
+        jojobot_domain::memory::testing::contract::a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was(
+            &memory,
+            &Heartbeats(pool.clone()),
+        )
+        .await;
+    })
     .await;
 }
 
