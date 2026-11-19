@@ -829,6 +829,16 @@ impl<M: Memory + Send + Sync> Memory for Provisioned<M> {
         Self::refuse_overlay_keys(fact.fields.keys())?;
         self.inner.capture(fact).await
     }
+    async fn capture_many(
+        &self,
+        facts: Vec<NewFact>,
+        continuation_of: BTreeMap<usize, usize>,
+    ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
+        for fact in &facts {
+            Self::refuse_overlay_keys(fact.fields.keys())?;
+        }
+        self.inner.capture_many(facts, continuation_of).await
+    }
     /// **Straight through.** The store's existence gate reads what the build
     /// supplies, so a supplied record answers with the claims written on it —
     /// none, usually, and whatever a caller wrote when there are some.
