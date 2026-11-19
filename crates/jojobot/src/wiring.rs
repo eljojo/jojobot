@@ -1202,10 +1202,13 @@ pub async fn boot_store_observed(
     // fatal: a pass that failed or was skipped is owed again at the next boot, and
     // the keys of a role that could not be moved stay where they are.
     match timed("old-role-claims", async {
-        jojobot_adapters::dolt::move_old_role_claims_once(
-            store.pool(),
-            seed_memory.as_ref(),
-            the_day_of_this_boot(seed_memory.as_ref(), &clock).await,
+        jojobot_domain::log::claims::job::within(
+            jojobot_mcp::memory::engine_capture_job(&clock),
+            jojobot_adapters::dolt::move_old_role_claims_once(
+                store.pool(),
+                seed_memory.as_ref(),
+                the_day_of_this_boot(seed_memory.as_ref(), &clock).await,
+            ),
         )
         .await
     })

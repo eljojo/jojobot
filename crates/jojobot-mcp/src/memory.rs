@@ -102,6 +102,7 @@ pub mod working_on;
 // second home for the items.
 pub use add_entity::AddEntityArgs;
 pub use capture::CaptureArgs;
+pub use capture_job::engine_capture_job;
 pub use declare_type::{DeclareTypeArgs, FieldArgs};
 pub use list_entities::ListEntitiesArgs;
 pub use put_document::PutDocumentArgs;

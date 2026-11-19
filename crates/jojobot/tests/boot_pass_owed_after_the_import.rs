@@ -320,8 +320,23 @@ async fn a_role_claim_in_the_old_shape_is_carried_on_the_boot_that_imports() {
             .fetch_all(store.pool())
             .await
             .expect("the rows read");
-    let events = logged(store.pool()).await;
+    let recorded = claims_events(store.pool()).await;
     store.stop().await;
+    let actors: Vec<_> = recorded
+        .iter()
+        .filter_map(|event| match &event.payload {
+            ClaimEvent::FieldWritten { key, .. } if key.0 == "claimed_at" => {
+                Some(event.actor.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        actors,
+        [Some(jojobot_domain::actor::Actor::System("jojobot".into()))],
+        "the boot carries the role through the engine's prepared write"
+    );
+    let events: Vec<_> = recorded.into_iter().map(|event| event.payload).collect();
     assert!(
         !said.iter().any(|line| line.contains("OLD ROLE CLAIMS NOT")),
         "the pass did not carry the claim: {said:?}"
