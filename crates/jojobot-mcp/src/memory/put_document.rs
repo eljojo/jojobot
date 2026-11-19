@@ -174,6 +174,14 @@ impl Jojobot {
             }
             (Some(markdown), None) => markdown,
         };
+        if jojobot_domain::request::recorded("chunk-0").is_some() {
+            return Ok(crate::caller::handle_declined(
+                "put_document",
+                crate::answer::WayForward::person(
+                    "This request_id holds sections from the former per-section writer. Read the document and send only its missing sections under a new request_id.",
+                ),
+            ));
+        }
         let provenance = parse_provenance(args.provenance.as_deref())?;
         let recorded_at = self
             .dated(args.recorded_at.as_deref(), args.sid.as_deref())
