@@ -235,8 +235,25 @@ async fn import_in_job(
     let mapped = events.len();
     let mut events = events;
     events.push(import_completed(mapped));
-    // **The seam stages the import**, under the id it reads as a completed import:
-    // until the log holds one, the seam refuses every other claims event.
+    stage_the_import(writer, pool, events, at).await?;
+    Ok(Imported::Done {
+        events: mapped,
+        empty_merge_numbers,
+        skipped_homes: read.skipped_homes,
+        dangling_pointers: read.dangling_pointers,
+        skipped_key_writes: read.skipped_key_writes,
+    })
+}
+
+/// **The seam stages the import**, under the id it reads as a completed import:
+/// until the log holds one, the seam refuses every other claims event. The one
+/// stage and commit that the import of rows and the beginning of a fresh log share.
+async fn stage_the_import(
+    writer: &Writer,
+    pool: &sql::Pool,
+    events: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+    at: Timestamp,
+) -> Result<(), ClaimsImportError> {
     let seam = writer
         .ensure_seam(pool)
         .await
@@ -253,13 +270,7 @@ async fn import_in_job(
     match sql::commit(tx).await {
         Ok(()) => {
             staged.committed();
-            Ok(Imported::Done {
-                events: mapped,
-                empty_merge_numbers,
-                skipped_homes: read.skipped_homes,
-                dangling_pointers: read.dangling_pointers,
-                skipped_key_writes: read.skipped_key_writes,
-            })
+            Ok(())
         }
         Err(error) => {
             staged.unknown();
@@ -269,6 +280,46 @@ async fn import_in_job(
             Err(sql::store_error::<ClaimsImportError>(error))
         }
     }
+}
+
+/// **Begin a fresh log** for a store that holds no rows to import: the log holds
+/// what the import of an empty database holds, the supply identity of each record
+/// the build supplies and the event that says the import ran to its end, so the
+/// claims State answers from the first read. Appends nothing when the log already
+/// holds a claims event. It reads no table and imports nothing.
+pub async fn begin_a_fresh_log(
+    writer: &Writer,
+    pool: &MySqlPool,
+    supplied: &Provisions,
+    at: Timestamp,
+) -> Result<Imported, ClaimsImportError> {
+    refuse_two_records_with_one_first_handle(supplied)?;
+    let pool = sql::Pool::from(pool.clone());
+    let owner = writer.clone();
+    let supplied = supplied.clone();
+    writer
+        .run(async move {
+            if log_holds_an_import(&owner, &pool).await? {
+                return Ok(Imported::AlreadyDone);
+            }
+            let rows = jojobot_domain::log::claims::import::Rows {
+                supplied: crate::dolt::memory::import_rows::supplied_rows(&supplied),
+                ..Default::default()
+            };
+            let mut events =
+                import(&rows).map_err(|e| ClaimsImportError::Unmappable(e.to_string()))?;
+            let mapped = events.len();
+            events.push(import_completed(mapped));
+            stage_the_import(&owner, &pool, events, at).await?;
+            Ok(Imported::Done {
+                events: mapped,
+                empty_merge_numbers: Vec::new(),
+                skipped_homes: Vec::new(),
+                dangling_pointers: Vec::new(),
+                skipped_key_writes: Vec::new(),
+            })
+        })
+        .await
 }
 
 /// **A seam opened before this append takes the batch into its state.** The mail

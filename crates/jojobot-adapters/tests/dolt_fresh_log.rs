@@ -1,0 +1,134 @@
+//! **A fresh log is what the import of an empty database leaves, and a store opened
+//! over it answers from the claims State.**
+//!
+//! The boot imports the rows of a store before it serves. A store that holds no row
+//! has nothing to import, and the log it begins with is the one the import of an
+//! empty database writes. These cases hold the two to the same events, hold the
+//! second call to nothing, and serve a write made through the store.
+
+use std::collections::BTreeMap;
+
+use jojobot_adapters::claims_import::{Imported, begin_a_fresh_log, import_claims_once};
+use jojobot_adapters::dolt::migrate;
+use jojobot_adapters::testing::{TestStore, claims_events, shared_database};
+use jojobot_adapters::writer::Writer;
+use jojobot_domain::memory::owned::{Provision, Provisions};
+use jojobot_domain::memory::{Entity, EntityId, EntityKind, Memory, NewEntity};
+
+fn the_build_supplies_a_view() -> Provisions {
+    Provisions::new(vec![Provision::record(
+        Entity {
+            folded_names: Vec::new(),
+            id: EntityId("view:loops".to_string()),
+            kind: EntityKind::VIEW,
+            name: "The loops view".into(),
+            aliases: Vec::new(),
+            source: "jojobot".into(),
+            crm: None,
+            parent: None,
+            boot: Default::default(),
+            merged_into: None,
+            badge: None,
+            archived: None,
+        },
+        BTreeMap::new(),
+    )])
+}
+
+fn at() -> jiff::Timestamp {
+    jiff::Timestamp::from_second(1_700_000_000).expect("a moment")
+}
+
+async fn empty_database(label: &str) -> sqlx::MySqlPool {
+    let pool = shared_database(label).await.expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    pool
+}
+
+/// **The same events, for a build that supplies nothing and for one that supplies a
+/// record.** The import reads every table and finds none of its rows; the fresh log
+/// reads no table. Both end in the event that says the import ran to its end.
+#[tokio::test]
+async fn a_fresh_log_holds_the_events_the_import_of_an_empty_database_holds() {
+    for (label, supplied) in [
+        ("fresh_log_none", Provisions::default()),
+        ("fresh_log_view", the_build_supplies_a_view()),
+    ] {
+        let imported = empty_database(&format!("{label}_imported")).await;
+        let fresh = empty_database(&format!("{label}_fresh")).await;
+        {
+            let writer = Writer::default();
+            let done = import_claims_once(&writer, &imported, &supplied, at())
+                .await
+                .expect("the import runs");
+            assert!(matches!(done, Imported::Done { .. }), "{done:?}");
+            writer.drain().await;
+        }
+        {
+            let writer = Writer::default();
+            let done = begin_a_fresh_log(&writer, &fresh, &supplied, at())
+                .await
+                .expect("the log begins");
+            assert!(matches!(done, Imported::Done { .. }), "{done:?}");
+            writer.drain().await;
+        }
+        let (from_the_import, from_the_fresh_log) =
+            (claims_events(&imported).await, claims_events(&fresh).await);
+        assert!(
+            !from_the_fresh_log.is_empty(),
+            "{label}: a fresh log holds the event that ends an import"
+        );
+        assert_eq!(from_the_fresh_log, from_the_import, "{label}");
+    }
+}
+
+/// **A log that already holds a claims event is left as it is.** Beginning it a
+/// second time answers that it was done and appends nothing.
+#[tokio::test]
+async fn beginning_a_log_that_has_begun_appends_nothing() {
+    let pool = empty_database("fresh_log_twice").await;
+    let writer = Writer::default();
+    let first = begin_a_fresh_log(&writer, &pool, &Provisions::default(), at())
+        .await
+        .expect("the log begins");
+    assert!(matches!(first, Imported::Done { .. }), "{first:?}");
+    let held = claims_events(&pool).await.len();
+    let second = begin_a_fresh_log(&writer, &pool, &Provisions::default(), at())
+        .await
+        .expect("the second call answers");
+    assert_eq!(second, Imported::AlreadyDone);
+    assert_eq!(
+        claims_events(&pool).await.len(),
+        held,
+        "nothing was appended"
+    );
+    writer.drain().await;
+}
+
+/// **A store opened over a fresh log answers a write made through it, from the
+/// claims State.** The write is an event, the reads serve it, and no row was
+/// imported to make it so.
+#[tokio::test]
+async fn a_store_over_a_fresh_log_serves_what_is_written_through_it() {
+    let pool = empty_database("fresh_log_store").await;
+    // The kinds the process parses a handle against are loaded, as a booted store's are.
+    jojobot_adapters::testing::booted(&pool).await;
+    let world = TestStore::open(&pool).await;
+    let homer = EntityId("person:homer".into());
+    world
+        .folded
+        .add_entity(NewEntity::new(homer.clone(), "Homer", "user-named"))
+        .await
+        .expect("the write answers")
+        .written()
+        .expect("nothing blocks it");
+    let listed = world
+        .reads
+        .list_entities(None)
+        .await
+        .expect("the State answers");
+    assert!(
+        listed.iter().any(|entity| entity.id == homer),
+        "the State lists what was written: {listed:?}"
+    );
+}

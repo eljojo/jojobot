@@ -439,6 +439,65 @@ pub async fn writer_over_knowing(
     (folded, store)
 }
 
+/// **A store over a database that holds no rows, opened the way a fresh deploy
+/// opens one**: the log begins fresh, the ledgers open, and a fold reads the claims
+/// State from its first read. A case seeds it by writing through
+/// [`folded`](Self::folded), so every write is an event and no row is imported.
+pub struct TestStore {
+    /// The fold over the journaled store; the writes of a case go through it.
+    pub folded: std::sync::Arc<crate::fold::Folded>,
+    /// The journaled store beneath the fold, for the checks that ask the store itself.
+    pub store: std::sync::Arc<crate::dolt::memory::DoltMemory>,
+    /// The reads of the fold's claims State, with the publication gate open.
+    pub reads: jojobot_domain::log::claims::Reads,
+}
+
+impl TestStore {
+    /// A store that knows no supplied record.
+    pub async fn open(pool: &sqlx::MySqlPool) -> TestStore {
+        Self::knowing(pool, jojobot_domain::memory::owned::Provisions::default()).await
+    }
+
+    /// A store that knows the records the build supplies, each in the State under
+    /// its supply identity, and the declarations of the kinds the build ships.
+    pub async fn knowing(
+        pool: &sqlx::MySqlPool,
+        supplied: jojobot_domain::memory::owned::Provisions,
+    ) -> TestStore {
+        {
+            let writer = crate::writer::Writer::default();
+            crate::claims_import::begin_a_fresh_log(
+                &writer,
+                pool,
+                &supplied,
+                jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
+            )
+            .await
+            .expect("the log begins fresh");
+            writer.drain().await;
+        }
+        settle_supply(pool, &supplied).await;
+        let store = std::sync::Arc::new(
+            crate::dolt::memory::DoltMemory::open(pool.clone())
+                .journaled()
+                .knowing(supplied),
+        );
+        let folded = std::sync::Arc::new(crate::fold::Folded::new(store.clone()));
+        open_seam(&folded.writer(), pool).await;
+        folded.rebuild().await.expect("the image fills");
+        let lender = folded
+            .writer()
+            .claims_lender()
+            .expect("the opened ledgers hold a claims State");
+        let reads = jojobot_domain::log::claims::Reads::new(lender, std::sync::Arc::new(|| Ok(())));
+        TestStore {
+            folded,
+            store,
+            reads,
+        }
+    }
+}
+
 /// **The claims import with the build's supplied records**, as the boot runs it: the
 /// State holds each one under its supply identity, bound to its handle. A case that
 /// serves a supplied record through the fold imports with this, or the State has never
@@ -450,6 +509,15 @@ pub async fn import_claims_supplying(
     try_import_claims(pool, supplied)
         .await
         .expect("the claims import runs");
+    settle_supply(pool, supplied).await;
+}
+
+/// **What the boot does after the import**: the State holds the declarations of the
+/// kinds the build ships and the supply list the build holds.
+async fn settle_supply(
+    pool: &sqlx::MySqlPool,
+    supplied: &jojobot_domain::memory::owned::Provisions,
+) {
     // The boot then makes the State hold the declarations of the kinds it ships.
     let names: Vec<String> = jojobot_domain::memory::kinds::shipped_declarations()
         .into_iter()
