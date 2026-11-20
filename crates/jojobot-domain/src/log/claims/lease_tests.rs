@@ -119,6 +119,52 @@ fn a_fill_that_changes_the_served_lease_moves_the_marker() {
     );
 }
 
+/// **The version of a role never falls across a merge.** The renewals a role has had
+/// count in its version, and the role it is merged into answers for it from then on:
+/// the survivor's version has to hold what the folded role's did, and what its own did.
+#[test]
+fn the_marker_does_not_fall_when_a_renewed_role_is_merged_into_one_renewed_less() {
+    let mut state = a_claimed_role();
+    for event in [
+        ClaimEvent::ObjectCreated {
+            object: object("k2"),
+            body: body("role", "beta"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("k2"),
+            address: "role:beta".to_string(),
+        },
+    ] {
+        state.apply(&under(None, None, event));
+    }
+    for _ in 0..5 {
+        assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED), None));
+    }
+    assert!(state.note_lease("role:beta", RENEWED, at(RENEWED), None));
+    let (alpha, beta) = (object("k1"), object("k2"));
+    let (alpha_before, beta_before) = (state.write_marker(&alpha), state.write_marker(&beta));
+    state.apply(&under(
+        None,
+        None,
+        ClaimEvent::ObjectsMerged {
+            folded: alpha.clone(),
+            survivor: beta.clone(),
+            records: Vec::new(),
+            writes: Vec::new(),
+        },
+    ));
+    assert!(
+        state.write_marker(&alpha) >= alpha_before,
+        "the folded role's version fell: {alpha_before} then {}",
+        state.write_marker(&alpha)
+    );
+    assert!(
+        state.write_marker(&beta) >= alpha_before.max(beta_before),
+        "the survivor's version fell: {beta_before} then {}",
+        state.write_marker(&beta)
+    );
+}
+
 #[tokio::test]
 async fn a_renewal_is_served_through_the_reads_handle() {
     use std::sync::{Arc, Mutex};

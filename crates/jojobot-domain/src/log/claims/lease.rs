@@ -86,7 +86,9 @@ impl State {
     }
 
     /// **The renewals the writer has told this State of for a thing**, which its
-    /// version counts beside the writes it holds.
+    /// version counts beside the writes it holds. A merge carries what the folded
+    /// thing's marker held onto the survivor ([`State::write_marker`]), renewals
+    /// included, so the count here is the thing's own.
     pub(super) fn renewals_noted(&self, subject: &ObjectId) -> u64 {
         self.leases
             .1
