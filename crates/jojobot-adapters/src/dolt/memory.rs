@@ -2361,10 +2361,13 @@ impl DoltMemory {
     }
 
     /// **The lease of the role an edit is made on**, read where renewals are kept, or
-    /// `None` for an edit of anything else. A renewal overwrites its moment in the
-    /// rows and appends nothing to the log, so the State may hold an older one.
-    /// TEMPORARY(9.3.4) `q-934-role-lease-read-from-heartbeat-home`: the writer hands
-    /// prepare the lease from the heartbeat home then, and this goes.
+    /// `None` for an edit of anything else. A renewal keeps its moment in the heartbeat
+    /// home and appends nothing to the log, so the claim's own write of `claimed_at`
+    /// can be older than the lease; the State holds the renewal as an overlay, and
+    /// this read is the store's own copy of the same answer.
+    /// TEMPORARY(9.3.4) `q-934-update-fact-retract-in-prepare`: Dolt's `update_fact_in`
+    /// and its paired path are the only callers, and they go with that card; this goes
+    /// with them, and prepare reads the lease from the State.
     async fn lease_behind(
         &self,
         address: &FactAddress,
