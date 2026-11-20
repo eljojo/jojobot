@@ -302,10 +302,16 @@ pub fn reconcile_supply_list(
     events
 }
 
-/// **The identity of a kind's object in the log**: the supply identity of the
-/// text `kind:<token>`. It is never bound to an address.
+/// **What every kind object's identity begins with.** It carries a `/`, which no
+/// badge and no handle can hold, and it is neither the supply prefix nor the adopted
+/// one, so no record the build supplies can ever share a kind object's identity,
+/// whatever handle it is first supplied under.
+pub const KIND_PREFIX: &str = "kinds/";
+
+/// **The identity of a kind's object in the log**, minted here and nowhere else.
+/// It is never bound to an address.
 pub fn kind_identity(token: &str) -> ObjectId {
-    supply_identity(&format!("kind:{token}"))
+    ObjectId(format!("{KIND_PREFIX}{token}"))
 }
 
 fn kind_body(token: &str, origin: Origin, archived: bool) -> ObjectBody {

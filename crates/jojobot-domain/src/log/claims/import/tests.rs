@@ -2601,3 +2601,54 @@ fn a_kind_the_build_stopped_shipping_is_archived_and_a_callers_stays() {
     held.extend(reconcile_kinds(&state, &["person", "thing"], &[]));
     assert_eq!(replay_events(&held).declared_kinds().len(), 3);
 }
+
+/// **A supplied record whose first handle reads `kind:<token>` never shares an
+/// identity with that kind's object**, live or archived. The reconcile creates the
+/// kind object and leaves the supplied record as it was.
+#[test]
+fn a_supplied_record_at_a_kind_handle_leaves_the_kind_object_its_own_identity() {
+    let record = |archived: bool| {
+        let rows = [SuppliedRow {
+            handle: "kind:person".into(),
+            first_handle: "kind:person".into(),
+            kind: "thing".into(),
+            name: "Person card".into(),
+            source: "the build".into(),
+        }];
+        let mut held =
+            reconcile_supply_list(&State::default(), &rows, jiff::civil::date(2026, 9, 1));
+        if archived {
+            let identity = supply_identity("kind:person");
+            let mut body = State::replay(&held)
+                .object(&identity)
+                .expect("held")
+                .clone();
+            body.archived = true;
+            held.push(plain(ClaimEvent::ObjectRevised {
+                object: identity,
+                body,
+            }));
+        }
+        held
+    };
+    for archived in [false, true] {
+        let mut held = record(archived);
+        let before = State::replay(&held);
+        let supplied = before
+            .object(&supply_identity("kind:person"))
+            .expect("the supplied record")
+            .clone();
+        held.extend(reconcile_kinds(&before, &["person"], &[]));
+        let after = State::replay(&held);
+        assert_eq!(
+            after.declared_kinds(),
+            vec![("person".to_string(), Origin::Shipped)],
+            "the kind has an object (supplied record archived: {archived})"
+        );
+        assert_eq!(
+            after.object(&supply_identity("kind:person")),
+            Some(&supplied),
+            "the supplied record is untouched (archived: {archived})"
+        );
+    }
+}
