@@ -65,16 +65,27 @@ impl State {
         #[cfg(test)]
         State::note_build();
         let id = self.handle_of(object)?;
-        let mut row = self.entity_row(body, id)?;
-        row.folded_names = self
-            .folded_under
-            .get(object)
-            .into_iter()
-            .flatten()
-            .filter_map(|folded| self.objects.get(folded))
-            .map(|folded| folded.name.clone())
-            .collect();
-        Some(row)
+        // **The names the survivor answers to for what was folded into it**, by the one
+        // function every store names them with: each folded thing's name and then its
+        // aliases, in handle order, a name the survivor already answers to left out.
+        let mut rows = vec![self.entity_row(body, id)?];
+        for folded in self.folded_under.get(object).into_iter().flatten() {
+            let Some(folded_body) = self.objects.get(folded) else {
+                continue;
+            };
+            let Some(mut row) = self.entity_row(folded_body, self.handle_worn_by(folded)) else {
+                continue;
+            };
+            row.merged_into = self
+                .redirects
+                .get(folded)
+                .map(|into| self.handle_worn_by(into));
+            rows.push(row);
+        }
+        if rows.len() > 1 {
+            let _ = memory::with_folded_names(&mut rows);
+        }
+        rows.into_iter().next()
     }
 
     /// **The row of a thing's own object under the handle it wears**, with no

@@ -50,11 +50,11 @@ fn a_chain_of_merges_declines_nothing() {
     assert_eq!(state.declined_among(None), ids(&[]));
 }
 
-/// **A role merged twice into one thing declines nothing**: the survivor holds no lease
-/// and the roles are folded away, so no thing is one the store may hold a
-/// renewed lease moment for.
+/// **A role merged twice into one thing declines that survivor**: a thing a role was
+/// folded into holds the lease the role held, so the store reads it until the
+/// heartbeat is read from the State. The roles are folded away and decline nothing.
 #[test]
-fn a_role_merged_twice_declines_nothing() {
+fn a_role_merged_twice_declines_the_survivor() {
     let state = state_of(
         &[
             ("role", "role:gamma"),
@@ -67,7 +67,7 @@ fn a_role_merged_twice_declines_nothing() {
             ("role:delta", "person:homer"),
         ],
     );
-    assert_eq!(state.declined_among(None), ids(&[]));
+    assert_eq!(state.declined_among(None), ids(&["person:homer"]));
 }
 
 /// **A role folded into a role declines the surviving role**, by either rule: it

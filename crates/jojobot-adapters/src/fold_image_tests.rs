@@ -663,8 +663,8 @@ async fn the_history_of_a_claim_with_no_mention_reads_no_roster() {
 }
 
 /// **A holder query reads the things the State declines from the store.** A role's
-/// plain renewal overwrites its lease moment without a log event, and a thing a merge
-/// touched may carry a role's value onto the survivor, so the State's held fields for
+/// plain renewal overwrites its lease moment without a log event, and the survivor of a
+/// merged role carries that value, so the State's held fields for
 /// either can be a value the store has moved past. Each is read through the fields the
 /// fold serves for it, which come from the store; the State answers for every other
 /// thing. Only filtered reads ask a holder query once no roster does.
@@ -729,8 +729,8 @@ async fn a_holder_query_reads_the_declined_things_from_the_store() {
         assert!(held.contains(id), "{id:?} holds: {held:?}");
     }
 
-    // A role and a thing a merge touched are the store's, for every key.
-    for declined in [&role, &survivor] {
+    // A role is the store's, for every key; a thing a merge touched is the State's.
+    for declined in [&role] {
         counted.fail_fields_of(Some(declined.as_str()));
         for key in ["agent", jojobot_domain::session::ROLE_CLAIMED_AT] {
             let refused = folded.keys_holding(key, &test, None).await;
@@ -741,12 +741,14 @@ async fn a_holder_query_reads_the_declined_things_from_the_store() {
         }
     }
     // A thing the State serves is not read from the store.
-    counted.fail_fields_of(Some(plain.as_str()));
-    let held = folded
-        .keys_holding("agent", &test, None)
-        .await
-        .expect("a thing the State serves is not read from the store");
-    for id in [&role, &survivor, &plain] {
-        assert!(held.contains(id), "{id:?} holds: {held:?}");
+    for served in [&plain, &survivor] {
+        counted.fail_fields_of(Some(served.as_str()));
+        let held = folded
+            .keys_holding("agent", &test, None)
+            .await
+            .expect("a thing the State serves is not read from the store");
+        for id in [&role, &survivor, &plain] {
+            assert!(held.contains(id), "{id:?} holds: {held:?}");
+        }
     }
 }

@@ -3292,7 +3292,13 @@ impl Memory for InMemoryMemory {
                 prose.insert(to.clone(), page);
             }
         }
-        self.touched_naming(&entity, stored_parent.as_ref(), session);
+        // **The version a rename files takes the kind the row has after it**, as the
+        // real store's version row does: the row is rewritten before it is read.
+        let filed = Entity {
+            kind: renamed.kind,
+            ..entity.clone()
+        };
+        self.touched_naming(&filed, stored_parent.as_ref(), session);
         self.emit_entity_change(
             &Entity {
                 parent: stored_parent.clone(),

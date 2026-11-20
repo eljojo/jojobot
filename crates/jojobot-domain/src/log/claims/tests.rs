@@ -1064,7 +1064,8 @@ fn the_state_serves_each_thing_as_an_entity() {
         .unwrap();
     assert_eq!(alpha.name, "Alpha");
     assert_eq!(alpha.aliases, ["Alpha-nickname"]);
-    assert_eq!(alpha.folded_names, ["Gamma"]);
+    // The survivor answers to the folded thing's name and then its aliases, as every store names them.
+    assert_eq!(alpha.folded_names, ["Gamma", "Gamma-nickname"]);
     let beta = state
         .entity(&memory::EntityId("thing:beta".into()))
         .unwrap();

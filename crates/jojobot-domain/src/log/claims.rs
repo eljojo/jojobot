@@ -1307,11 +1307,23 @@ impl State {
         at
     }
 
-    /// **Whether the object holds a lease**, a role: its renewals are heartbeats
-    /// kept off the log, so the State does not hold what a read of it serves.
+    /// **Whether the object holds a lease**, a role, or a thing that took a role in by
+    /// a merge: a renewal is a heartbeat kept off the log, so the State does not hold
+    /// what a read of it serves, and the survivor of a merged role answers for the
+    /// renewal the role's heartbeat held.
     pub fn holds_a_lease(&self, object: &ObjectId) -> bool {
-        self.object(object)
-            .is_some_and(|body| body.kind.0 == crate::memory::EntityKind::ROLE.as_token())
+        let role = crate::memory::EntityKind::ROLE.as_token();
+        self.object(object).is_some_and(|body| body.kind.0 == role)
+            || self
+                .folded_under
+                .get(self.survivor(object))
+                .into_iter()
+                .flatten()
+                .any(|folded| {
+                    self.objects
+                        .get(folded)
+                        .is_some_and(|body| body.kind.0 == role)
+                })
     }
 
     /// **The spellings an object answers to now**, in order.
