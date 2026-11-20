@@ -135,13 +135,6 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
             other,
             "single reader: {state}, {alpha_time}, {beta_time}"
         );
-        assert_eq!(
-            dolt.fill_writers_in(&mut tx, &thread)
-                .await
-                .expect("thread writers"),
-            vec![EntityId(expected.into())],
-            "thread reader"
-        );
         tx.rollback().await.expect("rollback");
         let recalled = dolt.recall(&bart).await.expect("assembled claims");
         assert_eq!(

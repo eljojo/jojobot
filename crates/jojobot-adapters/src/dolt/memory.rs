@@ -1322,24 +1322,22 @@ impl DoltMemory {
         Ok(self.assemble(tx, &rows).await?.pop())
     }
 
-    /// **A merge in a transaction its caller owns.** The caller commits it only
-    /// when this answers `Ok`. [`merge`](Memory::merge) is that, and so is the
-    /// merge that writes a claim in the same act.
-    #[allow(clippy::too_many_arguments)]
-    async fn merge_in(
+    /// **A merge's admission, decided over the claims State** before the merge's
+    /// transaction takes a connection: the kinds and the sides, a document against a
+    /// thing, the account and the guards over what the duplicate carries.
+    async fn admit_merge(
         &self,
-        tx: &mut Transaction<'_, MySql>,
         folded: &EntityId,
         survivor: &EntityId,
         reason: Option<&str>,
         date: Date,
         caller: &EntityId,
-        session: Option<&str>,
-    ) -> Result<Merge, MemoryError> {
-        // **The admission is the claims State's**: the kinds and the sides, a
-        // document against a thing, the account and the guards over what the
-        // duplicate carries are decided in `prepare_merge`, before anything is
-        // written.
+    ) -> Result<(), MemoryError> {
+        // A bare store holds no State (boot passes, seeds and direct-store cases write
+        // rows and emit nothing), so there is nothing to decide over.
+        if self.claims_seam().is_err() {
+            return Ok(());
+        }
         let seam = self.open_claims_seam().await?;
         seam.settle()
             .await
@@ -1357,14 +1355,28 @@ impl DoltMemory {
         match seam.read_claims(|state| {
             jojobot_domain::log::claims::prepare_merge(state, &state.declared_types(), &request)
         }) {
-            Ok(_) => {}
-            Err(jojobot_domain::log::claims::Declined::Refused(refused)) => return Err(refused),
-            Err(blocked) => {
-                return Err(MemoryError::Store(format!(
-                    "a merge was blocked, which no merge is: {blocked:?}"
-                )));
-            }
+            Ok(_) => Ok(()),
+            Err(jojobot_domain::log::claims::Declined::Refused(refused)) => Err(refused),
+            Err(blocked) => Err(MemoryError::Store(format!(
+                "a merge was blocked, which no merge is: {blocked:?}"
+            ))),
         }
+    }
+
+    /// **A merge in a transaction its caller owns.** The caller commits it only
+    /// when this answers `Ok`. [`merge`](Memory::merge) is that, and so is the
+    /// merge that writes a claim in the same act.
+    #[allow(clippy::too_many_arguments)]
+    async fn merge_in(
+        &self,
+        tx: &mut Transaction<'_, MySql>,
+        folded: &EntityId,
+        survivor: &EntityId,
+        reason: Option<&str>,
+        date: Date,
+        caller: &EntityId,
+        session: Option<&str>,
+    ) -> Result<Merge, MemoryError> {
         let account = merge_account(folded, survivor, reason, date)?;
         let standing = standing_of(&account);
 
@@ -3026,105 +3038,6 @@ impl DoltMemory {
         Self::with_heartbeat(tx, entity, &ages, folded_fields(&writes, &declared)).await
     }
 
-    /// **A fold with its `reports_to` served as the handle it answers to
-    /// today**, by the one domain step every store's chart question goes
-    /// through. The lookup is this store's own, read inside the write's
-    /// transaction; the step is
-    /// [`jojobot_domain::memory::with_manager_served`].
-    async fn with_manager_rendered(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        fold: &std::collections::BTreeMap<String, String>,
-    ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
-        // Each served key's stored id is looked up once, in this transaction. A
-        // thing folded into another is the one it became, through the merge
-        // events like every other pointer.
-        let mut looked_up: std::collections::BTreeMap<EntityId, EntityId> = Default::default();
-        for stored in jojobot_domain::memory::stored_served_ids(fold) {
-            let at = self.pointer_handle(tx, &stored).await?;
-            looked_up.insert(stored, at);
-        }
-        Ok(jojobot_domain::memory::with_manager_served(
-            fold,
-            |stored| {
-                looked_up
-                    .get(stored)
-                    .cloned()
-                    .expect("a served key was stored, so it was looked up")
-            },
-        ))
-    }
-
-    /// **An existing subject's chart, read in the write's own transaction.**
-    /// No chart change can land between the permission read and the write;
-    /// creation is checked before this path.
-    async fn lineage_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        subject: &EntityId,
-        named: Option<EntityId>,
-    ) -> Result<jojobot_domain::memory::Lineage, MemoryError> {
-        // The subject's fold before this write, with its links served.
-        let fold = match self.resolve(tx, subject).await? {
-            Some((key, _)) => {
-                let held = self.held_by(tx, &key).await?;
-                self.with_manager_rendered(tx, &held).await?
-            }
-            None => Default::default(),
-        };
-        // **A request is judged by its target's chain**, not its own.
-        let above = self
-            .chain_above_in(
-                tx,
-                &jojobot_domain::memory::bot_request::chain_start(subject, &fold),
-            )
-            .await?;
-        let above_named = match &named {
-            Some(manager) => self.chain_above_in(tx, manager).await?,
-            None => Vec::new(),
-        };
-        // Asked only by the write that names a manager for a thing with none.
-        let has_reports = if above.is_empty() && named.is_some() {
-            self.has_reports_in(tx, subject).await?
-        } else {
-            false
-        };
-        // The guarded keys the subject holds now, off its fold before this write.
-        let holds = jojobot_domain::memory::held_guarded_keys(&fold);
-        // The bots that head the chart, read only when the subject holds a key
-        // only the head may change.
-        let heads = if jojobot_domain::memory::heads_wanted(&holds) {
-            self.chart_heads_in(tx).await?
-        } else {
-            Vec::new()
-        };
-        // The bots that wrote a thought into the subject, when it is a thread: a
-        // claim on the bot drawing a connection edge at it, of any status.
-        let thoughts = if subject.kind() == Some(jojobot_domain::memory::EntityKind::THREAD) {
-            self.thought_writers_in(tx, subject).await?
-        } else {
-            Vec::new()
-        };
-        let fills = self.fill_writers_in(tx, subject).await?;
-        let writers = jojobot_domain::memory::thread_writers::thread_writers(&thoughts, &fills);
-        let mut chains = Vec::with_capacity(writers.len());
-        for writer in &writers {
-            chains.push(self.chain_above_in(tx, writer).await?);
-        }
-        let above_writers = jojobot_domain::memory::thread_writers::above_the_writers(chains);
-        Ok(jojobot_domain::memory::Lineage {
-            creating: false,
-            above,
-            named,
-            above_named,
-            has_reports,
-            holds,
-            heads,
-            writers,
-            above_writers,
-        })
-    }
-
     /// **The bots that have written a thought into `thread`**, read inside the
     /// write's own transaction: the things holding a claim that draws a
     /// `connection` edge at it, of any status, that are bots as they answer now
@@ -3188,90 +3101,6 @@ impl DoltMemory {
         Ok(writers)
     }
 
-    /// **The bots that wrote a live record of `thread`**, read inside the write's
-    /// own transaction: the bot of the run that made the first write of each fill,
-    /// as the session table says, that is a bot as it answers now and is not
-    /// archived. A write with no run behind it, or a run no row answers to, names
-    /// nobody. A record a merge left under a folded key counts for the thread.
-    async fn fill_writers_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        thread: &EntityId,
-    ) -> Result<Vec<EntityId>, MemoryError> {
-        let Some((thread_key, _)) = self.resolve(tx, thread).await? else {
-            return Ok(Vec::new());
-        };
-        if self.is_folded_key(tx, &thread_key).await? {
-            return Ok(Vec::new());
-        }
-        let mut keys = vec![thread_key.clone()];
-        keys.extend(
-            Self::keys_folded_into(tx, &thread_key)
-                .await?
-                .into_iter()
-                .map(|folded| folded.key),
-        );
-        let mut writers: Vec<EntityId> = Vec::new();
-        for key in &keys {
-            // **A record that once carried a guarded key is the setting of it**,
-            // however the key stands now, so the write is read from the substrate.
-            let guarded: Vec<&str> = jojobot_domain::memory::ceiling_keys()
-                .map(|rule| rule.key)
-                .collect();
-            let marks = vec!["?"; guarded.len()].join(", ");
-            let mut query = sqlx::query_scalar::<_, String>(AssertSqlSafe(format!(
-                "SELECT DISTINCT fact_id FROM field_write WHERE entity = ? AND `key` IN ({marks})"
-            )))
-            .bind(key.as_str());
-            for rule_key in &guarded {
-                query = query.bind(*rule_key);
-            }
-            let settings = jojobot_domain::memory::thread_writers::settings_among(
-                query
-                    .fetch_all(&mut **tx)
-                    .await
-                    .map_err(store)?
-                    .into_iter()
-                    .map(jojobot_domain::memory::FactId),
-            );
-            for fact in self.claims_stored_at(tx, key).await? {
-                if !jojobot_domain::memory::thread_writers::fills(&fact, &settings) {
-                    continue;
-                }
-                // **The bot the first write recorded, else the bot behind its run**
-                // (the domain's one rule, [`first_writer`]): a run no session row
-                // answers to still names its bot through the write.
-                let first: Option<(Option<String>, Option<String>)> =
-                    sqlx::query_as(AssertSqlSafe(format!(
-                    "SELECT w.bot, s.bot FROM fact_write w LEFT JOIN ({}) s ON s.sid = w.session
-                     WHERE w.entity = ? AND w.fact_id = ?
-                     ORDER BY w.ordinal ASC LIMIT 1", write_origin::RUN_BOTS)))
-                    .bind(key.as_str())
-                    .bind(fact.id.as_str())
-                    .fetch_optional(&mut **tx)
-                    .await
-                    .map_err(store)?;
-                let Some((recorded, of_the_run)) = first else {
-                    continue;
-                };
-                let Some(bot) = jojobot_domain::memory::authorship::first_writer(
-                    recorded.map(EntityId),
-                    || of_the_run.map(EntityId),
-                ) else {
-                    continue;
-                };
-                let handle = self.writer_handle(tx, &bot).await?;
-                if handle.kind() == Some(jojobot_domain::memory::EntityKind::BOT)
-                    && !writers.contains(&handle)
-                    && !self.is_archived_in(tx, &handle).await?
-                {
-                    writers.push(handle);
-                }
-            }
-        }
-        Ok(writers)
-    }
-
     /// **Whether the entity answering to `handle` is archived**, read inside the
     /// write's own transaction. Both halves of the archive must be there and the
     /// stamp must read, exactly as [`entity_from`] reads them: a row carrying
@@ -3290,107 +3119,6 @@ impl DoltMemory {
         Ok(row.is_some_and(|(reason, at)| {
             reason.is_some() && at.is_some_and(|stamp| stamp.parse::<jiff::Timestamp>().is_ok())
         }))
-    }
-
-    /// **The things that ever wrote a manager**, as the keys their writes are
-    /// read from now. A write a merge left under the folded key counts for the
-    /// survivor, as one it moved does.
-    async fn manager_writers_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-    ) -> Result<Vec<EntityId>, MemoryError> {
-        let stored: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT entity FROM field_write WHERE `key` = ? AND value IS NOT NULL",
-        )
-        .bind(jojobot_domain::memory::REPORTS_TO)
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(store)?;
-        let mut writers: Vec<EntityId> = Vec::new();
-        for entity in stored {
-            let writer = self.forward_key(tx, &EntityId(entity)).await?;
-            if !writers.contains(&writer) {
-                writers.push(writer);
-            }
-        }
-        Ok(writers)
-    }
-
-    /// **The bots that head the chart**, read inside the write's own transaction:
-    /// each manager something reports to that has no manager of its own. The
-    /// candidates are the things that ever wrote a manager; each is folded and
-    /// served as handles, as the chain is, so a manager that was taken back or
-    /// moved does not count.
-    async fn chart_heads_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-    ) -> Result<Vec<EntityId>, MemoryError> {
-        let candidates = self.manager_writers_in(tx).await?;
-        let mut managers = std::collections::BTreeSet::new();
-        for candidate in candidates {
-            let held = self.held_by(tx, &candidate).await?;
-            let served = self.with_manager_rendered(tx, &held).await?;
-            if let Some(manager) = served
-                .get(jojobot_domain::memory::REPORTS_TO)
-                .and_then(|value| jojobot_domain::memory::manager_in(value))
-            {
-                managers.insert(manager);
-            }
-        }
-        let mut heads = Vec::new();
-        for manager in managers {
-            if self.chain_above_in(tx, &manager).await?.is_empty() {
-                heads.push(manager);
-            }
-        }
-        Ok(heads)
-    }
-
-    /// **Whether any other thing reports to `subject`**, read inside the write's
-    /// own transaction. The candidates are the things that ever wrote a manager;
-    /// each is then folded and served as handles, as the chain is, so a manager
-    /// that was taken back or moved does not count.
-    async fn has_reports_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        subject: &EntityId,
-    ) -> Result<bool, MemoryError> {
-        let Some((subject_key, subject_handle)) = self.resolve(tx, subject).await? else {
-            return Ok(false);
-        };
-        let candidates = self.manager_writers_in(tx).await?;
-        for candidate in candidates {
-            if candidate == subject_key {
-                continue;
-            }
-            let held = self.held_by(tx, &candidate).await?;
-            let served = self.with_manager_rendered(tx, &held).await?;
-            if jojobot_domain::memory::reports_to(&served, &subject_handle) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// The bots above `start` on its `reports_to` chain, nearest first.
-    async fn chain_above_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        start: &EntityId,
-    ) -> Result<Vec<EntityId>, MemoryError> {
-        let mut walk = jojobot_domain::memory::ChainWalk::from(start);
-        while let Some(at) = walk.at().cloned() {
-            let held = match self.resolve(tx, &at).await? {
-                Some((key, _)) => self.held_by(tx, &key).await?,
-                None => Default::default(),
-            };
-            let held = self.with_manager_rendered(tx, &held).await?;
-            walk.step(
-                held.get(jojobot_domain::memory::REPORTS_TO)
-                    .map(String::as_str),
-            );
-        }
-        Ok(walk.above())
     }
 
     /// **A role object's lease state, read inside the write's own transaction**,
@@ -5520,6 +5248,8 @@ impl Memory for DoltMemory {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Merge, MemoryError> {
+        self.admit_merge(folded, survivor, reason, date, caller)
+            .await?;
         let mut tx = self.pool.begin().await.map_err(store)?;
         let merged = self
             .merge_in(&mut tx, folded, survivor, reason, date, caller, session)
