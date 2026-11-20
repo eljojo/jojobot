@@ -91,7 +91,7 @@ fn seeded() -> Vec<Event<ClaimEvent>> {
         // A record the build supplies, held under an identity of its own: the import
         // creates and binds it, and the overlay on it is a capture.
         envelope(ClaimEvent::ObjectCreated {
-            object: ObjectId("supply-view-loops".into()),
+            object: jojobot_domain::log::claims::import::supply_identity("view:loops"),
             body: ObjectBody {
                 kind: KindId("view".into()),
                 parent: None,
@@ -105,7 +105,7 @@ fn seeded() -> Vec<Event<ClaimEvent>> {
             },
         }),
         envelope(ClaimEvent::AddressBound {
-            object: ObjectId("supply-view-loops".into()),
+            object: jojobot_domain::log::claims::import::supply_identity("view:loops"),
             address: "view:loops".into(),
         }),
         // A claim on the bot that a run first wrote: the door asks whose run it is.
@@ -889,18 +889,30 @@ async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_sta
         fact.sets
     );
     let seam = writer.seam().expect("the seam is open");
-    let (fields, held) = seam
+    let (fields, held, listed) = seam
         .read_claims(|state| {
+            let listed = state
+                .listing()
+                .into_iter()
+                .find(|row| row.id.as_str() == "view:loops");
             state
                 .thing_as_read("view:loops", &state.declared_types())
-                .map(|(_, fields, held)| (fields, held))
+                .map(|(entity, fields, held)| (fields, held, (listed, entity)))
         })
         .expect("the State holds the supplied record");
     assert_eq!(held, 1, "the overlay is one claim on the record");
     assert!(
-        fields.keys().any(|key| is_overlay_key(key)),
-        "the overlay's keys reach the record in the State: {fields:?}"
+        fields.keys().all(|key| !is_overlay_key(key)),
+        "a read of the fields never shows the overlay's keys: {fields:?}"
     );
+    let (listed, read) = listed;
+    let listed = listed.expect("the State lists the supplied record");
+    assert_eq!(read.name, "Weekly rounds", "the overlay reaches the read");
+    assert_eq!(
+        listed.name, "Weekly rounds",
+        "the overlay reaches the listing"
+    );
+    assert_eq!(listed.aliases, vec!["Rounds".to_string()]);
     writer.drain().await;
     server.stop().await;
 }

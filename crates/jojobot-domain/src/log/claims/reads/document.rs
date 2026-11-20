@@ -295,7 +295,11 @@ impl State {
         }
         FieldAges {
             newest: self.newest_change(object),
-            keys: self.held_since(object, declared).into_iter().collect(),
+            keys: self
+                .held_since(object, declared)
+                .into_iter()
+                .filter(|(key, _)| !crate::memory::owned::is_overlay_key(key))
+                .collect(),
         }
     }
 

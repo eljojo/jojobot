@@ -1545,6 +1545,23 @@ impl State {
         subject: &ObjectId,
         declared: &[DeclaredType],
     ) -> BTreeMap<String, String> {
+        memory::owned::without_overlay(self.raw_fields(subject, declared))
+    }
+
+    /// **A thing's fields with the overlay's keys in them**, which only the overlay
+    /// read asks for.
+    pub(super) fn overlay_keys_of(&self, subject: &ObjectId) -> BTreeMap<String, String> {
+        self.fold_subject(subject, &self.declared_types())
+            .into_iter()
+            .filter(|(key, _)| memory::owned::is_overlay_key(key))
+            .collect()
+    }
+
+    fn raw_fields(
+        &self,
+        subject: &ObjectId,
+        declared: &[DeclaredType],
+    ) -> BTreeMap<String, String> {
         #[cfg(test)]
         State::note_build();
         let mut fields = self.supplied_fields(subject);
@@ -1565,7 +1582,7 @@ impl State {
             self.fold_subject(subject, declared)
         };
         fields.extend(own);
-        memory::owned::without_overlay(self.with_lease(subject, fields))
+        self.with_lease(subject, fields)
     }
 
     /// **Whether `declared` is the list the held entries were folded under.**

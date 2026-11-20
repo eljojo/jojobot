@@ -97,15 +97,7 @@ impl State {
     ) -> Option<(memory::Entity, BTreeMap<String, String>)> {
         let body = self.objects.get(object)?;
         let bare = self.entity_row(body, self.own_handle_of(object)?)?;
-        let held = self
-            .held_fields
-            .things
-            .get(object)
-            .into_iter()
-            .flat_map(|held| held.keys.iter())
-            .filter(|(key, _)| memory::owned::is_overlay_key(key))
-            .map(|(key, held)| (key.clone(), held.value.clone()))
-            .collect();
+        let held = self.overlay_keys_of(object);
         Some((bare, held))
     }
 
@@ -116,15 +108,7 @@ impl State {
         if !object.0.starts_with(super::import::SUPPLY_PREFIX) {
             return row;
         }
-        let held: BTreeMap<String, String> = self
-            .held_fields
-            .things
-            .get(object)
-            .into_iter()
-            .flat_map(|held| held.keys.iter())
-            .filter(|(key, _)| memory::owned::is_overlay_key(key))
-            .map(|(key, held)| (key.clone(), held.value.clone()))
-            .collect();
+        let held = self.overlay_keys_of(object);
         memory::owned::overlaid(&row, &held)
     }
 
@@ -299,7 +283,9 @@ impl State {
         subject: &ObjectId,
         declared: &[DeclaredType],
     ) -> BTreeMap<String, FieldBacking> {
-        memory::folded_backing(&self.key_writes(subject), declared)
+        let mut backing = memory::folded_backing(&self.key_writes(subject), declared);
+        backing.retain(|key, _| !memory::owned::is_overlay_key(key));
+        backing
     }
 }
 

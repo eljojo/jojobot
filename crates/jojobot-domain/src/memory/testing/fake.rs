@@ -4289,6 +4289,7 @@ impl Memory for InMemoryMemory {
         {
             keys.insert(crate::session::ROLE_CLAIMED_AT.to_string(), *kept_at);
         }
+        keys.retain(|key, _| !super::super::owned::is_overlay_key(key));
         // The newest write of any kind: field writes of any status, and the
         // writes of the thing's records.
         let claims = self.claim_writes_view();
