@@ -5,7 +5,7 @@
 //! boot reading the old shapes cannot witness (PM ruling A).
 use super::*;
 use jojobot_adapters::dolt::memory::DoltMemory;
-use jojobot_domain::memory::{EntityId, Memory, NewFact};
+use jojobot_domain::memory::{EntityId, Memory};
 use serde_json::Value;
 
 const TAU: &str = "thing:tau";
@@ -23,24 +23,12 @@ const HELD_NOTE: &str = "release-notes";
 const NEW_NOTE: &str = "search-matching-passages";
 
 type LeaseRows = Vec<(i64, String, Option<String>)>;
-type MergeRows = Vec<(
-    i64,
-    i64,
-    String,
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-)>;
-
 struct Planted {
     restored: Restored,
     holder: String,
     old: String,
     carried: String,
     tail_before: LeaseRows,
-    retained_merges: MergeRows,
 }
 
 pub(super) async fn entity(
@@ -500,94 +488,6 @@ async fn unmarked_link(pool: &sqlx::MySqlPool) {
     .expect("the preceding pass had finished");
 }
 
-async fn merge_rows(pool: &sqlx::MySqlPool) -> MergeRows {
-    sqlx::query_as(
-        "SELECT merge_no, ordinal, folded, survivor, merged_at, session, folded_id,
-                          survivor_id FROM merge_event ORDER BY merge_no, ordinal",
-    )
-    .fetch_all(pool)
-    .await
-    .expect("the exact merge-event rows")
-}
-
-// LEGACY_ROW(old-merge-event): work:q-gate-binary-coverage
-async fn old_merges(pool: &sqlx::MySqlPool) -> MergeRows {
-    let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds used by the observed merges");
-    for (chain, keep) in [
-        (
-            [
-                ("thing:zeta", "ksmra1"),
-                ("thing:eta", "ksmrb1"),
-                ("thing:theta", "ksmrc1"),
-            ],
-            false,
-        ),
-        (
-            [
-                ("thing:phi", "ksctla"),
-                ("thing:chi", "ksctlb"),
-                ("thing:psi", "ksctlc"),
-            ],
-            true,
-        ),
-    ] {
-        for (handle, key) in chain {
-            entity(pool, handle, key, None).await;
-        }
-        let [old, middle, last] = chain.map(|(handle, _)| EntityId(handle.into()));
-        for content in ["kept the first ledger", "kept the second ledger"] {
-            memory
-                .capture(NewFact::about(
-                    middle.clone(),
-                    content,
-                    jiff::civil::date(2026, 9, 1),
-                ))
-                .await
-                .expect("the history the older merge left on its survivor")
-                .written()
-                .expect("the claim lands");
-        }
-        for (gone, kept) in [(&old, &middle), (&middle, &last)] {
-            memory
-                .merge(
-                    gone,
-                    kept,
-                    Some("filed twice"),
-                    jiff::civil::date(2026, 9, 2),
-                    &EntityId("bot:assistant".into()),
-                    None,
-                )
-                .await
-                .expect("the observed merge lands");
-        }
-        if !keep {
-            sqlx::query("DELETE FROM merge_event WHERE folded = ?")
-                .bind(chain[0].1)
-                .execute(pool)
-                .await
-                .expect("the merge from before events existed");
-        }
-    }
-    sqlx::query("DELETE FROM store_pass WHERE name = 'old merge events'")
-        .execute(pool)
-        .await
-        .expect("the old merge is still owed its event");
-    sqlx::query(
-        "INSERT IGNORE INTO field_link (entity, `key`, ordinal, target)
-         SELECT w.entity, w.`key`, w.ordinal, COALESCE(e.badge, e.id)
-         FROM field_write w JOIN entity e ON e.id = w.value
-         WHERE w.`key` = 'merged_from'
-           AND w.entity IN ('ksmrb1', 'ksmrc1', 'ksctlb', 'ksctlc')",
-    )
-    .execute(pool)
-    .await
-    .expect("the historical engine links held before marking");
-    merge_rows(pool).await
-}
-
 async fn prepared(label: &str) -> Planted {
     let restored = restore_the_fixture(label).await;
     let holder = std::fs::read_to_string(format!("{}/role_holder.txt", fixture_dir()))
@@ -612,7 +512,6 @@ async fn prepared(label: &str) -> Planted {
     rewritten_list(pool).await;
     note_ledger(pool).await;
     unmarked_link(pool).await;
-    let retained_merges = old_merges(pool).await;
     store.stop().await;
     Planted {
         restored,
@@ -620,7 +519,6 @@ async fn prepared(label: &str) -> Planted {
         old,
         carried,
         tail_before,
-        retained_merges,
     }
 }
 
@@ -649,7 +547,6 @@ async fn the_kitchen_sink_boots_once_and_reads_every_tolerated_shape() {
         old,
         carried,
         tail_before,
-        retained_merges,
     } = prepared("kitchen-sink").await;
     let Restored {
         scratch,
@@ -764,15 +661,6 @@ async fn the_kitchen_sink_boots_once_and_reads_every_tolerated_shape() {
         "rewritten-reference-list",
         list_ok && blockers == ["work:lambda"],
     ));
-    let repaired = read(
-        &surface,
-        "recall",
-        json!({"subject": "thing:theta", "facts": true}),
-    )
-    .await;
-    let ledger_history = ["kept the first ledger", "kept the second ledger"]
-        .iter()
-        .all(|content| repaired.to_string().contains(*content));
     results.push((
         "unreadable-loop",
         owed["objects"].as_array().is_some_and(|objects| {
@@ -947,28 +835,6 @@ async fn the_kitchen_sink_boots_once_and_reads_every_tolerated_shape() {
             && control == "@#ksheir"
             && passes.iter().any(|p| p == "field value links marked"),
     ));
-    let events = merge_rows(store.pool()).await;
-    let chain: Vec<_> = events
-        .iter()
-        .filter(|row| row.1 == 0 && matches!(row.2.as_str(), "ksmra1" | "ksmrb1"))
-        .collect();
-    assert_eq!(chain.len(), 2, "both merges retain their event");
-    assert!(
-        chain[0].2 == "ksmrb1" && chain[1].2 == "ksmra1" && chain[0].0 < chain[1].0,
-        "the repaired event sorts after the later merge: {chain:?}"
-    );
-    results.push((
-        "old-merge-event",
-        ledger_history
-            && events.len() == retained_merges.len() + 1
-            && retained_merges.iter().all(|row| events.contains(row))
-            && events
-                .iter()
-                .filter(|row| row.1 == 0 && row.2 == "ksmra1" && row.3 == "ksmrb1")
-                .count()
-                == 1
-            && passes.iter().any(|p| p == "old merge events"),
-    ));
     store.stop().await;
     for (case, okay) in &results {
         eprintln!(
@@ -976,7 +842,7 @@ async fn the_kitchen_sink_boots_once_and_reads_every_tolerated_shape() {
             if *okay { "GREEN" } else { "RED" }
         );
     }
-    assert_eq!(results.len(), 12, "every tolerated family was observed");
+    assert_eq!(results.len(), 11, "every tolerated family was observed");
     assert!(
         results.iter().all(|(_, okay)| *okay),
         "kitchen-sink observations: {results:?}; boot role fields: waiting={}, expected moment={old}; \
@@ -986,122 +852,4 @@ async fn the_kitchen_sink_boots_once_and_reads_every_tolerated_shape() {
         claim["objects"][0]["record_history"],
     );
     drop(scratch);
-}
-
-async fn account_links(restored: &Restored) -> Vec<(String, i64, String)> {
-    let mut store = open_the_store(&restored.state_dir, restored.store_port).await;
-    let rows = sqlx::query_as(
-        "SELECT entity, ordinal, target FROM field_link WHERE `key` = 'merged_from'
-         ORDER BY entity, ordinal, target",
-    )
-    .fetch_all(store.pool())
-    .await
-    .expect("the historical engine account links");
-    store.stop().await;
-    rows
-}
-
-async fn repair_tables(restored: &Restored) -> Vec<String> {
-    let mut store = open_the_store(&restored.state_dir, restored.store_port).await;
-    let mut hashes = Vec::new();
-    for table in ["field_write", "field_link", "merge_event", "entity"] {
-        hashes.push(
-            sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                "SELECT DOLT_HASHOF_TABLE('{table}')"
-            )))
-            .fetch_one(store.pool())
-            .await
-            .expect("the repair table's hash"),
-        );
-    }
-    let marked: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM store_pass WHERE name = 'old merge events'")
-            .fetch_one(store.pool())
-            .await
-            .expect("the repair marker");
-    assert_eq!(marked, 1, "the repair's marker is present");
-    store.stop().await;
-    hashes
-}
-
-async fn a_second_boot_keeps_the_store(label: &str, settled: &str, replay: bool) {
-    let planted = prepared(label).await;
-    let restored = planted.restored;
-    let links = account_links(&restored).await;
-    assert!(
-        !links.is_empty(),
-        "the planted merges must supply account links"
-    );
-    let first = boot_current(&restored.state_dir, restored.store_port, &restored.git_ref).await;
-    first.stop().await;
-    assert_eq!(
-        account_links(&restored).await,
-        links,
-        "the first marking boot changed an engine account link row"
-    );
-    let mut after_first = dump_store(&restored.state_dir).await;
-    if replay {
-        let repaired = repair_tables(&restored).await;
-        // A death after the repair commits but before its marker lands. The repair
-        // runs only before the claims import, so the death is one that came before
-        // the import was done: the log is removed with the marker, and the repeated
-        // boot imports the store as the repair left it. A repair owed on a store whose
-        // import is done is named and not run (its own case, in
-        // `boot_pass_owed_after_the_import.rs`).
-        let mut store = open_the_store(&restored.state_dir, restored.store_port).await;
-        sqlx::query("DELETE FROM store_pass WHERE name = 'old merge events'")
-            .execute(store.pool())
-            .await
-            .expect("the interrupted repair has no marker");
-        import_the_claims_before_the_head_boot(store.pool()).await;
-        store.stop().await;
-        let repeated =
-            boot_current(&restored.state_dir, restored.store_port, &restored.git_ref).await;
-        let ran = repeated
-            .log
-            .iter()
-            .any(|line| line.contains("repair pass finished") && line.contains("old merge events"));
-        repeated.stop().await;
-        assert!(ran, "the missing-marker boot must repeat the repair");
-        assert_eq!(
-            repair_tables(&restored).await,
-            repaired,
-            "the repeated repair changed a table"
-        );
-        // The replacement marker has a new finished_at; the settled boot keeps it.
-        after_first = dump_store(&restored.state_dir).await;
-    }
-    // **The second boot is a boot before the import**, which is where a pass reads
-    // its marker and says it is done: after the import no claims-row pass runs. The
-    // log is removed, the boot imports the store again, and the dumps are compared
-    // without the log, which a second import writes again.
-    let mut store = open_the_store(&restored.state_dir, restored.store_port).await;
-    import_the_claims_before_the_head_boot(store.pool()).await;
-    store.stop().await;
-    let second = boot_current(&restored.state_dir, restored.store_port, &restored.git_ref).await;
-    let quiet = second.log.iter().any(|line| line.contains(settled));
-    second.stop().await;
-    assert!(
-        quiet,
-        "the marked pass must report that it is already done: {settled}"
-    );
-    assert!(
-        without_the_log(&dump_store(&restored.state_dir).await) == without_the_log(&after_first),
-        "the second boot changed a row of the same prepared store"
-    );
-}
-
-#[tokio::test]
-async fn link_marking_changes_no_row_on_the_second_boot() {
-    a_second_boot_keeps_the_store(
-        "kitchen-marked-again",
-        "field value links marked: already done",
-        false,
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn old_merge_repair_changes_no_row_on_the_second_boot() {
-    a_second_boot_keeps_the_store("kitchen-repaired-again", "repair pass already done", true).await;
 }

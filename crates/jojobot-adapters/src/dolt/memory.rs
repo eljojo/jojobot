@@ -832,14 +832,10 @@ impl DoltMemory {
         let finished = crate::dolt::finished_passes_checked(&self.pool)
             .await
             .map_err(store)?;
-        Ok([
-            link_rule::FIELD_MARKS_PASS,
-            FORWARDED_LINKS_PASS,
-            repair::OLD_MERGE_EVENTS_PASS,
-        ]
-        .into_iter()
-        .filter(|pass| !finished.contains(*pass))
-        .collect())
+        Ok([link_rule::FIELD_MARKS_PASS, FORWARDED_LINKS_PASS]
+            .into_iter()
+            .filter(|pass| !finished.contains(*pass))
+            .collect())
     }
 
     /// **Tell the log which forwarding rows a pass could not place, once.** A pass
@@ -7552,7 +7548,6 @@ mod held_kinds;
 mod link_rule;
 mod numbered;
 mod rename_rows;
-mod repair;
 mod row_writer;
 mod scans;
 mod typed_guard;

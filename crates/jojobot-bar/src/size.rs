@@ -1243,7 +1243,7 @@ mod tests {
                 "crates/jojobot-adapters/search",
             ),
             (
-                "crates/jojobot-adapters/tests/dolt_repair.rs",
+                "crates/jojobot-adapters/tests/dolt_store.rs",
                 "crates/jojobot-adapters",
             ),
             ("crates/jojobot-bar/Cargo.toml", "crates/jojobot-bar"),

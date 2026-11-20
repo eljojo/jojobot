@@ -14,11 +14,9 @@
 //! a state with no history, and the first emission would make the import skip
 //! for good. A transient failure heals on the restart, because nothing was
 //! appended. The case drops `entity_alias` after the schema migration
-//! that creates it has been recorded: the server comes up and the storage
-//! check, which does not read that table, passes; the import cannot read it,
-//! so the boot stops and says why. A table the check also reads would stop the
-//! boot at the check first, which `boot_stops_when_the_storage_check_cannot_read`
-//! pins.
+//! that creates it has been recorded: the server comes up and the import cannot
+//! read that table,
+//! so the boot stops and says why.
 //!
 //! **A test binary of its own.** `boot_store` seeds the process-wide kind set
 //! on success, and a case running beside this one would see it already

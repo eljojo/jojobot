@@ -843,46 +843,6 @@ pub async fn boot_store_observed(
                  still names the row that forwards. Nothing was lost; a restart repeats the pass."
             ),
         }
-
-        // **The one-off repairs of stored rows**, such as old merges.
-        // A row a repair cannot place is named and left for the storage check.
-        for (pass, outcome) in timed("repair-stored-rows", linking.repair_stored_rows()).await {
-            match outcome {
-                jojobot_adapters::dolt::Migrated::Ran(rows) => {
-                    tracing::info!(pass, rows, "store: repair pass finished")
-                }
-                jojobot_adapters::dolt::Migrated::Settled => {
-                    tracing::info!(pass, "store: repair pass already done")
-                }
-                jojobot_adapters::dolt::Migrated::Skipped(reason)
-                | jojobot_adapters::dolt::Migrated::Failed(reason) => tracing::error!(
-                    pass,
-                    error = %reason,
-                    "STORE REPAIR NOT FINISHED — nothing the pass already wrote was undone, and the \
-                     storage check below still reports what it left. A restart repeats the pass."
-                ),
-            }
-        }
-    }
-
-    // **The storage check: one read-only pass over the old rows for the damage a
-    // cut-off write leaves, after every migration above and before the fold is
-    // filled.** It repairs nothing. **It runs only on the boot that imports those rows
-    // onto the log.** After the import every write puts its rows and its event in one
-    // transaction, so the damage it names is data from before the import, and a scan
-    // of every table at each boot finds nothing new. **A check that could not read the
-    // store stops this boot before the import**: the import marks the rows done and no
-    // later boot checks, so the next boot must be an importing boot again.
-    if !import_done {
-        timed(
-            "storage-check",
-            crate::storage_check::check_before_the_import(
-                &jojobot_adapters::dolt::storage_check::DoltStorageCheck::open(
-                    store.pool().clone(),
-                ),
-            ),
-        )
-        .await?;
     }
 
     // **Wrapped in the decorators the story harness shares too** — see this

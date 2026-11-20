@@ -12,7 +12,6 @@ pub mod request_log;
 #[cfg(feature = "room-harness")]
 mod room_harness;
 pub mod routes;
-pub mod storage_check;
 pub mod ui;
 pub mod wiring;
 
