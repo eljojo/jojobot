@@ -98,14 +98,36 @@ impl State {
     }
 
     /// **Drop every renewal held** and keep `rows` instead, for the fold's fill. A
-    /// row naming no thing is skipped.
+    /// row naming no thing is skipped. **A thing whose served lease the fill changes
+    /// moves its version**, as a renewal the writer told the State of does: the fill
+    /// may be what brings a renewal whose read failed, and a cache keyed on the
+    /// version would otherwise keep the older lease. A fill that finds the renewals as
+    /// they were moves nothing.
     pub fn load_leases<'a>(
         &self,
         rows: impl IntoIterator<Item = (&'a str, &'a str, Timestamp, Option<Timestamp>)>,
     ) {
-        self.leases.0.write().expect("lease overlay lock").clear();
+        let before: BTreeMap<ObjectId, (String, Timestamp)> =
+            std::mem::take(&mut *self.leases.0.write().expect("lease overlay lock"))
+                .into_iter()
+                .map(|(object, (moment, kept_at, _))| (object, (moment, kept_at)))
+                .collect();
         for (role, moment, kept_at, changed_at) in rows {
             self.keep_lease(role, moment, kept_at, changed_at);
+        }
+        let after: BTreeMap<ObjectId, (String, Timestamp)> = self
+            .leases
+            .0
+            .read()
+            .expect("lease overlay lock")
+            .iter()
+            .map(|(object, (moment, kept_at, _))| (object.clone(), (moment.clone(), *kept_at)))
+            .collect();
+        let mut counts = self.leases.1.write().expect("lease overlay lock");
+        for object in before.keys().chain(after.keys()) {
+            if before.get(object) != after.get(object) {
+                *counts.entry(object.clone()).or_insert(0) += 1;
+            }
         }
     }
 

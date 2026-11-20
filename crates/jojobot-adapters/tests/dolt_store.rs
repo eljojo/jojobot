@@ -3899,6 +3899,149 @@ async fn a_lease_renewal_moves_the_version_the_cache_keys_on() {
     store.stop().await;
 }
 
+/// **The real store, but the one read of a role a renewal makes after it lands fails
+/// once the case arms it**, and every other read answers.
+struct HomeReadFailsOnce {
+    store: Arc<DoltMemory>,
+    armed: std::sync::atomic::AtomicBool,
+}
+
+#[jojobot_domain::forward(jojobot_domain::forward_memory, via = store)]
+impl jojobot_domain::memory::Memory for HomeReadFailsOnce {
+    async fn lease_renewals(
+        &self,
+        only: Option<&EntityId>,
+    ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
+        if only.is_some() && self.armed.swap(false, Ordering::SeqCst) {
+            return Err(MemoryError::Store(
+                "the heartbeat home cannot be read".into(),
+            ));
+        }
+        jojobot_domain::memory::Memory::lease_renewals(&*self.store, only).await
+    }
+}
+
+/// **A fill that recovers a renewal the fold lost moves the version the cache keys
+/// on.** The renewal landed and its read of the heartbeat home failed, so the State
+/// never heard of it and the fold was left unfilled. The fill that follows loads the
+/// renewal from the home and serves a different `claimed_at`, which has to come with a
+/// version that moved or a cache keyed on it keeps the older lease. **Paired**: a fill
+/// that finds the same home changes nothing and moves nothing.
+#[tokio::test]
+async fn a_fill_that_recovers_a_lost_renewal_moves_the_version() {
+    use jojobot_domain::memory::{Guarded, NewEntity, NewFact};
+    use jojobot_domain::session::role_write::RoleWrite;
+    use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
+
+    let scratch = Scratch::new("lease_recovery_version");
+    let mut store = jojobot_adapters::testing::start_unhurried(&scratch.0, free_port())
+        .await
+        .expect("the store comes up");
+    let pool = store
+        .database_with("memory", 16)
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    jojobot_adapters::testing::import_claims_now(&pool).await;
+    let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let flaky = Arc::new(HomeReadFailsOnce {
+        store: dolt,
+        armed: std::sync::atomic::AtomicBool::new(false),
+    });
+    let folded = Folded::new(flaky.clone());
+    folded.rebuild().await.expect("the fold loads");
+
+    let bot = EntityId("bot:contract-lease-holder".into());
+    folded
+        .add_entity(NewEntity::new(
+            bot.clone(),
+            "Contract Lease Holder",
+            "user-named",
+        ))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let role = EntityId("role:contract-lease-version".into());
+    folded
+        .add_entity(NewEntity {
+            parent: Some(bot.clone()),
+            ..NewEntity::new(role.clone(), "lease-version", "contract-fixture")
+        })
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let t0 = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10);
+    let claim = folded
+        .capture(memory::state(NewFact {
+            fields: std::collections::BTreeMap::from([
+                (ROLE_HOLDER.to_string(), "delta".to_string()),
+                (ROLE_CLAIMED_AT.to_string(), t0.to_string()),
+            ]),
+            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
+        }))
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("not blocked");
+    let (claimed, before) = folded
+        .fields_versioned(&role)
+        .await
+        .expect("the fold serves the claim");
+
+    let renewed_at = t0 + jiff::SignedDuration::from_mins(6);
+    flaky.armed.store(true, Ordering::SeqCst);
+    let renewed = folded
+        .update_fact(
+            &claim.address(),
+            RoleWrite::Renew {
+                claimant: "delta",
+                at: renewed_at,
+            }
+            .patch("lease-version"),
+            &bot,
+        )
+        .await;
+    assert!(
+        matches!(&renewed, Err(MemoryError::FoldBehind { .. })),
+        "the failed read was swallowed: {renewed:?}"
+    );
+    assert!(
+        !matches!(renewed, Ok(Guarded::Blocked { .. })),
+        "{renewed:?}"
+    );
+    folded.rebuild().await.expect("the recovery fill");
+    let (recovered, after) = folded
+        .fields_versioned(&role)
+        .await
+        .expect("the fold serves the renewed role");
+    assert_eq!(
+        recovered.get(ROLE_CLAIMED_AT),
+        Some(&renewed_at.to_string()),
+        "the fill serves the renewed moment: {recovered:?}"
+    );
+    assert_ne!(recovered.get(ROLE_CLAIMED_AT), claimed.get(ROLE_CLAIMED_AT));
+    assert!(
+        after > before,
+        "the fill changed the served lease and not its version, so a cache keyed on it keeps \
+         the older one: {before} then {after}"
+    );
+
+    folded.rebuild().await.expect("a fill over the same home");
+    let (_, unchanged) = folded
+        .fields_versioned(&role)
+        .await
+        .expect("the fold serves the renewed role");
+    assert_eq!(
+        unchanged, after,
+        "a fill that changed nothing moved the version"
+    );
+
+    store.stop().await;
+}
+
 /// **A role renewed off the log and then merged into an ordinary thing does not
 /// carry its renewal.** The renewal keeps its moment in the heartbeat home and
 /// appends no event, and a merge keeps the survivor's own renewal and drops the

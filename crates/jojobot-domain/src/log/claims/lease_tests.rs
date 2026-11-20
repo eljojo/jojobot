@@ -94,6 +94,31 @@ fn a_renewal_moves_the_marker_and_a_fill_is_no_renewal() {
     );
 }
 
+/// **A fill that changes the lease a thing serves moves its version, and a fill that
+/// changes nothing does not.** The renewal the State was never told of (its read of the
+/// home failed) arrives with the fill, and the served `claimed_at` differs from the one
+/// before it, so a cache keyed on the version has to see it move.
+#[test]
+fn a_fill_that_changes_the_served_lease_moves_the_marker() {
+    let state = a_claimed_role();
+    let role = object("k1");
+    let held = state.write_marker(&role);
+    state.load_leases([("role:alpha", RENEWED, at(RENEWED), None)]);
+    let recovered = state.write_marker(&role);
+    assert!(recovered > held, "{held} then {recovered}");
+    state.load_leases([("role:alpha", RENEWED, at(RENEWED), None)]);
+    assert_eq!(
+        state.write_marker(&role),
+        recovered,
+        "a fill that finds the same renewal moved the version"
+    );
+    state.load_leases([]);
+    assert!(
+        state.write_marker(&role) > recovered,
+        "a fill that drops the renewal changes the served lease"
+    );
+}
+
 #[tokio::test]
 async fn a_renewal_is_served_through_the_reads_handle() {
     use std::sync::{Arc, Mutex};
