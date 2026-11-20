@@ -69,7 +69,7 @@ impl State {
                 .filter(|e| e.id.0.ends_with("/#"))
                 .cloned()
                 .collect();
-            names.known = self.stored_listing();
+            names.known = self.listing();
             for entity in names.known.clone() {
                 if entity.archived.is_none()
                     && entity.merged_into.is_none()
