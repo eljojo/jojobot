@@ -314,7 +314,7 @@ async fn a_numbered_rename_whose_box_repoint_failed_is_finished_by_sending_it_ag
 }
 
 #[tokio::test]
-async fn a_rename_whose_reason_failed_is_finished_by_sending_it_again() {
+async fn a_rename_whose_commit_failed_shows_neither_half_and_is_finished_by_sending_it_again() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("org:moes-tavern", "Moes Tavern").await;
     s.add("place:moes", "Moe's").await;
@@ -331,21 +331,20 @@ async fn a_rename_whose_reason_failed_is_finished_by_sending_it_again() {
         "request_id": "rename-2",
     });
 
-    // ── the handle moves, and the reason that let it through is not kept ────
-    story.fails_the_next_commit_of("reason");
+    // ── the commit fails: the rename and the reason that let it through are one act ──
+    story.fails_the_next_commit_of("rename");
     let first = s.refused("rename_entity", args.clone()).await;
     first.holds_at("/fix_by", "retry");
-    s.recall("place:moes-tavern").await.says("back room");
-    s.recall("place:moes-tavern").await.never_says("premises");
+    // The positive the negative rests on: the thing is there, under the handle it had.
+    s.recall("place:gorge-spot").await.says("back room");
+    s.list("place").await.never_says("moes-tavern");
 
-    // ── the same call again keeps it, and renames nothing twice ─────────────
+    // ── the same call again writes both, once ────────────────────────────────
     let finished = s.call("rename_entity", args).await.json();
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["rename"]),
-        "{finished}"
-    );
-    s.recall("place:moes-tavern").await.says("premises");
+    assert_eq!(finished["id"], "place:moes-tavern", "{finished}");
+    let renamed = s.recall("place:moes-tavern").await;
+    renamed.says("back room");
+    renamed.says("premises");
     assert_eq!(
         row_versions(&s, "place:moes-tavern").await,
         2,

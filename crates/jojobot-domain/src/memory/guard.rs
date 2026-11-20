@@ -147,6 +147,15 @@ pub fn add_told_apart_by(current: Option<&str>, reason: &str) -> String {
     }
 }
 
+/// **The reason a call carries, when it carries one that counts**: present, not blank
+/// once trimmed, and sent beside the token it explains. A reason alone overrides
+/// nothing, so it is not kept. The one rule every verb and store asks (rule 498).
+pub fn kept_override_reason<'a>(token: Option<&str>, reason: Option<&'a str>) -> Option<&'a str> {
+    reason
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty() && token.is_some())
+}
+
 /// **What a caller sends to lift a refusal for a resemblance**: the token that
 /// refusal minted and the reason the caller gives for insisting. The two travel
 /// together (rule 498), so a verb that takes one takes this, and a refusal that
@@ -169,6 +178,13 @@ impl<'a> Override<'a> {
     /// A token and a reason, either of them absent.
     pub fn new(token: Option<&'a str>, reason: Option<&'a str>) -> Self {
         Self { token, reason }
+    }
+
+    /// **The reason a call carries, when it carries one that counts**: present, not
+    /// blank once trimmed, and sent beside the token it explains. A reason alone
+    /// overrides nothing, so it is not kept.
+    pub fn kept_reason(&self) -> Option<&'a str> {
+        kept_override_reason(self.token, self.reason)
     }
 }
 

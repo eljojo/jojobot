@@ -57,6 +57,7 @@ pub mod owned;
 mod prose_rules;
 pub mod readiness;
 pub mod receipt;
+pub mod rename_reason;
 pub mod restore_history;
 pub mod review;
 pub mod search;
@@ -7546,6 +7547,11 @@ pub trait Memory: Send + Sync {
     /// build supplies is real and has no row to mutate, which is neither of
     /// the above — [`MemoryError::SuppliedHandle`], never a claim that it
     /// moved to itself.
+    ///
+    /// **A rename past a resemblance writes the claim that keeps its reason in the
+    /// same act** ([`rename_reason::claim`], when [`Override::kept_reason`] says the
+    /// reason counts): no store shows the rename without it, or it without the
+    /// rename. A claim the store refuses refuses the whole rename.
     async fn rename_entity(
         &self,
         from: &EntityId,

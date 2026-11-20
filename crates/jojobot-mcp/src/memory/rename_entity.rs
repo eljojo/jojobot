@@ -122,9 +122,6 @@ impl Jojobot {
         // ran, and passed, before the rename landed.
         if resumed.is_some() {
             let to = EntityId(args.to.trim().to_string());
-            let date = self
-                .dated(args.recorded_at.as_deref(), args.sid.as_deref())
-                .await?;
             let Some(entity) = self
                 .memory
                 .list_entities(None)
@@ -143,9 +140,7 @@ impl Jojobot {
             return self
                 .renamed(
                     &args,
-                    &caller,
                     &from,
-                    date,
                     entity,
                     Err(()),
                     &super::reads_left::ReadsLeft::default(),
@@ -171,8 +166,8 @@ impl Jojobot {
         // **The thing as it stands under its old handle**, for the receipt's
         // account of what the write changed.
         let before = self.as_it_stands(&from).await;
-        // **The rename is the first of up to three parts**, each written once
-        // under a `request_id`: the entity, the reason it was let through, and
+        // **The rename is the first of up to two parts**, each written once under a
+        // `request_id`: the entity with the reason it was let through, in one act, and
         // the box that follows it.
         let renamed = match jojobot_domain::request::part(
             "rename",
@@ -209,7 +204,7 @@ impl Jojobot {
         };
         match renamed {
             Guarded::Written(entity) => {
-                self.renamed(&args, &caller, &from, date, entity, before, &floor_reads)
+                self.renamed(&args, &from, entity, before, &floor_reads)
                     .await
             }
             // **A parent refusal is not a near miss, and saying it is offers
@@ -271,19 +266,15 @@ impl Jojobot {
 }
 
 impl Jojobot {
-    /// **The parts of a rename that follow the entity**, written once under a
-    /// `request_id`: the reason the destination was let through, and the box
-    /// that follows its owner. `before` is the thing as it stood under its old
-    /// handle, or an error when this call is finishing a rename an earlier call
-    /// wrote and so cannot say what it changed.
-    #[allow(clippy::too_many_arguments)]
+    /// **The part of a rename that follows the entity**, written once under a
+    /// `request_id`: the box that follows its owner. `before` is the thing as it stood
+    /// under its old handle, or an error when this call is finishing a rename an earlier
+    /// call wrote and so cannot say what it changed.
     // TEMPORARY(9.3.8): off the composer, rename_entity.
     async fn renamed(
         &self,
         args: &RenameEntityArgs,
-        caller: &crate::caller::Caller,
         from: &EntityId,
-        date: jiff::civil::Date,
         entity: Entity,
         before: Result<Option<jojobot_domain::memory::search::DocScan>, ()>,
         floor_reads: &super::reads_left::ReadsLeft,
@@ -299,85 +290,6 @@ impl Jojobot {
         // done for us.
         self.registry.rebind_bot(from, &entity.id);
         let mut body = entity_json(&entity);
-        // **An override's reason is a key on the renamed thing.** The rename
-        // has landed and is never reported as failed, so a key that could
-        // not be written is said in the answer instead.
-        if let Some(reason) = kept_override_reason(
-            args.override_token.as_deref(),
-            args.override_reason.as_deref(),
-        ) {
-            let mut claim = jojobot_domain::memory::NewFact::about(
-                entity.id.clone(),
-                entity.name.clone(),
-                date,
-            );
-            claim.session = Some(caller.sid.as_str().to_string());
-            claim.sets.insert(guard::TOLD_APART_BY.to_string());
-            // **The record of an act jojobot did takes no slot**, so a thread that
-            // holds its number is renamed and the reason is kept.
-            claim.fields.insert(
-                jojobot_domain::memory::capacity::ENGINE_RECORD.to_string(),
-                "rename".to_string(),
-            );
-            // **Added beside the reason the thing already holds**, never written
-            // over it. A read of the held reasons that fails is this part failing:
-            // taken as "none held", it would write the new reason over them.
-            let (memory, id) = (&self.memory, entity.id.clone());
-            let written = async move {
-                let held = memory.fields(&id).await?;
-                claim.fields.insert(
-                    guard::TOLD_APART_BY.to_string(),
-                    guard::add_told_apart_by(
-                        held.get(guard::TOLD_APART_BY).map(String::as_str),
-                        reason,
-                    ),
-                );
-                memory.capture(claim).await
-            };
-            // `FoldBehind` is a write that landed with only the fold's
-            // re-read failed (rule 130), so the reason is kept.
-            use jojobot_domain::request::{Part, part};
-            let kept: Result<(), crate::stopped::Stopped> =
-                match part("reason", None, written).await {
-                    Part::Ran(Ok(Guarded::Written(_)))
-                    | Part::Ran(Err(MemoryError::FoldBehind {
-                        landed: Landed::Fact(_),
-                        ..
-                    }))
-                    | Part::Recorded(_) => Ok(()),
-                    // A claim the guard blocked wrote nothing, and the same call meets
-                    // the same block.
-                    Part::Ran(Ok(_)) => Err(crate::stopped::Stopped::Refused(
-                        "the claim that keeps the reason was blocked".into(),
-                    )),
-                    Part::Ran(Err(e)) => Err(crate::stopped::Stopped::of_memory(&e)),
-                };
-            // **With an id the call is not finished until the reason is kept**:
-            // the same call sent again writes it and nothing else, unless the step
-            // was refused, which the same call meets again.
-            if let Err(cause) = &kept
-                && jojobot_domain::request::carries_an_id()
-            {
-                return Ok(crate::caller::handle_declined(
-                    "rename_entity",
-                    cause.unfinished(
-                        "The rename was written, and the reason it was let through was not.",
-                        "Send the same call again with the same request_id and it writes the \
-                         reason and the rest, and renames nothing twice.",
-                    ),
-                ));
-            }
-            if kept.is_err()
-                && let Some(obj) = body.as_object_mut()
-            {
-                obj.insert(
-                    "reason_not_kept".into(),
-                    "the rename landed and the reason could not be kept: set the \
-                     told_apart_by key on the renamed entity"
-                        .into(),
-                );
-            }
-        }
         let (box_answer, box_stopped) = self.repoint_mailbox(from, &entity.id).await;
         if let Some(cause) = &box_stopped
             && jojobot_domain::request::carries_an_id()
@@ -1732,20 +1644,19 @@ mod tests {
         assert_eq!(changed[0]["to"], "thing:road-bike", "{renamed}");
     }
 
-    /// 🚨 **A rename whose held reason cannot be read keeps the reasons the thing
-    /// held.** The rename lands before its reason is written, so a failed read of
-    /// the held reasons is the reason part failing: nothing is written over them,
-    /// and the answer says the reason was not kept. Taken as "none held", the read
-    /// wrote the new reason alone in their place.
+    /// **A reason a rename was let through is added beside the ones the thing already
+    /// holds**, never written over them. The store reads the held reasons and writes
+    /// the claim in the same act as the rename, so there is no step between them to
+    /// fail.
     #[tokio::test]
-    async fn a_rename_whose_held_reason_cannot_be_read_keeps_the_held_reasons() {
-        let (healthy, blind) = healthy_and_down(Down::FieldsOf("place:moes"));
-        let sid = writing_as(&healthy);
-        healthy
+    async fn a_rename_past_a_near_miss_adds_its_reason_beside_the_held_ones() {
+        let jojobot = handler();
+        let sid = writing_as(&jojobot);
+        jojobot
             .add_entity(Parameters(add_args("person", "person:ralph", "Moes")))
             .await
             .expect("add ok");
-        healthy
+        jojobot
             .add_entity(Parameters(AddEntityArgs {
                 sets: Some([(guard::TOLD_APART_BY.to_string(), "a shop".to_string())].into()),
                 ..add_args("place", "place:leftorium", "Leftorium")
@@ -1759,7 +1670,7 @@ mod tests {
             ..args("place:leftorium", "place:moes", &sid)
         };
         let refused = json_of(
-            &blind
+            &jojobot
                 .rename_entity(Parameters(rename(None, None)))
                 .await
                 .expect("the guard answers in the body"),
@@ -1773,7 +1684,7 @@ mod tests {
             .to_string();
 
         let renamed = json_of(
-            &blind
+            &jojobot
                 .rename_entity(Parameters(rename(
                     Some(token),
                     Some("a place, not a person"),
@@ -1782,13 +1693,13 @@ mod tests {
                 .expect("the rename answers"),
         );
         assert_eq!(renamed["id"], "place:moes", "{renamed}");
+        let held = fields_of(&jojobot, "place:moes").await[guard::TOLD_APART_BY]
+            .as_str()
+            .expect("a reason is held")
+            .to_string();
         assert!(
-            renamed.get("reason_not_kept").is_some(),
-            "a reason not kept is said: {renamed}"
-        );
-        assert_eq!(
-            fields_of(&healthy, "place:moes").await[guard::TOLD_APART_BY],
-            "a shop"
+            held.contains("a shop") && held.contains("a place, not a person"),
+            "the reasons held and the new one: {held}"
         );
     }
 }

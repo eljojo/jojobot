@@ -6,9 +6,9 @@
 //! answered and refused is `change`: sending the call again meets the same
 //! refusal, so the answer names the refusal and the call is not told to loop.
 //! Each case here is the refusal half of one case there, with the part the same
-//! and the first part standing. A restore is the exception: it is one act, so a
-//! refusal of its commit leaves no first part standing, and the entity stays
-//! archived.
+//! and the first part standing. A restore and a rename with its reason are the
+//! exceptions: each is one act, so a refusal of its commit leaves no first part
+//! standing, and the entity stays as it was.
 //!
 //! A document put is one atomic group. A refusal of its commit is still change,
 //! but the page stays empty on every attempt.
@@ -113,9 +113,11 @@ async fn a_rename_whose_reason_was_refused_is_told_to_change() {
         "request_id": "rename-8",
     });
 
-    story.refuses_every_commit_of("reason", RULE);
+    story.refuses_every_commit_of("rename", RULE);
     change_naming_the_rule(&s.refused("rename_entity", args.clone()).await);
-    s.recall("place:moes-tavern").await.says("back room");
+    // The positive the negative rests on: the thing is there, under the handle it had.
+    s.recall("place:gorge-spot").await.says("back room");
+    s.list("place").await.never_says("moes-tavern");
     change_naming_the_rule(&s.refused("rename_entity", args).await);
 }
 

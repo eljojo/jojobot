@@ -180,9 +180,7 @@ pub(crate) fn kept_override_reason<'a>(
     token: Option<&str>,
     reason: Option<&'a str>,
 ) -> Option<&'a str> {
-    reason
-        .map(str::trim)
-        .filter(|reason| !reason.is_empty() && token.is_some())
+    jojobot_domain::memory::guard::kept_override_reason(token, reason)
 }
 
 /// **What a refused `must` asks the caller to send**, said once for every verb

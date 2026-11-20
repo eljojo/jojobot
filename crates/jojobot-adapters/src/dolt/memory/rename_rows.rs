@@ -212,6 +212,34 @@ impl DoltMemory {
             })
             .collect();
         crate::writer::sql::emit(events).map_err(store)?;
+        // **The reason a rename was let through is kept in the same transaction**: the
+        // claim is made from the thing as it stands and the reasons it holds, and a claim
+        // the store refuses refuses the whole rename.
+        if let Some(reason) = resemblance.kept_reason() {
+            let (name, held) = seam.read_claims(|state| {
+                let declared = state.declared_types();
+                (
+                    state.entity(&from).map(|entity| entity.name),
+                    state
+                        .fields_served(&object, &declared)
+                        .get(jojobot_domain::memory::guard::TOLD_APART_BY)
+                        .cloned(),
+                )
+            });
+            let claim = jojobot_domain::memory::rename_reason::claim(
+                to,
+                name.as_deref().unwrap_or_default(),
+                held.as_deref(),
+                reason,
+                date,
+                session,
+            );
+            if let Guarded::Blocked { .. } = self.capture_in(&mut tx, claim).await? {
+                return Err(MemoryError::InvalidFact(
+                    "the claim that keeps the reason was blocked".into(),
+                ));
+            }
+        }
         crate::dolt::requests::commit(tx, &self.clock, || {
             serde_json::json!({ "handle": to.to_string() }).to_string()
         })

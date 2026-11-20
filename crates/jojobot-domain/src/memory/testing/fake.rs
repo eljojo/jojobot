@@ -3529,24 +3529,27 @@ impl Memory for InMemoryMemory {
         // former, handle-chasing version of this rename touched every other
         // entity's `parent` field for exactly the reason this no longer
         // does.
-        let mut entities = self.entities.lock().expect("fake mutex poisoned");
-        self.spend_request(|| format!("{{\"handle\":\"{to}\"}}"))?;
-        for held in entities.iter_mut() {
-            if &held.id == from {
-                held.id = to.clone();
-                held.kind = renamed.kind;
-                held.parent = stored_parent.clone();
+        let before = self.rows_before_an_act();
+        let renamed = {
+            let mut entities = self.entities.lock().expect("fake mutex poisoned");
+            self.spend_request(|| format!("{{\"handle\":\"{to}\"}}"))?;
+            for held in entities.iter_mut() {
+                if &held.id == from {
+                    held.id = to.clone();
+                    held.kind = renamed.kind;
+                    held.parent = stored_parent.clone();
+                }
+                // **A forwarding row names the survivor by the handle it wears
+                // now.** The fold stored the handle as it stood, and a rename moves
+                // that handle.
+                if held.merged_into.as_ref() == Some(from) {
+                    held.merged_into = Some(to.clone());
+                }
             }
-            // **A forwarding row names the survivor by the handle it wears
-            // now.** The fold stored the handle as it stood, and a rename moves
-            // that handle.
-            if held.merged_into.as_ref() == Some(from) {
-                held.merged_into = Some(to.clone());
-            }
-        }
-        let mut renamed = renamed;
-        naming_folded_in(&entities, &mut renamed);
-        drop(entities);
+            let mut renamed = renamed;
+            naming_folded_in(&entities, &mut renamed);
+            renamed
+        };
         // **The page goes with the thing**: prose is keyed by the handle it is written
         // under, so a rename moves it to the new handle, and the vacated one holds none.
         if from != to {
@@ -3585,6 +3588,35 @@ impl Memory for InMemoryMemory {
                     badge: entity.badge.clone().expect("a written row wears a badge"),
                     changed_at: date,
                 });
+        }
+        // **The reason a rename was let through is kept in the same act**: a claim that is
+        // refused takes the rename back with it.
+        if let Some(reason) = resemblance.kept_reason() {
+            // A read of the held reasons that fails fails the act: taken as "none held",
+            // it would write the new reason over them.
+            let held = match self.fields(&renamed.id).await {
+                Ok(held) => held,
+                Err(error) => {
+                    self.put_back_the_rows_of_an_act(&before);
+                    return Err(error);
+                }
+            };
+            let claim = super::super::rename_reason::claim(
+                &renamed.id,
+                &renamed.name,
+                held.get(super::super::guard::TOLD_APART_BY)
+                    .map(String::as_str),
+                reason,
+                date,
+                session,
+            );
+            let kept = COMPOSITE_CLAIM.scope((), self.capture(claim)).await;
+            if !matches!(kept, Ok(Guarded::Written(_))) {
+                self.put_back_the_rows_of_an_act(&before);
+                return Err(kept.err().unwrap_or_else(|| {
+                    MemoryError::InvalidFact("the claim that keeps the reason was blocked".into())
+                }));
+            }
         }
         Ok(Guarded::Written(renamed))
     }
