@@ -88,9 +88,19 @@ impl InMemoryMemory {
             .map(|(_, at)| *at)
             .unwrap_or_else(|| self.clock().now());
         let events = entity_change_events(&decoded, change, at, session.map(str::to_string));
-        let mut claims = self.claims.lock().expect("fake mutex poisoned");
-        for event in &events {
-            claims.apply(event);
+        {
+            let mut claims = self.claims.lock().expect("fake mutex poisoned");
+            for event in &events {
+                claims.apply(event);
+            }
+        }
+        // TEMPORARY(9.3.5): slice F deletes the fake. A thing the build
+        // supplies values for, created after the fake was told the supply, meets
+        // them at the boot's next reconcile. The fake has no next boot, so it
+        // reconciles when such a thing is written.
+        let supplied = self.supplied.lock().expect("fake mutex poisoned").clone();
+        if supplied.addresses().any(|address| address == &row.id) {
+            self.bind_supplied_in_state(&supplied, jiff::civil::date(2026, 1, 1));
         }
     }
 
