@@ -428,6 +428,13 @@ pub async fn writer_over_knowing(
             .knowing(supplied),
     );
     let folded = crate::fold::Folded::new(store.clone());
+    // The boot opens the ledgers before it fills the fold; the State answers from
+    // them, and the supplied records are in it.
+    folded
+        .writer()
+        .open_ledgers(pool)
+        .await
+        .expect("the ledgers open");
     folded.rebuild().await.expect("the image fills");
     (folded, store)
 }

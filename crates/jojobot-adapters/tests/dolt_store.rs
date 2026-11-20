@@ -8649,6 +8649,11 @@ async fn a_name_and_aliases_set_on_a_supplied_record_are_served_back_over_the_re
             .journaled()
             .knowing(provisions),
     ));
+    again
+        .writer()
+        .open_ledgers(&pool)
+        .await
+        .expect("the ledgers open");
     again.rebuild().await.expect("the image fills");
     assert_eq!(
         wears(again.list_entities(None).await.expect("lists")),

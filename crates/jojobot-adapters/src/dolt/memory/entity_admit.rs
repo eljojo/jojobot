@@ -164,6 +164,10 @@ impl DoltMemory {
         patch: &EntityPatch,
         claim: Option<NewFact>,
     ) -> Result<Option<Guarded<(Entity, Option<Fact>)>>, MemoryError> {
+        // Beginning a transaction opens the writer's seam, which the decision reads.
+        // It is let go before the claim's own transaction begins, so a pool of one
+        // connection is never asked for two.
+        drop(self.pool.begin().await.map_err(store)?);
         let seam = self.entity_seam().await?;
         let edit =
             match seam.read_claims(|state| prepare_overlay_edit(state, handle.as_str(), patch)) {
