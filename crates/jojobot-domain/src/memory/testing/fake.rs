@@ -5335,8 +5335,7 @@ impl Memory for InMemoryMemory {
                 survivor_handle: &survivor_handle,
                 held: &held,
             },
-        )
-        .await?;
+        )?;
 
         // **Read before the locks below are taken**, as the held facts are.
         let known_rows = self.known();

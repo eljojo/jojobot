@@ -15,9 +15,8 @@ pub(super) struct FakeFoldReads<'a> {
     pub(super) held: &'a std::collections::BTreeMap<String, String>,
 }
 
-#[async_trait::async_trait]
 impl crate::memory::merge::MergeReads for FakeFoldReads<'_> {
-    async fn carried(&mut self) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
+    fn carried(&mut self) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
         let carried = crate::memory::folded_fields(
             &self.store.writes_on(self.folded_key, self.facts),
             &self.store.declarations(),
@@ -25,7 +24,7 @@ impl crate::memory::merge::MergeReads for FakeFoldReads<'_> {
         Ok(self.store.with_manager_served(&carried))
     }
 
-    async fn written_keys(&mut self) -> Result<std::collections::BTreeSet<String>, MemoryError> {
+    fn written_keys(&mut self) -> Result<std::collections::BTreeSet<String>, MemoryError> {
         Ok(self
             .store
             .writes_on(self.folded_key, self.facts)
@@ -35,29 +34,23 @@ impl crate::memory::merge::MergeReads for FakeFoldReads<'_> {
             .collect())
     }
 
-    async fn lineage(
-        &mut self,
-        named: Option<EntityId>,
-    ) -> Result<crate::memory::Lineage, MemoryError> {
+    fn lineage(&mut self, named: Option<EntityId>) -> Result<crate::memory::Lineage, MemoryError> {
         Ok(self
             .store
             .lineage_among(self.facts, self.survivor_handle, named))
     }
 
-    async fn lineage_of(
-        &mut self,
-        subject: &EntityId,
-    ) -> Result<crate::memory::Lineage, MemoryError> {
+    fn lineage_of(&mut self, subject: &EntityId) -> Result<crate::memory::Lineage, MemoryError> {
         Ok(self.store.lineage_among(self.facts, subject, None))
     }
 
-    async fn chain_above_survivor(&mut self) -> Result<Vec<EntityId>, MemoryError> {
+    fn chain_above_survivor(&mut self) -> Result<Vec<EntityId>, MemoryError> {
         Ok(self
             .store
             .chain_above_among(self.facts, self.survivor_handle))
     }
 
-    async fn incoming(&mut self) -> Result<Vec<Fact>, MemoryError> {
+    fn incoming(&mut self) -> Result<Vec<Fact>, MemoryError> {
         Ok(self
             .facts
             .iter()
@@ -76,7 +69,7 @@ impl crate::memory::merge::MergeReads for FakeFoldReads<'_> {
             .collect())
     }
 
-    async fn survivors_room(&mut self) -> Result<crate::memory::merge::SurvivorRoom, MemoryError> {
+    fn survivors_room(&mut self) -> Result<crate::memory::merge::SurvivorRoom, MemoryError> {
         Ok(crate::memory::merge::SurvivorRoom {
             claims: self
                 .facts

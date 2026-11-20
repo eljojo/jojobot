@@ -62,7 +62,7 @@ impl<'a> Chart<'a> {
 
     /// **What a thing holds, with its manager and operator as the handles they answer
     /// to now**: a value filed as an id is served as the handle behind it.
-    fn held_by(&self, object: &ObjectId) -> BTreeMap<String, String> {
+    pub(super) fn held_by(&self, object: &ObjectId) -> BTreeMap<String, String> {
         memory::with_manager_served(&self.state.fields_served(object, self.declared), |stored| {
             self.state
                 .handle(&ObjectId(stored.to_string()))
@@ -78,7 +78,7 @@ impl<'a> Chart<'a> {
     }
 
     /// The bots above `start` on its `reports_to` chain, nearest first.
-    fn chain_above(&self, start: &EntityId) -> Vec<EntityId> {
+    pub(super) fn chain_above(&self, start: &EntityId) -> Vec<EntityId> {
         let mut walk = ChainWalk::from(start);
         while let Some(at) = walk.at().cloned() {
             let held = self.fold(&at);

@@ -17,8 +17,6 @@
 
 use std::collections::BTreeMap;
 
-use async_trait::async_trait;
-
 use super::capacity;
 use super::{
     Entity, EntityId, Fact, FactId, KeyWrite, Lineage, MemoryError, THOUGHT_BODY_CAP,
@@ -101,26 +99,25 @@ pub struct SurvivorRoom {
 /// it.** A store answers from its own state, inside the transaction or under the
 /// lock the fold is made under, so no write can land between a question and the
 /// move.
-#[async_trait]
 pub trait MergeReads: Send {
     /// What the duplicate holds as fields, its manager served as a handle.
-    async fn carried(&mut self) -> Result<BTreeMap<String, String>, MemoryError>;
+    fn carried(&mut self) -> Result<BTreeMap<String, String>, MemoryError>;
     /// **Every key the duplicate has written that still counts**, a write that
     /// took the key off included: the fold interleaves the whole history, so the
     /// last write of the key on the survivor may be the duplicate's clear.
-    async fn written_keys(&mut self) -> Result<std::collections::BTreeSet<String>, MemoryError>;
+    fn written_keys(&mut self) -> Result<std::collections::BTreeSet<String>, MemoryError>;
     /// The chart around the survivor, with `named` the manager the carried keys
     /// name.
-    async fn lineage(&mut self, named: Option<EntityId>) -> Result<Lineage, MemoryError>;
+    fn lineage(&mut self, named: Option<EntityId>) -> Result<Lineage, MemoryError>;
     /// The chart around `subject`, the duplicate as its handle answers now, as a
     /// write that names no manager reads it: what a clear of a key on it meets.
-    async fn lineage_of(&mut self, subject: &EntityId) -> Result<Lineage, MemoryError>;
+    fn lineage_of(&mut self, subject: &EntityId) -> Result<Lineage, MemoryError>;
     /// The chain above the survivor.
-    async fn chain_above_survivor(&mut self) -> Result<Vec<EntityId>, MemoryError>;
+    fn chain_above_survivor(&mut self) -> Result<Vec<EntityId>, MemoryError>;
     /// Every claim the duplicate holds, served under its handle.
-    async fn incoming(&mut self) -> Result<Vec<Fact>, MemoryError>;
+    fn incoming(&mut self) -> Result<Vec<Fact>, MemoryError>;
     /// The survivor's room.
-    async fn survivors_room(&mut self) -> Result<SurvivorRoom, MemoryError>;
+    fn survivors_room(&mut self) -> Result<SurvivorRoom, MemoryError>;
 }
 
 /// The two sides of a fold and who folds, as they answer now.
@@ -140,22 +137,22 @@ pub struct Fold<'a> {
 /// against the caller; then the survivor must not sit above the duplicate in the
 /// chart; then the duplicate's thoughts must fit the survivor's room. Returns the
 /// refusal, or a read's failure, as an error.
-pub async fn refuses_merge_guards<R: MergeReads + ?Sized>(
+pub fn refuses_merge_guards<R: MergeReads + ?Sized>(
     fold: &Fold<'_>,
     reads: &mut R,
 ) -> Result<(), MemoryError> {
-    let carried = reads.carried().await?;
+    let carried = reads.carried()?;
     // **The guards judge the keys the duplicate wrote**, so a key it set and
     // cleared stands beside the keys it holds. The placeholder is no handle and
     // is not blank, so it names no manager and still counts as held.
     let mut judged = carried.clone();
-    for key in reads.written_keys().await? {
+    for key in reads.written_keys()? {
         judged.entry(key).or_insert_with(|| "-".to_string());
     }
     let (lineage, duplicate_lineage) = match needs_the_chart(fold.survivor, &judged) {
         Some(named) => (
-            Some(reads.lineage(named).await?),
-            Some(reads.lineage_of(fold.folded).await?),
+            Some(reads.lineage(named)?),
+            Some(reads.lineage_of(fold.folded)?),
         ),
         None => (None, None),
     };
@@ -169,16 +166,16 @@ pub async fn refuses_merge_guards<R: MergeReads + ?Sized>(
     ) {
         return Err(err);
     }
-    let above = reads.chain_above_survivor().await?;
+    let above = reads.chain_above_survivor()?;
     if let Some(err) = refuses_merge_below_the_duplicate(fold.survivor, fold.folded, &above) {
         return Err(err);
     }
-    let incoming = reads.incoming().await?;
+    let incoming = reads.incoming()?;
     let arriving = capacity::live_records(&incoming).len();
     if arriving == 0 && thought_room(&incoming).is_empty() {
         return Ok(());
     }
-    let room = reads.survivors_room().await?;
+    let room = reads.survivors_room()?;
     let number = |key: &str| {
         room.held
             .get(key)

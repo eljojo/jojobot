@@ -1336,51 +1336,34 @@ impl DoltMemory {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Merge, MemoryError> {
-        // **Wrong by kind alone, before either side's existence is even
-        // asked.** A fold naming a session steps past the same three things
-        // any other memory write onto its handle would.
-        let kinds = self.own_kinds_in(tx).await?;
-        validate_write_subject_in(&kinds, folded)?;
-        validate_write_subject_in(&kinds, survivor)?;
-        if folded == survivor {
-            return Err(MemoryError::NothingToMerge {
-                attempted: folded.to_string(),
-            });
-        }
-        // **Rows only, deliberately** — a fold marks a stored row, and a
-        // build-supplied record has none to mark. The same exception
-        // `rename_entity`'s own existence check reads off.
-        let index = self.index(tx).await?;
-        // **Everything is decided before anything is written.** A fold writes
-        // rows in several tables, so a refusal discovered half-way through is
-        // the one outcome this must not produce. The sides are judged by the one
-        // function every store asks.
-        match jojobot_domain::memory::merge::refuses_merge_sides(folded, survivor, &index) {
-            Some(jojobot_domain::memory::merge::SideRefusal::Missing(side)) => {
-                let supplied = self.supplied.record_for(&side).is_some();
-                let nearest = if supplied {
-                    Vec::new()
-                } else {
-                    let known = self.extend_with_supplied(tx, index.clone()).await?;
-                    self.nearest(tx, &side, &known).await?
-                };
-                return Err(jojobot_domain::memory::merge::missing_side(
-                    &side, supplied, nearest,
-                ));
+        // **The admission is the claims State's**: the kinds and the sides, a
+        // document against a thing, the account and the guards over what the
+        // duplicate carries are decided in `prepare_merge`, before anything is
+        // written.
+        let seam = self.open_claims_seam().await?;
+        seam.settle()
+            .await
+            .map_err(|e| MemoryError::Store(e.to_string()))?;
+        seam.settle_claims()
+            .await
+            .map_err(|e| MemoryError::Store(e.to_string()))?;
+        let request = jojobot_domain::log::claims::MergeRequest {
+            folded: folded.clone(),
+            survivor: survivor.clone(),
+            reason: reason.map(str::to_string),
+            day: date,
+            caller: caller.clone(),
+        };
+        match seam.read_claims(|state| {
+            jojobot_domain::log::claims::prepare_merge(state, &state.declared_types(), &request)
+        }) {
+            Ok(_) => {}
+            Err(jojobot_domain::log::claims::Declined::Refused(refused)) => return Err(refused),
+            Err(blocked) => {
+                return Err(MemoryError::Store(format!(
+                    "a merge was blocked, which no merge is: {blocked:?}"
+                )));
             }
-            Some(jojobot_domain::memory::merge::SideRefusal::Refused(refused)) => {
-                return Err(refused);
-            }
-            None => {}
-        }
-        // **A document merges only into another document**, decided before
-        // anything is written.
-        if let Some(refused) =
-            jojobot_domain::memory::document::refuses_a_merge_of_a_document_and_a_thing(
-                folded, survivor,
-            )
-        {
-            return Err(refused);
         }
         let account = merge_account(folded, survivor, reason, date)?;
         let standing = standing_of(&account);
@@ -1392,26 +1375,6 @@ impl DoltMemory {
         let (folded_key, folded_handle) = self.resolve(tx, folded).await?.expect("checked above");
         let (survivor_key, survivor_handle) =
             self.resolve(tx, survivor).await?.expect("checked above");
-
-        // **The guards of a fold run in the one order the domain keeps**, over
-        // what this store reads inside this transaction, so no write can land
-        // between a question and the move.
-        jojobot_domain::memory::merge::refuses_merge_guards(
-            &jojobot_domain::memory::merge::Fold {
-                caller,
-                folded: &folded_handle,
-                survivor: &survivor_handle,
-                survivor_named: survivor,
-            },
-            &mut DoltFoldReads {
-                store: self,
-                tx,
-                folded_key: &folded_key,
-                survivor_key: &survivor_key,
-                survivor_handle: &survivor_handle,
-            },
-        )
-        .await?;
 
         // **The numbered collections the fold reaches, read before it writes**,
         // and what the survivor held, for the floor of its kind.
@@ -4430,87 +4393,6 @@ fn validate_new_entity(new: &NewEntity) -> Result<(), MemoryError> {
         new.crm.as_deref(),
         new.parent.as_ref(),
     )
-}
-
-/// **What this store reads to judge a fold**, inside the fold's transaction.
-struct DoltFoldReads<'a, 'tx> {
-    store: &'a DoltMemory,
-    tx: &'a mut Transaction<'tx, MySql>,
-    folded_key: &'a EntityId,
-    survivor_key: &'a EntityId,
-    survivor_handle: &'a EntityId,
-}
-
-#[async_trait]
-impl jojobot_domain::memory::merge::MergeReads for DoltFoldReads<'_, '_> {
-    async fn carried(&mut self) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
-        let carried = self.store.held_by(self.tx, self.folded_key).await?;
-        self.store.with_manager_rendered(self.tx, &carried).await
-    }
-
-    async fn written_keys(&mut self) -> Result<std::collections::BTreeSet<String>, MemoryError> {
-        let writes = self.store.writes_on(self.tx, self.folded_key).await?;
-        Ok(writes
-            .into_iter()
-            .filter(|write| write.status == jojobot_domain::memory::FactStatus::Active)
-            .map(|write| write.key)
-            .collect())
-    }
-
-    async fn lineage(
-        &mut self,
-        named: Option<EntityId>,
-    ) -> Result<jojobot_domain::memory::Lineage, MemoryError> {
-        self.store
-            .lineage_in(self.tx, self.survivor_handle, named)
-            .await
-    }
-
-    async fn lineage_of(
-        &mut self,
-        subject: &EntityId,
-    ) -> Result<jojobot_domain::memory::Lineage, MemoryError> {
-        self.store.lineage_in(self.tx, subject, None).await
-    }
-
-    async fn chain_above_survivor(&mut self) -> Result<Vec<EntityId>, MemoryError> {
-        self.store
-            .chain_above_in(self.tx, self.survivor_handle)
-            .await
-    }
-
-    async fn incoming(&mut self) -> Result<Vec<Fact>, MemoryError> {
-        let mut claims = self.store.facts_of(self.tx, self.folded_key).await?;
-        // **Read against the survivor**: the duplicate's claims are thoughts of the
-        // survivor's only if the survivor's bot wrote them, whoever wrote them on
-        // the duplicate.
-        for claim in &mut claims {
-            if jojobot_domain::memory::authorship::is_connection(claim.edge.as_ref()) {
-                // **Asked where the claim is stored**: one an earlier merge brought
-                // here is served at an id the duplicate's key holds no writes under.
-                let served = FactAddress::new(self.folded_key.clone(), claim.id.clone());
-                let at = self
-                    .store
-                    .stored_address_of(self.tx, &served)
-                    .await?
-                    .unwrap_or(served);
-                claim.written_by_another = self
-                    .store
-                    .another_bots_claim(self.tx, &at.home, &at.local, self.survivor_key)
-                    .await?;
-            }
-        }
-        Ok(claims)
-    }
-
-    async fn survivors_room(
-        &mut self,
-    ) -> Result<jojobot_domain::memory::merge::SurvivorRoom, MemoryError> {
-        Ok(jojobot_domain::memory::merge::SurvivorRoom {
-            held: self.store.held_by(self.tx, self.survivor_key).await?,
-            claims: self.store.facts_of(self.tx, self.survivor_key).await?,
-        })
-    }
 }
 
 #[async_trait]
