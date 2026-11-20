@@ -17,7 +17,7 @@ pub struct ServedInIdTextOrder(pub Arc<dyn Memory>);
     forward_memory,
     via = 0,
     required_only,
-    also(add_entity_with_first_claim, update_entity_with_claim)
+    also(add_entity_with_first_claim, update_entity_with_claim, claims_lender)
 )]
 impl Memory for ServedInIdTextOrder {
     async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
