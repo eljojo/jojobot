@@ -6795,6 +6795,12 @@ impl Memory for DoltMemory {
         if let Some(effective) = &effective {
             entity_events::emit_type_declared(effective, &self.clock, self.journal(), None)?;
         }
+        let row_origin = if origin == Origin::Declared && held_origin == Some(Origin::Shipped) {
+            Origin::Shipped
+        } else {
+            origin
+        };
+        entity_events::emit_kind_object(token, Some(row_origin), self.journal())?;
         entity_events::commit_kind_write(tx, token, &self.clock).await?;
         Ok(changed)
     }
@@ -6826,6 +6832,7 @@ impl Memory for DoltMemory {
                 .map_err(store)?;
             // The rows hold no declaration of the kind from here on.
             entity_events::emit_type_withdrawn(token, &self.clock, self.journal(), None)?;
+            entity_events::emit_kind_object(token, None, self.journal())?;
         }
         entity_events::commit_kind_write(tx, token, &self.clock).await?;
         Ok(())

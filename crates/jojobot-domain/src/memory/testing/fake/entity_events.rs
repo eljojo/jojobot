@@ -115,6 +115,17 @@ impl InMemoryMemory {
         }
     }
 
+    /// **Make the claims State hold a kind object for each kind the rows hold**, as
+    /// the boot's reconcile does for a real store, so a read of the State and a read
+    /// of the rows agree.
+    pub(super) fn sync_kind_objects(&self) {
+        let held = self.kinds.lock().unwrap().clone();
+        let mut claims = self.claims.lock().expect("fake mutex poisoned");
+        for event in crate::log::claims::import::kind_objects_of(&claims, &held) {
+            claims.apply(&event);
+        }
+    }
+
     /// **Emit the claims event of reclaiming `kind`**, whose rows now hold no
     /// declaration. The choice is the domain's (`type_withdrawal_events`): one
     /// withdrawal when the State holds a declaration for the kind, and none when

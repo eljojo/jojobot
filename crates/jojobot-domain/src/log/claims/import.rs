@@ -302,6 +302,158 @@ pub fn reconcile_supply_list(
     events
 }
 
+/// **The identity of a kind's object in the log**: the supply identity of the
+/// text `kind:<token>`. It is never bound to an address.
+pub fn kind_identity(token: &str) -> ObjectId {
+    supply_identity(&format!("kind:{token}"))
+}
+
+fn kind_body(token: &str, origin: Origin, archived: bool) -> ObjectBody {
+    ObjectBody {
+        kind: KindId(super::KIND_OBJECT.to_string()),
+        parent: None,
+        name: token.to_string(),
+        source: String::new(),
+        aliases: Vec::new(),
+        boot: None,
+        metadata: BTreeMap::from([(
+            super::KIND_ORIGIN_KEY.to_string(),
+            origin.as_token().to_string(),
+        )]),
+        archived,
+        bound_to: None,
+    }
+}
+
+/// **The events a boot appends so the State holds an object for each kind.** Each
+/// shipped kind the State lacks, or holds archived, gets a live object. A shipped
+/// kind the build stopped shipping has its object archived, never deleted, so what
+/// wears it stays readable (rule 508). `stored` is the kind table, read once: it
+/// counts only while the State holds no kind object at all, and then every
+/// caller's kind in it is created too. A list the State already holds gives no event.
+pub fn reconcile_kinds(
+    state: &State,
+    ships: &[&str],
+    stored: &[(String, Origin)],
+) -> Vec<Event<ClaimEvent>> {
+    let first = state.kind_objects().next().is_none();
+    let mut wanted: BTreeMap<&str, Origin> = ships
+        .iter()
+        .map(|token| (*token, Origin::Shipped))
+        .collect();
+    if first {
+        for (token, origin) in stored {
+            if *origin == Origin::Declared {
+                wanted.entry(token.as_str()).or_insert(Origin::Declared);
+            }
+        }
+    }
+    let mut events = Vec::new();
+    for (token, origin) in &wanted {
+        let identity = kind_identity(token);
+        match state.object(&identity) {
+            None => events.push(plain(ClaimEvent::ObjectCreated {
+                object: identity,
+                body: kind_body(token, *origin, false),
+            })),
+            Some(body) if body.archived => events.push(plain(ClaimEvent::ObjectRevised {
+                object: identity,
+                body: kind_body(token, *origin, false),
+            })),
+            Some(_) => {}
+        }
+    }
+    for (token, body) in state.kind_objects() {
+        let shipped = body
+            .metadata
+            .get(super::KIND_ORIGIN_KEY)
+            .map(String::as_str)
+            == Some(Origin::Shipped.as_token());
+        if shipped && !body.archived && !wanted.contains_key(token) {
+            events.push(plain(ClaimEvent::ObjectRevised {
+                object: kind_identity(token),
+                body: kind_body(token, Origin::Shipped, true),
+            }));
+        }
+    }
+    events
+}
+
+/// **The events one kind write leaves in the State's kind objects.** `held` is the
+/// origin the kind's row holds after the write, or `None` once the row is gone. A State
+/// that holds no kind object yet gets none: the boot's reconcile reads the table then.
+pub fn kind_object_events(
+    state: &State,
+    token: &str,
+    held: Option<Origin>,
+) -> Vec<Event<ClaimEvent>> {
+    if state.kind_objects().next().is_none() {
+        return Vec::new();
+    }
+    let identity = kind_identity(token);
+    let current = state.object(&identity);
+    match (held, current) {
+        (Some(origin), None) => vec![plain(ClaimEvent::ObjectCreated {
+            object: identity,
+            body: kind_body(token, origin, false),
+        })],
+        (Some(origin), Some(body))
+            if body.archived
+                || body
+                    .metadata
+                    .get(super::KIND_ORIGIN_KEY)
+                    .map(String::as_str)
+                    != Some(origin.as_token()) =>
+        {
+            vec![plain(ClaimEvent::ObjectRevised {
+                object: identity,
+                body: kind_body(token, origin, false),
+            })]
+        }
+        (None, Some(body)) if !body.archived => {
+            let mut archived = body.clone();
+            archived.archived = true;
+            vec![plain(ClaimEvent::ObjectRevised {
+                object: identity,
+                body: archived,
+            })]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// **The events that make the State's kind objects exactly `held`**, for a store double
+/// whose kinds change after its boot: each kind missing is created, a live object of
+/// a kind no longer held is archived, an archived one held again is made live.
+pub fn kind_objects_of(state: &State, held: &[(String, Origin)]) -> Vec<Event<ClaimEvent>> {
+    let mut events = Vec::new();
+    for (token, origin) in held {
+        let identity = kind_identity(token);
+        match state.object(&identity) {
+            Some(body)
+                if !body.archived
+                    && body
+                        .metadata
+                        .get(super::KIND_ORIGIN_KEY)
+                        .map(String::as_str)
+                        == Some(origin.as_token()) => {}
+            _ => events.push(plain(ClaimEvent::ObjectRevised {
+                object: identity.clone(),
+                body: kind_body(token, *origin, false),
+            })),
+        }
+    }
+    for (token, body) in state.kind_objects() {
+        if !body.archived && !held.iter().any(|(held, _)| held == token) {
+            events.push(plain(ClaimEvent::ObjectRevised {
+                object: kind_identity(token),
+                body: kind_body(token, Origin::Shipped, true),
+            }));
+        }
+    }
+    events
+}
+
 /// **The declarations a later boot appends so the State holds what the build ships.**
 /// A release can change a shipped kind or type, and no import runs for it. Each
 /// shipped declaration the State does not hold as it is, or does not hold at all,

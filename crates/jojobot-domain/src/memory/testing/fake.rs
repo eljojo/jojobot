@@ -384,6 +384,7 @@ impl InMemoryMemory {
             .iter()
             .map(|token| (token.to_string(), crate::memory::types::Origin::Shipped))
             .collect();
+        fake.sync_kind_objects();
         fake
     }
 
@@ -392,6 +393,7 @@ impl InMemoryMemory {
     /// with `declared_kinds` and puts them back with this.
     pub fn set_kinds(&self, held: Vec<(String, crate::memory::types::Origin)>) {
         *self.kinds.lock().unwrap() = held;
+        self.sync_kind_objects();
     }
 
     /// **The kinds this store declares**, which its admission asks rather than
@@ -5780,13 +5782,17 @@ impl Memory for InMemoryMemory {
             },
         );
         self.emit_type_declaration(&held.normalized(), None);
+        self.sync_kind_objects();
         Ok(self.kind_state(token) != before)
     }
 
     async fn declared_kinds(
         &self,
     ) -> Result<Vec<(String, crate::memory::types::Origin)>, MemoryError> {
-        Ok(self.kinds.lock().unwrap().clone())
+        // Ordered by token, as the real store's table is read.
+        let mut held = self.kinds.lock().unwrap().clone();
+        held.sort();
+        Ok(held)
     }
     async fn reclaim_kind(&self, token: &str) -> Result<(), MemoryError> {
         use crate::memory::types::Origin;
@@ -5817,6 +5823,7 @@ impl Memory for InMemoryMemory {
             .expect("fake mutex poisoned")
             .retain(|t| t.name != token);
         self.emit_type_withdrawal(token);
+        self.sync_kind_objects();
         Ok(())
     }
 }

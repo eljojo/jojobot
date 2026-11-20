@@ -63,6 +63,27 @@ pub(super) fn emit_type_declared(
     crate::writer::sql::emit(events).map_err(store)
 }
 
+/// **Emit the change one kind write made to the State's kind objects**: the origin the
+/// row holds after the write, or `None` once it is gone. A bare store emits nothing.
+pub(super) fn emit_kind_object(
+    token: &str,
+    held: Option<Origin>,
+    journal: Journal,
+) -> Result<(), MemoryError> {
+    if !journal.takes_part()? {
+        return Ok(());
+    }
+    let Some(events) = crate::writer::sql::read_claims(|state| {
+        jojobot_domain::log::claims::import::kind_object_events(state, token, held)
+    }) else {
+        return Err(store(not_open()));
+    };
+    if events.is_empty() {
+        return Ok(());
+    }
+    crate::writer::sql::emit(events).map_err(store)
+}
+
 /// **Commit a kind writer's transaction.** A kind writer commits natively, which
 /// seals nothing, so a transaction that emitted goes through the request commit
 /// that seals its events into the batch. One that emitted nothing (a seed, a

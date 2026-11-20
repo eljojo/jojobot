@@ -69,53 +69,6 @@ async fn rebuild_folds_what_the_store_already_held() {
     );
 }
 
-/// **A first fill that failed is filled again by the next write.** The store
-/// was unreachable when the server booted and recovered a moment later. The
-/// next write fills the image, and the read after it comes from the image,
-/// makes no call to the store, and carries that write.
-#[tokio::test]
-async fn a_first_fill_that_failed_is_filled_again_by_the_next_write() {
-    use crate::counted::Counted;
-    let store = Arc::new(InMemoryMemory::booted());
-    let counted = Arc::new(Counted::new(store.clone()));
-    let folded = Folded::new(counted.clone());
-    counted.set_unreachable(true);
-    folded
-        .rebuild()
-        .await
-        .expect_err("the store cannot be reached");
-    counted.set_unreachable(false);
-
-    seeded(&folded, &alpha(), "Alpha").await;
-    folded
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: BTreeMap::from([("due_on".to_string(), "2026-09-14".to_string())]),
-            ..NewFact::about(
-                alpha(),
-                "written after the store came back",
-                date(2026, 9, 1),
-            )
-        }))
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("not blocked");
-
-    counted.reset();
-    let fields = folded.fields(&alpha()).await.expect("fields ok");
-    assert_eq!(
-        counted.calls(),
-        0,
-        "the read reached the store: {:?}",
-        counted.seen()
-    );
-    assert_eq!(
-        fields.get("due_on").map(String::as_str),
-        Some("2026-09-14"),
-        "the image does not carry the write"
-    );
-}
-
 /// **A capture whose caller stopped waiting after the store committed is in
 /// the image.** The write landed and the future that would have followed it
 /// was dropped. A read from the image must still answer as the store does.

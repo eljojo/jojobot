@@ -1317,8 +1317,8 @@ async fn claims_reconcile_declares_a_shipped_kind_the_build_changed() {
     };
     assert_eq!(
         run(earlier.clone()).await,
-        build.len(),
-        "the first boot declares every shipped kind"
+        2 * build.len(),
+        "the first boot declares every shipped kind and makes its kind object"
     );
     assert_eq!(run(earlier).await, 0, "the same list appends nothing");
     assert_eq!(
@@ -1733,8 +1733,24 @@ async fn claims_reconcile_withdraws_a_shipped_kind_the_build_stopped_shipping() 
     };
     run(earlier).await;
     let withdrawn = run(now.clone()).await;
-    assert_eq!(withdrawn, 1, "only the kind nothing wears is withdrawn");
+    assert_eq!(
+        withdrawn, 2,
+        "the kind nothing wears is withdrawn, and the dropped shipped kind's object is archived"
+    );
     let state = State::replay(logged(&pool).await.iter());
+    assert!(
+        state
+            .kind_objects()
+            .any(|(token, body)| token == "person" && body.archived),
+        "a kind the build stopped shipping keeps its object, archived (rule 508)"
+    );
+    assert!(
+        !state
+            .declared_kinds()
+            .iter()
+            .any(|(token, _)| token == "person"),
+        "an archived kind object is not a declared kind"
+    );
     assert_eq!(
         state.declared(&ObjectId("dobro".into())),
         None,

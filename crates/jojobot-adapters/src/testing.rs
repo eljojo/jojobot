@@ -458,12 +458,18 @@ pub async fn import_claims_supplying(
         .filter(|declaration| names.contains(&declaration.name))
         .collect();
     let now = jiff::Timestamp::now();
-    crate::claims_import::reconcile_supply_list_once(
+    let stored_kinds = jojobot_domain::memory::Memory::declared_kinds(
+        &crate::dolt::memory::DoltMemory::open(pool.clone()),
+    )
+    .await
+    .expect("the kinds read");
+    crate::claims_import::reconcile_with_kind_table(
         &crate::writer::Writer::default(),
         pool,
         supplied,
         &shipped,
         &names,
+        &stored_kinds,
         now,
         now.to_zoned(jiff::tz::TimeZone::UTC).date(),
     )

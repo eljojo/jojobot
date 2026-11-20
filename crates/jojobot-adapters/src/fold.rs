@@ -28,8 +28,8 @@ mod uncertain;
 
 use crate::writer::owned;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use jiff::civil::Date;
@@ -62,12 +62,6 @@ pub struct Folded {
     /// failed, or a refresh that failed, leaves no image, and this is what tells
     /// the next write to fill it again.
     wanted: Arc<AtomicBool>,
-    /// **The kinds the store declares, the one read the fold keeps beside the
-    /// claims State**: about two dozen rows (token and origin) and the set built
-    /// from them, which every admission asks. Read when the fold fills and again
-    /// when a kind is written. It moves into the State when 9.3.5 makes kinds
-    /// events. `None` until the first fill, and while the image is not held.
-    kinds: Arc<RwLock<Option<HeldKinds>>>,
     /// **Set while the boot's repair passes write, before the claims import.** The
     /// log holds no State then, so a refresh after such a write reads the store, as
     /// every refresh did. TEMPORARY(9.3.10), architect #f9 item 3, rule 682: the
@@ -80,21 +74,6 @@ pub struct Folded {
     ///
     /// [`write_summary`]: Memory::write_summary
     generation: Arc<AtomicU64>,
-}
-
-/// The kinds the store declares, as rows and as the set every admission asks.
-struct HeldKinds {
-    rows: Vec<(String, types::Origin)>,
-    set: jojobot_domain::memory::kinds::KindSet,
-}
-
-impl HeldKinds {
-    fn of(rows: Vec<(String, types::Origin)>) -> Self {
-        HeldKinds {
-            set: jojobot_domain::memory::kinds::KindSet::new(rows.clone()),
-            rows,
-        }
-    }
 }
 
 /// **Why a refresh got no answer from the claims State.**
@@ -118,7 +97,6 @@ impl Folded {
             inner,
             filled: Arc::new(AtomicBool::new(false)),
             wanted: Arc::new(AtomicBool::new(false)),
-            kinds: Arc::new(RwLock::new(None)),
             before_the_import: Arc::new(AtomicBool::new(false)),
             generation: Arc::new(AtomicU64::new(0)),
         }
@@ -192,8 +170,8 @@ impl Folded {
         self.writer.clone()
     }
 
-    /// Fill the fold — the boot path: read the kinds the store declares and mark the
-    /// fold filled. Returns how many things the claims State lists, or none while it
+    /// Fill the fold — the boot path: mark the fold filled, so reads answer from the
+    /// claims State. Returns how many things the claims State lists, or none while it
     /// holds no State.
     pub async fn rebuild(&self) -> Result<usize, MemoryError> {
         let this = self.clone();
@@ -212,64 +190,32 @@ impl Folded {
             .await
     }
 
-    /// The read behind [`rebuild`](Folded::rebuild), for a caller that already
-    /// runs in the writer task. A failure leaves the fold unfilled.
+    /// The fill behind [`rebuild`](Folded::rebuild), for a caller that already runs in
+    /// the writer task. It reads nothing from the store.
     async fn fill(&self) -> Result<usize, MemoryError> {
-        let filled = crate::writer::sql::reading(Box::pin(self.inner.declared_kinds())).await;
-        match filled {
-            Ok(kinds) => {
-                let held = self
-                    .claims(|state| state.stored_listing().len())
-                    .unwrap_or(0);
-                *self.kinds.write().expect("kinds lock") = Some(HeldKinds::of(kinds));
-                self.filled.store(true, Ordering::SeqCst);
-                self.generation.fetch_add(1, Ordering::SeqCst);
-                self.publish_things(Vec::new(), true);
-                Ok(held)
-            }
-            Err(e) => {
-                if !self.writer.rail_uncertain("memory") {
-                    self.filled.store(false, Ordering::SeqCst);
-                    self.generation.fetch_add(1, Ordering::SeqCst);
-                }
-                self.publish_things(Vec::new(), true);
-                Err(e)
-            }
-        }
+        let held = self
+            .claims(|state| state.stored_listing().len())
+            .unwrap_or(0);
+        self.filled.store(true, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.publish_things(Vec::new(), true);
+        Ok(held)
     }
 
     /// **The set of kinds every admission asks**, while the fold holds an image;
     /// `None` sends the read to the store.
     fn held_kind_set(&self) -> Option<jojobot_domain::memory::kinds::KindSet> {
-        self.held()?;
-        self.kinds
-            .read()
-            .expect("kinds lock")
-            .as_ref()
-            .map(|held| held.set.clone())
+        self.held_kinds()
+            .map(jojobot_domain::memory::kinds::KindSet::new)
     }
 
-    /// **Read the kinds again after a kind was written**, and nothing else: the
-    /// claims State serves every read, so no thing is read again.
-    async fn refresh_kinds(&self) -> Result<(), MemoryError> {
-        if !self.wanted.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        match self.inner.declared_kinds().await {
-            Ok(rows) => {
-                *self.kinds.write().expect("kinds lock") = Some(HeldKinds::of(rows));
-                self.generation.fetch_add(1, Ordering::SeqCst);
-                Ok(())
-            }
-            Err(failed) => {
-                // **No kind set is held after a failed read**: the set held is the one
-                // from before the write, and a read admitted by it would refuse the kind
-                // just written. With none held, the reads that need it go to the store.
-                *self.kinds.write().expect("kinds lock") = None;
-                self.generation.fetch_add(1, Ordering::SeqCst);
-                Err(failed)
-            }
-        }
+    /// **The kinds the claims State holds an object for**, while the fold holds an
+    /// image. `None` sends the read to the store: no image, no State to read, or a
+    /// State the boot's reconcile has not filled with kinds yet.
+    fn held_kinds(&self) -> Option<Vec<(String, types::Origin)>> {
+        self.held()?;
+        let kinds = self.claims(|state| state.declared_kinds()).ok()?;
+        (!kinds.is_empty()).then_some(kinds)
     }
 
     /// Answer when the fold is filled; `None` sends the read to the store.
@@ -1890,11 +1836,9 @@ impl Memory for Folded {
         );
         self.scoped(async {
             let changed = self.inner.declare_kind(token, origin, fields).await?;
-            // **The kinds are read again only when the store holds something
-            // different.** The seed declares every shipped kind at every start, and
-            // a declaration that left the store as it was folds nothing differently.
+            // The change signal moves when the kinds do; the State holds the kind object.
             if changed {
-                Self::follow("declare_kind", self.refresh_kinds().await);
+                self.generation.fetch_add(1, Ordering::SeqCst);
             }
             Ok(changed)
         })
@@ -1903,14 +1847,7 @@ impl Memory for Folded {
 
     async fn declared_kinds(&self) -> Result<Vec<(String, types::Origin)>, MemoryError> {
         self.readable()?;
-        let held = self.held().and_then(|()| {
-            self.kinds
-                .read()
-                .expect("kinds lock")
-                .as_ref()
-                .map(|held| held.rows.clone())
-        });
-        match held {
+        match self.held_kinds() {
             Some(kinds) => Ok(kinds),
             None => self.inner.declared_kinds().await,
         }
@@ -1928,7 +1865,7 @@ impl Memory for Folded {
         );
         self.scoped(async {
             self.inner.reclaim_kind(token).await?;
-            Self::follow("reclaim_kind", self.refresh_kinds().await);
+            self.generation.fetch_add(1, Ordering::SeqCst);
             Ok(())
         })
         .await

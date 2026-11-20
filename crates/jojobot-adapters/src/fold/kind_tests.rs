@@ -33,11 +33,9 @@ async fn a_fold_reads_a_kind_its_store_declares_and_refuses_one_it_does_not() {
     );
 }
 
-/// **A kind declaration refreshes the kinds the fold holds and reads no thing
-/// again.** The kinds are the one read the fold keeps beside the claims State: about
-/// two dozen rows, read again when a kind is written. A refill of every thing, as a
-/// declaration made before the State served the reads, would show as a read of the
-/// listing or of a document.
+/// **A kind declaration reads no thing again**, and the fold answers the kind it
+/// just declared. A refill of every thing, as a declaration made before the State
+/// served the reads, would show as a read of the listing or of a document.
 #[tokio::test]
 async fn a_kind_declaration_refreshes_the_kinds_and_reads_no_thing_again() {
     let counted = Arc::new(crate::counted::Counted::new(Arc::new(
@@ -66,43 +64,32 @@ async fn a_kind_declaration_refreshes_the_kinds_and_reads_no_thing_again() {
     );
 }
 
-/// **A store whose kinds cannot be read again once it is told to.**
-struct KindsRereadFails {
-    inner: Arc<InMemoryMemory>,
-    fails: std::sync::atomic::AtomicBool,
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
-impl Memory for KindsRereadFails {
-    async fn declared_kinds(&self) -> Result<Vec<(String, Origin)>, MemoryError> {
-        if self.fails.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(MemoryError::Store("the kinds could not be read".into()));
-        }
-        self.inner.declared_kinds().await
-    }
-}
-
-/// **A kind written while the kinds cannot be read again leaves the fold holding
-/// none**, so a read that names the new kind goes to the store, which declares it.
-/// The set held from before the write would refuse the kind just written.
+/// **The fold answers the kinds from the State's kind objects and the store's
+/// table answers the same.** The differential case while both paths exist: a
+/// fold holding the State reads what the table under it holds, for the shipped
+/// kinds and for one a caller declared.
 #[tokio::test]
-async fn a_kind_written_while_the_kinds_cannot_be_read_again_is_not_refused() {
-    let store = Arc::new(KindsRereadFails {
-        inner: Arc::new(InMemoryMemory::booted()),
-        fails: std::sync::atomic::AtomicBool::new(false),
-    });
-    let folded = Folded::new(store.clone());
-    folded.rebuild().await.expect("the fold loads");
-    store.fails.store(true, std::sync::atomic::Ordering::SeqCst);
-    folded
+async fn the_kinds_the_state_holds_equal_the_kinds_the_table_holds() {
+    let store = Arc::new(InMemoryMemory::booted());
+    store
         .declare_kind("sloth", Origin::Declared, Vec::new())
         .await
-        .expect("a declaration that landed is not a failure");
-    let asked = folded
-        .referring_to(&EntityId("sloth:slow".to_string()))
-        .await;
+        .expect("the store declares its kind");
+    let folded = Folded::new(store.clone());
+    folded.rebuild().await.expect("the fold loads");
+    let from_state = folded
+        .claims(|state| state.declared_kinds())
+        .ok()
+        .expect("the fake lends its State");
+    let mut from_table = store.declared_kinds().await.expect("the table reads");
+    from_table.sort();
     assert!(
-        asked.is_ok(),
-        "the fold refused the kind just written, by the set held from before: {asked:?}"
+        from_state.len() > 25,
+        "the State holds the kinds: {from_state:?}"
+    );
+    assert_eq!(from_state, from_table);
+    assert_eq!(
+        folded.declared_kinds().await.expect("the fold answers"),
+        from_state
     );
 }

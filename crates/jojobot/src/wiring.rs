@@ -1558,7 +1558,11 @@ pub async fn reconcile_claims_supply(
     memory: &dyn Memory,
     clock: &Clock,
 ) -> Result<usize, jojobot_adapters::claims_import::ClaimsImportError> {
-    jojobot_adapters::claims_import::reconcile_supply_list_once(
+    let stored_kinds = memory
+        .declared_kinds()
+        .await
+        .map_err(|e| jojobot_adapters::claims_import::ClaimsImportError::Store(e.to_string()))?;
+    jojobot_adapters::claims_import::reconcile_with_kind_table(
         writer,
         store.pool(),
         supplied,
@@ -1566,6 +1570,7 @@ pub async fn reconcile_claims_supply(
             jojobot_adapters::claims_import::ClaimsImportError::Store(e.to_string())
         })?,
         &shipped_names(),
+        &stored_kinds,
         clock.now(),
         the_day_of_this_boot(memory, clock).await,
     )

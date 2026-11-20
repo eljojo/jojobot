@@ -2534,3 +2534,70 @@ fn a_withdrawal_reads_the_build_s_names_apart_from_the_declarations_compared() {
         "a name the build ships is never withdrawn, whatever list the reconcile compared"
     );
 }
+
+fn replay_events(events: &[Event<ClaimEvent>]) -> State {
+    State::replay(events)
+}
+
+/// **The kinds a build ships become unbound objects, and a list the State holds
+/// again appends nothing.** The first reconcile also takes the kind table's caller
+/// kinds; a later one never reads the table.
+#[test]
+fn the_reconcile_makes_a_kind_object_of_each_shipped_kind_and_then_nothing() {
+    let table = vec![
+        ("person".to_string(), Origin::Shipped),
+        ("figurine".to_string(), Origin::Declared),
+    ];
+    let first = reconcile_kinds(&State::default(), &["person", "thing"], &table);
+    let state = replay_events(&first);
+    assert_eq!(
+        state.declared_kinds(),
+        vec![
+            ("figurine".to_string(), Origin::Declared),
+            ("person".to_string(), Origin::Shipped),
+            ("thing".to_string(), Origin::Shipped),
+        ]
+    );
+    assert_eq!(
+        state.resolve("kind:person"),
+        None,
+        "no address names a kind"
+    );
+    let again = reconcile_kinds(&state, &["person", "thing"], &[]);
+    assert!(again.is_empty(), "{again:?}");
+    let ignored_table = reconcile_kinds(
+        &state,
+        &["person", "thing"],
+        &[("later".to_string(), Origin::Declared)],
+    );
+    assert!(
+        ignored_table.is_empty(),
+        "the table counts once: {ignored_table:?}"
+    );
+}
+
+/// **A kind the build stops shipping is archived, not deleted, and a caller's kind
+/// stays** (rule 508). Shipped again, its object is live again.
+#[test]
+fn a_kind_the_build_stopped_shipping_is_archived_and_a_callers_stays() {
+    let table = vec![("figurine".to_string(), Origin::Declared)];
+    let mut held = reconcile_kinds(&State::default(), &["person", "thing"], &table);
+    let dropped = reconcile_kinds(&replay_events(&held), &["person"], &[]);
+    held.extend(dropped);
+    let state = replay_events(&held);
+    assert_eq!(
+        state.declared_kinds(),
+        vec![
+            ("figurine".to_string(), Origin::Declared),
+            ("person".to_string(), Origin::Shipped),
+        ]
+    );
+    assert!(
+        state
+            .kind_objects()
+            .any(|(token, body)| token == "thing" && body.archived),
+        "the object stays, archived"
+    );
+    held.extend(reconcile_kinds(&state, &["person", "thing"], &[]));
+    assert_eq!(replay_events(&held).declared_kinds().len(), 3);
+}

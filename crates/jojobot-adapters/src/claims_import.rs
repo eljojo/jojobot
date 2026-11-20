@@ -285,24 +285,53 @@ pub async fn reconcile_supply_list_once(
     at: Timestamp,
     day: jiff::civil::Date,
 ) -> Result<usize, ClaimsImportError> {
+    reconcile_with_kind_table(writer, pool, supplied, shipped, ships, &[], at, day).await
+}
+
+/// **[`reconcile_supply_list_once`], given the kind table's rows.** The rows are
+/// read once by the caller and count only while the State holds no kind object.
+#[allow(clippy::too_many_arguments)]
+pub async fn reconcile_with_kind_table(
+    writer: &Writer,
+    pool: &MySqlPool,
+    supplied: &Provisions,
+    shipped: &[DeclaredType],
+    ships: &[String],
+    stored_kinds: &[(String, jojobot_domain::memory::types::Origin)],
+    at: Timestamp,
+    day: jiff::civil::Date,
+) -> Result<usize, ClaimsImportError> {
+    let stored_kinds = stored_kinds.to_vec();
     refuse_two_records_with_one_first_handle(supplied)?;
     let (shipped, ships) = (shipped.to_vec(), ships.to_vec());
     let pool = sql::Pool::from(pool.clone());
     let owner = writer.clone();
     let supplied = crate::dolt::memory::import_rows::supplied_rows(supplied);
     writer
-        .run(
-            async move { reconcile_in_job(&owner, &pool, supplied, shipped, ships, at, day).await },
-        )
+        .run(async move {
+            reconcile_in_job(
+                &owner,
+                &pool,
+                supplied,
+                shipped,
+                ships,
+                stored_kinds,
+                at,
+                day,
+            )
+            .await
+        })
         .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn reconcile_in_job(
     writer: &Writer,
     pool: &sql::Pool,
     supplied: Vec<jojobot_domain::log::claims::import::SuppliedRow>,
     shipped: Vec<DeclaredType>,
     ships: Vec<String>,
+    stored_kinds: Vec<(String, jojobot_domain::memory::types::Origin)>,
     at: Timestamp,
     day: jiff::civil::Date,
 ) -> Result<usize, ClaimsImportError> {
@@ -352,6 +381,15 @@ async fn reconcile_in_job(
         );
     }
     events.extend(removed.events);
+    let shipped_kinds: Vec<&str> = jojobot_domain::memory::kinds::SHIPPED
+        .into_iter()
+        .filter(|token| ships.iter().any(|name| name == token))
+        .collect();
+    events.extend(jojobot_domain::log::claims::import::reconcile_kinds(
+        &state,
+        &shipped_kinds,
+        &stored_kinds,
+    ));
     if events.is_empty() {
         return Ok(0);
     }

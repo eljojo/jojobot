@@ -75,6 +75,22 @@ pub enum FieldValue {
     Removed,
 }
 
+/// **The body kind of the object that stands for a kind.** It is not a shipped
+/// kind and no handle names such an object.
+pub const KIND_OBJECT: &str = "kind";
+
+/// The metadata key a kind object holds its origin under.
+pub const KIND_ORIGIN_KEY: &str = "origin";
+
+/// The origin a kind object records; one with none reads as a caller's, the weaker
+/// claim, as the kind table's reader does.
+fn kind_origin(body: &ObjectBody) -> crate::memory::types::Origin {
+    body.metadata
+        .get(KIND_ORIGIN_KEY)
+        .and_then(|token| crate::memory::types::Origin::of_token(token))
+        .unwrap_or(crate::memory::types::Origin::Declared)
+}
+
 /// **Everything an object is, complete when written.**
 #[derive(
     Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
@@ -1086,6 +1102,29 @@ impl State {
     /// Every name the State holds a declaration for.
     pub fn declared_names(&self) -> impl Iterator<Item = &ObjectId> {
         self.declarations.keys()
+    }
+
+    /// **The kinds the State holds an object for**, one `(token, origin)` for each
+    /// kind object not archived, in token order. A kind object is an unbound object
+    /// of body kind [`KIND_OBJECT`], named by the token, with its origin in
+    /// metadata; no handle names it. An empty answer is a State no reconcile has
+    /// filled with kinds yet.
+    pub fn declared_kinds(&self) -> Vec<(String, crate::memory::types::Origin)> {
+        let mut kinds: Vec<_> = self
+            .kind_objects()
+            .filter(|(_, body)| !body.archived)
+            .map(|(token, body)| (token.to_string(), kind_origin(body)))
+            .collect();
+        kinds.sort();
+        kinds
+    }
+
+    /// **Every kind object, archived or not**, with its token.
+    pub fn kind_objects(&self) -> impl Iterator<Item = (&str, &ObjectBody)> {
+        self.objects
+            .values()
+            .filter(|body| body.kind.0 == KIND_OBJECT)
+            .map(|body| (body.name.as_str(), body))
     }
 
     /// Whether any object, archived or not, is of this kind.
