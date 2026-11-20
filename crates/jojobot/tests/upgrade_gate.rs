@@ -2093,9 +2093,10 @@ async fn assert_the_log_alone_answers_the_old_ledger(
 
 /// **A lease on a role object survives a restart, and a renewal past the renewal
 /// age keeps its moment in the heartbeat home instead of adding a write.** The store is left as
-/// the previous steps made it, the moment on the role object is aged to ten
-/// minutes ago with the binary stopped, and the current binary boots over it. The
-/// holder is read back, and the holder's next write renews:
+/// the previous steps made it: the holder's calls there renewed the lease, so the
+/// moment lives in the heartbeat home and the claim's write holds an older one. Both
+/// are aged to ten minutes ago with the binary stopped, and the current binary boots
+/// over it. The holder is read back, and the holder's next write renews:
 /// the moment is new and the key still holds the writes it had.
 async fn assert_a_claim_shaped_lease_renews_in_place(
     state_dir: &std::path::Path,
@@ -2113,6 +2114,8 @@ async fn assert_a_claim_shaped_lease_renews_in_place(
         .arg("-q")
         .arg(format!(
             "UPDATE field_write SET value = '{aged}' WHERE `key` = 'claimed_at' AND entity = \
+             (SELECT COALESCE(badge, id) FROM entity WHERE id = 'role:upgrade-fixture-holder'); \
+             UPDATE role_lease_heartbeat SET moment = '{aged}' WHERE role = \
              (SELECT COALESCE(badge, id) FROM entity WHERE id = 'role:upgrade-fixture-holder')"
         ))
         .current_dir(&database_dir)
