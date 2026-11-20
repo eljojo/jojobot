@@ -130,6 +130,9 @@ async fn every_read_a_stored_merge_loop_touches_is_answered_as_damage_a_person_r
         .await
         .expect("the loop's claim map lands");
     }
+    // The binary refuses a store that holds rows and no claims import: the earlier build's
+    // import is done here, as that build did on its first boot.
+    jojobot_adapters::testing::import_claims_now(seeding_server.pool()).await;
     seeding_server.stop().await;
     kinds::load_shipped();
 

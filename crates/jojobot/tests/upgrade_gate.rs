@@ -554,7 +554,7 @@ async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
 /// **A fixture directory, restored into a store of this case's own, and aged**
 /// by `earlier_hours` before the gate moves the moments it pins. The recording's
 /// claims-era log is removed first (see
-/// [`leave_the_claims_import_to_the_head_boot`]), so the head boot meets the store
+/// [`import_the_claims_before_the_head_boot`]), so the head boot meets the store
 /// every case was written for: rows the claims import has not read.
 async fn restore_a_fixture_recorded_earlier(
     fixture_dir: &str,
@@ -634,7 +634,7 @@ async fn restore_a_fixture_as(
     // boot only when that import has not run, so the log is removed here, after the
     // check above and before anything is planted.
     if !keep_the_log {
-        leave_the_claims_import_to_the_head_boot(restoring.pool()).await;
+        import_the_claims_before_the_head_boot(restoring.pool()).await;
     }
     // **The recording is aged before the gate pins anything.** The moments a case
     // compares against the clock are the three the edits below set, each to a
@@ -4160,11 +4160,13 @@ async fn rows_classed_own_before_the_switch_still_reach_their_things_after_it_ov
     drop(scratch);
 }
 
-/// **A case that plants rows below the surface needs the head boot to import them.**
+/// **A case that plants rows below the surface needs them imported before the head boot.**
 /// The recording is 9.3.3's, whose log already holds a completed claims import, so
 /// rows planted afterwards are never read into the State and the served surface
-/// does not know them. This removes the log's batches and snapshots and keeps its
-/// identity row, so the head boot imports the store as the planted rows leave it.
+/// does not know them. This removes the log's batches and snapshots, keeps its
+/// identity row and imports the store as the planted rows leave it. **The head boot does
+/// not import**: it refuses a store that holds memory rows and no import, so the import
+/// runs here, as the 9.3.3 build ran it on its first boot.
 /// Only the case that restores with the log kept (see
 /// [`restore_a_fixture_keeping_the_log`]) leaves it alone: it measures the upgrade a
 /// deployed 9.3.3 store takes. The same removal is in `boot_measures.rs`.
@@ -4173,7 +4175,7 @@ async fn rows_classed_own_before_the_switch_still_reach_their_things_after_it_ov
 /// removed with the batches it summarises, because a snapshot left behind names a batch the
 /// log no longer holds and the boot refuses it with a warning. A store that lost its batches
 /// and kept its snapshot is a different case, and nothing here covers it.
-pub(crate) async fn leave_the_claims_import_to_the_head_boot(pool: &sqlx::MySqlPool) {
+pub(crate) async fn import_the_claims_before_the_head_boot(pool: &sqlx::MySqlPool) {
     sqlx::query("DELETE FROM event_log WHERE slot <> 'validity'")
         .execute(pool)
         .await
@@ -4181,6 +4183,18 @@ pub(crate) async fn leave_the_claims_import_to_the_head_boot(pool: &sqlx::MySqlP
     // **The snapshot sits in a table of its own**, and one left behind names a batch the log no
     // longer holds, which the next boot refuses and warns about.
     remove_the_snapshot_table_rows(pool).await;
+    // The head's schema first, as the boot applies it before it reads a row.
+    jojobot_adapters::dolt::migrate::run(pool)
+        .await
+        .expect("the head schema applies");
+    jojobot_adapters::claims_import::import_claims_once(
+        &jojobot_adapters::writer::Writer::default(),
+        pool,
+        &jojobot_mcp::provisions(),
+        jiff::Timestamp::now(),
+    )
+    .await
+    .expect("the planted rows are imported");
 }
 
 /// **Remove the rows of the snapshot table.** A store a build with the snapshot table has
@@ -4625,7 +4639,7 @@ async fn a_lost_link_table_is_rebuilt(fixture_dir: &str, label: &str) {
     // The rebuild is a pass of the boots before the claims import is done: after
     // it no boot rewrites a claims row by SQL. The second boot is therefore one
     // before the import, on the store as the first boot left it.
-    leave_the_claims_import_to_the_head_boot(editing.pool()).await;
+    import_the_claims_before_the_head_boot(editing.pool()).await;
     editing.stop().await;
 
     let second = boot_current_expecting(

@@ -647,6 +647,29 @@ pub async fn boot_store_observed(
         tracing::error!("{line}");
         anyhow::anyhow!("{line}")
     })?;
+    // **A store that holds memory rows and no claims import is refused.** Production
+    // imported its memory at 9.3.3 and a fresh store holds no rows, so this is a store
+    // no build of this line has served. Serving it would give a State with no history.
+    if !import_done
+        && jojobot_adapters::claims_import::memory_rows_held(store.pool())
+            .await
+            .map_err(|why| {
+                let line = claims_import_failure(&why);
+                tracing::error!("{line}");
+                anyhow::anyhow!("{line}")
+            })?
+    {
+        let line = format!(
+            "STORE HOLDS MEMORY ROWS AND NO CLAIMS IMPORT — the store at {} has things or \
+             claims in its memory tables and no claims import in its log, so no build of this \
+             line has served it and this build will not import it. Nothing was changed. Start \
+             this build over a store a 9.3.3 or later build served: restore a store a 9.3.3 or \
+             later build served.",
+            dir.display()
+        );
+        tracing::error!("{line}");
+        anyhow::bail!("{line}");
+    }
     let badging = DoltMemory::open(store.pool().clone());
     if !import_done {
         match timed("badge-the-unbadged", badging.badge_the_unbadged()).await {

@@ -1053,7 +1053,7 @@ async fn a_second_boot_keeps_the_store(label: &str, settled: &str, replay: bool)
             .execute(store.pool())
             .await
             .expect("the interrupted repair has no marker");
-        leave_the_claims_import_to_the_head_boot(store.pool()).await;
+        import_the_claims_before_the_head_boot(store.pool()).await;
         store.stop().await;
         let repeated =
             boot_current(&restored.state_dir, restored.store_port, &restored.git_ref).await;
@@ -1076,7 +1076,7 @@ async fn a_second_boot_keeps_the_store(label: &str, settled: &str, replay: bool)
     // log is removed, the boot imports the store again, and the dumps are compared
     // without the log, which a second import writes again.
     let mut store = open_the_store(&restored.state_dir, restored.store_port).await;
-    leave_the_claims_import_to_the_head_boot(store.pool()).await;
+    import_the_claims_before_the_head_boot(store.pool()).await;
     store.stop().await;
     let second = boot_current(&restored.state_dir, restored.store_port, &restored.git_ref).await;
     let quiet = second.log.iter().any(|line| line.contains(settled));

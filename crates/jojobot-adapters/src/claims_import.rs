@@ -186,6 +186,20 @@ pub async fn claims_import_done(
         .await
 }
 
+/// **Does the store hold memory rows?** A thing or a claim in the memory tables. A fresh
+/// store holds none; a store a build that kept the memory rows served holds some. Read
+/// beside [`claims_import_done`]: rows with no import in the log is a store this line
+/// refuses to boot.
+pub async fn memory_rows_held(pool: &MySqlPool) -> Result<bool, ClaimsImportError> {
+    let held: i64 = sqlx::query_scalar(
+        "SELECT (EXISTS(SELECT 1 FROM entity) OR EXISTS(SELECT 1 FROM fact)) + 0",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
+    Ok(held != 0)
+}
+
 async fn import_in_job(
     writer: &Writer,
     pool: &sql::Pool,
