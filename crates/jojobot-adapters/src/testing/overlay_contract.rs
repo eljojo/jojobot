@@ -1,7 +1,7 @@
-//! **The overlay cases, held to any store.** The unit case runs them over the
-//! fake and the real-store suite runs them over Dolt, so a store that composed
-//! the operator's name for a read and not for its own screen would fail here
-//! (rule 234).
+//! **The overlay cases, held to any store.** The real-store suite runs them over
+//! Dolt, so a store that composed the operator's name for a read and not for its
+//! own screen would fail here (rule 234). The fake cannot edit a supplied record,
+//! so no unit case runs them over it.
 
 use std::collections::BTreeMap;
 
@@ -196,20 +196,4 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it<M: Mem
         (there.name.as_str(), there.aliases.clone()),
         ("Rounds weekly", vec!["Rounds".to_string()])
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use jojobot_domain::memory::testing::InMemoryMemory;
-
-    /// **The fake holds the overlay contract**: the operator's name and aliases
-    /// on a supplied record show in every read, over the claims State the
-    /// supply reconcile filled.
-    #[tokio::test]
-    async fn the_operator_names_a_supplied_record_and_every_read_shows_it_over_the_fake() {
-        let over = InMemoryMemory::booted().knowing(supplied());
-        the_operators_own_view(&over).await;
-        the_operator_names_a_supplied_record_and_every_read_shows_it(&over).await;
-    }
 }
