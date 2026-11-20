@@ -4042,6 +4042,124 @@ async fn a_fill_that_recovers_a_lost_renewal_moves_the_version() {
     store.stop().await;
 }
 
+/// **The version the cache keys on never falls when a renewed role is merged.** A role
+/// renewed many times is merged into one renewed once: the survivor answers for both
+/// handles from then on, and its version holds what the folded role's did and what its
+/// own did.
+#[tokio::test]
+async fn a_merge_of_a_renewed_role_does_not_lower_the_version() {
+    use jojobot_domain::memory::{Guarded, NewEntity, NewFact};
+    use jojobot_domain::session::role_write::RoleWrite;
+    use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
+
+    let scratch = Scratch::new("lease_merge_version");
+    let mut store = jojobot_adapters::testing::start_unhurried(&scratch.0, free_port())
+        .await
+        .expect("the store comes up");
+    let pool = store
+        .database_with("memory", 16)
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let folded = jojobot_adapters::testing::writer_over_store(&pool, dolt).await;
+
+    let bot = EntityId("bot:contract-lease-holder".into());
+    folded
+        .add_entity(NewEntity::new(
+            bot.clone(),
+            "Contract Lease Holder",
+            "user-named",
+        ))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let t0 = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(60);
+    let mut claims = Vec::new();
+    for slug in ["alpha", "beta"] {
+        let role = EntityId(format!("role:{slug}"));
+        folded
+            .add_entity(NewEntity {
+                parent: Some(bot.clone()),
+                ..NewEntity::new(role.clone(), slug, "contract-fixture")
+            })
+            .await
+            .expect("add ok")
+            .written()
+            .expect("not blocked");
+        let claim = folded
+            .capture(memory::state(NewFact {
+                fields: std::collections::BTreeMap::from([
+                    (ROLE_HOLDER.to_string(), "delta".to_string()),
+                    (ROLE_CLAIMED_AT.to_string(), t0.to_string()),
+                ]),
+                ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
+            }))
+            .await
+            .expect("capture ok")
+            .written()
+            .expect("not blocked");
+        claims.push((role, slug, claim));
+    }
+    let renew = async |index: usize, minutes: i64| {
+        let (_, slug, claim) = &claims[index];
+        let renewed = folded
+            .update_fact(
+                &claim.address(),
+                RoleWrite::Renew {
+                    claimant: "delta",
+                    at: t0 + jiff::SignedDuration::from_mins(minutes),
+                }
+                .patch(slug),
+                &bot,
+            )
+            .await
+            .expect("update ok");
+        assert!(matches!(renewed, Guarded::Written(_)), "{renewed:?}");
+    };
+    for minutes in 1..=8 {
+        renew(0, minutes).await;
+    }
+    renew(1, 1).await;
+    let (alpha, beta) = (claims[0].0.clone(), claims[1].0.clone());
+    let (_, alpha_before) = folded
+        .fields_versioned(&alpha)
+        .await
+        .expect("a versioned read answers");
+    let (_, beta_before) = folded
+        .fields_versioned(&beta)
+        .await
+        .expect("a versioned read answers");
+
+    folded
+        .merge(&alpha, &beta, None, date(2026, 9, 2), &beta, None)
+        .await
+        .expect("the merge lands");
+
+    let (_, alpha_after) = folded
+        .fields_versioned(&alpha)
+        .await
+        .expect("the folded handle still answers");
+    let (_, beta_after) = folded
+        .fields_versioned(&beta)
+        .await
+        .expect("a versioned read answers");
+    assert!(
+        alpha_after >= alpha_before,
+        "the folded role's version fell across the merge: {alpha_before} then {alpha_after} \
+         (survivor {beta_before} then {beta_after})"
+    );
+    assert!(
+        beta_after >= beta_before.max(alpha_before),
+        "the survivor's version fell across the merge: {beta_before} then {beta_after} \
+         (folded {alpha_before} then {alpha_after})"
+    );
+
+    store.stop().await;
+}
+
 /// **A role renewed off the log and then merged into an ordinary thing does not
 /// carry its renewal.** The renewal keeps its moment in the heartbeat home and
 /// appends no event, and a merge keeps the survivor's own renewal and drops the
