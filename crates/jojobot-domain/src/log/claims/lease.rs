@@ -17,15 +17,22 @@ use crate::session::ROLE_CLAIMED_AT;
 
 type KeptLease = (String, Timestamp, Option<Timestamp>);
 
-/// The last renewal of each role, with its heartbeat and row-write timestamps.
+/// The last renewal of each role, with its heartbeat and row-write timestamps, and
+/// how many renewals the writer has told this State of. **The count never falls**:
+/// a claim drops the renewal and the count stays, so the version a thing reports
+/// does not go back.
 #[derive(Debug, Default)]
-pub(super) struct LeaseOverlay(RwLock<BTreeMap<ObjectId, KeptLease>>);
+pub(super) struct LeaseOverlay(
+    RwLock<BTreeMap<ObjectId, KeptLease>>,
+    RwLock<BTreeMap<ObjectId, u64>>,
+);
 
 impl Clone for LeaseOverlay {
     fn clone(&self) -> Self {
-        Self(RwLock::new(
-            self.0.read().expect("lease overlay lock").clone(),
-        ))
+        Self(
+            RwLock::new(self.0.read().expect("lease overlay lock").clone()),
+            RwLock::new(self.1.read().expect("lease overlay lock").clone()),
+        )
     }
 }
 
@@ -39,7 +46,9 @@ impl PartialEq for LeaseOverlay {
 impl Eq for LeaseOverlay {}
 
 impl State {
-    /// **Keep a role's renewal.** `false` when no thing answers to `role`.
+    /// **Keep a role's renewal that the writer has just made.** `false` when no
+    /// thing answers to `role`. A renewal appends no event, so it is counted here for
+    /// [`write_marker`](State::write_marker): the version of the thing moves with it.
     pub fn note_lease(
         &self,
         role: &str,
@@ -47,15 +56,45 @@ impl State {
         kept_at: Timestamp,
         changed_at: Option<Timestamp>,
     ) -> bool {
-        let Some(object) = self.resolve(role) else {
+        let Some(object) = self.keep_lease(role, moment, kept_at, changed_at) else {
             return false;
         };
+        *self
+            .leases
+            .1
+            .write()
+            .expect("lease overlay lock")
+            .entry(object)
+            .or_insert(0) += 1;
+        true
+    }
+
+    fn keep_lease(
+        &self,
+        role: &str,
+        moment: &str,
+        kept_at: Timestamp,
+        changed_at: Option<Timestamp>,
+    ) -> Option<ObjectId> {
+        let object = self.resolve(role)?.clone();
         self.leases
             .0
             .write()
             .expect("lease overlay lock")
             .insert(object.clone(), (moment.to_string(), kept_at, changed_at));
-        true
+        Some(object)
+    }
+
+    /// **The renewals the writer has told this State of for a thing**, which its
+    /// version counts beside the writes it holds.
+    pub(super) fn renewals_noted(&self, subject: &ObjectId) -> u64 {
+        self.leases
+            .1
+            .read()
+            .expect("lease overlay lock")
+            .get(self.survivor(subject))
+            .copied()
+            .unwrap_or(0)
     }
 
     /// **Drop every renewal held** and keep `rows` instead, for the fold's fill. A
@@ -66,7 +105,7 @@ impl State {
     ) {
         self.leases.0.write().expect("lease overlay lock").clear();
         for (role, moment, kept_at, changed_at) in rows {
-            self.note_lease(role, moment, kept_at, changed_at);
+            self.keep_lease(role, moment, kept_at, changed_at);
         }
     }
 

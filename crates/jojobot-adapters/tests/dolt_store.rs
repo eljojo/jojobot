@@ -3834,6 +3834,10 @@ async fn a_lease_renewal_moves_the_version_the_cache_keys_on() {
         .fields_versioned(&role)
         .await
         .expect("a versioned read answers");
+    let (_, served_before) = folded
+        .fields_versioned(&role)
+        .await
+        .expect("the fold answers a versioned read");
 
     let renewed_at = t0 + jiff::SignedDuration::from_mins(6);
     let renewed = folded
@@ -3863,6 +3867,22 @@ async fn a_lease_renewal_moves_the_version_the_cache_keys_on() {
         after > before,
         "a renewal adds no claim write, so the version has to move some other way: \
          {before} then {after}"
+    );
+    // **The versioned read a cache is handed is the fold's**, and the fold answers it
+    // from the State: the renewed moment has to come with a version that moved.
+    let (served, served_after) = folded
+        .fields_versioned(&role)
+        .await
+        .expect("the fold answers a versioned read");
+    assert_eq!(
+        served.get(ROLE_CLAIMED_AT),
+        Some(&renewed_at.to_string()),
+        "the fold's versioned read answers the renewed moment: {served:?}"
+    );
+    assert!(
+        served_after > served_before,
+        "the fold's version did not move on a renewal, so a cache keyed on it keeps the older \
+         lease: {served_before} then {served_after}"
     );
     // Through the same fold, built before the renewal and not rebuilt: the
     // write refreshes it.

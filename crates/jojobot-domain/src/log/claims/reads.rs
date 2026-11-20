@@ -591,6 +591,7 @@ impl State {
             + (claim_writes
                 + self.own_entity_versions(subject).len()
                 + self.own_observed(subject).len()) as u64
+            + self.renewals_noted(subject)
     }
 
     /// Whether the original row's forwarding chain passes through `target`.

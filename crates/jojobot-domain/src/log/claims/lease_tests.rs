@@ -71,6 +71,29 @@ fn a_renewals_signal_marks_the_newest_change() {
     assert_eq!(state.newest_change(&object("k1")), Some(changed_at));
 }
 
+/// **A renewal moves the version of the role it renews, each one by one.** A renewal
+/// appends no event, so the writes the State holds do not change with it, and a cache
+/// keyed on the version would keep the older moment. Loading the heartbeat home at a
+/// fill is no renewal the writer made, so it moves nothing.
+#[test]
+fn a_renewal_moves_the_marker_and_a_fill_is_no_renewal() {
+    let state = a_claimed_role();
+    let role = object("k1");
+    let held = state.write_marker(&role);
+    assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED), None));
+    let renewed = state.write_marker(&role);
+    assert!(renewed > held, "{held} then {renewed}");
+    assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED), None));
+    let again = state.write_marker(&role);
+    assert!(again > renewed, "{renewed} then {again}");
+    state.load_leases([("role:alpha", RENEWED, at(RENEWED), None)]);
+    assert_eq!(
+        state.write_marker(&role),
+        again,
+        "a fill that loads the home is no renewal the writer made"
+    );
+}
+
 #[tokio::test]
 async fn a_renewal_is_served_through_the_reads_handle() {
     use std::sync::{Arc, Mutex};
