@@ -34,6 +34,8 @@ impl InMemoryMemory {
                     &writes,
                     crate::memory::folded_fields(&writes, &resolution.declared),
                 ));
+                let fields = crate::memory::owned::without_overlay(fields);
+                let mut fields = fields;
                 let field_links = self.marked_links_in(&resolution, &fields);
                 self.compose_reference_fields_in(&resolution, &mut fields);
                 search::DocScan {

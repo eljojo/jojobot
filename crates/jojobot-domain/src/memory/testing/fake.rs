@@ -1230,7 +1230,53 @@ impl InMemoryMemory {
             .records()
             .map(|(entity, _)| entity.clone())
             .filter(|entity| !held.iter().any(|row| row.id == entity.id))
+            .map(|entity| super::super::owned::overlaid(&entity, &self.held(&entity.id)))
             .collect()
+    }
+
+    /// **The decision of an edit to a record the build supplies**, over the claims
+    /// State the supply reconcile filled. `Ok(None)` when the handle is no supplied
+    /// record; a block is the `Err` of the inner answer.
+    #[allow(clippy::type_complexity)]
+    fn overlay_edit(
+        &self,
+        handle: &EntityId,
+        patch: &EntityPatch,
+    ) -> Result<
+        Option<Result<crate::log::claims::entity_write::OverlayEdit, Guarded<Entity>>>,
+        MemoryError,
+    > {
+        use crate::log::claims::entity_write::{EntityRefusal, prepare_overlay_edit};
+        match self.read_claims(|state| prepare_overlay_edit(state, handle.as_str(), patch)) {
+            Ok(None) => Ok(None),
+            Ok(Some(edit)) => Ok(Some(Ok(edit))),
+            Err(EntityRefusal::Blocked {
+                attempted,
+                candidates,
+            }) => Ok(Some(Err(Guarded::Blocked {
+                attempted: EntityId(attempted),
+                candidates,
+            }))),
+            Err(refused) => Err(refused.error()),
+        }
+    }
+
+    /// The claim that carries an overlay edit's settings.
+    fn overlay_claim(
+        &self,
+        handle: &EntityId,
+        patch: &EntityPatch,
+        edit: &crate::log::claims::entity_write::OverlayEdit,
+    ) -> NewFact {
+        let mut fact = NewFact::about(
+            handle.clone(),
+            format!("Set the {} of this record.", edit.what),
+            self.clock().today_in(&jiff::tz::TimeZone::UTC),
+        );
+        fact.session = patch.session.clone();
+        fact.sets = edit.fields.keys().cloned().collect();
+        fact.fields = edit.fields.clone();
+        fact
     }
 
     /// **What the build supplies beneath a thing**, read from the claims State the
@@ -2779,6 +2825,35 @@ impl Memory for InMemoryMemory {
                 claim.subject
             )));
         }
+        if patch != EntityPatch::default()
+            && let Some(decided) = self.overlay_edit(handle, &patch)?
+        {
+            return match decided {
+                Err(Guarded::Blocked {
+                    attempted,
+                    candidates,
+                }) => Ok(Guarded::Blocked {
+                    attempted,
+                    candidates,
+                }),
+                Err(Guarded::Written(_)) => unreachable!("a refused edit is never written"),
+                Ok(edit) => {
+                    let mut claim = claim;
+                    claim.sets.extend(edit.fields.keys().cloned());
+                    claim.fields.extend(edit.fields);
+                    match self.capture_companion(claim).await? {
+                        Guarded::Written(fact) => Ok(Guarded::Written((edit.after, fact))),
+                        Guarded::Blocked {
+                            attempted,
+                            candidates,
+                        } => Ok(Guarded::Blocked {
+                            attempted,
+                            candidates,
+                        }),
+                    }
+                }
+            };
+        }
         // **One spend for the act**, after its last step.
         let request = crate::request::take();
         // A drop can rewrite an existing claim; truncating appended rows cannot undo it.
@@ -3024,6 +3099,24 @@ impl Memory for InMemoryMemory {
     ) -> Result<Guarded<Entity>, MemoryError> {
         let session = patch.session.clone();
         validate_write_subject_in(&self.own_kinds(), handle)?;
+        if let Some(decided) = self.overlay_edit(handle, &patch)? {
+            return match decided {
+                Err(blocked) => Ok(blocked),
+                Ok(edit) => match self
+                    .capture_companion(self.overlay_claim(handle, &patch, &edit))
+                    .await?
+                {
+                    Guarded::Written(_) => Ok(Guarded::Written(edit.after)),
+                    Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    } => Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    }),
+                },
+            };
+        }
         let handle = &self.row_handle(handle);
         // Taken before the lock: known() locks too.
         let index = self.known_by_name();
@@ -4148,7 +4241,15 @@ impl Memory for InMemoryMemory {
         self.compose_reference_fields(&mut held);
         let (mut folded, _) = self.supplied_beneath(entity);
         folded.extend(held);
-        Ok(folded)
+        Ok(super::super::owned::without_overlay(folded))
+    }
+
+    async fn echoed_defaults(
+        &self,
+        entity: &EntityId,
+        fields: &std::collections::BTreeMap<String, String>,
+    ) -> Vec<String> {
+        self.read_claims(|state| state.echoed_defaults(entity.as_str(), fields))
     }
 
     async fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {

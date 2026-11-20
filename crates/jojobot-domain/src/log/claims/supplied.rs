@@ -208,11 +208,15 @@ impl State {
             .collect()
     }
 
+    /// **The supply identity under a thing**: the one the boot linked it to, or the
+    /// one named for the handle it wears when it was made after the boot.
     fn supplier(&self, subject: &ObjectId) -> Option<ObjectId> {
-        self.object(subject)?
-            .metadata
-            .get(SUPPLIED_BY)
-            .map(|id| ObjectId(id.clone()))
+        let body = self.object(subject)?;
+        if let Some(id) = body.metadata.get(SUPPLIED_BY) {
+            return Some(ObjectId(id.clone()));
+        }
+        let identity = import::supply_identity(self.own_handle_of(subject)?.as_str());
+        self.object(&identity).is_some().then_some(identity)
     }
 
     /// The build's field defaults beneath the caller's writes, read from events.
