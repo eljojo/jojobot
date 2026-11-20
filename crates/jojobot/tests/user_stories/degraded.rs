@@ -15,21 +15,19 @@ use serde_json::json;
 
 use super::dsl::Story;
 
-/// **A search through a store that came and went says which way it is behind.**
-/// The world holds a thing a merge touched, which the claims State leaves to the store
-/// to read, so a scan of the corpus meets the store: when the store goes away that scan
-/// fails, the index keeps what it read, and the answer says `stale` and not `unscanned`.
-/// `recall` of a person the merge did not touch is served from the State and still
-/// answers while the store is away.
-/// TEMPORARY(9.3.5), owner card `q-934-merge-version-row-in-state`: the staging goes
-/// with the decline that sends a merged thing's read to the store. The
-/// `unscanned` half is gone: a boot cannot complete without the store, so no production
-/// server starts with its corpus unread. **Staging, not production**: the story writes
-/// to the merged thing while the store is away, which production refuses; the write is
-/// there only to make the index re-read the thing, and the re-read is what fails.
+/// **A search while the memory rail may be behind says which way it is behind.** The
+/// claims State answers every read, so a store that goes away leaves an answer whole; what
+/// an answer can miss is a commit whose outcome is unknown, which the State may not hold.
+/// While the rail is in that state the answer says `stale` and not `unscanned`, and says
+/// so beside the hits it found; once the rail is sure again it says nothing.
+/// `recall` of a person is the State's and still answers.
+/// The `unscanned` half is gone: a boot cannot complete without the store, so no production
+/// server starts with its corpus unread. **Staging, not production**: the story marks the
+/// rail as the fence does after a commit of unknown outcome, because a refused write cannot
+/// be staged through the served surface.
 #[tokio::test]
 async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missing() {
-    let (story, store) = Story::begin_over_a_store_that_can_go_away("bot:otto").await;
+    let (story, _store) = Story::begin_over_a_store_that_can_go_away("bot:otto").await;
     let s = story.session().await.asking_whole();
 
     // ── something recorded while everything worked, and a merge beside it ────
@@ -48,13 +46,11 @@ async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missi
     whole.says("\"searched\":true").never_says("\"behind\"");
     whole.says("allergic to shellfish");
 
-    // ── the store goes away ─────────────────────────────────────────────────
+    // ── a commit of unknown outcome ─────────────────────────────────────────
     //
-    // The index holds what it read. A write on the merged thing lands, the index cannot
-    // re-read the thing from the store, and the search is answered from the index
-    // with the way it is behind.
-    store.goes_away();
-    s.fact("person:homer", "holds the kitchen rota").await;
+    // The index holds what it read and the State answers, but the last commit may have
+    // written what neither holds: the answer says it is behind.
+    story.memory_fold.writer().mark_uncertain("memory");
     let stale = s.find("shellfish").await;
     stale.says("\"searched\":true");
     stale.says("\"behind\":\"stale\"");
@@ -64,8 +60,8 @@ async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missi
         .await
         .says("allergic to shellfish");
 
-    // ── it comes back ───────────────────────────────────────────────────────
-    store.comes_back();
+    // ── the rail is sure again ──────────────────────────────────────────────
+    story.memory_fold.writer().clear_uncertain("memory");
     let again = s.find("shellfish").await;
     again.says("\"searched\":true").never_says("\"behind\"");
     again.says("allergic to shellfish");

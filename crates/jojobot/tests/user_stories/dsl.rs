@@ -84,8 +84,7 @@ const UI_CLIENT: &str = "jojobot-ui";
 /// It stages the WORLD, not the answer. Only the reads that fill the index
 /// fail; reads and writes still land, exactly as they would against a store
 /// whose listing call is failing. **Two switches, because two different
-/// stores are being modelled**: one that has gone away
-/// ([`Blindable::goes_away`]) and one whose read of the whole corpus fails while
+/// stores are being modelled**: here one whose read of the whole corpus fails while
 /// a read of one document still answers ([`Blindable::the_corpus_read_fails`]). Nothing here touches the
 /// index or the coverage it reports: the story asks jojobot through the served
 /// surface and jojobot works out what to say.
@@ -95,9 +94,6 @@ pub struct Blindable {
     inner: Arc<InMemoryMemory>,
     /// The instance settings read fails independently of projection reads.
     instance_blind: std::sync::atomic::AtomicBool,
-    /// The store has gone away: the whole-corpus read and the one-document read
-    /// both fail.
-    blind: std::sync::atomic::AtomicBool,
     /// The whole-corpus read fails and the one-document read answers.
     corpus_blind: std::sync::atomic::AtomicBool,
     /// Writes read back with no moment, as writes the store kept before it
@@ -144,7 +140,6 @@ impl Blindable {
                     .knowing(jojobot_mcp::provisions()),
             ),
             instance_blind: std::sync::atomic::AtomicBool::new(false),
-            blind: std::sync::atomic::AtomicBool::new(false),
             corpus_blind: std::sync::atomic::AtomicBool::new(false),
             unstamped: std::sync::atomic::AtomicBool::new(false),
             damaged: std::sync::Mutex::new(None),
@@ -184,27 +179,11 @@ impl Blindable {
         gate
     }
 
-    /// The store stops answering the reads that fill the index, the
-    /// whole-corpus read and the one-document read alike.
-    pub fn goes_away(&self) {
-        self.blind.store(true, std::sync::atomic::Ordering::Release);
-    }
-
     /// **Only the whole-corpus read stops answering.** A read of one document
     /// still does, as the real store reads it by its own query.
     pub fn the_corpus_read_fails(&self) {
         self.corpus_blind
             .store(true, std::sync::atomic::Ordering::Release);
-    }
-
-    /// …and comes back, from either.
-    pub fn comes_back(&self) {
-        self.instance_blind
-            .store(false, std::sync::atomic::Ordering::Release);
-        self.blind
-            .store(false, std::sync::atomic::Ordering::Release);
-        self.corpus_blind
-            .store(false, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -311,9 +290,7 @@ impl jojobot_domain::memory::Memory for Blindable {
         &self,
     ) -> Result<Vec<jojobot_domain::memory::search::DocScan>, jojobot_domain::memory::MemoryError>
     {
-        if self.blind.load(std::sync::atomic::Ordering::Acquire)
-            || self.corpus_blind.load(std::sync::atomic::Ordering::Acquire)
-        {
+        if self.corpus_blind.load(std::sync::atomic::Ordering::Acquire) {
             return Err(jojobot_domain::memory::MemoryError::Store(
                 "the store cannot be read".into(),
             ));
@@ -342,11 +319,6 @@ impl jojobot_domain::memory::Memory for Blindable {
         entity: &jojobot_domain::memory::EntityId,
     ) -> Result<Option<jojobot_domain::memory::search::DocScan>, jojobot_domain::memory::MemoryError>
     {
-        if self.blind.load(std::sync::atomic::Ordering::Acquire) {
-            return Err(jojobot_domain::memory::MemoryError::Store(
-                "the store cannot be read".into(),
-            ));
-        }
         if self
             .damaged
             .lock()

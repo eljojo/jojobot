@@ -225,3 +225,111 @@ async fn a_search_after_a_write_costs_what_a_search_after_none_costs() {
     // log holds, and the process is the store's only writer (decision 292).
     store.stop().await;
 }
+
+/// **A search made while the memory rail is uncertain says the answer may be behind.** A
+/// commit whose outcome is unknown may have landed what the claims State does not hold,
+/// and the State serves every thing now: a role and a merged thing are no longer sent to
+/// the store. What the answer is missing is then the State's, and the answer says so
+/// (rule 130) beside the hits it found. **Paired**: the same search before the rail was
+/// uncertain, and the same search once the fence recovers it, is whole.
+#[tokio::test]
+async fn a_search_while_the_memory_rail_is_uncertain_says_the_answer_may_be_behind() {
+    use jojobot_domain::memory::search::{Behind, Coverage};
+
+    let scratch = Scratch(jojobot_adapters::testing::scratch_path(
+        "jojobot-uncertain-search",
+    ));
+    std::fs::create_dir_all(&scratch.0).expect("a scratch directory");
+    let mut store = Dolt::start(&scratch.0, free_port())
+        .await
+        .expect("the store comes up");
+    let pool = migrated_database(&store, "uncertainsearch")
+        .await
+        .expect("a database of its own");
+    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
+        .await
+        .expect("the kinds are seeded");
+    jojobot_adapters::testing::import_claims_now(&pool).await;
+    let indexed = Arc::new(
+        IndexedMemory::new(Arc::new(DoltMemory::open(pool.clone()).journaled()))
+            .expect("the search index opens"),
+    );
+    indexed.state().rebuild().await.expect("the fold loads");
+    indexed.rebuild().await.expect("the boot scan reads");
+    let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
+
+    // A role under a bot, and a thing folded into another: the two the fold used to
+    // send to the store.
+    let (bot, role) = (
+        EntityId("bot:contract-lease-holder".into()),
+        EntityId("role:contract-lease-version".into()),
+    );
+    let (bart, milhouse) = (
+        EntityId::person("person:bart"),
+        EntityId::person("person:milhouse"),
+    );
+    for new in [
+        NewEntity::new(bot.clone(), "Contract Lease Holder", "contract-fixture"),
+        NewEntity {
+            parent: Some(bot.clone()),
+            ..NewEntity::new(role.clone(), "lease-version", "contract-fixture")
+        },
+        NewEntity::new(bart.clone(), "Bart", "contract-fixture"),
+        NewEntity::new(milhouse.clone(), "Milhouse", "contract-fixture"),
+    ] {
+        indexed
+            .add_entity(new)
+            .await
+            .expect("add_entity ok")
+            .written()
+            .expect("nothing collides with it");
+    }
+    indexed
+        .capture(NewFact::about(
+            milhouse.clone(),
+            "keeps a lasagna in the cellar",
+            date(2026, 7, 1),
+        ))
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("nothing collides with it");
+    indexed
+        .merge(
+            &bart,
+            &milhouse,
+            Some("filed twice"),
+            date(2026, 7, 2),
+            &bot,
+            None,
+        )
+        .await
+        .expect("the merge lands");
+    let found = retrieval
+        .search(&SearchQuery::text("lasagna"))
+        .await
+        .expect("search ok");
+    assert!(names(&found, &milhouse), "the merged survivor is found");
+    assert_eq!(
+        retrieval.memory_coverage(),
+        Coverage::Loaded,
+        "the answer is whole while the rail is sure"
+    );
+
+    indexed.state().writer().mark_uncertain("memory");
+    let found = retrieval
+        .search(&SearchQuery::text("lasagna"))
+        .await
+        .expect("search ok");
+    assert!(
+        names(&found, &milhouse),
+        "the State still answers for the merged survivor"
+    );
+    assert_eq!(
+        retrieval.memory_coverage(),
+        Coverage::Partial(Behind::Stale),
+        "the answer says it may be behind while the rail is uncertain"
+    );
+
+    store.stop().await;
+}

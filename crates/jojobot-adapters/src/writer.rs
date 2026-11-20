@@ -146,13 +146,23 @@ impl Writer {
 
     /// Put a rail in the state a commit of unknown outcome leaves it in, for a case
     /// that reads while the recovery has not run.
-    #[cfg(test)]
-    pub(crate) fn mark_uncertain(&self, rail: &'static str) {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn mark_uncertain(&self, rail: &'static str) {
         self.0
             .uncertain
             .lock()
             .expect("uncertainty lock")
             .insert(rail);
+    }
+
+    /// Take a rail out of that state, as the recovery does, for a case that stages it.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn clear_uncertain(&self, rail: &'static str) {
+        self.0
+            .uncertain
+            .lock()
+            .expect("uncertainty lock")
+            .remove(rail);
     }
 
     pub(crate) fn rail_uncertain(&self, rail: &str) -> bool {
