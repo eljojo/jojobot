@@ -5066,6 +5066,7 @@ impl Memory for DoltMemory {
         new: NewEntity,
         mut first: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
+        jojobot_domain::memory::owned::refuse_overlay_keys(first.fields.keys())?;
         if first.subject != new.id {
             return Err(MemoryError::InvalidFact(format!(
                 "the first claim is about {}, and the thing being made is {}",
@@ -5139,6 +5140,7 @@ impl Memory for DoltMemory {
         &self,
         event: jojobot_domain::app::AppEvent,
     ) -> Result<jojobot_domain::app::AppOutcome, MemoryError> {
+        jojobot_domain::memory::owned::refuse_overlay_keys(event.first.fields.keys())?;
         if event.first.subject != event.entity.id {
             return Err(MemoryError::InvalidFact(format!(
                 "the first claim is about {}, and the thing being made is {}",
@@ -5205,6 +5207,7 @@ impl Memory for DoltMemory {
         patch: EntityPatch,
         claim: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
+        jojobot_domain::memory::owned::refuse_overlay_keys(claim.fields.keys())?;
         validate_write_subject_in(&self.own_kinds().await?, handle)?;
         if claim.subject != *handle {
             return Err(MemoryError::InvalidFact(format!(
@@ -5325,6 +5328,7 @@ impl Memory for DoltMemory {
     }
 
     async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
+        jojobot_domain::memory::owned::refuse_overlay_keys(fact.fields.keys())?;
         validate_new_fact_in(&self.own_kinds().await?, &fact)?;
         // A call that carries a capture job is decided over the claims State.
         if let Some(job) = jojobot_domain::log::claims::job::current() {
@@ -5347,6 +5351,9 @@ impl Memory for DoltMemory {
         facts: Vec<NewFact>,
         continuation_of: std::collections::BTreeMap<usize, usize>,
     ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
+        for fact in &facts {
+            jojobot_domain::memory::owned::refuse_overlay_keys(fact.fields.keys())?;
+        }
         let job = jojobot_domain::log::claims::job::current()
             .ok_or_else(|| MemoryError::Store("a capture group has no admission job".into()))?;
         let mut tx = self.pool.begin().await.map_err(store)?;

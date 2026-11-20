@@ -2675,6 +2675,7 @@ impl Memory for InMemoryMemory {
         &self,
         event: crate::app::AppEvent,
     ) -> Result<crate::app::AppOutcome, MemoryError> {
+        crate::memory::owned::refuse_overlay_keys(event.first.fields.keys())?;
         let key = (event.app.clone(), event.attempt.clone());
         if let Some((digest, receipt)) = self
             .app_writes
@@ -2723,6 +2724,7 @@ impl Memory for InMemoryMemory {
         new: NewEntity,
         mut first: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
+        crate::memory::owned::refuse_overlay_keys(first.fields.keys())?;
         if first.subject != new.id {
             return Err(MemoryError::InvalidFact(format!(
                 "the first claim is about {}, and the thing being made is {}",
@@ -2819,6 +2821,7 @@ impl Memory for InMemoryMemory {
         patch: EntityPatch,
         claim: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
+        crate::memory::owned::refuse_overlay_keys(claim.fields.keys())?;
         if claim.subject != *handle {
             return Err(MemoryError::InvalidFact(format!(
                 "the claim is about {}, and the thing being edited is {handle}",
@@ -3573,6 +3576,9 @@ impl Memory for InMemoryMemory {
         facts: Vec<NewFact>,
         continuation_of: std::collections::BTreeMap<usize, usize>,
     ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
+        for fact in &facts {
+            crate::memory::owned::refuse_overlay_keys(fact.fields.keys())?;
+        }
         let claim = crate::request::take();
         let before = self.rows_before_an_act();
         let mut written: Vec<Fact> = Vec::with_capacity(facts.len());
@@ -3627,6 +3633,9 @@ impl Memory for InMemoryMemory {
 
     async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
         let composite = COMPOSITE_CLAIM.try_with(|_| ()).is_ok();
+        if !composite {
+            crate::memory::owned::refuse_overlay_keys(fact.fields.keys())?;
+        }
         match crate::log::claims::job::current() {
             _ if composite => {}
             None => {

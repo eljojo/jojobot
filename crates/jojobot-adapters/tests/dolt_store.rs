@@ -8422,6 +8422,55 @@ async fn the_operators_name_on_a_supplied_record_reads_and_screens_over_the_real
     store.stop().await;
 }
 
+/// **The overlay's keys are written by the edit that sets a name, and by nothing
+/// else, over the real store.** A capture, a group of captures, a first claim and
+/// an edit's claim that name one are refused, and the record keeps the build's
+/// name.
+#[tokio::test]
+async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_store() {
+    use jojobot_adapters::testing::overlay_contract::supplied;
+    use jojobot_domain::memory::owned::OVERLAY_NAME;
+    use jojobot_domain::memory::{EntityPatch, MemoryError};
+
+    let pool = shared_database("overlay_keys_refused")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let served = jojobot_adapters::testing::writer_over_knowing(&pool, supplied())
+        .await
+        .0;
+    let id = EntityId("view:loops".into());
+    let sneaking = || {
+        let mut fact = NewFact::about(id.clone(), "a name", jiff::civil::date(2026, 10, 12));
+        fact.fields
+            .insert(OVERLAY_NAME.to_string(), "Sneaked".to_string());
+        fact.sets.insert(OVERLAY_NAME.to_string());
+        fact
+    };
+    assert!(matches!(
+        served.capture(sneaking()).await,
+        Err(MemoryError::InvalidFact(_))
+    ));
+    assert!(matches!(
+        served
+            .capture_many(vec![sneaking()], Default::default())
+            .await,
+        Err(MemoryError::InvalidFact(_))
+    ));
+    assert!(matches!(
+        served
+            .update_entity_with_claim(&id, EntityPatch::default(), sneaking())
+            .await,
+        Err(MemoryError::InvalidFact(_))
+    ));
+    let listed = served.list_entities(None).await.expect("lists");
+    assert_eq!(
+        listed.iter().find(|e| e.id == id).map(|e| e.name.as_str()),
+        Some("The loops view")
+    );
+}
+
 /// **An upgrade that changes the shipped name leaves the operator's name on top,
 /// and a record they never named takes the new one.** One real store, two builds:
 /// the first ships two views and the operator names one; the second ships the

@@ -300,6 +300,22 @@ pub fn overlay_fields(name: Option<&str>, aliases: Option<&[String]>) -> BTreeMa
     fields
 }
 
+/// **The refusal of an overlay key sent as an ordinary field.** The keys are
+/// written by the edit that sets a name or aliases, which screens them; a capture
+/// that set them would skip the screen.
+pub fn refuse_overlay_keys<'a>(
+    keys: impl IntoIterator<Item = &'a String>,
+) -> Result<(), MemoryError> {
+    match keys.into_iter().find(|key| is_overlay_key(key)) {
+        Some(key) => Err(MemoryError::InvalidFact(format!(
+            "'{key}' is a key jojobot keeps a supplied record's name and aliases under, and a \
+             write cannot set it: edit the name or the aliases with update_entity, which \
+             screens them like any other name"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// **A bag of fields without the overlay's keys.** The overlay is shown through
 /// the record's name and aliases, never as a field a reader could mistake for
 /// the operator's own data.
