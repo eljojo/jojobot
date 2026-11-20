@@ -545,7 +545,13 @@ impl Jojobot {
                 );
                 let work = jojobot_domain::log::claims::job::within(
                     job,
-                    self.memory.capture_many(facts, Default::default()),
+                    super::must_override::capture_many_lifting(
+                        &*self.memory,
+                        facts,
+                        Default::default(),
+                        args.override_token.as_deref(),
+                        args.override_reason.as_deref(),
+                    ),
                 );
                 let result = if ends_later.load(std::sync::atomic::Ordering::SeqCst) {
                     jojobot_domain::request::armed_part(
@@ -738,6 +744,185 @@ mod tests {
                 .is_empty(),
             "a store refusal leaves no entry from its call"
         );
+    }
+
+    /// **A batch lifts a `must` refusal exactly as the single door does** (rule 498):
+    /// the same call carrying the token the refusal minted and a written reason lands
+    /// every entry, and the call without them writes none. The rule is enforced by a
+    /// double, since a type's `must` is switched off in this release.
+    #[tokio::test]
+    async fn sealed_batch_a_must_refusal_is_lifted_by_the_token_and_reason_as_a_single_entry_is() {
+        let inner = Arc::new(InMemoryMemory::seeded());
+        let healthy = handler_over(inner.clone());
+        ensure(&healthy, "list:alpha").await;
+        let store = Arc::new(MustRefusing::new(inner.clone()));
+        let server = Jojobot::new(
+            store,
+            Arc::new(SpySearch::default()),
+            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
+            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+            seeded_registry(),
+        );
+        let token = jojobot_domain::memory::must::override_token(
+            "list:alpha",
+            crate::memory::testing::must_refusing::TYPE,
+            crate::memory::testing::must_refusing::RULE,
+        );
+        let held = || async {
+            inner
+                .recall(&EntityId("list:alpha".into()))
+                .await
+                .unwrap()
+                .len()
+        };
+        let batch = |lifted: bool| CaptureArgs {
+            entries: Some(vec![
+                EntryItem::Text("alpha".into()),
+                EntryItem::Text("beta".into()),
+            ]),
+            override_token: lifted.then(|| token.clone()),
+            override_reason: lifted.then(|| "the list is meant to read so".to_string()),
+            ..capture_args("list:alpha", "")
+        };
+
+        let refused = server.capture(Parameters(batch(false))).await;
+        assert!(
+            refused.is_err() || format!("{refused:?}").contains("rule"),
+            "the batch without the token is refused: {refused:?}"
+        );
+        assert_eq!(held().await, 0, "a refused batch writes nothing of itself");
+
+        server
+            .capture(Parameters(batch(true)))
+            .await
+            .expect("the call answers");
+        assert_eq!(
+            held().await,
+            2,
+            "the same batch with the token and the reason lands, as a single entry does"
+        );
+    }
+
+    /// **Only the entry the override lifted carries the label.** A group of two: one
+    /// entry breaks the rule and one meets it. Retried with the token and the reason,
+    /// the group lands, and `must_overridden` is on the entry that broke the rule and
+    /// not on the one that never needed lifting: a reader of the claim is not told of
+    /// an override that did not happen.
+    #[tokio::test]
+    async fn sealed_batch_a_lifted_group_labels_only_the_entry_the_override_lifted() {
+        let inner = Arc::new(InMemoryMemory::seeded());
+        let healthy = handler_over(inner.clone());
+        ensure(&healthy, "list:alpha").await;
+        let store = MustRefusing::new(inner.clone());
+        let token = jojobot_domain::memory::must::override_token(
+            "list:alpha",
+            crate::memory::testing::must_refusing::TYPE,
+            crate::memory::testing::must_refusing::RULE,
+        );
+        let entry = |words: &str, fields: &[(&str, &str)]| NewFact {
+            fields: fields
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+            ..NewFact::about(
+                EntityId("list:alpha".into()),
+                words,
+                jiff::civil::date(2026, 11, 20),
+            )
+        };
+        let breaking = entry("breaks the rule", &[]);
+        let meeting = entry("meets the rule", &[("a", "carried")]);
+
+        let refused = super::super::must_override::capture_many_lifting(
+            &store,
+            vec![breaking.clone(), meeting.clone()],
+            Default::default(),
+            None,
+            None,
+        )
+        .await;
+        assert!(
+            matches!(refused, Err(MemoryError::BreaksMust { .. })),
+            "without the token the entry that breaks the rule is refused: {refused:?}"
+        );
+
+        let landed = super::super::must_override::capture_many_lifting(
+            &store,
+            vec![breaking, meeting],
+            Default::default(),
+            Some(&token),
+            Some("kept as it is, on purpose"),
+        )
+        .await
+        .expect("the retried group answers")
+        .written()
+        .expect("not blocked");
+        let labelled = |at: usize| {
+            landed[at]
+                .fields
+                .contains_key(super::super::must_override::MUST_OVERRIDDEN)
+        };
+        assert!(labelled(0), "the entry the override lifted says so");
+        assert!(
+            !labelled(1),
+            "the entry that met its rule is not labelled as overridden: {:?}",
+            landed[1].fields
+        );
+    }
+
+    /// **A token for the second rule lifts both rules, and every entry it lifted says so.**
+    /// Two rules are declared, the first and then the second. One entry fails both and
+    /// one fails only the second; retried with the second rule's token, which lifts the
+    /// first rule too, the group lands and both entries carry `must_overridden`.
+    #[tokio::test]
+    async fn sealed_batch_a_token_for_the_second_rule_labels_every_entry_it_lifted() {
+        let inner = Arc::new(InMemoryMemory::seeded());
+        let healthy = handler_over(inner.clone());
+        ensure(&healthy, "list:alpha").await;
+        let store = MustRefusing::with_two_rules(inner.clone());
+        let token = jojobot_domain::memory::must::override_token(
+            "list:alpha",
+            crate::memory::testing::must_refusing::SECOND_TYPE,
+            crate::memory::testing::must_refusing::SECOND_RULE,
+        );
+        let entry = |words: &str, fields: &[(&str, &str)]| NewFact {
+            fields: fields
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+            ..NewFact::about(
+                EntityId("list:alpha".into()),
+                words,
+                jiff::civil::date(2026, 11, 20),
+            )
+        };
+        let fails_both = entry("fails both rules", &[]);
+        let fails_the_second = entry("fails the second rule", &[("a", "carried")]);
+
+        let landed = super::super::must_override::capture_many_lifting(
+            &store,
+            vec![fails_both, fails_the_second],
+            Default::default(),
+            Some(&token),
+            Some("kept as it is, on purpose"),
+        )
+        .await
+        .expect("the retried group answers")
+        .written()
+        .expect("the token lifts both rules of both entries");
+        for (at, what) in [
+            (0, "the entry that failed both"),
+            (1, "the entry that failed the second"),
+        ] {
+            assert!(
+                landed[at]
+                    .fields
+                    .contains_key(super::super::must_override::MUST_OVERRIDDEN),
+                "{what} was lifted and says so: {:?}",
+                landed[at].fields
+            );
+        }
     }
 
     async fn served(

@@ -78,6 +78,69 @@ pub(crate) async fn capture_lifting(
     memory.capture(again).await
 }
 
+/// **`capture_many`, asking again with the token and the written reason** when the first
+/// answer is a `must` refusal the call's token answers for, as [`capture_lifting`] does
+/// for one claim: the one place that decides a lift. The override rides on every entry
+/// of the group, and the store matches the token against the rules each entry fails, so
+/// an entry that meets its rules is lifted of nothing. **Only an entry the override
+/// lifted keeps the label**: each is judged with the override attached, by the domain's own
+/// judge over its own fields, which is how a store matches the token against the rules
+/// that entry fails, and its verdict names what was lifted. A reader of a claim is told of
+/// an override only when it lifted something.
+pub(crate) async fn capture_many_lifting(
+    memory: &dyn Memory,
+    facts: Vec<NewFact>,
+    continuation_of: std::collections::BTreeMap<usize, usize>,
+    token: Option<&str>,
+    reason: Option<&str>,
+) -> Result<Guarded<Vec<Fact>>, MemoryError> {
+    let first = memory
+        .capture_many(facts.clone(), continuation_of.clone())
+        .await;
+    let Err(refused) = &first else {
+        return first;
+    };
+    let Some((insisting, label)) = lifting(memory, token, reason, refused).await else {
+        return first;
+    };
+    let declared = memory.declared_types().await.unwrap_or_default();
+    let again = facts
+        .into_iter()
+        .map(|mut fact| {
+            fact.must_override = Some(insisting.clone());
+            if lifted(&declared, &fact, &insisting) {
+                fact.fields
+                    .insert(MUST_OVERRIDDEN.to_string(), label.clone());
+            }
+            fact
+        })
+        .collect();
+    memory.capture_many(again, continuation_of).await
+}
+
+/// **Whether the override lifted something for a claim**, by the judge the stores use and as
+/// they judge a claim being made: on its own fields, with the override it carries. A claim
+/// that meets every rule is lifted of nothing, and so is one the token does not answer for.
+fn lifted(
+    declared: &[jojobot_domain::memory::types::DeclaredType],
+    fact: &NewFact,
+    insisting: &must::Override,
+) -> bool {
+    let named: Vec<String> = fact.fields.keys().cloned().collect();
+    matches!(
+        must::guard_must(
+            declared,
+            fact.subject.as_str(),
+            None,
+            &fact.fields,
+            &named,
+            Some(insisting),
+            fact.must_day.unwrap_or(fact.recorded_at),
+        ),
+        Ok(verdict) if !verdict.overridden.is_empty()
+    )
+}
+
 /// **`update_fact`, asking again with the token and the written reason**, as
 /// [`capture_lifting`].
 ///

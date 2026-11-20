@@ -686,7 +686,9 @@ pub(crate) use blocked_companion::BlockedCompanionMemory;
 
 mod fold_behind;
 pub(crate) use fold_behind::{FoldBehindMemory, FoldBehindWithoutInstance};
+pub(crate) mod must_refusing;
 mod unstamped;
+pub(crate) use must_refusing::MustRefusing;
 pub(crate) use unstamped::UnstampedWrites;
 
 /// **A store whose `racer` gains a ceiling in the instant before a merge
