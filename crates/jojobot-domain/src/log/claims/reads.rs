@@ -68,7 +68,8 @@ impl State {
         // **The names the survivor answers to for what was folded into it**, by the one
         // function every store names them with: each folded thing's name and then its
         // aliases, in handle order, a name the survivor already answers to left out.
-        let mut rows = vec![self.entity_row(body, id)?];
+        let row = self.entity_row(body, id)?;
+        let mut rows = vec![self.overlaid_row(object, row)];
         for folded in self.folded_under.get(object).into_iter().flatten() {
             let Some(folded_body) = self.objects.get(folded) else {
                 continue;
@@ -86,6 +87,25 @@ impl State {
             let _ = memory::with_folded_names(&mut rows);
         }
         rows.into_iter().next()
+    }
+
+    /// **The operator's name and aliases laid over a supplied record** (rule 498),
+    /// the one place they are: a thing under a supply identity reads the keys the
+    /// overlay is stored under. Any other row is returned as it is.
+    fn overlaid_row(&self, object: &ObjectId, row: memory::Entity) -> memory::Entity {
+        if !object.0.starts_with(super::import::SUPPLY_PREFIX) {
+            return row;
+        }
+        let held: BTreeMap<String, String> = self
+            .held_fields
+            .things
+            .get(object)
+            .into_iter()
+            .flat_map(|held| held.keys.iter())
+            .filter(|(key, _)| memory::owned::is_overlay_key(key))
+            .map(|(key, held)| (key.clone(), held.value.clone()))
+            .collect();
+        memory::owned::overlaid(&row, &held)
     }
 
     /// **The row of a thing's own object under the handle it wears**, with no
@@ -137,26 +157,16 @@ impl State {
     /// handles, each wearing the handle it wore itself. A folded row names what
     /// it was folded into, and what was folded into a thing is named on it.
     pub fn listing(&self) -> Vec<memory::Entity> {
-        self.listing_where(|_| true)
+        self.listing_where()
     }
 
-    /// **The things somebody stored: [`listing`](Self::listing) without the objects
-    /// under a supply identity.** The layer over the fold lays what the build ships
-    /// on top of this, so a supplied record is listed once, as that layer serves it,
-    /// and never as the State holds it (the shipped name, no overlay). The whole
-    /// listing stays whole for the near-miss screen. TEMPORARY(9.3.5), owner card
-    /// `q-9331-no-memory-image`: remove when supplied records are supplied events.
-    pub fn stored_listing(&self) -> Vec<memory::Entity> {
-        self.listing_where(|object| !object.0.starts_with(super::import::SUPPLY_PREFIX))
-    }
-
-    fn listing_where(&self, keep: impl Fn(&ObjectId) -> bool) -> Vec<memory::Entity> {
+    fn listing_where(&self) -> Vec<memory::Entity> {
         let mut rows: Vec<memory::Entity> = self
             .objects
             .iter()
-            .filter(|(object, _)| keep(object))
             .filter_map(|(object, body)| {
                 let mut row = self.entity_row(body, self.own_handle_of(object)?)?;
+                row = self.overlaid_row(object, row);
                 row.merged_into = self
                     .redirects
                     .get(object)
@@ -843,8 +853,6 @@ mod resolved;
 #[cfg(test)]
 mod scan_tests;
 mod served;
-#[cfg(test)]
-mod stored_listing_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

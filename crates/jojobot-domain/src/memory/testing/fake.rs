@@ -1221,6 +1221,37 @@ impl InMemoryMemory {
         known
     }
 
+    /// **The records the build supplies that no stored row wears.**
+    fn supplied_only_rows(&self) -> Vec<Entity> {
+        let held = self.index();
+        self.supplied
+            .lock()
+            .expect("fake mutex poisoned")
+            .records()
+            .map(|(entity, _)| entity.clone())
+            .filter(|entity| !held.iter().any(|row| row.id == entity.id))
+            .collect()
+    }
+
+    /// **What the build supplies beneath a thing**, read from the claims State the
+    /// supply reconcile filled: the per-key defaults and the shipped page.
+    fn supplied_beneath(
+        &self,
+        entity: &EntityId,
+    ) -> (std::collections::BTreeMap<String, String>, String) {
+        self.read_claims(|state| {
+            state
+                .resolve(entity.as_str())
+                .map(|object| {
+                    (
+                        state.supplied_fields(object),
+                        state.supplied_prose(object).to_string(),
+                    )
+                })
+                .unwrap_or_default()
+        })
+    }
+
     /// **[`known`](Self::known) with the operator's name and aliases laid over
     /// each supplied record** (rule 508), for the screens that compare NAMES.
     ///
@@ -2974,8 +3005,9 @@ impl Memory for InMemoryMemory {
             .lock()
             .expect("fake mutex poisoned")
             .push(kind);
-        Ok(self
-            .index()
+        let mut listed = self.index();
+        listed.extend(self.supplied_only_rows());
+        Ok(listed
             .into_iter()
             .filter(|e| kind.is_none_or(|k| e.kind == k))
             .collect())
@@ -4114,7 +4146,25 @@ impl Memory for InMemoryMemory {
         let key = self.key_of(entity)?;
         let mut held = self.held(&key);
         self.compose_reference_fields(&mut held);
-        Ok(held)
+        let (mut folded, _) = self.supplied_beneath(entity);
+        folded.extend(held);
+        Ok(folded)
+    }
+
+    async fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
+        Ok(self
+            .scan_entity(entity)
+            .await?
+            .is_some_and(|doc| !doc.prose.trim().is_empty()))
+    }
+
+    async fn composed_prose(&self, entity: &EntityId, own: &str) -> Result<String, MemoryError> {
+        let (_, shipped) = self.supplied_beneath(entity);
+        Ok(if shipped.trim().is_empty() {
+            own.trim().to_string()
+        } else {
+            crate::memory::owned::extended(&shipped, own)
+        })
     }
 
     async fn field_ages(&self, entity: &EntityId) -> Result<super::super::FieldAges, MemoryError> {
@@ -5734,7 +5784,9 @@ impl Memory for InMemoryMemory {
         // No Journal document: a wrap publishes nowhere, so the journal stays
         // dark until events land — there is no shared page for `search` to
         // scan here.
-        Ok(self.docs_of(self.index()))
+        let mut rows = self.index();
+        rows.extend(self.supplied_only_rows());
+        Ok(self.docs_of(rows))
     }
 
     /// **One document, read without scanning the rest**, as the real store
@@ -5742,11 +5794,9 @@ impl Memory for InMemoryMemory {
     /// make the fake pay for the whole corpus on a read the real store answers
     /// from one page.
     async fn scan_entity(&self, entity: &EntityId) -> Result<Option<search::DocScan>, MemoryError> {
-        let wanted: Vec<Entity> = self
-            .index()
-            .into_iter()
-            .filter(|row| &row.id == entity)
-            .collect();
+        let mut rows = self.index();
+        rows.extend(self.supplied_only_rows());
+        let wanted: Vec<Entity> = rows.into_iter().filter(|row| &row.id == entity).collect();
         Ok(self.docs_of(wanted).pop())
     }
 

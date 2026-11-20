@@ -306,7 +306,7 @@ pub async fn reconcile_with_kind_table(
     let (shipped, ships) = (shipped.to_vec(), ships.to_vec());
     let pool = sql::Pool::from(pool.clone());
     let owner = writer.clone();
-    let supplied = crate::dolt::memory::import_rows::supplied_rows(supplied);
+    let supplied = supplied.clone();
     writer
         .run(async move {
             reconcile_in_job(
@@ -328,7 +328,7 @@ pub async fn reconcile_with_kind_table(
 async fn reconcile_in_job(
     writer: &Writer,
     pool: &sql::Pool,
-    supplied: Vec<jojobot_domain::log::claims::import::SuppliedRow>,
+    supplied: Provisions,
     shipped: Vec<DeclaredType>,
     ships: Vec<String>,
     stored_kinds: Vec<(String, jojobot_domain::memory::types::Origin)>,
@@ -365,8 +365,7 @@ async fn reconcile_in_job(
     }
     // **One step**: the records the build supplies, and the kinds and types it ships.
     let state = jojobot_domain::log::claims::State::replay(held.iter());
-    let mut events =
-        jojobot_domain::log::claims::import::reconcile_supply_list(&state, &supplied, day);
+    let mut events = jojobot_domain::log::claims::supplied::reconcile(&state, &supplied, day);
     events.extend(
         jojobot_domain::log::claims::import::reconcile_shipped_declarations(&state, &shipped),
     );

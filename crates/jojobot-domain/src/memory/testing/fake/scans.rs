@@ -28,11 +28,12 @@ impl InMemoryMemory {
                 // The scan carries what the thing IS, because the records
                 // it also carries cannot be folded back into it.
                 let writes = self.writes_on(&key, &facts);
-                let mut fields = self.with_heartbeat(
+                let (mut fields, shipped) = self.supplied_beneath(&entity.id);
+                fields.extend(self.with_heartbeat(
                     &key,
                     &writes,
                     crate::memory::folded_fields(&writes, &resolution.declared),
-                );
+                ));
                 let field_links = self.marked_links_in(&resolution, &fields);
                 self.compose_reference_fields_in(&resolution, &mut fields);
                 search::DocScan {
@@ -43,7 +44,14 @@ impl InMemoryMemory {
                         .clone()
                         .unwrap_or_else(|| entity.id.to_string()),
                     title: entity.name.clone(),
-                    prose: prose.get(&entity.id).cloned().unwrap_or_default(),
+                    prose: {
+                        let own = prose.get(&entity.id).map_or("", String::as_str);
+                        if shipped.trim().is_empty() {
+                            own.to_string()
+                        } else {
+                            crate::memory::owned::extended(&shipped, own)
+                        }
+                    },
                     facts: facts
                         .iter()
                         .filter(|f| f.home == key && !self.is_folded_key(&key))

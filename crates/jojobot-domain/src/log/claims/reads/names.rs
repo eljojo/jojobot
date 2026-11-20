@@ -198,14 +198,11 @@ impl State {
     }
 
     /// **A thing's row as the listing serves it**: the handle it wore itself, and the
-    /// handle of what it was folded into. `None` for an object the State does not hold
-    /// and for one under a supply identity.
+    /// handle of what it was folded into. `None` for an object the State does not hold.
     fn listed_row(&self, object: &ObjectId) -> Option<Entity> {
-        if object.0.starts_with(super::super::import::SUPPLY_PREFIX) {
-            return None;
-        }
         let body = self.objects.get(object)?;
         let mut row = self.entity_row(body, self.own_handle_of(object)?)?;
+        row = self.overlaid_row(object, row);
         row.merged_into = self
             .redirects
             .get(object)

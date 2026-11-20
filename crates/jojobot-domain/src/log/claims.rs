@@ -1565,7 +1565,7 @@ impl State {
             self.fold_subject(subject, declared)
         };
         fields.extend(own);
-        self.with_lease(subject, fields)
+        memory::owned::without_overlay(self.with_lease(subject, fields))
     }
 
     /// **Whether `declared` is the list the held entries were folded under.**

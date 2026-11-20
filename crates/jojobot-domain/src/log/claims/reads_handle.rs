@@ -155,11 +155,9 @@ impl Reads {
             let found = state
                 .resolved_entity(entity)
                 .ok_or_else(|| state.unknown_entity(entity))?;
-            Ok(
-                numbered_scope_in(state, &found.id, &state.stored_listing())?
-                    .as_ref()
-                    .map(memory::numbered::Numbering::from),
-            )
+            Ok(numbered_scope_in(state, &found.id, &state.listing())?
+                .as_ref()
+                .map(memory::numbered::Numbering::from))
         })?
     }
 
@@ -182,7 +180,7 @@ impl Reads {
             let Some(found) = state.resolved_entity(&collection) else {
                 return Ok(Vec::new());
             };
-            let all = state.stored_listing();
+            let all = state.listing();
             let Some(scope) = numbered_scope_in(state, &found.id, &all)? else {
                 return Ok(Vec::new());
             };
@@ -214,7 +212,7 @@ impl Reads {
         self.at(|state| {
             let declared = state.declared_types_shared();
             let mut docs = Vec::new();
-            for entity in state.stored_listing() {
+            for entity in state.listing() {
                 let object = state
                     .resolve(&entity.id.0)
                     .ok_or_else(|| declined(&entity.id))?;
@@ -291,7 +289,7 @@ impl Reads {
             let found = state
                 .resolved_entity(parent)
                 .ok_or_else(|| state.unknown_entity(parent))?;
-            let all = state.stored_listing();
+            let all = state.listing();
             let mut children: Vec<EntityId> = memory::children_in(&all, &found.id)
                 .into_iter()
                 .map(|child| child.id.clone())
@@ -444,7 +442,7 @@ impl Reads {
                 .into_iter()
                 .filter(|f| memory::numbered::numbered_handle(&f.former).is_none())
                 .collect();
-            let listing = state.stored_listing();
+            let listing = state.listing();
             let declared = state.declared_types_shared();
             let fields: std::collections::BTreeMap<_, _> = listing
                 .iter()
@@ -471,7 +469,7 @@ impl Reads {
     ) -> Result<Vec<Entity>, MemoryError> {
         self.at(|state| {
             let mut listed: Vec<Entity> = state
-                .stored_listing()
+                .listing()
                 .into_iter()
                 .filter(|entity| kind.is_none_or(|kind| entity.kind == kind))
                 .collect();

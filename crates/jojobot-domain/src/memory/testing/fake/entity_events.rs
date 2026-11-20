@@ -155,18 +155,8 @@ impl InMemoryMemory {
         supplied: &crate::memory::owned::Provisions,
         day: jiff::civil::Date,
     ) {
-        let rows: Vec<crate::log::claims::import::SuppliedRow> = supplied
-            .records_with_first_handles()
-            .map(|(entity, first)| crate::log::claims::import::SuppliedRow {
-                handle: entity.id.to_string(),
-                first_handle: first.to_string(),
-                kind: entity.kind.as_token().to_string(),
-                name: entity.name.clone(),
-                source: entity.source.clone(),
-            })
-            .collect();
         let mut claims = self.claims.lock().expect("fake mutex poisoned");
-        let events = crate::log::claims::import::reconcile_supply_list(&claims, &rows, day);
+        let events = crate::log::claims::supplied::reconcile(&claims, supplied, day);
         for event in &events {
             claims.apply(event);
         }

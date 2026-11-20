@@ -237,9 +237,7 @@ impl Folded {
         if self.leases_stale.load(Ordering::SeqCst) {
             self.load_leases_in_the_job().await?;
         }
-        let held = self
-            .claims(|state| state.stored_listing().len())
-            .unwrap_or(0);
+        let held = self.claims(|state| state.listing().len()).unwrap_or(0);
         self.filled.store(true, Ordering::SeqCst);
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.publish_things(Vec::new(), true);
@@ -737,7 +735,7 @@ impl Memory for Folded {
     async fn list_entities(&self, kind: Option<EntityKind>) -> Result<Vec<Entity>, MemoryError> {
         self.readable()?;
         if self.held().is_some() {
-            match self.claims(|state| state.stored_listing()) {
+            match self.claims(|state| state.listing()) {
                 Ok(listing) => {
                     return Ok(listing
                         .into_iter()
@@ -764,7 +762,7 @@ impl Memory for Folded {
                 .into_iter()
                 .filter(|f| jojobot_domain::memory::numbered::numbered_handle(&f.former).is_none())
                 .collect();
-            let listing = state.stored_listing();
+            let listing = state.listing();
             let declared = state.declared_types_shared();
             let fields: std::collections::BTreeMap<_, _> = listing
                 .iter()
@@ -1457,7 +1455,7 @@ impl Memory for Folded {
         // not cross the rail (pinned by
         // `a_scan_listing_a_declined_thing_is_refused_whole_while_the_rail_is_uncertain`).
         let listed = match self.held() {
-            Some(()) => match self.claims(|state| state.stored_listing()) {
+            Some(()) => match self.claims(|state| state.listing()) {
                 Ok(listed) => Some(listed),
                 Err(_) => {
                     self.unheld()?;
@@ -1911,8 +1909,6 @@ mod reads_differential_tests;
 mod refresh_from_state_tests;
 #[cfg(test)]
 mod state_lists_tests;
-#[cfg(test)]
-mod supplied_over_the_fold_tests;
 #[cfg(test)]
 mod uncertain_serving_tests;
 

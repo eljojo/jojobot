@@ -26,6 +26,7 @@ impl State {
             .get(object)
             .and_then(|body| body.metadata.get("prose"))
             .is_some_and(|prose| !prose.trim().is_empty())
+            || !self.supplied_prose(object).trim().is_empty()
     }
 
     /// **The things that hold a record pointing at a thing, or a record worked out
@@ -175,8 +176,8 @@ impl State {
         Some(DocScan {
             doc_id: thing.object.0.clone(),
             title: entity.name.clone(),
-            prose: crate::memory::owned::extended(
-                self.supplied_prose(&thing.object),
+            prose: self.layered_prose(
+                &thing.object,
                 thing.body.metadata.get("prose").map_or("", String::as_str),
             ),
             entity: Some(entity),

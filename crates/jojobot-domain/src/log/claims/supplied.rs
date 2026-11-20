@@ -221,6 +221,17 @@ impl State {
             .map_or_else(BTreeMap::new, |supplier| self.defaults_fields(&supplier))
     }
 
+    /// **The page a reader is served**: the build's text with the caller's page
+    /// below it, or the caller's page alone where the build supplies none.
+    pub fn layered_prose(&self, subject: &ObjectId, own: &str) -> String {
+        let shipped = self.supplied_prose(subject);
+        if shipped.trim().is_empty() {
+            own.to_string()
+        } else {
+            crate::memory::owned::extended(shipped, own)
+        }
+    }
+
     /// The build's text beneath the caller's page, read from events.
     pub fn supplied_prose(&self, subject: &ObjectId) -> &str {
         self.supplier(subject)

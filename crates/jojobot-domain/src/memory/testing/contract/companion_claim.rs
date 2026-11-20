@@ -55,8 +55,8 @@ pub async fn a_companion_claim_for_a_supplied_record_is_written_and_no_row_appea
     );
     let rows = store.list_entities(None).await.expect("the entities list");
     assert!(
-        rows.iter().all(|row| row.id != shipped),
-        "the companion claim gave the supplied record a row: {rows:?}",
+        rows.iter().filter(|row| row.id == shipped).count() == 1,
+        "the companion claim gave the supplied record a second listing: {rows:?}",
     );
 }
 
