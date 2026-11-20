@@ -211,6 +211,18 @@ impl Memory for Observed<dyn Memory> {
         )
         .await
     }
+    async fn restore_entity_with_history(
+        &self,
+        id: &EntityId,
+        history: &jojobot_domain::memory::restore_history::RestoreHistory,
+        session: Option<&str>,
+    ) -> Result<(Entity, Archived, Fact), MemoryError> {
+        self.result(
+            Operation::Memory(MemoryOperation::RestoreEntity),
+            self.inner.restore_entity_with_history(id, history, session),
+        )
+        .await
+    }
     async fn capture_many(
         &self,
         facts: Vec<NewFact>,

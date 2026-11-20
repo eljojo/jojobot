@@ -6,7 +6,9 @@
 //! answered and refused is `change`: sending the call again meets the same
 //! refusal, so the answer names the refusal and the call is not told to loop.
 //! Each case here is the refusal half of one case there, with the part the same
-//! and the first part standing.
+//! and the first part standing. A restore is the exception: it is one act, so a
+//! refusal of its commit leaves no first part standing, and the entity stays
+//! archived.
 //!
 //! A document put is one atomic group. A refusal of its commit is still change,
 //! but the page stays empty on every attempt.
@@ -69,9 +71,15 @@ async fn a_restore_whose_history_claim_was_refused_is_told_to_change() {
         "request_id": "restore-9",
     });
 
-    story.refuses_every_commit_of("history", RULE);
+    story.refuses_every_commit_of("restore", RULE);
     change_naming_the_rule(&s.refused("archive_entity", args.clone()).await);
-    s.list("person").await.says("person:milhouse");
+    // The positive the negative rests on: the entity was archived to begin with.
+    let listed = s.list("person").await;
+    assert!(
+        !listed.raw().contains("person:milhouse"),
+        "the restore alone is visible: {}",
+        listed.raw()
+    );
     change_naming_the_rule(&s.refused("archive_entity", args).await);
 }
 

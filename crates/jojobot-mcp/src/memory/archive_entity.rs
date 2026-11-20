@@ -151,37 +151,6 @@ impl Jojobot {
         // **The thing as it stands before the write**, for the receipt's account
         // of what the write changed.
         let before = self.as_it_stands(handle).await;
-        // **Two parts, each written once under a `request_id`**: the restore, then
-        // the claim that records it. A resend finds the parts that landed, skips
-        // them, and writes the rest.
-        use jojobot_domain::request::{Part, part};
-        let (entity, was) = match part(
-            "restore",
-            None,
-            self.memory.restore_entity(handle, Some(session)),
-        )
-        .await
-        {
-            Part::Ran(Ok(restored)) => restored,
-            Part::Ran(Err(e)) => return memory_declined("archive_entity", e),
-            // The store cleared the archive and said what it cleared in `landed`;
-            // the thing is read as it stands.
-            Part::Recorded(recorded) => {
-                match self.restored_before(handle, &recorded.landed).await {
-                    Some(restored) => restored,
-                    None => {
-                        return Ok(crate::caller::handle_declined(
-                            "archive_entity",
-                            crate::answer::WayForward::person(
-                                "The restore was written under this request_id, but what it \
-                             cleared cannot be read back, so the claim that records it cannot \
-                             be written. Capture that claim on the entity yourself.",
-                            ),
-                        ));
-                    }
-                }
-            }
-        };
         let day = self.dated(None, args.sid.as_deref()).await?;
         // **The same frame as `day`**: the run's zone, else the instance's. The
         // restore day and the archive day sit in one sentence of one claim.
@@ -194,78 +163,56 @@ impl Jojobot {
             Some(zone) => zone,
             None => self.unzoned_frame().await,
         };
-        let archived_on = self.clock().day_of(was.at, &zone);
-        let content = format!(
-            "Restored from the archive on {day}, because: {}. It was archived on {archived_on}, \
-             because: {}.",
-            args.reason.trim(),
-            was.reason,
-        );
-        let recorded = part(
-            "history",
-            None,
-            self.memory.capture(NewFact {
-                provenance: Provenance::Inference,
-                session: Some(session.to_string()),
-                // **The record of an act jojobot did takes no slot**, so a thread
-                // that holds its number is restored and the record lands.
-                fields: [(
-                    jojobot_domain::memory::capacity::ENGINE_RECORD.to_string(),
-                    "restore".to_string(),
-                )]
-                .into(),
-                ..NewFact::about(entity.id.clone(), content, day)
-            }),
-        )
-        .await;
-        // **Without an id the restore stands and the answer says the claim was
-        // not written. With one, the call is not finished**: the same call sent
-        // again writes the claim and nothing else.
-        let stopped = match &recorded {
-            Part::Ran(Err(MemoryError::FoldBehind { .. })) | Part::Ran(Ok(Guarded::Written(_))) => {
-                None
-            }
-            // A claim the guard blocked wrote nothing, and the same call meets the
-            // same block.
-            Part::Ran(Ok(_)) => Some(crate::stopped::Stopped::Refused(
-                "the claim that records the restore was blocked".into(),
-            )),
-            Part::Ran(Err(e)) => Some(crate::stopped::Stopped::of_memory(e)),
-            Part::Recorded(_) => None,
+        let history = jojobot_domain::memory::restore_history::RestoreHistory {
+            reason: args.reason.clone(),
+            day,
+            zone,
+            clock: *self.clock(),
         };
-        if let Some(cause) = &stopped
-            && jojobot_domain::request::carries_an_id()
+        // **One part, written once under a `request_id`**: the restore and the claim
+        // that records it are one act, so a resend finds both or neither.
+        use jojobot_domain::request::{Part, part};
+        let (entity, recorded_as) = match part(
+            "restore",
+            None,
+            self.memory
+                .restore_entity_with_history(handle, &history, Some(session)),
+        )
+        .await
         {
-            return Ok(crate::caller::handle_declined(
-                "archive_entity",
-                cause.unfinished(
-                    "The restore was written, and the claim that records it was not.",
-                    "Send the same call again with the same request_id and it writes the \
-                     claim and nothing else.",
-                ),
-            ));
-        }
+            Part::Ran(Ok((entity, _, fact))) => (entity, fact.address().to_string()),
+            Part::Ran(Err(e)) => return memory_declined("archive_entity", e),
+            // The store wrote both and said what it wrote in `landed`; the thing
+            // is read as it stands.
+            Part::Recorded(recorded) => {
+                match self.restored_before(handle, &recorded.landed).await {
+                    Some((entity, _)) => (
+                        entity,
+                        landed_address(&recorded.landed)
+                            .unwrap_or_else(|| "the claim recording it".to_string()),
+                    ),
+                    None => {
+                        return Ok(crate::caller::handle_declined(
+                            "archive_entity",
+                            crate::answer::WayForward::person(
+                                "The restore was written under this request_id, but the entity \
+                             cannot be read back. Read it with list_entities.",
+                            ),
+                        ));
+                    }
+                }
+            }
+        };
         jojobot_domain::request::finished();
-        // **A claim whose fold is behind landed, and what it changed cannot be
-        // read.**
-        let fold_behind = matches!(recorded, Part::Ran(Err(MemoryError::FoldBehind { .. })));
         self.beat("archive_entity", entity.id.as_str(), args.sid.as_deref())
             .await;
         let mut body = entity_json(&entity);
         if let Some(object) = body.as_object_mut() {
             object.insert("restored".into(), true.into());
-            let recorded_as = match recorded {
-                Part::Ran(Ok(Guarded::Written(fact))) => fact.address().to_string(),
-                Part::Recorded(recorded) => landed_address(&recorded.landed)
-                    .unwrap_or_else(|| "the claim recording it".to_string()),
-                _ => "the restore landed, but the claim recording it could not be written; \
-                      capture one on the entity to keep the history"
-                    .to_string(),
-            };
             object.insert("recorded_as".into(), recorded_as.into());
         }
         let resumed = crate::request::note_resumed(&mut body);
-        let changed = match fold_behind || resumed {
+        let changed = match resumed {
             true => crate::changed::Changed::not_read(),
             false => self.changed_on(&before, &entity.id).await,
         };

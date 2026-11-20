@@ -57,6 +57,7 @@ pub mod owned;
 mod prose_rules;
 pub mod readiness;
 pub mod receipt;
+pub mod restore_history;
 pub mod review;
 pub mod search;
 pub mod seats;
@@ -7605,6 +7606,30 @@ pub trait Memory: Send + Sync {
         id: &EntityId,
         session: Option<&str>,
     ) -> Result<(Entity, Archived), MemoryError>;
+
+    /// **A restore and the claim that records it, as one act.** The claim is made
+    /// from what the restore cleared (see [`restore_history::RestoreHistory`]), so
+    /// the answer is the entity as it stands, what it cleared, and the claim: no
+    /// store shows the restore without the claim, or the claim without the restore.
+    /// A store that cannot write both in one transaction writes the restore and
+    /// then the claim, and a failure of the claim leaves the restore standing.
+    async fn restore_entity_with_history(
+        &self,
+        id: &EntityId,
+        history: &restore_history::RestoreHistory,
+        session: Option<&str>,
+    ) -> Result<(Entity, Archived, Fact), MemoryError> {
+        let (entity, was) = self.restore_entity(id, session).await?;
+        match self
+            .capture(history.claim(&entity.id, &was, session))
+            .await?
+        {
+            Guarded::Written(fact) => Ok((entity, was, fact)),
+            Guarded::Blocked { attempted, .. } => Err(MemoryError::InvalidFact(format!(
+                "the claim that records the restore of {attempted} was blocked"
+            ))),
+        }
+    }
 
     /// Write a fact and return it with the id its home assigned, its content
     /// normalized. The returned fact must be visible — byte-identical — to a

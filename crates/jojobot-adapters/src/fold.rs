@@ -995,6 +995,37 @@ impl Memory for Folded {
         .await
     }
 
+    async fn restore_entity_with_history(
+        &self,
+        id: &EntityId,
+        history: &jojobot_domain::memory::restore_history::RestoreHistory,
+        session: Option<&str>,
+    ) -> Result<(Entity, Archived, Fact), MemoryError> {
+        owned!(
+            self,
+            this,
+            [
+                id = id.clone(),
+                history = history.clone(),
+                session = session.map(str::to_string)
+            ],
+            this.restore_entity_with_history(&id, &history, session.as_deref())
+                .await
+        );
+        self.scoped(async {
+            let restored = self
+                .inner
+                .restore_entity_with_history(id, history, session)
+                .await?;
+            Folded::follow(
+                "restore_entity_with_history",
+                self.refresh(&restored.0.id).await,
+            );
+            Ok(restored)
+        })
+        .await
+    }
+
     async fn capture_many(
         &self,
         facts: Vec<NewFact>,

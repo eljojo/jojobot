@@ -137,7 +137,7 @@ async fn an_id_sent_with_other_arguments_before_the_write_finished_is_turned_bac
 }
 
 #[tokio::test]
-async fn a_restore_whose_history_claim_failed_is_finished_by_sending_it_again() {
+async fn a_restore_whose_commit_failed_shows_neither_half_and_is_finished_by_sending_it_again() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("person:milhouse", "Milhouse").await;
     s.call(
@@ -149,15 +149,19 @@ async fn a_restore_whose_history_claim_failed_is_finished_by_sending_it_again() 
         "handle": "person:milhouse", "reason": "it was real", "restore": true,
         "request_id": "restore-1",
     });
+    let claims = |answer: &Answer| answer.json()["objects"][0]["facts"].clone();
 
-    // ── the restore lands, and the claim that records it does not ───────────
-    story.fails_the_next_commit_of("history");
+    // ── the commit fails: the restore and the claim that records it are one act ──
+    story.fails_the_next_commit_of("restore");
     let first = s.refused("archive_entity", args.clone()).await;
     first.holds_at("/fix_by", "retry");
+    // The positive the negative rests on: the entity was archived to begin with.
     let listed = s.list("person").await;
-    // The positive the negative rests on: the first part is there.
-    listed.says("person:milhouse");
-    let claims = |answer: &Answer| answer.json()["objects"][0]["facts"].clone();
+    assert!(
+        !listed.raw().contains("person:milhouse"),
+        "the restore alone is visible: {}",
+        listed.raw()
+    );
     let held = s
         .shape(
             "what Milhouse holds",
@@ -171,20 +175,16 @@ async fn a_restore_whose_history_claim_failed_is_finished_by_sending_it_again() 
         held.raw()
     );
 
-    // ── the same call again records it, once, with the reason it was archived
+    // ── the same call again writes both, once, with the reason it was archived ──
     let finished = s.call("archive_entity", args.clone()).await.json();
-    assert_eq!(finished["repeat"], true, "{finished}");
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["restore"]),
-        "{finished}"
-    );
+    assert_eq!(finished["restored"], true, "{finished}");
     assert!(
         finished["recorded_as"]
             .as_str()
             .is_some_and(|address| address.starts_with("person:milhouse#")),
         "{finished}"
     );
+    s.list("person").await.says("person:milhouse");
     let held = s
         .shape(
             "what Milhouse holds",

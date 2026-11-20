@@ -8102,3 +8102,108 @@ async fn a_fill_after_a_failed_heartbeat_read_serves_the_renewed_lease() {
 
     store.stop().await;
 }
+
+/// **A restore and the claim that records it are one act over the real store.** A
+/// claim the store refuses after the restore's rows are written leaves the entity
+/// archived and writes no claim: no read shows the restore alone. **Paired**: the
+/// same call without the refusal restores the entity and records both reasons.
+#[tokio::test]
+async fn a_restore_whose_history_claim_fails_leaves_the_entity_archived() {
+    use jiff::tz::TimeZone;
+    use jojobot_domain::memory::restore_history::RestoreHistory;
+
+    let scratch = Scratch::new("restore_history_fused");
+    let mut store = jojobot_adapters::testing::start_unhurried(&scratch.0, free_port())
+        .await
+        .expect("the store comes up");
+    let pool = store
+        .database_with("memory", 16)
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
+    let milhouse = EntityId::person("person:milhouse");
+    memory
+        .add_entity(NewEntity::new(milhouse.clone(), "Milhouse", "user-named"))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    memory
+        .archive_entity(&milhouse, "listed twice", None)
+        .await
+        .expect("the archive lands");
+    let history = RestoreHistory {
+        reason: "it was real".into(),
+        day: date(2026, 3, 9),
+        zone: TimeZone::UTC,
+        clock: jojobot_domain::clock::Clock::Real,
+    };
+    let archived = |memory: &Folded| {
+        let memory = memory.clone();
+        let milhouse = milhouse.clone();
+        async move {
+            memory
+                .list_entities(None)
+                .await
+                .expect("the listing reads")
+                .iter()
+                .find(|entity| entity.id == milhouse)
+                .expect("the entity is listed")
+                .archived
+                .is_some()
+        }
+    };
+    assert!(archived(&memory).await, "the entity is archived");
+
+    // The store refuses the history claim's rows, after the restore's are written.
+    sqlx::raw_sql(
+        "CREATE TRIGGER refuse_the_history_claim BEFORE INSERT ON fact_write FOR EACH ROW \
+         BEGIN IF NEW.content LIKE 'Restored from the archive%' THEN \
+         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'the case refuses this claim'; \
+         END IF; END",
+    )
+    .execute(&pool)
+    .await
+    .expect("the trigger is made");
+    let failed = memory
+        .restore_entity_with_history(&milhouse, &history, None)
+        .await;
+    assert!(failed.is_err(), "{failed:?}");
+    assert!(
+        archived(&memory).await,
+        "the restore alone is visible: the claim failed and the entity is back"
+    );
+    assert!(
+        memory
+            .recall(&milhouse)
+            .await
+            .expect("the claims read")
+            .is_empty(),
+        "no claim was written"
+    );
+
+    sqlx::raw_sql("DROP TRIGGER refuse_the_history_claim")
+        .execute(&pool)
+        .await
+        .expect("the trigger goes");
+    let (entity, was, claim) = memory
+        .restore_entity_with_history(&milhouse, &history, None)
+        .await
+        .expect("the restore and its claim land");
+    assert_eq!(entity.id, milhouse);
+    assert_eq!(was.reason, "listed twice");
+    let recorded = claim;
+    assert!(
+        recorded.content.contains("it was real") && recorded.content.contains("listed twice"),
+        "{}",
+        recorded.content
+    );
+    assert!(!archived(&memory).await, "the entity is back");
+    assert_eq!(memory.recall(&milhouse).await.expect("claims").len(), 1);
+
+    store.stop().await;
+}

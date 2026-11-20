@@ -474,6 +474,57 @@ impl DoltMemory {
     }
 }
 
+impl DoltMemory {
+    /// **A restore and the claim that records it, in one transaction.** The restore is
+    /// decided over the State and written; the claim is made from what it cleared and
+    /// written after it; the commit holds both or neither.
+    pub(super) async fn restore_with_history_on_the_log(
+        &self,
+        id: &EntityId,
+        history: &jojobot_domain::memory::restore_history::RestoreHistory,
+        session: Option<&str>,
+    ) -> Result<(Entity, Archived, jojobot_domain::memory::Fact), MemoryError> {
+        let kinds = self.own_kinds().await?;
+        validate_write_subject_in(&kinds, id)?;
+        let mut tx = self.pool.begin().await.map_err(store)?;
+        let seam = self.entity_seam().await?;
+        let at = self.clock.now();
+        let ((events, was), handle) = seam
+            .read_claims(|state| {
+                prepare_restore(state, id.as_str(), &current_actor()).map(|decided| {
+                    let handle = handle_of_revision(state, &decided.0);
+                    (decided, handle)
+                })
+            })
+            .map_err(EntityRefusal::error)?;
+        let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
+        let claim = history.claim(&handle, &was, session);
+        jojobot_domain::memory::validate_new_fact_in(&kinds, &claim)?;
+        self.write_entity_events(&mut tx, &seam, events, at, session)
+            .await?;
+        let fact = match self.capture_in(&mut tx, claim).await? {
+            jojobot_domain::memory::Guarded::Written(fact) => fact,
+            jojobot_domain::memory::Guarded::Blocked { attempted, .. } => {
+                return Err(MemoryError::InvalidFact(format!(
+                    "the claim that records the restore of {attempted} was blocked"
+                )));
+            }
+        };
+        super::super::requests::commit(tx, &self.clock, || {
+            serde_json::json!({
+                "handle": handle.to_string(),
+                "archived_at": was.at.to_string(),
+                "archived_reason": was.reason.clone(),
+                "address": fact.address().to_string(),
+            })
+            .to_string()
+        })
+        .await
+        .map_err(store)?;
+        Ok((Self::entity_after(&seam, &handle)?, was, fact))
+    }
+}
+
 /// The handle the revised object wears now.
 fn handle_of_revision(
     state: &jojobot_domain::log::claims::State,
