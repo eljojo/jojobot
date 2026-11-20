@@ -6128,8 +6128,11 @@ async fn a_merge_of_two_things_linking_the_same_target_under_one_key_keeps_both_
 ///
 /// The rows are written back by hand off the raw column, as an older build left
 /// them, for the retained repointing pass.
-async fn two_forwarding_rows(pool: &sqlx::MySqlPool, handles: [&str; 6]) -> [EntityId; 6] {
-    let (writer, _) = jojobot_adapters::testing::through_a_writer(pool).await;
+async fn two_forwarding_rows(
+    writer: &dyn Memory,
+    pool: &sqlx::MySqlPool,
+    handles: [&str; 6],
+) -> [EntityId; 6] {
     let [
         plain_old,
         plain_kept,
@@ -6725,6 +6728,7 @@ async fn dolt_reports_the_forwarding_rows_it_cannot_place_once() {
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
     let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
     let [_, _, _, tied_old, _, tied_moved] = two_forwarding_rows(
+        &memory,
         &pool,
         [
             "thing:contract-trap-first",

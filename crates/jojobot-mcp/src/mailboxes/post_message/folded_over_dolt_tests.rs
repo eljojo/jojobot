@@ -131,6 +131,6 @@ async fn a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_pos
     let direct = send(&jojobot, "bot:gamma", "bart", "and again").await;
     assert_eq!(direct["mailbox"], "gamma", "{direct}");
     assert!(direct.get("folded").is_none(), "{direct}");
-    renames.writer().drain().await;
+    writer.writer().drain().await;
     store.stop().await;
 }

@@ -184,8 +184,7 @@ mod precision {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_scan_of_a_merged_thing_serves_the_survivor_under_its_current_handle() {
         let (pool, memory) = a_merge_under_a_request_id("precision-scan").await;
-        let writer = jojobot_adapters::testing::writer_over(&pool).await;
-        writer
+        memory
             .rename_entity(
                 &EntityId("person:krusty".into()),
                 &EntityId("person:nelson".into()),

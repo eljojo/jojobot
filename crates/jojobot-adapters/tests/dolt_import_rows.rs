@@ -31,6 +31,33 @@ async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     id
 }
 
+async fn current_thing(memory: &dyn Memory, handle: &str, name: &str) -> EntityId {
+    let id = EntityId(handle.to_string());
+    let new = NewEntity::new(id.clone(), name, "fixture");
+    match memory.add_entity(new.clone()).await.expect("add") {
+        // Things of one family share words, and the guard asks to be told apart.
+        Guarded::Blocked {
+            attempted,
+            candidates,
+        } => {
+            memory
+                .add_entity(NewEntity {
+                    override_token: Some(guard::override_token(&attempted, &candidates)),
+                    override_reason: Some("a fixture of the same family".into()),
+                    ..new
+                })
+                .await
+                .expect("add again")
+                .written()
+                .expect("not blocked twice");
+        }
+        other => {
+            other.written().expect("written");
+        }
+    }
+    id
+}
+
 async fn say(
     memory: &dyn Memory,
     about: &EntityId,
@@ -129,13 +156,13 @@ async fn a_shared_stored_row_keeps_both_former_owners_histories() {
             .await
             .expect("a legacy write");
     }
+    let writer = jojobot_adapters::testing::writer_over(&pool).await;
     for (from, old_name, to) in [
         ("person:bart", "Bart", "person:homer"),
         ("person:bart", "Bart", "person:lisa"),
         ("person:nelson", "Nelson", "person:ralph"),
     ] {
-        let before = thing(&pool, from, old_name).await;
-        let writer = jojobot_adapters::testing::writer_over(&pool).await;
+        let before = current_thing(&writer, from, old_name).await;
         let after = EntityId(to.into());
         let rename = |token: Option<String>| {
             let (memory, before, after) = (&writer, &before, &after);
@@ -171,8 +198,9 @@ async fn a_shared_stored_row_keeps_both_former_owners_histories() {
             }
         }
     }
-    thing(&pool, "person:bart", "Bart").await;
-    thing(&pool, "person:marge", "Marge").await;
+    for (handle, name) in [("person:bart", "Bart"), ("person:marge", "Marge")] {
+        current_thing(&writer, handle, name).await;
+    }
 
     let read = memory.import_rows().await.expect("the reader reads");
     let events = import::import(&read.rows).expect("the rows map to events");
