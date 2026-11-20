@@ -223,3 +223,72 @@ async fn a_merge_and_a_rename_read_the_store_as_much_over_a_large_store_as_over_
         }
     }
 }
+
+/// **The fold joins the build's page under the caller's and names the defaults it
+/// supplies from the State**, once the fold is filled: the layer beneath is never
+/// asked, and a handle the build supplies nothing for answers the caller's page
+/// alone.
+#[tokio::test]
+async fn the_fold_joins_the_builds_page_and_names_its_defaults_from_the_state() {
+    use jojobot_domain::memory::owned::{Provision, Provisions};
+    use jojobot_domain::memory::{Entity, EntityKind};
+    let handle = EntityId("view:loops".into());
+    let supplied = Provisions::new(vec![
+        Provision::record(
+            Entity {
+                id: handle.clone(),
+                kind: EntityKind::VIEW,
+                name: "Loops".into(),
+                source: "shipped".into(),
+                aliases: vec![],
+                folded_names: vec![],
+                parent: None,
+                boot: Default::default(),
+                badge: None,
+                archived: None,
+                merged_into: None,
+                crm: None,
+            },
+            BTreeMap::from([("description".to_string(), "cadence".to_string())]),
+        ),
+        Provision::prose(handle.clone(), "Cadence."),
+    ]);
+    let counted = Arc::new(Counted::new(Arc::new(
+        InMemoryMemory::booted().knowing(supplied),
+    )));
+    let folded = Folded::new(counted.clone());
+    folded.rebuild().await.expect("the fold fills");
+    let joined = folded
+        .composed_prose(&handle, "Mine.")
+        .await
+        .expect("the page composes");
+    assert!(
+        joined.starts_with("Cadence.") && joined.ends_with("Mine."),
+        "the build's page above the caller's: {joined:?}"
+    );
+    assert_eq!(
+        folded
+            .composed_prose(&person("milhouse"), "  Mine.  ")
+            .await
+            .expect("the page composes"),
+        "Mine.",
+        "a handle nothing supplies answers the caller's page"
+    );
+    let write = |value: &str| BTreeMap::from([("description".to_string(), value.to_string())]);
+    assert_eq!(
+        folded.echoed_defaults(&handle, &write("cadence")).await,
+        vec!["description".to_string()]
+    );
+    assert!(
+        folded
+            .echoed_defaults(&handle, &write("other"))
+            .await
+            .is_empty()
+    );
+    let seen = counted.seen();
+    assert_eq!(
+        (seen.get("composed_prose"), seen.get("echoed_defaults")),
+        (None, None),
+        "the layer beneath was asked: {seen:?}"
+    );
+}
