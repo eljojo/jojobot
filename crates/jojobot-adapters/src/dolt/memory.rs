@@ -1332,11 +1332,11 @@ impl DoltMemory {
         reason: Option<&str>,
         date: Date,
         caller: &EntityId,
-    ) -> Result<(), MemoryError> {
+    ) -> Result<Option<jojobot_domain::log::claims::MergePlan>, MemoryError> {
         // A bare store holds no State (boot passes, seeds and direct-store cases write
         // rows and emit nothing), so there is nothing to decide over.
         if self.claims_seam().is_err() {
-            return Ok(());
+            return Ok(None);
         }
         let seam = self.open_claims_seam().await?;
         seam.settle()
@@ -1355,7 +1355,7 @@ impl DoltMemory {
         match seam.read_claims(|state| {
             jojobot_domain::log::claims::prepare_merge(state, &state.declared_types(), &request)
         }) {
-            Ok(_) => Ok(()),
+            Ok(plan) => Ok(Some(plan)),
             Err(jojobot_domain::log::claims::Declined::Refused(refused)) => Err(refused),
             Err(blocked) => Err(MemoryError::Store(format!(
                 "a merge was blocked, which no merge is: {blocked:?}"
@@ -1376,6 +1376,7 @@ impl DoltMemory {
         date: Date,
         caller: &EntityId,
         session: Option<&str>,
+        plan: Option<&jojobot_domain::log::claims::MergePlan>,
     ) -> Result<Merge, MemoryError> {
         let account = merge_account(folded, survivor, reason, date)?;
         let standing = standing_of(&account);
@@ -1417,16 +1418,28 @@ impl DoltMemory {
         // fact id is local to the doc that holds it, so both sides own an `f1`:
         // the event gives each claim the folded thing serves an id that is free
         // on the survivor, and the survivor serves the claim under it.
-        let moving: Vec<FactId> = {
-            let mut served = self.facts_projected(tx, &folded_key).await?;
-            served.sort_by_key(|fact| fact.id.ordinal());
-            served.into_iter().map(|fact| fact.id).collect()
+        // **The ids are the decision's** when the claims State made one: the id each
+        // claim of the duplicate takes on the survivor, and the id of the account,
+        // which follows the last claim's. A store with no State numbers them off its
+        // rows.
+        let (moving, minted, account_id): (Vec<FactId>, Vec<FactId>, FactId) = match plan {
+            Some(plan) => (
+                plan.moves.iter().map(|(was, _)| was.clone()).collect(),
+                plan.moves.iter().map(|(_, now)| now.clone()).collect(),
+                plan.account.clone(),
+            ),
+            None => {
+                let moving: Vec<FactId> = {
+                    let mut served = self.facts_projected(tx, &folded_key).await?;
+                    served.sort_by_key(|fact| fact.id.ordinal());
+                    served.into_iter().map(|fact| fact.id).collect()
+                };
+                let mut minted = Self::mint_many(tx, &survivor_key, moving.len() + 1).await?;
+                let account_id = minted.pop().expect("one more id than claims was asked for");
+                (moving, minted, account_id)
+            }
         };
         let rehomed = moving.len();
-        // The account of the merge, written below, takes the id after the last
-        // claim's: the event that holds the map is appended after the account.
-        let mut minted = Self::mint_many(tx, &survivor_key, moving.len() + 1).await?;
-        let account_id = minted.pop().expect("one more id than claims was asked for");
         let address_map: Vec<(String, String)> = moving
             .iter()
             .zip(&minted)
@@ -1581,6 +1594,7 @@ impl DoltMemory {
                     session,
                 },
                 &address_map,
+                plan.map(|plan| (plan.records.clone(), plan.writes.clone())),
                 date,
             )
             .await?;
@@ -5248,11 +5262,21 @@ impl Memory for DoltMemory {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Merge, MemoryError> {
-        self.admit_merge(folded, survivor, reason, date, caller)
+        let plan = self
+            .admit_merge(folded, survivor, reason, date, caller)
             .await?;
         let mut tx = self.pool.begin().await.map_err(store)?;
         let merged = self
-            .merge_in(&mut tx, folded, survivor, reason, date, caller, session)
+            .merge_in(
+                &mut tx,
+                folded,
+                survivor,
+                reason,
+                date,
+                caller,
+                session,
+                plan.as_ref(),
+            )
             .await?;
         super::requests::commit(tx, &self.clock, || {
             serde_json::json!({

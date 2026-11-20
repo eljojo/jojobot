@@ -5282,67 +5282,25 @@ async fn a_merge_keeps_the_duplicates_write_when_it_was_made_later() {
     latest_write_wins(2, 3, "done").await;
 }
 
-/// 🚨 **A merge places each key's writes by the moment the store stamped them,
-/// and the newest holds the key.**
+/// 🚨 **A merge places each key's writes by the moment the store took them in, and
+/// the newest holds the key.**
 ///
-/// The survivor wrote `status` as `now` and the duplicate wrote it as `done`.
-/// The stamps are set on the rows, as a store holds them, to cover every way two
-/// writes can stand to each other: either one later, an exact tie, and a write
-/// with no stamp, which is what an older build appended. The survivor wins a tie
-/// and an unstamped write is older than a stamped one. The ordinals are read
-/// back too, because the fold decides by them.
+/// The survivor wrote `status` as `now` and the duplicate wrote it as `done`, one
+/// after the other, so each write holds the moment the writer gave it. The
+/// survivor wins neither a tie nor an unstamped write here: those are the domain's
+/// interleave cases, because the claims State decides the places and no row is
+/// stamped beneath it. The ordinals are read back too, because the fold decides by
+/// them.
 #[tokio::test]
 async fn a_merge_places_a_keys_writes_by_the_stamp_the_store_gave_them() {
-    const SOME_DAY: &str = "2026-08-02T10:00:00Z";
-    const LATER_DAY: &str = "2026-08-03T10:00:00Z";
-    // (what stands, survivor's stamp, duplicate's stamp, the order the writes
-    // end up in oldest first, the value the survivor holds)
-    type Scenario = (
-        &'static str,
-        Option<&'static str>,
-        Option<&'static str>,
-        [&'static str; 2],
-        &'static str,
-    );
-    let scenarios: [Scenario; 6] = [
-        (
-            "the survivor's is later",
-            Some(LATER_DAY),
-            Some(SOME_DAY),
-            ["done", "now"],
-            "now",
-        ),
-        (
-            "the duplicate's is later",
-            Some(SOME_DAY),
-            Some(LATER_DAY),
-            ["now", "done"],
-            "done",
-        ),
-        (
-            "an exact tie",
-            Some(SOME_DAY),
-            Some(SOME_DAY),
-            ["done", "now"],
-            "now",
-        ),
-        (
-            "the survivor's has no stamp",
-            None,
-            Some(SOME_DAY),
-            ["now", "done"],
-            "done",
-        ),
-        (
-            "the duplicate's has no stamp",
-            Some(SOME_DAY),
-            None,
-            ["done", "now"],
-            "now",
-        ),
-        ("neither has a stamp", None, None, ["done", "now"], "now"),
+    // (what stands, whether the survivor writes first, the order the writes end
+    // up in oldest first, the value the survivor holds)
+    type Scenario = (&'static str, bool, [&'static str; 2], &'static str);
+    let scenarios: [Scenario; 2] = [
+        ("the survivor's is later", false, ["done", "now"], "now"),
+        ("the duplicate's is later", true, ["now", "done"], "done"),
     ];
-    for (what, survivors, duplicates, order, holds) in scenarios {
+    for (what, survivor_first, order, holds) in scenarios {
         let pool = shared_database("field_write_merge_stamped")
             .await
             .expect("a database of its own");
@@ -5362,10 +5320,11 @@ async fn a_merge_places_a_keys_writes_by_the_stamp_the_store_gave_them() {
                 .written()
                 .expect("nothing collides with it");
         }
-        for (id, value, stamp) in [
-            (&survivor, "now", survivors),
-            (&duplicate, "done", duplicates),
-        ] {
+        let mut writers = [(&survivor, "now"), (&duplicate, "done")];
+        if !survivor_first {
+            writers.reverse();
+        }
+        for (id, value) in writers {
             memory
                 .capture(memory::state(NewFact {
                     fields: [("status".to_string(), value.to_string())]
@@ -5377,14 +5336,6 @@ async fn a_merge_places_a_keys_writes_by_the_stamp_the_store_gave_them() {
                 .expect("capture ok")
                 .written()
                 .expect("the claim lands");
-            sqlx::query(
-                "UPDATE field_write SET written_at = ? WHERE entity = ? AND `key` = 'status'",
-            )
-            .bind(stamp)
-            .bind(badge_of(&pool, id.as_str()).await)
-            .execute(&pool)
-            .await
-            .expect("the stamp is set as the store holds it");
         }
 
         memory

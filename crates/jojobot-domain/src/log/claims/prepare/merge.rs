@@ -13,12 +13,13 @@ use std::collections::BTreeMap;
 use jiff::civil::Date;
 
 use super::super::entity_write::is_supplied_handle;
-use super::super::{ObjectId, State};
+use super::super::{KeyId, MovedRecord, MovedWrite, ObjectId, State, emit};
 use super::chart::Chart;
 use super::{Declined, candidates, limits};
-use crate::memory::merge::{self, MergeReads, SideRefusal, SurvivorRoom};
+use crate::log::RecordId;
+use crate::memory::merge::{self, MergeReads, ServedWrite, SideRefusal, SurvivorRoom};
 use crate::memory::types::DeclaredType;
-use crate::memory::{self, EdgeShape, EntityId, Fact, Lineage, MemoryError};
+use crate::memory::{self, EdgeShape, EntityId, Fact, FactId, Lineage, MemoryError};
 
 /// **One merge, as the caller asks it.** Every name is a spelling the caller
 /// typed.
@@ -36,11 +37,106 @@ pub struct MergeRequest {
     pub caller: EntityId,
 }
 
-/// **What a merge was admitted as**: the two objects it folds.
+/// **What a merge was admitted as**: the two objects it folds, the id each claim of
+/// the duplicate wears on the survivor, the id the merge's own account takes, and the
+/// event that says where every claim and key write went.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergePlan {
     pub folded: ObjectId,
     pub survivor: ObjectId,
+    /// The claims the survivor serves from the duplicate, in the order they were
+    /// filed: the id each had and the id each takes.
+    pub moves: Vec<(FactId, FactId)>,
+    /// The id of the account the merge writes, after the last claim's.
+    pub account: FactId,
+    /// The claims the `ObjectsMerged` event moves, each under its new id.
+    pub records: Vec<MovedRecord>,
+    /// The key writes the event places among the survivor's.
+    pub writes: Vec<MovedWrite>,
+}
+
+/// **A key write as the State holds it**, placed among another thing's writes of
+/// the key by the one interleave every store uses.
+#[derive(Debug, Clone)]
+struct HeldWrite {
+    record: RecordId,
+    key: String,
+    ordinal: i64,
+    at: Option<jiff::Timestamp>,
+    fact: String,
+}
+
+impl ServedWrite for HeldWrite {
+    fn at(&self) -> (&str, i64, Option<jiff::Timestamp>, &str) {
+        (&self.key, self.ordinal, self.at, &self.fact)
+    }
+    fn place(&mut self, ordinal: i64, _fact: Option<&str>) {
+        self.ordinal = ordinal;
+    }
+}
+
+/// **Where each claim and each key write goes**, worked out from the State.
+fn plan_of(state: &State, folded: &ObjectId, survivor: &ObjectId) -> MergePlan {
+    let mut moving: Vec<(RecordId, FactId)> = state
+        .records_homed_on(folded)
+        .into_iter()
+        .filter_map(|record| {
+            let held = state.record(record)?;
+            Some((record.clone(), FactId(held.claim.label.clone())))
+        })
+        .collect();
+    moving.sort_by_key(|(_, label)| label.ordinal());
+    let highest = state.highest_claim_number(survivor);
+    let minted: Vec<(RecordId, FactId, FactId)> = moving
+        .into_iter()
+        .zip(highest + 1..)
+        .map(|((record, was), number)| (record, was, FactId(format!("f{number}"))))
+        .collect();
+    let account = FactId(format!("f{}", highest + minted.len() as u64 + 1));
+    let claims: std::collections::HashMap<&str, &str> = minted
+        .iter()
+        .map(|(_, was, now)| (was.0.as_str(), now.0.as_str()))
+        .collect();
+    let held = |object: &ObjectId| -> Vec<HeldWrite> {
+        state
+            .streams_of(object)
+            .flat_map(|(key, stream)| {
+                stream.iter().filter_map(|write| {
+                    Some(HeldWrite {
+                        record: write.record.clone(),
+                        key: key.0.clone(),
+                        ordinal: write.ordinal as i64,
+                        at: write.written_at,
+                        fact: state.record(&write.record)?.claim.label.clone(),
+                    })
+                })
+            })
+            .collect()
+    };
+    let writes: Vec<MovedWrite> = emit::placements(held(folded), held(survivor), &claims)
+        .into_iter()
+        .map(|placed| MovedWrite {
+            record: placed.write.record,
+            key: KeyId(placed.write.key),
+            from_ordinal: placed.write.ordinal as u64,
+            ordinal: placed.ordinal as u64,
+        })
+        .collect();
+    let records = minted
+        .iter()
+        .map(|(record, _, now)| MovedRecord {
+            record: record.clone(),
+            label: now.0.clone(),
+        })
+        .collect();
+    MergePlan {
+        folded: folded.clone(),
+        survivor: survivor.clone(),
+        moves: minted.into_iter().map(|(_, was, now)| (was, now)).collect(),
+        account,
+        records,
+        writes,
+    }
 }
 
 /// **Decide one merge over the state.**
@@ -112,10 +208,7 @@ pub fn prepare_merge(
         },
     )
     .map_err(Declined::Refused)?;
-    Ok(MergePlan {
-        folded: folded_object,
-        survivor: survivor_object,
-    })
+    Ok(plan_of(state, &folded_object, &survivor_object))
 }
 
 /// **What a fold reads to be judged, from the state.** The same answers the
