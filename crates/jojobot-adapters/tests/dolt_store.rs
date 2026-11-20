@@ -4083,38 +4083,32 @@ impl LeaseWorld {
         booted(&pool).await;
         let memory = Arc::new(DoltMemory::open(pool.clone()));
         let bot = EntityId("bot:contract-lease-holder".into());
-        memory
-            .add_entity(NewEntity::new(
-                bot.clone(),
-                "Contract Lease World",
-                "user-named",
-            ))
-            .await
-            .expect("add ok")
-            .written()
-            .expect("not blocked");
+        // The rows are seeded the way a store from before the log holds them: the
+        // writer opened over them below imports them as its State.
+        jojobot_adapters::testing::seed_entity_rows(
+            &pool,
+            NewEntity::new(bot.clone(), "Contract Lease World", "user-named"),
+        )
+        .await
+        .expect("the holder is seeded");
         for slug in roles {
-            memory
-                .add_entity(NewEntity {
+            jojobot_adapters::testing::seed_entity_rows(
+                &pool,
+                NewEntity {
                     parent: Some(bot.clone()),
                     ..NewEntity::new(EntityId(format!("role:{slug}")), *slug, "contract-fixture")
-                })
-                .await
-                .expect("add ok")
-                .written()
-                .expect("not blocked");
+                },
+            )
+            .await
+            .expect("the role is seeded");
         }
         for handle in things {
-            memory
-                .add_entity(NewEntity::new(
-                    EntityId((*handle).into()),
-                    *handle,
-                    "user-named",
-                ))
-                .await
-                .expect("add ok")
-                .written()
-                .expect("not blocked");
+            jojobot_adapters::testing::seed_entity_rows(
+                &pool,
+                NewEntity::new(EntityId((*handle).into()), *handle, "user-named"),
+            )
+            .await
+            .expect("the thing is seeded");
         }
         let folded = folded_over(&pool).await;
         jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
