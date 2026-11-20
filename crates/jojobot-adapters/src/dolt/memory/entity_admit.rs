@@ -12,8 +12,9 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::claims::entity_write::{
-    ArchiveRequest, EntityRefusal, ProseRequest, entity_named, prepare_add_entity, prepare_archive,
-    prepare_overlay_edit, prepare_restore, prepare_set_prose, prepare_update_entity,
+    ArchiveRequest, EntityRefusal, ProseRequest, entity_named, is_supplied_handle,
+    prepare_add_entity, prepare_archive, prepare_overlay_edit, prepare_restore, prepare_set_prose,
+    prepare_update_entity,
 };
 use jojobot_domain::log::claims::import::live;
 use jojobot_domain::log::claims::job::current_actor;
@@ -66,6 +67,14 @@ impl DoltMemory {
             if let ClaimEvent::ObjectRevised { object, body }
             | ClaimEvent::ObjectCreated { object, body } = event
             {
+                // A record the build supplies is in the log alone: no row is filed
+                // at its handle, because a row there would be the operator's own.
+                if object
+                    .0
+                    .starts_with(jojobot_domain::log::claims::import::SUPPLY_PREFIX)
+                {
+                    continue;
+                }
                 let handle = seam.read_claims(|state| state.handle(object)).or_else(|| {
                     bound
                         .get(object)
@@ -169,6 +178,24 @@ impl DoltMemory {
         // connection is never asked for two.
         drop(self.pool.begin().await.map_err(store)?);
         let seam = self.entity_seam().await?;
+        // An edit that names no label of a supplied record is its claim alone, and
+        // the record is answered as the State lists it.
+        if !patch.edits_a_label()
+            && let Some(claim) = claim.clone()
+            && seam.read_claims(|state| is_supplied_handle(state, handle.as_str()))
+        {
+            let entity = Self::entity_unchanged(&seam, handle)?;
+            return Ok(Some(match self.capture_companion(claim).await? {
+                Guarded::Written(fact) => Guarded::Written((entity, Some(fact))),
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => Guarded::Blocked {
+                    attempted,
+                    candidates,
+                },
+            }));
+        }
         let edit =
             match seam.read_claims(|state| prepare_overlay_edit(state, handle.as_str(), patch)) {
                 Ok(None) => return Ok(None),

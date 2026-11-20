@@ -314,6 +314,11 @@ pub struct OverlayEdit {
     pub after: memory::Entity,
 }
 
+/// **Whether a handle names a record the build supplies** and no stored row wears.
+pub fn is_supplied_handle(state: &State, handle: &str) -> bool {
+    named(state, handle, false).is_some_and(|object| object.0.starts_with(SUPPLY_PREFIX))
+}
+
 /// **Decide an edit of a record the build supplies.** `None` when the handle is no
 /// supplied record, and the caller edits it as any stored thing. A name or aliases
 /// face the screen a rename of a stored thing faces; a source or crm, or an edit
@@ -518,8 +523,7 @@ pub struct ProseRequest {
 /// **Decide a replacement of prose.** The object is rewritten holding the prose
 /// as the store keeps it, and that text is handed back. The handle is the exact
 /// one the thing wears: a number a member holds is not a page to write. A record
-/// the build supplies has no row to hold a page, so it is a name nothing stored
-/// holds.
+/// the build supplies holds the page on its supply identity.
 pub fn prepare_set_prose(
     state: &State,
     request: &ProseRequest,
@@ -527,8 +531,19 @@ pub fn prepare_set_prose(
     unwritable(&request.handle)?;
     memory::validate_prose(&request.prose).map_err(EntityRefusal::Invalid)?;
     let found = match locate(state, &request.handle, false) {
+        // A record the build supplies holds the operator's page on its supply
+        // identity, below the build's own (rule 508).
         Err(EntityRefusal::Supplied(handle)) => {
-            return Err(EntityRefusal::Unknown(handle, Vec::new()));
+            let unknown = || EntityRefusal::Unknown(handle.clone(), Vec::new());
+            let object = named(state, &request.handle, false)
+                .filter(|object| object.0.starts_with(SUPPLY_PREFIX))
+                .ok_or_else(unknown)?;
+            let body = state.objects.get(object).ok_or_else(unknown)?;
+            Found {
+                object: object.clone(),
+                handle: EntityId(handle),
+                body,
+            }
         }
         found => found?,
     };

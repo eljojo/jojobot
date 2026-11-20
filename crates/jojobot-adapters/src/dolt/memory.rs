@@ -5220,10 +5220,9 @@ impl Memory for DoltMemory {
             )));
         }
         validate_new_fact_in(&self.own_kinds().await?, &claim)?;
-        if patch != EntityPatch::default()
-            && let Some(done) = self
-                .update_supplied(handle, &patch, Some(claim.clone()))
-                .await?
+        if let Some(done) = self
+            .update_supplied(handle, &patch, Some(claim.clone()))
+            .await?
         {
             return Ok(match done {
                 Guarded::Written((entity, Some(fact))) => Guarded::Written((entity, fact)),

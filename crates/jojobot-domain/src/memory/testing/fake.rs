@@ -2828,7 +2828,7 @@ impl Memory for InMemoryMemory {
                 claim.subject
             )));
         }
-        if patch != EntityPatch::default()
+        if patch.edits_a_label()
             && let Some(decided) = self.overlay_edit(handle, &patch)?
         {
             return match decided {
@@ -2863,7 +2863,7 @@ impl Memory for InMemoryMemory {
         let before = self.rows_before_an_act();
         // An edit that names nothing of a supplied record is its claim alone, and
         // the record is answered as the State lists it.
-        let supplied_row = (patch == EntityPatch::default())
+        let supplied_row = (!patch.edits_a_label())
             .then(|| {
                 self.supplied_only_rows()
                     .into_iter()
@@ -5863,6 +5863,19 @@ impl Memory for InMemoryMemory {
         let (_, shipped) = self.supplied_beneath(entity);
         if !shipped.trim().is_empty() {
             super::super::owned::guard_extension(&shipped, prose)?;
+        }
+        // A record the build supplies takes the page below the build's own.
+        if self
+            .supplied_only_rows()
+            .iter()
+            .any(|supplied| &supplied.id == entity)
+        {
+            let stored = normalize_prose(prose);
+            self.prose
+                .lock()
+                .expect("fake mutex poisoned")
+                .insert(entity.clone(), stored.clone());
+            return Ok(stored);
         }
         // Never creates: a handle that names nothing is a miss with its near
         // candidates, exactly as it is for every other verb here.

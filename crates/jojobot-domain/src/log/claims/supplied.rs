@@ -495,6 +495,7 @@ mod tests {
         let request = |prose: &str| ProseRequest {
             handle: handle.to_string(),
             prose: prose.to_string(),
+            actor: crate::actor::Actor::Operator,
         };
         let repeated = prepare_set_prose(&state, &request(shipped));
         assert!(
@@ -574,6 +575,50 @@ mod tests {
         assert_eq!(
             untouched.echoed_defaults("view:loops", &write("cadence")),
             vec!["description".to_string()]
+        );
+    }
+
+    /// **The operator's page on a supplied-only record lives on its supply identity,
+    /// below the build's own** (rule 508), and a read of the page joins the two.
+    /// Writing back the whole served page is still refused, and an object bound to
+    /// an app still refuses another writer.
+    #[test]
+    fn a_page_set_on_a_supplied_record_lands_on_its_supply_identity() {
+        use crate::actor::Actor;
+        use crate::log::claims::entity_write::{EntityRefusal, ProseRequest, prepare_set_prose};
+        let (handle, mut supplied) = loops();
+        supplied.extend(vec![Provision::prose(handle.clone(), "Cadence.")]);
+        let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
+        let identity = import::supply_identity("view:loops");
+        let request = |prose: &str| ProseRequest {
+            handle: handle.to_string(),
+            prose: prose.to_string(),
+            actor: Actor::Operator,
+        };
+        let (events, stored) = prepare_set_prose(&state, &request("Mine."))
+            .expect("a supplied-only record takes a page");
+        assert_eq!(stored, "Mine.");
+        assert!(matches!(
+            events.as_slice(),
+            [ClaimEvent::ObjectRevised { object, .. }] if *object == identity
+        ));
+        for payload in events {
+            state.apply(&event(payload));
+        }
+        let doc = state.document_scan(&identity, &[]).expect("a document");
+        assert!(
+            doc.prose.starts_with("Cadence.") && doc.prose.ends_with("Mine."),
+            "the build's text above, the operator's below: {:?}",
+            doc.prose
+        );
+        assert!(
+            matches!(
+                prepare_set_prose(&state, &request(&doc.prose)),
+                Err(EntityRefusal::Invalid(
+                    crate::memory::MemoryError::RepeatsShipped
+                ))
+            ),
+            "writing back the whole served page is refused"
         );
     }
 }

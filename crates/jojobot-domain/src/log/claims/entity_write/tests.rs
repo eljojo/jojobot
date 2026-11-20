@@ -302,10 +302,13 @@ fn a_replacement_of_prose_is_refused_by_the_first_guard_it_meets() {
         prepare_set_prose(&state, &prose("person:maggie", "words")),
         Err(EntityRefusal::Unknown(name, _)) if name == "person:maggie"
     ));
-    // A record the build supplies holds no page, and is a name nothing stored holds.
+    // A record the build supplies holds the operator's page on its supply identity
+    // (rule 508), where the build's own page sits above it.
+    let (events, _) = prepare_set_prose(&state, &prose("view:loops", "words"))
+        .expect("a supplied record takes a page");
     assert!(matches!(
-        prepare_set_prose(&state, &prose("view:loops", "words")),
-        Err(EntityRefusal::Unknown(name, _)) if name == "view:loops"
+        events.as_slice(),
+        [ClaimEvent::ObjectRevised { object, .. }] if object.0 == "supplied/view:loops"
     ));
     assert!(matches!(
         prepare_set_prose(&state, &prose("person:lisa", "words")),

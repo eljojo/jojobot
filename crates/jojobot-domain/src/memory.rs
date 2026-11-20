@@ -838,6 +838,15 @@ pub struct EntityPatch {
     pub override_reason: Option<String>,
 }
 
+impl EntityPatch {
+    /// **Whether the edit changes a label of the thing** (its name, aliases, source
+    /// or crm link). The session and the override words ride along on an edit that
+    /// changes none, as they do on an edit that only writes settings.
+    pub fn edits_a_label(&self) -> bool {
+        self.name.is_some() || self.aliases.is_some() || self.source.is_some() || self.crm.is_some()
+    }
+}
+
 /// An in-place edit to one addressed fact. A `None` field is left alone; this is
 /// fix-the-source, so the row is rewritten rather than appended beside.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
