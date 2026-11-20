@@ -8464,6 +8464,54 @@ async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_
             .await,
         Err(MemoryError::InvalidFact(_))
     ));
+    // An edit of a claim and a retraction reach the log through one act, and the
+    // overlay's keys are refused there, in the edit's fields and in the companion
+    // claim alike.
+    let ordinary = served
+        .capture(NewFact::about(
+            id.clone(),
+            "an ordinary claim",
+            jiff::civil::date(2026, 10, 12),
+        ))
+        .await
+        .expect("an ordinary claim is captured")
+        .written()
+        .expect("nothing blocks it");
+    let caller = EntityId("bot:sigma".into());
+    let mut patch = jojobot_domain::memory::FactPatch::default();
+    patch
+        .fields
+        .insert(OVERLAY_NAME.to_string(), "Sneaked".to_string());
+    assert!(matches!(
+        served
+            .update_fact(&ordinary.address(), patch, &caller)
+            .await,
+        Err(MemoryError::InvalidFact(_))
+    ));
+    assert!(matches!(
+        served
+            .update_fact_with_claim(
+                &ordinary.address(),
+                jojobot_domain::memory::FactPatch::default(),
+                &caller,
+                sneaking(),
+            )
+            .await,
+        Err(MemoryError::InvalidFact(_))
+    ));
+    assert!(matches!(
+        served
+            .retract_with_claim(
+                &ordinary.address(),
+                None,
+                jiff::civil::date(2026, 10, 12),
+                &caller,
+                None,
+                sneaking(),
+            )
+            .await,
+        Err(MemoryError::InvalidFact(_))
+    ));
     let listed = served.list_entities(None).await.expect("lists");
     assert_eq!(
         listed.iter().find(|e| e.id == id).map(|e| e.name.as_str()),

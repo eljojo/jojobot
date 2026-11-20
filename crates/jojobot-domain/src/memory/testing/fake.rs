@@ -2861,17 +2861,29 @@ impl Memory for InMemoryMemory {
         let request = crate::request::take();
         // A drop can rewrite an existing claim; truncating appended rows cannot undo it.
         let before = self.rows_before_an_act();
-        let entity = match self.update_entity(handle, patch).await? {
-            Guarded::Written(entity) => entity,
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } => {
-                return Ok(Guarded::Blocked {
+        // An edit that names nothing of a supplied record is its claim alone, and
+        // the record is answered as the State lists it.
+        let supplied_row = (patch == EntityPatch::default())
+            .then(|| {
+                self.supplied_only_rows()
+                    .into_iter()
+                    .find(|row| &row.id == handle)
+            })
+            .flatten();
+        let entity = match supplied_row {
+            Some(row) => row,
+            None => match self.update_entity(handle, patch).await? {
+                Guarded::Written(entity) => entity,
+                Guarded::Blocked {
                     attempted,
                     candidates,
-                });
-            }
+                } => {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+            },
         };
         let take_back = || self.put_back_the_rows_of_an_act(&before);
         match COMPOSITE_CLAIM.scope((), self.capture(claim)).await {
@@ -2921,6 +2933,8 @@ impl Memory for InMemoryMemory {
         caller: &EntityId,
         claim: NewFact,
     ) -> Result<Guarded<(Fact, Fact)>, MemoryError> {
+        crate::memory::owned::refuse_overlay_keys(patch.fields.keys())?;
+        crate::memory::owned::refuse_overlay_keys(claim.fields.keys())?;
         // **One spend for the act**, after its last step.
         let request = crate::request::take();
         let before = self.rows_before_an_act();
@@ -2987,6 +3001,7 @@ impl Memory for InMemoryMemory {
         session: Option<&str>,
         claim: NewFact,
     ) -> Result<Guarded<(Retraction, Fact)>, MemoryError> {
+        crate::memory::owned::refuse_overlay_keys(claim.fields.keys())?;
         // **One spend for the act**, after its last step.
         let request = crate::request::take();
         let before = self.rows_before_an_act();
@@ -4671,6 +4686,7 @@ impl Memory for InMemoryMemory {
         patch: FactPatch,
         caller: &EntityId,
     ) -> Result<Guarded<Fact>, MemoryError> {
+        crate::memory::owned::refuse_overlay_keys(patch.fields.keys())?;
         let moved = self.moved(address);
         let address = moved.as_ref().unwrap_or(address);
         if let Some(refused) = self.refuses_bookkeeping_patch(address, &patch) {
@@ -5842,6 +5858,12 @@ impl Memory for InMemoryMemory {
     ) -> Result<String, MemoryError> {
         validate_write_subject_in(&self.own_kinds(), entity)?;
         validate_prose(prose)?;
+        // A page that repeats the build's own page is refused wherever the build
+        // supplies one (rule 508).
+        let (_, shipped) = self.supplied_beneath(entity);
+        if !shipped.trim().is_empty() {
+            super::super::owned::guard_extension(&shipped, prose)?;
+        }
         // Never creates: a handle that names nothing is a miss with its near
         // candidates, exactly as it is for every other verb here.
         let index = self.index();

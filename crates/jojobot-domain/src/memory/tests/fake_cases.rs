@@ -55,6 +55,75 @@ async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_against_the_fa
     );
 }
 
+/// **An edit of a claim, a retraction and their companion claims cannot set the
+/// overlay's keys either.** Each route is asked with the key in the companion
+/// claim, and the edit with the key in its own fields.
+#[tokio::test]
+async fn a_claim_edit_or_retraction_cannot_write_the_overlay_keys_against_the_fake() {
+    let fake = fake_knowing_a_supplied_view();
+    let id = EntityId(contract::SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into());
+    let day = jiff::civil::date(2026, 10, 12);
+    let ordinary = fake
+        .capture(NewFact::about(id.clone(), "an ordinary claim", day))
+        .await
+        .expect("an ordinary claim is captured")
+        .written()
+        .expect("nothing blocks it");
+    let sneaking = |content: &str| {
+        let mut fact = NewFact::about(id.clone(), content, day);
+        fact.fields
+            .insert(owned::OVERLAY_NAME.to_string(), "Sneaked".to_string());
+        fact.sets.insert(owned::OVERLAY_NAME.to_string());
+        fact
+    };
+    let caller = EntityId("bot:sigma".into());
+    let mut patch = FactPatch::default();
+    patch
+        .fields
+        .insert(owned::OVERLAY_NAME.to_string(), "Sneaked".to_string());
+    assert!(
+        matches!(
+            fake.update_fact(&ordinary.address(), patch.clone(), &caller)
+                .await,
+            Err(MemoryError::InvalidFact(_))
+        ),
+        "an edit carrying the key in its own fields is refused"
+    );
+    assert!(
+        matches!(
+            fake.update_fact_with_claim(
+                &ordinary.address(),
+                FactPatch::default(),
+                &caller,
+                sneaking("a companion"),
+            )
+            .await,
+            Err(MemoryError::InvalidFact(_))
+        ),
+        "an edit's companion claim carrying the key is refused"
+    );
+    assert!(
+        matches!(
+            fake.retract_with_claim(
+                &ordinary.address(),
+                None,
+                day,
+                &caller,
+                None,
+                sneaking("a companion"),
+            )
+            .await,
+            Err(MemoryError::InvalidFact(_))
+        ),
+        "a retraction's companion claim carrying the key is refused"
+    );
+    let listed = fake.list_entities(None).await.expect("lists");
+    assert_eq!(
+        listed.iter().find(|e| e.id == id).map(|e| e.name.as_str()),
+        Some("Contract Shipped View")
+    );
+}
+
 #[tokio::test]
 async fn a_claim_on_a_supplied_record_reads_back_against_the_fake() {
     contract::a_claim_on_a_supplied_record_reads_back(&fake_knowing_a_supplied_view()).await;
