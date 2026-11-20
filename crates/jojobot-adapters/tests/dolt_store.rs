@@ -4342,7 +4342,6 @@ async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
 /// the values it holds.
 struct LeaseWorld {
     store: Dolt,
-    memory: Arc<DoltMemory>,
     folded: Folded,
     bot: EntityId,
     claims: std::collections::BTreeMap<String, jojobot_domain::memory::Fact>,
@@ -4362,7 +4361,6 @@ impl LeaseWorld {
             .expect("a database of this case's own");
         migrate::run(&pool).await.expect("the schema");
         booted(&pool).await;
-        let memory = Arc::new(DoltMemory::open(pool.clone()));
         let bot = EntityId("bot:contract-lease-holder".into());
         // The rows are seeded the way a store from before the log holds them: the
         // writer opened over them below imports them as its State.
@@ -4395,7 +4393,6 @@ impl LeaseWorld {
         jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
         Self {
             store,
-            memory,
             folded,
             bot,
             claims: Default::default(),
@@ -4415,7 +4412,7 @@ impl LeaseWorld {
 
         let role = EntityId(format!("role:{slug}"));
         let fact = self
-            .memory
+            .folded
             .capture(memory::state(NewFact {
                 fields: Self::lease(at),
                 ..NewFact::about(role, "delta claims the role", date(2026, 9, 1))
