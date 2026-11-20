@@ -626,12 +626,11 @@ pub async fn an_archive_and_its_generation_claim_land_as_one_act<M: Memory>(stor
     );
 }
 
-/// **A merge and the claim that carries the new number land as one act.** An
-/// ordinary note that holds a `model` is merged into a request that never wrote
-/// one, so the merge changes the folded spec whichever side wrote last, and the
-/// claim written beside it names 2. A companion claim a guard refuses takes the
-/// merge back with it: the note is not merged and the request holds no model.
-pub async fn a_merge_and_its_generation_claim_land_as_one_act<M: Memory>(store: &M) {
+/// **A merge carries the new number, written in the same act.** An ordinary note
+/// that holds a `model` is merged into a request that never wrote one, so the merge
+/// changes the folded spec whichever side wrote last, and the request reads 2 once
+/// it lands. The store works the number out itself: the caller sends none.
+pub async fn a_merge_into_a_request_carries_its_generation<M: Memory>(store: &M) {
     use crate::memory::bot_request::{GENERATION, MODEL};
     let request = EntityId("bot-request:contract-fusion-ask".into());
     let note = EntityId("topic:contract-fusion-note".into());
@@ -689,70 +688,11 @@ pub async fn a_merge_and_its_generation_claim_land_as_one_act<M: Memory>(store: 
     capture(store, spec(&note, &[(MODEL, "beta")], 3)).await;
     let read = || async { store.fields(&request).await.expect("readable") };
 
-    let mut refused = spec(&request, &[(GENERATION, "2")], 4);
-    refused
-        .fields
-        .insert("blocks".into(), "work:contract-fusion-nobody".into());
-    refused.sets.insert("blocks".into());
-    let taken_back = store
-        .merge_with_claim(&note, &request, None, date(2026, 10, 4), &manager, refused)
+    let merged = store
+        .merge(&note, &request, None, date(2026, 10, 4), &manager, None)
         .await
-        .expect("the call answers");
-    assert!(
-        matches!(taken_back, Guarded::Blocked { .. }),
-        "a refused companion blocks the act: {taken_back:?}",
-    );
-    let fold = read().await;
-    assert_eq!(
-        fold.get(MODEL),
-        None,
-        "the merge was taken back with the refused claim",
-    );
-    assert_eq!(fold.get(GENERATION).map(String::as_str), Some("1"));
-    assert_eq!(
-        store.fields(&note).await.expect("readable").get(MODEL),
-        Some(&"beta".to_string()),
-        "the note still holds its own model",
-    );
-
-    // A claim about another thing than the survivor is no companion of this
-    // merge: the act is refused and the merge is taken back with it.
-    let elsewhere = store
-        .merge_with_claim(
-            &note,
-            &request,
-            None,
-            date(2026, 10, 4),
-            &manager,
-            spec(&target, &[], 4),
-        )
-        .await
-        .expect_err("a claim about the target is not about the survivor");
-    assert!(
-        matches!(elsewhere, MemoryError::InvalidFact(_)),
-        "{elsewhere:?}"
-    );
-    assert_eq!(
-        read().await.get(MODEL),
-        None,
-        "the merge was taken back with the misdirected claim",
-    );
-
-    let (merged, claim) = store
-        .merge_with_claim(
-            &note,
-            &request,
-            None,
-            date(2026, 10, 4),
-            &manager,
-            spec(&request, &[(GENERATION, "2")], 4),
-        )
-        .await
-        .expect("the call answers")
-        .written()
-        .expect("nothing blocks it");
+        .expect("the merge lands");
     assert_eq!(merged.folded, note);
-    assert_eq!(claim.subject, request);
     let fold = read().await;
     assert_eq!(fold.get(MODEL).map(String::as_str), Some("beta"));
     assert_eq!(fold.get(DESIRED).map(String::as_str), Some("running"));
@@ -760,6 +700,25 @@ pub async fn a_merge_and_its_generation_claim_land_as_one_act<M: Memory>(store: 
         fold.get(GENERATION).map(String::as_str),
         Some("2"),
         "the merge and its number landed together",
+    );
+
+    // **A merge that leaves the folded spec as it was makes no number.** A second
+    // note holding the model the request already holds changes nothing.
+    let same = EntityId("topic:contract-fusion-same".into());
+    add(
+        store,
+        NewEntity::new(same.clone(), "Fusion Same", "contract-fixture"),
+    )
+    .await;
+    capture(store, spec(&same, &[(MODEL, "beta")], 5)).await;
+    store
+        .merge(&same, &request, None, date(2026, 10, 5), &manager, None)
+        .await
+        .expect("the merge lands");
+    assert_eq!(
+        read().await.get(GENERATION).map(String::as_str),
+        Some("2"),
+        "a merge that changes no spec writes no number",
     );
 
     // **The number is read from the request alone, so a duplicate that holds one
@@ -771,16 +730,9 @@ pub async fn a_merge_and_its_generation_claim_land_as_one_act<M: Memory>(store: 
         NewEntity::new(stamped.clone(), "Fusion Stamped", "contract-fixture"),
     )
     .await;
-    capture(store, spec(&stamped, &[(GENERATION, "9")], 5)).await;
+    capture(store, spec(&stamped, &[(GENERATION, "9")], 6)).await;
     let refused = store
-        .merge_with_claim(
-            &stamped,
-            &request,
-            None,
-            date(2026, 10, 6),
-            &manager,
-            spec(&request, &[(GENERATION, "3")], 6),
-        )
+        .merge(&stamped, &request, None, date(2026, 10, 6), &manager, None)
         .await
         .expect_err("a duplicate that holds a generation is not folded into a request");
     assert!(

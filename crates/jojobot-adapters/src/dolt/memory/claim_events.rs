@@ -489,7 +489,8 @@ impl DoltMemory {
         tx: &mut Transaction<'_, MySql>,
         made: MergeMade<'_>,
         address_map: &[(String, String)],
-    ) -> Result<(), MemoryError> {
+        date: Date,
+    ) -> Result<Option<String>, MemoryError> {
         let MergeMade {
             folded,
             survivor,
@@ -531,16 +532,45 @@ impl DoltMemory {
             run: session.map(str::to_string),
             written_at: parse_stamp(Some(at.to_string()), folded.as_str()),
         };
-        emit_one(
-            self.journal(),
-            emit::merge(
-                Self::object_key(tx, folded.as_str()).await?,
-                Self::object_key(tx, survivor.as_str()).await?,
-                records,
-                writes,
-                &origin,
-            ),
-        )
+        let event = emit::merge(
+            Self::object_key(tx, folded.as_str()).await?,
+            Self::object_key(tx, survivor.as_str()).await?,
+            records,
+            writes,
+            &origin,
+        );
+        // **The number a merge into a bot request makes is the State's**: the batch
+        // is asked what it would number before it is added, so the claim written
+        // beside the merge carries the number the seam would have made.
+        let number = Self::generation_a_merge_makes(&event.payload, date);
+        emit_one(self.journal(), event)?;
+        Ok(number)
+    }
+
+    /// **The generation the claims State makes for a merge**, or none when the spec
+    /// of the survivor stays as it is, the survivor is no request, or the store takes
+    /// no part in the log.
+    fn generation_a_merge_makes(merge: &ClaimEvent, date: Date) -> Option<String> {
+        let seam = crate::writer::Writer::current().and_then(|writer| writer.seam())?;
+        seam.read_claims(|state| {
+            let declared = state.declared_types();
+            state
+                .generation_events(
+                    std::slice::from_ref(merge),
+                    &declared,
+                    date,
+                    jojobot_domain::log::claims::job::fresh_record,
+                )
+                .into_iter()
+                .find_map(|event| match event {
+                    ClaimEvent::FieldWritten {
+                        key,
+                        write: jojobot_domain::log::claims::FieldValue::Set(number),
+                        ..
+                    } if key.0 == jojobot_domain::memory::bot_request::GENERATION => Some(number),
+                    _ => None,
+                })
+        })
     }
 }
 

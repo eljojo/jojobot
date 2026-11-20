@@ -158,37 +158,61 @@ async fn an_update_of_a_requests_spec_waits_for_the_requests_lock() {
     .await;
 }
 
+/// **Two merges into one request at the same moment name two numbers.** Each note
+/// holds a model the request does not, so each merge changes the folded spec. The
+/// merge takes no lock of the request's: the number is made from the claims State in
+/// the act that writes the merge, one act at a time.
 #[tokio::test]
-async fn a_merge_into_a_request_waits_for_the_requests_lock() {
+async fn two_merges_into_a_request_at_the_same_moment_never_repeat_a_generation() {
     let jojobot = handler();
     let sid = writing_as(&jojobot);
     a_request_otto_manages(&jojobot).await;
-    ensure(&jojobot, "topic:tarps").await;
-    capture_ok(
-        &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [("model".to_string(), "model-b".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("topic:tarps", "a model")
-        },
-    )
-    .await;
-    waits_for_the_requests_lock(
-        &jojobot,
-        REQUEST,
-        jojobot.merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
-            request_id: None,
-            duplicate: "topic:tarps".into(),
-            survivor: REQUEST.into(),
-            reason: None,
-            recorded_at: None,
-            sid: Some(sid),
-        })),
-    )
-    .await;
+    for (note, model) in [("topic:tarps", "model-b"), ("topic:scrapbook", "model-c")] {
+        ensure(&jojobot, note).await;
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sets: Some(
+                    [("model".to_string(), model.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+                ..capture_args(note, "a model")
+            },
+        )
+        .await;
+    }
+    let merging = |note: &str| crate::memory::merge_entities::MergeArgs {
+        request_id: None,
+        duplicate: note.into(),
+        survivor: REQUEST.into(),
+        reason: None,
+        recorded_at: None,
+        sid: Some(sid.clone()),
+    };
+    let (first, second) = tokio::join!(
+        jojobot.merge_entities(Parameters(merging("topic:tarps"))),
+        jojobot.merge_entities(Parameters(merging("topic:scrapbook"))),
+    );
+    first.expect("the first merge answers");
+    second.expect("the second merge answers");
+    let written: Vec<String> = jojobot
+        .memory
+        .history(&EntityId::person(REQUEST), "generation")
+        .await
+        .expect("the history reads")
+        .into_iter()
+        .filter_map(|write| write.value)
+        .collect();
+    let mut sorted = written.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(
+        sorted.len(),
+        written.len(),
+        "a generation was written twice: {written:?}"
+    );
+    assert_eq!(generation_of(&jojobot, REQUEST).await, "3", "{written:?}");
 }
 
 /// **A claim merged into a request is still reached by the address it had.** The

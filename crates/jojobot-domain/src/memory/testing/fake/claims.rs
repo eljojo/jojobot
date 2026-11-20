@@ -152,6 +152,7 @@ impl InMemoryMemory {
     /// the place each key write takes among the survivor's, by the domain's one
     /// rule over the writes as they are served before the merge. Called before
     /// the merge is recorded.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_merge(
         &self,
         folded: &EntityId,
@@ -160,7 +161,8 @@ impl InMemoryMemory {
         caller: &EntityId,
         session: Option<&str>,
         at: jiff::Timestamp,
-    ) {
+        date: jiff::civil::Date,
+    ) -> Option<String> {
         let claims: std::collections::HashMap<&str, &str> = moved
             .iter()
             .map(|(was, now)| (was.as_str(), now.as_str()))
@@ -206,13 +208,36 @@ impl InMemoryMemory {
             run: session.map(str::to_string),
             written_at: Some(at),
         };
-        self.emit([emit::merge(
+        let event = emit::merge(
             self.object_key(folded),
             self.object_key(survivor),
             records,
             writes,
             &origin,
-        )]);
+        );
+        // **The number a merge into a bot request makes is the State's**, asked of the
+        // State as it stands before the merge is applied.
+        let number = self.read_claims(|state| {
+            let declared = state.declared_types();
+            state
+                .generation_events(
+                    std::slice::from_ref(&event.payload),
+                    &declared,
+                    date,
+                    crate::log::claims::job::fresh_record,
+                )
+                .into_iter()
+                .find_map(|made| match made {
+                    ClaimEvent::FieldWritten {
+                        key,
+                        write: crate::log::claims::FieldValue::Set(number),
+                        ..
+                    } if key.0 == crate::memory::bot_request::GENERATION => Some(number),
+                    _ => None,
+                })
+        });
+        self.emit([event]);
+        number
     }
 
     /// **The bot a write names**: the caller, when the caller is a bot. A write
@@ -766,7 +791,7 @@ mod tests {
         );
 
         let mut changed = Vec::new();
-        for operation in ["add", "update_entity", "merge"] {
+        for operation in ["add", "update_entity"] {
             use crate::request::{Request, RequestId, Scope, armed, digest_of, within};
             let fake = InMemoryMemory::booted()
                 .with_requests(crate::request::testing::InMemoryRequests::new());
@@ -822,17 +847,6 @@ mod tests {
                                     name: Some("Homer Simpson".into()),
                                     ..Default::default()
                                 },
-                                companion(homer.clone()),
-                            )
-                            .await
-                            .map(|_| ()),
-                        "merge" => fake
-                            .merge_with_claim(
-                                &lisa,
-                                &homer,
-                                Some("filed twice"),
-                                jiff::civil::date(2026, 9, 2),
-                                &homer,
                                 companion(homer.clone()),
                             )
                             .await

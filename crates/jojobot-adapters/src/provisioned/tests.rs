@@ -565,78 +565,6 @@ async fn merging_a_supplied_record_is_refused_and_a_stored_pair_still_merges() {
     .expect("a fold of two stored things is still the decorator's to pass through");
 }
 
-/// **The merge that writes a claim refuses a supplied record on either side too**,
-/// before the store is asked, and a stored pair still merges with its claim.
-#[tokio::test]
-async fn merging_a_supplied_record_with_a_claim_is_refused_and_a_stored_pair_still_merges() {
-    use jojobot_domain::memory::NewFact;
-    let store = InMemoryMemory::booted();
-    for id in ["thing:merge-spare", "thing:merge-kept"] {
-        store
-            .add_entity(jojobot_domain::memory::NewEntity::new(
-                EntityId(id.into()),
-                id.split_once(':').map_or(id, |(_, slug)| slug),
-                "the operator",
-            ))
-            .await
-            .expect("the operator's own thing is created")
-            .written()
-            .expect("an empty board blocks nothing");
-    }
-    let over = Provisioned::new(store, Provisions::new(vec![shipped_record("loops")]));
-    let claim = |about: &str| {
-        NewFact::about(
-            EntityId(about.into()),
-            "a note beside the merge",
-            Date::constant(2026, 6, 13),
-        )
-    };
-
-    let as_folded = over
-        .merge_with_claim(
-            &EntityId("view:loops".into()),
-            &EntityId("thing:merge-kept".into()),
-            None,
-            Date::constant(2026, 6, 13),
-            &EntityId("bot:sigma".into()),
-            claim("thing:merge-kept"),
-        )
-        .await
-        .expect_err("folding a supplied record away must be refused");
-    assert!(
-        matches!(&as_folded, MemoryError::SuppliedHandle { attempted } if attempted == "view:loops"),
-        "{as_folded:?}",
-    );
-    let as_survivor = over
-        .merge_with_claim(
-            &EntityId("thing:merge-spare".into()),
-            &EntityId("view:loops".into()),
-            None,
-            Date::constant(2026, 6, 13),
-            &EntityId("bot:sigma".into()),
-            claim("view:loops"),
-        )
-        .await
-        .expect_err("folding a stored thing into a supplied record must be refused");
-    assert!(
-        matches!(&as_survivor, MemoryError::SuppliedHandle { attempted } if attempted == "view:loops"),
-        "{as_survivor:?}",
-    );
-
-    over.merge_with_claim(
-        &EntityId("thing:merge-spare".into()),
-        &EntityId("thing:merge-kept".into()),
-        None,
-        Date::constant(2026, 6, 13),
-        &EntityId("bot:sigma".into()),
-        claim("thing:merge-kept"),
-    )
-    .await
-    .expect("a merge of two stored things with a claim passes through")
-    .written()
-    .expect("nothing blocks it");
-}
-
 /// **A record the build ships whole, with the keys a view's build inputs
 /// live under** — what a stored row at the same handle must never read
 /// back.
@@ -1683,61 +1611,6 @@ async fn the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys() 
     .expect("nothing blocks it");
 }
 
-/// **A claim written beside a merge faces the overlay-key screen a capture
-/// faces.** The refusal comes before the store beneath is asked, so the thing
-/// that would have been folded is still its own and no companion landed.
-/// **Paired with a plain companion, which still lands**: a layer that refused
-/// every companion would pass the refusal identically.
-#[tokio::test]
-async fn the_claim_beside_a_merge_cannot_set_the_overlay_keys() {
-    let keys = jojobot_domain::memory::owned::OVERLAY_NAME;
-    let kept = EntityId("thing:merge-kept".into());
-    let spare = EntityId("thing:merge-spare".into());
-    let day = Date::constant(2026, 6, 13);
-    let caller = EntityId("bot:sigma".into());
-    let store = InMemoryMemory::booted();
-    for (handle, name) in [(&kept, "merge-kept"), (&spare, "merge-spare")] {
-        store
-            .add_entity(jojobot_domain::memory::NewEntity::new(
-                handle.clone(),
-                name,
-                "the operator",
-            ))
-            .await
-            .expect("the operator's own thing is created")
-            .written()
-            .expect("an empty board blocks nothing");
-    }
-    let over = Provisioned::new(store, Provisions::new(vec![shipped_record("loops")]));
-    let beside = |overlay: bool| {
-        let mut claim = NewFact::about(kept.clone(), "beside", day);
-        if overlay {
-            claim.fields.insert(keys.to_string(), "Sneaked".to_string());
-            claim.sets.insert(keys.to_string());
-        }
-        claim
-    };
-
-    let refused = over
-        .merge_with_claim(&spare, &kept, None, day, &caller, beside(true))
-        .await;
-    assert!(
-        matches!(refused, Err(MemoryError::InvalidFact(_))),
-        "a merge whose claim sets the overlay's key is refused: {refused:?}"
-    );
-    let held = over.recall(&kept).await.expect("recall reads");
-    assert!(
-        held.iter().all(|fact| fact.content != "beside"),
-        "no companion landed: {held:?}"
-    );
-
-    over.merge_with_claim(&spare, &kept, None, day, &caller, beside(false))
-        .await
-        .expect("a plain companion passes through")
-        .written()
-        .expect("the merge the refusal left undone lands");
-}
-
 /// Every caller-fields route meets the same screen, including both bags of an
 /// edit with a companion. App inputs use the event the authorization path emits.
 #[tokio::test]
@@ -1781,7 +1654,6 @@ async fn every_claim_write_screens_overlay_keys() {
         "update_fact_with_claim.patch",
         "update_fact_with_claim.claim",
         "retract_with_claim",
-        "merge_with_claim",
         "record_app_event",
     ] {
         let store = InMemoryMemory::booted();
@@ -1838,10 +1710,6 @@ async fn every_claim_write_screens_overlay_keys() {
                 .map(|_| ()),
             "retract_with_claim" => over
                 .retract_with_claim(&address, None, day, &caller, None, claim)
-                .await
-                .map(|_| ()),
-            "merge_with_claim" => over
-                .merge_with_claim(&spare, &kept, None, day, &caller, claim)
                 .await
                 .map(|_| ()),
             "record_app_event" => {
@@ -1918,13 +1786,6 @@ async fn every_claim_write_screens_overlay_keys() {
                     .expect("plain retraction companion passes")
                     .written()
                     .expect("the retraction and claim landed");
-            }
-            "merge_with_claim" => {
-                over.merge_with_claim(&spare, &kept, None, day, &caller, plain.clone())
-                    .await
-                    .expect("plain merge companion passes")
-                    .written()
-                    .expect("the merge and claim landed");
             }
             "record_app_event" => {
                 over.record_app_event(event.clone())

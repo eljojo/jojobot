@@ -11,19 +11,4 @@ use super::*;
 pub(crate) struct BlockedCompanionMemory(pub(crate) Arc<InMemoryMemory>);
 
 #[jojobot_domain::forward(jojobot_domain::forward_memory, via = 0)]
-impl Memory for BlockedCompanionMemory {
-    async fn merge_with_claim(
-        &self,
-        _folded: &EntityId,
-        _survivor: &EntityId,
-        _reason: Option<&str>,
-        _date: jiff::civil::Date,
-        _caller: &EntityId,
-        claim: NewFact,
-    ) -> Result<Guarded<(jojobot_domain::memory::Merge, Fact)>, MemoryError> {
-        Ok(Guarded::Blocked {
-            attempted: claim.subject,
-            candidates: Vec::new(),
-        })
-    }
-}
+impl Memory for BlockedCompanionMemory {}

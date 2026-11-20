@@ -401,45 +401,6 @@ async fn a_claimed_retraction_refused_at_the_spend_leaves_the_heartbeat_home_as_
     );
 }
 
-/// **A merge and a claim on the survivor whose request id was already spent
-/// leave the survivor's heartbeat home as it was.**
-#[tokio::test]
-async fn a_claimed_merge_refused_at_the_spend_leaves_the_heartbeat_home_as_it_was() {
-    use crate::memory::testing::contract::LeaseHeartbeat;
-    let store =
-        InMemoryMemory::booted().with_requests(crate::request::testing::InMemoryRequests::new());
-    let (bot, role, _, renewed_at) = a_renewed_role(&store).await;
-    let other = EntityId("role:theta".to_string());
-    store
-        .add_entity(NewEntity {
-            parent: Some(bot.clone()),
-            ..NewEntity::new(other.clone(), "Theta", "fixture")
-        })
-        .await
-        .expect("add")
-        .written()
-        .expect("not blocked");
-    spend_the_id_on_a_note(&store, &role).await;
-    let folded = store.fields(&role).await.unwrap();
-    let refused = under_a_spent_id(store.merge_with_claim(
-        &other,
-        &role,
-        Some("one role"),
-        date(2026, 7, 2),
-        &bot,
-        a_takeover(&role, renewed_at),
-    ))
-    .await
-    .unwrap_err();
-    assert!(matches!(refused, MemoryError::Conflict), "{refused:?}");
-    assert_eq!(store.fields(&role).await.unwrap(), folded);
-    assert_eq!(
-        store.heartbeat_of(&role).await,
-        Some(renewed_at.to_string()),
-        "a refused act leaves the home as it was"
-    );
-}
-
 #[tokio::test]
 async fn claimed_edit_rollback_leaves_no_claim_after_a_spent_request() {
     refused_claimed_edit(false).await;
@@ -967,44 +928,6 @@ async fn a_wrapper_that_does_not_forward_the_edit_with_a_claim_refuses_it() {
         held.iter()
             .all(|fact| fact.status == FactStatus::Active && fact.content != "said again"),
         "nothing was archived and nothing was written: {held:?}"
-    );
-}
-
-/// **The same for a merge with a claim**: the default refuses and nothing lands.
-#[tokio::test]
-async fn a_wrapper_that_does_not_forward_the_merge_with_a_claim_refuses_it() {
-    let store = std::sync::Arc::new(InMemoryMemory::booted());
-    let survivor = thing(&store, "person:lisa", "Lisa").await;
-    let duplicate = thing(&store, "person:maggie", "Maggie").await;
-    say(&store, &duplicate, "a note on the duplicate").await;
-    let wrapper = crate::memory::testing::WithoutBuiltOn(store.clone());
-    let refused = wrapper
-        .merge_with_claim(
-            &duplicate,
-            &survivor,
-            None,
-            date(2026, 6, 3),
-            &survivor,
-            NewFact::about(survivor.clone(), "said again", date(2026, 6, 3)),
-        )
-        .await;
-    assert!(
-        matches!(refused, Err(MemoryError::InvalidFact(_))),
-        "the default refuses: {refused:?}"
-    );
-    let held = store.recall(&survivor).await.expect("recall reads");
-    assert!(
-        held.iter().all(|fact| fact.content != "said again"),
-        "nothing was merged and nothing was written: {held:?}"
-    );
-    assert!(
-        store
-            .list_entities(None)
-            .await
-            .expect("lists")
-            .iter()
-            .all(|entity| entity.merged_into.is_none()),
-        "no thing was merged away"
     );
 }
 
@@ -1601,37 +1524,6 @@ async fn every_refused_composite_leaves_the_whole_store_and_the_claims_state_as_
     assert_eq!(leaves_to_keep(&store).await, before, "a refused retraction");
     store
         .retract_with_claim(&held, None, date(2026, 6, 3), &bot, None, good(&subject))
-        .await
-        .unwrap();
-    assert_ne!(leaves_to_keep(&store).await.1, before.1, "the control");
-
-    // A merge with its claim.
-    let store = InMemoryMemory::booted();
-    let folded = thing(&store, "person:martin", "Martin").await;
-    let survivor = thing(&store, "person:marge", "Marge").await;
-    say_with_a_field(&store, &folded, "owns a book").await;
-    let before = leaves_to_keep(&store).await;
-    store
-        .merge_with_claim(
-            &folded,
-            &survivor,
-            None,
-            date(2026, 6, 3),
-            &bot,
-            bad(&survivor),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(leaves_to_keep(&store).await, before, "a refused merge");
-    store
-        .merge_with_claim(
-            &folded,
-            &survivor,
-            None,
-            date(2026, 6, 3),
-            &bot,
-            good(&survivor),
-        )
         .await
         .unwrap();
     assert_ne!(leaves_to_keep(&store).await.1, before.1, "the control");

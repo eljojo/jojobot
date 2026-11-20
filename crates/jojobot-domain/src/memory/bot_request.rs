@@ -54,6 +54,27 @@ pub fn is_request(subject: &super::EntityId) -> bool {
         .is_some_and(|rest| rest.starts_with(':'))
 }
 
+/// **The live claim that carries a generation beside an act that changed a bot
+/// request's spec.** The number is jojobot's own, so it is a derived key.
+pub fn generation_companion(
+    subject: &super::EntityId,
+    number: String,
+    recorded_at: jiff::civil::Date,
+    session: Option<&str>,
+) -> super::NewFact {
+    super::NewFact {
+        sets: [GENERATION.to_string()].into(),
+        derived: [GENERATION.to_string()].into(),
+        fields: super::review::settings_fields([(GENERATION.to_string(), number)].into()),
+        session: session.map(str::to_string),
+        ..super::NewFact::about(
+            subject.clone(),
+            format!("Set {GENERATION} on @{}.", subject.as_str()),
+            recorded_at,
+        )
+    }
+}
+
 /// **Whether `caller` may write the spec key `key` of `subject`.** Anybody may
 /// on a subject that is no request. On a request the target is read from the
 /// chart: the bots above the held target, or above the target a creation names.

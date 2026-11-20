@@ -2082,18 +2082,20 @@ impl DoltMemory {
         // who was folded into whom, when, in which run, and where each claim
         // went. Nothing reads it to decide anything about the fold itself.
         let merged_at = self.clock.now().to_string();
-        self.emit_merge(
-            tx,
-            claim_events::MergeMade {
-                folded: &folded_key,
-                survivor: &survivor_key,
-                at: &merged_at,
-                caller,
-                session,
-            },
-            &address_map,
-        )
-        .await?;
+        let number = self
+            .emit_merge(
+                tx,
+                claim_events::MergeMade {
+                    folded: &folded_key,
+                    survivor: &survivor_key,
+                    at: &merged_at,
+                    caller,
+                    session,
+                },
+                &address_map,
+                date,
+            )
+            .await?;
         append_merge_event(
             tx,
             &folded_key,
@@ -2160,6 +2162,19 @@ impl DoltMemory {
             ..Default::default()
         }) {
             return Err(refusal);
+        }
+
+        // **A merge that changes a request's spec carries its number**, written in
+        // the same transaction as a live claim on the survivor, after the guards.
+        if let Some(number) = number {
+            let companion = jojobot_domain::memory::bot_request::generation_companion(
+                survivor, number, date, session,
+            );
+            if let Guarded::Blocked { .. } = self.capture_in(tx, companion).await? {
+                return Err(MemoryError::InvalidFact(
+                    "the claim that carries the generation was blocked".into(),
+                ));
+            }
         }
 
         // **Read back rather than reconstructed.** The fold may have moved the
@@ -6060,66 +6075,6 @@ impl Memory for DoltMemory {
         .await
         .map_err(store)?;
         Ok(merged)
-    }
-
-    /// **The merge and its companion claim in one transaction.** A refusal or a
-    /// block of the claim returns before the commit, so the merge is never stored
-    /// without it.
-    async fn merge_with_claim(
-        &self,
-        folded: &EntityId,
-        survivor: &EntityId,
-        reason: Option<&str>,
-        date: Date,
-        caller: &EntityId,
-        claim: NewFact,
-    ) -> Result<Guarded<(Merge, Fact)>, MemoryError> {
-        validate_new_fact_in(&self.own_kinds().await?, &claim)?;
-        let session = claim.session.clone();
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let merged = self
-            .merge_in(
-                &mut tx,
-                folded,
-                survivor,
-                reason,
-                date,
-                caller,
-                session.as_deref(),
-            )
-            .await?;
-        // **The same thing, by whichever spelling it is named.**
-        let same_thing = match self.resolve(&mut tx, &claim.subject).await? {
-            Some((_, handle)) => handle == merged.survivor.id,
-            None => false,
-        };
-        if !same_thing {
-            return Err(MemoryError::InvalidFact(format!(
-                "the claim is about {}, and the thing merged into is {}",
-                claim.subject, merged.survivor.id
-            )));
-        }
-        match self.capture_in(&mut tx, claim).await? {
-            Guarded::Written(fact) => {
-                super::requests::commit(tx, &self.clock, || {
-                    serde_json::json!({
-                        "folded": folded.to_string(),
-                        "survivor": survivor.to_string(),
-                    })
-                    .to_string()
-                })
-                .await
-                .map_err(store)?;
-                Ok(Guarded::Written((merged, fact)))
-            }
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } => Ok(Guarded::Blocked {
-                attempted,
-                candidates,
-            }),
-        }
     }
 
     /// **A retraction**: the claim archived and a dated account written beside it,

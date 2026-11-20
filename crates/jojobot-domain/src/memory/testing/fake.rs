@@ -5309,13 +5309,14 @@ impl Memory for InMemoryMemory {
         // event names read them.
         // One moment for the event and for the merge it records, as the store has.
         let merged_at = self.clock().now();
-        self.emit_merge(
+        let number = self.emit_merge(
             &folded_key,
             &survivor_key,
             &moved,
             caller,
             session,
             merged_at,
+            date,
         );
         self.merges
             .lock()
@@ -5364,40 +5365,45 @@ impl Memory for InMemoryMemory {
         // **The folded row stays and starts forwarding.** It is not deleted and
         // it is not left looking like a thing. The entities are locked only now:
         // the claim write above names its keys through them.
-        let mut entities = self.entities.lock().expect("fake mutex poisoned");
-        for entity in entities.iter_mut() {
-            if entity.id == *folded {
-                entity.merged_into = Some(survivor.clone());
-            }
-        }
-        // **A version for the folded row, and one for each child the fold serves
-        // under the survivor**: the children of the folded thing and of whatever
-        // was folded into it before. The merge just pushed is the last one, so
-        // the earlier merges say where a parent was served until now.
-        {
-            let merges = self.merges.lock().expect("fake mutex poisoned");
-            let before = &merges[..merges.len() - 1];
-            for entity in entities.iter() {
+        let survived = {
+            let mut entities = self.entities.lock().expect("fake mutex poisoned");
+            for entity in entities.iter_mut() {
                 if entity.id == *folded {
-                    self.touched_naming_at(entity, None, session, merged_at);
+                    entity.merged_into = Some(survivor.clone());
                 }
             }
-            for entity in entities.iter() {
-                let Some(parent) = &entity.parent else {
-                    continue;
-                };
-                if entity.merged_into.is_none() && ended_at(before, parent.clone()) == folded_key {
-                    self.touched_naming_at(entity, Some(&survivor_key), session, merged_at);
+            // **A version for the folded row, and one for each child the fold serves
+            // under the survivor**: the children of the folded thing and of whatever
+            // was folded into it before. The merge just pushed is the last one, so
+            // the earlier merges say where a parent was served until now.
+            {
+                let merges = self.merges.lock().expect("fake mutex poisoned");
+                let before = &merges[..merges.len() - 1];
+                for entity in entities.iter() {
+                    if entity.id == *folded {
+                        self.touched_naming_at(entity, None, session, merged_at);
+                    }
+                }
+                for entity in entities.iter() {
+                    let Some(parent) = &entity.parent else {
+                        continue;
+                    };
+                    if entity.merged_into.is_none()
+                        && ended_at(before, parent.clone()) == folded_key
+                    {
+                        self.touched_naming_at(entity, Some(&survivor_key), session, merged_at);
+                    }
                 }
             }
-        }
-        let mut survived = entities
-            .iter()
-            .find(|e| &e.id == survivor)
-            .cloned()
-            .expect("the survivor was checked present");
-        naming_folded_in(&entities, &mut survived);
-        drop(entities);
+            let mut survived = entities
+                .iter()
+                .find(|e| &e.id == survivor)
+                .cloned()
+                .expect("the survivor was checked present");
+            naming_folded_in(&entities, &mut survived);
+
+            survived
+        };
         self.append_writes(
             &record.home,
             &record.id,
@@ -5408,70 +5414,24 @@ impl Memory for InMemoryMemory {
             &Default::default(),
         );
 
+        // **A merge that changes a request's spec carries its number**, as a live claim
+        // on the survivor written in the same act.
+        if let Some(number) = number {
+            let companion =
+                super::super::bot_request::generation_companion(survivor, number, date, session);
+            if let Guarded::Blocked { .. } = self.capture(companion).await? {
+                return Err(MemoryError::InvalidFact(
+                    "the claim that carries the generation was blocked".into(),
+                ));
+            }
+        }
+
         Ok(Merge {
             survivor: survived,
             folded: folded.clone(),
             record: self.served(record, &survivor_handle),
             rehomed,
         })
-    }
-
-    /// **The merge and its companion claim, as one act.** A refusal of the claim
-    /// puts back every table a merge writes, as the real store's one transaction
-    /// does.
-    async fn merge_with_claim(
-        &self,
-        folded: &EntityId,
-        survivor: &EntityId,
-        reason: Option<&str>,
-        date: Date,
-        caller: &EntityId,
-        claim: NewFact,
-    ) -> Result<Guarded<(Merge, Fact)>, MemoryError> {
-        // **One spend for the act**, after its last step.
-        let request = crate::request::take();
-        let session = claim.session.clone();
-        let before = self.rows_before_an_act();
-        let take_back = || self.put_back_the_rows_of_an_act(&before);
-        let merged = self
-            .merge(folded, survivor, reason, date, caller, session.as_deref())
-            .await?;
-        // **The same thing, by whichever spelling it is named.**
-        let same_thing = self
-            .resolve(&claim.subject)
-            .is_some_and(|(_, handle)| handle == merged.survivor.id);
-        if !same_thing {
-            take_back();
-            return Err(MemoryError::InvalidFact(format!(
-                "the claim is about {}, and the thing merged into is {}",
-                claim.subject, merged.survivor.id
-            )));
-        }
-        match COMPOSITE_CLAIM.scope((), self.capture(claim)).await {
-            Ok(Guarded::Written(fact)) => {
-                if let Err(e) = self.spend_claim(request, || {
-                    format!("{{\"folded\":\"{folded}\",\"survivor\":\"{survivor}\"}}")
-                }) {
-                    take_back();
-                    return Err(e);
-                }
-                Ok(Guarded::Written((merged, fact)))
-            }
-            Ok(Guarded::Blocked {
-                attempted,
-                candidates,
-            }) => {
-                take_back();
-                Ok(Guarded::Blocked {
-                    attempted,
-                    candidates,
-                })
-            }
-            Err(e) => {
-                take_back();
-                Err(e)
-            }
-        }
     }
 
     async fn retract(

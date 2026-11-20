@@ -135,17 +135,8 @@ impl Jojobot {
         // **A merge of lists or documents mints keys on the survivor from a read
         // of both**, so it holds both placement locks, in one order, from before
         // that read to the store's write. A capture on either waits for it.
-        //
-        // **A merge into a bot request holds the same two locks**, because the
-        // generation it makes is read and written under the request's lock, and the
-        // lock is not re-entrant: the request's lock is taken here, once, with the
-        // duplicate's, and nowhere else in this verb.
-        // TEMPORARY(9.3.5) `q-935-merge-admission-in-the-one-writer`:
-        // prepare in the one writer replaces the request-spec lock clause;
-        // list placement still needs its lock.
         let _placing = if jojobot_domain::memory::entries::places_its_records(duplicate.kind())
             || jojobot_domain::memory::entries::places_its_records(survivor.kind())
-            || jojobot_domain::memory::bot_request::is_request(&survivor)
         {
             match self.hold_placing_both(&duplicate, &survivor).await {
                 Ok(held) => held,
@@ -213,48 +204,17 @@ impl Jojobot {
         // `capture`'s own note on the same shape.
         //
         // **A merge into a bot request that changes its folded spec carries the
-        // next generation, written in the same act.** The spec after the merge is
-        // worked out from the histories of both sides, and the number rides on a
-        // live claim beside the merge. Read and written under the request's lock,
-        // held above.
-        let minted = match self.generation_a_merge_makes(&duplicate, &survivor).await {
-            Ok(minted) => minted,
-            Err(e) => return memory_declined("merge_entities", e),
-        };
-        let merged = match minted {
-            Some(number) => {
-                let companion =
-                    Self::generation_claim(&survivor, number, date, caller.sid.as_str());
-                jojobot_domain::request::armed(self.memory.merge_with_claim(
-                    &duplicate,
-                    &survivor,
-                    args.reason.as_deref(),
-                    date,
-                    &caller.bot,
-                    companion,
-                ))
-                .await
-                .and_then(|written| match written {
-                    jojobot_domain::memory::Guarded::Written((done, _)) => Ok(done),
-                    jojobot_domain::memory::Guarded::Blocked { .. } => {
-                        Err(MemoryError::InvalidFact(
-                            "the claim that carries the generation was blocked".into(),
-                        ))
-                    }
-                })
-            }
-            None => {
-                jojobot_domain::request::armed(self.memory.merge(
-                    &duplicate,
-                    &survivor,
-                    args.reason.as_deref(),
-                    date,
-                    &caller.bot,
-                    Some(caller.sid.as_str()),
-                ))
-                .await
-            }
-        };
+        // next generation**, which the store writes in the same act from the claims
+        // State: this verb works out no number.
+        let merged = jojobot_domain::request::armed(self.memory.merge(
+            &duplicate,
+            &survivor,
+            args.reason.as_deref(),
+            date,
+            &caller.bot,
+            Some(caller.sid.as_str()),
+        ))
+        .await;
         let (done, fold_behind) = match merged {
             Ok(done) => (done, None),
             Err(MemoryError::FoldBehind {
@@ -1334,49 +1294,6 @@ mod tests {
             fields.get("generation").map(String::as_str),
             Some("2"),
             "the number landed with the merge"
-        );
-    }
-
-    /// **A claim that carries the number and is blocked takes the merge back with
-    /// it, and the answer says nothing was written.**
-    #[tokio::test]
-    async fn a_merge_whose_generation_claim_is_blocked_is_refused() {
-        use crate::memory::testing::{BlockedCompanionMemory, InMemoryMemory, SpySearch};
-        let inner = Arc::new(InMemoryMemory::booted());
-        let jojobot_over = |memory: Arc<dyn Memory>| {
-            Jojobot::new(
-                memory,
-                Arc::new(SpySearch::default()),
-                Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-                Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-                Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-                seeded_registry(),
-            )
-        };
-        let setup = jojobot_over(inner.clone());
-        writing_as(&setup);
-        a_request_otto_manages(&setup).await;
-        a_note_with_a_model(&setup).await;
-        let blocking = jojobot_over(Arc::new(BlockedCompanionMemory(inner.clone())));
-        let sid = writing_as(&blocking);
-
-        let result = blocking
-            .merge_entities(Parameters(merging(
-                &sid,
-                "topic:tarps",
-                "bot-request:theta",
-            )))
-            .await
-            .expect("a refusal is an answer");
-        let body = blocked(&result);
-        assert_eq!(body["wrote"], false, "{body}");
-        assert!(
-            !inner
-                .fields(&EntityId::person("bot-request:theta"))
-                .await
-                .expect("readable")
-                .contains_key("model"),
-            "nothing was merged"
         );
     }
 
