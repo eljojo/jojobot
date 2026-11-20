@@ -247,20 +247,27 @@ impl State {
         }
     }
 
-    /// **The keys of a write whose value is the build's default**, sorted. A value
-    /// that differs is not named.
+    /// **The keys of a write whose value is the build's default and is what a read
+    /// serves**, sorted. A value that differs is not named, and neither is a
+    /// default the operator has changed.
     pub fn echoed_defaults(
         &self,
         spelling: &str,
         fields: &BTreeMap<String, String>,
     ) -> Vec<String> {
-        let defaults = self
-            .resolve(spelling)
-            .map(|object| self.supplied_fields(object))
-            .unwrap_or_default();
+        let Some(object) = self.resolve(spelling) else {
+            return Vec::new();
+        };
+        let defaults = self.supplied_fields(object);
+        // A key the operator changed no longer serves the build's value, so a write
+        // of that value is not an echo of what a reader sees.
+        let served = self.fields(object, &self.declared_types());
         fields
             .iter()
-            .filter(|(key, value)| defaults.get(key.as_str()) == Some(*value))
+            .filter(|(key, value)| {
+                defaults.get(key.as_str()) == Some(*value)
+                    && served.get(key.as_str()) == Some(*value)
+            })
             .map(|(key, _)| key.clone())
             .collect()
     }
@@ -522,6 +529,51 @@ mod tests {
             state
                 .echoed_defaults("view:ready", &write("cadence"))
                 .is_empty()
+        );
+    }
+
+    /// **A default the operator changed is not echoed by a write of the shipped
+    /// value**, and one nobody changed still is.
+    #[test]
+    fn a_default_the_operator_changed_is_not_echoed() {
+        let (_, supplied) = loops();
+        let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
+        let identity = import::supply_identity("view:loops");
+        let mut claim = state
+            .record(&defaults_record(&identity))
+            .expect("the defaults record")
+            .claim
+            .clone();
+        claim.content = "Changed the description.".into();
+        claim.label = "f1".into();
+        let record = RecordId(format!("{}/f1", identity.0));
+        state.apply(&event(ClaimEvent::RecordCreated {
+            record: record.clone(),
+            claim,
+        }));
+        let key = KeyId("description".into());
+        let ordinal = state.next_ordinal(&identity, &key);
+        state.apply(&event(ClaimEvent::FieldWritten {
+            record,
+            subject: identity,
+            ordinal,
+            key,
+            class: WriteClass::Sets,
+            write: FieldValue::Set("mine".into()),
+            targets: vec![],
+        }));
+        let write = |value: &str| BTreeMap::from([("description".to_string(), value.to_string())]);
+        assert!(
+            state
+                .echoed_defaults("view:loops", &write("cadence"))
+                .is_empty(),
+            "the operator changed it, so the shipped value is not what a read serves"
+        );
+        let (_, other) = loops();
+        let untouched = State::replay(&reconcile(&State::default(), &other, the_day()));
+        assert_eq!(
+            untouched.echoed_defaults("view:loops", &write("cadence")),
+            vec!["description".to_string()]
         );
     }
 }
