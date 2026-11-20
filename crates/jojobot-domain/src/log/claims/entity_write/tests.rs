@@ -9,8 +9,10 @@ use super::{
     ArchiveRequest, EntityRefusal, ProseRequest, entity_named, prepare_add_entity, prepare_archive,
     prepare_restore, prepare_set_prose, prepare_update_entity,
 };
+use crate::actor::Actor;
+use crate::app::AppId;
 use crate::memory::numbered::NUMBERS_BY;
-use crate::memory::{Archived, MemoryError};
+use crate::memory::{Archived, EntityId, MemoryError};
 
 fn at() -> Timestamp {
     "2026-03-09T12:00:00Z".parse().expect("a moment")
@@ -68,10 +70,20 @@ fn world() -> State {
     state
 }
 
+/// The bot every earlier case writes as: no thing there is bound to an app.
+fn bot() -> Actor {
+    Actor::Bot(EntityId("bot:homer".into()))
+}
+
+fn app(name: &str) -> AppId {
+    AppId::parse(name).expect("a valid app name")
+}
+
 fn archive(handle: &str, reason: &str) -> ArchiveRequest {
     ArchiveRequest {
         handle: handle.into(),
         reason: reason.into(),
+        actor: bot(),
     }
 }
 
@@ -138,23 +150,23 @@ fn an_archive_is_refused_by_the_first_guard_it_meets() {
 fn a_restore_is_refused_by_the_first_guard_it_meets() {
     let state = world();
     assert!(matches!(
-        prepare_restore(&state, "session:alpha"),
+        prepare_restore(&state, "session:alpha", &bot()),
         Err(EntityRefusal::Invalid(MemoryError::InvalidSubject(_)))
     ));
     assert_eq!(
-        prepare_restore(&state, "view:loops"),
+        prepare_restore(&state, "view:loops", &bot()),
         Err(EntityRefusal::Supplied("view:loops".into()))
     );
     assert!(matches!(
-        prepare_restore(&state, "person:maggie"),
+        prepare_restore(&state, "person:maggie", &bot()),
         Err(EntityRefusal::Unknown(name, _)) if name == "person:maggie"
     ));
     assert!(matches!(
-        prepare_restore(&state, "person:lisa"),
+        prepare_restore(&state, "person:lisa", &bot()),
         Err(EntityRefusal::AlreadyMerged { into, .. }) if into == "person:homer"
     ));
     assert_eq!(
-        prepare_restore(&state, "person:marge"),
+        prepare_restore(&state, "person:marge", &bot()),
         Err(EntityRefusal::NotArchived("person:marge".into()))
     );
 }
@@ -195,7 +207,7 @@ fn an_archive_and_a_restore_rewrite_only_the_archive_of_the_object() {
     );
 
     let (restored, cleared) =
-        prepare_restore(&archived_world(), "person:marge").expect("a restore is admitted");
+        prepare_restore(&archived_world(), "person:marge", &bot()).expect("a restore is admitted");
     assert_eq!(
         cleared,
         Archived {
@@ -268,6 +280,7 @@ fn prose(handle: &str, words: &str) -> ProseRequest {
     ProseRequest {
         handle: handle.into(),
         prose: words.into(),
+        actor: bot(),
     }
 }
 
@@ -333,7 +346,7 @@ fn rename_to(name: &str) -> crate::memory::EntityPatch {
 fn an_edit_of_labels_is_refused_by_the_first_guard_it_meets() {
     let state = world();
     let edit = |handle: &str, patch: &crate::memory::EntityPatch| {
-        prepare_update_entity(&state, handle, patch).map(|(events, _)| events)
+        prepare_update_entity(&state, handle, patch, &bot()).map(|(events, _)| events)
     };
     assert!(matches!(
         edit("session:alpha", &rename_to("Alpha")),
@@ -380,8 +393,8 @@ fn an_edit_of_labels_rewrites_only_what_it_names() {
         crm: Some("card:1".into()),
         ..Default::default()
     };
-    let (events, entity) =
-        prepare_update_entity(&state, "person:marge", &patch).expect("the edit is admitted");
+    let (events, entity) = prepare_update_entity(&state, "person:marge", &patch, &bot())
+        .expect("the edit is admitted");
     assert_eq!(entity.name, "Marjorie");
     assert_eq!(entity.crm.as_deref(), Some("card:1"));
     let [ClaimEvent::ObjectRevised { object: key, body }] = events.as_slice() else {
@@ -499,4 +512,118 @@ fn a_creation_writes_the_object_and_binds_its_handle() {
     assert_eq!(body.metadata["badge"], "k-new");
     assert_eq!(body.metadata["crm"], "card:3");
     assert!(!body.archived);
+}
+
+/// `person:marge` bound to the app `alpha`, archived or not.
+fn bound_world(archived: bool) -> State {
+    let mut state = world();
+    let mut held = body("person", "Marge");
+    held.bound_to = Some(app("alpha"));
+    held.archived = archived;
+    apply(
+        &mut state,
+        &ClaimEvent::ObjectRevised {
+            object: object("k-marge"),
+            body: held,
+        },
+    );
+    state
+}
+
+fn owned_by_alpha() -> EntityRefusal {
+    EntityRefusal::AppOwned {
+        attempted: "person:marge".into(),
+        app: "alpha".into(),
+    }
+}
+
+/// **A bound object is written by its app alone, on every path that changes the
+/// object**: a bot and another app are refused, the app is admitted, and what the
+/// app writes keeps the binding. **Paired** with the same writes on an object bound
+/// to nobody, which every earlier case runs.
+#[test]
+fn a_bound_object_is_archived_restored_edited_and_paged_by_its_app_alone() {
+    let others = [bot(), Actor::App(app("beta"))];
+    let alpha = Actor::App(app("alpha"));
+    let bound = bound_world(false);
+    let archived = bound_world(true);
+    let patch = crate::memory::EntityPatch {
+        name: Some("Marjorie".into()),
+        ..Default::default()
+    };
+    for other in &others {
+        let request = ArchiveRequest {
+            actor: other.clone(),
+            ..archive("person:marge", "moved away")
+        };
+        assert_eq!(
+            prepare_archive(&bound, &request, at()),
+            Err(owned_by_alpha()),
+            "archive by {other:?}"
+        );
+        assert_eq!(
+            prepare_restore(&archived, "person:marge", other).map(|(events, _)| events),
+            Err(owned_by_alpha()),
+            "restore by {other:?}"
+        );
+        assert_eq!(
+            prepare_set_prose(
+                &bound,
+                &ProseRequest {
+                    actor: other.clone(),
+                    ..prose("person:marge", "a page")
+                }
+            )
+            .map(|(events, _)| events),
+            Err(owned_by_alpha()),
+            "prose by {other:?}"
+        );
+        assert_eq!(
+            prepare_update_entity(&bound, "person:marge", &patch, other).map(|(events, _)| events),
+            Err(owned_by_alpha()),
+            "edit by {other:?}"
+        );
+    }
+    let bound_after = |events: &[ClaimEvent]| {
+        events.iter().all(|event| match event {
+            ClaimEvent::ObjectRevised { body, .. } => body.bound_to == Some(app("alpha")),
+            _ => false,
+        })
+    };
+    let archived_events = prepare_archive(
+        &bound,
+        &ArchiveRequest {
+            actor: alpha.clone(),
+            ..archive("person:marge", "moved away")
+        },
+        at(),
+    )
+    .expect("the app archives its own object");
+    assert!(bound_after(&archived_events), "{archived_events:?}");
+    let (restored, _) = prepare_restore(&archived, "person:marge", &alpha)
+        .expect("the app restores its own object");
+    assert!(bound_after(&restored), "{restored:?}");
+    let (paged, _) = prepare_set_prose(
+        &bound,
+        &ProseRequest {
+            actor: alpha.clone(),
+            ..prose("person:marge", "a page")
+        },
+    )
+    .expect("the app writes the page of its own object");
+    assert!(bound_after(&paged), "{paged:?}");
+    let (edited, _) = prepare_update_entity(&bound, "person:marge", &patch, &alpha)
+        .expect("the app edits its own object");
+    assert!(bound_after(&edited), "{edited:?}");
+}
+
+/// **The ownership row sits before the state the write needs**: a bot told to
+/// restore a bound object that is not archived is told whose it is, not that
+/// there is nothing to restore.
+#[test]
+fn a_bound_object_tells_whose_it_is_before_what_state_it_is_in() {
+    assert_eq!(
+        prepare_restore(&bound_world(false), "person:marge", &bot()).map(|(events, _)| events),
+        Err(owned_by_alpha())
+    );
 }

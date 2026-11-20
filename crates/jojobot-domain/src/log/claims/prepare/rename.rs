@@ -222,6 +222,16 @@ pub fn prepare_rename(
                 .map_or_else(String::new, |now| now.to_string()),
         }));
     };
+    // An object bound to an app stays in its kind: the app declared it as one.
+    if let Some(owner) = state
+        .object(&object)
+        .and_then(|held| held.bound_to.as_ref())
+        && from.kind() != to.kind()
+    {
+        return Err(Declined::Refused(MemoryError::InvalidEntity(format!(
+            "{from} is bound to the app {owner}, and stays the kind it is"
+        ))));
+    }
     let parent = request.parent.as_ref().map(|spelled| {
         state
             .member_numbered(spelled)

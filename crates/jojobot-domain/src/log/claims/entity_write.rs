@@ -11,8 +11,9 @@
 //!    request's own words (the reason of an archive, the prose of a page);
 //! 2. the thing: a name nothing holds, then a build-supplied record, then a thing
 //!    folded into another;
-//! 3. the state the write needs: not archived yet (archive), archived (restore);
-//! 4. for an edit of labels: the write guard over the new labels, then the
+//! 3. an object bound to an app, written by anyone but that app;
+//! 4. the state the write needs: not archived yet (archive), archived (restore);
+//! 5. for an edit of labels: the write guard over the new labels, then the
 //!    validation of the patch.
 //!
 //! **A former handle names nothing here**, so a caller is not told a thing was
@@ -23,6 +24,7 @@ use jiff::Timestamp;
 
 use super::import::SUPPLY_PREFIX;
 use super::{ClaimEvent, ObjectBody, ObjectId, State};
+use crate::actor::Actor;
 use crate::memory::guard::EntityMatch;
 use crate::memory::{self, Archived, EntityId, MemoryError};
 
@@ -39,6 +41,7 @@ const PROSE: &str = "prose";
 pub struct ArchiveRequest {
     pub handle: String,
     pub reason: String,
+    pub actor: Actor,
 }
 
 /// **The one answer a refused entity write gets.**
@@ -57,6 +60,11 @@ pub enum EntityRefusal {
     },
     AlreadyArchived(String),
     NotArchived(String),
+    /// The thing is bound to an app, and the writer is not that app.
+    AppOwned {
+        attempted: String,
+        app: String,
+    },
     /// A new label resembles one a thing already wears, and the write goes on
     /// with the token and a reason that tells them apart.
     Blocked {
@@ -79,6 +87,9 @@ impl EntityRefusal {
             }
             EntityRefusal::AlreadyArchived(attempted) => MemoryError::AlreadyArchived { attempted },
             EntityRefusal::NotArchived(attempted) => MemoryError::NotArchived { attempted },
+            EntityRefusal::AppOwned { attempted, app } => MemoryError::InvalidEntity(format!(
+                "{attempted} is bound to the app {app}, and only that app changes it"
+            )),
             // A block is an answer, not an error: the caller reads it first.
             EntityRefusal::Blocked { attempted, .. } => {
                 MemoryError::InvalidEntity(format!("'{attempted}' was blocked by the write guard"))
@@ -164,6 +175,19 @@ fn unwritable(spelling: &str) -> Result<(), EntityRefusal> {
     }
 }
 
+/// **A thing bound to an app is changed by that app alone.** The binding is the
+/// object's own, so it survives every write that keeps the object (an archive, a
+/// restore, an edit, a page); who may make the write is the one question here.
+fn held_by_another_app(found: &Found<'_>, actor: &Actor) -> Result<(), EntityRefusal> {
+    match &found.body.bound_to {
+        Some(owner) if *actor != Actor::App(owner.clone()) => Err(EntityRefusal::AppOwned {
+            attempted: found.handle.to_string(),
+            app: owner.to_string(),
+        }),
+        _ => Ok(()),
+    }
+}
+
 /// **Decide an archive.** The object is rewritten archived, with the reason and
 /// the moment; nothing else of it changes.
 pub fn prepare_archive(
@@ -174,6 +198,7 @@ pub fn prepare_archive(
     unwritable(&request.handle)?;
     memory::validate_field("reason", &request.reason).map_err(EntityRefusal::Invalid)?;
     let found = locate(state, &request.handle, true)?;
+    held_by_another_app(&found, &request.actor)?;
     if found.body.archived {
         return Err(EntityRefusal::AlreadyArchived(found.handle.to_string()));
     }
@@ -194,9 +219,11 @@ pub fn prepare_archive(
 pub fn prepare_restore(
     state: &State,
     handle: &str,
+    actor: &Actor,
 ) -> Result<(Vec<ClaimEvent>, Archived), EntityRefusal> {
     unwritable(handle)?;
     let found = locate(state, handle, true)?;
+    held_by_another_app(&found, actor)?;
     if !found.body.archived {
         return Err(EntityRefusal::NotArchived(found.handle.to_string()));
     }
@@ -226,6 +253,7 @@ pub fn prepare_update_entity(
     state: &State,
     handle: &str,
     patch: &memory::EntityPatch,
+    actor: &Actor,
 ) -> Result<(Vec<ClaimEvent>, memory::Entity), EntityRefusal> {
     unwritable(handle)?;
     let found = match locate(state, handle, true) {
@@ -236,6 +264,7 @@ pub fn prepare_update_entity(
         }
         found => found?,
     };
+    held_by_another_app(&found, actor)?;
     let known = screened(state);
     let Some(mut entity) = known.iter().find(|row| row.id == found.handle).cloned() else {
         return Err(EntityRefusal::Unknown(
@@ -407,6 +436,7 @@ pub fn prepare_add_entity(
 pub struct ProseRequest {
     pub handle: String,
     pub prose: String,
+    pub actor: Actor,
 }
 
 /// **Decide a replacement of prose.** The object is rewritten holding the prose
@@ -426,6 +456,7 @@ pub fn prepare_set_prose(
         }
         found => found?,
     };
+    held_by_another_app(&found, &request.actor)?;
     let stored = memory::normalize_prose(&request.prose);
     let mut body = found.body.clone();
     body.metadata.insert(PROSE.into(), stored.clone());

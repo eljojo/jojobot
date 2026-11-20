@@ -478,6 +478,7 @@ fn job() -> CaptureJob {
 
 fn job_as(actor: Actor) -> CaptureJob {
     CaptureJob {
+        actor: actor.clone(),
         door: Arc::new(move |_, _, _| {
             Ok(Door {
                 actor: actor.clone(),

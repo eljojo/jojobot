@@ -217,6 +217,7 @@ mod capture_done_gate {
 
     fn job() -> CaptureJob {
         CaptureJob {
+            actor: Actor::Operator,
             door: Arc::new(|_, _, _| {
                 Ok(Door {
                     actor: Actor::Operator,

@@ -79,6 +79,8 @@ pub type BootRender = dyn Fn(&NewFact) -> std::pin::Pin<Box<dyn Future<Output = 
 /// The functions of one capture call.
 #[derive(Clone)]
 pub struct CaptureJob {
+    /// Who the call is written by: the entity paths take it from here.
+    pub actor: Actor,
     pub door: Arc<FillDoor>,
     pub measure: Arc<Measure>,
     pub boot_floor: Arc<BootFloorMeasure>,
@@ -102,6 +104,7 @@ impl CaptureJob {
     ) -> Self {
         let door_actor = actor.clone();
         Self {
+            actor: actor.clone(),
             door: Arc::new(move |_state, _declared, fact| {
                 Ok(Door {
                     actor: door_actor.clone(),
@@ -191,6 +194,12 @@ pub fn current() -> Option<CaptureJob> {
     JOB.try_with(Clone::clone).ok()
 }
 
+/// **Who the call in flight is written by.** A call with no job is the engine's own,
+/// which no app is.
+pub fn current_actor() -> Actor {
+    current().map_or_else(|| Actor::System("jojobot".to_string()), |job| job.actor)
+}
+
 /// Run `work` under a job taken from [`current`] on another task.
 pub(crate) async fn carried<F: Future>(job: Option<CaptureJob>, work: F) -> F::Output {
     match job {
@@ -206,6 +215,7 @@ mod tests {
 
     fn job() -> CaptureJob {
         CaptureJob {
+            actor: Actor::System("a case".into()),
             door: Arc::new(|_, _, _| Err(MemoryError::Store("no door in this case".into()))),
             measure: Arc::new(|_, _, _| Measures::default()),
             boot_floor: Arc::new(|_, _| Box::pin(async { None })),

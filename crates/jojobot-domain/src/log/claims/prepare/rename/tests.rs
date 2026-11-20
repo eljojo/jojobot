@@ -244,6 +244,46 @@ fn rename(from: &str, to: &str) -> RenameRequest {
     }
 }
 
+/// `person:homer` bound to the app `alpha`.
+fn bound_world() -> State {
+    let mut state = world();
+    let mut held = body("person", "Homer");
+    held.metadata.insert("badge".into(), "k-homer".into());
+    held.bound_to = Some(crate::app::AppId::parse("alpha").expect("a valid app name"));
+    apply(
+        &mut state,
+        &ClaimEvent::ObjectRevised {
+            object: object("k-homer"),
+            body: held,
+        },
+    );
+    state
+}
+
+/// **A bound object is not retyped out of its kind**, and is renamed within it as
+/// any other is. **Paired**: the same retype of an object bound to nobody lands.
+#[test]
+fn a_bound_object_is_renamed_within_its_kind_and_never_out_of_it() {
+    let retype = rename("person:homer", "bot:homer");
+    assert!(
+        prepare_rename(&world(), &[], &retype).is_ok(),
+        "the retype of an object bound to nobody lands"
+    );
+    let bound = bound_world();
+    assert!(
+        matches!(
+            refused(&bound, &retype),
+            MemoryError::InvalidEntity(ref words) if words.contains("alpha")
+        ),
+        "{:?}",
+        refused(&bound, &retype)
+    );
+    assert!(
+        prepare_rename(&bound, &[], &rename("person:homer", "person:marge")).is_ok(),
+        "a rename within the kind lands"
+    );
+}
+
 fn refused(state: &State, request: &RenameRequest) -> MemoryError {
     match prepare_rename(state, &[], request) {
         Err(Declined::Refused(error)) => error,

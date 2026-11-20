@@ -16,6 +16,7 @@ use jojobot_domain::log::claims::entity_write::{
     prepare_restore, prepare_set_prose, prepare_update_entity,
 };
 use jojobot_domain::log::claims::import::live;
+use jojobot_domain::log::claims::job::current_actor;
 use jojobot_domain::log::claims::{ClaimEvent, ObjectBody};
 
 use super::*;
@@ -123,20 +124,21 @@ impl DoltMemory {
         patch: &EntityPatch,
     ) -> Result<Guarded<Entity>, MemoryError> {
         let at = self.clock.now();
-        let (events, entity) =
-            match seam.read_claims(|state| prepare_update_entity(state, handle.as_str(), patch)) {
-                Ok(decided) => decided,
-                Err(EntityRefusal::Blocked {
-                    attempted,
+        let (events, entity) = match seam.read_claims(|state| {
+            prepare_update_entity(state, handle.as_str(), patch, &current_actor())
+        }) {
+            Ok(decided) => decided,
+            Err(EntityRefusal::Blocked {
+                attempted,
+                candidates,
+            }) => {
+                return Ok(Guarded::Blocked {
+                    attempted: EntityId(attempted),
                     candidates,
-                }) => {
-                    return Ok(Guarded::Blocked {
-                        attempted: EntityId(attempted),
-                        candidates,
-                    });
-                }
-                Err(refused) => return Err(refused.error()),
-            };
+                });
+            }
+            Err(refused) => return Err(refused.error()),
+        };
         self.write_entity_events(tx, seam, events, at, patch.session.as_deref())
             .await?;
         Ok(Guarded::Written(entity))
@@ -213,6 +215,7 @@ impl DoltMemory {
         let request = ArchiveRequest {
             handle: id.to_string(),
             reason: reason.to_string(),
+            actor: current_actor(),
         };
         let (handle, events) = seam
             .read_claims(|state| {
@@ -244,6 +247,7 @@ impl DoltMemory {
         let request = ProseRequest {
             handle: id.to_string(),
             prose: prose.to_string(),
+            actor: current_actor(),
         };
         let (handle, (events, stored)) = seam
             .read_claims(|state| {
@@ -273,7 +277,7 @@ impl DoltMemory {
         let at = self.clock.now();
         let ((events, was), handle) = seam
             .read_claims(|state| {
-                prepare_restore(state, id.as_str()).map(|decided| {
+                prepare_restore(state, id.as_str(), &current_actor()).map(|decided| {
                     let handle = handle_of_revision(state, &decided.0);
                     (decided, handle)
                 })
