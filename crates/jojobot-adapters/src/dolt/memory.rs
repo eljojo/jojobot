@@ -201,6 +201,13 @@ fn rekey_kept_list(column: &str, cell: &str, handle: &str, badge: &str) -> Optio
 #[derive(Clone)]
 pub struct DoltMemory {
     pool: crate::writer::sql::Pool,
+    /// **The point a test holds merges at**, between the read of the claims State for
+    /// a merge's number and the write of the claim that carries it. Shared across a
+    /// clone, like the counts below.
+    #[cfg(test)]
+    merge_pause: std::sync::Arc<
+        std::sync::Mutex<Option<std::sync::Arc<jojobot_domain::memory::testing::MergePause>>>,
+    >,
     /// **How many times [`index`](Self::index) has built the full listing** —
     /// the one raw query every path to it, [`known`](Self::known) included,
     /// runs through. Test-only instrumentation for the one property nothing
@@ -273,6 +280,8 @@ impl DoltMemory {
     pub fn open(pool: MySqlPool) -> Self {
         DoltMemory {
             pool: pool.into(),
+            #[cfg(test)]
+            merge_pause: Default::default(),
             index_listings: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             targeted_reads: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             claim_projections: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -375,6 +384,34 @@ impl DoltMemory {
         self
     }
 
+    /// **Hold the first merge between the read of the State for its number and the
+    /// write of the claim that carries it**, until the test releases it.
+    #[cfg(test)]
+    pub(crate) fn pausing_merges(
+        &self,
+        pause: std::sync::Arc<jojobot_domain::memory::testing::MergePause>,
+    ) {
+        *self.merge_pause.lock().expect("pause mutex poisoned") = Some(pause);
+    }
+
+    #[cfg(test)]
+    async fn hold_the_merge_here(&self) {
+        let pause = self
+            .merge_pause
+            .lock()
+            .expect("pause mutex poisoned")
+            .clone();
+        if let Some(pause) = pause
+            && pause
+                .entries
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                == 0
+        {
+            pause.entered.notify_one();
+            pause.release.notified().await;
+        }
+    }
+
     /// **Turn the journal on for this store and every clone of it.** The boot
     /// calls it once, after the passes that rewrite rows and the claims import, and
     /// before anything serves.
@@ -422,6 +459,8 @@ impl DoltMemory {
     pub fn open_drawing(pool: MySqlPool, draw: Draw) -> Self {
         DoltMemory {
             pool: pool.into(),
+            #[cfg(test)]
+            merge_pause: Default::default(),
             index_listings: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             targeted_reads: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             claim_projections: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -2096,6 +2135,8 @@ impl DoltMemory {
                 date,
             )
             .await?;
+        #[cfg(test)]
+        self.hold_the_merge_here().await;
         append_merge_event(
             tx,
             &folded_key,

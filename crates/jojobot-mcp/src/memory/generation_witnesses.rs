@@ -158,13 +158,22 @@ async fn an_update_of_a_requests_spec_waits_for_the_requests_lock() {
     .await;
 }
 
-/// **Two merges into one request at the same moment name two numbers.** Each note
-/// holds a model the request does not, so each merge changes the folded spec. The
-/// merge takes no lock of the request's: the number is made from the claims State in
-/// the act that writes the merge, one act at a time.
+/// **A second merge does not read the claims State while the first is between its
+/// read and its write.** The first merge is held at the point where it has read the
+/// State for the number it makes and has not yet written the claim that carries it. A
+/// second merge into the same request is started and given time. If it reached the
+/// State now it would read the first merge's effect without its number, and both
+/// would name the same generation; the merge takes no lock of the request's, so the
+/// store's own order has to keep the second from getting there. It gets there only
+/// once the first is released, and then the two numbers differ.
 #[tokio::test]
-async fn two_merges_into_a_request_at_the_same_moment_never_repeat_a_generation() {
-    let jojobot = handler();
+async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_read_and_its_write()
+{
+    use jojobot_domain::memory::testing::MergePause;
+    let fake = Arc::new(crate::memory::testing::InMemoryMemory::booted());
+    let pause = Arc::new(MergePause::default());
+    fake.pausing_merges(pause.clone());
+    let jojobot = handler_over(fake.clone());
     let sid = writing_as(&jojobot);
     a_request_otto_manages(&jojobot).await;
     for (note, model) in [("topic:tarps", "model-b"), ("topic:scrapbook", "model-c")] {
@@ -190,10 +199,19 @@ async fn two_merges_into_a_request_at_the_same_moment_never_repeat_a_generation(
         recorded_at: None,
         sid: Some(sid.clone()),
     };
-    let (first, second) = tokio::join!(
-        jojobot.merge_entities(Parameters(merging("topic:tarps"))),
-        jojobot.merge_entities(Parameters(merging("topic:scrapbook"))),
-    );
+    let first = jojobot.merge_entities(Parameters(merging("topic:tarps")));
+    let second = jojobot.merge_entities(Parameters(merging("topic:scrapbook")));
+    let watching = async {
+        pause.entered.notified().await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            pause.entries.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "a second merge read the State while the first was between its read and its write"
+        );
+        pause.release.notify_one();
+    };
+    let (first, second, ()) = tokio::join!(first, second, watching);
     first.expect("the first merge answers");
     second.expect("the second merge answers");
     let written: Vec<String> = jojobot

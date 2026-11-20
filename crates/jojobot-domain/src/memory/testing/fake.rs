@@ -161,8 +161,31 @@ impl World {
     }
 }
 
+/// **A point a case controls inside a merge**, between the moment the merge reads the
+/// claims State for the number it makes and the moment it writes the claim that
+/// carries it. The first merge to reach it says so and waits to be released; a later
+/// one passes. A case that wants to know whether a second merge can read the State
+/// while the first is between its read and its write holds the first here and looks
+/// at [`entries`](Self::entries).
+#[derive(Default)]
+pub struct MergePause {
+    /// Said once, by the first merge to reach the point.
+    pub entered: tokio::sync::Notify,
+    /// Wakes the merge held at the point.
+    pub release: tokio::sync::Notify,
+    /// How many merges have reached the point.
+    pub entries: std::sync::atomic::AtomicUsize,
+}
+
 #[derive(Default)]
 pub struct InMemoryMemory {
+    /// **The point a case holds merges at**, if it set one: see [`MergePause`].
+    merge_pause: Mutex<Option<std::sync::Arc<MergePause>>>,
+    /// **One merge at a time, from its read of the State for its number to its write
+    /// of the claim that carries it.** The real store runs a merge as one transaction
+    /// on the writer's one connection, so a second merge reads the State only
+    /// once the first has written its number. The fake keeps that order here.
+    merge_gate: tokio::sync::Mutex<()>,
     /// **Whether a key sent as an own field reaches its thing**, as it did
     /// before own fields stayed on their record. Off by default, as the deployed
     /// store is: an own field stays ([`WriteClass::Stays`]). A case about a store
@@ -592,6 +615,12 @@ impl InMemoryMemory {
         crate::memory::authorship::another_bots_claim(thing, writer, |bot| {
             self.storage_key(thing).is_some_and(|key| *bot == key)
         })
+    }
+
+    /// **Hold the first merge between the read of the State for its number and the
+    /// write of the claim that carries it**, until the case releases it.
+    pub fn pausing_merges(&self, pause: std::sync::Arc<MergePause>) {
+        *self.merge_pause.lock().expect("fake mutex poisoned") = Some(pause);
     }
 
     /// **This store spending request ids into `ledger`.** See the field.
@@ -5040,6 +5069,7 @@ impl Memory for InMemoryMemory {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Merge, MemoryError> {
+        let _one_merge_at_a_time = self.merge_gate.lock().await;
         let merging_bot = self.writing_bot(caller);
         // **Wrong by kind alone, before either side's existence is even
         // asked.** A fold naming a session steps past the same three things
@@ -5318,6 +5348,20 @@ impl Memory for InMemoryMemory {
             merged_at,
             date,
         );
+        let pause = self
+            .merge_pause
+            .lock()
+            .expect("fake mutex poisoned")
+            .clone();
+        if let Some(pause) = pause
+            && pause
+                .entries
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                == 0
+        {
+            pause.entered.notify_one();
+            pause.release.notified().await;
+        }
         self.merges
             .lock()
             .expect("fake mutex poisoned")

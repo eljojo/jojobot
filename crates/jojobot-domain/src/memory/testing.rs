@@ -23,7 +23,7 @@ use super::{
 };
 
 mod fake;
-pub use fake::{ClockHandle, InMemoryMemory};
+pub use fake::{ClockHandle, InMemoryMemory, MergePause};
 #[cfg(test)]
 mod fake_bare_names;
 #[cfg(test)]

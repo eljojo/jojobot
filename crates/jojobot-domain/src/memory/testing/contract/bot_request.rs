@@ -742,6 +742,73 @@ pub async fn a_merge_into_a_request_carries_its_generation<M: Memory>(store: &M)
     assert_eq!(read().await.get(GENERATION).map(String::as_str), Some("2"));
 }
 
+/// **A request that holds a spec, and two notes that each hold a model it does not.**
+/// Merging either note into the request changes its folded spec. Answers the request,
+/// the two notes and the manager of the request's target, who may write it.
+pub async fn a_request_and_two_notes_that_each_change_its_spec<M: Memory>(
+    store: &M,
+) -> (EntityId, EntityId, EntityId, EntityId) {
+    use crate::memory::bot_request::{GENERATION, MODEL};
+    let request = EntityId("bot-request:contract-race-ask".into());
+    let one = EntityId("topic:contract-race-one".into());
+    let two = EntityId("topic:contract-race-two".into());
+    let manager = EntityId("bot:contract-race-manager".into());
+    let target = EntityId("bot:contract-race-target".into());
+    for (id, name) in [
+        (&request, "Race Ask"),
+        (&one, "Race One"),
+        (&two, "Race Two"),
+        (&manager, "Race Manager"),
+        (&target, "Race Target"),
+    ] {
+        add(store, NewEntity::new(id.clone(), name, "contract-fixture")).await;
+    }
+    let fields = |pairs: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    capture(
+        store,
+        state(NewFact {
+            fields: fields(&[(crate::memory::REPORTS_TO, manager.as_str())]),
+            ..NewFact::about(
+                target.clone(),
+                "target reports to manager",
+                date(2026, 10, 1),
+            )
+        }),
+    )
+    .await;
+    let spec = |subject: &EntityId, pairs: &[(&str, &str)], day: i8| {
+        let mut fact = state(NewFact {
+            fields: fields(pairs),
+            ..NewFact::about(subject.clone(), "a spec", date(2026, 10, day))
+        });
+        if subject == &request {
+            fact.derived.insert(GENERATION.to_string());
+        }
+        fact
+    };
+    capture(
+        store,
+        spec(
+            &request,
+            &[
+                (TARGET_BOT, target.as_str()),
+                (DESIRED, "running"),
+                (GENERATION, "1"),
+            ],
+            2,
+        ),
+    )
+    .await;
+    capture(store, spec(&one, &[(MODEL, "model-b")], 3)).await;
+    capture(store, spec(&two, &[(MODEL, "model-c")], 3)).await;
+    (request, one, two, manager)
+}
+
 /// **A retraction and the claim that carries the new number land as one act.**
 /// The sequence is a whole spec (1), a partial one (2) and another partial one
 /// (3); taking the second back changes the folded spec, so the claim written
