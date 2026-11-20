@@ -952,12 +952,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sealed_batch_grouped_captures_keep_the_provisioned_overlay_key_guard() {
-        let memory = jojobot_adapters::provisioned::Provisioned::new(
-            InMemoryMemory::seeded(),
-            Default::default(),
-        );
-        let jojobot = handler_over_mentions(Arc::new(memory));
+    async fn sealed_batch_grouped_captures_keep_the_overlay_key_guard() {
+        let jojobot = handler_over_mentions(Arc::new(InMemoryMemory::seeded()));
         ensure(&jojobot, "list:alpha").await;
         let single = served(
             &jojobot,
@@ -987,7 +983,7 @@ mod tests {
         .await;
         assert_eq!(
             grouped["status"], "blocked",
-            "grouped captures must keep Provisioned's overlay-key guard: {grouped}"
+            "grouped captures must keep the overlay-key guard: {grouped}"
         );
         assert!(
             grouped["how_to_proceed"]

@@ -872,7 +872,7 @@ async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_sta
         let memory = Arc::clone(&memory);
         within(
             job(),
-            writer.run(async move { memory.capture(claim).await }),
+            writer.run(async move { memory.capture_companion(claim).await }),
         )
         .await
     };
