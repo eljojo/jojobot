@@ -115,7 +115,7 @@ jojobot_domain::contract_parts!(tokio::test, current_handle_after_part:
 #[tokio::test]
 async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
     let pool = a_store_of_its_own("control").await;
-    let (writer, memory) = crate::testing::through_a_writer(&pool).await;
+    let (writer, dolt) = crate::testing::through_a_writer(&pool).await;
 
     // Entities of one family share words, and the guard asks to be told apart.
     for n in 0..51 {

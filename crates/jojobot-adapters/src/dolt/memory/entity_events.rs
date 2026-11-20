@@ -1,21 +1,11 @@
-//! **The claims events of an entity's own row**, emitted into the transaction's
-//! one batch when a writer changes the row. The row is read back from the table
-//! inside the transaction, as the version kept for it is, and turned into the
-//! object by the same function the import uses (`object_body`), so the log never
-//! holds two readings of one row.
-//!
-//! A boot row repair and a merge call the version hook without calling this: a
-//! repair never emits (it would make the import skip), and the merge is the claim
-//! writers' to emit.
+//! **The claims events of a kind declaration or withdrawal**, emitted into the
+//! transaction's batch. Entity writes carry the events decided by the claims
+//! State; boot row repairs emit nothing, so they cannot make the import skip.
 
-use jiff::Timestamp;
 use jojobot_domain::log::ObjectId;
-use jojobot_domain::log::claims::entity_change::{EntityChange, entity_change_events};
-use jojobot_domain::log::claims::import::EntityRow;
 use jojobot_domain::log::claims::type_change::{type_declaration_events, type_withdrawal_events};
 use jojobot_domain::memory::types::DeclaredType;
 
-use super::import_rows::{maybe, text};
 use super::*;
 
 /// **Whether a store takes part in the event log**, asked once by each emitter.
@@ -41,103 +31,6 @@ impl Journal {
                 .map_err(store),
         }
     }
-}
-
-/// What a writer did to the row, and so which events follow.
-pub(super) enum Change {
-    /// The row was rewritten under the same handle.
-    Revised,
-}
-
-/// Emit the events of `entity`'s row as it stands in `tx`.
-pub(super) async fn emit_object_write(
-    tx: &mut Transaction<'_, MySql>,
-    entity: &EntityId,
-    change: Change,
-    clock: &Clock,
-    journal: Journal,
-    session: Option<&str>,
-) -> Result<(), MemoryError> {
-    if !journal.takes_part()? {
-        return Ok(());
-    }
-    let Some(row) = sqlx::query(
-        "SELECT id, kind, name, source, crm, parent, boot, prose, badge, merged_into, \
-         archived_reason, archived_at FROM entity WHERE id = ?",
-    )
-    .bind(entity.as_str())
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(store)?
-    else {
-        return Ok(());
-    };
-    let handle = text(&row, "id")?;
-    let badge = maybe(&row, "badge")?;
-    let key = ObjectId(badge.clone().unwrap_or_else(|| handle.clone()));
-    let aliases: Vec<String> = match &badge {
-        Some(badge) => {
-            sqlx::query_scalar("SELECT alias FROM entity_alias WHERE entity = ? ORDER BY ordinal")
-                .bind(badge)
-                .fetch_all(&mut **tx)
-                .await
-                .map_err(store)?
-        }
-        None => Vec::new(),
-    };
-    // **The parent as its permanent key**, the badge it wears now: a row keeps the
-    // key a parent had when it was written, and the key is what the import files.
-    let parent = match maybe(&row, "parent")? {
-        None => None,
-        Some(stored) => {
-            let key: Option<String> = sqlx::query_scalar(
-                "SELECT COALESCE(badge, id) FROM entity WHERE id = ? OR badge = ? LIMIT 1",
-            )
-            .bind(&stored)
-            .bind(&stored)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(store)?;
-            Some(ObjectId(key.unwrap_or(stored)))
-        }
-    };
-    let archived = match (maybe(&row, "archived_reason")?, maybe(&row, "archived_at")?) {
-        (Some(reason), Some(at)) => at.parse::<Timestamp>().ok().map(|at| (reason, at)),
-        _ => None,
-    };
-    let row = EntityRow {
-        key,
-        handle,
-        kind: text(&row, "kind")?,
-        name: text(&row, "name")?,
-        source: text(&row, "source")?,
-        boot: Some(text(&row, "boot")?),
-        parent,
-        aliases,
-        crm: maybe(&row, "crm")?,
-        prose: text(&row, "prose")?,
-        badge,
-        archived,
-        merged_into: None,
-        taken_in: None,
-    };
-    let change = match change {
-        Change::Revised => EntityChange::Revised,
-    };
-    // **The moment is the stamp the write's own version row took**, so the State
-    // and the store date one write alike. A caller appends that row first.
-    let stamped: Option<String> = sqlx::query_scalar(
-        "SELECT written_at FROM entity_write WHERE entity = ? ORDER BY ordinal DESC LIMIT 1",
-    )
-    .bind(entity.as_str())
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(store)?;
-    let at = stamped
-        .and_then(|stamp| stamp.parse::<jiff::Timestamp>().ok())
-        .unwrap_or_else(|| clock.now());
-    let events = entity_change_events(&row, change, at, session.map(str::to_string));
-    crate::writer::sql::emit(events).map_err(store)
 }
 
 /// **Emit `TypeDeclared` when `declared` differs from the declaration the State

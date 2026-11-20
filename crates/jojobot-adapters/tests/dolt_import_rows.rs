@@ -129,13 +129,13 @@ async fn a_shared_stored_row_keeps_both_former_owners_histories() {
             .await
             .expect("a legacy write");
     }
-    let (writer, memory) = jojobot_adapters::testing::through_a_writer(&pool).await;
     for (from, old_name, to) in [
         ("person:bart", "Bart", "person:homer"),
         ("person:bart", "Bart", "person:lisa"),
         ("person:nelson", "Nelson", "person:ralph"),
     ] {
         let before = thing(&pool, from, old_name).await;
+        let writer = jojobot_adapters::testing::writer_over(&pool).await;
         let after = EntityId(to.into());
         let rename = |token: Option<String>| {
             let (memory, before, after) = (&writer, &before, &after);

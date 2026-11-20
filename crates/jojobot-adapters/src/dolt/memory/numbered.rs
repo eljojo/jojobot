@@ -807,38 +807,6 @@ impl DoltMemory {
         Ok(stored.clone())
     }
 
-    /// **The handle of the parent a write names**, as [`Self::row_handle`] reads
-    /// it, or none when the write names none.
-    pub(super) async fn row_parent(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        named: Option<&EntityId>,
-    ) -> Result<Option<EntityId>, MemoryError> {
-        match named {
-            Some(named) => Ok(Some(self.row_handle(tx, named).await?)),
-            None => Ok(None),
-        }
-    }
-
-    /// **The handle of the row an edit, an archive, a restore or a parent
-    /// names**: a member's number is the member that holds it, and every other
-    /// name is kept as sent, a former handle included, which these writes refuse.
-    /// A number nobody holds is kept too, so the miss is reported against what
-    /// the caller sent.
-    pub(super) async fn row_handle(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        id: &EntityId,
-    ) -> Result<EntityId, MemoryError> {
-        if jojobot_domain::memory::numbered::numbered_handle(id).is_none() {
-            return Ok(id.clone());
-        }
-        Ok(self
-            .resolve(tx, id)
-            .await?
-            .map_or_else(|| id.clone(), |(_, handle)| handle))
-    }
-
     /// **What a handle is stored as, and what it is called today, together**
     /// — the pair every write and every miss-report needs. Mirrors the fake's
     /// `resolve`, over a real store's own rows and its own rename history.

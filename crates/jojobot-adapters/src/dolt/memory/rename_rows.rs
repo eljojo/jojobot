@@ -50,7 +50,7 @@ impl DoltMemory {
         // **A straight primary-key rewrite, never delete-then-insert.**
         // Every other column — the badge above all — rides along untouched:
         // nothing here asks "what was this row's badge" the way
-        // `write_entity`'s REPLACE would if handed a row that already
+        // `project_entity_row`'s REPLACE would if handed a row that already
         // carries the new id, which is exactly the shape that would mint a
         // fresh one and sever it from everything the old one wore.
         sqlx::query("UPDATE entity SET id = ?, kind = ?, parent = ? WHERE id = ?")
