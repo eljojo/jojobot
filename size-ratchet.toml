@@ -92,8 +92,3 @@ fate = "unsettled"
 paths = ["crates/jojobot-adapters/src/dolt/requests*", "crates/jojobot-adapters/src/observe/requests.rs"]
 step = "9.3.10"
 fate = "unsettled"
-
-[[retirement]]
-paths = ["crates/jojobot-adapters/src/provisioned*"]
-step = "9.3.5"
-fate = "unsettled"

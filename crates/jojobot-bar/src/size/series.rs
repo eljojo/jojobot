@@ -757,7 +757,6 @@ mod optional;
             ("dolt/memory/writer.rs", Some(9)),
             ("dolt/requests.rs", Some(10)),
             ("observe/requests.rs", Some(10)),
-            ("provisioned.rs", Some(11)),
             ("fold/uncertain.rs", None),
             ("observe.rs", None),
             ("counted.rs", None),
@@ -789,13 +788,11 @@ mod optional;
         assert_eq!(held_by_entry(&series, &now), expected);
         // The counts above come from the code under test, so a wrong count would
         // agree with itself. These are counted by another method (`wc -l` less the
-        // gated lines, found with `awk`): three files with no test code, and one with
-        // a gated inline module (lines 1053 to 1245) and `#[cfg(test)] mod tests;`.
+        // gated lines, found with `awk`): three files with no test code.
         for (path, lines) in [
             ("dolt/memory/adopt.rs", 135),
             ("observe/teachings.rs", 44),
             ("observe/requests.rs", 38),
-            ("provisioned.rs", 1053),
         ] {
             assert_eq!(now.get(&format!("{a}/{path}")), Some(&lines), "{path}");
         }
@@ -804,8 +801,7 @@ mod optional;
         assert_eq!(
             fates,
             vec![
-                delete, delete, delete, delete, delete, delete, mv, mv, mv, unsettled, unsettled,
-                unsettled
+                delete, delete, delete, delete, delete, delete, mv, mv, mv, unsettled, unsettled
             ]
         );
     }
