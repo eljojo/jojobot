@@ -1385,30 +1385,10 @@ impl DoltMemory {
         // statement below that touches `entity` or `fact_home` names the KEY,
         // never the raw handle — a claim's home is the badge now, not the
         // handle, and a statement by the handle would silently match nothing.
-        let (folded_key, folded_handle) = self.resolve(tx, folded).await?.expect("checked above");
+        let (folded_key, _) = self.resolve(tx, folded).await?.expect("checked above");
         let (survivor_key, survivor_handle) =
             self.resolve(tx, survivor).await?.expect("checked above");
 
-        // **The numbered collections the fold reaches, read before it writes**,
-        // and what the survivor held, for the floor of its kind.
-        // What was under the duplicate is served under the survivor.
-        let folded_subtree = self
-            .subtree_holding(tx, &folded_handle, &folded_key)
-            .await?;
-        let children_moved: Vec<_> = folded_subtree.into_iter().skip(1).collect();
-        let numbering = self
-            .numbering_reach(
-                tx,
-                &jojobot_domain::memory::numbered::Change {
-                    holds: vec![(survivor_handle.clone(), Default::default())],
-                    leaves: vec![folded_handle.clone()],
-                    moved: children_moved.clone(),
-                    ..Default::default()
-                },
-                Some(&survivor_handle),
-            )
-            .await?;
-        let survivor_before = self.held_by(tx, &survivor_key).await?;
         // **The folded thing's renewal is dropped, and the survivor keeps its own.**
         Self::drop_the_renewal(tx, &folded_key).await?;
         // **A merge appends its event and moves no row.** The claims, their
@@ -1633,40 +1613,6 @@ impl DoltMemory {
         // see the migration's own doc — so a single write here is enough to
         // make a merge visible to it, whatever the sweep's fan-out was.
         append_entity_version_at(tx, folded, None, merged_at, session).await?;
-
-        // **The survivor now serves what the duplicate held, so the floor of its
-        // kind and the numbering are asked of that state.** A refusal here drops
-        // the transaction and nothing of the fold lands.
-        let survivor_after = self.held_by(tx, &survivor_key).await?;
-        let governs = Self::kind_keys_in(tx, survivor.kind_token()).await?;
-        // **Judged as handles, as an edit is**: a reference key holds the id of
-        // what it names, which is no handle and breaks the key's type.
-        let (mut served_before, mut served_after) =
-            (survivor_before.clone(), survivor_after.clone());
-        self.compose_reference_fields(tx, &mut served_before)
-            .await?;
-        self.compose_reference_fields(tx, &mut served_after).await?;
-        // **The done rule has one site**: the guard capture and update_fact use, so a
-        // merge that would leave the survivor at done is refused for an open entry on
-        // a list it holds or a list the fold moved under it (the merge event is
-        // already written, so the survivor serves the duplicate's children).
-        self.guard_fit_resolved(
-            tx,
-            &survivor_key,
-            survivor.kind_token(),
-            &served_before,
-            &served_after,
-            &governs,
-        )
-        .await?;
-        if let Some(refusal) = numbering.refuses(&jojobot_domain::memory::numbered::Change {
-            holds: vec![(survivor_handle.clone(), survivor_after)],
-            leaves: vec![folded_handle.clone()],
-            moved: children_moved,
-            ..Default::default()
-        }) {
-            return Err(refusal);
-        }
 
         // **A merge that changes a request's spec carries its number**, written in
         // the same transaction as a live claim on the survivor, after the guards.

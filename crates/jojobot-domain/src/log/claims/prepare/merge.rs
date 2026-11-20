@@ -18,6 +18,7 @@ use super::chart::Chart;
 use super::{Declined, candidates, limits};
 use crate::log::RecordId;
 use crate::memory::merge::{self, MergeReads, ServedWrite, SideRefusal, SurvivorRoom};
+use crate::memory::numbered::{Change, Reach};
 use crate::memory::types::DeclaredType;
 use crate::memory::{self, EdgeShape, EntityId, Fact, FactId, Lineage, MemoryError};
 
@@ -208,7 +209,85 @@ pub fn prepare_merge(
         },
     )
     .map_err(Declined::Refused)?;
-    Ok(plan_of(state, &folded_object, &survivor_object))
+    let plan = plan_of(state, &folded_object, &survivor_object);
+    refuses_what_the_merge_leaves(state, declared, &plan).map_err(Declined::Refused)?;
+    Ok(plan)
+}
+
+/// **What the survivor serves once the merge has landed is judged as a write to it
+/// is**: the done rule over the lists it holds or the fold moves under it, and the
+/// numbering of the collections the fold reaches. Asked of the State the planned
+/// event leaves, so the survivor serves what the duplicate held.
+fn refuses_what_the_merge_leaves(
+    state: &State,
+    declared: &[DeclaredType],
+    plan: &MergePlan,
+) -> Result<(), MemoryError> {
+    let mut after = state.clone();
+    after.apply(&emit::merge(
+        plan.folded.clone(),
+        plan.survivor.clone(),
+        plan.records.clone(),
+        plan.writes.clone(),
+        &emit::Origin::default(),
+    ));
+    let survivor = &plan.survivor;
+    if let Some(refused) = super::kind::refuses_a_kind_change(
+        &after,
+        declared,
+        survivor,
+        &state.fields_served(survivor, declared),
+        &after.fields_served(survivor, declared),
+        true,
+    ) {
+        return Err(refused);
+    }
+    let handle = |at: &ObjectId| {
+        state
+            .handle_of(at)
+            .unwrap_or_else(|| EntityId(at.0.clone()))
+    };
+    let children = state.members_below(&plan.folded);
+    let change = Change {
+        holds: vec![(handle(survivor), after.fields(survivor, declared))],
+        leaves: vec![handle(&plan.folded)],
+        moved: children
+            .iter()
+            .map(|child| (handle(child), state.fields(child, declared)))
+            .collect(),
+        ..Default::default()
+    };
+    // **The collections above every thing the fold touches, and at or above the
+    // survivor**, as they stand before it; a merge founds no collection.
+    let mut reach = Reach::default();
+    let mut add = |container: &ObjectId, key: &str, chain: bool| {
+        let scope = super::numbering::collection_for_move(state, declared, container, key);
+        if chain {
+            reach.chain.insert(scope.collection.clone());
+        }
+        if !reach
+            .scopes
+            .iter()
+            .any(|held| held.collection == scope.collection)
+        {
+            reach.scopes.push(scope);
+        }
+    };
+    for at in [survivor, &plan.folded].into_iter().chain(&children) {
+        for (container, key) in state.numbering_scopes(at) {
+            add(&container, &key, false);
+        }
+    }
+    let own = state
+        .numbers_by(survivor)
+        .map(|key| (survivor.clone(), key));
+    for (container, key) in own.into_iter().chain(state.numbering_scopes(survivor)) {
+        add(&container, &key, true);
+    }
+    match reach.refuses(&change) {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
 }
 
 /// **What a fold reads to be judged, from the state.** The same answers the

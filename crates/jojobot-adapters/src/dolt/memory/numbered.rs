@@ -653,23 +653,6 @@ impl DoltMemory {
         Ok(())
     }
 
-    /// **A thing and every thing under it, with what each holds.** What a move
-    /// carries with it: a read serves the children of everything folded into a
-    /// thing as its own ([`Self::descendants_of_key`]), so a folded thing's
-    /// children are in it.
-    pub(super) async fn subtree_holding(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        thing: &EntityId,
-        thing_key: &EntityId,
-    ) -> Result<Vec<(EntityId, std::collections::BTreeMap<String, String>)>, MemoryError> {
-        let mut subtree = vec![(thing.clone(), self.held_by(tx, thing_key).await?)];
-        for (handle, key) in self.descendants_of_key(tx, thing_key.as_str()).await? {
-            subtree.push((handle, self.held_by(tx, &key).await?));
-        }
-        Ok(subtree)
-    }
-
     /// **`<collection>/<N>`, resolved**: the member of the collection holding N,
     /// as `(key, handle)`. The tier after a former handle, tried only for a
     /// handle that ends in a number.
