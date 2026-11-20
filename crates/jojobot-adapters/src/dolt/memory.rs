@@ -7078,27 +7078,71 @@ impl DoltMemory {
                 .map_err(|_| unreadable("an app write's receipt cannot be read"))?;
             return Ok(AppOutcome::Repeat(receipt));
         }
-        let entity = match self
-            .create_decided_in(&mut tx, &seam, event.entity.clone())
-            .await?
-        {
-            Guarded::Written(entity) => entity,
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } => {
-                return Ok(AppOutcome::Landed(Box::new(Guarded::Blocked {
-                    attempted,
-                    candidates,
-                })));
+        // **Both decisions are the State's.** The first claim is decided after the
+        // creation it follows, over a State that already holds the new thing, and the
+        // rows the events stand for are written with them in this transaction.
+        let job = match jojobot_domain::log::claims::job::current() {
+            Some(job) => job,
+            None => {
+                let app = jojobot_domain::app::AppId::parse(&event.app)
+                    .map_err(|why| MemoryError::InvalidFact(why.to_string()))?;
+                jojobot_domain::log::claims::job::CaptureJob::new(
+                    &jojobot_domain::actor::Actor::App(app),
+                    None,
+                    std::sync::Arc::new(|_, _| {
+                        Some(jojobot_domain::log::claims::ClaimSize {
+                            size: 0,
+                            room: usize::MAX,
+                            row: None,
+                        })
+                    }),
+                    None,
+                )
             }
         };
-        let fact = match self.capture_in(&mut tx, event.first.clone()).await? {
-            Guarded::Written(fact) => fact,
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } => {
+        let decided = crate::writer::sql::preparing(seam.read_claims(Clone::clone), async {
+            let entity = match self
+                .create_decided_in(&mut tx, &seam, event.entity.clone())
+                .await?
+            {
+                Guarded::Written(entity) => entity,
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => return Ok(Err((attempted, candidates))),
+            };
+            let admitted = match crate::claims_capture::admit_fact(
+                &seam,
+                &event.first,
+                &job,
+                self.clock.now(),
+            )
+            .await?
+            {
+                Ok(admitted) => admitted,
+                Err(jojobot_domain::log::claims::Declined::Blocked {
+                    attempted,
+                    candidates,
+                }) => return Ok(Err((attempted, candidates))),
+                Err(jojobot_domain::log::claims::Declined::Refused(error)) => return Err(error),
+            };
+            self.write_admitted(&mut tx, &seam, &admitted.events, &admitted.places)
+                .await?;
+            let fact = crate::writer::sql::prepared()
+                .and_then(|held| {
+                    held.lock()
+                        .expect("the prepared state is not poisoned")
+                        .fact(&admitted.record)
+                })
+                .ok_or_else(|| {
+                    MemoryError::Store("an admitted first claim is not held".to_string())
+                })?;
+            Ok::<_, MemoryError>(Ok((entity, fact)))
+        })
+        .await?;
+        let (entity, fact) = match decided {
+            Ok(pair) => pair,
+            Err((attempted, candidates)) => {
                 return Ok(AppOutcome::Landed(Box::new(Guarded::Blocked {
                     attempted,
                     candidates,

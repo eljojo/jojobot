@@ -312,3 +312,49 @@ mod capture_done_gate {
         memory.writer().drain().await;
     }
 }
+
+/// **An app event's first claim is decided over the State after the creation it
+/// follows.** The claim names the event itself, which exists only in this event's
+/// own batch: as the object of its edge and as a record it refers to. Both land,
+/// and the claim reads back on the event with the edge it carries.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_app_events_first_claim_may_name_the_event_it_creates() {
+    let pool = shared_database("app_first_claim_names_event")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    jojobot_adapters::testing::import_claims_now(&pool).await;
+    let memory = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
+    memory
+        .add_entity(NewEntity::new(
+            EntityId("thread:deploys-alpha".into()),
+            "Deploys Alpha",
+            "fixture",
+        ))
+        .await
+        .expect("add")
+        .written()
+        .expect("not blocked");
+    let mut event = event_for("names-itself");
+    event.first.edge = Some(jojobot_domain::memory::Edge {
+        shape: jojobot_domain::memory::EdgeShape::About,
+        object: event.entity.id.clone(),
+    });
+    event.first.refs = vec![event.entity.id.clone()];
+    let (entity, fact) = memory
+        .record_app_event(event)
+        .await
+        .expect("answered")
+        .landed()
+        .expect("a claim naming its own event lands");
+    let recalled = memory.recall(&entity.id).await.expect("recalls");
+    let held = recalled
+        .iter()
+        .find(|held| held.id == fact.id)
+        .expect("the first claim is on the event");
+    assert_eq!(
+        held.edge.as_ref().map(|edge| edge.object.clone()),
+        Some(entity.id.clone())
+    );
+}
