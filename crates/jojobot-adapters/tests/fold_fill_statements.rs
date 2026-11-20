@@ -1,10 +1,10 @@
-//! **The fold's startup fill sends the store a number of statements that does not
-//! grow with the number of things.**
+//! **The fold's startup fill sends the store no statement, whatever the number of
+//! things.**
 //!
-//! `fold_read_statements` holds the fill to a cost by thing and not by claim. This
-//! holds it to a cost by neither: a store of ten times the things is filled in the
-//! same statements, give or take a fixed few, because each part of what the fold
-//! holds is read for all things at once.
+//! The claims State answers every read the fold holds, and the kinds it admits by are
+//! kind objects in that State, so a fill reads nothing from the store. This holds the
+//! fill to that at two sizes: a store of ten times the things is filled in the same
+//! number of statements, and the number is zero.
 
 use std::io::Write as _;
 
@@ -88,17 +88,14 @@ async fn statements_of_a_fill(store: &Dolt, name: &str, things: usize) -> i64 {
     after - before - 1
 }
 
-/// **Ten times the things send the same statements, give or take a fixed few.**
-/// Paired: the smaller fill sends statements at all, so the count measures
-/// something. A fill that reads each thing on its own sends about ten times as
-/// many for the larger store.
+/// **Ten times the things send the same statements, and the fill sends none.** The
+/// count is the server's own, taken around `rebuild`. A fill that read each thing on
+/// its own would send about ten times as many for the larger store; one that read the
+/// kinds again would send some at both sizes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ten_times_the_things_fill_the_fold_in_the_same_statements() {
     const SMALL: usize = 20;
     const LARGE: usize = 200;
-    // A fixed difference the fill may add for the larger store: the listing
-    // reads that grow with the rows they return, not with the things.
-    const SLACK: i64 = 60;
     let scratch = Scratch::new("fold-fill-statements");
     let mut store = Dolt::start(&scratch.0, free_port())
         .await
@@ -112,12 +109,9 @@ async fn ten_times_the_things_fill_the_fold_in_the_same_statements() {
         "fill statements: {SMALL} things {small}, {LARGE} things {large}"
     )
     .expect("the measured counts are written");
-    assert!(
-        small > 0,
-        "the fill sent nothing, so the count measures nothing: {small}"
-    );
-    assert!(
-        large <= small + SLACK,
+    assert_eq!(small, 0, "the fill of {SMALL} things sent statements");
+    assert_eq!(
+        large, small,
         "{LARGE} things sent {large} statements against {small} for {SMALL}"
     );
     store.stop().await;

@@ -60,13 +60,21 @@ async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Arc<Counted>, Folded
     // boot's reconcile makes them before anything is served, so the State holds the
     // declarations the store answers with.
     let shipped = store.declared_types().await.expect("the store's types");
-    let names: Vec<String> = shipped.iter().map(|held| held.name.clone()).collect();
-    jojobot_adapters::claims_import::reconcile_supply_list_once(
+    // Every name the build ships, kinds and types, as the boot hands the reconcile.
+    let mut names: Vec<String> = shipped.iter().map(|held| held.name.clone()).collect();
+    names.extend(
+        jojobot_domain::memory::kinds::SHIPPED
+            .iter()
+            .map(|token| token.to_string()),
+    );
+    let kinds = store.declared_kinds().await.expect("the store's kinds");
+    jojobot_adapters::claims_import::reconcile_with_kind_table(
         &folded.writer(),
         &pool,
         &jojobot_domain::memory::owned::Provisions::default(),
         &shipped,
         &names,
+        &kinds,
         jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
         jiff::civil::date(2026, 9, 1),
     )

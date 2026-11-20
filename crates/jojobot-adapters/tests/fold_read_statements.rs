@@ -1,9 +1,8 @@
 //! **How many statements the fold's full read sends the store.**
 //!
-//! The read behind `Folded::rebuild` must cost a number of statements that
-//! follows the number of things, and not the number of claims a thing holds: a
-//! store whose things carry more claims than the day before must not boot more
-//! slowly per thing.
+//! The read behind `Folded::rebuild` sends none. The claims State answers what the
+//! fold holds and the kinds it admits by are kind objects in that State, so neither
+//! the number of things nor the number of claims a thing holds moves the count.
 
 use std::io::Write as _;
 
@@ -112,21 +111,17 @@ async fn the_full_read_sends_statements_by_thing_and_not_by_claim() {
     )
     .expect("the measured counts are written");
 
-    assert!(
-        few_claims > 0,
-        "the read sent nothing, so the count measures nothing: {few_claims}"
-    );
-    // **The same things with eight times the claims send the same statements.**
-    // The read is by thing, so a claim adds none: not one per claim (112 more
-    // here) and not one more per thing (8 more here), either of which a bound
-    // with room in it would let through.
+    // **The read sends no statement, at any number of claims or things.** A read that
+    // went back to the store for each claim would send 112 more here, and one that read
+    // the kinds again would send some at every size.
+    assert_eq!(few_claims, 0, "the full read of 8 things sent statements");
     assert_eq!(
         many_claims, few_claims,
         "eight times the claims sent {many_claims} statements against {few_claims}"
     );
-    assert!(
-        many_claims <= 2 * half_the_things + 20,
-        "twice the things sent {many_claims} statements against {half_the_things}"
+    assert_eq!(
+        half_the_things, few_claims,
+        "half the things sent {half_the_things} statements against {few_claims}"
     );
     store.stop().await;
 }
