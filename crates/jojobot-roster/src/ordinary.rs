@@ -1802,10 +1802,8 @@ pub const ORDINANCES: &[&str] = &[
     "topic:contract-fusion-note",
     "bot:contract-fusion-manager",
     "bot:contract-fusion-target",
-    "work:contract-fusion-nobody",
     "topic:contract-fusion-same",
     "topic:contract-fusion-stamped",
-    "thing:contract-fusion-stack",
     "topic:scrapbook",
     "work:q-933-judge-102-story-opt-ins",
 ];
