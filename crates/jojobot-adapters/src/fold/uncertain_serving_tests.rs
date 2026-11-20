@@ -69,30 +69,28 @@ async fn a_read_while_the_rail_is_uncertain_is_served_from_the_state_and_asks_th
     );
 }
 
+/// **A role is read from the State while the rail is uncertain**: its lease is the
+/// State's own overlay, so no read of it crosses the rail.
 #[tokio::test]
-async fn a_read_the_state_does_not_serve_is_refused_while_the_rail_is_uncertain() {
+async fn a_role_is_read_from_the_state_while_the_rail_is_uncertain() {
     let (folded, counted, _, role) = uncertain_fold().await;
-    let refused = folded.recall(&role).await;
-    assert!(
-        matches!(&refused, Err(MemoryError::Store(why)) if why.contains("uncertain")),
-        "a declined read went on: {refused:?}"
-    );
-    assert_eq!(counted.calls(), 0, "the refused read crossed the rail");
+    let served = folded.recall(&role).await;
+    assert!(served.is_ok(), "a role was refused: {served:?}");
+    assert_eq!(counted.calls(), 0, "the read crossed the rail");
 }
 
-/// **A scan that lists a thing the State declines is refused whole while the rail
-/// is uncertain** (architect #f56): it never crosses the rail for that one thing,
-/// and the things the State does serve are not returned beside the refusal. The
-/// loss is named by the TEMPORARY(9.3.5) markers on the declines.
+/// **A scan that lists a role is answered whole from the State while the rail is
+/// uncertain** (architect #f56): the role's lease is the State's own overlay, so the
+/// scan crosses the rail for nothing.
 #[tokio::test]
-async fn a_scan_listing_a_declined_thing_is_refused_whole_while_the_rail_is_uncertain() {
+async fn a_scan_listing_a_role_is_served_whole_while_the_rail_is_uncertain() {
     let (folded, counted, _, _role) = uncertain_fold().await;
-    let refused = folded.scan().await;
+    let served = folded.scan().await;
     assert!(
-        matches!(&refused, Err(MemoryError::Store(why)) if why.contains("uncertain")),
-        "a scan listing a merge survivor went on: {refused:?}"
+        served.is_ok(),
+        "a scan listing a role was refused: {served:?}"
     );
-    assert_eq!(counted.calls(), 0, "the refused scan crossed the rail");
+    assert_eq!(counted.calls(), 0, "the scan crossed the rail");
 }
 
 /// **Paired: a scan that lists nothing the State declines is served whole from the
@@ -116,20 +114,19 @@ async fn a_scan_listing_no_declined_thing_is_served_from_the_state_while_the_rai
     assert_eq!(counted.calls(), 0, "the scan crossed the rail");
 }
 
-/// **A holder query that must read a declined thing is refused while the rail is
-/// uncertain**, as a scan listing one is: the State does not decide a thing a
-/// merge touched, and the store beyond the rail is not read for it.
+/// **A holder query over a role is answered from the State while the rail is
+/// uncertain**, as a scan listing one is.
 #[tokio::test]
-async fn a_holder_query_over_a_declined_thing_is_refused_while_the_rail_is_uncertain() {
+async fn a_holder_query_over_a_role_is_served_while_the_rail_is_uncertain() {
     let (folded, counted, _, _role) = uncertain_fold().await;
     let test = jojobot_domain::memory::filter::Test::NotEquals(String::new());
     for key in ["agent", jojobot_domain::session::ROLE_CLAIMED_AT] {
-        let refused = folded.keys_holding(key, &test, None).await;
+        let served = folded.keys_holding(key, &test, None).await;
         assert!(
-            matches!(&refused, Err(MemoryError::Store(why)) if why.contains("uncertain")),
-            "a holder query of {key} over a merge survivor went on: {refused:?}"
+            served.is_ok(),
+            "a holder query of {key} was refused: {served:?}"
         );
-        assert_eq!(counted.calls(), 0, "the refused query crossed the rail");
+        assert_eq!(counted.calls(), 0, "the query crossed the rail");
     }
 }
 

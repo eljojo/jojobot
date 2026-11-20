@@ -71,11 +71,11 @@ fn a_merge_loop_sends_the_reads_it_touches_to_the_store() {
     assert!(!state.reads_from_the_store(&object("person:marge")));
 }
 
-/// **A role merged twice into one thing declines that survivor**: a thing a role was
-/// folded into holds the lease the role held, so the store reads it until the
-/// heartbeat is read from the State. The roles are folded away and decline nothing.
+/// **A role merged twice into one thing declines nothing**: the lease the role held is
+/// the State's own overlay, and the survivor's version carries what the roles' versions
+/// held, so the State serves the survivor.
 #[test]
-fn a_role_merged_twice_declines_the_survivor() {
+fn a_role_merged_twice_is_served_by_the_state() {
     let state = state_of(
         &[
             ("role", "role:gamma"),
@@ -88,14 +88,13 @@ fn a_role_merged_twice_declines_the_survivor() {
             ("role:delta", "person:homer"),
         ],
     );
-    assert_eq!(state.declined_among(None), ids(&["person:homer"]));
+    assert_eq!(state.declined_among(None), ids(&[]));
 }
 
-/// **A role folded into a role declines the surviving role**, because a merge touched it.
-/// A role no merge touched is no more declined than any other thing: its lease is
-/// served from the State.
+/// **A role folded into a role declines nothing either**: the surviving role's lease is
+/// served from the State, as every other thing's is.
 #[test]
-fn a_role_merged_into_a_role_declines_the_survivor() {
+fn a_role_merged_into_a_role_is_served_by_the_state() {
     let state = state_of(
         &[
             ("role", "role:gamma"),
@@ -105,5 +104,5 @@ fn a_role_merged_into_a_role_declines_the_survivor() {
         ],
         &[("role:gamma", "role:delta")],
     );
-    assert_eq!(state.declined_among(None), ids(&["role:delta"]));
+    assert_eq!(state.declined_among(None), ids(&[]));
 }

@@ -363,53 +363,6 @@ fn spelled(n: usize) -> String {
         .collect()
 }
 
-/// A scan with many declined roles reads the store once. Its documents stay in
-/// listing order, and the thing served by the State is not read again.
-#[tokio::test]
-async fn a_scan_listing_many_declined_things_reads_the_store_once() {
-    use jojobot_domain::memory::Memory;
-
-    let counted = Arc::new(Counted::new(Arc::new(InMemoryMemory::booted())));
-    let folded = declined_and_served(counted.clone(), 52, 1).await;
-    counted.reset();
-    let scanned = folded.scan().await.expect("the fold scans");
-    let seen = counted.seen();
-    assert_eq!(seen.get("scan_entity"), None, "{seen:?}");
-    assert_eq!(seen.get("scan"), Some(&1), "{seen:?}");
-    let listed = folded.list_entities(None).await.expect("lists");
-    let in_scan: Vec<String> = scanned
-        .iter()
-        .filter_map(|doc| doc.entity.as_ref().map(|e| e.id.0.clone()))
-        .collect();
-    let in_list: Vec<String> = listed.iter().map(|e| e.id.0.clone()).collect();
-    assert_eq!(
-        in_scan, in_list,
-        "the scan lists what the listing lists, in order"
-    );
-}
-
-/// **A scan that lists a few things the State declines reads each of them on its
-/// own, and reads no thing the State serves.** A whole read of the store costs a row
-/// for every thing it holds, so it is worth making only when nearly every listed
-/// thing is declined (see the case above).
-#[tokio::test]
-async fn a_scan_listing_a_few_declined_things_reads_only_those_things() {
-    use jojobot_domain::memory::Memory;
-
-    let counted = Arc::new(Counted::new(Arc::new(InMemoryMemory::booted())));
-    let folded = declined_and_served(counted.clone(), 2, 40).await;
-    counted.reset();
-    let scanned = folded.scan().await.expect("the fold scans");
-    let seen = counted.seen();
-    assert_eq!(seen.get("scan"), None, "{seen:?}");
-    let read = seen.get("scan_entity").copied().unwrap_or(0);
-    assert!(
-        (1..=3).contains(&read),
-        "only the roles are read from the store: {seen:?}"
-    );
-    assert!(scanned.len() > 40, "the scan lists the rest from the State");
-}
-
 /// **The store, but for a whole read that fails**, as one unreadable row anywhere in
 /// it fails the read that builds every document.
 struct WholeScanFails(Arc<InMemoryMemory>);
@@ -449,32 +402,6 @@ async fn declined_and_served(
         }
     }
     folded
-}
-
-/// **The line between reading the whole store and reading each declined thing is
-/// five declined in six listed.** Six declined and one served is over it, five and
-/// one is not.
-#[tokio::test]
-async fn a_scan_reads_the_whole_store_past_five_in_six_declined_and_not_at_five() {
-    use jojobot_domain::memory::Memory;
-    for (declined, served, whole) in [(6, 1, true), (5, 1, false)] {
-        let store = Arc::new(InMemoryMemory::booted());
-        let counted = Arc::new(Counted::new(store));
-        let folded = declined_and_served(counted.clone(), declined, served).await;
-        counted.reset();
-        folded.scan().await.expect("the fold scans");
-        let seen = counted.seen();
-        match whole {
-            true => {
-                assert_eq!(seen.get("scan"), Some(&1), "{declined} declined: {seen:?}");
-                assert_eq!(seen.get("scan_entity"), None, "{seen:?}");
-            }
-            false => {
-                assert_eq!(seen.get("scan"), None, "{declined} declined: {seen:?}");
-                assert_eq!(seen.get("scan_entity"), Some(&declined), "{seen:?}");
-            }
-        }
-    }
 }
 
 /// **A whole read that fails does not fail the scan.** One unreadable row anywhere
