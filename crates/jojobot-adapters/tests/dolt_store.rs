@@ -8176,23 +8176,16 @@ async fn dolt_walk_reaches_a_handle_adopted_after_the_build_stopped_supplying_it
     let outlived = EntityId("view:contract-outlived".into());
     let drawing = EntityId("thing:contract-drawn-edge".into());
 
-    // The deployed build: it supplies the view, and the operator's writes land
-    // through the real writer.
-    let (writer, dolt) = jojobot_adapters::testing::writer_over_knowing(
+    // The legacy write port leaves the supplied handle's text in the rows the
+    // adoption will import. The claims writer opens after the boot repairs.
+    let writer = DoltMemory::open(pool.clone())
+        .knowing(Provisions::new(vec![supplied_view(&outlived, "Outlived")]));
+    jojobot_adapters::testing::seed_entity_rows(
         &pool,
-        Provisions::new(vec![supplied_view(&outlived, "Outlived")]),
+        NewEntity::new(drawing.clone(), "Drawing", "contract-fixture"),
     )
-    .await;
-    writer
-        .add_entity(NewEntity::new(
-            drawing.clone(),
-            "Drawing",
-            "contract-fixture",
-        ))
-        .await
-        .expect("add ok")
-        .written()
-        .expect("not blocked");
+    .await
+    .expect("the legacy drawing is stored");
     let mut on_the_view =
         NewFact::about(outlived.clone(), "written while shipped", date(2026, 10, 8));
     on_the_view
@@ -8216,7 +8209,8 @@ async fn dolt_walk_reaches_a_handle_adopted_after_the_build_stopped_supplying_it
         .expect("an edge at a supplied record lands");
 
     // The deployed build's boot recorded what it supplied.
-    dolt.record_supplied_handles(&[])
+    writer
+        .record_supplied_handles(&[])
         .await
         .expect("the supplied handles are recorded");
 
