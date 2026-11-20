@@ -1195,7 +1195,13 @@ fn claims_counts(batches: &[SealedBatch]) -> (usize, usize) {
         if let Some(event) = jojobot_adapters::claims_log::codec::decode_own(member)
             .expect("the claims event decodes")
         {
-            records += usize::from(matches!(event.payload, ClaimEvent::RecordCreated { .. }));
+            // The supply reconcile appends the build's page as a record of its own
+            // under the supply identity; the import counts the stored claims only.
+            records += usize::from(matches!(
+                &event.payload,
+                ClaimEvent::RecordCreated { record, .. }
+                    if !record.0.starts_with(jojobot_domain::log::claims::import::SUPPLY_PREFIX)
+            ));
             imports += usize::from(matches!(event.payload, ClaimEvent::ImportCompleted { .. }));
         }
     }
