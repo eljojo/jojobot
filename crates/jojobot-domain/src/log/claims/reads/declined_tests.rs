@@ -34,11 +34,11 @@ fn ids(names: &[&str]) -> Vec<EntityId> {
     names.iter().map(|name| EntityId((*name).into())).collect()
 }
 
-/// **A chain of merges leaves one thing a browse offers, and it is declined**: A
-/// folded into B and B into C, so only C is offered, and C was merged into. The
-/// folded things are no thing a holder query is asked about.
+/// **A chain of merges declines nothing**: A
+/// folded into B and B into C, so only C is offered, and the State holds the version a merge gave it, so
+/// the merge no longer sends a read to the store.
 #[test]
-fn a_chain_of_merges_declines_its_last_survivor() {
+fn a_chain_of_merges_declines_nothing() {
     let state = state_of(
         &[
             ("work", "work:alpha"),
@@ -47,14 +47,14 @@ fn a_chain_of_merges_declines_its_last_survivor() {
         ],
         &[("work:alpha", "work:beta"), ("work:beta", "work:delta")],
     );
-    assert_eq!(state.declined_among(None), ids(&["work:delta"]));
+    assert_eq!(state.declined_among(None), ids(&[]));
 }
 
-/// **A role merged twice into one thing declines the survivor, and no role**: the
-/// roles are folded away, so the survivor is the one thing the store may hold a
+/// **A role merged twice into one thing declines nothing**: the survivor holds no lease
+/// and the roles are folded away, so no thing is one the store may hold a
 /// renewed lease moment for.
 #[test]
-fn a_role_merged_twice_declines_the_survivor() {
+fn a_role_merged_twice_declines_nothing() {
     let state = state_of(
         &[
             ("role", "role:gamma"),
@@ -67,7 +67,7 @@ fn a_role_merged_twice_declines_the_survivor() {
             ("role:delta", "person:homer"),
         ],
     );
-    assert_eq!(state.declined_among(None), ids(&["person:homer"]));
+    assert_eq!(state.declined_among(None), ids(&[]));
 }
 
 /// **A role folded into a role declines the surviving role**, by either rule: it

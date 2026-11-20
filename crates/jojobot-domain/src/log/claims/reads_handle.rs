@@ -70,7 +70,7 @@ impl Reads {
                 .resolved_entity(entity)
                 .ok_or_else(|| state.unknown_entity(entity))?;
             let object = state.resolve(&found.id.0).ok_or_else(|| declined(entity))?;
-            if state.was_merged(object) || state.holds_a_lease(object) {
+            if state.holds_a_lease(object) {
                 return Err(declined(entity));
             }
             read(state, object, &state.declared_types_shared())
@@ -124,9 +124,7 @@ impl Reads {
         self.at(|state| {
             let found = state.resolved_entity(entity)?;
             let object = state.resolve(&found.id.0)?;
-            if state.was_merged(object)
-                || (state.holds_a_lease(object) && key != crate::session::ROLE_HOLDER)
-            {
+            if state.holds_a_lease(object) && key != crate::session::ROLE_HOLDER {
                 return None;
             }
             Some(
@@ -220,7 +218,7 @@ impl Reads {
                 let object = state
                     .resolve(&entity.id.0)
                     .ok_or_else(|| declined(&entity.id))?;
-                if state.was_merged(object) || state.holds_a_lease(object) {
+                if state.holds_a_lease(object) {
                     return Err(declined(&entity.id));
                 }
                 docs.push(
@@ -341,7 +339,7 @@ impl Reads {
                 return Ok(None);
             }
             let object = state.resolve(&found.id.0).ok_or_else(|| declined(entity))?;
-            if state.was_merged(object) || state.holds_a_lease(object) {
+            if state.holds_a_lease(object) {
                 return Err(declined(entity));
             }
             let declared = state.declared_types_shared();
@@ -399,7 +397,7 @@ impl Reads {
                 return Ok(false);
             }
             let object = state.resolve(&found.id.0).ok_or_else(|| declined(entity))?;
-            if state.was_merged(object) || state.holds_a_lease(object) {
+            if state.holds_a_lease(object) {
                 return Err(declined(entity));
             }
             Ok(state.has_prose(object))
@@ -651,7 +649,7 @@ fn numbered_scope_in(
     let object = state
         .resolve(&found.id.0)
         .ok_or_else(|| declined(collection))?;
-    if state.was_merged(object) || state.holds_a_lease(object) {
+    if state.holds_a_lease(object) {
         return Err(declined(collection));
     }
     let declared = state.declared_types_shared();
@@ -668,7 +666,7 @@ fn numbered_scope_in(
         let object = state
             .resolve(&member.id.0)
             .ok_or_else(|| declined(&member.id))?;
-        if state.was_merged(object) || state.holds_a_lease(object) {
+        if state.holds_a_lease(object) {
             return Err(declined(&member.id));
         }
         if let Some(value) = fields_in(state, object, &declared)?.get(&key) {

@@ -411,7 +411,7 @@ async fn filled_fold_filters_role_holders_but_leaves_lease_moments_to_the_store(
             &EntityId("person:beta".into()),
             jojobot_domain::session::ROLE_HOLDER
         ),
-        None,
-        "a merged thing still falls through"
+        Some(None),
+        "a merged thing is answered from the State"
     );
 }
