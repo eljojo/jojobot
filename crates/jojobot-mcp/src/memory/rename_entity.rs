@@ -1252,10 +1252,8 @@ mod tests {
     /// **A build-supplied handle's rename refuses as an answer**, not a
     /// protocol error. Built on a bare store that knows what the build
     /// supplies directly (the shape `Memory::rename_entity`'s own
-    /// `MemoryError::SuppliedHandle` names), rather than `handler_shipped()`
-    /// — that handler wraps `Provisioned`, whose `rename_entity` answers a
-    /// supplied handle with `Guarded::Blocked` before the store underneath is
-    /// ever asked, so it cannot exercise this error at all.
+    /// `MemoryError::SuppliedHandle` names), with no seeded kinds or shipped
+    /// views beside it.
     #[tokio::test]
     async fn a_supplied_handles_rename_is_blocked_rather_than_a_client_error() {
         use jojobot_domain::mailbox::testing::InMemoryMailboxes;
@@ -1290,9 +1288,8 @@ mod tests {
     /// refused as the build's own record** — the refusal `archive_entity` and
     /// `merge` give — and never as a parent that is unknown.
     ///
-    /// The shipped stack matters: `Provisioned` answers a supplied handle
-    /// before the store underneath is asked, and the sentence it used to
-    /// borrow was the one for a parent the call named. Told apart by the
+    /// The shipped stack matters: the sentence a supplied handle once
+    /// borrowed was the one for a parent the call named. Told apart by the
     /// refusal's structure: that sentence rides a candidate that is the
     /// handle itself, while the build's-own-record refusal names no
     /// candidate.

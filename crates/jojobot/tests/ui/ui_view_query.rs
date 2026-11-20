@@ -109,12 +109,10 @@ async fn view_read_path_invalid_default_substitution_is_refused_with_its_form() 
 
 async fn fixture() -> (Arc<dyn Memory>, jojobot_query_api::QueryHandle) {
     let supplied = jojobot_mcp::provisions();
-    // **The store the board is spawned over is the bare one**, and the spawn lays the
-    // supply over its fold; the query handle below reads through the supply too.
-    let memory: Arc<dyn Memory> = Arc::new(
-        jojobot_domain::memory::testing::InMemoryMemory::booted().knowing(supplied.clone()),
-    );
-    support::ui_board::supplied_over(&memory, supplied.clone());
+    // **The store is told what the build supplies**, and the spawn and the query
+    // handle below both read it from the store's claims State.
+    let memory: Arc<dyn Memory> =
+        Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted().knowing(supplied));
     seed(memory.as_ref()).await;
     for (handle, parent, fields) in [
         (
@@ -147,9 +145,7 @@ async fn fixture() -> (Arc<dyn Memory>, jojobot_query_api::QueryHandle) {
         memory.add_entity(entity).await.unwrap();
         put(&*memory, handle, &fields).await;
     }
-    let supplied_memory: Arc<dyn Memory> = Arc::new(
-        jojobot_adapters::provisioned::Provisioned::new(SharedStore(memory.clone()), supplied),
-    );
+    let supplied_memory: Arc<dyn Memory> = Arc::new(SharedStore(memory.clone()));
     let queries = jojobot_mcp::memory::view_run::handle(
         supplied_memory.clone(),
         Arc::new(jojobot_domain::session::testing::InMemorySessions::default()),

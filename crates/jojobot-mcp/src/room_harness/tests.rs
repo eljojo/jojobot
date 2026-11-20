@@ -9,11 +9,8 @@ use serde_json::json;
 async fn room() -> Jojobot {
     let supplied = crate::provisions();
     let memory = Arc::new(
-        IndexedMemory::new(Arc::new(jojobot_adapters::provisioned::Provisioned::new(
-            InMemoryMemory::seeded().knowing(supplied.clone()),
-            supplied,
-        )))
-        .expect("indexed memory"),
+        IndexedMemory::new(Arc::new(InMemoryMemory::seeded().knowing(supplied)))
+            .expect("indexed memory"),
     );
     let index = memory.index();
     let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());

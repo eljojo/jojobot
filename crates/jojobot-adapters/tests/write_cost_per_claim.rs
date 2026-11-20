@@ -20,7 +20,6 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
-use jojobot_adapters::provisioned::Provisioned;
 use jojobot_adapters::search::IndexedMemory;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_domain::memory::mention::Mentioning;
@@ -207,12 +206,11 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
     // The stack the server serves through, store to index.
     drop(memory_store);
     let supplied = Provisions::new(Vec::new());
-    let provisioned: Arc<dyn Memory> = Arc::new(Provisioned::new(
+    let provisioned: Arc<dyn Memory> = Arc::new(
         DoltMemory::open(counter.clone())
             .journaled()
-            .knowing(supplied.clone()),
-        supplied,
-    ));
+            .knowing(supplied),
+    );
     let folded = Arc::new(Folded::new(provisioned));
     folded.rebuild().await.expect("the image fills");
     let indexed = Arc::new(
@@ -317,12 +315,11 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
 
     drop(bare);
     let supplied = Provisions::new(Vec::new());
-    let provisioned: Arc<dyn Memory> = Arc::new(Provisioned::new(
+    let provisioned: Arc<dyn Memory> = Arc::new(
         DoltMemory::open(counter.clone())
             .journaled()
-            .knowing(supplied.clone()),
-        supplied,
-    ));
+            .knowing(supplied),
+    );
     let folded = Arc::new(Folded::new(provisioned.clone()));
     folded.rebuild().await.expect("the image fills");
 

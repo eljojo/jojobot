@@ -632,13 +632,12 @@ impl Story {
     }
 
     /// The store, told what this build supplies — everything short of
-    /// `jojobot::wiring::assemble_memory`'s own `Folded`, `Provisioned` and
-    /// `Mentioning` wraps, which `spawn` calls, exactly as `main.rs` does, so the
+    /// `jojobot::wiring::assemble_memory`'s own `Folded` and `Mentioning`
+    /// wraps, which `spawn` calls, exactly as `main.rs` does, so the
     /// two cannot drift.
     fn wired(store: InMemoryMemory) -> Arc<dyn jojobot_domain::memory::Memory> {
-        // **Both halves are told the same set**, exactly as the binary wires
-        // it: the store sees what the build supplies when its guard asks what
-        // exists, and `spawn` lays the same set over the fold.
+        // **The store is told what the build supplies**, and serves it from
+        // its claims State as the binary's fold does.
         let supplied = jojobot_mcp::provisions();
         // **The store spends request ids into a ledger of its own**, as the real
         // store does in its own table, and the server reads the same ledger. A
@@ -1046,7 +1045,7 @@ impl Story {
         // declaration changed the store under a filled image and cost a
         // second fill on every started or restarted Story.
         let _ = jojobot_mcp::seed::ensure_kinds(&store).await;
-        let (folded, indexed) = jojobot::wiring::assemble_memory(store, jojobot_mcp::provisions())
+        let (folded, indexed) = jojobot::wiring::assemble_memory(store)
             .await
             .expect("index opens");
         jojobot::wiring::fill_memory(&folded, &indexed).await;

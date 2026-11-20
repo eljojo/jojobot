@@ -46,10 +46,7 @@ async fn a_things_own_word_is_found_stored_and_supplied() {
             BTreeMap::new(),
         ),
     ]);
-    let inner = Arc::new(crate::provisioned::Provisioned::new(
-        InMemoryMemory::booted().knowing(supplied.clone()),
-        supplied,
-    ));
+    let inner = Arc::new(InMemoryMemory::booted().knowing(supplied));
     let supplied_store = Arc::new(IndexedMemory::new(inner).expect("index opens"));
     supplied_store.rebuild().await.expect("the boot scan reads");
 

@@ -110,14 +110,11 @@ async fn serve_over(
     // **The views the build ships are served by the store, as in the binary**, so
     // an app that asks the view `ready` meets the one a bot meets.
     let supplied = jojobot_mcp::provisions();
-    let store = Arc::new(jojobot_adapters::provisioned::Provisioned::new(
-        AgesFail {
-            inner: InMemoryMemory::booted().knowing(supplied.clone()),
-            failing: ages_failing,
-            unscannable,
-        },
-        supplied,
-    ));
+    let store = Arc::new(AgesFail {
+        inner: InMemoryMemory::booted().knowing(supplied),
+        failing: ages_failing,
+        unscannable,
+    });
     let indexed = Arc::new(IndexedMemory::new(store).expect("the search index opens"));
     let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());

@@ -19,7 +19,6 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt::sessions::DoltSessions;
 use jojobot_adapters::fold::Folded;
-use jojobot_adapters::provisioned::{Provisioned, SuppliedOverFold};
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::teaching_log::LoggedTeachings;
 use jojobot_adapters::testing::{Scratch, booted, free_port, migrated_database, shared_database};
@@ -2380,12 +2379,9 @@ async fn what_sits_under_a_supplied_record_answers_over_the_real_store() {
         },
         std::collections::BTreeMap::new(),
     )]);
-    let served = Provisioned::new(
-        jojobot_adapters::testing::writer_over_knowing(&pool, supplied.clone())
-            .await
-            .0,
-        supplied,
-    );
+    let served = jojobot_adapters::testing::writer_over_knowing(&pool, supplied)
+        .await
+        .0;
 
     assert_eq!(
         served.children(&shipped).await.expect("the read answers"),
@@ -2537,12 +2533,9 @@ async fn dolt_carries_a_claim_on_a_supplied_record_into_its_one_document() {
         },
         std::collections::BTreeMap::new(),
     )]);
-    let served = Provisioned::new(
-        jojobot_adapters::testing::writer_over_knowing(&pool, supplied.clone())
-            .await
-            .0,
-        supplied,
-    );
+    let served = jojobot_adapters::testing::writer_over_knowing(&pool, supplied)
+        .await
+        .0;
     memory::a_claim_on_a_supplied_record_is_in_its_one_document(&served).await;
 }
 
@@ -2774,11 +2767,16 @@ async fn the_real_store_keeps_the_operators_half_and_not_the_builds() {
     .expect("the identity is created")
     .written()
     .expect("an empty board blocks nothing");
+    // The writer that holds the log is shut down before the build's text is
+    // supplied: one writer holds the log at a time.
+    drop(bare);
 
-    let served = Provisioned::new(
-        bare,
+    let served = jojobot_adapters::testing::writer_over_knowing(
+        &pool,
         Provisions::new(vec![Provision::prose(bot.clone(), SHIPPED)]),
-    );
+    )
+    .await
+    .0;
     served
         .set_prose(&bot, "Gamma files the weekly note.", None)
         .await
@@ -2864,7 +2862,7 @@ async fn a_record_the_build_ships_is_in_no_table_of_the_real_store() {
     .written()
     .expect("an empty board blocks nothing");
 
-    let served = Provisioned::new(bare, supplied);
+    let served = bare;
 
     // ① The shipped record answers, over the real store.
     assert_eq!(
@@ -8389,7 +8387,7 @@ async fn a_capture_on_a_member_of_a_large_numbered_collection_runs_a_bounded_num
 /// store holds no row at the supplied handle.
 #[tokio::test]
 async fn the_operators_name_on_a_supplied_record_reads_and_screens_over_the_real_store() {
-    use jojobot_adapters::provisioned::overlay_contract;
+    use jojobot_adapters::testing::overlay_contract;
 
     let scratch = Scratch::new("overlay");
     let mut store = Dolt::start(&scratch.0, free_port())
@@ -8411,7 +8409,7 @@ async fn the_operators_name_on_a_supplied_record_reads_and_screens_over_the_real
     ));
     bare.rebuild().await.expect("the image fills");
     overlay_contract::the_operators_own_view(&bare).await;
-    let served = Provisioned::new(bare, supplied);
+    let served = bare;
 
     overlay_contract::the_operator_names_a_supplied_record_and_every_read_shows_it(&served).await;
 
@@ -8431,7 +8429,7 @@ async fn the_operators_name_on_a_supplied_record_reads_and_screens_over_the_real
 /// name at the first build would pass the first.
 #[tokio::test]
 async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_top() {
-    use jojobot_adapters::provisioned::overlay_contract::{shipped_record_as, supplied};
+    use jojobot_adapters::testing::overlay_contract::{shipped_record_as, supplied};
     use jojobot_domain::memory::EntityPatch;
 
     let pool = shared_database("overlay_upgrade")
@@ -8440,12 +8438,9 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let first_build = supplied();
-    let before = Provisioned::new(
-        jojobot_adapters::testing::writer_over_knowing(&pool, first_build.clone())
-            .await
-            .0,
-        first_build,
-    );
+    let before = jojobot_adapters::testing::writer_over_knowing(&pool, first_build)
+        .await
+        .0;
     let named = EntityId("view:loops".into());
     before
         .update_entity(
@@ -8467,12 +8462,9 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
     ]);
     // The first build is shut down: one writer holds the log at a time.
     drop(before);
-    let after = Provisioned::new(
-        jojobot_adapters::testing::writer_over_knowing(&pool, second_build.clone())
-            .await
-            .0,
-        second_build,
-    );
+    let after = jojobot_adapters::testing::writer_over_knowing(&pool, second_build)
+        .await
+        .0;
     let listed = after.list_entities(None).await.expect("lists");
     let name_of = |handle: &str| {
         listed
@@ -8497,7 +8489,7 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
 /// the engine's own label and runs inside a verb's job.
 #[tokio::test]
 async fn a_sets_only_edit_of_a_still_supplied_record_lands_over_the_real_store() {
-    use jojobot_adapters::provisioned::overlay_contract::supplied;
+    use jojobot_adapters::testing::overlay_contract::supplied;
     use jojobot_domain::memory::EntityPatch;
 
     let pool = shared_database("overlay_edit")
@@ -8507,14 +8499,11 @@ async fn a_sets_only_edit_of_a_still_supplied_record_lands_over_the_real_store()
     booted(&pool).await;
     let provisions = supplied();
     jojobot_adapters::testing::import_claims_supplying(&pool, &provisions).await;
-    let served = SuppliedOverFold::new(
-        Arc::new(
-            DoltMemory::open(pool.clone())
-                .journaled()
-                .knowing(provisions.clone()),
-        ),
-        provisions,
-    );
+    let served = Folded::new(Arc::new(
+        DoltMemory::open(pool.clone())
+            .journaled()
+            .knowing(provisions),
+    ));
     served.rebuild().await.expect("the image fills");
     let handle = EntityId("view:loops".into());
     let claim = jojobot_domain::memory::NewFact {
@@ -8575,8 +8564,8 @@ async fn a_sets_only_edit_of_a_still_supplied_record_lands_over_the_real_store()
 /// import's writer is dropped once it has drained: one that lives on holds the
 /// log's one-writer lock, and the journaled store opened next waits for it and
 /// gives up.
-async fn served_over_a_bound_store(pool: &sqlx::MySqlPool) -> SuppliedOverFold {
-    use jojobot_adapters::provisioned::overlay_contract::supplied;
+async fn served_over_a_bound_store(pool: &sqlx::MySqlPool) -> Folded {
+    use jojobot_adapters::testing::overlay_contract::supplied;
     let provisions = supplied();
     {
         let importing = Writer::default();
@@ -8590,14 +8579,11 @@ async fn served_over_a_bound_store(pool: &sqlx::MySqlPool) -> SuppliedOverFold {
         .expect("the claims import runs");
         importing.drain().await;
     }
-    let served = SuppliedOverFold::new(
-        Arc::new(
-            DoltMemory::open(pool.clone())
-                .journaled()
-                .knowing(provisions.clone()),
-        ),
-        provisions,
-    );
+    let served = Folded::new(Arc::new(
+        DoltMemory::open(pool.clone())
+            .journaled()
+            .knowing(provisions),
+    ));
     served.rebuild().await.expect("the image fills");
     served
 }
@@ -8657,15 +8643,12 @@ async fn a_name_and_aliases_set_on_a_supplied_record_are_served_back_over_the_re
 
     // A stack opened afresh on the same database, as a restart opens one.
     drop(served);
-    let provisions = jojobot_adapters::provisioned::overlay_contract::supplied();
-    let again = SuppliedOverFold::new(
-        Arc::new(
-            DoltMemory::open(pool.clone())
-                .journaled()
-                .knowing(provisions.clone()),
-        ),
-        provisions,
-    );
+    let provisions = jojobot_adapters::testing::overlay_contract::supplied();
+    let again = Folded::new(Arc::new(
+        DoltMemory::open(pool.clone())
+            .journaled()
+            .knowing(provisions),
+    ));
     again.rebuild().await.expect("the image fills");
     assert_eq!(
         wears(again.list_entities(None).await.expect("lists")),
@@ -8853,7 +8836,7 @@ async fn a_legacy_write_naming_a_supplied_record_files_its_pointers_on_its_ident
 /// wears the handle, so the claim lands on the row and not on the supply identity.
 #[tokio::test]
 async fn a_stored_row_at_a_supplied_handle_still_takes_a_legacy_claim() {
-    use jojobot_adapters::provisioned::overlay_contract::supplied;
+    use jojobot_adapters::testing::overlay_contract::supplied;
     let pool = shared_database("overlay_row_wins")
         .await
         .expect("a database of its own");
@@ -8869,14 +8852,11 @@ async fn a_stored_row_at_a_supplied_handle_still_takes_a_legacy_claim() {
     .expect("the row is stored");
     let provisions = supplied();
     jojobot_adapters::testing::import_claims_supplying(&pool, &provisions).await;
-    let served = SuppliedOverFold::new(
-        Arc::new(
-            DoltMemory::open(pool.clone())
-                .journaled()
-                .knowing(provisions.clone()),
-        ),
-        provisions,
-    );
+    let served = Folded::new(Arc::new(
+        DoltMemory::open(pool.clone())
+            .journaled()
+            .knowing(provisions),
+    ));
     served.rebuild().await.expect("the image fills");
     let claim = jojobot_domain::memory::NewFact {
         sets: ["note_9".to_string()].into(),

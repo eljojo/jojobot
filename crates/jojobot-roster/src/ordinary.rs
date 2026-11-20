@@ -259,6 +259,8 @@ pub const ORDINARY: &[&str] = &[
     "view:usage",
     "view:bench",
     "view:orbit",
+    "view:lantern",
+    "view:rounds",
     "view:unreviewed",
     "view:my-bikes",
     "view:my-friends",

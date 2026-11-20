@@ -2327,10 +2327,10 @@ async fn a_long_body_and_a_long_beat_are_collapsed_to_their_opening_and_still_wh
 /// The seeded roster, plus the views this build supplies, over a store that
 /// resolves them.
 ///
-/// **The suite's ordinary board has no `Provisioned` layer**, so no shipped
-/// view exists on any page it serves and a view page cannot be exercised at
-/// all. The wiring here is what the binary wires: one set of provisions, read
-/// by the store's guard and by the layer that resolves them into answers.
+/// **The suite's ordinary board's store is told nothing the build supplies**, so
+/// no shipped view exists on any page it serves and a view page cannot be
+/// exercised at all. This store is told the build's provisions, and its claims
+/// State serves them, as the binary's does.
 ///
 /// Two loops sit under a root, one long past due and one not due for
 /// centuries. **The dates are far from any day this runs on**, because the
@@ -2338,9 +2338,7 @@ async fn a_long_body_and_a_long_beat_are_collapsed_to_their_opening_and_still_wh
 /// calendar would be a case nobody can trust.
 async fn memory_with_views() -> Arc<dyn Memory> {
     let supplied = jojobot_mcp::provisions();
-    let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted().knowing(supplied.clone()));
-    // **The supply layer sits over the fold**, so the spawn lays it there.
-    supplied_over(&memory, supplied);
+    let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted().knowing(supplied));
     seed(memory.as_ref()).await;
 
     for (handle, name) in [

@@ -1276,3 +1276,5 @@ mod tests {
         assert_eq!(port(one).await, port(two).await);
     }
 }
+
+pub mod overlay_contract;

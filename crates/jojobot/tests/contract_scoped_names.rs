@@ -15,7 +15,7 @@ impl Observer for Observe {
 #[tokio::test]
 async fn filled_fold_names_survive_the_whole_served_stack() {
     let supplied = jojobot_mcp::provisions();
-    let store = Arc::new(InMemoryMemory::booted().knowing(supplied.clone()));
+    let store = Arc::new(InMemoryMemory::booted().knowing(supplied));
     store
         .add_entity(NewEntity::new(
             EntityId("thing:alpha".into()),
@@ -27,7 +27,7 @@ async fn filled_fold_names_survive_the_whole_served_stack() {
         .written()
         .expect("the fixture name is distinct");
     let observation = Observation::new(Arc::new(Observe));
-    let (folded, indexed) = jojobot::wiring::assemble_memory(observation.memory(store), supplied)
+    let (folded, indexed) = jojobot::wiring::assemble_memory(observation.memory(store))
         .await
         .expect("the production assembly opens");
     jojobot::wiring::fill_memory(&folded, &indexed).await;

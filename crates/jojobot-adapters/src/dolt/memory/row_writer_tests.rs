@@ -407,7 +407,7 @@ async fn world_with_a_supplied_record(name: &str) -> World {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(store.clone()))
         .await
         .expect("the kinds are seeded");
-    let provisions = crate::provisioned::overlay_contract::supplied();
+    let provisions = crate::testing::overlay_contract::supplied();
     {
         let importing = Writer::default();
         crate::claims_import::import_claims_once(

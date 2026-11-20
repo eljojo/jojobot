@@ -539,19 +539,12 @@ pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
 /// [`healthy_and_down`] over the records the build supplies, its views among
 /// them, as [`crate::harness::handler_shipped`] reads them.
 pub(crate) fn healthy_and_down_shipped(down: Down) -> (Jojobot, Jojobot) {
-    use jojobot_adapters::provisioned::Provisioned;
     let supplied = crate::provisions();
-    let memory = Arc::new(InMemoryMemory::seeded().knowing(supplied.clone()));
+    let memory = Arc::new(InMemoryMemory::seeded().knowing(supplied));
     let pair = pair_of_handlers();
     (
-        pair(Arc::new(Provisioned::new(
-            DownMemory(Down::Nothing, memory.clone()),
-            supplied.clone(),
-        ))),
-        pair(Arc::new(Provisioned::new(
-            DownMemory(down, memory),
-            supplied,
-        ))),
+        pair(Arc::new(DownMemory(Down::Nothing, memory.clone()))),
+        pair(Arc::new(DownMemory(down, memory))),
     )
 }
 
@@ -579,17 +572,14 @@ fn pair_of_handlers() -> impl Fn(Arc<dyn Memory>) -> Jojobot {
 /// The healthy handler's store fails nothing it is asked.
 pub(crate) fn shipped_healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
     let supplied = crate::provisions();
-    let memory = Arc::new(InMemoryMemory::seeded().knowing(supplied.clone()));
+    let memory = Arc::new(InMemoryMemory::seeded().knowing(supplied));
     let boxes = Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
     let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
     let registry = seeded_registry();
     let build = |down: Down| {
         Jojobot::new(
-            Arc::new(jojobot_adapters::provisioned::Provisioned::new(
-                DownMemory(down, memory.clone()),
-                supplied.clone(),
-            )),
+            Arc::new(DownMemory(down, memory.clone())),
             Arc::new(SpySearch::default()),
             boxes.clone(),
             sessions.clone(),

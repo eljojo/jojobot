@@ -3961,8 +3961,7 @@ async fn a_capture_starring_a_rule_into_full_seats_is_refused_naming_the_seated(
 }
 
 /// **The echo note reaches the receipt — the wiring, not only the
-/// mechanism [`jojobot_adapters::provisioned::Provisioned`]'s own tests
-/// already prove.** A case that only called `Memory::echoed_defaults`
+/// mechanism the store's own tests already prove.** A case that only called `Memory::echoed_defaults`
 /// directly would prove the comparison and nothing about whether this
 /// verb ever asks it.
 ///

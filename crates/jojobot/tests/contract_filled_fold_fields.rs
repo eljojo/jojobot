@@ -113,7 +113,7 @@ async fn fixture() -> (
     Arc<jojobot_adapters::search::IndexedMemory>,
 ) {
     let supplied = jojobot_mcp::provisions();
-    let store = Arc::new(InMemoryMemory::booted().knowing(supplied.clone()));
+    let store = Arc::new(InMemoryMemory::booted().knowing(supplied));
     let greek = [
         "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
         "lambda", "mu", "nu", "xi", "omicron", "pi", "rho", "sigma", "tau", "upsilon", "phi",
@@ -170,7 +170,7 @@ async fn fixture() -> (
         reads: Mutex::new(Vec::new()),
     });
     let observed = Observation::new(Arc::new(Observe)).memory(counted.clone());
-    let (folded, indexed) = jojobot::wiring::assemble_memory(observed, supplied)
+    let (folded, indexed) = jojobot::wiring::assemble_memory(observed)
         .await
         .expect("the production assembly opens");
     jojobot::wiring::fill_memory(&folded, &indexed).await;

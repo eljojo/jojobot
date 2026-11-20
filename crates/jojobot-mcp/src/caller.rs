@@ -1772,7 +1772,7 @@ mod begin_retry {
     #[tokio::test]
     async fn a_begin_that_commits_and_then_fails_leaves_one_run_under_one_sid() {
         let store = Arc::new(CommitsThenFails::new());
-        // Provisioned below the surface: the double fails on a counted
+        // Seeded below the surface: the double fails on a counted
         // `begin`, and standing a bot up through the gated verb would spend
         // that count on the fixture instead of on the journal below.
         let (jojobot, memory) = with_sessions_port_and_memory(store.clone());

@@ -200,7 +200,7 @@ pub(crate) fn handler_shipped_reaching() -> Jojobot {
 
 /// **[`handler_shipped`] over a store that already holds a row at each of these
 /// handles the build supplies**: a record the store has adopted, which every verb
-/// treats as a stored thing (`Provisioned::supplied_only`). **The served store
+/// treats as a stored thing. **The served store
 /// holds no row for a record the build still supplies**, so this is not the
 /// shape of a freshly shipped record. The rows are written before the store is
 /// told what the build supplies, the order a new build meets a row an earlier one
@@ -241,17 +241,11 @@ pub(crate) async fn handler_shipped_over_stored_rows(handles: &[&str]) -> Jojobo
 
 fn shipped_over(store: InMemoryMemory) -> Jojobot {
     let supplied = crate::provisions();
-    // **The inner store is told what the build supplies too.** Its own
-    // existence gate is what `Provisioned::fields()` leans on for a record
-    // it holds no row for — a plain `InMemoryMemory` errors `UnknownEntity`
-    // on a handle it has never seen, `?`-propagating straight past the
-    // supplied-record fallback beneath it. `.knowing` is the same call the
-    // adapter's own tests make for this exact shape.
+    // **The store is told what the build supplies**: the fake binds each supplied
+    // record in its claims State and composes its fields and page from there, as
+    // the served store does.
     Jojobot::new(
-        Arc::new(jojobot_adapters::provisioned::Provisioned::new(
-            store.knowing(supplied.clone()),
-            supplied,
-        )),
+        Arc::new(store.knowing(supplied)),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -269,11 +263,8 @@ pub(crate) fn handler_shipped_indexed() -> Jojobot {
     use jojobot_adapters::search::{IndexedMemory, Retrieval};
     let supplied = crate::provisions();
     let indexed = Arc::new(
-        IndexedMemory::new(Arc::new(jojobot_adapters::provisioned::Provisioned::new(
-            InMemoryMemory::seeded().knowing(supplied.clone()),
-            supplied,
-        )))
-        .expect("the index opens"),
+        IndexedMemory::new(Arc::new(InMemoryMemory::seeded().knowing(supplied)))
+            .expect("the index opens"),
     );
     let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
     Jojobot::new(
@@ -318,10 +309,7 @@ pub(crate) fn handler_field_provisioned(at: EntityId, key: &str, value: &str) ->
         jojobot_domain::memory::owned::Provision::field(at, key, value),
     ]);
     Jojobot::new(
-        Arc::new(jojobot_adapters::provisioned::Provisioned::new(
-            plain_store().knowing(supplied.clone()),
-            supplied,
-        )),
+        Arc::new(plain_store().knowing(supplied)),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),

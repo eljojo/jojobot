@@ -255,42 +255,6 @@ pub async fn seed(store: &dyn Memory) {
         .expect("the prose is written");
 }
 
-/// **What the build supplies over a board's store**, by the store itself. The
-/// supply layer sits over the fold, so a board that serves shipped views names them
-/// here when it makes its store, and the spawn lays them over the fold it builds.
-/// **Held by a weak pointer**, so the entry of a store that is gone names nothing: a
-/// later store at the same address is not taken for it.
-static SUPPLIED_OVER: std::sync::Mutex<
-    Vec<(
-        std::sync::Weak<dyn Memory>,
-        jojobot_domain::memory::owned::Provisions,
-    )>,
-> = std::sync::Mutex::new(Vec::new());
-
-/// Say that `memory` is a store the build's `supplied` is laid over at the spawn.
-pub fn supplied_over(
-    memory: &Arc<dyn Memory>,
-    supplied: jojobot_domain::memory::owned::Provisions,
-) {
-    let mut held = SUPPLIED_OVER.lock().expect("the supply registry");
-    held.retain(|(store, _)| store.strong_count() > 0);
-    held.push((Arc::downgrade(memory), supplied));
-}
-
-fn supplied_of(memory: &Arc<dyn Memory>) -> jojobot_domain::memory::owned::Provisions {
-    SUPPLIED_OVER
-        .lock()
-        .expect("the supply registry")
-        .iter()
-        .find(|(store, _)| {
-            store
-                .upgrade()
-                .is_some_and(|held| Arc::ptr_eq(&held, memory))
-        })
-        .map(|(_, supplied)| supplied.clone())
-        .unwrap_or_default()
-}
-
 /// Every store the server is spawned over, kept so a test can read the records
 /// back **after** a page has been served. Asserting that a page changed nothing
 /// needs the store, not the page.
@@ -585,10 +549,9 @@ pub async fn spawn_jojobot_clocked(
     // **Assembled and filled by the calls the binary makes**, so a page case
     // reads the image a started server reads, with mentions resolved above the
     // fold as there, and not the store fallback.
-    let (folded, indexed) =
-        jojobot::wiring::assemble_memory(board.memory.clone(), supplied_of(&board.memory))
-            .await
-            .expect("the search index opens");
+    let (folded, indexed) = jojobot::wiring::assemble_memory(board.memory.clone())
+        .await
+        .expect("the search index opens");
     if board.filled {
         jojobot::wiring::fill_memory(&folded, &indexed).await;
     }

@@ -10,9 +10,7 @@ use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_adapters::fold::Folded;
-use jojobot_adapters::provisioned::Provisioned;
 use jojobot_domain::memory::mention::Mentioning;
-use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, Memory, NewEntity, NewFact};
 
@@ -61,15 +59,8 @@ async fn each_decorator_forwards_who_wrote_into_a_thread() {
     assert_eq!(listings, 0, "the store answers from its claims");
 
     let folded = Folded::new(store.clone());
-    // `Provisioned` owns its store, so it is stacked over a `Folded` that is held to
-    // the same answer on its own just above it.
-    let provisioned = Provisioned::new(Folded::new(store.clone()), Provisions::default());
     let mentioning = Mentioning::new(store.clone());
-    let layers: [(&str, &dyn Memory); 3] = [
-        ("Folded", &folded),
-        ("Provisioned", &provisioned),
-        ("Mentioning", &mentioning),
-    ];
+    let layers: [(&str, &dyn Memory); 2] = [("Folded", &folded), ("Mentioning", &mentioning)];
     for (name, layer) in layers {
         let (writers, listings) = asked_through(layer, &store, &thread).await;
         assert_eq!(writers, vec![bot.clone()], "{name} names the writer");

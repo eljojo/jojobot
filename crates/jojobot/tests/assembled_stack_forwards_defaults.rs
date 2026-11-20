@@ -1,8 +1,8 @@
 //! **A method a port gives a default body is answered by the default in
 //! production unless every decorator above the layer that implements it
 //! forwards it.** The unit suites cannot see this: each wraps one decorator
-//! over a fake, and the harness in `jojobot-mcp` puts `Provisioned` outermost,
-//! which is the only reason its cases pass. This file drives the stack the
+//! over a fake, which composes what the build supplies itself, so a decorator
+//! that drops a method still passes there. This file drives the stack the
 //! binary builds — the real store, `open_provisioned`, `assemble_memory` and
 //! `assemble_ports` — so a decorator that drops one of these methods answers
 //! the default here exactly as it does in the deployment.
@@ -85,7 +85,7 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     // the State that holds, so the case boots as the binary does.
     jojobot_adapters::testing::import_claims_supplying(server.pool(), &supplied).await;
     counted.start_journaling();
-    let (folded, indexed) = jojobot::wiring::assemble_memory(resolved.clone(), supplied.clone())
+    let (folded, indexed) = jojobot::wiring::assemble_memory(resolved.clone())
         .await
         .expect("the index opens");
     let owners = Arc::new(MemoryOwners::new(indexed.memory()));
@@ -143,7 +143,7 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         "the assembled session port offers a change signal"
     );
 
-    // ── echoed_defaults: implemented by `Provisioned` alone ─────────────────
+    // ── echoed_defaults: implemented beneath the decorators alone ─────────────────
     //
     // Asked of the outermost layer, which is where `capture` and
     // `update_fact` ask it. A supplied default and a supplied record's own
@@ -154,7 +154,7 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
             .echoed_defaults(&gamma, &fields(&[("one_liner", GAMMA_DEFAULT)]))
             .await,
         vec!["one_liner".to_string()],
-        "a value equal to a shipped default is named through every layer above `Provisioned`"
+        "a value equal to a shipped default is named through every layer above the one that implements it"
     );
     assert!(
         indexed

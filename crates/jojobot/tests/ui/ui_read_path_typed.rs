@@ -322,9 +322,7 @@ async fn a_topics_standing_decision_comes_with_the_pages_one_answer() {
 #[tokio::test]
 async fn the_org_chart_takes_each_bots_path_from_the_graphs_ancestry() {
     let supplied = jojobot_mcp::provisions();
-    let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted().knowing(supplied.clone()));
-    // The supply layer sits over the fold, so the spawn lays it there.
-    support::ui_board::supplied_over(&memory, supplied);
+    let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted().knowing(supplied));
     let staff = EntityId("topic:widgets".into());
     memory
         .add_entity(NewEntity::new(staff.clone(), "Staff", "the fixture roster"))
@@ -402,10 +400,7 @@ impl Memory for FailingTopic {
 #[tokio::test]
 async fn an_unreadable_ancestry_refuses_the_org_chart_in_plain_words() {
     let supplied = jojobot_mcp::provisions();
-    let store = InMemoryMemory::booted().knowing(supplied.clone());
-    let inner: Arc<dyn Memory> = Arc::new(jojobot_adapters::provisioned::Provisioned::new(
-        store, supplied,
-    ));
+    let inner: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted().knowing(supplied));
     let memory = Arc::new(FailingTopic {
         inner,
         failing: AtomicBool::new(false),

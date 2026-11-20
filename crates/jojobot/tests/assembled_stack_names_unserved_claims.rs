@@ -87,7 +87,7 @@ async fn the_stack_the_binary_builds_names_the_claim_a_survivor_cannot_serve_and
         .await
         .expect("the build's provisions do not collide with an empty store");
     jojobot_adapters::testing::import_claims_supplying(server.pool(), &supplied).await;
-    let (folded, indexed) = jojobot::wiring::assemble_memory(resolved.clone(), supplied.clone())
+    let (folded, indexed) = jojobot::wiring::assemble_memory(resolved.clone())
         .await
         .expect("the index opens");
 
