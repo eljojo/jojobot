@@ -1,25 +1,3 @@
-diff --git a/crates/jojobot-adapters/migrations/0131_fact_kiln_label.sql b/crates/jojobot-adapters/migrations/0131_fact_kiln_label.sql
-new file mode 100644
-index 000000000..29b49c6f2
---- /dev/null
-+++ b/crates/jojobot-adapters/migrations/0131_fact_kiln_label.sql
-@@ -0,0 +1,5 @@
-+-- A free-text label a caller may give a claim.
-+--
-+-- **Nullable, and it starts empty on every existing row.** A row written before
-+-- this column existed carried no label and reads back without one.
-+ALTER TABLE fact ADD COLUMN kiln_label VARCHAR(255) NULL;
-diff --git a/crates/jojobot-adapters/migrations/0132_fact_write_kiln_label.sql b/crates/jojobot-adapters/migrations/0132_fact_write_kiln_label.sql
-new file mode 100644
-index 000000000..da3da4e0f
---- /dev/null
-+++ b/crates/jojobot-adapters/migrations/0132_fact_write_kiln_label.sql
-@@ -0,0 +1,5 @@
-+-- The same column on the substrate, because every write carries the whole
-+-- claim — see 0053_fact_write_happened_through.
-+--
-+-- **Nullable and unfilled**, for the reason the claim's own column is.
-+ALTER TABLE fact_write ADD COLUMN kiln_label VARCHAR(255) NULL;
 diff --git a/crates/jojobot-adapters/src/claims_capture/tests.rs b/crates/jojobot-adapters/src/claims_capture/tests.rs
 index c1f73084e..c801f1a3d 100644
 --- a/crates/jojobot-adapters/src/claims_capture/tests.rs
@@ -41,7 +19,7 @@ index c1f73084e..c801f1a3d 100644
              receipt: None,
              app: None,
 diff --git a/crates/jojobot-adapters/src/claims_log/codec.rs b/crates/jojobot-adapters/src/claims_log/codec.rs
-index becb05370..820b8155a 100644
+index ffa317ce3..1c36b3518 100644
 --- a/crates/jojobot-adapters/src/claims_log/codec.rs
 +++ b/crates/jojobot-adapters/src/claims_log/codec.rs
 @@ -79,6 +79,7 @@ struct ClaimBodyWire {
@@ -89,10 +67,10 @@ index a978a5ede..7c94294b5 100644
          "receipt": {"confirmed": {"at": "message m1", "on": "2026-11-05"}},
          "recorded_at": "2026-11-05", "refs": ["k3"], "stale_after": "2026-12-01",
 diff --git a/crates/jojobot-adapters/src/dolt/memory.rs b/crates/jojobot-adapters/src/dolt/memory.rs
-index ec1c85004..fe2782fc0 100644
+index dda8175a9..61a99a082 100644
 --- a/crates/jojobot-adapters/src/dolt/memory.rs
 +++ b/crates/jojobot-adapters/src/dolt/memory.rs
-@@ -2069,6 +2069,7 @@ impl DoltMemory {
+@@ -1961,6 +1961,7 @@ impl DoltMemory {
              recorded_at: account.recorded_at,
              happened_at: account.happened_at,
              happened_through: account.happened_through,
@@ -100,15 +78,7 @@ index ec1c85004..fe2782fc0 100644
              edge: account.edge,
              fields: account.fields,
              refs: account.refs,
-@@ -2366,6 +2367,7 @@ impl DoltMemory {
-             recorded_at: account.recorded_at,
-             happened_at: account.happened_at,
-             happened_through: account.happened_through,
-+            kiln_label: account.kiln_label,
-             edge: account.edge,
-             fields: account.fields,
-             refs: account.refs,
-@@ -3569,6 +3571,7 @@ impl DoltMemory {
+@@ -2965,6 +2966,7 @@ impl DoltMemory {
              recorded_at: fact.recorded_at,
              happened_at: fact.happened_at,
              happened_through: fact.happened_through,
@@ -116,7 +86,7 @@ index ec1c85004..fe2782fc0 100644
              edge,
              fields: fact.fields,
              refs,
-@@ -4836,10 +4839,10 @@ impl DoltMemory {
+@@ -4202,10 +4204,10 @@ impl DoltMemory {
      ) -> Result<(), MemoryError> {
          sqlx::query(
              "REPLACE INTO fact (entity, id, content, details, provenance, standing, status,
@@ -131,7 +101,7 @@ index ec1c85004..fe2782fc0 100644
          )
          .bind(fact.home.as_str())
          .bind(fact.id.as_str())
-@@ -4851,6 +4854,7 @@ impl DoltMemory {
+@@ -4217,6 +4219,7 @@ impl DoltMemory {
          .bind(fact.recorded_at.to_string())
          .bind(fact.happened_at.map(|d| d.to_string()))
          .bind(fact.happened_through.map(|d| d.to_string()))
@@ -139,7 +109,7 @@ index ec1c85004..fe2782fc0 100644
          .bind(fact.edge.as_ref().map(|e| e.shape.as_token()))
          .bind(fact.edge.as_ref().map(|e| e.object.as_str()))
          .bind(fact.derived_from.as_ref().map(|d| d.home.as_str()))
-@@ -4967,12 +4971,12 @@ impl DoltMemory {
+@@ -4333,12 +4336,12 @@ impl DoltMemory {
          sqlx::query(
              "INSERT INTO fact_write (entity, fact_id, ordinal, content, details, provenance,
                                       standing, status, recorded_at, happened_at,
@@ -154,7 +124,7 @@ index ec1c85004..fe2782fc0 100644
          )
          .bind(fact.home.as_str())
          .bind(fact.id.as_str())
-@@ -4985,6 +4989,7 @@ impl DoltMemory {
+@@ -4351,6 +4354,7 @@ impl DoltMemory {
          .bind(fact.recorded_at.to_string())
          .bind(fact.happened_at.map(|d| d.to_string()))
          .bind(fact.happened_through.map(|d| d.to_string()))
@@ -162,7 +132,7 @@ index ec1c85004..fe2782fc0 100644
          .bind(fact.edge.as_ref().map(|e| e.shape.as_token()))
          .bind(fact.edge.as_ref().map(|e| e.object.as_str()))
          .bind(fact.derived_from.as_ref().map(|d| d.home.as_str()))
-@@ -5199,8 +5204,8 @@ fn written_keys(fact: &Fact) -> Vec<(String, Option<String>)> {
+@@ -4565,8 +4569,8 @@ fn written_keys(fact: &Fact) -> Vec<(String, Option<String>)> {
  /// The columns a fact reads back from, in one place so every read takes the
  /// same ones.
  const FACT_COLUMNS: &str = "entity, id, content, details, provenance, standing, status, \
@@ -173,7 +143,7 @@ index ec1c85004..fe2782fc0 100644
                              inserted_at, stale_after, receipt, app_stamp";
  
  /// The same columns off the write table, with its key aliased to what
-@@ -5208,7 +5213,7 @@ const FACT_COLUMNS: &str = "entity, id, content, details, provenance, standing,
+@@ -4574,7 +4578,7 @@ const FACT_COLUMNS: &str = "entity, id, content, details, provenance, standing,
  /// second assembler would be a second place for the row shape to drift.
  const FACT_WRITE_COLUMNS: &str = "w.entity, w.fact_id AS id, w.content, w.details, w.provenance, \
                                    w.standing, w.status, w.recorded_at, w.happened_at, \
@@ -182,7 +152,7 @@ index ec1c85004..fe2782fc0 100644
                                    w.edge_shape, \
                                    w.edge_object, w.derived_from, w.derived_from_id, \
                                    w.inserted_at, w.stale_after, w.receipt, w.app_stamp";
-@@ -5471,6 +5476,9 @@ fn fact_from(
+@@ -4837,6 +4841,9 @@ fn fact_from(
              .try_get::<Option<String>, _>("happened_through")
              .map_err(store)?
              .and_then(|day| day.parse().ok()),
@@ -205,10 +175,10 @@ index d4694308c..04fe7e4a9 100644
              edge,
              derived_from,
 diff --git a/crates/jojobot-adapters/src/dolt/memory/row_writer.rs b/crates/jojobot-adapters/src/dolt/memory/row_writer.rs
-index 86da85d0e..d311ca167 100644
+index cb2cc56ac..dec2f1555 100644
 --- a/crates/jojobot-adapters/src/dolt/memory/row_writer.rs
 +++ b/crates/jojobot-adapters/src/dolt/memory/row_writer.rs
-@@ -195,6 +195,7 @@ fn fact_of(seam: &Arc<Seam>, claim: &ClaimBody) -> Fact {
+@@ -210,6 +210,7 @@ fn fact_of(seam: &Arc<Seam>, claim: &ClaimBody) -> Fact {
          recorded_at: claim.recorded_at,
          happened_at: claim.happened_at,
          happened_through: claim.happened_through,
@@ -217,7 +187,7 @@ index 86da85d0e..d311ca167 100644
              Some(Edge {
                  shape: EdgeShape::from_token(shape)?,
 diff --git a/crates/jojobot-adapters/src/dolt/migrate.rs b/crates/jojobot-adapters/src/dolt/migrate.rs
-index 12cce61f2..d35bb2153 100644
+index 68e92a905..e3e351d7d 100644
 --- a/crates/jojobot-adapters/src/dolt/migrate.rs
 +++ b/crates/jojobot-adapters/src/dolt/migrate.rs
 @@ -950,6 +950,16 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
@@ -238,7 +208,7 @@ index 12cce61f2..d35bb2153 100644
  
  /// **The tables derived from the log**, which no commit holds. The runner names each in
 diff --git a/crates/jojobot-adapters/src/dolt/migrate/tests.rs b/crates/jojobot-adapters/src/dolt/migrate/tests.rs
-index e6e6a2cd6..d08fe41b8 100644
+index cafdaa62e..54cf2448f 100644
 --- a/crates/jojobot-adapters/src/dolt/migrate/tests.rs
 +++ b/crates/jojobot-adapters/src/dolt/migrate/tests.rs
 @@ -171,6 +171,8 @@ const ALL_VERSIONS: &[&str] = &[
@@ -251,7 +221,7 @@ index e6e6a2cd6..d08fe41b8 100644
  
  /// **The versions a start on a fresh store records and does not issue.** An
 diff --git a/crates/jojobot-adapters/src/ledger_seam/generation_tests.rs b/crates/jojobot-adapters/src/ledger_seam/generation_tests.rs
-index 8abd14174..334daf821 100644
+index 29c8dbc50..b42b9c77e 100644
 --- a/crates/jojobot-adapters/src/ledger_seam/generation_tests.rs
 +++ b/crates/jojobot-adapters/src/ledger_seam/generation_tests.rs
 @@ -96,6 +96,7 @@ fn spec(
@@ -334,7 +304,7 @@ index 7f24fab72..256f414c5 100644
          fields: Default::default(),
          refs: Vec::new(),
 diff --git a/crates/jojobot-domain/src/log/claims.rs b/crates/jojobot-domain/src/log/claims.rs
-index 9e8757cad..16f0ddde8 100644
+index fb3b24481..1c5aa3d14 100644
 --- a/crates/jojobot-domain/src/log/claims.rs
 +++ b/crates/jojobot-domain/src/log/claims.rs
 @@ -150,6 +150,7 @@ pub struct ClaimBody {
@@ -378,10 +348,10 @@ index e017e2d3d..eefaaef36 100644
                              edge: None,
                              derived_from: None,
 diff --git a/crates/jojobot-domain/src/log/claims/prepare.rs b/crates/jojobot-domain/src/log/claims/prepare.rs
-index f3fb92e39..9126921fe 100644
+index fd1873b46..0be57fe3c 100644
 --- a/crates/jojobot-domain/src/log/claims/prepare.rs
 +++ b/crates/jojobot-domain/src/log/claims/prepare.rs
-@@ -92,6 +92,7 @@ pub struct Draft {
+@@ -96,6 +96,7 @@ pub struct Draft {
      pub recorded_at: Date,
      pub happened_at: Option<Date>,
      pub happened_through: Option<Date>,
@@ -389,7 +359,7 @@ index f3fb92e39..9126921fe 100644
      pub stale_after: Option<Date>,
      pub receipt: Option<Receipt>,
      pub app: Option<AppStamp>,
-@@ -539,6 +540,7 @@ pub fn prepare(
+@@ -572,6 +573,7 @@ pub fn prepare(
          recorded_at: draft.recorded_at,
          happened_at: draft.happened_at,
          happened_through: draft.happened_through,
@@ -410,10 +380,10 @@ index 3a477e6a3..5526465d4 100644
                  receipt: fact.receipt.clone(),
                  app: fact.app_stamp.clone(),
 diff --git a/crates/jojobot-domain/src/log/claims/prepare/tests.rs b/crates/jojobot-domain/src/log/claims/prepare/tests.rs
-index f814c7c02..9de8c07ac 100644
+index e3c52d990..41235a93f 100644
 --- a/crates/jojobot-domain/src/log/claims/prepare/tests.rs
 +++ b/crates/jojobot-domain/src/log/claims/prepare/tests.rs
-@@ -153,6 +153,7 @@ fn request(subject: &str) -> CaptureRequest {
+@@ -153,6 +153,7 @@ pub(super) fn request(subject: &str) -> CaptureRequest {
              recorded_at: day(3),
              happened_at: None,
              happened_through: None,
@@ -422,7 +392,7 @@ index f814c7c02..9de8c07ac 100644
              receipt: None,
              app: None,
 diff --git a/crates/jojobot-domain/src/log/claims/reads.rs b/crates/jojobot-domain/src/log/claims/reads.rs
-index 28b132c25..56f57a7b2 100644
+index 910b33537..59cb1d4f0 100644
 --- a/crates/jojobot-domain/src/log/claims/reads.rs
 +++ b/crates/jojobot-domain/src/log/claims/reads.rs
 @@ -476,6 +476,7 @@ impl State {
@@ -631,7 +601,7 @@ index 1b4c36416..a7cc0e110 100644
              fields: Default::default(),
              refs: Vec::new(),
 diff --git a/crates/jojobot-domain/src/memory/testing/contract/base.rs b/crates/jojobot-domain/src/memory/testing/contract/base.rs
-index 7c2983e0c..f5f25f35d 100644
+index ae8b42612..14a7ddf87 100644
 --- a/crates/jojobot-domain/src/memory/testing/contract/base.rs
 +++ b/crates/jojobot-domain/src/memory/testing/contract/base.rs
 @@ -616,6 +616,7 @@ pub async fn preserves_all_fields<M: Memory>(store: &M) {
@@ -643,7 +613,7 @@ index 7c2983e0c..f5f25f35d 100644
          fields: [("seats".to_string(), "2".to_string())]
              .into_iter()
 diff --git a/crates/jojobot-domain/src/memory/testing/fake.rs b/crates/jojobot-domain/src/memory/testing/fake.rs
-index a2f0063b7..242c9d7e9 100644
+index 1be78fafd..bd8dd81dc 100644
 --- a/crates/jojobot-domain/src/memory/testing/fake.rs
 +++ b/crates/jojobot-domain/src/memory/testing/fake.rs
 @@ -1069,6 +1069,7 @@ impl InMemoryMemory {
@@ -670,7 +640,7 @@ index a2f0063b7..242c9d7e9 100644
              edge,
              fields: fact.fields,
              refs,
-@@ -5097,6 +5100,7 @@ impl Memory for InMemoryMemory {
+@@ -5146,6 +5149,7 @@ impl Memory for InMemoryMemory {
              recorded_at: account.recorded_at,
              happened_at: account.happened_at,
              happened_through: account.happened_through,
@@ -678,7 +648,7 @@ index a2f0063b7..242c9d7e9 100644
              edge: account.edge,
              fields: account.fields,
              refs: account.refs,
-@@ -5289,6 +5293,7 @@ impl Memory for InMemoryMemory {
+@@ -5338,6 +5342,7 @@ impl Memory for InMemoryMemory {
              recorded_at: account.recorded_at,
              happened_at: account.happened_at,
              happened_through: account.happened_through,
@@ -766,7 +736,7 @@ index 1134786ba..ee53cc4bf 100644
  
  ```text
 diff --git a/crates/jojobot-mcp/src/changed.rs b/crates/jojobot-mcp/src/changed.rs
-index 486d7cdf3..ba9e1c1fd 100644
+index 17891d2c5..ee2bbe431 100644
 --- a/crates/jojobot-mcp/src/changed.rs
 +++ b/crates/jojobot-mcp/src/changed.rs
 @@ -474,6 +474,8 @@ fn claim_changes(before: &Fact, after: &Fact, changes: &mut Vec<Change>) {
@@ -779,7 +749,7 @@ index 486d7cdf3..ba9e1c1fd 100644
          "stale_after",
          day(before.stale_after),
 diff --git a/crates/jojobot-mcp/src/memory/capture.rs b/crates/jojobot-mcp/src/memory/capture.rs
-index f5e99b4c2..6a87f4b10 100644
+index 9c2ae5f4f..bd4463bb0 100644
 --- a/crates/jojobot-mcp/src/memory/capture.rs
 +++ b/crates/jojobot-mcp/src/memory/capture.rs
 @@ -166,6 +166,9 @@ pub struct CaptureArgs {
@@ -877,7 +847,7 @@ index 2cf97e1d9..57e1df698 100644
          status: None,
          standing: None,
 diff --git a/crates/jojobot-mcp/src/memory/update_fact.rs b/crates/jojobot-mcp/src/memory/update_fact.rs
-index 8f1498842..4c78d7ef5 100644
+index d86cfd503..0165dd30f 100644
 --- a/crates/jojobot-mcp/src/memory/update_fact.rs
 +++ b/crates/jojobot-mcp/src/memory/update_fact.rs
 @@ -99,6 +99,10 @@ pub struct UpdateFactArgs {
@@ -891,7 +861,7 @@ index 8f1498842..4c78d7ef5 100644
      /// `active` or `archived`. ARCHIVE, RETRACT OR REWRITE — one rule, stated the
      /// same in update_fact, its status argument and retract. A claim that was
      /// true and has changed, or that was never true: archive it with update_fact
-@@ -842,6 +846,7 @@ impl Jojobot {
+@@ -810,6 +814,7 @@ impl Jojobot {
              clear_happened_at: args.clear_happened_at.unwrap_or(false),
              happened_through: parse_date(args.happened_through.as_deref())?,
              clear_happened_through: args.clear_happened_through.unwrap_or(false),
@@ -900,7 +870,7 @@ index 8f1498842..4c78d7ef5 100644
              // **jojobot's own arithmetic is jojobot's, exactly as a
              // check-in's is on `capture`.** A moved due moment overrides
 diff --git a/crates/jojobot-mcp/src/memory/wire.rs b/crates/jojobot-mcp/src/memory/wire.rs
-index b114a6b82..c44eed5ef 100644
+index 8b37a3472..23fa49410 100644
 --- a/crates/jojobot-mcp/src/memory/wire.rs
 +++ b/crates/jojobot-mcp/src/memory/wire.rs
 @@ -140,6 +140,9 @@ pub(crate) fn fact_json(
@@ -930,7 +900,7 @@ index b114a6b82..c44eed5ef 100644
              stale_after: None,
              receipt: None,
 diff --git a/crates/jojobot-mcp/src/orientation/floor.rs b/crates/jojobot-mcp/src/orientation/floor.rs
-index 7837dc0b9..9c746bb81 100644
+index 91d963f11..d4ad7e22c 100644
 --- a/crates/jojobot-mcp/src/orientation/floor.rs
 +++ b/crates/jojobot-mcp/src/orientation/floor.rs
 @@ -64,6 +64,7 @@ pub(crate) fn prospective_fact(
@@ -942,7 +912,7 @@ index 7837dc0b9..9c746bb81 100644
          fields: new.fields.clone(),
          refs: new.refs.clone(),
 diff --git a/crates/jojobot-mcp/src/teaching.rs b/crates/jojobot-mcp/src/teaching.rs
-index c3af8fc19..24edc6120 100644
+index 77154cb27..dda6fefd5 100644
 --- a/crates/jojobot-mcp/src/teaching.rs
 +++ b/crates/jojobot-mcp/src/teaching.rs
 @@ -1588,6 +1588,7 @@ mod tests {
@@ -966,6 +936,28 @@ index b6ed3358f..206faa863 100644
  /// A listing leads with each claim; details come when asked.
  #[path = "user_stories/lean_defaults.rs"]
  mod lean_defaults;
+diff --git a/crates/jojobot-adapters/migrations/0131_fact_kiln_label.sql b/crates/jojobot-adapters/migrations/0131_fact_kiln_label.sql
+new file mode 100644
+index 000000000..29b49c6f2
+--- /dev/null
++++ b/crates/jojobot-adapters/migrations/0131_fact_kiln_label.sql
+@@ -0,0 +1,5 @@
++-- A free-text label a caller may give a claim.
++--
++-- **Nullable, and it starts empty on every existing row.** A row written before
++-- this column existed carried no label and reads back without one.
++ALTER TABLE fact ADD COLUMN kiln_label VARCHAR(255) NULL;
+diff --git a/crates/jojobot-adapters/migrations/0132_fact_write_kiln_label.sql b/crates/jojobot-adapters/migrations/0132_fact_write_kiln_label.sql
+new file mode 100644
+index 000000000..da3da4e0f
+--- /dev/null
++++ b/crates/jojobot-adapters/migrations/0132_fact_write_kiln_label.sql
+@@ -0,0 +1,5 @@
++-- The same column on the substrate, because every write carries the whole
++-- claim — see 0053_fact_write_happened_through.
++--
++-- **Nullable and unfilled**, for the reason the claim's own column is.
++ALTER TABLE fact_write ADD COLUMN kiln_label VARCHAR(255) NULL;
 diff --git a/crates/jojobot/tests/user_stories/kiln_label.rs b/crates/jojobot/tests/user_stories/kiln_label.rs
 new file mode 100644
 index 000000000..3cc4dd6d7
