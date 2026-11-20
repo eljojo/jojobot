@@ -589,6 +589,9 @@ pub struct State {
     /// The marker each folded object held when a merge folded it, which its
     /// forwarding stub answers for, and the sum of those a survivor took in.
     marker_carried: BTreeMap<ObjectId, u64>,
+    /// The end of the chain of each merge that would have closed a loop. The merge
+    /// is not applied, and everything under that end is read from the store.
+    merge_damage: BTreeSet<ObjectId>,
     /// Where in the log the event that folded each object into another sits. A merge
     /// renumbers the writes of a key and moves a folded thing's writes under its survivor,
     /// so the entries of a thing's history cannot be rebuilt from the writes' own events
@@ -1160,6 +1163,9 @@ impl State {
         let numbered = counted.is_some();
         // A redirect that closes a loop would make `survivor` spin forever.
         if self.survivor(survivor) == self.survivor(folded) {
+            // The merge is damage in the store: no verb makes one. The end of the
+            // chain is marked, and every read under it is the store's to answer.
+            self.merge_damage.insert(self.survivor(folded).clone());
             return;
         }
         // **The survivor is the end of its own chain.** A mark that folds into a thing
@@ -1332,6 +1338,18 @@ impl State {
                         .get(folded)
                         .is_some_and(|body| body.kind.0 == role)
                 })
+    }
+
+    /// **Whether a merge the log holds closed a loop on the thing's chain**: damage
+    /// a person repairs, which only the store answers as such.
+    pub fn in_merge_damage(&self, object: &ObjectId) -> bool {
+        self.merge_damage.contains(self.survivor(object))
+    }
+
+    /// **Whether a read of the object goes to the store**: it holds a lease the State
+    /// does not hold, or a merge loop damaged its chain.
+    pub fn reads_from_the_store(&self, object: &ObjectId) -> bool {
+        self.holds_a_lease(object) || self.in_merge_damage(object)
     }
 
     /// **The spellings an object answers to now**, in order.

@@ -50,6 +50,27 @@ fn a_chain_of_merges_declines_nothing() {
     assert_eq!(state.declined_among(None), ids(&[]));
 }
 
+/// **A merge that closes a loop declines everything under the end of its chain**: a
+/// store whose merge rows loop is damage a person repairs, and only the store
+/// answers a read of it as that. A thing no loop touches is not declined.
+#[test]
+fn a_merge_loop_sends_the_reads_it_touches_to_the_store() {
+    let state = state_of(
+        &[
+            ("person", "person:homer"),
+            ("person", "person:apu"),
+            ("person", "person:marge"),
+        ],
+        &[
+            ("person:apu", "person:homer"),
+            ("person:homer", "person:apu"),
+        ],
+    );
+    assert!(state.reads_from_the_store(&object("person:homer")));
+    assert!(state.reads_from_the_store(&object("person:apu")));
+    assert!(!state.reads_from_the_store(&object("person:marge")));
+}
+
 /// **A role merged twice into one thing declines that survivor**: a thing a role was
 /// folded into holds the lease the role held, so the store reads it until the
 /// heartbeat is read from the State. The roles are folded away and decline nothing.

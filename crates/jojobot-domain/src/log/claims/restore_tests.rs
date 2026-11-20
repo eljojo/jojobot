@@ -110,6 +110,12 @@ fn events() -> Vec<ClaimEvent> {
             folded: object("gamma"),
             survivor: object("alpha"),
         },
+        // A merge that would close a loop on that chain: damage the State marks and leaves
+        // unapplied.
+        ClaimEvent::ObjectRedirected {
+            folded: object("alpha"),
+            survivor: object("gamma"),
+        },
         // A child of alpha, with a claim of its own that carries a number under alpha, which
         // numbers its members by that key: a seat held, and one issued.
         ClaimEvent::ObjectCreated {

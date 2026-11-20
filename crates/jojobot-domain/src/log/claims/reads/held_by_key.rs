@@ -53,7 +53,7 @@ impl State {
     /// A holder query leaves them to the store.
     pub fn declined_among(&self, kind: Option<EntityKind>) -> Vec<EntityId> {
         self.browse(kind)
-            .filter(|(object, _)| self.holds_a_lease(object))
+            .filter(|(object, _)| self.reads_from_the_store(object))
             .map(|(_, handle)| EntityId(handle.to_string()))
             .collect()
     }

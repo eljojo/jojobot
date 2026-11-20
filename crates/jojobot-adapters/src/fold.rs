@@ -455,7 +455,7 @@ impl Folded {
         self.claims(|state| {
             let entity = state.stored_entity_named(id)?;
             let object = state.stored_object_named(&entity.id)?;
-            if state.holds_a_lease(object) {
+            if state.reads_from_the_store(object) {
                 return None;
             }
             read(state, &entity, &state.declared_types_shared())
@@ -598,7 +598,9 @@ impl Memory for Folded {
             }
             let object = state.resolve(&found.id.0)?;
             // A role's holder is logged; its lease moment changes on unlogged heartbeats.
-            if state.holds_a_lease(object) && key != jojobot_domain::session::ROLE_HOLDER {
+            if (state.holds_a_lease(object) && key != jojobot_domain::session::ROLE_HOLDER)
+                || state.in_merge_damage(object)
+            {
                 return None;
             }
             Some(
