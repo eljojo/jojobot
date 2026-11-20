@@ -409,6 +409,15 @@ pub async fn fill_memory(folded: &Folded, indexed: &IndexedMemory) {
 /// **The fold's fill**: the read of the kinds the store declares.
 async fn fill_fold(folded: &Folded) {
     let filling = std::time::Instant::now();
+    // **The renewals the heartbeat home holds are laid over the State first**: a renewal is
+    // no event, and a fill reads nothing from the store.
+    if let Err(e) = folded.load_leases().await {
+        tracing::warn!(
+            error = %e,
+            "the heartbeat home could not be read, so every memory read goes to the store \
+             until a write through this process fills the fold again"
+        );
+    }
     match folded.rebuild().await {
         Ok(things) => tracing::info!(
             things,
@@ -1178,6 +1187,16 @@ pub async fn boot_store_observed(
             tracing::error!("{line}");
             anyhow::bail!("{line}");
         }
+    }
+
+    // **The renewals the heartbeat home holds go over the State the import filled**: a
+    // boot whose import was owed filled the fold before the State held any claim.
+    if !import_done && let Err(e) = folded.load_leases().await {
+        tracing::warn!(
+            error = %e,
+            "the heartbeat home could not be read, so every memory read goes to the store \
+             until a write through this process fills the fold again"
+        );
     }
 
     // **Startup writes use the imported State and emit their own events.** The

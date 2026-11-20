@@ -74,6 +74,11 @@ pub struct Folded {
     ///
     /// [`write_summary`]: Memory::write_summary
     generation: Arc<AtomicU64>,
+    /// **Set when a renewal the heartbeat home holds could not be read into the State**,
+    /// so the next fill reads the home again. A fill reads nothing from the store, so
+    /// the boot lays the renewals over the State with [`load_leases`](Folded::load_leases)
+    /// and only a read that failed asks the fill to.
+    leases_stale: Arc<AtomicBool>,
 }
 
 /// **Why a refresh got no answer from the claims State.**
@@ -96,6 +101,7 @@ impl Folded {
             writer: crate::writer::Writer::default(),
             inner,
             filled: Arc::new(AtomicBool::new(false)),
+            leases_stale: Arc::new(AtomicBool::new(false)),
             wanted: Arc::new(AtomicBool::new(false)),
             before_the_import: Arc::new(AtomicBool::new(false)),
             generation: Arc::new(AtomicU64::new(0)),
@@ -190,9 +196,47 @@ impl Folded {
             .await
     }
 
+    /// **Lay the renewals the heartbeat home holds over the State**, as the boot does once
+    /// the State holds the log. A renewal is no event (rule 743), so a State built from
+    /// the log serves every role at the moment of its claim until this runs. A read of
+    /// the home that fails leaves the fold unfilled, so every read goes to the store,
+    /// which lays the home over the claim, and the next fill reads the home again.
+    pub async fn load_leases(&self) -> Result<(), MemoryError> {
+        let this = self.clone();
+        self.writer
+            .run(async move { this.load_leases_in_the_job().await })
+            .await
+    }
+
+    async fn load_leases_in_the_job(&self) -> Result<(), MemoryError> {
+        match crate::writer::sql::reading(Box::pin(self.inner.lease_renewals(None))).await {
+            Ok(renewals) => {
+                let _ = self.claims(|state| {
+                    state.load_leases(
+                        renewals
+                            .iter()
+                            .map(|r| (r.role.as_str(), r.moment.as_str(), r.kept_at, r.changed_at)),
+                    )
+                });
+                self.leases_stale.store(false, Ordering::SeqCst);
+                Ok(())
+            }
+            Err(unread) => {
+                self.leases_stale.store(true, Ordering::SeqCst);
+                self.filled.store(false, Ordering::SeqCst);
+                self.generation.fetch_add(1, Ordering::SeqCst);
+                Err(unread)
+            }
+        }
+    }
+
     /// The fill behind [`rebuild`](Folded::rebuild), for a caller that already runs in
-    /// the writer task. It reads nothing from the store.
+    /// the writer task. It reads nothing from the store, unless a read of the heartbeat
+    /// home failed and its renewals are still owed to the State.
     async fn fill(&self) -> Result<usize, MemoryError> {
+        if self.leases_stale.load(Ordering::SeqCst) {
+            self.load_leases_in_the_job().await?;
+        }
         let held = self
             .claims(|state| state.stored_listing().len())
             .unwrap_or(0);
@@ -242,6 +286,7 @@ impl Folded {
                 // State leaves it: every read goes to the store, which holds the
                 // renewal, and the next write fills the fold again with the renewals
                 // laid over it.
+                self.leases_stale.store(true, Ordering::SeqCst);
                 self.filled.store(false, Ordering::SeqCst);
                 self.generation.fetch_add(1, Ordering::SeqCst);
                 Err(unread)
