@@ -213,7 +213,9 @@ impl DoltMemory {
     ) -> Result<Origin, MemoryError> {
         let row = sqlx::query(
             "SELECT w.written_at, w.session, w.bot, w.app_stamp,
-                    (SELECT s.bot FROM session s WHERE s.id = w.session) AS run_bot
+                    (SELECT s.bot FROM session s WHERE s.sid = w.session
+                     ORDER BY (s.state = 'active') DESC, s.started_at DESC, s.id ASC
+                     LIMIT 1) AS run_bot
              FROM fact_write w WHERE w.entity = ? AND w.fact_id = ? AND w.ordinal = ?",
         )
         .bind(home.as_str())
