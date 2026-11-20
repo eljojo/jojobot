@@ -208,9 +208,29 @@ async fn merge_versions_folded_reads_match_the_store() {
             }
         }};
     }
+    // **The fields are the store's, and the version is never lower**: the store counts a
+    // folded handle's writes again after a merge and its version can fall, which a cache
+    // key must not do, so the State keeps what the folded thing held.
+    macro_rules! versioned {
+        () => {{
+            let actual = folded.fields_versioned(&gone).await;
+            let expected = store.fields_versioned(&gone).await;
+            let held = match (&actual, &expected) {
+                (Ok((state_fields, state)), Ok((store_fields, stored))) => {
+                    state_fields == store_fields && state >= stored
+                }
+                _ => format!("{actual:?}") == format!("{expected:?}"),
+            };
+            if !held {
+                differences.push(format!(
+                    "fields_versioned: State {actual:?}; store {expected:?}"
+                ));
+            }
+        }};
+    }
     same!(recall);
     same!(fields);
-    same!(fields_versioned);
+    versioned!();
     same!(field_ages);
     same!(entity_history);
     same!(claim_histories);
@@ -235,6 +255,6 @@ async fn merge_versions_folded_reads_match_the_store() {
         .written()
         .expect("accepted");
     same!(field_ages);
-    same!(fields_versioned);
+    versioned!();
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }

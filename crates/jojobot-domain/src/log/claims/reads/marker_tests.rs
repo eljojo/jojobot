@@ -201,10 +201,58 @@ fn the_marker_does_not_fall_when_a_merge_leaves_two_claims_one_label() {
             merging("work:beta", "work:alpha", &moved),
         ));
         let after = state.write_marker(&object("work:alpha"));
-        // alpha: row 1 + claim writes 3; beta: claim writes 1. The row of the
-        // folded thing is filed under it, and the store counts it for that thing.
+        // alpha: row 1 + claim writes 3; beta: row 1 + claim writes 1. After the
+        // merge alpha counts both claims and its row, and carries beta's marker of 2.
         assert_eq!(before, 4, "{moved:?}");
-        assert_eq!(after, 5, "{moved:?}: both claims and the survivor's row");
+        assert_eq!(
+            after, 7,
+            "{moved:?}: both claims, its row and the marker carried"
+        );
         assert!(after >= before);
     }
+}
+
+/// **The marker of the folded handle never falls across a merge either**: the
+/// forwarding stub holds what the folded thing held, its claim writes included,
+/// so a slower read made before the merge cannot beat the stub's answer. The
+/// survivor never falls with it.
+#[test]
+fn the_marker_of_the_folded_handle_does_not_fall_when_several_claim_writes_are_merged() {
+    let mut state = State::default();
+    let row_revised = || ClaimEvent::ObjectRevised {
+        object: object("work:beta"),
+        body: body("work", "work:beta"),
+    };
+    for event in [
+        made("work:alpha"),
+        made("work:beta"),
+        row_revised(),
+        row_revised(),
+        row_revised(),
+        created("r1", claim("f1", "work:beta", "b", 3)),
+        revised("r1", "work:beta", "b2"),
+        revised("r1", "work:beta", "b3"),
+        revised("r1", "work:beta", "b4"),
+        created("r2", claim("f1", "work:alpha", "a", 3)),
+    ] {
+        state.apply(&stamped(None, None, event));
+    }
+    let folded_before = state.write_marker(&object("work:beta"));
+    let survivor_before = state.write_marker(&object("work:alpha"));
+    state.apply(&stamped(
+        None,
+        None,
+        merging("work:beta", "work:alpha", &[("r1", "f2")]),
+    ));
+    let folded_after = state.write_marker(&object("work:beta"));
+    let survivor_after = state.write_marker(&object("work:alpha"));
+    assert!(
+        folded_after >= folded_before,
+        "the folded handle fell from {folded_before} to {folded_after}"
+    );
+    assert!(
+        survivor_after >= survivor_before.max(folded_before),
+        "the survivor holds less than the folded thing did: {survivor_before} and \
+         {folded_before} then {survivor_after}"
+    );
 }

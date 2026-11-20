@@ -567,14 +567,19 @@ impl State {
     }
 
     /// **The marker of the writes behind a thing's fields**: how many writes of
-    /// its claims and of its own row it holds, folded things included. It only
-    /// grows, so a slower read of an earlier state cannot beat one already
-    /// answering for a later state. A lease renewal is a heartbeat kept off the
-    /// log and adds none.
+    /// its claims and of its own row it holds, folded things included, and the
+    /// marker each thing folded into it held when it was folded. It only grows,
+    /// so a slower read of an earlier state cannot beat one already answering
+    /// for a later state, across a merge as well. A lease renewal is a heartbeat
+    /// kept off the log and adds none.
     pub fn write_marker(&self, subject: &ObjectId) -> u64 {
+        let carried = self.marker_carried.get(subject).copied().unwrap_or(0);
         if self.redirects.contains_key(subject) {
-            return (self.own_entity_versions(subject).len() + self.own_observed(subject).len())
-                as u64;
+            // **The stub answers for what the thing held when it was folded**, so a
+            // read made before the merge never outranks it.
+            return carried
+                + (self.own_entity_versions(subject).len() + self.own_observed(subject).len())
+                    as u64;
         }
         let subject = self.survivor(subject);
         let claim_writes: usize = self
@@ -582,8 +587,10 @@ impl State {
             .into_iter()
             .map(|record| self.claim_history(record).len())
             .sum();
-        (claim_writes + self.own_entity_versions(subject).len() + self.own_observed(subject).len())
-            as u64
+        carried
+            + (claim_writes
+                + self.own_entity_versions(subject).len()
+                + self.own_observed(subject).len()) as u64
     }
 
     /// Whether the original row's forwarding chain passes through `target`.
