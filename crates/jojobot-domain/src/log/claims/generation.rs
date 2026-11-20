@@ -88,12 +88,10 @@ impl State {
                 _ => {}
             }
         }
-        // **A writer that numbered its own act has done it**: its batch carries
-        // the write of the generation, and a second number would name the same spec
-        // twice. The writers that still work the number out themselves are met here
-        // until they leave the work to this function.
-        // TEMPORARY(9.3.5) `q-935-merge-admission-in-the-one-writer`:
-        // the skip goes when the last verb leaves its numbering to this function.
+        // **A batch that carries its own number is not numbered again.** A writer
+        // that numbers at admission, so the rows it writes carry the number, puts the
+        // write of the generation in its batch, and a second number would name the
+        // same spec twice. The spec keys alone cannot show that the batch has one.
         let numbered: Vec<&ObjectId> = pending
             .iter()
             .filter_map(|event| match event {
