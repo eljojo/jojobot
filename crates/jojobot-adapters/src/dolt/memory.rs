@@ -5183,6 +5183,19 @@ impl Memory for DoltMemory {
         handle: &EntityId,
         patch: EntityPatch,
     ) -> Result<Guarded<Entity>, MemoryError> {
+        validate_write_subject_in(&self.own_kinds().await?, handle)?;
+        if let Some(done) = self.update_supplied(handle, &patch, None).await? {
+            return Ok(match done {
+                Guarded::Written((entity, _)) => Guarded::Written(entity),
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => Guarded::Blocked {
+                    attempted,
+                    candidates,
+                },
+            });
+        }
         self.update_on_the_log(handle, patch).await
     }
 
@@ -5200,6 +5213,27 @@ impl Memory for DoltMemory {
             )));
         }
         validate_new_fact_in(&self.own_kinds().await?, &claim)?;
+        if patch != EntityPatch::default()
+            && let Some(done) = self
+                .update_supplied(handle, &patch, Some(claim.clone()))
+                .await?
+        {
+            return Ok(match done {
+                Guarded::Written((entity, Some(fact))) => Guarded::Written((entity, fact)),
+                Guarded::Written((_, None)) => {
+                    return Err(MemoryError::Store(
+                        "the claim of a supplied edit was not written".to_string(),
+                    ));
+                }
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => Guarded::Blocked {
+                    attempted,
+                    candidates,
+                },
+            });
+        }
         // **One transaction for both writes.** A refusal or a block of the claim
         // returns before the commit, so the edit is never stored without it.
         let mut tx = self.pool.begin().await.map_err(store)?;

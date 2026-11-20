@@ -302,6 +302,82 @@ pub fn prepare_update_entity(
     ))
 }
 
+/// **An edit of a supplied record's name and aliases, decided** (rule 508): the
+/// operator's keys to store under the overlay, and the record as it reads after.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverlayEdit {
+    /// The overlay's keys the edit sets, to be stored as one claim's settings.
+    pub fields: std::collections::BTreeMap<String, String>,
+    /// What the edit set, in words, for the claim that carries it.
+    pub what: &'static str,
+    /// The record as it reads after the edit.
+    pub after: memory::Entity,
+}
+
+/// **Decide an edit of a record the build supplies.** `None` when the handle is no
+/// supplied record, and the caller edits it as any stored thing. A name or aliases
+/// face the screen a rename of a stored thing faces; a source or crm, or an edit
+/// that sets neither name nor aliases, is blocked naming the record. Nothing is
+/// written here.
+pub fn prepare_overlay_edit(
+    state: &State,
+    handle: &str,
+    patch: &memory::EntityPatch,
+) -> Result<Option<OverlayEdit>, EntityRefusal> {
+    let Some(object) = named(state, handle, false).filter(|o| o.0.starts_with(SUPPLY_PREFIX))
+    else {
+        return Ok(None);
+    };
+    let Some((bare, held)) = state.supplied_row(object) else {
+        return Ok(None);
+    };
+    let blocked = |attempted: &str| EntityRefusal::Blocked {
+        attempted: attempted.to_string(),
+        candidates: vec![EntityMatch {
+            handle: bare.id.clone(),
+            kind: bare.kind,
+            name: bare.name.clone(),
+            source: bare.source.clone(),
+            reason: memory::guard::MatchReason::ExactHandle,
+            told_apart_by: None,
+        }],
+    };
+    if patch.name.is_none() && patch.aliases.is_none()
+        || patch.source.is_some()
+        || patch.crm.is_some()
+    {
+        return Err(blocked(handle));
+    }
+    if let Some(name) = &patch.name {
+        memory::validate_field("name", name).map_err(EntityRefusal::Invalid)?;
+    }
+    if let Some(aliases) = &patch.aliases {
+        memory::validate_aliases(aliases).map_err(EntityRefusal::Invalid)?;
+    }
+    let current = memory::owned::overlaid(&bare, &held);
+    if let memory::guard::Decision::Block(candidates) =
+        memory::screen_entity_patch(&current, patch, &screened(state))
+    {
+        return Err(EntityRefusal::Blocked {
+            attempted: handle.to_string(),
+            candidates,
+        });
+    }
+    let fields = memory::owned::overlay_fields(patch.name.as_deref(), patch.aliases.as_deref());
+    let mut merged = held;
+    merged.extend(fields.clone());
+    let what = match (patch.name.is_some(), patch.aliases.is_some()) {
+        (true, true) => "name and aliases",
+        (true, false) => "name",
+        _ => "aliases",
+    };
+    Ok(Some(OverlayEdit {
+        fields,
+        what,
+        after: memory::owned::overlaid(&bare, &merged),
+    }))
+}
+
 /// **Every thing a new label is screened against**: the listing, with the
 /// operator's name and aliases laid over each record the build supplies, so the
 /// screen sees the names a read shows.
@@ -457,6 +533,8 @@ pub fn prepare_set_prose(
         found => found?,
     };
     held_by_another_app(&found, &request.actor)?;
+    memory::owned::guard_extension(state.supplied_prose(&found.object), &request.prose)
+        .map_err(EntityRefusal::Invalid)?;
     let stored = memory::normalize_prose(&request.prose);
     let mut body = found.body.clone();
     body.metadata.insert(PROSE.into(), stored.clone());

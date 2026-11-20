@@ -13,7 +13,7 @@ use jiff::Timestamp;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::claims::entity_write::{
     ArchiveRequest, EntityRefusal, ProseRequest, entity_named, prepare_add_entity, prepare_archive,
-    prepare_restore, prepare_set_prose, prepare_update_entity,
+    prepare_overlay_edit, prepare_restore, prepare_set_prose, prepare_update_entity,
 };
 use jojobot_domain::log::claims::import::live;
 use jojobot_domain::log::claims::job::current_actor;
@@ -151,6 +151,57 @@ impl DoltMemory {
     ) -> Result<Entity, MemoryError> {
         seam.read_claims(|state| entity_named(state, handle.as_str()))
             .map_err(EntityRefusal::error)
+    }
+
+    /// **An edit of a record the build supplies**, which is the operator's name and
+    /// aliases stored as one claim's settings on the record (rule 508). `None` when
+    /// the handle is no supplied record, so the caller edits it as a stored thing.
+    /// `claim` is the claim the caller writes with the edit, which carries the
+    /// settings; without one the edit writes a claim of its own.
+    pub(super) async fn update_supplied(
+        &self,
+        handle: &EntityId,
+        patch: &EntityPatch,
+        claim: Option<NewFact>,
+    ) -> Result<Option<Guarded<(Entity, Option<Fact>)>>, MemoryError> {
+        let seam = self.entity_seam().await?;
+        let edit =
+            match seam.read_claims(|state| prepare_overlay_edit(state, handle.as_str(), patch)) {
+                Ok(None) => return Ok(None),
+                Ok(Some(edit)) => edit,
+                Err(EntityRefusal::Blocked {
+                    attempted,
+                    candidates,
+                }) => {
+                    return Ok(Some(Guarded::Blocked {
+                        attempted: EntityId(attempted),
+                        candidates,
+                    }));
+                }
+                Err(refused) => return Err(refused.error()),
+            };
+        let carried = claim.is_some();
+        let mut claim = claim.unwrap_or_else(|| {
+            let mut fact = NewFact::about(
+                handle.clone(),
+                format!("Set the {} of this record.", edit.what),
+                self.clock.today_in(&jiff::tz::TimeZone::UTC),
+            );
+            fact.session = patch.session.clone();
+            fact
+        });
+        claim.sets.extend(edit.fields.keys().cloned());
+        claim.fields.extend(edit.fields);
+        Ok(Some(match self.capture_companion(claim).await? {
+            Guarded::Written(fact) => Guarded::Written((edit.after, carried.then_some(fact))),
+            Guarded::Blocked {
+                attempted,
+                candidates,
+            } => Guarded::Blocked {
+                attempted,
+                candidates,
+            },
+        }))
     }
 
     pub(super) async fn update_on_the_log(

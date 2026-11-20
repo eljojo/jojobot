@@ -89,6 +89,26 @@ impl State {
         rows.into_iter().next()
     }
 
+    /// **A supplied record as the build ships it**, with no overlay laid over it,
+    /// and the keys the overlay is stored under as the State holds them.
+    pub(super) fn supplied_row(
+        &self,
+        object: &ObjectId,
+    ) -> Option<(memory::Entity, BTreeMap<String, String>)> {
+        let body = self.objects.get(object)?;
+        let bare = self.entity_row(body, self.own_handle_of(object)?)?;
+        let held = self
+            .held_fields
+            .things
+            .get(object)
+            .into_iter()
+            .flat_map(|held| held.keys.iter())
+            .filter(|(key, _)| memory::owned::is_overlay_key(key))
+            .map(|(key, held)| (key.clone(), held.value.clone()))
+            .collect();
+        Some((bare, held))
+    }
+
     /// **The operator's name and aliases laid over a supplied record** (rule 498),
     /// the one place they are: a thing under a supply identity reads the keys the
     /// overlay is stored under. Any other row is returned as it is.

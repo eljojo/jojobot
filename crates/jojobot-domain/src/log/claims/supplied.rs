@@ -287,4 +287,185 @@ mod tests {
         assert!(doc.facts.is_empty(), "defaults are not caller claims");
         assert!(reconcile(&state, &supplied, jiff::civil::date(2026, 4, 2)).is_empty());
     }
+
+    fn loops() -> (EntityId, Provisions) {
+        crate::memory::kinds::load_shipped();
+        let handle = EntityId("view:loops".into());
+        let supplied = Provisions::new(vec![Provision::record(
+            Entity {
+                id: handle.clone(),
+                kind: EntityKind::VIEW,
+                name: "Loops".into(),
+                source: "shipped".into(),
+                aliases: vec![],
+                folded_names: vec![],
+                parent: None,
+                boot: Default::default(),
+                badge: None,
+                archived: None,
+                merged_into: None,
+                crm: None,
+            },
+            BTreeMap::from([("description".into(), "cadence".into())]),
+        )]);
+        (handle, supplied)
+    }
+
+    fn the_day() -> Date {
+        jiff::civil::date(2026, 4, 1)
+    }
+
+    /// **An edit of a supplied record names the operator's keys and the record
+    /// after them, and writes nothing.** A source, an edit with no name, and a
+    /// handle nothing supplies each take their own answer.
+    #[test]
+    fn an_edit_of_a_supplied_record_decides_the_overlay() {
+        use crate::log::claims::entity_write::{EntityRefusal, prepare_overlay_edit};
+        use crate::memory::EntityPatch;
+        let (handle, supplied) = loops();
+        let state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
+        let patch = EntityPatch {
+            name: Some("Weekly rounds".into()),
+            aliases: Some(vec!["Rounds".into()]),
+            ..Default::default()
+        };
+        let edit = prepare_overlay_edit(&state, handle.as_str(), &patch)
+            .expect("a decision")
+            .expect("a supplied record");
+        assert_eq!(edit.after.name, "Weekly rounds");
+        assert_eq!(edit.after.aliases, vec!["Rounds".to_string()]);
+        assert_eq!(edit.after.source, "shipped", "the source stays the build's");
+        assert_eq!(edit.what, "name and aliases");
+        assert!(
+            edit.fields
+                .keys()
+                .all(|key| crate::memory::owned::is_overlay_key(key))
+        );
+        let source = EntityPatch {
+            source: Some("mine".into()),
+            ..patch.clone()
+        };
+        assert!(matches!(
+            prepare_overlay_edit(&state, handle.as_str(), &source),
+            Err(EntityRefusal::Blocked { ref candidates, .. }) if candidates[0].handle == handle
+        ));
+        assert!(matches!(
+            prepare_overlay_edit(&state, handle.as_str(), &EntityPatch::default()),
+            Err(EntityRefusal::Blocked { .. })
+        ));
+        assert!(matches!(
+            prepare_overlay_edit(&state, "person:milhouse", &patch),
+            Ok(None)
+        ));
+    }
+
+    /// **The operator's overlay is read by one place and a boot never writes over
+    /// it.** Once the overlay's keys are written on the record, the listing serves
+    /// the operator's name, the fields hide the keys, and a later boot that
+    /// supplies another name leaves the overlay on top.
+    #[test]
+    fn the_overlay_reads_through_the_listing_and_survives_a_boot() {
+        let (handle, supplied) = loops();
+        let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
+        let identity = import::supply_identity("view:loops");
+        let mut claim = state
+            .record(&defaults_record(&identity))
+            .expect("the defaults record")
+            .claim
+            .clone();
+        claim.content = "Set the name of this record.".into();
+        claim.label = "f1".into();
+        let record = RecordId(format!("{}/f1", identity.0));
+        state.apply(&event(ClaimEvent::RecordCreated {
+            record: record.clone(),
+            claim,
+        }));
+        let key = KeyId(crate::memory::owned::OVERLAY_NAME.into());
+        let ordinal = state.next_ordinal(&identity, &key);
+        state.apply(&event(ClaimEvent::FieldWritten {
+            record,
+            subject: identity.clone(),
+            ordinal,
+            key,
+            class: WriteClass::Sets,
+            write: FieldValue::Set("Weekly rounds".into()),
+            targets: vec![],
+        }));
+        let served = |state: &State| {
+            state
+                .listing()
+                .into_iter()
+                .find(|row| row.id == handle)
+                .map(|row| row.name)
+        };
+        assert_eq!(served(&state).as_deref(), Some("Weekly rounds"));
+        let doc = state.document_scan(&identity, &[]).expect("a document");
+        assert!(
+            doc.fields
+                .keys()
+                .all(|key| !crate::memory::owned::is_overlay_key(key)),
+            "a reader never sees the overlay's keys: {:?}",
+            doc.fields
+        );
+        let renamed = Provisions::new(
+            supplied
+                .records()
+                .map(|(entity, fields)| {
+                    Provision::record(
+                        Entity {
+                            name: "Loops, renamed".into(),
+                            ..entity.clone()
+                        },
+                        fields.clone(),
+                    )
+                })
+                .collect(),
+        );
+        for next in reconcile(&state, &renamed, jiff::civil::date(2026, 4, 2)) {
+            state.apply(&next);
+        }
+        assert_eq!(served(&state).as_deref(), Some("Weekly rounds"));
+    }
+
+    /// **A page of the operator's own that repeats what the build ships is
+    /// refused** wherever the build supplies a page.
+    #[test]
+    fn a_page_repeating_the_shipped_page_is_refused() {
+        use crate::log::claims::entity_write::{EntityRefusal, ProseRequest, prepare_set_prose};
+        use crate::log::claims::tests::{body, object};
+        let (handle, _) = loops();
+        let shipped = "Cadence of every loop.\n\nRead the board first.";
+        let supplied = Provisions::new(vec![Provision::prose(handle.clone(), shipped)]);
+        let mut state = State::default();
+        for payload in [
+            ClaimEvent::ObjectCreated {
+                object: object("k-loops"),
+                body: body("view", "Mine"),
+            },
+            ClaimEvent::AddressBound {
+                object: object("k-loops"),
+                address: handle.to_string(),
+            },
+        ] {
+            state.apply(&event(payload));
+        }
+        for next in reconcile(&state, &supplied, the_day()) {
+            state.apply(&next);
+        }
+        let request = |prose: &str| ProseRequest {
+            handle: handle.to_string(),
+            prose: prose.to_string(),
+        };
+        let repeated = prepare_set_prose(&state, &request(shipped));
+        assert!(
+            matches!(
+                repeated,
+                Err(EntityRefusal::Invalid(
+                    crate::memory::MemoryError::RepeatsShipped
+                ))
+            ),
+            "{repeated:?}"
+        );
+        assert!(prepare_set_prose(&state, &request("Mine, and different.")).is_ok());
+    }
 }
