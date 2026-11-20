@@ -48,13 +48,13 @@ const STEPS: [&str; 19] = [
     "storage-check",
     "permanent-ids",
     "due-days",
-    "search-mail",
-    "search-sessions",
     "claims-import",
     "startup-passes",
     "old-role-claims",
     "claims-reconcile",
     "search-memory",
+    "search-mail",
+    "search-sessions",
 ];
 
 #[tokio::test]
@@ -142,10 +142,12 @@ async fn a_boot_logs_the_time_of_every_step_that_touches_the_store() {
             "{step} ran before the claims import finished:\n{text}"
         );
     }
-    assert!(
-        at("claims-reconcile") < at("search-memory"),
-        "the search scan ran before the import finished:\n{text}"
-    );
+    for step in ["search-memory", "search-mail", "search-sessions"] {
+        assert!(
+            at("claims-reconcile") < at(step),
+            "the {step} fill ran before the import finished:\n{text}"
+        );
+    }
 
     // **And the corpus is filled**: the step line is logged whether the scan worked
     // or not, so the case reads the scan's own line and the absence of the warning.

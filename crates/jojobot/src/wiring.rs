@@ -443,6 +443,48 @@ async fn fill_search(indexed: &IndexedMemory) {
     }
 }
 
+/// **The mail search index's fill**: one full read of the board. A mention in a message
+/// is rendered from the claims State, so it runs once the ledgers are open and, on a
+/// store whose import is owed, once the import has run: before that the State cannot
+/// answer and the read fails.
+///
+/// A failed board read is not fatal, exactly as a failed doc scan is not: the store is
+/// the truth, the memory half is untouched, and `search` reports the gap in every
+/// answer rather than passing it off as "nothing matched". Refusing to start over a
+/// projection is worse than a thin one that admits what it is.
+async fn fill_mail_search(mail_index: &IndexedMailboxes) {
+    match timed("search-mail", mail_index.rebuild()).await {
+        Ok(messages) => tracing::info!(messages, "search: mail indexed from a full board read"),
+        Err(e) => tracing::warn!(
+            error = %e,
+            "MAIL SEARCH DEGRADED — the boot board read failed, so `search` starts with no \
+             messages at all and says so (mail.searched: false). It does NOT stay that way: any \
+             message this process posts or delivers is indexed as it goes, and from the first \
+             one `search` reports partial coverage — real hits, with anything older than this \
+             process missing. The mailbox verbs are unaffected; restart once the board reads to \
+             get the whole store back."
+        ),
+    }
+}
+
+/// **The session search index's fill**: a bot's own runs, owner-scoped when a query asks,
+/// so every bot's runs are indexed and each caller is served only its own. It runs
+/// where the mail fill runs, for the same reason.
+async fn fill_session_search(sessions_indexed: &IndexedSessions) {
+    match timed("search-sessions", sessions_indexed.rebuild()).await {
+        Ok(count) => tracing::info!(
+            sessions = count,
+            "search: sessions indexed from a full read"
+        ),
+        Err(e) => tracing::warn!(
+            error = %e,
+            "SESSION SEARCH DEGRADED — the boot read of the runs failed, so `search` starts with \
+             no session hits. Any run this process refreshes is indexed as it goes; restart once \
+             the store reads to get the rest back."
+        ),
+    }
+}
+
 /// **Name the records the store already holds over the ceiling**, from the scan
 /// the boot just indexed: no second read of the store. The write refusal keeps a
 /// new record from exceeding one answer and nothing else finds the ones that
@@ -1042,26 +1084,10 @@ pub async fn boot_store_observed(
              wrong; every read stays correct and only slower until then."
         ),
     }
-    // Mail goes into the SAME index — one front door, one ranked list — so the
-    // mailbox store gets the same decorator treatment Memory's does: every verb
-    // that changes a message re-indexes it, and boot loads the board once.
-    //
-    // A failed board read is not fatal, exactly as a failed doc scan is not: the
-    // store is the truth, the memory half is untouched, and `search` reports the
-    // gap in every answer rather than passing it off as "nothing matched".
-    // Refusing to start over a projection is worse than a thin one that admits
-    // what it is.
-    match timed("search-mail", wired.mail_index.rebuild()).await {
-        Ok(messages) => tracing::info!(messages, "search: mail indexed from a full board read"),
-        Err(e) => tracing::warn!(
-            error = %e,
-            "MAIL SEARCH DEGRADED — the boot board read failed, so `search` starts with no \
-             messages at all and says so (mail.searched: false). It does NOT stay that way: any \
-             message this process posts or delivers is indexed as it goes, and from the first \
-             one `search` reports partial coverage — real hits, with anything older than this \
-             process missing. The mailbox verbs are unaffected; restart once the board reads to \
-             get the whole store back."
-        ),
+    // Mail goes into the SAME index — one front door, one ranked list. The board is
+    // read once at boot, below or after the import (see `fill_mail_search`).
+    if import_done {
+        fill_mail_search(&wired.mail_index).await;
     }
     let mailboxes: Arc<dyn Mailboxes> = wired.mailboxes;
     // **The retrieval port holds both halves, because an answer spans both.**
@@ -1071,17 +1097,8 @@ pub async fn boot_store_observed(
     // the port is not on either of them.
     // **The third half: a bot's own runs.** Owner-scoped when a query asks, so
     // every bot's runs are indexed and each caller is served only its own.
-    match timed("search-sessions", wired.sessions_indexed.rebuild()).await {
-        Ok(count) => tracing::info!(
-            sessions = count,
-            "search: sessions indexed from a full read"
-        ),
-        Err(e) => tracing::warn!(
-            error = %e,
-            "SESSION SEARCH DEGRADED — the boot read of the runs failed, so `search` starts with \
-             no session hits. Any run this process refreshes is indexed as it goes; restart once \
-             the store reads to get the rest back."
-        ),
+    if import_done {
+        fill_session_search(&wired.sessions_indexed).await;
     }
     let search = wired.search;
 
@@ -1244,9 +1261,12 @@ pub async fn boot_store_observed(
     }
 
     // **The search index fills from the State now that the import has run.** The
-    // import opened the ledgers and the State holds every claim.
+    // import opened the ledgers and the State holds every claim. Mail and the runs fill
+    // beside it, because a mention in either is rendered from that State.
     if !import_done {
         fill_search(&indexed).await;
+        fill_mail_search(&wired.mail_index).await;
+        fill_session_search(&wired.sessions_indexed).await;
     }
 
     Ok(Booted {
