@@ -47,8 +47,7 @@ use jojobot_domain::memory::{
 /// Every write verb forwards to the store underneath, and the State holds it in the
 /// same step. Once the fold is filled, every read that reads stored rows is
 /// answered from the State. Two reads forward to the layer beneath and read no row at
-/// all: `composed_prose` and `echoed_defaults` join and compare what the build
-/// supplies. Before the first fill, and after a refresh that failed, every read
+/// all. Before the first fill, and after a refresh that failed, every read
 /// goes to the store.
 #[derive(Clone)]
 pub struct Folded {
@@ -1568,7 +1567,10 @@ impl Memory for Folded {
     /// gets the store's default, `own` trimmed. There is no stored row for the
     /// image to hold.
     async fn composed_prose(&self, entity: &EntityId, own: &str) -> Result<String, MemoryError> {
-        self.inner.composed_prose(entity, own).await
+        match self.claims(|state| state.composed_prose(entity.as_str(), own)) {
+            Ok(composed) => Ok(composed),
+            Err(_) => self.inner.composed_prose(entity, own).await,
+        }
     }
 
     /// **The change signal, answered from memory.** The number of times the
@@ -1611,16 +1613,18 @@ impl Memory for Folded {
         }
     }
 
-    /// **Forwarded, and no read of a stored row.** Only `Provisioned` beneath
-    /// this layer holds what the build ships, and the comparison is made against
-    /// that, so a default body here would answer "no echoes" for every write in
-    /// production.
+    /// **What the build ships under a thing, read from the State**: a value in the
+    /// write that equals the build's default is named. Before the first fill the
+    /// layer beneath answers.
     async fn echoed_defaults(
         &self,
         entity: &EntityId,
         fields: &BTreeMap<String, String>,
     ) -> Vec<String> {
-        self.inner.echoed_defaults(entity, fields).await
+        match self.claims(|state| state.echoed_defaults(entity.as_str(), fields)) {
+            Ok(echoed) => echoed,
+            Err(_) => self.inner.echoed_defaults(entity, fields).await,
+        }
     }
 
     /// **Held as the store answered it.** A left-over default here would be

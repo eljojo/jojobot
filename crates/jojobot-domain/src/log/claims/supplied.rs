@@ -232,6 +232,35 @@ impl State {
         }
     }
 
+    /// **What a read of the page would serve were `own` the caller's half**, joined
+    /// as a read joins it, so a writer can measure what a boot will serve.
+    pub fn composed_prose(&self, spelling: &str, own: &str) -> String {
+        match self.resolve(spelling) {
+            Some(object) if !self.supplied_prose(object).trim().is_empty() => {
+                crate::memory::owned::extended(self.supplied_prose(object), own)
+            }
+            _ => own.trim().to_string(),
+        }
+    }
+
+    /// **The keys of a write whose value is the build's default**, sorted. A value
+    /// that differs is not named.
+    pub fn echoed_defaults(
+        &self,
+        spelling: &str,
+        fields: &BTreeMap<String, String>,
+    ) -> Vec<String> {
+        let defaults = self
+            .resolve(spelling)
+            .map(|object| self.supplied_fields(object))
+            .unwrap_or_default();
+        fields
+            .iter()
+            .filter(|(key, value)| defaults.get(key.as_str()) == Some(*value))
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
     /// The build's text beneath the caller's page, read from events.
     pub fn supplied_prose(&self, subject: &ObjectId) -> &str {
         self.supplier(subject)
@@ -467,5 +496,28 @@ mod tests {
             "{repeated:?}"
         );
         assert!(prepare_set_prose(&state, &request("Mine, and different.")).is_ok());
+    }
+
+    /// **A write that repeats a shipped default names the key, and one that
+    /// differs does not.**
+    #[test]
+    fn a_default_repeated_in_a_write_is_named() {
+        let (_, supplied) = loops();
+        let state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
+        let write = |value: &str| BTreeMap::from([("description".to_string(), value.to_string())]);
+        assert_eq!(
+            state.echoed_defaults("view:loops", &write("cadence")),
+            vec!["description".to_string()]
+        );
+        assert!(
+            state
+                .echoed_defaults("view:loops", &write("other"))
+                .is_empty()
+        );
+        assert!(
+            state
+                .echoed_defaults("view:ready", &write("cadence"))
+                .is_empty()
+        );
     }
 }
