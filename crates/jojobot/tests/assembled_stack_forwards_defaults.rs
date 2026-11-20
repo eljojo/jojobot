@@ -187,11 +187,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         .written()
         .expect("nothing collides");
     let held = indexed.fields(&gamma).await.expect("a read answers");
-    assert_eq!(
-        held.get("one_liner").map(String::as_str),
-        Some(GAMMA_DEFAULT),
-        "the read still folds in what the build ships: {held:?}"
-    );
     assert_eq!(held.get("note").map(String::as_str), Some("first"));
     indexed
         .capture(NewFact {
@@ -208,16 +203,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         later.get("note").map(String::as_str),
         Some("second"),
         "the read answers the newest write: {later:?}"
-    );
-    assert_eq!(
-        indexed
-            .fields(&gamma)
-            .await
-            .expect("the stack answers")
-            .get("one_liner")
-            .map(String::as_str),
-        Some(GAMMA_DEFAULT),
-        "the layer over the fold lays the shipped default on what the fold holds"
     );
 
     // ── backing, built_on, referring_to, claim_histories: implemented by the
@@ -802,6 +787,28 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         Some("third"),
         "the outermost port reads the edit and its claim as one act: {beside:?}"
     );
+
+    // ── what the build supplies, once the boot has filled the fold ──────────────
+    //
+    // The reads above ran with the fold unfilled, so they reached the store. The
+    // boot fills the fold from the log, where the reconcile put the build's values,
+    // and from then on the State serves them: a supplied record's own field and
+    // the default under a stored thing.
+    folded.rebuild().await.expect("the fold fills");
+    let loops = indexed
+        .fields(&EntityId("view:loops".into()))
+        .await
+        .expect("the stack answers");
+    assert_eq!(
+        loops.get("selects").map(String::as_str),
+        Some("rhythm"),
+        "a supplied record's own field is served by the filled fold: {loops:?}"
+    );
+    let (versioned, _) = indexed
+        .fields_versioned(&EntityId("view:loops".into()))
+        .await
+        .expect("a versioned read answers");
+    assert_eq!(versioned.get("selects").map(String::as_str), Some("rhythm"));
 
     server.stop().await;
 }

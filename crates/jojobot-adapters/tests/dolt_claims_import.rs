@@ -766,26 +766,37 @@ async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
         .expect("the batches count")
     };
     let after_import = batches(pool.clone()).await;
+    // The import makes the identity and the binding; the first reconcile adds the
+    // build's own values (the page and the defaults) the import did not hold.
+    assert!(
+        reconcile_supply_list_once(&Writer::default(), &pool, &first, &[], &[], at(), the_day())
+            .await
+            .expect("reconcile runs")
+            > 0,
+        "the first reconcile appends the build's values"
+    );
+    let after_values = batches(pool.clone()).await;
+    assert_eq!(after_values, after_import + 1, "in one batch");
     assert_eq!(
         reconcile_supply_list_once(&Writer::default(), &pool, &first, &[], &[], at(), the_day())
             .await
             .expect("reconcile runs"),
         0,
-        "the list the import saw appends nothing"
+        "the list the log holds appends nothing"
     );
-    assert_eq!(batches(pool.clone()).await, after_import);
+    assert_eq!(batches(pool.clone()).await, after_values);
 
     let later = supplied_views(&["view:loops", "view:board"]);
-    assert_eq!(
+    assert!(
         reconcile_supply_list_once(&Writer::default(), &pool, &later, &[], &[], at(), the_day())
             .await
-            .expect("reconcile runs"),
-        2,
-        "exactly the new record's creation and binding"
+            .expect("reconcile runs")
+            >= 2,
+        "the new record's creation and binding, and its values"
     );
     assert_eq!(
         batches(pool.clone()).await,
-        after_import + 1,
+        after_values + 1,
         "in one batch"
     );
     assert_eq!(
@@ -795,7 +806,7 @@ async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
         0,
         "the same list again appends nothing"
     );
-    assert_eq!(batches(pool.clone()).await, after_import + 1);
+    assert_eq!(batches(pool.clone()).await, after_values + 1);
     let state = State::replay(logged(&pool).await.iter());
     assert_eq!(
         state.resolve("view:board"),
@@ -2261,6 +2272,13 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         IndexedMemory::with_writer(Arc::new(Mentioning::new(folded.clone())), folded.writer())
             .expect("the search index opens"),
     );
+    // The boot opens the ledgers before it fills the fold; an edit is decided over
+    // the State they hold.
+    folded
+        .writer()
+        .open_ledgers(&pool)
+        .await
+        .expect("the ledgers open");
     folded.rebuild().await.expect("the fold loads");
     indexed.rebuild().await.expect("the boot scan reads");
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
@@ -2268,21 +2286,29 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
     // **The operator names the record through the stack, as the server does**: the
     // write is logged as a claim on the record and filed in the rows under its
     // handle, and the listing reads the name back.
-    job::within(
-        job::test_job(&Actor::Operator),
-        indexed.update_entity(
-            &view,
-            EntityPatch {
-                name: Some("Weekly rounds".into()),
-                aliases: Some(vec!["rounds".into()]),
-                ..Default::default()
-            },
-        ),
-    )
-    .await
-    .expect("the operator names the view")
-    .written()
-    .expect("it lands");
+    let writer = folded.writer();
+    {
+        let (indexed, view) = (indexed.clone(), view.clone());
+        writer
+            .run_as_a_job(async move {
+                job::within(
+                    job::test_job(&Actor::Operator),
+                    indexed.update_entity(
+                        &view,
+                        EntityPatch {
+                            name: Some("Weekly rounds".into()),
+                            aliases: Some(vec!["rounds".into()]),
+                            ..Default::default()
+                        },
+                    ),
+                )
+                .await
+            })
+            .await
+            .expect("the operator names the view")
+            .written()
+            .expect("it lands");
+    }
     let named = |listed: &[Entity]| {
         listed
             .iter()
@@ -2308,18 +2334,23 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         "the control: a search finds the record by the operator's name before the write"
     );
 
-    job::within(
-        job::test_job(&Actor::Operator),
-        indexed.add_entity(NewEntity::new(
-            EntityId("person:homer".to_string()),
-            "Homer",
-            "fixture",
-        )),
-    )
-    .await
-    .expect("the unrelated entity is added")
-    .written()
-    .expect("not blocked");
+    let unrelated = indexed.clone();
+    writer
+        .run_as_a_job(async move {
+            job::within(
+                job::test_job(&Actor::Operator),
+                unrelated.add_entity(NewEntity::new(
+                    EntityId("person:homer".to_string()),
+                    "Homer",
+                    "fixture",
+                )),
+            )
+            .await
+        })
+        .await
+        .expect("the unrelated entity is added")
+        .written()
+        .expect("not blocked");
     assert!(
         found_by_name().await,
         "a search by the operator's name no longer finds the record after the unrelated write"

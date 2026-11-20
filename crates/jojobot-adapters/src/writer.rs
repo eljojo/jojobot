@@ -353,6 +353,16 @@ impl Writer {
         self.submit(Box::pin(work), true).await
     }
 
+    /// Run one operation as the writer's job, as the served surface runs a verb, for
+    /// a fixture that stands outside this crate.
+    #[cfg(any(test, feature = "testing"))]
+    pub async fn run_as_a_job<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> T {
+        self.run(work).await
+    }
+
     /// Let a fixture observe queue admission without a timer.
     #[cfg(any(test, feature = "testing"))]
     pub fn submitted_jobs(&self) -> u64 {
