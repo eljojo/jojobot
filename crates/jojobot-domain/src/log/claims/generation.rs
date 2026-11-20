@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 
-use super::{ClaimBody, ClaimEvent, FieldValue, KeyId, State};
+use super::{ClaimBody, ClaimEvent, FieldValue, KeyId, MovedRecord, MovedWrite, State};
 use crate::log::{ObjectId, RecordId};
 use crate::memory::types::DeclaredType;
 use crate::memory::{
@@ -65,6 +65,26 @@ impl State {
                     revised.insert(record, claim);
                     touch(&mut touched, self.survivor(&claim.home), record)
                 }
+                // **A merge touches the survivor's spec**: the folded request's writes
+                // join its streams. The number rides on the claim the batch made last on
+                // the survivor (the merge's own account), or on a claim of its own when
+                // the batch made none.
+                ClaimEvent::ObjectsMerged { survivor, .. } => {
+                    let survivor = self.survivor(survivor);
+                    let account = pending.iter().rev().find_map(|event| match event {
+                        ClaimEvent::RecordCreated { record, claim }
+                            if self.survivor(&claim.home) == survivor =>
+                        {
+                            Some(record.clone())
+                        }
+                        _ => None,
+                    });
+                    touch(
+                        &mut touched,
+                        survivor,
+                        &account.unwrap_or_else(|| RecordId(String::new())),
+                    )
+                }
                 _ => {}
             }
         }
@@ -101,6 +121,16 @@ impl State {
                     match event {
                         ClaimEvent::RecordCreated { record, claim } => {
                             created.insert(record, claim);
+                        }
+                        // The streams of both sides, joined in the places the event
+                        // names, are what the survivor's fold reads once it lands.
+                        ClaimEvent::ObjectsMerged {
+                            folded,
+                            survivor,
+                            records,
+                            writes,
+                        } if self.survivor(survivor) == &object => {
+                            after = self.joined_by_a_merge(&object, folded, records, writes);
                         }
                         ClaimEvent::RecordRevised { claim, .. }
                             if self.survivor(&claim.home) == &object =>
@@ -190,6 +220,45 @@ impl State {
 }
 
 impl State {
+    /// **The writes the survivor holds once a merge lands**: its own and the folded
+    /// object's, each at the place the event gives it, the folded claims under the
+    /// labels the event gives them. A tie keeps the survivor's write first, as the
+    /// interpreter's join does.
+    fn joined_by_a_merge(
+        &self,
+        survivor: &ObjectId,
+        folded: &ObjectId,
+        records: &[MovedRecord],
+        writes: &[MovedWrite],
+    ) -> Vec<KeyWrite> {
+        let mut joined = Vec::new();
+        for (is_folded, object) in [(false, survivor), (true, folded)] {
+            for (key, stream) in self.streams_of(object) {
+                for write in stream {
+                    let Some(mut held) = self.key_write(key, write) else {
+                        continue;
+                    };
+                    if let Some(moved) = writes.iter().find(|moved| {
+                        moved.record == write.record
+                            && &moved.key == key
+                            && moved.from_ordinal == write.ordinal
+                    }) {
+                        held.ordinal = moved.ordinal;
+                    }
+                    if is_folded
+                        && let Some(moved) =
+                            records.iter().find(|moved| moved.record == write.record)
+                    {
+                        held.fact = FactId(moved.label.clone());
+                    }
+                    joined.push(held);
+                }
+            }
+        }
+        joined.sort_by(|a, b| (&a.key, a.ordinal).cmp(&(&b.key, b.ordinal)));
+        joined
+    }
+
     /// **The events that write the generations `pending` makes**, ready to join
     /// the batch. A number rides on the claim that touched the request when that
     /// claim is live once the batch has landed. When the claim was taken back, the
@@ -248,9 +317,25 @@ impl State {
                     record
                 }
             };
+            // A merge in the batch moves the folded writes onto the survivor first, so the
+            // number takes the place after the highest of the joined stream.
+            let joined_top = pending
+                .iter()
+                .filter_map(|event| match event {
+                    ClaimEvent::ObjectsMerged {
+                        survivor, writes, ..
+                    } if self.survivor(survivor) == &generation.object => writes
+                        .iter()
+                        .filter(|moved| moved.key == key)
+                        .map(|moved| moved.ordinal)
+                        .max(),
+                    _ => None,
+                })
+                .max()
+                .map_or(0, |top| top + 1);
             events.push(ClaimEvent::FieldWritten {
                 record,
-                ordinal: self.next_ordinal(&generation.object, &key),
+                ordinal: self.next_ordinal(&generation.object, &key).max(joined_top),
                 subject: generation.object,
                 key: key.clone(),
                 class: WriteClass::Sets,

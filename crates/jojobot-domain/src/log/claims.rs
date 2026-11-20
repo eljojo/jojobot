@@ -1504,34 +1504,36 @@ impl State {
     }
 
     fn push_key_writes(&self, key: &KeyId, stream: &[Write], out: &mut Vec<KeyWrite>) {
-        for write in stream {
-            if !memory::reaches_the_thing(write.class) {
-                continue;
-            }
-            let Some(record) = self.records.get(&write.record) else {
-                continue;
-            };
-            out.push(KeyWrite {
-                removed: matches!(write.write, FieldValue::Removed),
-                key: key.0.clone(),
-                ordinal: write.ordinal,
-                value: match &write.write {
-                    FieldValue::Set(value) => Some(value.clone()),
-                    // A stored removal holds no value and is no blank: a blank is a
-                    // value on a list and on a view declaration key.
-                    FieldValue::Clear | FieldValue::Removed => None,
-                },
-                fact: FactId(record.claim.label.clone()),
-                status: record.claim.status,
-                provenance: record.claim.provenance,
-                standing: record.claim.standing,
-                note: record.claim.details.clone(),
-                recorded_by: record.claim.app.clone(),
-                writer: write.writer.clone(),
-                run: write.run.as_ref().map(|run| run.0.clone()),
-                written_at: write.written_at,
-            });
+        out.extend(stream.iter().filter_map(|write| self.key_write(key, write)));
+    }
+
+    /// **One write as the fold reads it**, or none when it does not reach the thing
+    /// or its claim is not held.
+    fn key_write(&self, key: &KeyId, write: &Write) -> Option<KeyWrite> {
+        if !memory::reaches_the_thing(write.class) {
+            return None;
         }
+        let record = self.records.get(&write.record)?;
+        Some(KeyWrite {
+            removed: matches!(write.write, FieldValue::Removed),
+            key: key.0.clone(),
+            ordinal: write.ordinal,
+            value: match &write.write {
+                FieldValue::Set(value) => Some(value.clone()),
+                // A stored removal holds no value and is no blank: a blank is a
+                // value on a list and on a view declaration key.
+                FieldValue::Clear | FieldValue::Removed => None,
+            },
+            fact: FactId(record.claim.label.clone()),
+            status: record.claim.status,
+            provenance: record.claim.provenance,
+            standing: record.claim.standing,
+            note: record.claim.details.clone(),
+            recorded_by: record.claim.app.clone(),
+            writer: write.writer.clone(),
+            run: write.run.as_ref().map(|run| run.0.clone()),
+            written_at: write.written_at,
+        })
     }
 
     /// **What the thing holds**: the one fold over the writes of its active

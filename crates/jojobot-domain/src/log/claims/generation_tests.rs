@@ -220,3 +220,125 @@ fn a_batch_not_applied_changes_nothing_in_the_state() {
     }
     assert_ne!(state, before);
 }
+
+/// **A merge is a batch that touches the survivor's spec**: the folded request's
+/// writes join the survivor's stream in the places the event names, and the number
+/// is one past the highest ever written on either side.
+mod merging {
+    use super::*;
+    use crate::log::claims::{KeyId, MovedRecord, MovedWrite};
+
+    /// `k1` holds `survivor_spec` under generation 1; `k2` holds `folded_spec`
+    /// under generation 1.
+    fn two_requests(survivor_spec: &str, folded_spec: &str) -> State {
+        let mut events = world();
+        events.extend(holding("r1", "f1", "k1", survivor_spec, "1"));
+        events.extend(holding("r2", "f1", "k2", folded_spec, "1"));
+        replay(&events)
+    }
+
+    /// The merge of `k2` into `k1`, with the folded claim given the label `f2` and
+    /// the folded writes placed after the survivor's, as a newer write is.
+    fn folding_k2_into_k1() -> Vec<ClaimEvent> {
+        let moved = |key: &str| MovedWrite {
+            record: record("r2"),
+            key: KeyId(key.into()),
+            from_ordinal: 1,
+            ordinal: 2,
+        };
+        vec![
+            created("r9", claim("f3", "k1", "merged", 3)),
+            ClaimEvent::ObjectsMerged {
+                folded: object("k2"),
+                survivor: object("k1"),
+                records: vec![MovedRecord {
+                    record: record("r2"),
+                    label: "f2".into(),
+                }],
+                writes: vec![moved("desired"), moved("generation")],
+            },
+        ]
+    }
+
+    #[test]
+    fn a_merge_that_changes_the_survivors_spec_makes_the_next_number() {
+        let state = two_requests("running", "stopped");
+        assert_eq!(
+            generations(&state, &folding_k2_into_k1()),
+            vec![made("k1", "r9", 2)]
+        );
+    }
+
+    #[test]
+    fn a_merge_that_leaves_the_spec_as_it_was_makes_none() {
+        let state = two_requests("running", "running");
+        assert_eq!(generations(&state, &folding_k2_into_k1()), Vec::new());
+    }
+
+    /// **The places the event names decide which write is newest.** A folded write
+    /// placed before the survivor's own leaves the survivor's spec as it was.
+    #[test]
+    fn a_folded_write_placed_before_the_survivors_leaves_the_spec_as_it_was() {
+        let state = two_requests("running", "stopped");
+        let placed = |record_id: &str, key: &str, from: u64, to: u64| MovedWrite {
+            record: record(record_id),
+            key: KeyId(key.into()),
+            from_ordinal: from,
+            ordinal: to,
+        };
+        let pending = [
+            created("r9", claim("f3", "k1", "merged", 3)),
+            ClaimEvent::ObjectsMerged {
+                folded: object("k2"),
+                survivor: object("k1"),
+                records: vec![MovedRecord {
+                    record: record("r2"),
+                    label: "f2".into(),
+                }],
+                writes: vec![
+                    placed("r2", "desired", 1, 1),
+                    placed("r1", "desired", 1, 2),
+                    placed("r2", "generation", 1, 1),
+                    placed("r1", "generation", 1, 2),
+                ],
+            },
+        ];
+        assert_eq!(generations(&state, &pending), Vec::new());
+    }
+
+    #[test]
+    fn a_merge_of_things_that_are_no_requests_makes_none() {
+        let mut events = world();
+        events.extend(holding("r1", "f1", "k1", "running", "1"));
+        events.push(created("r4", claim("f1", "k3", "a thing", 1)));
+        let state = replay(&events);
+        let pending = [ClaimEvent::ObjectsMerged {
+            folded: object("k1"),
+            survivor: object("k3"),
+            records: Vec::new(),
+            writes: Vec::new(),
+        }];
+        assert_eq!(generations(&state, &pending), Vec::new());
+    }
+
+    /// **The number is the one a replay of the batch would read**: the state that
+    /// applies the merge and the generation it was given folds to the new spec.
+    #[test]
+    fn the_number_a_merge_makes_names_the_spec_the_merged_state_folds_to() {
+        let mut state = two_requests("running", "stopped");
+        let merge = folding_k2_into_k1();
+        let numbers =
+            state.generation_events(&merge, &[], jiff::civil::date(2026, 4, 4), || record("r10"));
+        for event in merge.iter().chain(&numbers) {
+            apply(&mut state, event);
+        }
+        assert_eq!(
+            state.next_ordinal(&object("k1"), &KeyId("generation".into())),
+            4,
+            "the number takes the place after the two streams the merge joined"
+        );
+        let fields = state.fields(&object("k1"), &[]);
+        assert_eq!(fields.get("generation").map(String::as_str), Some("2"));
+        assert_eq!(fields.get("desired").map(String::as_str), Some("stopped"));
+    }
+}
