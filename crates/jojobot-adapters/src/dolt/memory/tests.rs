@@ -9,6 +9,7 @@ mod bare_merge;
 mod current_handle;
 mod held_kinds;
 mod merge_numbering;
+mod merge_plan;
 
 /// Legacy writes with no bot recover their run's writer exactly as the import does.
 #[tokio::test]

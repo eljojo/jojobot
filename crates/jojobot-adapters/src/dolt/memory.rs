@@ -1536,7 +1536,10 @@ impl DoltMemory {
                     .find(|fact| fact.id == tick.fact)
                     .cloned()
                 else {
-                    continue;
+                    return Err(MemoryError::InvalidFact(format!(
+                        "the merge places the tick {} which the folded list does not hold",
+                        tick.fact.as_str()
+                    )));
                 };
                 record.home = folded_key.clone();
                 record.subject = folded_key.clone();
@@ -1565,7 +1568,10 @@ impl DoltMemory {
                     .find(|fact| fact.id == place.fact)
                     .cloned()
                 else {
-                    continue;
+                    return Err(MemoryError::InvalidFact(format!(
+                        "the merge places the section {} which the folded document does not hold",
+                        place.fact.as_str()
+                    )));
                 };
                 // The record as it is served has its pointers in handle form; it
                 // is written back in the form it is stored in.
