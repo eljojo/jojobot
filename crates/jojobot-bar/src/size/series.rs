@@ -790,12 +790,12 @@ mod optional;
         // The counts above come from the code under test, so a wrong count would
         // agree with itself. These are counted by another method (`wc -l` less the
         // gated lines, found with `awk`): three files with no test code, and one with
-        // a gated inline module (lines 1089 to 1281) and `#[cfg(test)] mod tests;`.
+        // a gated inline module (lines 1075 to 1267) and `#[cfg(test)] mod tests;`.
         for (path, lines) in [
             ("dolt/memory/adopt.rs", 135),
             ("observe/teachings.rs", 44),
             ("observe/requests.rs", 38),
-            ("provisioned.rs", 1089),
+            ("provisioned.rs", 1075),
         ] {
             assert_eq!(now.get(&format!("{a}/{path}")), Some(&lines), "{path}");
         }
