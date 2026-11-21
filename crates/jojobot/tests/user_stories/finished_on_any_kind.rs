@@ -97,15 +97,12 @@ async fn a_project_depending_on_a_project_answers_the_ready_view() {
     };
     s.call("add_entity", project("atlas", json!({"status": "done"})))
         .await;
-    s.call(
-        "add_entity",
-        project("backyard-shed", json!({"status": "now"})),
-    )
-    .await;
+    s.call("add_entity", project("the-barn", json!({"status": "now"})))
+        .await;
     s.call(
         "add_entity",
         project(
-            "atlas-two",
+            "kitchen-floor",
             json!({"status": "next", "depends_on": "project:atlas"}),
         ),
     )
@@ -114,7 +111,7 @@ async fn a_project_depending_on_a_project_answers_the_ready_view() {
         "add_entity",
         project(
             "the-shed",
-            json!({"status": "next", "depends_on": "project:backyard-shed"}),
+            json!({"status": "next", "depends_on": "project:the-barn"}),
         ),
     )
     .await;
@@ -123,7 +120,7 @@ async fn a_project_depending_on_a_project_answers_the_ready_view() {
         .await;
     assert_eq!(
         ready.ids(),
-        ["project:atlas-two", "project:backyard-shed"],
+        ["project:kitchen-floor", "project:the-barn"],
         "{}",
         ready.raw()
     );
@@ -135,7 +132,7 @@ async fn a_project_depending_on_a_project_answers_the_ready_view() {
         .await;
     assert_eq!(
         why.json()["objects"][0]["blocked_by"],
-        json!([{"blocker": "dependency", "handle": "project:backyard-shed",
+        json!([{"blocker": "dependency", "handle": "project:the-barn",
                 "why": "unfinished"}]),
         "{}",
         why.raw()

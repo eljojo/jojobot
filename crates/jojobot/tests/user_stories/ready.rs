@@ -362,14 +362,13 @@ async fn the_ready_view_narrows_to_one_project_and_a_walk_lists_what_it_unblocks
     );
 }
 
-/// "Is Kenny ready?" asked of the man who will frame the walls. Readiness is a
-/// question about work, so the ready view turns a person away, whether the person
-/// is named as the subject or the kind asked for is people, and says to name a
-/// piece of work. The same view still answers for a piece of work, so the refusal
-/// is about what was asked and not about the view. A record's address is no
-/// subject for it either.
+/// "Is Kenny ready?" asked of the man who will frame the walls. Finished is one
+/// predicate for every kind, so the ready view answers for a person as it does
+/// for a piece of work: a person who depends on nothing is ready, whether the
+/// person is named as the subject or the kind asked for is people. The kind
+/// work still lists only work. A record's address is no subject for the view.
 #[tokio::test]
-async fn the_ready_view_turns_a_person_away_and_still_answers_for_work() {
+async fn the_ready_view_answers_for_a_person_and_for_work_and_turns_a_record_address_away() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("person:kenny", "Kenny").await;
     s.call(
@@ -382,7 +381,6 @@ async fn the_ready_view_turns_a_person_away_and_still_answers_for_work() {
     )
     .await;
 
-    // The positive the refusals rest on: a piece of work answers.
     let work = s
         .call(
             "recall",
@@ -391,29 +389,25 @@ async fn the_ready_view_turns_a_person_away_and_still_answers_for_work() {
         .await;
     assert_eq!(work.json()["objects"][0]["ready"], true, "{}", work.raw());
 
-    // A person named as the subject is refused, and the refusal names who.
+    // A person depending on nothing is ready.
     let person = s
-        .refused(
+        .call(
             "recall",
             json!({"view": "ready", "subject": "person:kenny"}),
         )
         .await;
-    assert_eq!(person.json()["fix_by"], "change", "{}", person.raw());
-    assert!(
-        person.raw().contains("person:kenny"),
-        "the refusal names the subject it turned away: {}",
+    assert_eq!(
+        person.json()["objects"][0]["ready"],
+        true,
+        "{}",
         person.raw()
     );
 
-    // A kind other than work is refused the same way, and the refusal names the
-    // kind that answers. The call that differs only in that kind is the positive:
-    // it lists the piece of work, so the refusal is about the kind and nothing
-    // else in the call.
+    // The kind person lists the person; the kind work lists only the work.
     let kind = s
-        .refused("recall", json!({"view": "ready", "kind": "person"}))
+        .call("recall", json!({"view": "ready", "kind": "person"}))
         .await;
-    assert_eq!(kind.json()["fix_by"], "change", "{}", kind.raw());
-    kind.says("work");
+    assert_eq!(kind.ids(), ["person:kenny"], "{}", kind.raw());
     let of_work = s
         .call("recall", json!({"view": "ready", "kind": "work"}))
         .await;
