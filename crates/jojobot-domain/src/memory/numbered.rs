@@ -688,14 +688,14 @@ impl Numbered {
 
 impl Reach {
     /// **The survivor's scope, when `folded` is a collection the change folds into a
-    /// survivor that numbers by the same key.**
+    /// survivor that numbers by the same key.** The survivor is the thing the change
+    /// holds, so an ancestor that numbers by the same key is not mistaken for it.
     fn survivor_of<'a>(&'a self, folded: &Numbered, change: &Change) -> Option<&'a Numbered> {
         if !change.leaves.contains(&folded.collection) {
             return None;
         }
         self.scopes.iter().find(|scope| {
             scope.key == folded.key
-                && self.chain.contains(&scope.collection)
                 && change
                     .holds
                     .iter()

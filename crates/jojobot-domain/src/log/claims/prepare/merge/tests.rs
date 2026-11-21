@@ -324,3 +324,32 @@ fn a_merge_that_breaks_numbering_and_placement_is_refused_for_the_numbering() {
         "the numbering comes first"
     );
 }
+
+/// **A collection the merge folds is its own scope even when an ancestor numbers by
+/// the same key**: the duplicate and the survivor sit under one root that numbers by
+/// `num`, the duplicate numbers a member and the survivor numbers nothing. The root
+/// is in the chain of the survivor but is not the survivor, so the duplicate's own
+/// numbering is still freed and the merge is refused.
+#[test]
+fn a_merge_into_an_unnumbered_survivor_under_a_numbering_root_frees_the_duplicates_numbers() {
+    crate::memory::kinds::load_shipped();
+    let mut events = [
+        thing("kappa", None),
+        thing("alpha", Some("kappa")),
+        thing("beta", Some("kappa")),
+        thing("gamma", Some("alpha")),
+    ]
+    .concat();
+    events.extend(holds("kappa", NUMBERS_BY, "num", false));
+    events.extend(holds("alpha", NUMBERS_BY, "num", false));
+    events.extend(holds("gamma", "num", "1", false));
+    let state = replay(&events);
+    match refused(merging(&state)) {
+        MemoryError::NumberFreed {
+            number: 1,
+            collection,
+            ..
+        } => assert_eq!(collection, "thing:alpha"),
+        other => panic!("expected NumberFreed of the duplicate's own numbering, got {other:?}"),
+    }
+}
