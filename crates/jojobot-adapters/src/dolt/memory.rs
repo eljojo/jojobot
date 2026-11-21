@@ -72,6 +72,15 @@ pub(super) enum Wearer {
     Undecidable(String),
 }
 
+/// **What a merge says when the store has no claims State to decide it over.** Every
+/// store production opens holds the writer's seam, so this is a refusal of a store
+/// no one serves from, never an unchecked merge. A cases-only build (`test` or the
+/// `testing` feature) decides such a merge over the State its rows replay to.
+#[cfg_attr(any(test, feature = "testing"), allow(dead_code))]
+fn merge_needs_the_writer_seam() -> MemoryError {
+    MemoryError::Store("a merge needs the writer's claims State, and this store has none".into())
+}
+
 /// Memory kept in the SQL store jojobot runs.
 ///
 /// Cloning shares the one pool rather than opening a second: a pool is the
@@ -1324,7 +1333,8 @@ impl DoltMemory {
 
     /// **A merge's admission, decided over the claims State** before the merge's
     /// transaction takes a connection: the kinds and the sides, a document against a
-    /// thing, the account and the guards over what the duplicate carries.
+    /// thing, the account and the guards over what the duplicate carries. See
+    /// [`merge_needs_the_writer_seam`] for a store with no State.
     async fn admit_merge(
         &self,
         folded: &EntityId,
@@ -1333,10 +1343,37 @@ impl DoltMemory {
         date: Date,
         caller: &EntityId,
     ) -> Result<Option<jojobot_domain::log::claims::MergePlan>, MemoryError> {
-        // A bare store holds no State (boot passes, seeds and direct-store cases write
-        // rows and emit nothing), so there is nothing to decide over.
+        let request = jojobot_domain::log::claims::MergeRequest {
+            folded: folded.clone(),
+            survivor: survivor.clone(),
+            reason: reason.map(str::to_string),
+            day: date,
+            caller: caller.clone(),
+        };
+        let admit = |state: &jojobot_domain::log::claims::State| {
+            jojobot_domain::log::claims::prepare_merge(state, &state.declared_types(), &request)
+                .map_err(|declined| match declined {
+                    jojobot_domain::log::claims::Declined::Refused(refused) => refused,
+                    blocked => MemoryError::Store(format!(
+                        "a merge was blocked, which no merge is: {blocked:?}"
+                    )),
+                })
+        };
         if self.claims_seam().is_err() {
-            return Ok(None);
+            // **A bare store holds no State**, and production has none: every store it
+            // opens has the seam. A cases-only build admits the merge over the State
+            // its rows replay to, so every refusal is the same one; its ids and places
+            // stay the rows', so there is no plan. Any other build refuses.
+            #[cfg(any(test, feature = "testing"))]
+            {
+                let read = self.import_rows().await?;
+                let events = jojobot_domain::log::claims::import::import(&read.rows)
+                    .map_err(|e| MemoryError::Store(e.to_string()))?;
+                admit(&jojobot_domain::log::claims::State::replay(events.iter()))?;
+                return Ok(None);
+            }
+            #[cfg(not(any(test, feature = "testing")))]
+            return Err(merge_needs_the_writer_seam());
         }
         let seam = self.open_claims_seam().await?;
         seam.settle()
@@ -1345,22 +1382,7 @@ impl DoltMemory {
         seam.settle_claims()
             .await
             .map_err(|e| MemoryError::Store(e.to_string()))?;
-        let request = jojobot_domain::log::claims::MergeRequest {
-            folded: folded.clone(),
-            survivor: survivor.clone(),
-            reason: reason.map(str::to_string),
-            day: date,
-            caller: caller.clone(),
-        };
-        match seam.read_claims(|state| {
-            jojobot_domain::log::claims::prepare_merge(state, &state.declared_types(), &request)
-        }) {
-            Ok(plan) => Ok(Some(plan)),
-            Err(jojobot_domain::log::claims::Declined::Refused(refused)) => Err(refused),
-            Err(blocked) => Err(MemoryError::Store(format!(
-                "a merge was blocked, which no merge is: {blocked:?}"
-            ))),
-        }
+        seam.read_claims(admit).map(Some)
     }
 
     /// **A merge in a transaction its caller owns.** The caller commits it only
