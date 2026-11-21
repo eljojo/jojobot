@@ -263,8 +263,8 @@ pub fn prepare_rename(
     // The row projection cannot leave a former-handle row without its badge.
     if entity.badge.is_none() {
         return Err(Declined::Refused(MemoryError::Store(format!(
-            "{} carries no badge, so its document has no id — the startup fill did not \
-             reach it",
+            "{} carries no badge, so its document has no id — every stored \
+             row holds one",
             entity.id
         ))));
     }

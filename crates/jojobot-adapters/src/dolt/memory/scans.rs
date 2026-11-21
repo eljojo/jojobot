@@ -19,14 +19,13 @@ impl DoltMemory {
             //
             // **No fallback to the handle for a row that has none.** A fallback
             // that works is how a half-filled column survives: nothing breaks
-            // visibly, so nothing forces the fill. The fill runs at every boot
-            // before the index is built, so a row without a badge means that
-            // fill did not happen — which the boot has already said out loud,
-            // and this says it again rather than papering over it.
+            // visibly, so nothing forces the fill. A row is stored with its badge,
+            // so a row without one is damage, and this says so rather than
+            // papering over it.
             let Some(badge) = badge else {
                 return Err(MemoryError::Store(format!(
-                    "{} carries no badge, so its document has no id — the startup fill did not \
-                     reach it",
+                    "{} carries no badge, so its document has no id — every stored \
+                     row holds one",
                     entity.id
                 )));
             };
@@ -105,8 +104,8 @@ impl DoltMemory {
         self.name_a_merged_thing(&mut tx, &mut resolved).await?;
         let Some(badge) = resolved.badge.clone() else {
             return Err(MemoryError::Store(format!(
-                "{} carries no badge, so its document has no id — the startup fill did not \
-                 reach it",
+                "{} carries no badge, so its document has no id — every stored \
+                 row holds one",
                 resolved.id
             )));
         };

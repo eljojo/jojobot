@@ -711,11 +711,10 @@ pub async fn boot_store_observed(
     } else {
         fill_fold(&folded).await;
     }
-    // **A boot write is bare only before the import.** Once the import is done the
-    // State exists, so the repair passes below write through a journaled store and
-    // every row they write has an event. Before the import they write bare rows and
-    // the import takes them in; a refresh then reads the store, because the log
-    // holds no State yet.
+    // **A boot write is bare only on a fresh store.** Once the log holds its first
+    // claims event the State exists, so the passes below write through a journaled
+    // store and every row they write has an event. A fresh store has no State until
+    // its log begins, so a refresh reads the store until then.
     // `import_done` was answered before the store passes above.
     match import_done {
         true => bare_memory.start_journaling(),
@@ -800,8 +799,7 @@ pub async fn boot_store_observed(
 
     let requests_pool = store.pool().clone();
     // **Teaching is served from the event log.** The log's connection holds the
-    // one-writer lock, so a second process cannot start beside this one. The old
-    // rows seed the first boot's one-way import.
+    // one-writer lock, so a second process cannot start beside this one.
     let (logged_teachings, snapshots) =
         jojobot_adapters::teaching_log::serving_kept_after_migrations(
             store.pool(),
@@ -874,10 +872,10 @@ pub async fn boot_store_observed(
     }
     let search = wired.search;
 
-    // **Today's claims, fields and identities enter the event log once**, after
-    // the legacy row repairs and before entity-creating startup passes. Entity
-    // creation is admitted over this State, so it cannot run before the import.
-    // A log that already holds a claims event is never imported into twice.
+    // **A fresh store's claims log begins here**, before the entity-creating startup
+    // passes: it holds the supply identity of each supplied record and the event that
+    // ends an import. Entity creation is admitted over this State, so it cannot run
+    // before. A log that already holds a claims event is never begun twice.
     match timed(
         "claims-import",
         Box::pin(jojobot_adapters::claims_import::begin_a_fresh_log(
@@ -911,8 +909,8 @@ pub async fn boot_store_observed(
         }
     }
 
-    // **The renewals the heartbeat home holds go over the State the import filled**: a
-    // boot whose import was owed filled the fold before the State held any claim.
+    // **The renewals the heartbeat home holds go over the State the begun log filled**:
+    // a fresh store filled the fold before the State held any claim.
     if !import_done && let Err(e) = folded.load_leases().await {
         tracing::warn!(
             error = %e,
@@ -921,9 +919,9 @@ pub async fn boot_store_observed(
         );
     }
 
-    // **Startup writes use the imported State and emit their own events.** The
-    // legacy repair rows are imported; entity seeds and role migration now write
-    // through the journal, before the supply reconcile and final search fill.
+    // **Startup writes use the State of the begun log and emit their own events.**
+    // Entity seeds now write through the journal, before the supply reconcile and
+    // the final search fill.
     if !import_done {
         folded.before_the_import(false);
         bare_memory.start_journaling();
