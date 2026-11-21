@@ -43,7 +43,7 @@ pub enum Imported {
         skipped_homes: Vec<(String, usize)>,
         /// Pointers that name nothing the store holds, imported as written. The
         /// boot names each.
-        dangling_pointers: Vec<crate::dolt::memory::import_rows::DanglingPointer>,
+        dangling_pointers: Vec<DanglingPointer>,
         /// Key writes whose claim no row holds, each by its thing, key and place.
         /// The rows stay in the old tables, and the boot names them with their count.
         skipped_key_writes: Vec<String>,
@@ -302,12 +302,12 @@ pub async fn begin_a_fresh_log(
             if log_holds_an_import(&owner, &pool).await? {
                 return Ok(Imported::AlreadyDone);
             }
-            let rows = jojobot_domain::log::claims::import::Rows {
-                supplied: crate::dolt::memory::import_rows::supplied_rows(&supplied),
-                ..Default::default()
-            };
-            let mut events =
-                import(&rows).map_err(|e| ClaimsImportError::Unmappable(e.to_string()))?;
+            let day = at.to_zoned(jiff::tz::TimeZone::UTC).date();
+            let mut events = jojobot_domain::log::claims::import::reconcile_supply_list(
+                &jojobot_domain::log::claims::State::default(),
+                &supplied_rows(&supplied),
+                day,
+            );
             let mapped = events.len();
             events.push(import_completed(mapped));
             stage_the_import(&owner, &pool, events, at).await?;
@@ -504,6 +504,33 @@ fn refuse_two_records_with_one_first_handle(
         ))),
         None => Ok(()),
     }
+}
+
+/// **One stored pointer that names nothing**, where it was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DanglingPointer {
+    pub table: &'static str,
+    pub row: String,
+    pub column: String,
+    pub value: String,
+}
+
+/// **The records a build supplies, as the import and the reconcile are handed them.**
+pub fn supplied_rows(
+    supplied: &Provisions,
+) -> Vec<jojobot_domain::log::claims::import::SuppliedRow> {
+    supplied
+        .records_with_first_handles()
+        .map(
+            |(entity, first)| jojobot_domain::log::claims::import::SuppliedRow {
+                handle: entity.id.to_string(),
+                first_handle: first.to_string(),
+                kind: entity.kind.as_token().to_string(),
+                name: entity.name.clone(),
+                source: entity.source.clone(),
+            },
+        )
+        .collect()
 }
 
 #[cfg(test)]

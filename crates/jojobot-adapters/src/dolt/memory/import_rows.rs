@@ -13,14 +13,15 @@
 //! handle nobody wears) keeps its stored spelling and is reported as a
 //! [`Finding`]; it is never repaired by guessing.
 
+use crate::claims_import::{DanglingPointer, supplied_rows};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use jiff::Timestamp;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::claims::import::{
     AdoptedRow, EntityRow, EntityWriteRow, FactRow, FactWriteRow, FieldWriteRow, FormerHandleRow,
-    MergeRow, MetadataRow, Rows, SuppliedRow, TypeWriteRow, adopted_identity, key_write_name,
-    record_id, supply_identity, unexplained_key_writes,
+    MergeRow, MetadataRow, Rows, TypeWriteRow, adopted_identity, key_write_name, record_id,
+    supply_identity, unexplained_key_writes,
 };
 use jojobot_domain::log::claims::{ClaimBody, FieldValue, KeyId, ObjectSnapshot};
 use jojobot_domain::memory::types::{DeclaredType, Origin};
@@ -55,15 +56,6 @@ pub struct ImportRead {
     /// its place. The reader leaves them out of the rows and the import goes on: they
     /// stay in the old tables, where a later build that reads them can import them.
     pub skipped_key_writes: Vec<String>,
-}
-
-/// **One stored pointer that names nothing**, where it was read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DanglingPointer {
-    pub table: &'static str,
-    pub row: String,
-    pub column: String,
-    pub value: String,
 }
 
 /// **Which key a stored name stands for.** A name is a badge, an entity's id, or
@@ -188,20 +180,6 @@ pub(super) fn maybe(
     column: &str,
 ) -> Result<Option<String>, MemoryError> {
     row.try_get::<Option<String>, _>(column).map_err(store)
-}
-
-/// **The records a build supplies, as the import is handed them.**
-pub fn supplied_rows(supplied: &jojobot_domain::memory::owned::Provisions) -> Vec<SuppliedRow> {
-    supplied
-        .records_with_first_handles()
-        .map(|(entity, first)| SuppliedRow {
-            handle: entity.id.to_string(),
-            first_handle: first.to_string(),
-            kind: entity.kind.as_token().to_string(),
-            name: entity.name.clone(),
-            source: entity.source.clone(),
-        })
-        .collect()
 }
 
 impl DoltMemory {

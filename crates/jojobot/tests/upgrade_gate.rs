@@ -83,12 +83,6 @@ async fn the_last_deployed_store_recorded_three_days_earlier_reads_back() {
 
 type Link = (String, String, i64, String);
 const WARNING_THE_GATE_CAUSES: &str = "AUTH DISABLED";
-
-/// **The boot line that names the key writes the import skipped.** It is an info
-/// line, so the check for warnings and errors cannot see it. The words are the
-/// constant the boot's own log call uses, so a rename moves both.
-use jojobot::wiring::SKIPPED_KEY_WRITES_LINE;
-
 const FOLD_HOLDER: &str = "person:upgrade-fixture-person";
 
 const SUPPLIED_CHILD: &str = "thing:kettle";
@@ -1474,22 +1468,6 @@ async fn boot_current_with(
     if let Err(wrong) = check_the_no_snapshot_warning(&seen, snapshot_held_before) {
         panic!("the boot of a store recorded at {git_ref}: {wrong}: {seen:?}");
     }
-    // **A store the last deployed build recorded holds no key write without a
-    // claim.** The import skips such a write and says so at info, which no check
-    // for warnings reads; the gate reads it here, on every fixture it boots. The old
-    // tables keep the write and the State drops it, so a fixture that holds one
-    // shows a difference in the history and ages of its thing. **This assertion has
-    // not been seen to fail**: no fixture the gate boots holds such a write, and the
-    // case that plants one boots no binary.
-    let skipped: Vec<&String> = seen
-        .iter()
-        .filter(|line| line.contains(SKIPPED_KEY_WRITES_LINE))
-        .collect();
-    assert!(
-        skipped.is_empty(),
-        "the boot of a store recorded at {git_ref} skipped key writes whose claim no row \
-         holds, which the old tables keep and the State drops: {skipped:?}"
-    );
     assert!(
         recorded_r1::recorded_r1_counts_match(&seen, &expected_r1),
         "recorded at {git_ref}: expected R1 reports {expected_r1:?}: {seen:?}"

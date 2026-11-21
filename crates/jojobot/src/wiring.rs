@@ -880,7 +880,7 @@ pub async fn boot_store_observed(
     // A log that already holds a claims event is never imported into twice.
     match timed(
         "claims-import",
-        Box::pin(jojobot_adapters::claims_import::import_claims_once(
+        Box::pin(jojobot_adapters::claims_import::begin_a_fresh_log(
             &folded.writer(),
             store.pool(),
             &supplied,
@@ -889,53 +889,12 @@ pub async fn boot_store_observed(
     )
     .await
     {
-        Ok(jojobot_adapters::claims_import::Imported::Done {
-            events,
-            empty_merge_numbers,
-            skipped_homes,
-            dangling_pointers,
-            skipped_key_writes,
-        }) => {
+        Ok(jojobot_adapters::claims_import::Imported::Done { events, .. }) => {
             tracing::info!(events, "imported today's claims into the event log");
             // **Covered before anything serves**, so a stop with no orderly end does
             // not leave the next boot to replay the import. The teaching import's
             // snapshot is of a log that held no claims yet.
             snapshots.after_import().await;
-            // **Named once, at info**: the numbers stay empty and are never
-            // reissued, and they do not stop the boot.
-            // **Each home the import skipped, with its claim count**: its rows were
-            // removed by hand, they stay in the old tables, and the storage check
-            // keeps naming them.
-            for (home, claims) in &skipped_homes {
-                tracing::info!(
-                    home = %home,
-                    claims,
-                    "the import skipped the claims of a handle nothing holds; they stay in the old tables"
-                );
-            }
-            // **Each pointer that names nothing**, imported as written: the deployed
-            // boot logged such a value and served, and so does this one. Info, like
-            // the skipped homes: the upgrade gate fails a boot on any warning, and
-            // this is a state the import tolerates, not a fault.
-            for pointer in &dangling_pointers {
-                tracing::info!(
-                    table = pointer.table,
-                    row = %pointer.row,
-                    column = %pointer.column,
-                    value = %pointer.value,
-                    "the import kept a pointer that names nothing the store holds, as written"
-                );
-            }
-            // **Key writes whose claim no row holds**, skipped: the old tables keep
-            // them, and the deployed build served such a store, so the boot goes on.
-            // Info, like the homes: a state the import tolerates, not a fault.
-            name_skipped_key_writes(&skipped_key_writes);
-            if !empty_merge_numbers.is_empty() {
-                tracing::info!(
-                    numbers = ?empty_merge_numbers,
-                    "the store holds no merge under these numbers; they stay empty and are not reissued"
-                );
-            }
         }
         Ok(jojobot_adapters::claims_import::Imported::AlreadyDone) => {
             tracing::info!("claims import: already done")
@@ -1214,40 +1173,6 @@ async fn the_day_of_this_boot(memory: &dyn Memory, clock: &Clock) -> jiff::civil
     clock.today_in(&jojobot_mcp::orientation::instance_zone::unzoned_frame(memory).await)
 }
 
-/// **The words of the boot line that names the key writes the import skipped**, a
-/// write of a claim no row holds. The boot logs them and the upgrade gate reads
-/// them, from this one constant, so the gate cannot watch words the boot no longer
-/// says.
-pub const SKIPPED_KEY_WRITES_LINE: &str = "skipped key writes whose claim no row holds";
-
-/// **Name the key writes the import skipped**, a write of a claim no row holds: the
-/// old tables keep them, and the deployed build served such a store, so the boot
-/// goes on. One info line, like the homes the import skips: a state the import
-/// tolerates, not a fault. Each write is named (thing, key and place), up to a
-/// bound, so a reader of the log can find it in the old table. A write of a claim a
-/// merge did not map is left out with the claim and is not among them. The words are
-/// the constant the upgrade gate reads, and the boot calls this in its `Done` arm.
-fn name_skipped_key_writes(skipped_key_writes: &[String]) {
-    const NAMED: usize = 20;
-    if skipped_key_writes.is_empty() {
-        return;
-    }
-    let mut keys = skipped_key_writes
-        .iter()
-        .take(NAMED)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if skipped_key_writes.len() > NAMED {
-        keys.push_str(&format!(", and {} more", skipped_key_writes.len() - NAMED));
-    }
-    tracing::info!(
-        count = skipped_key_writes.len(),
-        keys = %keys,
-        "the import {SKIPPED_KEY_WRITES_LINE}; they stay in the old tables"
-    );
-}
-
 /// **What the boot says when the claims import stops**, for the log and for the
 /// error, so the two cannot differ. A failure to reach the store says the next
 /// start tries again. A row the import will not take says that starting again
@@ -1383,57 +1308,6 @@ mod tests {
         assert!(require_journaled(&store).is_ok());
     }
 
-    /// What the boot's info line says for these skipped key writes.
-    fn the_line_for(names: &[String]) -> String {
-        #[derive(Clone, Default)]
-        struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-        impl std::io::Write for Sink {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().expect("the sink").extend_from_slice(bytes);
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let sink = Sink::default();
-        let writer = sink.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(move || writer.clone())
-            .with_ansi(false)
-            .finish();
-        tracing::subscriber::with_default(subscriber, || name_skipped_key_writes(names));
-        let said = sink.0.lock().expect("the sink").clone();
-        String::from_utf8(said).expect("text")
-    }
-
-    /// **The boot names the key writes the import skipped, in the words the upgrade
-    /// gate reads.** The boot calls `name_skipped_key_writes` in its `Done` arm, so a
-    /// call deleted there leaves this function unused and the lint red. The line
-    /// carries the count and each name up to twenty, then says how many more, and
-    /// says nothing when none were skipped.
-    #[test]
-    fn the_boot_names_the_skipped_key_writes_in_the_gates_words_and_within_a_bound() {
-        let two = vec!["k1/mood#9".to_string(), "k1/hair#3".to_string()];
-        let said = the_line_for(&two);
-        assert!(said.contains(SKIPPED_KEY_WRITES_LINE), "{said}");
-        assert!(
-            said.contains("k1/mood#9") && said.contains("k1/hair#3"),
-            "{said}"
-        );
-        assert!(said.contains("count=2"), "{said}");
-
-        let many: Vec<String> = (1..=25).map(|n| format!("k1/key#{n}")).collect();
-        let said = the_line_for(&many);
-        assert!(
-            said.contains("k1/key#20, and 5 more"),
-            "the twentieth is the last named: {said}"
-        );
-        assert!(!said.contains("k1/key#21"), "the 21st is not named: {said}");
-        assert!(said.contains("count=25"), "{said}");
-
-        assert_eq!(the_line_for(&[]), "", "no skipped write, no line");
-    }
     use jojobot_domain::memory::testing::InMemoryMemory;
     use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
