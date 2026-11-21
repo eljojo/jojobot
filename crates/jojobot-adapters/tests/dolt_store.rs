@@ -9606,21 +9606,23 @@ async fn a_restart_serves_the_lease_of_a_renewed_role(merged: bool) {
     let served_before = folded.fields(&compared).await.expect("a read answers");
     drop(folded);
 
-    // **The restart**: the fold is built again over the store, and the boot lays the
-    // heartbeat home over it.
-    let folded = jojobot_adapters::testing::writer_over(&pool).await;
+    // **The restart, as the boot does it**: the claims are imported, the new writer's
+    // ledgers are opened so the fold holds a State, the fold is filled, and the boot
+    // lays the heartbeat home over the State. A fold with no State falls through to the
+    // store, which lays the home over the claim itself, so the lease is read with
+    // `image_field`, which answers from the State alone.
+    jojobot_adapters::testing::import_claims_now(&pool).await;
+    let folded = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
+    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
+    folded.rebuild().await.expect("the fold fills");
     folded
         .load_leases()
         .await
         .expect("the home is laid over the State");
-    let served_after = folded
-        .fields(&compared)
-        .await
-        .expect("a read answers after the restart");
     assert_eq!(
-        served_after.get(ROLE_CLAIMED_AT),
-        served_before.get(ROLE_CLAIMED_AT),
-        "the lease the restart serves is the one it served"
+        folded.image_field(&compared, ROLE_CLAIMED_AT),
+        Some(served_before.get(ROLE_CLAIMED_AT).cloned()),
+        "the State the restart serves holds the lease the role served"
     );
 
     store.stop().await;
@@ -9634,4 +9636,131 @@ async fn a_restart_serves_the_lease_of_a_renewed_role_it_renewed() {
 #[tokio::test]
 async fn a_restart_serves_the_lease_of_a_renewed_role_merged_into_another() {
     a_restart_serves_the_lease_of_a_renewed_role(true).await;
+}
+
+/// **The real store, but the one read of a role a renewal makes after it lands fails
+/// once the case arms it**, and every other read answers.
+struct HomeReadFailsOnce {
+    store: Arc<DoltMemory>,
+    armed: std::sync::atomic::AtomicBool,
+}
+
+#[jojobot_domain::forward(jojobot_domain::forward_memory, via = store)]
+impl jojobot_domain::memory::Memory for HomeReadFailsOnce {
+    async fn lease_renewals(
+        &self,
+        only: Option<&EntityId>,
+    ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
+        if only.is_some() && self.armed.swap(false, Ordering::SeqCst) {
+            return Err(MemoryError::Store(
+                "the heartbeat home cannot be read".into(),
+            ));
+        }
+        jojobot_domain::memory::Memory::lease_renewals(&*self.store, only).await
+    }
+}
+
+/// **A fold that lost a renewal serves it again once the home is read.** The renewal
+/// landed and its read of the heartbeat home failed, so the State never heard of it and
+/// the fold was left unfilled. The fill that follows reads the home again, and what the
+/// State serves is the renewed moment and not the claim's. The store is the real one: the
+/// State learns of a renewal only through that read, and `image_field` answers from the
+/// State alone, so a fold filled again with the old lease cannot pass.
+#[tokio::test]
+async fn a_fill_after_a_failed_heartbeat_read_serves_the_renewed_lease() {
+    use jojobot_domain::memory::{Guarded, NewEntity, NewFact};
+    use jojobot_domain::session::role_write::RoleWrite;
+    use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
+
+    let scratch = Scratch::new("lease_recovery_lease");
+    let mut store = jojobot_adapters::testing::start_unhurried(&scratch.0, free_port())
+        .await
+        .expect("the store comes up");
+    let pool = store
+        .database_with("memory", 16)
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    jojobot_adapters::testing::import_claims_now(&pool).await;
+    let flaky = Arc::new(HomeReadFailsOnce {
+        store: Arc::new(DoltMemory::open(pool.clone()).journaled()),
+        armed: std::sync::atomic::AtomicBool::new(false),
+    });
+    let folded = Folded::new(flaky.clone());
+    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
+    folded.rebuild().await.expect("the fold loads");
+
+    let bot = EntityId("bot:contract-lease-holder".into());
+    folded
+        .add_entity(NewEntity::new(
+            bot.clone(),
+            "Contract Lease Holder",
+            "user-named",
+        ))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let role = EntityId("role:contract-lease-version".into());
+    folded
+        .add_entity(NewEntity {
+            parent: Some(bot.clone()),
+            ..NewEntity::new(role.clone(), "lease-version", "contract-fixture")
+        })
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let t0 = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10);
+    let claim = folded
+        .capture(memory::state(NewFact {
+            fields: std::collections::BTreeMap::from([
+                (ROLE_HOLDER.to_string(), "delta".to_string()),
+                (ROLE_CLAIMED_AT.to_string(), t0.to_string()),
+            ]),
+            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
+        }))
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("not blocked");
+    assert_eq!(
+        folded.image_field(&role, ROLE_CLAIMED_AT),
+        Some(Some(t0.to_string())),
+        "before the renewal the State serves the claim's moment"
+    );
+
+    let renewed_at = t0 + jiff::SignedDuration::from_mins(6);
+    flaky.armed.store(true, Ordering::SeqCst);
+    let renewed = folded
+        .update_fact(
+            &claim.address(),
+            RoleWrite::Renew {
+                claimant: "delta",
+                at: renewed_at,
+            }
+            .patch("lease-version"),
+            &bot,
+        )
+        .await;
+    assert!(
+        matches!(&renewed, Err(MemoryError::FoldBehind { .. })),
+        "the failed read was swallowed: {renewed:?}"
+    );
+    assert!(
+        !matches!(renewed, Ok(Guarded::Blocked { .. })),
+        "{renewed:?}"
+    );
+    folded
+        .rebuild()
+        .await
+        .expect("the fill reads the home again");
+    assert_eq!(
+        folded.image_field(&role, ROLE_CLAIMED_AT),
+        Some(Some(renewed_at.to_string())),
+        "the fill after the lost read serves the renewed lease"
+    );
+
+    store.stop().await;
 }
