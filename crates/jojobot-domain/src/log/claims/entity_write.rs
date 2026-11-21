@@ -22,7 +22,6 @@
 
 use jiff::Timestamp;
 
-use super::import::SUPPLY_PREFIX;
 use super::{ClaimEvent, ObjectBody, ObjectId, State};
 use crate::actor::Actor;
 use crate::memory::guard::EntityMatch;
@@ -144,7 +143,7 @@ fn locate<'a>(
     let handle = state
         .own_handle_of(object)
         .unwrap_or_else(|| EntityId(spelling.to_string()));
-    if object.0.starts_with(SUPPLY_PREFIX) {
+    if state.is_supplied(object) {
         return Err(EntityRefusal::Supplied(handle.to_string()));
     }
     if let Some(survivor) = state.redirects.get(object) {
@@ -316,7 +315,7 @@ pub struct OverlayEdit {
 
 /// **Whether a handle names a record the build supplies** and no stored row wears.
 pub fn is_supplied_handle(state: &State, handle: &str) -> bool {
-    named(state, handle, false).is_some_and(|object| object.0.starts_with(SUPPLY_PREFIX))
+    named(state, handle, false).is_some_and(|object| state.is_supplied(object))
 }
 
 /// **Decide an edit of a record the build supplies.** `None` when the handle is no
@@ -329,8 +328,7 @@ pub fn prepare_overlay_edit(
     handle: &str,
     patch: &memory::EntityPatch,
 ) -> Result<Option<OverlayEdit>, EntityRefusal> {
-    let Some(object) = named(state, handle, false).filter(|o| o.0.starts_with(SUPPLY_PREFIX))
-    else {
+    let Some(object) = named(state, handle, false).filter(|o| state.is_supplied(o)) else {
         return Ok(None);
     };
     let Some((bare, held)) = state.supplied_row(object) else {
@@ -392,7 +390,7 @@ fn screened(state: &State) -> Vec<memory::Entity> {
         .listing()
         .into_iter()
         .map(|row| match state.resolve(row.id.as_str()) {
-            Some(object) if object.0.starts_with(SUPPLY_PREFIX) => {
+            Some(object) if state.is_supplied(object) => {
                 memory::owned::overlaid(&row, &state.fields(object, &declared))
             }
             _ => row,
@@ -536,7 +534,7 @@ pub fn prepare_set_prose(
         Err(EntityRefusal::Supplied(handle)) => {
             let unknown = || EntityRefusal::Unknown(handle.clone(), Vec::new());
             let object = named(state, &request.handle, false)
-                .filter(|object| object.0.starts_with(SUPPLY_PREFIX))
+                .filter(|object| state.is_supplied(object))
                 .ok_or_else(unknown)?;
             let body = state.objects.get(object).ok_or_else(unknown)?;
             Found {

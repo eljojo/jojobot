@@ -40,6 +40,11 @@ impl State {
     /// the held fold and copied only when a mark of a stored handle has to be
     /// composed to the handle. `None` for a key the thing does not hold.
     pub(super) fn served_value(&self, object: &ObjectId, key: &str) -> Option<Cow<'_, str>> {
+        // The overlay's keys are shown through the record's name and aliases and
+        // never as a field, so no read of a key serves them (rule 498).
+        if crate::memory::owned::is_overlay_key(key) {
+            return None;
+        }
         let held = self
             .held_fields
             .things

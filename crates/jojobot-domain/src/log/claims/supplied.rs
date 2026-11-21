@@ -8,6 +8,23 @@ use jiff::civil::Date;
 use std::collections::{BTreeMap, BTreeSet};
 
 const SUPPLIED_BY: &str = "supplied_by";
+/// The handle the boot linked a thing to its supply identity at. A link holds only
+/// while the thing wears that handle: a row renamed away from it is no longer what
+/// the build supplies under that handle.
+const SUPPLIED_AT: &str = "supplied_at";
+/// Set on a supply identity the build no longer supplies: it is an ordinary thing.
+const RETIRED: &str = "supply_retired";
+
+impl State {
+    /// **Whether an object is a record the build supplies now**: under a supply
+    /// identity and not retired. A retired one is an ordinary thing (rule 508).
+    pub fn is_supplied(&self, object: &ObjectId) -> bool {
+        object.0.starts_with(import::SUPPLY_PREFIX)
+            && self
+                .object(object)
+                .is_some_and(|body| !body.metadata.contains_key(RETIRED))
+    }
+}
 
 fn defaults_record(object: &ObjectId) -> RecordId {
     RecordId(format!("{}/defaults", object.0))
@@ -35,12 +52,14 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
         held.apply(event);
     }
     let addresses: BTreeSet<_> = supplied.addresses().cloned().collect();
+    let mut current: BTreeSet<ObjectId> = BTreeSet::new();
     for address in addresses {
         let first = supplied
             .records_with_first_handles()
             .find(|(entity, _)| entity.id == address)
             .map_or(address.as_str(), |(_, first)| first);
         let identity = import::supply_identity(first);
+        current.insert(identity.clone());
         let target = held.resolve(address.as_str()).cloned();
         let mut body = held
             .object(&identity)
@@ -62,6 +81,8 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
                 archived: false,
                 bound_to: None,
             });
+        // A handle the build supplies again is the build's again.
+        body.metadata.remove(RETIRED);
         if let Some((entity, _)) = supplied.record_for(&address) {
             body.name = entity.name.clone();
             body.source = entity.source.clone();
@@ -158,15 +179,84 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
             } else {
                 held.object(&target).expect("a resolved target").clone()
             };
-            if target_body.metadata.get(SUPPLIED_BY) != Some(&identity.0) {
+            if target_body.metadata.get(SUPPLIED_BY) != Some(&identity.0)
+                || target_body.metadata.get(SUPPLIED_AT).map(String::as_str)
+                    != Some(address.as_str())
+            {
                 target_body
                     .metadata
                     .insert(SUPPLIED_BY.into(), identity.0.clone());
+                target_body
+                    .metadata
+                    .insert(SUPPLIED_AT.into(), address.to_string());
                 events.push(event(ClaimEvent::ObjectRevised {
                     object: target,
                     body: target_body,
                 }));
             }
+        }
+    }
+    events.extend(retire_what_the_build_dropped(&held, &current, day));
+    events
+}
+
+/// **A handle the build stops supplying stays readable as a stored thing holding
+/// the operator's writes** (rule 508). Its supply identity is retired: the
+/// operator's name and aliases are folded into the object, the build's page and
+/// defaults are cleared, and from then on it is an ordinary thing at the same
+/// handle that can be edited, archived, renamed and merged.
+fn retire_what_the_build_dropped(
+    held: &State,
+    current: &BTreeSet<ObjectId>,
+    _day: Date,
+) -> Vec<Event<ClaimEvent>> {
+    let mut events = Vec::new();
+    let dropped: Vec<ObjectId> = held
+        .objects
+        .keys()
+        .filter(|object| held.is_supplied(object) && !current.contains(*object))
+        .cloned()
+        .collect();
+    for identity in dropped {
+        let Some(mut body) = held.object(&identity).cloned() else {
+            continue;
+        };
+        if let Some((bare, overlay)) = held.supplied_row(&identity) {
+            let served = crate::memory::owned::overlaid(&bare, &overlay);
+            body.name = served.name;
+            body.aliases = served.aliases;
+        }
+        body.metadata.insert(RETIRED.into(), "1".into());
+        events.push(event(ClaimEvent::ObjectRevised {
+            object: identity.clone(),
+            body,
+        }));
+        let record = defaults_record(&identity);
+        if let Some(old) = held.record(&record) {
+            let mut claim = old.claim.clone();
+            claim.content = String::new();
+            if old.claim != claim {
+                events.push(event(ClaimEvent::RecordRevised {
+                    record: record.clone(),
+                    claim,
+                }));
+            }
+        }
+        // The build's keys and the operator's overlay keys are cleared: the overlay
+        // now lives in the name and aliases above.
+        let mut keys: BTreeSet<String> = held.defaults_fields(&identity).into_keys().collect();
+        keys.extend(held.overlay_keys_of(&identity).into_keys());
+        for key in keys {
+            let key = KeyId(key);
+            events.push(event(ClaimEvent::FieldWritten {
+                record: record.clone(),
+                subject: identity.clone(),
+                ordinal: held.next_ordinal(&identity, &key),
+                key,
+                class: WriteClass::Own,
+                write: FieldValue::Clear,
+                targets: vec![],
+            }));
         }
     }
     events
@@ -231,7 +321,13 @@ impl State {
     fn supplier(&self, subject: &ObjectId) -> Option<ObjectId> {
         let body = self.object(subject)?;
         if let Some(id) = body.metadata.get(SUPPLIED_BY) {
-            return Some(ObjectId(id.clone()));
+            let moved = match (body.metadata.get(SUPPLIED_AT), self.own_handle_of(subject)) {
+                (Some(at), Some(now)) => at != now.as_str(),
+                _ => false,
+            };
+            if !moved {
+                return Some(ObjectId(id.clone()));
+            }
         }
         let identity = import::supply_identity(self.own_handle_of(subject)?.as_str());
         self.object(&identity).is_some().then_some(identity)
@@ -465,6 +561,22 @@ mod tests {
             "a reader never sees the overlay's keys: {:?}",
             doc.fields
         );
+        // No read of a key serves the overlay's keys: a where on one finds nothing.
+        use crate::memory::filter::Test;
+        assert!(
+            state
+                .keys_holding(
+                    crate::memory::owned::OVERLAY_NAME,
+                    &Test::Equals("Weekly rounds".into()),
+                    None
+                )
+                .is_empty()
+        );
+        assert!(
+            state
+                .keys_holding(crate::memory::owned::OVERLAY_NAME, &Test::Exists, None)
+                .is_empty()
+        );
         let renamed = Provisions::new(
             supplied
                 .records()
@@ -667,6 +779,188 @@ mod tests {
         assert_eq!(
             state.keys_holding("description", &Test::Equals("mine".into()), None),
             vec![handle]
+        );
+    }
+
+    /// **A stored row at a supplied handle serves what the build supplies there only
+    /// while it wears that handle.** Renamed away, it serves its own page and its
+    /// own keys, and the handle it left is no longer its link.
+    #[test]
+    fn a_row_renamed_away_from_a_supplied_handle_stops_serving_what_the_build_supplies_there() {
+        use crate::log::claims::tests::{body, object};
+        let (handle, _) = loops();
+        let supplied = Provisions::new(vec![
+            Provision::prose(handle.clone(), "Cadence."),
+            Provision::field(handle.clone(), "rank", "3"),
+        ]);
+        let mut state = State::default();
+        for payload in [
+            ClaimEvent::ObjectCreated {
+                object: object("k-loops"),
+                body: body("view", "Mine"),
+            },
+            ClaimEvent::AddressBound {
+                object: object("k-loops"),
+                address: handle.to_string(),
+            },
+        ] {
+            state.apply(&event(payload));
+        }
+        for next in reconcile(&state, &supplied, the_day()) {
+            state.apply(&next);
+        }
+        let row = object("k-loops");
+        assert_eq!(
+            state
+                .fields(&row, &state.declared_types())
+                .get("rank")
+                .map(String::as_str),
+            Some("3"),
+            "at the supplied handle the row serves the build's default"
+        );
+        assert!(
+            state
+                .composed_prose("view:loops", "")
+                .starts_with("Cadence.")
+        );
+        for payload in [
+            ClaimEvent::AddressRetired {
+                object: row.clone(),
+                address: handle.to_string(),
+                day: the_day(),
+            },
+            ClaimEvent::AddressBound {
+                object: row.clone(),
+                address: "view:my-week".into(),
+            },
+        ] {
+            state.apply(&event(payload));
+        }
+        assert!(
+            !state
+                .fields(&row, &state.declared_types())
+                .contains_key("rank"),
+            "renamed away, the row serves no default of the handle it left"
+        );
+        assert_eq!(state.composed_prose("view:my-week", "Own."), "Own.");
+    }
+
+    /// **A handle the build stops supplying becomes an ordinary thing at the same
+    /// handle** (rule 508): it keeps the operator's name and aliases, drops the
+    /// build's page and defaults, and can be edited and archived. Before the
+    /// retirement the same record is listed with the old page and refuses every
+    /// edit.
+    #[test]
+    fn a_handle_the_build_stops_supplying_becomes_an_ordinary_editable_thing() {
+        use crate::log::claims::entity_write::{
+            ArchiveRequest, ProseRequest, prepare_archive, prepare_set_prose, prepare_update_entity,
+        };
+        use crate::memory::EntityPatch;
+        let (handle, mut supplied) = loops();
+        supplied.extend(vec![
+            Provision::prose(handle.clone(), "Cadence."),
+            Provision::field(handle.clone(), "rank", "3"),
+        ]);
+        let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
+        let identity = import::supply_identity("view:loops");
+        // The operator names the record: the overlay's key, as an edit writes it.
+        let mut claim = state
+            .record(&defaults_record(&identity))
+            .expect("the defaults record")
+            .claim
+            .clone();
+        claim.content = "Set the name of this record.".into();
+        claim.label = "f1".into();
+        let record = RecordId(format!("{}/f1", identity.0));
+        state.apply(&event(ClaimEvent::RecordCreated {
+            record: record.clone(),
+            claim,
+        }));
+        let key = KeyId(crate::memory::owned::OVERLAY_NAME.into());
+        let ordinal = state.next_ordinal(&identity, &key);
+        state.apply(&event(ClaimEvent::FieldWritten {
+            record,
+            subject: identity.clone(),
+            ordinal,
+            key,
+            class: WriteClass::Sets,
+            write: FieldValue::Set("Weekly rounds".into()),
+            targets: vec![],
+        }));
+        assert!(
+            state
+                .composed_prose("view:loops", "")
+                .starts_with("Cadence.")
+        );
+
+        // The next build supplies nothing at the handle.
+        for next in reconcile(
+            &state,
+            &Provisions::default(),
+            jiff::civil::date(2026, 4, 2),
+        ) {
+            state.apply(&next);
+        }
+        let listed = state
+            .listing()
+            .into_iter()
+            .find(|row| row.id == handle)
+            .expect("the thing is still listed at its handle");
+        assert_eq!(listed.name, "Weekly rounds", "the operator's name stays");
+        assert_eq!(state.composed_prose("view:loops", ""), "", "the page goes");
+        let fields = state.fields(&identity, &state.declared_types());
+        assert!(!fields.contains_key("rank"), "the defaults go: {fields:?}");
+        assert!(
+            state
+                .keys_holding("rank", &crate::memory::filter::Test::Exists, None)
+                .is_empty()
+        );
+        // And it is an ordinary thing: it can be edited, given a page and archived.
+        assert!(
+            prepare_update_entity(
+                &state,
+                "view:loops",
+                &EntityPatch {
+                    name: Some("Rounds, renamed".into()),
+                    ..Default::default()
+                },
+                &crate::actor::Actor::Operator,
+            )
+            .is_ok(),
+            "update_entity lands on the dropped record"
+        );
+        assert!(
+            prepare_set_prose(
+                &state,
+                &ProseRequest {
+                    handle: "view:loops".into(),
+                    prose: "Mine.".into(),
+                    actor: crate::actor::Actor::Operator,
+                },
+            )
+            .is_ok()
+        );
+        assert!(
+            prepare_archive(
+                &state,
+                &ArchiveRequest {
+                    handle: "view:loops".into(),
+                    reason: "no longer shipped".into(),
+                    actor: crate::actor::Actor::Operator,
+                },
+                "2026-04-02T12:00:00Z".parse().expect("a moment"),
+            )
+            .is_ok(),
+            "archive lands on the dropped record"
+        );
+        // A second boot with nothing to supply appends nothing.
+        assert!(
+            reconcile(
+                &state,
+                &Provisions::default(),
+                jiff::civil::date(2026, 4, 3)
+            )
+            .is_empty()
         );
     }
 

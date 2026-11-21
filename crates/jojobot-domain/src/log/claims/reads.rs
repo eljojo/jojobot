@@ -105,7 +105,7 @@ impl State {
     /// the one place they are: a thing under a supply identity reads the keys the
     /// overlay is stored under. Any other row is returned as it is.
     fn overlaid_row(&self, object: &ObjectId, row: memory::Entity) -> memory::Entity {
-        if !object.0.starts_with(super::import::SUPPLY_PREFIX) {
+        if !self.is_supplied(object) {
             return row;
         }
         let held = self.overlay_keys_of(object);

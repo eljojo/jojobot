@@ -15,7 +15,6 @@
 
 use jiff::civil::Date;
 
-use super::super::import::SUPPLY_PREFIX;
 use super::super::{ClaimEvent, ObjectId, State};
 use super::{Declined, candidates, numbering};
 use crate::memory::guard::{self, Decision};
@@ -200,7 +199,7 @@ pub fn prepare_rename(
         }));
     };
     // A record the build supplies is real and has no row of its own to move.
-    if object.0.starts_with(SUPPLY_PREFIX) {
+    if state.is_supplied(&object) {
         return Err(Declined::Refused(MemoryError::SuppliedHandle {
             attempted: from.to_string(),
         }));
