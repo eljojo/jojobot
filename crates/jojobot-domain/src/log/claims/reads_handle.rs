@@ -365,21 +365,6 @@ impl Reads {
         })
     }
 
-    /// **The same answer as [`fields`](Reads::fields), with the State's count of the
-    /// writes it reflects**, so a slower read of an earlier state cannot overwrite a
-    /// later one.
-    pub async fn fields_versioned(
-        &self,
-        entity: &EntityId,
-    ) -> Result<(std::collections::BTreeMap<String, String>, u64), MemoryError> {
-        self.served(entity, |state, object, declared| {
-            Ok((
-                fields_in(state, object, declared)?,
-                state.write_marker(object),
-            ))
-        })
-    }
-
     /// **When each key of a thing was last written.**
     pub async fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {
         self.served(entity, |state, object, declared| {

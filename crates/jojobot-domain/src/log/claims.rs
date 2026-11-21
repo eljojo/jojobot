@@ -602,9 +602,6 @@ pub struct State {
     versions: BTreeMap<ObjectId, Vec<ObjectVersion>>,
     /// Every object folded into each survivor, at any depth.
     folded_under: BTreeMap<ObjectId, BTreeSet<ObjectId>>,
-    /// The marker each folded object held when a merge folded it, which its
-    /// forwarding stub answers for, and the sum of those a survivor took in.
-    marker_carried: BTreeMap<ObjectId, u64>,
     /// The end of the chain of each merge that would have closed a loop. The merge
     /// is not applied, and everything under that end is read from the store.
     merge_damage: BTreeSet<ObjectId>,
@@ -1220,11 +1217,6 @@ impl State {
         // event does, and a later fold of that survivor does not rewrite it.
         let named = survivor;
         let survivor = &self.survivor(survivor).clone();
-        // **What the folded thing's marker held goes with it**: the stub answers for it
-        // and the survivor carries it beside its own, so neither falls across the merge.
-        let held = self.write_marker(folded);
-        self.marker_carried.insert(folded.clone(), held);
-        *self.marker_carried.entry(survivor.clone()).or_default() += held;
         self.index_before_merge(records);
         self.redirects.insert(folded.clone(), survivor.clone());
         self.merge_positions.insert(folded.clone(), position);

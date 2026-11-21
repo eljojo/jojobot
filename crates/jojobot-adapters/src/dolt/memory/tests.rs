@@ -2516,10 +2516,6 @@ async fn fields_left_in_place_by_a_merge_read_like_fields_moved_by_it() {
         let mut said = Vec::new();
         for handle in [&merged.survivor, &merged.folded] {
             said.push(format!("{:?}", merged.memory.fields(handle).await));
-            said.push(format!(
-                "{:?}",
-                merged.memory.fields_versioned(handle).await
-            ));
             said.push(format!("{:?}", merged.memory.field_ages(handle).await));
             said.push(format!("{:?}", merged.memory.key_trails(handle).await));
             for key in ["mood", "lunch", "city", "job"] {
@@ -3064,7 +3060,6 @@ async fn a_chain_of_merges_left_in_place_reads_like_the_chain_moved() {
         let mut said = vec![
             format!("{:?}", memory.recall(&last).await),
             format!("{:?}", memory.fields(&last).await),
-            format!("{:?}", memory.fields_versioned(&last).await),
             format!("{:?}", memory.key_trails(&last).await),
             format!("{:?}", memory.history(&last, "mood").await),
             format!(
@@ -3132,10 +3127,6 @@ async fn the_fold_built_over_rows_left_in_place_answers_as_over_rows_moved() {
         for handle in [&merged.survivor, &merged.folded, &merged.pointing] {
             said.push(format!("{:?}", folded_memory.recall(handle).await));
             said.push(format!("{:?}", folded_memory.fields(handle).await));
-            said.push(format!(
-                "{:?}",
-                folded_memory.fields_versioned(handle).await
-            ));
             said.push(format!("{:?}", folded_memory.key_trails(handle).await));
             said.push(format!(
                 "{:?}",

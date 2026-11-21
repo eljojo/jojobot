@@ -174,8 +174,8 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         "a shipped record's own field is named the same way"
     );
 
-    // ── fields_versioned: the fold answers it from the claims State, and the
-    //    layer over the fold lays the shipped fields on it ───────────────────
+    // ── fields: the fold answers it from the claims State, and the layer over the
+    //    fold lays the shipped fields on it ──────────────────────────────────
     indexed
         .capture(NewFact {
             fields: fields(&[("note", "first")]),
@@ -186,14 +186,11 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         .expect("capture ok")
         .written()
         .expect("nothing collides");
-    let (held, _) = indexed
-        .fields_versioned(&gamma)
-        .await
-        .expect("a versioned read answers");
+    let held = indexed.fields(&gamma).await.expect("a read answers");
     assert_eq!(
         held.get("one_liner").map(String::as_str),
         Some(GAMMA_DEFAULT),
-        "the versioned read still folds in what the build ships: {held:?}"
+        "the read still folds in what the build ships: {held:?}"
     );
     assert_eq!(held.get("note").map(String::as_str), Some("first"));
     indexed
@@ -206,14 +203,11 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         .expect("capture ok")
         .written()
         .expect("nothing collides");
-    let (later, _) = indexed
-        .fields_versioned(&gamma)
-        .await
-        .expect("a versioned read answers");
+    let later = indexed.fields(&gamma).await.expect("a read answers");
     assert_eq!(
         later.get("note").map(String::as_str),
         Some("second"),
-        "the versioned read answers the newest write: {later:?}"
+        "the read answers the newest write: {later:?}"
     );
     assert_eq!(
         indexed

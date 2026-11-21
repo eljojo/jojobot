@@ -4088,23 +4088,6 @@ impl Memory for InMemoryMemory {
         Ok(held)
     }
 
-    /// **The marker is the claims State's count of the writes behind the thing**,
-    /// as the store counts them: the writes of its claims and of its own row.
-    async fn fields_versioned(
-        &self,
-        entity: &EntityId,
-    ) -> Result<(std::collections::BTreeMap<String, String>, u64), MemoryError> {
-        let fields = self.fields(entity).await?;
-        // A thing folded into another answers the default marker: in the State its
-        // marker would move with every write of its survivor, where the store
-        // counts the rows filed under the folded thing's own key.
-        if self.is_folded_key(&self.key_of(entity)?) {
-            return Ok((fields, 0));
-        }
-        let key = self.object_key(entity);
-        Ok((fields, self.read_claims(|state| state.write_marker(&key))))
-    }
-
     async fn field_ages(&self, entity: &EntityId) -> Result<super::super::FieldAges, MemoryError> {
         self.age_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);

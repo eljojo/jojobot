@@ -466,13 +466,6 @@ impl Memory for Counted {
         self.hit("echoed_defaults");
         self.inner.echoed_defaults(entity, fields).await
     }
-    async fn fields_versioned(
-        &self,
-        entity: &EntityId,
-    ) -> Result<(BTreeMap<String, String>, u64), MemoryError> {
-        self.hit("fields_versioned");
-        self.inner.fields_versioned(entity).await
-    }
     async fn retract(
         &self,
         address: &FactAddress,

@@ -54,7 +54,6 @@ operations!(MemoryOperation {
     Fields => "fields",
     FieldAges => "field_ages",
     EchoedDefaults => "echoed_defaults",
-    FieldsVersioned => "fields_versioned",
     Retract => "retract",
     RetractWithClaim => "retract_with_claim",
     UpdateFactWithClaim => "update_fact_with_claim",

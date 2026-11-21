@@ -566,34 +566,6 @@ impl State {
             .collect()
     }
 
-    /// **The marker of the writes behind a thing's fields**: how many writes of
-    /// its claims and of its own row it holds, folded things included, and the
-    /// marker each thing folded into it held when it was folded. It only grows,
-    /// so a slower read of an earlier state cannot beat one already answering
-    /// for a later state, across a merge as well. A lease renewal is a heartbeat
-    /// kept off the log and adds none.
-    pub fn write_marker(&self, subject: &ObjectId) -> u64 {
-        let carried = self.marker_carried.get(subject).copied().unwrap_or(0);
-        if self.redirects.contains_key(subject) {
-            // **The stub answers for what the thing held when it was folded**, so a
-            // read made before the merge never outranks it.
-            return carried
-                + (self.own_entity_versions(subject).len() + self.own_observed(subject).len())
-                    as u64;
-        }
-        let subject = self.survivor(subject);
-        let claim_writes: usize = self
-            .records_homed_on(subject)
-            .into_iter()
-            .map(|record| self.claim_history(record).len())
-            .sum();
-        carried
-            + (claim_writes
-                + self.own_entity_versions(subject).len()
-                + self.own_observed(subject).len()) as u64
-            + self.renewals_noted(subject)
-    }
-
     /// Whether the original row's forwarding chain passes through `target`.
     /// Stopping there preserves the history of a survivor that was later folded.
     pub(super) fn folded_through(&self, source: &ObjectId, target: &ObjectId) -> bool {
@@ -860,8 +832,6 @@ mod held_fields_tests;
 mod histories_tests;
 #[cfg(test)]
 mod history_cost_tests;
-#[cfg(test)]
-mod marker_tests;
 #[cfg(test)]
 mod merge_events_tests;
 mod names;

@@ -358,16 +358,6 @@ impl Memory for Observed<dyn Memory> {
         )
         .await
     }
-    async fn fields_versioned(
-        &self,
-        entity: &EntityId,
-    ) -> Result<(BTreeMap<String, String>, u64), MemoryError> {
-        self.result(
-            Operation::Memory(MemoryOperation::FieldsVersioned),
-            self.inner.fields_versioned(entity),
-        )
-        .await
-    }
     async fn retract(
         &self,
         address: &FactAddress,

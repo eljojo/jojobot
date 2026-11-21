@@ -454,18 +454,23 @@ async fn claimed_role(
     (bot, role, claimed.address(), renewal)
 }
 
-/// **A fill that cannot load the renewals fails**, and does not serve a State that
-/// holds every role at the moment of its claim.
+/// **A load that cannot read the heartbeat home fails**, and does not serve a State that
+/// holds every role at the moment of its claim: the fold is left unfilled, so every read
+/// goes to the store. A fill reads nothing from the store, so the boot's load is the read.
 #[tokio::test]
-async fn a_fill_that_cannot_read_the_heartbeat_home_fails() {
+async fn a_load_that_cannot_read_the_heartbeat_home_fails() {
     let folded = Folded::new(Arc::new(HomeReadFails {
         store: Arc::new(InMemoryMemory::booted()),
         fails_fill: true,
     }));
-    let filled = folded.rebuild().await;
+    folded
+        .rebuild()
+        .await
+        .expect("a fill reads nothing from the store");
+    let loaded = folded.load_leases().await;
     assert!(
-        matches!(&filled, Err(MemoryError::Store(why)) if why.contains("heartbeat home")),
-        "the fill went on without the renewals: {filled:?}"
+        matches!(&loaded, Err(MemoryError::Store(why)) if why.contains("heartbeat home")),
+        "the load went on without the renewals: {loaded:?}"
     );
 }
 

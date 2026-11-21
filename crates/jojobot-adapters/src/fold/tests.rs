@@ -1,5 +1,4 @@
 use super::counting_scan::CountingScan;
-use super::stalled_read::StallFirstVersionedRead;
 use super::*;
 use jiff::civil::date;
 use jojobot_domain::memory::testing::{InMemoryMemory, contract};
@@ -729,54 +728,6 @@ async fn scan_entity_does_not_pay_for_the_whole_corpus() {
     assert_eq!(
         small, 0,
         "scan_entity must not read the whole corpus to answer about one entity: {small} calls",
-    );
-}
-
-/// **A write completes while the store's versioned read is stalled**, because the
-/// refresh after it reads the claims State and not the store. The store holds its
-/// first versioned read open; a refresh that asked for it would wait for ever.
-#[tokio::test]
-async fn a_write_completes_while_the_stores_versioned_read_is_stalled() {
-    let inner = Arc::new(InMemoryMemory::booted());
-    inner
-        .add_entity(NewEntity::new(alpha(), "Alpha", "user-named"))
-        .await
-        .expect("add ok")
-        .written()
-        .expect("not blocked");
-    let double = Arc::new(StallFirstVersionedRead {
-        inner: inner.clone(),
-        written: std::sync::atomic::AtomicU64::new(0),
-        stalled: Arc::new(tokio::sync::Notify::new()),
-        released: Arc::new(tokio::sync::Notify::new()),
-        first: std::sync::atomic::AtomicBool::new(false),
-    });
-    let folded = Folded::new(double.clone());
-    folded.rebuild().await.expect("the image fills");
-    double
-        .first
-        .store(true, std::sync::atomic::Ordering::SeqCst);
-    let written = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        folded.capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: BTreeMap::from([("due_on".to_string(), "A".to_string())]),
-            ..NewFact::about(alpha(), "A writes", date(2026, 9, 1))
-        })),
-    )
-    .await
-    .expect("the write waited on the store's stalled read")
-    .expect("capture ok")
-    .written()
-    .expect("not blocked");
-    assert_eq!(written.content, "A writes");
-    assert_eq!(
-        folded
-            .fields(&alpha())
-            .await
-            .expect("fields ok")
-            .get("due_on"),
-        Some(&"A".to_string()),
-        "the image carries the write"
     );
 }
 

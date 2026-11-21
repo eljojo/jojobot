@@ -139,18 +139,6 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
             .expect("the handle asks for prose");
         assert_eq!(by_reads, by_port, "has_prose of {thing}");
 
-        // **The marker is the one answer that differs on purpose**: the stack's
-        // default carries a zero, the State counts the writes.
-        let by_port = port
-            .fields_versioned(thing)
-            .await
-            .expect("the port reads fields");
-        let by_reads = reads
-            .fields_versioned(thing)
-            .await
-            .expect("the handle reads fields");
-        assert_eq!(by_reads.0, by_port.0, "fields_versioned of {thing}");
-
         let by_port = port.key_trails(thing).await.expect("the port reads trails");
         let by_reads = reads
             .key_trails(thing)
@@ -802,17 +790,6 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle() {
     check(
         "fields",
         vec![reads.fields(&things[0]).await.expect("fields")["selector"].clone()],
-    );
-    check(
-        "fields_versioned",
-        vec![
-            reads
-                .fields_versioned(&things[0])
-                .await
-                .expect("versioned fields")
-                .0["selector"]
-                .clone(),
-        ],
     );
     check(
         "scan_entity",

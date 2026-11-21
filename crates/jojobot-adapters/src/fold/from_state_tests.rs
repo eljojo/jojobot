@@ -257,10 +257,9 @@ async fn compare(merged: bool) {
                 .expect("the store reads")
                 .expect("the store holds the thing"),
             fields: memory
-                .fields_versioned(handle)
+                .fields(handle)
                 .await
-                .expect("the store reads the fields")
-                .0,
+                .expect("the store reads the fields"),
         };
         let object = ObjectId(stored.scan.doc_id.clone());
         let held_list = state.declared_types_shared();

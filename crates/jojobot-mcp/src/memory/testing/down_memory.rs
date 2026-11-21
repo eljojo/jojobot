@@ -296,13 +296,6 @@ impl Memory for DownMemory {
         self.check_fields(entity)?;
         self.1.fields(entity).await
     }
-    async fn fields_versioned(
-        &self,
-        entity: &EntityId,
-    ) -> Result<(std::collections::BTreeMap<String, String>, u64), MemoryError> {
-        self.check_fields(entity)?;
-        self.1.fields_versioned(entity).await
-    }
     async fn update_fact(
         &self,
         address: &FactAddress,

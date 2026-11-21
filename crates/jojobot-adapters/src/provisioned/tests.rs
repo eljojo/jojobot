@@ -724,8 +724,6 @@ async fn a_stored_row_at_a_supplied_handle_reads_back_only_its_own_keys() {
     let read = over.fields(&board).await.expect("fields read");
     assert_eq!(keys(read.clone()), ["selects", "where"], "{read:?}");
     assert_eq!(read.get("selects").map(String::as_str), Some("work"));
-    let (versioned, _) = over.fields_versioned(&board).await.expect("fields read");
-    assert_eq!(keys(versioned), ["selects", "where"]);
 
     let echoed = over
         .echoed_defaults(

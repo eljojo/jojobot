@@ -1230,34 +1230,6 @@ impl Memory for Folded {
         }
     }
 
-    async fn fields_versioned(
-        &self,
-        entity: &EntityId,
-    ) -> Result<(BTreeMap<String, String>, u64), MemoryError> {
-        self.readable()?;
-        let stated = self.stated(entity, |state, found, declared| {
-            let object = state.stored_object_named(&found.id)?;
-            Some((
-                if found.merged_into.is_some() {
-                    BTreeMap::new()
-                } else {
-                    state.fields_served(object, declared)
-                },
-                state.write_marker(object),
-            ))
-        });
-        match stated {
-            Some(versioned) => Ok(versioned),
-            None => match self.missed(entity) {
-                Some(unknown) => Err(unknown),
-                None => {
-                    self.unheld()?;
-                    self.inner.fields_versioned(entity).await
-                }
-            },
-        }
-    }
-
     async fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {
         self.readable()?;
         match self.part_of(entity, |state, object, declared| {
@@ -1979,8 +1951,6 @@ mod landed_tests;
 mod reads_differential_tests;
 #[cfg(test)]
 mod refresh_from_state_tests;
-#[cfg(test)]
-mod stalled_read;
 #[cfg(test)]
 mod state_lists_tests;
 #[cfg(test)]

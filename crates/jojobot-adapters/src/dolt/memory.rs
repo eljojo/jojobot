@@ -5351,65 +5351,6 @@ impl Memory for DoltMemory {
         Ok(held)
     }
 
-    /// **The same read as [`fields`](Self::fields), plus a count from the
-    /// ledger nothing here ever removes a row from.**
-    ///
-    /// `fact_write` keeps every write of every claim, forever — a
-    /// correction is a new row beside the one it corrects. The one exception is
-    /// a role's lease moment, which a renewal keeps in the heartbeat home and signals through
-    /// `entity_write` instead ([`Self::keep_renewal_in_home`]), so the count
-    /// is the claim writes plus the signal rows filed under the handles the
-    /// entity wears and wore, and no row of another thing that wore the same
-    /// handle. It grows by at least one for every write that could have changed
-    /// what [`fields`](Self::fields) answers. Read in the SAME
-    /// transaction as the fields it counts for, so the two halves of the answer
-    /// describe the same instant rather than two reads a write could land
-    /// between.
-    async fn fields_versioned(
-        &self,
-        entity: &EntityId,
-    ) -> Result<(std::collections::BTreeMap<String, String>, u64), MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let Some((key, handle)) = self.resolve(&mut tx, entity).await? else {
-            let index = self.known(&mut tx).await?;
-            return Err(MemoryError::UnknownEntity {
-                attempted: entity.to_string(),
-                nearest: self.nearest(&mut tx, entity, &index).await?,
-            });
-        };
-        let mut held = self.held_by(&mut tx, &key).await?;
-        self.compose_reference_fields(&mut tx, &mut held).await?;
-        // **Every claim write of the thing, whether a merge moved the folded
-        // thing's or left them under the key they were made under.**
-        let mut written: i64 = 0;
-        for stored_at in self.keys_holding(&mut tx, &key).await? {
-            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM fact_write WHERE entity = ?")
-                .bind(stored_at)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(store)?;
-            written += count;
-        }
-        // **A renewal of a lease adds no claim write**, only a signal row filed
-        // under the entity's handle (see [`Self::keep_renewal_in_home`]), so
-        // the claim writes alone would leave the version where it was while the
-        // moment moved. A rename leaves the earlier signals under the handle the
-        // entity wore then, so the count covers every handle the entity has worn,
-        // and the storage key, under which older stores filed them. **It counts
-        // only the rows that are this thing's** ([`entity_writes_of`]): a handle
-        // freed by a rename and taken by a new thing lends neither of them the
-        // other's rows.
-        let signalled: i64 = entity_writes_of(&mut tx, &handle, &key, "COUNT(*)")
-            .await?
-            .first()
-            .map(|row| row.try_get::<i64, _>(0))
-            .transpose()
-            .map_err(store)?
-            .unwrap_or(0);
-        commit_native(tx).await.map_err(store)?;
-        Ok((held, (written + signalled) as u64))
-    }
-
     async fn lease_renewals(
         &self,
         only: Option<&EntityId>,
