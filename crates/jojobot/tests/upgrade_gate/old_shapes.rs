@@ -491,10 +491,76 @@ async fn a_message_the_earlier_build_left_replaced_in_new_reads_as_superseded() 
     drop(scratch);
 }
 
+/// **Every row of a role's `claimed_at` tail**: its place, value and stamp.
+async fn lease_tail_rows(pool: &sqlx::MySqlPool, role: &str) -> Vec<(i64, String, Option<String>)> {
+    sqlx::query_as(
+        "SELECT ordinal, value, written_at FROM field_write
+         WHERE entity = ? AND `key` = 'claimed_at' ORDER BY ordinal",
+    )
+    .bind(role)
+    .fetch_all(pool)
+    .await
+    .expect("each lease row's place, value and stamp")
+}
+
+/// **Give the role the tail an appending build left**: five older renewals below
+/// the newest write, which keeps the aged moment. Returns every row of the tail.
+async fn plant_an_appended_lease_tail(
+    pool: &sqlx::MySqlPool,
+    role: &str,
+    aged: &str,
+) -> Vec<(i64, String, Option<String>)> {
+    const OLDER: i64 = 5;
+    let (newest, fact, class): (i64, String, String) = sqlx::query_as(
+        "SELECT ordinal, fact_id, write_class FROM field_write
+         WHERE entity = ? AND `key` = 'claimed_at' ORDER BY ordinal DESC LIMIT 1",
+    )
+    .bind(role)
+    .fetch_one(pool)
+    .await
+    .expect("the recorded lease's claim");
+    sqlx::query(
+        "UPDATE field_write SET ordinal = ordinal + ? WHERE entity = ? AND `key` = 'claimed_at'
+         AND ordinal = ?",
+    )
+    .bind(OLDER)
+    .bind(role)
+    .bind(newest)
+    .execute(pool)
+    .await
+    .expect("the newest moment moves up to make room below it");
+    let latest: jiff::Timestamp = aged.parse().expect("the aged lease moment");
+    for place in 0..OLDER {
+        let moment = (latest - jiff::SignedDuration::from_mins(3 * (OLDER - place))).to_string();
+        sqlx::query(
+            "INSERT INTO field_write (entity, `key`, ordinal, value, fact_id, written_at,
+                                      write_class)
+             VALUES (?, 'claimed_at', ?, ?, ?, ?, ?)",
+        )
+        .bind(role)
+        .bind(newest + place)
+        .bind(&moment)
+        .bind(&fact)
+        .bind(&moment)
+        .bind(&class)
+        .execute(pool)
+        .await
+        .expect("a renewal the appending build left behind");
+    }
+    let tail = lease_tail_rows(pool, role).await;
+    assert!(
+        tail.len() as i64 > OLDER,
+        "the planted tail holds the renewals and the newest write"
+    );
+    tail
+}
+
 /// ── (h) A role live at the upgrade ──────────────────────────────────────────
 /// **A role live when the head arrives has no heartbeat row, keeps its lease, and
 /// gets its row at its next renewal.** The table is new in 9.3.3 and nothing
 /// backfills it; the lease is read from the role's own moment until then.
+/// **A tail of renewals an appending build left stays as it was**: the renewal goes
+/// through the journal verb on the real boot and changes no row of it.
 #[tokio::test]
 async fn a_role_live_at_the_upgrade_keeps_its_lease_and_gets_its_heartbeat_row_at_the_next_renewal()
 {
@@ -534,6 +600,7 @@ async fn a_role_live_at_the_upgrade_keeps_its_lease_and_gets_its_heartbeat_row_a
         .execute(store.pool())
         .await
         .expect("the lease moment is aged");
+    let tail_before = plant_an_appended_lease_tail(store.pool(), &role, &aged).await;
     store.stop().await;
 
     let second = boot_current_expecting(&state_dir, store_port, &git_ref, Some(0), &[]).await;
@@ -590,7 +657,12 @@ async fn a_role_live_at_the_upgrade_keeps_its_lease_and_gets_its_heartbeat_row_a
     .fetch_one(store.pool())
     .await
     .expect("the lease moment after the renewal");
+    let tail_after = lease_tail_rows(store.pool(), &role).await;
     store.stop().await;
+    assert_eq!(
+        tail_after, tail_before,
+        "recorded at {git_ref}: the renewal changed a row of the lease tail"
+    );
     assert_eq!(
         moment, aged,
         "recorded at {git_ref}: the renewal changed a write of the claim"
