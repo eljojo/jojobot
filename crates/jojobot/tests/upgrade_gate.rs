@@ -4153,6 +4153,12 @@ pub(crate) async fn import_the_claims_before_the_head_boot(pool: &sqlx::MySqlPoo
     jojobot_adapters::dolt::migrate::run(pool)
         .await
         .expect("the head schema applies");
+    // The boot loads the kind set before it reads a row; so does the import here.
+    jojobot_domain::memory::kinds::seed(&jojobot_adapters::dolt::memory::DoltMemory::open(
+        pool.clone(),
+    ))
+    .await
+    .expect("the kinds are seeded");
     jojobot_adapters::claims_import::import_claims_once(
         &jojobot_adapters::writer::Writer::default(),
         pool,
