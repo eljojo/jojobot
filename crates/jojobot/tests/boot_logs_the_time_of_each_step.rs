@@ -35,14 +35,12 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Kept {
 }
 
 /// The steps of `wiring::boot_store`, in the order it runs them.
-const STEPS: [&str; 11] = [
+const STEPS: [&str; 9] = [
     "store-up",
     "load-kinds",
     "permanent-ids",
-    "due-days",
     "claims-import",
     "startup-passes",
-    "old-role-claims",
     "claims-reconcile",
     "search-memory",
     "search-mail",
@@ -128,12 +126,10 @@ async fn a_boot_logs_the_time_of_every_step_that_touches_the_store() {
         text.find(&format!("step=\"{step}\""))
             .unwrap_or_else(|| panic!("no line names the step {step}"))
     };
-    for step in ["startup-passes", "old-role-claims"] {
-        assert!(
-            at("claims-import") < at(step),
-            "{step} ran before the claims import finished:\n{text}"
-        );
-    }
+    assert!(
+        at("claims-import") < at("startup-passes"),
+        "startup-passes ran before the claims import finished:\n{text}"
+    );
     for step in ["search-memory", "search-mail", "search-sessions"] {
         assert!(
             at("claims-reconcile") < at(step),

@@ -11,8 +11,6 @@ use std::time::Duration;
 mod deaths;
 #[path = "upgrade_gate/import_rows.rs"]
 mod import_rows;
-#[path = "upgrade_gate/kitchen_sink.rs"]
-mod kitchen_sink;
 #[path = "upgrade_gate/old_shapes.rs"]
 mod old_shapes;
 #[path = "upgrade_gate/oracle.rs"]
@@ -626,7 +624,7 @@ async fn restore_a_fixture_as(
     // boot only when that import has not run, so the log is removed here, after the
     // check above and before anything is planted.
     if !keep_the_log {
-        import_the_claims_before_the_head_boot(restoring.pool()).await;
+        strip_the_log(restoring.pool()).await;
     }
     // **The recording is aged before the gate pins anything.** The moments a case
     // compares against the clock are the three the edits below set, each to a
@@ -1394,6 +1392,11 @@ async fn boot_current_with(
     ambiguous_reports: Option<usize>,
     tolerated_warnings: &[&str],
 ) -> Booted {
+    // Rows a case planted below the surface are imported before the boot, which refuses a
+    // store that holds rows and no import. A store whose log holds the import is left alone.
+    let mut preparing = open_the_store(state_dir, store_port).await;
+    import_what_is_owed(preparing.pool()).await;
+    preparing.stop().await;
     let (marked_before, expected_r1, snapshot_held_before) =
         recorded_r1::recorded_r1_before_boot(state_dir, store_port).await;
     let binary = jojobot_exercise::room::server_binary().expect("a jojobot binary to run");
@@ -4142,6 +4145,12 @@ async fn rows_classed_own_before_the_switch_still_reach_their_things_after_it_ov
 /// log no longer holds and the boot refuses it with a warning. A store that lost its batches
 /// and kept its snapshot is a different case, and nothing here covers it.
 pub(crate) async fn import_the_claims_before_the_head_boot(pool: &sqlx::MySqlPool) {
+    strip_the_log(pool).await;
+    import_what_is_owed(pool).await;
+}
+
+/// **Remove the recording's log batches and snapshots**, keeping the log's identity row.
+async fn strip_the_log(pool: &sqlx::MySqlPool) {
     sqlx::query("DELETE FROM event_log WHERE slot <> 'validity'")
         .execute(pool)
         .await
@@ -4149,6 +4158,23 @@ pub(crate) async fn import_the_claims_before_the_head_boot(pool: &sqlx::MySqlPoo
     // **The snapshot sits in a table of its own**, and one left behind names a batch the log no
     // longer holds, which the next boot refuses and warns about.
     remove_the_snapshot_table_rows(pool).await;
+}
+
+/// **Import the store's rows when its log holds no import, and do nothing when it does.**
+/// The head boot refuses a store that holds rows and no import, so a case that planted
+/// rows after the restore has them imported here, just before the boot.
+async fn import_what_is_owed(pool: &sqlx::MySqlPool) {
+    // A log that holds the import is left exactly as it is, schema included: the boot over
+    // it is the upgrade the case measures.
+    if jojobot_adapters::claims_import::claims_import_done(
+        &jojobot_adapters::writer::Writer::default(),
+        pool,
+    )
+    .await
+    .expect("the log is read")
+    {
+        return;
+    }
     // The head's schema first, as the boot applies it before it reads a row.
     jojobot_adapters::dolt::migrate::run(pool)
         .await

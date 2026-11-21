@@ -352,7 +352,6 @@ impl DoltMemory {
         }
     }
 
-    // LEGACY_READER(forwarded-field-link): work:q-gate-binary-coverage
     /// **Which thing a folded row's forward means: the one decision every path
     /// that reads a forwarding handle makes.** A forwarding row names the handle
     /// its survivor wore at the fold, and a rename moves no other row. A handle
@@ -3456,7 +3455,6 @@ impl DoltMemory {
         let state = jojobot_domain::session::role_state(Some(&child));
         Ok(Some((role, state)))
     }
-    // LEGACY_READER(appended-lease-tail): work:q-gate-binary-coverage
     /// **A plain renewal's moment goes to the heartbeat home and nowhere else**
     /// (rule 743). The holder is alive and only the moment changes, so no row of
     /// `field_write` is written or changed: the claim's own write keeps the moment
@@ -6774,7 +6772,6 @@ async fn project_entity_row(
     append_entity_write(tx, &entity.id, clock, session).await?;
     Ok((badge, existed))
 }
-// LEGACY_READER(null-written-at): work:q-gate-binary-coverage
 /// **A stored stamp as a moment**, or nothing when there is none or it does not
 /// parse. A write nobody stamped and a stamp nobody can read are the same answer
 /// to the question "when was this taken in".

@@ -798,41 +798,6 @@ pub async fn boot_store_observed(
         }
     }
 
-    // **The one-time pass that gives a thing whose schedule cannot be read the
-    // day it became late.** The owed read selects on the stored due day alone, so
-    // a loop left unreadable before a write stored one for it never reached the
-    // read. Stamped with the day of this boot in the instance's zone (UTC when it
-    // holds none), once, and marked finished; a thing that becomes unreadable
-    // afterwards is stamped by the write that made it so.
-    // Not fatal: a pass that failed or was skipped is owed again at the next boot.
-    match timed("due-days", async {
-        jojobot_adapters::dolt::backfill_unreadable_due_days(
-            store.pool(),
-            &*indexed.memory(),
-            the_day_of_this_boot(&*indexed.memory(), &clock).await,
-        )
-        .await
-    })
-    .await
-    {
-        jojobot_adapters::dolt::Migrated::Ran(n) => {
-            tracing::info!(stamped = n, "due days: stamped what could not be read")
-        }
-        jojobot_adapters::dolt::Migrated::Settled => {
-            tracing::info!("due days: already stamped")
-        }
-        jojobot_adapters::dolt::Migrated::Skipped(reason) => tracing::warn!(
-            error = %reason,
-            "UNREADABLE-DUE PASS SKIPPED — the read it needed failed, so nothing was stamped. \
-             Not fatal; a restart retries."
-        ),
-        jojobot_adapters::dolt::Migrated::Failed(reason) => tracing::warn!(
-            error = %reason,
-            "UNREADABLE-DUE PASS FAILED — some things that cannot say when they fall due were \
-             not stamped, so the owed read may miss them. A restart retries."
-        ),
-    }
-
     let requests_pool = store.pool().clone();
     // **Teaching is served from the event log.** The log's connection holds the
     // one-writer lock, so a second process cannot start beside this one. The old
@@ -1010,46 +975,6 @@ pub async fn boot_store_observed(
         run_startup_passes(&sessions, &indexed.memory(), &mailboxes, &clock),
     )
     .await;
-    let seed_memory: Arc<dyn Memory> = indexed.memory();
-    // **A role claimed before roles were objects is carried onto its object.** An
-    // older build kept the holder and the moment on the bot, and nothing reads
-    // them as a lease now, so a store restored from before the change would seat a
-    // second session in every such role. Each claim is written onto its role
-    // object, the keys come off the bot, and the pass is marked finished. Not
-    // fatal: a pass that failed or was skipped is owed again at the next boot, and
-    // the keys of a role that could not be moved stay where they are.
-    match timed("old-role-claims", async {
-        jojobot_domain::log::claims::job::within(
-            jojobot_mcp::memory::engine_capture_job(&clock),
-            jojobot_adapters::dolt::move_old_role_claims_once(
-                store.pool(),
-                seed_memory.as_ref(),
-                the_day_of_this_boot(seed_memory.as_ref(), &clock).await,
-            ),
-        )
-        .await
-    })
-    .await
-    {
-        jojobot_adapters::dolt::Migrated::Ran(moved) => {
-            tracing::info!(moved, "carried the old role claims onto their role objects")
-        }
-        jojobot_adapters::dolt::Migrated::Settled => {
-            tracing::info!("old role claims: already carried")
-        }
-        jojobot_adapters::dolt::Migrated::Skipped(reason) => tracing::warn!(
-            error = %reason,
-            "OLD ROLE CLAIMS NOT CARRIED — the bots could not be read at startup. Nothing was \
-             written; a role claimed in the old shape reads as empty until a restart repeats \
-             the pass."
-        ),
-        jojobot_adapters::dolt::Migrated::Failed(reason) => tracing::warn!(
-            error = %reason,
-            "OLD ROLE CLAIMS NOT ALL CARRIED — a role named above was not moved, so it reads as \
-             empty until a restart repeats the pass."
-        ),
-    }
-
     // **A later boot binds the records a new build supplies**, after the startup
     // seeds: the difference between the supply list and the log, in one batch, and
     // nothing when the list is unchanged. A failure stops the boot, as the import's.

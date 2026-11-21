@@ -4,9 +4,86 @@
 //! that build would have written, boots the head over them and reads the result
 //! through the served surface. A case is held to the boot's own account of itself
 //! (no unexpected warning or error) as every other gate case is.
-use super::kitchen_sink::{badge, entity, field, record};
 use super::*;
 use serde_json::Value;
+pub(super) async fn entity(
+    pool: &sqlx::MySqlPool,
+    handle: &str,
+    badge: &str,
+    parent: Option<&str>,
+) {
+    let (kind, name) = handle.split_once(':').expect("a handle");
+    sqlx::query(
+        "INSERT INTO entity (id, kind, name, source, parent, boot, prose, badge)
+         VALUES (?, ?, ?, 'test', ?, 'on-demand', '', ?)",
+    )
+    .bind(handle)
+    .bind(kind)
+    .bind(name)
+    .bind(parent)
+    .bind(badge)
+    .execute(pool)
+    .await
+    .expect("a kitchen-sink entity");
+}
+
+pub(super) async fn record(pool: &sqlx::MySqlPool, badge: &str, content: &str) {
+    record_id(pool, badge, "f1", content).await;
+}
+
+async fn record_id(pool: &sqlx::MySqlPool, badge: &str, id: &str, content: &str) {
+    sqlx::query(
+        "INSERT INTO fact (entity, id, content, provenance, standing, status, recorded_at,
+                           inserted_at)
+         VALUES (?, ?, ?, 'testimony', 'settled', 'active', '2026-10-08',
+                 '2026-10-08T14:02:10Z')",
+    )
+    .bind(badge)
+    .bind(id)
+    .bind(content)
+    .execute(pool)
+    .await
+    .expect("the planted record");
+    sqlx::query(
+        "INSERT INTO fact_write (entity, fact_id, ordinal, content, provenance, standing, status,
+                                 recorded_at, inserted_at, written_at)
+         SELECT entity, id, 1, content, provenance, standing, status, recorded_at, inserted_at,
+                inserted_at FROM fact WHERE entity = ? AND id = ?",
+    )
+    .bind(badge)
+    .bind(id)
+    .execute(pool)
+    .await
+    .expect("the record's first write");
+}
+
+pub(super) async fn field(
+    pool: &sqlx::MySqlPool,
+    badge: &str,
+    key: &str,
+    value: &str,
+    class: &str,
+) {
+    sqlx::query(
+        "INSERT INTO field_write (entity, `key`, ordinal, value, fact_id, write_class, written_at)
+         VALUES (?, ?, 1, ?, 'f1', ?, '2026-10-08T14:02:10Z')",
+    )
+    .bind(badge)
+    .bind(key)
+    .bind(value)
+    .bind(class)
+    .execute(pool)
+    .await
+    .expect("the planted field");
+}
+
+pub(super) async fn badge(pool: &sqlx::MySqlPool, handle: &str) -> String {
+    sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
+        .bind(handle)
+        .fetch_one(pool)
+        .await
+        .expect("the existing entity's storage key")
+}
 
 fn parsed(what: &str, git_ref: &str, body: &str) -> Value {
     serde_json::from_str(body)

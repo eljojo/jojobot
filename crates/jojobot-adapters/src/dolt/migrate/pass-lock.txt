@@ -15,8 +15,6 @@
 # they share a hash.
 #
 # Format: CONSTANT | the name stores record | hash of the driving function
-UNREADABLE_DUE_PASS | unreadable due day | a7c683d30e4248fc
-OLD_ROLE_CLAIMS_PASS | old role claims | 57767b348d06e1cc
 PASSES | mail mentions | 2171b5815c1f23b6
 PASSES | session mentions | 2171b5815c1f23b6
 PASSES | session bot column | 2171b5815c1f23b6
