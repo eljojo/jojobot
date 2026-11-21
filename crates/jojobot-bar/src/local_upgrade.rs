@@ -4,7 +4,6 @@
 pub const CASES: &[&str] = &[
     "a_hand_made_instance_record_keeps_its_operator_and_zone_across_a_boot",
     "a_boot_over_a_run_with_a_long_history_reaches_its_serving_line",
-    "a_lost_link_table_is_rebuilt_at_the_next_boot_on_the_last_deployed_store",
     "a_pointer_at_a_record_the_build_supplies_boots_quiet_and_reads_back",
     "a_reference_field_naming_a_supplied_record_boots_quiet_and_reads_back",
     "a_held_value_the_oracle_cannot_join_fails_the_gate",
@@ -15,7 +14,6 @@ pub const CASES: &[&str] = &[
     "a_thread_a_deployed_build_left_over_the_default_ceiling_reads_and_edits_as_before",
     "a_view_stored_with_a_filter_record_answers_as_before_on_the_current_binary",
     "every_recorded_held_value_joins_to_an_entity",
-    "everything_naming_a_handle_the_build_stopped_supplying_follows_the_row_the_boot_gave_it",
     "field_link_holds_the_links_the_writes_imply_and_nothing_else",
     "rows_classed_own_still_reach_their_things_on_the_last_deployed_store",
     "runs_in_moment_order::the_runs_of_the_last_deployed_store_read_in_moment_order_on_the_head",

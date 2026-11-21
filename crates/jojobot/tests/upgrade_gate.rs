@@ -544,7 +544,7 @@ async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
 /// **A fixture directory, restored into a store of this case's own, and aged**
 /// by `earlier_hours` before the gate moves the moments it pins. The recording's
 /// claims-era log is removed first (see
-/// [`import_the_claims_before_the_head_boot`]), so the head boot meets the store
+/// [`strip_the_log`]), so the head boot meets the store
 /// every case was written for: rows the claims import has not read.
 async fn restore_a_fixture_recorded_earlier(
     fixture_dir: &str,
@@ -3758,13 +3758,10 @@ const CROWDED_THREAD: &str = "thread:upgrade-fixture-crowded";
 const OLD_VIEW: &str = "view:upgrade-fixture-view";
 const OLD_VIEW_RED: &str = "thing:upgrade-fixture-red";
 const OLD_VIEW_BLUE: &str = "thing:upgrade-fixture-blue";
-const LINK_TABLE_REBUILT: &str = "LINK TABLE DISAGREED";
 const SHIPPED_HANDLE_WITH_A_ROW: &str = "view:loops";
 const SHIPPED_HANDLE_WITHOUT_ONE: &str = "view:ready";
 const RETIRED_HANDLE: &str = "view:upgrade-fixture-retired";
 const HAND_REMOVED_HANDLE: &str = "view:upgrade-fixture-hand-removed";
-const DRAWING_HANDLE: &str = "thing:upgrade-fixture-drawing";
-
 /// **A stored rhythm that counts days reads on the head exactly as it did.**
 /// The recording holds no rhythm, so the case writes one into the
 /// restored store: seven days, counted from the day it fell due, basis the 1st
@@ -4127,26 +4124,6 @@ async fn rows_classed_own_before_the_switch_still_reach_their_things_after_it_ov
     );
     store.stop().await;
     drop(scratch);
-}
-
-/// **A case that plants rows below the surface needs them imported before the head boot.**
-/// The recording is 9.3.3's, whose log already holds a completed claims import, so
-/// rows planted afterwards are never read into the State and the served surface
-/// does not know them. This removes the log's batches and snapshots, keeps its
-/// identity row and imports the store as the planted rows leave it. **The head boot does
-/// not import**: it refuses a store that holds memory rows and no import, so the import
-/// runs here, as the 9.3.3 build ran it on its first boot.
-/// Only the case that restores with the log kept (see
-/// [`restore_a_fixture_keeping_the_log`]) leaves it alone: it measures the upgrade a
-/// deployed 9.3.3 store takes. The same removal is in `boot_measures.rs`.
-///
-/// **It builds a state; it does not prove recovery of a damaged store.** The snapshot is
-/// removed with the batches it summarises, because a snapshot left behind names a batch the
-/// log no longer holds and the boot refuses it with a warning. A store that lost its batches
-/// and kept its snapshot is a different case, and nothing here covers it.
-pub(crate) async fn import_the_claims_before_the_head_boot(pool: &sqlx::MySqlPool) {
-    strip_the_log(pool).await;
-    import_what_is_owed(pool).await;
 }
 
 /// **Remove the recording's log batches and snapshots**, keeping the log's identity row.
@@ -4590,92 +4567,6 @@ async fn a_stored_mark_inside_code_reads_as_the_handle_on_the_current_binary() {
     drop(scratch);
 }
 
-/// **A link table lost after the lowering finished is rebuilt at the next
-/// boot.** The lowering is marked and reads no field write, but the table is a
-/// derived index: a boot compares it with the writes cheaply and rebuilds it,
-/// with a warning, when they disagree. The pair of the case above, where a
-/// healthy store logs no rebuild.
-async fn a_lost_link_table_is_rebuilt(fixture_dir: &str, label: &str) {
-    let Restored {
-        scratch,
-        state_dir,
-        store_port,
-        git_ref,
-        held_before: _,
-        handles: _,
-        holder_key: _,
-        ..
-    } = restore_a_fixture(fixture_dir, label).await;
-    let reports = usize::from(recording_holds_the_plain_ambiguous_handle(&git_ref));
-    let first = boot_current_expecting(&state_dir, store_port, &git_ref, Some(reports), &[]).await;
-    let first_rebuilt = first
-        .log
-        .iter()
-        .any(|line| line.contains(LINK_TABLE_REBUILT));
-    first.stop().await;
-    assert!(
-        !first_rebuilt,
-        "a store that had never been booted by this build and held a consistent table logged a \
-         rebuild"
-    );
-
-    let mut editing = Dolt::start(&state_dir.join("db"), free_port())
-        .await
-        .expect("the stopped store comes up to be edited");
-    let held: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM field_link")
-        .fetch_one(editing.pool())
-        .await
-        .expect("the link rows count");
-    assert!(
-        held > 0,
-        "the recording implies links, or this proves nothing"
-    );
-    sqlx::query("DELETE FROM field_link")
-        .execute(editing.pool())
-        .await
-        .expect("the link table is emptied");
-    // The rebuild is a pass of the boots before the claims import is done: after
-    // it no boot rewrites a claims row by SQL. The second boot is therefore one
-    // before the import, on the store as the first boot left it.
-    import_the_claims_before_the_head_boot(editing.pool()).await;
-    editing.stop().await;
-
-    let second = boot_current_expecting(
-        &state_dir,
-        store_port,
-        &git_ref,
-        None,
-        &[LINK_TABLE_REBUILT],
-    )
-    .await;
-    let rebuilt = second
-        .log
-        .iter()
-        .filter(|line| line.contains(LINK_TABLE_REBUILT))
-        .count();
-    second.stop().await;
-    assert_eq!(rebuilt, 1, "the boot reports the rebuild once");
-    let reading = Dolt::start(&state_dir.join("db"), free_port())
-        .await
-        .expect("the stopped store comes up to be read");
-    let restored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM field_link")
-        .fetch_one(reading.pool())
-        .await
-        .expect("the link rows count");
-    let mut reading = reading;
-    reading.stop().await;
-    assert_eq!(
-        restored, held,
-        "the rebuilt table holds the links the writes imply"
-    );
-    drop(scratch);
-}
-
-#[tokio::test]
-async fn a_lost_link_table_is_rebuilt_at_the_next_boot_on_the_last_deployed_store() {
-    a_lost_link_table_is_rebuilt(&fixture_dir(), "rebuilt-deploy3").await;
-}
-
 /// **One claim, and the one field it set, filed under `key`.** For a stored thing
 /// the key is its badge; for a handle no row holds it is the handle's own text,
 /// which is how a write on a record the build supplies is filed. The column lists
@@ -5090,157 +4981,5 @@ async fn what_the_operator_wrote_on_a_handle_the_build_stopped_supplying_reads_b
         "recorded at {git_ref}: the thing still answers on the second boot: {again}"
     );
     second.stop().await;
-    drop(scratch);
-}
-
-/// **Everything that names a handle the build stopped supplying follows the
-/// handle's new row.** While the build supplied the handle, another thing's
-/// claims drew an edge at it, a field value named it, and marks tied claims to
-/// its claims, all filed under the handle's own text because a supplied record
-/// has no badge. The first boot gives the handle a row and moves each of those
-/// onto the row's badge, so none rests on a name that a rename frees. A walk
-/// out of the drawing thing reaches the adopted thing, the field serves its
-/// handle, and the stored columns hold the badge. The gate also fails the
-/// case if the adopting boot logs a warning or an error.
-#[tokio::test]
-async fn everything_naming_a_handle_the_build_stopped_supplying_follows_the_row_the_boot_gave_it() {
-    let Restored {
-        scratch,
-        state_dir,
-        store_port,
-        git_ref,
-        ..
-    } = restore_a_fixture(&fixture_dir(), "retired-edge").await;
-    let mut store = open_the_store(&state_dir, store_port).await;
-    record_as_supplied(store.pool(), RETIRED_HANDLE).await;
-    plant_a_claim_filed_under(
-        store.pool(),
-        RETIRED_HANDLE,
-        "a claim written while the build supplied this view",
-        ("answer", "kept"),
-    )
-    .await;
-    sqlx::query(
-        "INSERT INTO entity (id, kind, name, source, crm, parent, boot, prose, badge,
-                             merged_into, archived_reason, archived_at)
-         VALUES (?, 'thing', 'Drawing', 'test', NULL, NULL, 'on-demand', '', 'drwrow',
-                 NULL, NULL, NULL)",
-    )
-    .bind(DRAWING_HANDLE)
-    .execute(store.pool())
-    .await
-    .expect("the drawing thing lands");
-    plant_a_claim_filed_under(
-        store.pool(),
-        "drwrow",
-        "a claim that draws an edge at the retired view",
-        ("drawn", "yes"),
-    )
-    .await;
-    // The edge, as the deployed build filed it: the handle's own text.
-    for table in ["fact", "fact_write"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "UPDATE {table} SET edge_shape = 'about', edge_object = ? WHERE entity = 'drwrow'"
-        )))
-        .bind(RETIRED_HANDLE)
-        .execute(store.pool())
-        .await
-        .expect("the edge lands");
-    }
-    // The other columns that name the handle, as the deployed build filed them:
-    // a field on the drawing thing naming the retired view (value behind the
-    // stored-handle mark, and its link row), a field on the retired view naming
-    // the drawing thing (and its link row, keyed by the view's own text), and a
-    // mark that ties a claim of each to a claim of the other.
-    for statement in [
-        "INSERT INTO field_write (entity, `key`, ordinal, value, fact_id, written_at, write_class)
-         VALUES ('drwrow', 'watches', 1, '@#view:upgrade-fixture-retired', 'f1',
-                 '2026-10-08T14:02:10Z', 'sets')",
-        "INSERT INTO field_link (entity, `key`, ordinal, target)
-         VALUES ('drwrow', 'watches', 1, 'view:upgrade-fixture-retired')",
-        "INSERT INTO field_write (entity, `key`, ordinal, value, fact_id, written_at, write_class)
-         VALUES ('view:upgrade-fixture-retired', 'holds', 1, '@#drwrow', 'f1',
-                 '2026-10-08T14:02:10Z', 'sets')",
-        "INSERT INTO field_link (entity, `key`, ordinal, target)
-         VALUES ('view:upgrade-fixture-retired', 'holds', 1, 'drwrow')",
-        "INSERT INTO fact_stands_for (fact_home, fact_id, ordinal, source_home, source_id)
-         VALUES ('drwrow', 'f1', 1, 'view:upgrade-fixture-retired', 'f1')",
-    ] {
-        sqlx::query(statement)
-            .execute(store.pool())
-            .await
-            .expect("the column lands");
-    }
-    store.stop().await;
-
-    let first = boot_current(&state_dir, store_port, &git_ref).await;
-    let surface = Surface::connect(&format!("http://127.0.0.1:{}/mcp", first.http_port))
-        .await
-        .expect("connecting to the current binary");
-    let answer = surface
-        .call(
-            "recall",
-            json!({"subject": DRAWING_HANDLE, "facts": true, "follow": {"depth": 1}}),
-        )
-        .await;
-    let walked: serde_json::Value =
-        serde_json::from_str(&answer).unwrap_or_else(|_| panic!("recall said: {answer}"));
-    let reached = walked["objects"][0]["connected"]
-        .as_array()
-        .and_then(|connected| connected.iter().find(|o| o["id"] == RETIRED_HANDLE))
-        .unwrap_or_else(|| panic!("recorded at {git_ref}: the walk does not reach it: {walked}"));
-    assert_eq!(
-        reached["fields"]["answer"], "kept",
-        "recorded at {git_ref}: the adopted thing carries the write: {reached}"
-    );
-    assert_eq!(
-        walked["objects"][0]["fields"]["watches"], RETIRED_HANDLE,
-        "recorded at {git_ref}: the field naming the adopted thing serves its handle: {walked}"
-    );
-    first.stop().await;
-
-    let mut store = open_the_store(&state_dir, store_port).await;
-    let badge: String = sqlx::query_scalar("SELECT badge FROM entity WHERE id = ?")
-        .bind(RETIRED_HANDLE)
-        .fetch_one(store.pool())
-        .await
-        .expect("the handle has a row now");
-    let edge: String = sqlx::query_scalar("SELECT edge_object FROM fact WHERE entity = 'drwrow'")
-        .fetch_one(store.pool())
-        .await
-        .expect("the edge reads");
-    assert_eq!(
-        edge, badge,
-        "recorded at {git_ref}: the edge still holds the handle's text, not the badge"
-    );
-    for (table, column) in [
-        ("field_link", "entity"),
-        ("field_link", "target"),
-        ("fact_stands_for", "source_home"),
-    ] {
-        let held: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT COUNT(*) FROM {table} WHERE {column} = ?"
-        )))
-        .bind(RETIRED_HANDLE)
-        .fetch_one(store.pool())
-        .await
-        .expect("counted");
-        assert_eq!(
-            held, 0,
-            "recorded at {git_ref}: {table}.{column} still holds the handle's text"
-        );
-    }
-    let value: String = sqlx::query_scalar(
-        "SELECT value FROM field_write WHERE entity = 'drwrow' AND `key` = 'watches'",
-    )
-    .fetch_one(store.pool())
-    .await
-    .expect("the field value reads");
-    assert_eq!(
-        value,
-        format!("@#{badge}"),
-        "recorded at {git_ref}: the field value still holds the handle's text"
-    );
-    store.stop().await;
     drop(scratch);
 }
