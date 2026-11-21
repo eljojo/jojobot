@@ -53,6 +53,7 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
     }
     let addresses: BTreeSet<_> = supplied.addresses().cloned().collect();
     let mut current: BTreeSet<ObjectId> = BTreeSet::new();
+    let mut targets: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
     for address in addresses {
         let first = supplied
             .records_with_first_handles()
@@ -81,8 +82,13 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
                 archived: false,
                 bound_to: None,
             });
-        // A handle the build supplies again is the build's again.
-        body.metadata.remove(RETIRED);
+        // A handle the build supplies again is the build's again. What the operator
+        // wrote while it was dropped is read before the build's text covers it, and
+        // is laid back as the overlay below.
+        let kept = body
+            .metadata
+            .remove(RETIRED)
+            .map(|_| (body.name.clone(), body.aliases.clone()));
         if let Some((entity, _)) = supplied.record_for(&address) {
             body.name = entity.name.clone();
             body.source = entity.source.clone();
@@ -133,6 +139,7 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
                 receipt: None,
                 app: None,
             });
+        let template = claim.clone();
         match held.record(&record) {
             None => events.push(event(ClaimEvent::RecordCreated {
                 record: record.clone(),
@@ -143,6 +150,11 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
                 claim,
             })),
             _ => {}
+        }
+        if let (Some((name, aliases)), Some((entity, _))) = (kept, supplied.record_for(&address)) {
+            events.extend(lay_back_overlay(
+                &held, &identity, template, entity, &name, &aliases,
+            ));
         }
         let mut fields = supplied.fields_for(&address);
         if let Some((_, defaults)) = supplied.record_for(&address)
@@ -174,6 +186,7 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
             }
         }
         if let Some(target) = target {
+            targets.insert(identity.clone(), target.clone());
             let mut target_body = if target == identity {
                 body
             } else {
@@ -196,7 +209,81 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
             }
         }
     }
+    events.extend(unlink_what_the_build_supplies_elsewhere(&held, &targets));
     events.extend(retire_what_the_build_dropped(&held, &current, day));
+    events
+}
+
+/// **A row linked to a supply identity whose supplied handle is now another
+/// thing's loses the link.** Otherwise a row that wore the old handle, left it and
+/// came back would serve what the build supplies at a handle it no longer
+/// supplies there.
+fn unlink_what_the_build_supplies_elsewhere(
+    held: &State,
+    targets: &BTreeMap<ObjectId, ObjectId>,
+) -> Vec<Event<ClaimEvent>> {
+    held.objects
+        .iter()
+        .filter_map(|(object, body)| {
+            let by = ObjectId(body.metadata.get(SUPPLIED_BY)?.clone());
+            let supplied_to = targets.get(&by)?;
+            (supplied_to != object).then(|| {
+                let mut body = body.clone();
+                body.metadata.remove(SUPPLIED_BY);
+                body.metadata.remove(SUPPLIED_AT);
+                event(ClaimEvent::ObjectRevised {
+                    object: object.clone(),
+                    body,
+                })
+            })
+        })
+        .collect()
+}
+
+/// **The name and aliases the operator wrote while the build did not supply a
+/// handle, laid over the build's own when it supplies the handle again.** The
+/// build's values are the bare ones; only what differs from them is the overlay,
+/// stored on a new claim the way an edit stores it.
+fn lay_back_overlay(
+    held: &State,
+    identity: &ObjectId,
+    mut template: ClaimBody,
+    shipped: &crate::memory::Entity,
+    name: &str,
+    aliases: &[String],
+) -> Vec<Event<ClaimEvent>> {
+    let own_aliases: Vec<String> = aliases
+        .iter()
+        .filter(|alias| !shipped.aliases.contains(alias))
+        .cloned()
+        .collect();
+    let fields = crate::memory::owned::overlay_fields(
+        (name != shipped.name).then_some(name),
+        (!own_aliases.is_empty()).then_some(own_aliases.as_slice()),
+    );
+    if fields.is_empty() {
+        return Vec::new();
+    }
+    let label = format!("f{}", held.highest_claim_number(identity) + 1);
+    template.label = label.clone();
+    template.content = "Set the name and aliases of this record.".into();
+    let record = RecordId(format!("{}/{label}", identity.0));
+    let mut events = vec![event(ClaimEvent::RecordCreated {
+        record: record.clone(),
+        claim: template,
+    })];
+    for (key, value) in fields {
+        let key = KeyId(key);
+        events.push(event(ClaimEvent::FieldWritten {
+            record: record.clone(),
+            subject: identity.clone(),
+            ordinal: held.next_ordinal(identity, &key),
+            key,
+            class: WriteClass::Sets,
+            write: FieldValue::Set(value),
+            targets: vec![],
+        }));
+    }
     events
 }
 
@@ -227,6 +314,11 @@ fn retire_what_the_build_dropped(
             body.aliases = served.aliases;
         }
         body.metadata.insert(RETIRED.into(), "1".into());
+        // An ordinary thing carries a document id, which a rename needs; a `/`
+        // is no badge, so the identity's own text is spelled without it.
+        body.metadata
+            .entry("badge".into())
+            .or_insert_with(|| identity.0.replace('/', "-"));
         events.push(event(ClaimEvent::ObjectRevised {
             object: identity.clone(),
             body,
@@ -242,11 +334,36 @@ fn retire_what_the_build_dropped(
                 }));
             }
         }
-        // The build's keys and the operator's overlay keys are cleared: the overlay
-        // now lives in the name and aliases above.
-        let mut keys: BTreeSet<String> = held.defaults_fields(&identity).into_keys().collect();
-        keys.extend(held.overlay_keys_of(&identity).into_keys());
-        for key in keys {
+        // The overlay now lives in the name and aliases above, so it is taken off
+        // the claim that holds it: the defaults record cannot clear it, and a
+        // stale overlay would return over a later edit when the handle comes back.
+        for key in held.overlay_keys_of(&identity).into_keys() {
+            let key = KeyId(key);
+            let Some(holder) = held
+                .streams
+                .get(&(identity.clone(), key.clone()))
+                .and_then(|stream| {
+                    stream
+                        .iter()
+                        .rev()
+                        .find(|write| crate::memory::reaches_the_thing(write.class))
+                })
+                .map(|write| write.record.clone())
+            else {
+                continue;
+            };
+            events.push(event(ClaimEvent::FieldWritten {
+                record: holder,
+                subject: identity.clone(),
+                ordinal: held.next_ordinal(&identity, &key),
+                key,
+                class: WriteClass::Sets,
+                write: FieldValue::Removed,
+                targets: vec![],
+            }));
+        }
+        // The build's own keys are cleared.
+        for key in held.defaults_fields(&identity).into_keys() {
             let key = KeyId(key);
             events.push(event(ClaimEvent::FieldWritten {
                 record: record.clone(),
@@ -329,8 +446,12 @@ impl State {
                 return Some(ObjectId(id.clone()));
             }
         }
-        let identity = import::supply_identity(self.own_handle_of(subject)?.as_str());
-        self.object(&identity).is_some().then_some(identity)
+        // Without a link, only a thing at the handle its identity wears is that
+        // identity's: an identity the build moved elsewhere supplies nothing here.
+        let handle = self.own_handle_of(subject)?;
+        let identity = import::supply_identity(handle.as_str());
+        (self.object(&identity).is_some() && self.own_handle_of(&identity) == Some(handle))
+            .then_some(identity)
     }
 
     /// The build's field defaults beneath the caller's writes, read from events.
@@ -1006,5 +1127,228 @@ mod tests {
             ),
             "writing back the whole served page is refused"
         );
+    }
+
+    fn apply_all(state: &mut State, events: Vec<Event<ClaimEvent>>) {
+        for next in events {
+            state.apply(&next);
+        }
+    }
+
+    /// One boot: reconcile over the state and apply what it decides.
+    fn boot(state: &mut State, supplied: &Provisions, day: Date) {
+        let events = reconcile(state, supplied, day);
+        apply_all(state, events);
+    }
+
+    /// Store the operator's overlay name on a supply identity, as an edit does.
+    fn name_overlay(state: &mut State, identity: &ObjectId, label: &str, name: &str) {
+        let mut claim = state
+            .record(&defaults_record(identity))
+            .expect("the defaults record")
+            .claim
+            .clone();
+        claim.content = "Set the name of this record.".into();
+        claim.label = label.into();
+        let record = RecordId(format!("{}/{label}", identity.0));
+        state.apply(&event(ClaimEvent::RecordCreated {
+            record: record.clone(),
+            claim,
+        }));
+        let key = KeyId(crate::memory::owned::OVERLAY_NAME.into());
+        let ordinal = state.next_ordinal(identity, &key);
+        state.apply(&event(ClaimEvent::FieldWritten {
+            record,
+            subject: identity.clone(),
+            ordinal,
+            key,
+            class: WriteClass::Sets,
+            write: FieldValue::Set(name.into()),
+            targets: vec![],
+        }));
+    }
+
+    /// **An edit made while the build did not supply a handle outlives the build
+    /// supplying it again.** The operator's overlay name is folded into the object
+    /// at retirement and cleared where it is held, so the name the operator wrote
+    /// last is the one served after the handle returns.
+    #[test]
+    fn an_edit_made_during_retirement_survives_the_handle_returning() {
+        use crate::log::claims::entity_write::prepare_update_entity;
+        use crate::memory::EntityPatch;
+        let (handle, supplied) = loops();
+        let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
+        let identity = import::supply_identity("view:loops");
+        name_overlay(&mut state, &identity, "f1", "Weekly rounds");
+        boot(
+            &mut state,
+            &Provisions::default(),
+            jiff::civil::date(2026, 4, 2),
+        );
+        let (events, _) = prepare_update_entity(
+            &state,
+            "view:loops",
+            &EntityPatch {
+                name: Some("Rounds, renamed".into()),
+                aliases: Some(vec!["Mine".into()]),
+                ..Default::default()
+            },
+            &crate::actor::Actor::Operator,
+        )
+        .expect("a dropped record is editable");
+        apply_all(&mut state, events.into_iter().map(event).collect());
+        boot(&mut state, &supplied, jiff::civil::date(2026, 4, 3));
+        let listed = state
+            .listing()
+            .into_iter()
+            .find(|row| row.id == handle)
+            .expect("listed");
+        assert_eq!(listed.name, "Rounds, renamed");
+        assert!(listed.aliases.contains(&"Mine".to_string()), "{listed:?}");
+        let shipped = state.object(&identity).expect("the identity").name.clone();
+        assert_eq!(shipped, "Loops", "the build's own name is the bare one");
+        assert!(
+            reconcile(&state, &supplied, jiff::civil::date(2026, 4, 4)).is_empty(),
+            "a second boot appends nothing"
+        );
+    }
+
+    /// **An overlay the operator held before the handle was dropped does not come
+    /// back when the operator's last name equals the build's.** Nothing is laid
+    /// back then, so only the clear at retirement keeps the old overlay off.
+    #[test]
+    fn an_old_overlay_does_not_return_over_the_build_name_the_operator_chose() {
+        use crate::log::claims::entity_write::prepare_update_entity;
+        use crate::memory::EntityPatch;
+        let (handle, supplied) = loops();
+        let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
+        let identity = import::supply_identity("view:loops");
+        name_overlay(&mut state, &identity, "f1", "Weekly rounds");
+        boot(
+            &mut state,
+            &Provisions::default(),
+            jiff::civil::date(2026, 4, 2),
+        );
+        let (events, _) = prepare_update_entity(
+            &state,
+            "view:loops",
+            &EntityPatch {
+                name: Some("Loops".into()),
+                ..Default::default()
+            },
+            &crate::actor::Actor::Operator,
+        )
+        .expect("a dropped record is editable");
+        apply_all(&mut state, events.into_iter().map(event).collect());
+        boot(&mut state, &supplied, jiff::civil::date(2026, 4, 3));
+        let listed = state
+            .listing()
+            .into_iter()
+            .find(|row| row.id == handle)
+            .expect("listed");
+        assert_eq!(listed.name, "Loops");
+    }
+
+    /// **A row that returns to an old handle does not take back a link the build has
+    /// moved.** The build moved the record's address; the row linked at the old
+    /// one, renamed away and back, serves nothing the build supplies there.
+    #[test]
+    fn a_row_returning_to_a_handle_the_build_moved_away_from_serves_nothing_of_it() {
+        use crate::log::claims::tests::{body, object};
+        let (handle, _) = loops();
+        let first = Provisions::new(vec![
+            Provision::prose(handle.clone(), "Cadence."),
+            Provision::field(handle.clone(), "rank", "3"),
+        ]);
+        let mut state = State::default();
+        for payload in [
+            ClaimEvent::ObjectCreated {
+                object: object("k-loops"),
+                body: body("view", "Mine"),
+            },
+            ClaimEvent::AddressBound {
+                object: object("k-loops"),
+                address: handle.to_string(),
+            },
+        ] {
+            state.apply(&event(payload));
+        }
+        boot(&mut state, &first, the_day());
+        let row = object("k-loops");
+        for payload in [
+            ClaimEvent::AddressRetired {
+                object: row.clone(),
+                address: handle.to_string(),
+                day: the_day(),
+            },
+            ClaimEvent::AddressBound {
+                object: row.clone(),
+                address: "view:my-week".into(),
+            },
+        ] {
+            state.apply(&event(payload));
+        }
+        // A later build moves the supplied record to another handle.
+        let moved = {
+            let (_, base) = loops();
+            let mut records: Vec<_> = base
+                .records()
+                .map(|(e, f)| (e.clone(), f.clone()))
+                .collect();
+            let (mut entity, fields) = records.remove(0);
+            entity.id = EntityId("view:rounds".into());
+            Provisions::new(vec![
+                Provision::record(entity, fields).first_supplied_as("view:loops"),
+                Provision::prose(EntityId("view:rounds".into()), "Cadence."),
+                Provision::field(EntityId("view:rounds".into()), "rank", "3"),
+            ])
+        };
+        boot(&mut state, &moved, jiff::civil::date(2026, 4, 2));
+        for payload in [
+            ClaimEvent::AddressRetired {
+                object: row.clone(),
+                address: "view:my-week".into(),
+                day: the_day(),
+            },
+            ClaimEvent::AddressBound {
+                object: row.clone(),
+                address: handle.to_string(),
+            },
+        ] {
+            state.apply(&event(payload));
+        }
+        assert!(
+            !state
+                .fields(&row, &state.declared_types())
+                .contains_key("rank"),
+            "the build supplies nothing at view:loops now"
+        );
+        assert_eq!(state.composed_prose("view:loops", "Own."), "Own.");
+    }
+
+    /// **A dropped record is an ordinary thing a rename moves** (rule 508): the
+    /// retirement leaves it a document id like any stored row.
+    #[test]
+    fn a_dropped_record_can_be_renamed() {
+        use crate::log::claims::prepare::{RenameInputs, RenameRequest, prepare_rename};
+        let (_, supplied) = loops();
+        let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
+        boot(
+            &mut state,
+            &Provisions::default(),
+            jiff::civil::date(2026, 4, 2),
+        );
+        let declared = state.declared_types();
+        let request = RenameRequest {
+            inputs: RenameInputs::default(),
+            from: EntityId("view:loops".into()),
+            to: EntityId("view:my-week".into()),
+            parent: None,
+            day: jiff::civil::date(2026, 4, 3),
+            token: None,
+            reason: None,
+        };
+        let outcome = prepare_rename(&state, &declared, &request);
+        assert!(outcome.is_ok(), "rename of a dropped record: {outcome:?}");
     }
 }
