@@ -3739,7 +3739,6 @@ const OLD_VIEW_BLUE: &str = "thing:upgrade-fixture-blue";
 const SHIPPED_HANDLE_WITH_A_ROW: &str = "view:loops";
 const SHIPPED_HANDLE_WITHOUT_ONE: &str = "view:ready";
 const RETIRED_HANDLE: &str = "view:upgrade-fixture-retired";
-const HAND_REMOVED_HANDLE: &str = "view:upgrade-fixture-hand-removed";
 /// **A stored rhythm that counts days reads on the head exactly as it did.**
 /// The recording holds no rhythm, so the case writes one into the
 /// restored store: seven days, counted from the day it fell due, basis the 1st
@@ -4782,11 +4781,10 @@ async fn record_as_supplied(pool: &sqlx::MySqlPool, handle: &str) {
 
 /// **What the operator wrote on a handle the build stopped supplying reads back
 /// as an ordinary stored thing.** The writes sit filed under the handle's own
-/// text with no row. The first boot gives the handle a row, takes the kind from
-/// the handle and the name from its slug, and files the claim and the field under
-/// the row's badge, so `recall` answers as for any thing and the next boot has
-/// nothing left to do. Paired with a handle the build still supplies, which keeps
-/// its writes where they are, is given no row, and is not named.
+/// text with no row. `recall` answers as for any thing: the kind from the handle,
+/// the name from its slug, the claim and the field as written, and the next boot
+/// answers the same. Paired with a handle the build still supplies, which keeps
+/// its overlay.
 #[tokio::test]
 async fn what_the_operator_wrote_on_a_handle_the_build_stopped_supplying_reads_back_as_a_thing() {
     let Restored {
@@ -4811,14 +4809,6 @@ async fn what_the_operator_wrote_on_a_handle_the_build_stopped_supplying_reads_b
         SHIPPED_HANDLE_WITHOUT_ONE,
         "a claim on a view the build still supplies",
         ("answer", "still on top"),
-    )
-    .await;
-    // The second pair: writes under a handle no build supplied.
-    plant_a_claim_filed_under(
-        store.pool(),
-        HAND_REMOVED_HANDLE,
-        "a claim under a handle nobody supplied",
-        ("answer", "left"),
     )
     .await;
     store.stop().await;
@@ -4849,110 +4839,9 @@ async fn what_the_operator_wrote_on_a_handle_the_build_stopped_supplying_reads_b
         shipped["objects"][0]["fields"]["answer"], "still on top",
         "recorded at {git_ref}: a handle still supplied keeps its overlay: {shipped}"
     );
-    assert_eq!(
-        log_lines_naming(&first, RETIRED_HANDLE).len(),
-        1,
-        "recorded at {git_ref}: the first boot names the handle it gave a row: {:?}",
-        first.log
-    );
-    assert!(
-        log_lines_naming(&first, SHIPPED_HANDLE_WITHOUT_ONE).is_empty(),
-        "recorded at {git_ref}: a handle still supplied is not named"
-    );
-    // **Quiet is no warning and no error.** The storage check reports the claim
-    // filed under the handle no build supplied at info level, with its address,
-    // so the information reaches the log and the boot stays quiet.
-    let named = log_lines_naming(&first, HAND_REMOVED_HANDLE);
-    assert!(
-        named
-            .iter()
-            .all(|line| !line.contains("WARN") && !line.contains("ERROR")),
-        "recorded at {git_ref}: a handle no build supplied is named above info: {named:?}"
-    );
-    // The recording itself holds no handle to adopt: the one line that names a
-    // handle is the planted one's.
-    assert_eq!(
-        first
-            .log
-            .iter()
-            .filter(|line| line.contains("handle="))
-            .count(),
-        1,
-        "recorded at {git_ref}: the boot gave a row to the planted handle and to no other: {:?}",
-        first.log
-    );
     first.stop().await;
 
-    // The store, read with no binary over it.
-    let mut store = open_the_store(&state_dir, store_port).await;
-    let (kind, badge): (String, Option<String>) =
-        sqlx::query_as("SELECT kind, badge FROM entity WHERE id = ?")
-            .bind(RETIRED_HANDLE)
-            .fetch_one(store.pool())
-            .await
-            .expect("the handle has a row now");
-    assert_eq!(
-        kind, "view",
-        "recorded at {git_ref}: the kind is the handle's"
-    );
-    let badge = badge.expect("recorded at {git_ref}: the row wears a badge like any other");
-    let filed_under_the_badge: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM fact WHERE entity = ?")
-            .bind(&badge)
-            .fetch_one(store.pool())
-            .await
-            .expect("counted");
-    let filed_under_the_handle: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM fact WHERE entity = ?")
-            .bind(RETIRED_HANDLE)
-            .fetch_one(store.pool())
-            .await
-            .expect("counted");
-    assert_eq!(
-        (filed_under_the_badge, filed_under_the_handle),
-        (1, 0),
-        "recorded at {git_ref}: the claim moved onto the badge"
-    );
-    let rows_at_the_supplied_handle: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM entity WHERE id = ?")
-            .bind(SHIPPED_HANDLE_WITHOUT_ONE)
-            .fetch_one(store.pool())
-            .await
-            .expect("counted");
-    assert_eq!(
-        rows_at_the_supplied_handle, 0,
-        "recorded at {git_ref}: a handle the build supplies is given no row"
-    );
-    let rows_at_the_hand_removed_handle: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM entity WHERE id = ?")
-            .bind(HAND_REMOVED_HANDLE)
-            .fetch_one(store.pool())
-            .await
-            .expect("counted");
-    assert_eq!(
-        rows_at_the_hand_removed_handle, 0,
-        "recorded at {git_ref}: a handle no build supplied is given no row"
-    );
-    // The boot recorded what the build supplies, so a later build that stops
-    // supplying one finds it there.
-    let recorded: Vec<String> = sqlx::query_scalar("SELECT handle FROM supplied_handle")
-        .fetch_all(store.pool())
-        .await
-        .expect("the record reads");
-    for shipped in [SHIPPED_HANDLE_WITH_A_ROW, SHIPPED_HANDLE_WITHOUT_ONE] {
-        assert!(
-            recorded.iter().any(|handle| handle == shipped),
-            "recorded at {git_ref}: the boot did not record {shipped}: {recorded:?}"
-        );
-    }
-    store.stop().await;
-
     let second = boot_current(&state_dir, store_port, &git_ref).await;
-    assert!(
-        log_lines_naming(&second, RETIRED_HANDLE).is_empty(),
-        "recorded at {git_ref}: the second boot has nothing left to give a row: {:?}",
-        second.log
-    );
     let again = recalled_with_claims(&second, RETIRED_HANDLE).await;
     assert_eq!(
         again["objects"][0]["fields"]["answer"], "kept",

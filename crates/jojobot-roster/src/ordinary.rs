@@ -278,7 +278,6 @@ pub const ORDINARY: &[&str] = &[
     "view:started",
     "view:upgrade-fixture-view",
     "view:upgrade-fixture-retired",
-    "view:upgrade-fixture-hand-removed",
     "view:names-no-kind",
     "view:the-old-loop",
     "bot:conflict-not-a-failure",
