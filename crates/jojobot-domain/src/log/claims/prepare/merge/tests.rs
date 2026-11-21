@@ -6,7 +6,10 @@ use jiff::civil::date;
 
 use super::super::{CaptureRequest, Declined, Refusal, prepare};
 use super::{MergeRequest, prepare_merge};
-use crate::log::claims::tests::{apply, archived, body, claim, created, object, replay, write};
+use crate::actor::Actor;
+use crate::log::claims::tests::{
+    apply, archived, body, claim, created, object, replay, under, write,
+};
 use crate::log::claims::{ClaimEvent, ObjectBody, State};
 use crate::memory::numbered::NUMBERS_BY;
 use crate::memory::{EntityId, FactId, MemoryError};
@@ -323,6 +326,71 @@ fn a_merge_that_breaks_numbering_and_placement_is_refused_for_the_numbering() {
         ),
         "the numbering comes first"
     );
+}
+
+/// Every event applied as a live write would be, one second after the one before:
+/// the stamps a stored log carries, which the unstamped cases above leave out.
+fn apply_stamped(state: &mut State, events: &[ClaimEvent], from: i64) -> i64 {
+    let mut at = from;
+    for event in events {
+        let mut stamped = under(Some(Actor::Operator), None, event.clone());
+        stamped.written_at =
+            Some(jiff::Timestamp::from_second(1_800_000_000 + at).expect("a moment"));
+        state.apply(&stamped);
+        at += 1;
+    }
+    at
+}
+
+/// **A number the duplicate issued and took back stays issued once a stamped merge
+/// has moved its member under the survivor**: the merge records the member's new
+/// parent at merge time, and the member's joining is the moment it first sat in
+/// the collection that was folded, not the moment of the fold. The survivor's next
+/// number is past 9.
+#[test]
+fn a_number_taken_back_before_a_stamped_merge_stays_issued_on_the_survivor() {
+    crate::memory::kinds::load_shipped();
+    let mut events = [
+        thing("alpha", None),
+        thing("beta", None),
+        thing("gamma", Some("alpha")),
+        thing("zeta", Some("beta")),
+    ]
+    .concat();
+    events.extend(holds("alpha", NUMBERS_BY, "num", false));
+    events.extend(holds("beta", NUMBERS_BY, "num", false));
+    events.extend(holds("gamma", "num", "9", true));
+    events.extend(holds("zeta", "num", "1", false));
+    let mut state = State::default();
+    let next = apply_stamped(&mut state, &events, 0);
+    let plan = merging(&state).expect("the merge lands");
+    apply_stamped(
+        &mut state,
+        &[ClaimEvent::ObjectsMerged {
+            folded: plan.folded,
+            survivor: plan.survivor,
+            records: plan.records,
+            writes: plan.writes,
+        }],
+        next + 100,
+    );
+    // **The served numbering and the admission of a move read one history**: the
+    // admission also asks the State's issued index, the read does not.
+    let moved =
+        super::super::numbering::collection_for_move(&state, &[], &object("thing:beta"), "num");
+    assert_eq!(
+        moved.next(),
+        10,
+        "the admission: 9 was issued and taken back"
+    );
+    let served = crate::log::claims::reads_handle::numbered_scope_in(
+        &state,
+        &handle("beta"),
+        &state.listing(),
+    )
+    .expect("the numbering reads")
+    .expect("the survivor numbers its members");
+    assert_eq!(served.next(), 10, "the read: 9 was issued and taken back");
 }
 
 /// **A collection the merge folds is its own scope even when an ancestor numbers by

@@ -620,7 +620,7 @@ fn moved_address_in(
     Ok(moved.map(|(home, local)| FactAddress::new(home, local)))
 }
 
-fn numbered_scope_in(
+pub(super) fn numbered_scope_in(
     state: &State,
     collection: &EntityId,
     all: &[Entity],
@@ -729,12 +729,20 @@ fn numbered_versions_in(
                 .unwrap_or_default();
             let mut by_thing: std::collections::BTreeMap<EntityId, Vec<ParentVersion>> =
                 std::collections::BTreeMap::new();
+            // **A parent a merge folded away is the survivor it was folded into**: a
+            // member that sat in a folded collection has sat in the survivor since
+            // it first sat there, and the version the merge wrote does not start a
+            // new joining.
+            let as_served = |parent: &EntityId| {
+                state
+                    .canonical_handle(&parent.0)
+                    .unwrap_or_else(|| parent.clone())
+            };
             for version in &held {
                 by_thing.entry(version.thing.clone()).or_default().push(
-                    version
-                        .snapshot
-                        .as_ref()
-                        .map(|snapshot| (snapshot.parent.clone(), version.written_at)),
+                    version.snapshot.as_ref().map(|snapshot| {
+                        (snapshot.parent.as_ref().map(as_served), version.written_at)
+                    }),
                 );
             }
             into.versions
