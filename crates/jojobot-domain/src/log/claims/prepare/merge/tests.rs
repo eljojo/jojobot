@@ -1,0 +1,210 @@
+//! **A merge of numbered collections is refused on a clash and otherwise lands**:
+//! the survivor numbers by the same key and the two never issued one number,
+//! held or taken back.
+
+use jiff::civil::date;
+
+use super::super::{CaptureRequest, Declined, Refusal, prepare};
+use super::{MergeRequest, prepare_merge};
+use crate::log::claims::tests::{apply, archived, body, claim, created, object, replay, write};
+use crate::log::claims::{ClaimEvent, ObjectBody, State};
+use crate::memory::numbered::NUMBERS_BY;
+use crate::memory::{EntityId, MemoryError};
+
+fn handle(slug: &str) -> EntityId {
+    EntityId(format!("thing:{slug}"))
+}
+
+/// A thing filed under `parent`, or under nothing.
+fn thing(slug: &str, parent: Option<&str>) -> Vec<ClaimEvent> {
+    let id = format!("thing:{slug}");
+    vec![
+        ClaimEvent::ObjectCreated {
+            object: object(&id),
+            body: ObjectBody {
+                parent: parent.map(|p| object(&format!("thing:{p}"))),
+                ..body("thing", &id)
+            },
+        },
+        ClaimEvent::AddressBound {
+            object: object(&id),
+            address: id,
+        },
+    ]
+}
+
+/// One claim of `slug` that wrote `key`; the claim is taken back when `taken_back`.
+fn holds(slug: &str, key: &str, value: &str, taken_back: bool) -> Vec<ClaimEvent> {
+    let (record, label, home) = (
+        format!("r-{slug}-{key}"),
+        format!("f-{slug}-{key}"),
+        format!("thing:{slug}"),
+    );
+    let mut events = vec![
+        created(&record, claim(&label, &home, "c", 1)),
+        write(&record, &home, key, 1, value),
+    ];
+    if taken_back {
+        events.push(archived(&record, &label, &home));
+    }
+    events
+}
+
+/// Two collections numbering by `num` and what each holds: `(slug, number,
+/// taken back)` under the first and the second.
+fn world(
+    under_a: &[(&str, &str, bool)],
+    under_b: &[(&str, &str, bool)],
+    b_numbers_by: Option<&str>,
+) -> State {
+    crate::memory::kinds::load_shipped();
+    let mut events = [thing("alpha", None), thing("beta", None)].concat();
+    events.extend(holds("alpha", NUMBERS_BY, "num", false));
+    if let Some(key) = b_numbers_by {
+        events.extend(holds("beta", NUMBERS_BY, key, false));
+    }
+    for (parent, members) in [("alpha", under_a), ("beta", under_b)] {
+        for (slug, number, taken_back) in members {
+            events.extend(thing(slug, Some(parent)));
+            events.extend(holds(slug, "num", number, *taken_back));
+        }
+    }
+    replay(&events)
+}
+
+fn merging(state: &State) -> Result<super::MergePlan, Declined> {
+    prepare_merge(
+        state,
+        &[],
+        &MergeRequest {
+            folded: handle("alpha"),
+            survivor: handle("beta"),
+            reason: None,
+            day: date(2026, 4, 10),
+            caller: EntityId("bot:alpha".into()),
+        },
+    )
+}
+
+fn refused(result: Result<super::MergePlan, Declined>) -> MemoryError {
+    match result {
+        Err(Declined::Refused(error)) => error,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+/// **A holds 1 and 2 and took 3 back; B holds 4 and 5**: the merge lands, A/1
+/// names the member B/1 names, B numbers on from 6, and 3 is not issued again.
+#[test]
+fn a_merge_of_numbered_collections_lands_when_no_number_was_issued_by_both() {
+    let a = [
+        ("gamma", "1", false),
+        ("delta", "2", false),
+        ("epsilon", "3", true),
+    ];
+    let b = [("zeta", "4", false), ("eta", "5", false)];
+    let mut state = world(&a, &b, Some("num"));
+    let plan = merging(&state).expect("the merge lands");
+    apply(
+        &mut state,
+        &ClaimEvent::ObjectsMerged {
+            folded: plan.folded,
+            survivor: plan.survivor,
+            records: plan.records,
+            writes: plan.writes,
+        },
+    );
+    let through = |spelling: &str| {
+        state
+            .resolved_entity(&EntityId(spelling.into()))
+            .map(|entity| entity.id)
+    };
+    assert_eq!(through("thing:alpha/1"), Some(handle("gamma")));
+    assert_eq!(through("thing:beta/1"), through("thing:alpha/1"));
+    assert_eq!(through("thing:beta/4"), Some(handle("zeta")));
+    let capture = |subject: &str, number: &str| CaptureRequest {
+        fields: [("num".to_string(), number.to_string())].into(),
+        sets: ["num".to_string()].into(),
+        ..super::super::tests::request(subject)
+    };
+    for event in thing("theta", Some("beta")) {
+        apply(&mut state, &event);
+    }
+    let refusal = prepare(&state, &[], &capture("thing:theta", "3"));
+    assert!(
+        matches!(
+            refusal,
+            Err(Refusal::NumberRetired {
+                number: 3,
+                next: 6,
+                ..
+            })
+        ),
+        "3 was issued and taken back, and the next number is 6: {refusal:?}"
+    );
+}
+
+/// **A and B both hold 1**: refused, naming the member that holds it in B.
+#[test]
+fn a_merge_is_refused_when_both_collections_hold_one_number() {
+    let state = world(
+        &[("gamma", "1", false)],
+        &[("zeta", "1", false)],
+        Some("num"),
+    );
+    match refused(merging(&state)) {
+        MemoryError::NumberTaken {
+            number: 1, holder, ..
+        } => {
+            assert_eq!(holder, "thing:zeta");
+        }
+        other => panic!("expected NumberTaken, got {other:?}"),
+    }
+}
+
+/// **A took 4 back and B holds 4**: refused; B's member is untouched and A's
+/// members hold no 4, so only the numbers A issued tell the clash.
+#[test]
+fn a_merge_is_refused_when_one_collection_took_back_what_the_other_holds() {
+    let state = world(
+        &[("gamma", "1", false), ("epsilon", "4", true)],
+        &[("zeta", "4", false)],
+        Some("num"),
+    );
+    match refused(merging(&state)) {
+        MemoryError::NumberTaken {
+            number: 4, holder, ..
+        } => assert_eq!(holder, "thing:zeta"),
+        other => panic!("expected NumberTaken, got {other:?}"),
+    }
+}
+
+/// **Both took the same number back**: refused, because the number was issued by both.
+#[test]
+fn a_merge_is_refused_when_both_collections_took_back_one_number() {
+    let state = world(
+        &[("gamma", "1", false), ("epsilon", "4", true)],
+        &[("zeta", "5", false), ("eta", "4", true)],
+        Some("num"),
+    );
+    assert!(matches!(
+        refused(merging(&state)),
+        MemoryError::NumberRetired { number: 4, .. }
+    ));
+}
+
+/// **B numbers by another key, or by none**: refused, naming A's member.
+#[test]
+fn a_merge_is_refused_when_the_survivor_numbers_by_another_key_or_none() {
+    for key in [Some("rank"), None] {
+        let state = world(&[("gamma", "1", false)], &[("zeta", "4", false)], key);
+        match refused(merging(&state)) {
+            MemoryError::NumberFreed {
+                number: 1, holder, ..
+            } => {
+                assert_eq!(holder, "thing:gamma", "{key:?}");
+            }
+            other => panic!("expected NumberFreed for {key:?}, got {other:?}"),
+        }
+    }
+}

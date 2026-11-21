@@ -687,6 +687,22 @@ impl Numbered {
 }
 
 impl Reach {
+    /// **The survivor's scope, when `folded` is a collection the change folds into a
+    /// survivor that numbers by the same key.**
+    fn survivor_of<'a>(&'a self, folded: &Numbered, change: &Change) -> Option<&'a Numbered> {
+        if !change.leaves.contains(&folded.collection) {
+            return None;
+        }
+        self.scopes.iter().find(|scope| {
+            scope.key == folded.key
+                && self.chain.contains(&scope.collection)
+                && change
+                    .holds
+                    .iter()
+                    .any(|(held, _)| held == &scope.collection)
+        })
+    }
+
     /// **Refuse a write that would leave a member with a bad number or another
     /// member's, or leave a number nobody holds.** There is no override (rule
     /// 472).
@@ -703,6 +719,17 @@ impl Reach {
             if moved.contains(&scope.collection) {
                 continue;
             }
+            // **A collection a merge folds is judged as the survivor's** when the
+            // survivor numbers by the same key: its members keep their numbers there,
+            // which the survivor's own scope judges as it judges any member that moves
+            // in. What is left to ask is the numbers the folded collection took back,
+            // which no member of it holds.
+            if let Some(survivor) = self.survivor_of(scope, change) {
+                if let Some(refusal) = refuses_issued_by_both(scope, survivor) {
+                    return Some(refusal);
+                }
+                continue;
+            }
             let edits = scope.edits_for(change, self.chain.contains(&scope.collection));
             if let Some(refusal) = refuses_numbering(scope, &edits) {
                 return Some(refusal);
@@ -710,6 +737,32 @@ impl Reach {
         }
         None
     }
+}
+
+/// **Refuse a merge of two collections that issued one number**: a number the
+/// folded collection took back that the survivor holds or took back too. The
+/// lowest number is named, so the answer does not depend on a walk's order.
+fn refuses_issued_by_both(folded: &Numbered, survivor: &Numbered) -> Option<MemoryError> {
+    let taken_back = survivor.retired_all();
+    folded.retired_all().into_iter().find_map(|number| {
+        if let Some(holder) = survivor.holder_of(number) {
+            return Some(MemoryError::NumberTaken {
+                collection: survivor.collection.to_string(),
+                key: survivor.key.clone(),
+                number,
+                holder: holder.handle.to_string(),
+                next: survivor.next(),
+            });
+        }
+        taken_back
+            .contains(&number)
+            .then(|| MemoryError::NumberRetired {
+                collection: survivor.collection.to_string(),
+                key: survivor.key.clone(),
+                number,
+                next: survivor.next(),
+            })
+    })
 }
 
 /// **Refuse the edits that would leave one collection with a bad number, with

@@ -22,6 +22,9 @@ use crate::memory::numbered::{Change, Reach};
 use crate::memory::types::DeclaredType;
 use crate::memory::{self, EdgeShape, EntityId, Fact, FactId, Lineage, MemoryError};
 
+#[cfg(test)]
+mod tests;
+
 /// **One merge, as the caller asks it.** Every name is a spelling the caller
 /// typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
