@@ -348,6 +348,7 @@ fn retire_what_the_build_dropped(
                     day,
                 })
             }));
+            events.extend(clear_what_the_build_supplied(held, &identity));
             continue;
         }
         if let Some((bare, overlay)) = held.supplied_row(&identity) {
@@ -492,11 +493,14 @@ impl State {
                 return Some(ObjectId(id.clone()));
             }
         }
-        // Without a link, only a thing at the handle its identity wears is that
-        // identity's: an identity the build moved elsewhere supplies nothing here.
+        // Without a link, a thing is its handle's identity's unless the identity
+        // wears another handle: an identity the build moved elsewhere supplies
+        // nothing here. An identity no thing wears yet is the one a thing made
+        // after the boot is served from.
         let handle = self.own_handle_of(subject)?;
         let identity = import::supply_identity(handle.as_str());
-        (self.object(&identity).is_some() && self.own_handle_of(&identity) == Some(handle))
+        let wears = self.own_handle_of(&identity);
+        (self.object(&identity).is_some() && wears.as_ref().is_none_or(|own| *own == handle))
             .then_some(identity)
     }
 
@@ -1540,6 +1544,58 @@ mod tests {
             Some("3"),
             "a build that supplies it again is served again"
         );
+    }
+
+    /// **A stored row made after the boot, at a handle the build supplies prose and
+    /// defaults for, is served them at once**, and does not wait for the next boot
+    /// to be linked.
+    #[test]
+    fn a_row_made_after_the_boot_is_served_the_supply_at_its_handle() {
+        let (handle, _) = loops();
+        let supplied = Provisions::new(vec![
+            Provision::prose(handle.clone(), "Cadence."),
+            Provision::field(handle.clone(), "rank", "3"),
+        ]);
+        let mut state = State::default();
+        boot(&mut state, &supplied, the_day());
+        let row = stored_row_at(&mut state, "k-late", &handle);
+        assert!(
+            state
+                .composed_prose("view:loops", "")
+                .starts_with("Cadence.")
+        );
+        assert_eq!(
+            state
+                .fields(&row, &state.declared_types())
+                .get("rank")
+                .map(String::as_str),
+            Some("3")
+        );
+    }
+
+    /// **A supply nobody wrote on takes its page and defaults with it**, so a row
+    /// made later at the handle is served nothing the build once supplied.
+    #[test]
+    fn a_dropped_supply_takes_its_build_values_with_it() {
+        let (handle, _) = loops();
+        let supplied = Provisions::new(vec![
+            Provision::prose(handle.clone(), "Cadence."),
+            Provision::field(handle.clone(), "rank", "3"),
+        ]);
+        let mut state = State::default();
+        boot(&mut state, &supplied, the_day());
+        boot(
+            &mut state,
+            &Provisions::default(),
+            jiff::civil::date(2026, 4, 2),
+        );
+        let row = stored_row_at(&mut state, "k-late", &handle);
+        assert!(
+            !state
+                .fields(&row, &state.declared_types())
+                .contains_key("rank")
+        );
+        assert_eq!(state.composed_prose("view:loops", "Own."), "Own.");
     }
 
     /// **A row's link is decided once from the final supply**, so the order of the

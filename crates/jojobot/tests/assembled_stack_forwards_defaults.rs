@@ -30,16 +30,16 @@ use jojobot_domain::session::{NewEntry, NewSession, Sid};
 use jojobot_adapters::testing::Scratch;
 
 const GAMMA_DEFAULT: &str = "The disposable implementer.";
+const SIGMA_DEFAULT: &str = "The second implementer.";
 
 /// What the binary shipped to a fresh instance, plus one default of this
 /// case's own on a bot it creates, so the fold has something to lose.
 fn supplied() -> jojobot_domain::memory::owned::Provisions {
     let mut supplied = jojobot_mcp::provisions();
-    supplied.extend(vec![Provision::field(
-        EntityId("bot:gamma".into()),
-        "one_liner",
-        GAMMA_DEFAULT,
-    )]);
+    supplied.extend(vec![
+        Provision::field(EntityId("bot:gamma".into()), "one_liner", GAMMA_DEFAULT),
+        Provision::field(EntityId("bot:sigma".into()), "one_liner", SIGMA_DEFAULT),
+    ]);
     supplied
 }
 
@@ -803,6 +803,29 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         loops.get("selects").map(String::as_str),
         Some("rhythm"),
         "a supplied record's own field is served by the filled fold: {loops:?}"
+    );
+
+    // ── echoed_defaults, once the fold is filled: answered from the State ─────────
+    //
+    // A bot made after the fill, at a handle the build ships a default for, is named
+    // and served that default at once, as every bot a booted server makes is.
+    let sigma = created(&**indexed, "bot:sigma", "Sigma").await;
+    assert_eq!(
+        indexed
+            .echoed_defaults(&sigma, &fields(&[("one_liner", SIGMA_DEFAULT)]))
+            .await,
+        vec!["one_liner".to_string()],
+        "a value equal to a shipped default is named for a bot made after the fill"
+    );
+    assert_eq!(
+        indexed
+            .fields(&sigma)
+            .await
+            .expect("a read answers")
+            .get("one_liner")
+            .map(String::as_str),
+        Some(SIGMA_DEFAULT),
+        "and the default is served to it"
     );
     server.stop().await;
 }
