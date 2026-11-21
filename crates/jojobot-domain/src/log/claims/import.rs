@@ -82,8 +82,9 @@ pub fn supply_identity(handle: &str) -> ObjectId {
 /// back into the handle.
 pub const SUPPLY_PREFIX: &str = "supplied/";
 
-/// **What a supplied record is in the log**: only its identity moves here; its
-/// fields and prose still answer from the build's own list.
+/// **What a supplied record is in the log**: its identity. Its page and its
+/// default fields are written beside it, on its defaults record and in the State's
+/// streams, and are read from there.
 fn supplied_body(row: &SuppliedRow) -> ObjectBody {
     ObjectBody {
         kind: KindId(row.kind.clone()),
