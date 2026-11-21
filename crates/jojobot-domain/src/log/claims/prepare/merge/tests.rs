@@ -477,6 +477,185 @@ fn a_placed_section_is_served_after_the_survivors_last_once_a_stamped_merge_has_
     assert_eq!(served, ["f1", "f2", "f3"], "the placed section comes last");
 }
 
+/// **A tick the merge places names the new id of its entry**, whichever write of
+/// `tick_entry` the stream held first: the survivor holds a tick written earlier, the
+/// duplicate a later one, and the merge appends the duplicate tick's new entry after
+/// the plan was made.
+#[test]
+fn a_placed_tick_names_the_new_id_of_its_entry_once_a_stamped_merge_has_landed() {
+    use crate::memory::document::ORDER;
+    use crate::memory::entries::{TICK_ACT, TICK_ENTRY};
+    crate::memory::kinds::load_shipped();
+    let list = |slug: &str| {
+        let id = format!("list:{slug}");
+        vec![
+            ClaimEvent::ObjectCreated {
+                object: object(&id),
+                body: body("list", &id),
+            },
+            ClaimEvent::AddressBound {
+                object: object(&id),
+                address: id,
+            },
+        ]
+    };
+    let entry = |record: &str, label: &str, home: &str, order: &str| {
+        vec![
+            created(record, claim(label, home, "entry", 1)),
+            write(record, home, ORDER, 1, order),
+        ]
+    };
+    let tick = |record: &str, label: &str, home: &str, entry: &str| {
+        vec![
+            created(record, claim(label, home, "tick", 1)),
+            write(record, home, TICK_ENTRY, 1, entry),
+            write(record, home, TICK_ACT, 1, "done"),
+        ]
+    };
+    let mut events = [list("alpha"), list("beta")].concat();
+    events.extend(entry("r-b1", "f1", "list:beta", "3"));
+    events.extend(tick("r-b2", "f2", "list:beta", "f1"));
+    events.extend(entry("r-a1", "f1", "list:alpha", "4"));
+    events.extend(tick("r-a2", "f2", "list:alpha", "f1"));
+    let mut state = State::default();
+    let next = apply_stamped(&mut state, &events, 0);
+    let plan = prepare_merge(
+        &state,
+        &[],
+        &MergeRequest {
+            folded: EntityId("list:alpha".into()),
+            survivor: EntityId("list:beta".into()),
+            reason: None,
+            day: date(2026, 4, 10),
+            caller: EntityId("bot:alpha".into()),
+        },
+    )
+    .expect("the merge lands");
+    assert_eq!(plan.ticks.len(), 1, "the duplicate's tick is moved");
+    let mut appended: Vec<ClaimEvent> = plan
+        .ticks
+        .iter()
+        .map(|moved| write("r-a2", "list:alpha", TICK_ENTRY, 2, &moved.entry))
+        .collect();
+    appended.extend(
+        plan.placed
+            .iter()
+            .map(|place| write("r-a1", "list:alpha", ORDER, 2, &place.order)),
+    );
+    let at = apply_stamped(&mut state, &appended, next + 50);
+    apply_stamped(
+        &mut state,
+        &[ClaimEvent::ObjectsMerged {
+            folded: plan.folded,
+            survivor: plan.survivor,
+            records: plan.records,
+            writes: plan.writes,
+        }],
+        at + 50,
+    );
+    let scan = state
+        .document_scan(&object("list:beta"), &[])
+        .expect("the survivor is a list");
+    let moved = scan
+        .facts
+        .iter()
+        .find(|fact| fact.id.0 == "f4")
+        .expect("the duplicate's tick is the survivor's fourth claim");
+    assert_eq!(
+        moved.fields.get(TICK_ENTRY).map(String::as_str),
+        Some("f3"),
+        "the tick names its entry under the new id"
+    );
+}
+
+/// **A chunk the merge places continues the heading under the id the heading takes
+/// on the survivor**, whichever write of `continues` the stream held first: the
+/// survivor holds a chunk that continued its own heading earlier, and the merge
+/// appends the duplicate chunk's new `continues` after the plan was made.
+#[test]
+fn a_placed_chunk_continues_the_new_id_of_its_heading_once_a_stamped_merge_has_landed() {
+    use crate::memory::document::{CONTINUES, ORDER};
+    crate::memory::kinds::load_shipped();
+    let document = |slug: &str| {
+        let id = format!("document:{slug}");
+        vec![
+            ClaimEvent::ObjectCreated {
+                object: object(&id),
+                body: body("document", &id),
+            },
+            ClaimEvent::AddressBound {
+                object: object(&id),
+                address: id,
+            },
+        ]
+    };
+    let section = |record: &str, label: &str, home: &str, order: &str, head: Option<&str>| {
+        let mut events = vec![
+            created(record, claim(label, home, "section", 1)),
+            write(record, home, ORDER, 1, order),
+        ];
+        if let Some(head) = head {
+            events.push(write(record, home, CONTINUES, 1, head));
+        }
+        events
+    };
+    let mut events = [document("alpha"), document("beta")].concat();
+    events.extend(section("r-b1", "f1", "document:beta", "3", None));
+    events.extend(section("r-b2", "f2", "document:beta", "5", Some("f1")));
+    events.extend(section("r-a1", "f1", "document:alpha", "4", None));
+    events.extend(section("r-a2", "f2", "document:alpha", "6", Some("f1")));
+    let mut state = State::default();
+    let next = apply_stamped(&mut state, &events, 0);
+    let plan = prepare_merge(
+        &state,
+        &[],
+        &MergeRequest {
+            folded: EntityId("document:alpha".into()),
+            survivor: EntityId("document:beta".into()),
+            reason: None,
+            day: date(2026, 4, 10),
+            caller: EntityId("bot:alpha".into()),
+        },
+    )
+    .expect("the merge lands");
+    let appended: Vec<ClaimEvent> = plan
+        .placed
+        .iter()
+        .flat_map(|place| {
+            let record = if place.fact.0 == "f1" { "r-a1" } else { "r-a2" };
+            let mut writes = vec![write(record, "document:alpha", ORDER, 2, &place.order)];
+            if let Some(head) = &place.continues {
+                writes.push(write(record, "document:alpha", CONTINUES, 2, head));
+            }
+            writes
+        })
+        .collect();
+    let at = apply_stamped(&mut state, &appended, next + 50);
+    apply_stamped(
+        &mut state,
+        &[ClaimEvent::ObjectsMerged {
+            folded: plan.folded,
+            survivor: plan.survivor,
+            records: plan.records,
+            writes: plan.writes,
+        }],
+        at + 50,
+    );
+    let scan = state
+        .document_scan(&object("document:beta"), &[])
+        .expect("the survivor is a document");
+    let chunk = scan
+        .facts
+        .iter()
+        .find(|fact| fact.id.0 == "f4")
+        .expect("the duplicate's chunk is the survivor's fourth claim");
+    assert_eq!(
+        chunk.fields.get(CONTINUES).map(String::as_str),
+        Some("f3"),
+        "the chunk continues the heading under its new id"
+    );
+}
+
 /// **A collection the merge folds is its own scope even when an ancestor numbers by
 /// the same key**: the duplicate and the survivor sit under one root that numbers by
 /// `num`, the duplicate numbers a member and the survivor numbers nothing. The root
