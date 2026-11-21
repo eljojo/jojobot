@@ -42,6 +42,7 @@ async fn import_in_job(
         return Ok(Imported::AlreadyDone);
     }
 
+    let supplied_records = supplied.clone();
     let read = DoltMemory::open((**pool).clone())
         .knowing(supplied)
         .import_rows()
@@ -58,14 +59,25 @@ async fn import_in_job(
                 .join("; "),
         });
     }
-    let events = import(&read.rows).map_err(|e| ClaimsImportError::Unmappable(e.to_string()))?;
+    // **The supplied records come from the supply reconcile**, the one place that decides
+    // what the log holds for them (the fresh log begins with the same step). It reads the
+    // State the stored rows make, so a handle a stored row wears stays that row's.
+    let mut rows = read.rows.clone();
+    rows.supplied.clear();
+    let mut events = import(&rows).map_err(|e| ClaimsImportError::Unmappable(e.to_string()))?;
+    let day = at.to_zoned(jiff::tz::TimeZone::UTC).date();
+    let state = jojobot_domain::log::claims::State::replay(events.iter());
+    events.extend(jojobot_domain::log::claims::supplied::reconcile(
+        &state,
+        &supplied_records,
+        day,
+    ));
     let empty_merge_numbers = unexplained_merge_numbers(&read.rows)
         .map_err(|e| ClaimsImportError::Unmappable(e.to_string()))?;
     // **The last member says the import ran to its end**, and it is the only member
     // when the store held nothing to map, so a log that holds a completed import is
     // told from one that holds none by this event.
     let mapped = events.len();
-    let mut events = events;
     events.push(import_completed(mapped));
     stage_the_import(writer, pool, events, at).await?;
     Ok(Imported::Done {
