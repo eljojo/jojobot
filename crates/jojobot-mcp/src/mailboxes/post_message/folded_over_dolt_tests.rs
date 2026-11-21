@@ -43,11 +43,8 @@ async fn a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_pos
     jojobot_adapters::dolt::migrate::seed_kinds(store.pool())
         .await
         .expect("the kinds are seeded");
-    let memory = Arc::new(
-        jojobot_adapters::dolt::memory::DoltMemory::open(store.pool().clone()).journaled(),
-    );
-    let writer =
-        Arc::new(jojobot_adapters::testing::writer_over_store(store.pool(), memory.clone()).await);
+    let world = jojobot_adapters::testing::TestStore::open(store.pool()).await;
+    let (memory, writer) = (world.store, world.folded);
     let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
     let jojobot = Jojobot::new(
         writer.clone(),

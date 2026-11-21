@@ -175,8 +175,10 @@ async fn over_dolt_a_forward_move_resent_without_an_id_writes_the_leads_the_firs
         .await
         .expect("the kinds are seeded");
     // An edit is decided over the State a writer holds, so the store writes through one.
-    let (written_through, _) = jojobot_adapters::testing::through_a_writer(store.pool()).await;
-    let memory: Arc<dyn jojobot_domain::memory::Memory> = Arc::new(written_through);
+    let memory: Arc<dyn jojobot_domain::memory::Memory> =
+        jojobot_adapters::testing::TestStore::open(store.pool())
+            .await
+            .folded;
     let healthy = Jojobot::new(
         memory.clone(),
         Arc::new(SpySearch::default()),

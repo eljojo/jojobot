@@ -7047,8 +7047,10 @@ async fn over_the_real_store_a_field_filtered_recall_asks_the_index_and_answers_
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
-    a_field_filtered_recall_asks_for_the_carriers(Arc::new(writer), None).await;
+    let writer = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .folded;
+    a_field_filtered_recall_asks_for_the_carriers(writer, None).await;
     store.stop().await;
 }
 

@@ -1276,17 +1276,19 @@ mod tests {
         jojobot_adapters::dolt::migrate::seed_kinds(store.pool())
             .await
             .unwrap();
-        jojobot_adapters::testing::seed_entity_rows(
-            store.pool(),
-            jojobot_domain::memory::NewEntity::new(
+        let memory = jojobot_adapters::testing::TestStore::open(store.pool())
+            .await
+            .folded;
+        memory
+            .add_entity(jojobot_domain::memory::NewEntity::new(
                 EntityId("bot:gamma".into()),
                 "Gamma",
                 "fixture",
-            ),
-        )
-        .await
-        .unwrap();
-        let memory = Arc::new(jojobot_adapters::testing::writer_over(store.pool()).await);
+            ))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
         let jojobot = Jojobot::new(
             memory,
             Arc::new(SpySearch::default()),
