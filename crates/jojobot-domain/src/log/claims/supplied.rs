@@ -53,21 +53,9 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
     }
     let addresses: BTreeSet<_> = supplied.addresses().cloned().collect();
     let mut current: BTreeSet<ObjectId> = BTreeSet::new();
-    // The thing each supplied handle names once the batch is bound, and so the
-    // identity each thing is linked to.
-    let mut links: BTreeMap<ObjectId, (ObjectId, String)> = BTreeMap::new();
-    for address in &addresses {
-        let first = supplied
-            .records_with_first_handles()
-            .find(|(entity, _)| entity.id == *address)
-            .map_or(address.as_str(), |(_, first)| first);
-        if let Some(target) = held.resolve(address.as_str()) {
-            links.insert(
-                target.clone(),
-                (import::supply_identity(first), address.to_string()),
-            );
-        }
-    }
+    let links = decide_links(&held, supplied);
+    // The bodies the batch decides, each revised once after every decision is made.
+    let mut decided: BTreeMap<ObjectId, ObjectBody> = BTreeMap::new();
     for address in addresses {
         let first = supplied
             .records_with_first_handles()
@@ -113,17 +101,14 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
                 .as_ref()
                 .and_then(|id| held.resolve(id.as_str()).cloned());
         }
-        set_link(&mut body.metadata, links.get(&identity));
         if held.object(&identity).is_none() {
+            set_link(&mut body.metadata, links.get(&identity));
             events.push(event(ClaimEvent::ObjectCreated {
                 object: identity.clone(),
-                body: body.clone(),
+                body,
             }));
-        } else if held.object(&identity) != Some(&body) {
-            events.push(event(ClaimEvent::ObjectRevised {
-                object: identity.clone(),
-                body: body.clone(),
-            }));
+        } else {
+            decided.insert(identity.clone(), body);
         }
         let record = defaults_record(&identity);
         let prose = supplied.prose_for(&address).unwrap_or_default();
@@ -201,8 +186,13 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
             }
         }
     }
-    events.extend(link_the_rows(&held, &links));
-    events.extend(retire_what_the_build_dropped(&held, &current, day));
+    events.extend(retire_what_the_build_dropped(
+        &held,
+        &current,
+        day,
+        &mut decided,
+    ));
+    events.extend(revise_the_bodies(&held, decided, &links));
     events
 }
 
@@ -221,25 +211,53 @@ fn set_link(metadata: &mut BTreeMap<String, String>, link: Option<&(ObjectId, St
     }
 }
 
-/// **Every row's link, decided once from the final supply** (rule 498): a row
-/// holds the link to the identity that supplies the handle it wears and none
-/// otherwise, so a row that left a handle, came back to it, or wears a handle the
-/// build stopped supplying serves nothing the build does not supply there. The
-/// identities are decided with their own bodies, so no row is revised twice.
-fn link_the_rows(
+/// **Which identity supplies each thing, decided in one place from the State the
+/// batch leaves** (rule 498): a function of the things, their handles, their
+/// merges and the supply, and of nothing that came before. A thing is linked to
+/// the identity that supplies the handle it wears. A thing that answers to several
+/// supplied handles because stored things were merged into it keeps the one it
+/// wears itself; with none of its own, the first in order. A thing no supplied
+/// handle names has no link, whatever it held before.
+fn decide_links(held: &State, supplied: &Provisions) -> BTreeMap<ObjectId, (ObjectId, String)> {
+    let addresses: BTreeSet<_> = supplied.addresses().cloned().collect();
+    let mut links: BTreeMap<ObjectId, (ObjectId, String)> = BTreeMap::new();
+    for address in addresses {
+        let first = supplied
+            .records_with_first_handles()
+            .find(|(entity, _)| entity.id == address)
+            .map_or(address.as_str(), |(_, first)| first);
+        let Some(target) = held.resolve(address.as_str()) else {
+            continue;
+        };
+        let wears = held.handle_of(target).is_some_and(|own| own == address);
+        if wears || !links.contains_key(target) {
+            links.insert(
+                target.clone(),
+                (import::supply_identity(first), address.to_string()),
+            );
+        }
+    }
+    links
+}
+
+/// **Every body the batch decides, revised once**: the identities as the loop and
+/// the retirement left them, and every other thing as it is held, each with the
+/// link `decide_links` gave it. One revision for a thing, so the order of the
+/// decisions cannot matter.
+fn revise_the_bodies(
     held: &State,
+    mut decided: BTreeMap<ObjectId, ObjectBody>,
     links: &BTreeMap<ObjectId, (ObjectId, String)>,
 ) -> Vec<Event<ClaimEvent>> {
     held.objects
         .iter()
-        .filter(|(object, _)| !object.0.starts_with(import::SUPPLY_PREFIX))
         .filter_map(|(object, body)| {
-            let mut linked = body.clone();
-            set_link(&mut linked.metadata, links.get(object));
-            (linked != *body).then(|| {
+            let mut next = decided.remove(object).unwrap_or_else(|| body.clone());
+            set_link(&mut next.metadata, links.get(object));
+            (next != *body).then(|| {
                 event(ClaimEvent::ObjectRevised {
                     object: object.clone(),
-                    body: linked,
+                    body: next,
                 })
             })
         })
@@ -309,6 +327,7 @@ fn retire_what_the_build_dropped(
     held: &State,
     current: &BTreeSet<ObjectId>,
     day: Date,
+    decided: &mut BTreeMap<ObjectId, ObjectBody>,
 ) -> Vec<Event<ClaimEvent>> {
     let mut events = Vec::new();
     let dropped: Vec<ObjectId> = held
@@ -338,16 +357,12 @@ fn retire_what_the_build_dropped(
             body.aliases = served.aliases;
         }
         body.metadata.insert(RETIRED.into(), "1".into());
-        set_link(&mut body.metadata, None);
         // An ordinary thing carries a document id, which a rename needs; a `/`
         // is no badge, so the identity's own text is spelled without it.
         body.metadata
             .entry("badge".into())
             .or_insert_with(|| identity.0.replace('/', "-"));
-        events.push(event(ClaimEvent::ObjectRevised {
-            object: identity.clone(),
-            body,
-        }));
+        decided.insert(identity.clone(), body);
         // The overlay now lives in the name and aliases above, so it is taken off
         // the claim that holds it: the defaults record cannot clear it, and a
         // stale overlay would return over a later edit when the handle comes back.
@@ -1553,6 +1568,270 @@ mod tests {
             ),
             vec![handle]
         );
+    }
+
+    /// **What a thing is served from a build's supply, for every way the link between
+    /// the two can come about** (rule 498). Each case ends in a state, the supply
+    /// the last boot saw, and the handle read; and for each the page and the default
+    /// are what the fields read and the page read serve, a key query finds the
+    /// same, and a second boot appends nothing.
+    #[test]
+    fn what_a_handle_is_served_from_the_supply_in_every_situation_the_link_can_meet() {
+        use crate::memory::filter::Test;
+        use crate::memory::{Entity, EntityKind};
+        struct Case {
+            name: &'static str,
+            state: State,
+            supply: Provisions,
+            handle: &'static str,
+            page: Option<&'static str>,
+            rank: Option<&'static str>,
+        }
+        let id = |handle: &str| EntityId(handle.into());
+        let supply = |handle: &str, page: &str, rank: &str| {
+            vec![
+                Provision::prose(id(handle), page),
+                Provision::field(id(handle), "rank", rank),
+            ]
+        };
+        let record = |handle: &str, page: &str, first: Option<&str>| {
+            let entity = Entity {
+                id: id(handle),
+                kind: EntityKind::VIEW,
+                name: handle.into(),
+                source: "shipped".into(),
+                aliases: vec![],
+                folded_names: vec![],
+                parent: None,
+                boot: Default::default(),
+                badge: None,
+                archived: None,
+                merged_into: None,
+                crm: None,
+            };
+            let mut provision = Provision::record(entity, BTreeMap::new());
+            if let Some(first) = first {
+                provision = provision.first_supplied_as(first);
+            }
+            vec![provision, Provision::prose(id(handle), page)]
+        };
+        let none = || Provisions::default();
+        // A supplied record of its own, bound to its handle when no row wears it.
+        let own_record = || {
+            let mut provisions = record("view:loops", "A page.", None);
+            provisions.push(Provision::field(id("view:loops"), "rank", "1"));
+            Provisions::new(provisions)
+        };
+        let day = |d: i8| jiff::civil::date(2026, 4, d);
+        let rename = |state: &mut State, row: &ObjectId, from: &str, to: &str| {
+            for payload in [
+                ClaimEvent::AddressRetired {
+                    object: row.clone(),
+                    address: from.into(),
+                    day: the_day(),
+                },
+                ClaimEvent::AddressBound {
+                    object: row.clone(),
+                    address: to.into(),
+                },
+            ] {
+                state.apply(&event(payload));
+            }
+        };
+        let mut cases: Vec<Case> = Vec::new();
+
+        // A stored row at a supplied handle serves the supply.
+        let build = Provisions::new(supply("view:loops", "A page.", "1"));
+        let mut state = State::default();
+        let row = stored_row_at(&mut state, "k-a", &id("view:loops"));
+        boot(&mut state, &build, day(1));
+        cases.push(Case {
+            name: "a stored row at a supplied handle",
+            state: state.clone(),
+            supply: build.clone(),
+            handle: "view:loops",
+            page: Some("A page."),
+            rank: Some("1"),
+        });
+
+        // Renamed away from it, the row serves nothing there.
+        rename(&mut state, &row, "view:loops", "view:my-week");
+        boot(&mut state, &build, day(2));
+        cases.push(Case {
+            name: "a row renamed away",
+            state: state.clone(),
+            supply: build.clone(),
+            handle: "view:my-week",
+            page: None,
+            rank: None,
+        });
+
+        // The build moved the record while the row was away; the row comes back.
+        let first = Provisions::new(record("view:loops", "Old page.", Some("view:my-week")));
+        let mut state = State::default();
+        let row = stored_row_at(&mut state, "k-a", &id("view:loops"));
+        boot(&mut state, &first, day(1));
+        rename(&mut state, &row, "view:loops", "view:my-week");
+        let moved = Provisions::new(record("view:rounds", "Old page.", Some("view:my-week")));
+        boot(&mut state, &moved, day(2));
+        rename(&mut state, &row, "view:my-week", "view:loops");
+        cases.push(Case {
+            name: "a row back at a handle the build moved away from",
+            state,
+            supply: moved,
+            handle: "view:loops",
+            page: None,
+            rank: None,
+        });
+
+        // Dropped and retired, renamed, then a new supply at the new handle.
+        let build = own_record();
+        let mut state = State::default();
+        boot(&mut state, &build, day(1));
+        let identity = import::supply_identity("view:loops");
+        name_overlay(&mut state, &identity, "f1", "Weekly rounds");
+        boot(&mut state, &none(), day(2));
+        rename(&mut state, &identity, "view:loops", "view:rounds");
+        let build = Provisions::new(supply("view:rounds", "B page.", "2"));
+        boot(&mut state, &build, day(3));
+        cases.push(Case {
+            name: "a retired row renamed, then supplied at its new handle",
+            state,
+            supply: build,
+            handle: "view:rounds",
+            page: Some("B page."),
+            rank: Some("2"),
+        });
+
+        // A handle passed between identities.
+        let before = Provisions::new(record("view:loops", "Old page.", Some("view:my-week")));
+        let mut now = record("view:rounds", "Old page.", Some("view:my-week"));
+        now.extend(record("view:loops", "New page.", None));
+        let after = Provisions::new(now);
+        let mut state = State::default();
+        stored_row_at(&mut state, "k-a", &id("view:loops"));
+        boot(&mut state, &before, day(1));
+        boot(&mut state, &after, day(2));
+        cases.push(Case {
+            name: "a handle passed between identities",
+            state,
+            supply: after,
+            handle: "view:loops",
+            page: Some("New page."),
+            rank: None,
+        });
+
+        // Two stored rows merged, then both their handles supplied.
+        let mut state = State::default();
+        let survivor = stored_row_at(&mut state, "k-a", &id("view:loops"));
+        let folded = stored_row_at(&mut state, "k-b", &id("view:rounds"));
+        state.apply(&event(ClaimEvent::ObjectsMerged {
+            folded,
+            survivor,
+            records: vec![],
+            writes: vec![],
+        }));
+        let mut both = supply("view:loops", "A page.", "1");
+        both.extend(supply("view:rounds", "B page.", "2"));
+        let both = Provisions::new(both);
+        boot(&mut state, &both, day(1));
+        cases.push(Case {
+            name: "two stored rows merged, both handles supplied",
+            state,
+            supply: both,
+            handle: "view:loops",
+            page: Some("A page."),
+            rank: Some("1"),
+        });
+
+        // The same, with the survivor at the handle that sorts later.
+        let mut state = State::default();
+        let folded = stored_row_at(&mut state, "k-a", &id("view:loops"));
+        let survivor = stored_row_at(&mut state, "k-b", &id("view:rounds"));
+        state.apply(&event(ClaimEvent::ObjectsMerged {
+            folded,
+            survivor,
+            records: vec![],
+            writes: vec![],
+        }));
+        let mut both = supply("view:loops", "A page.", "1");
+        both.extend(supply("view:rounds", "B page.", "2"));
+        let both = Provisions::new(both);
+        boot(&mut state, &both, day(1));
+        cases.push(Case {
+            name: "two stored rows merged, the survivor at the later handle",
+            state,
+            supply: both,
+            handle: "view:rounds",
+            page: Some("B page."),
+            rank: Some("2"),
+        });
+
+        // The supply dropped beneath a row.
+        let build = Provisions::new(supply("view:loops", "A page.", "1"));
+        let mut state = State::default();
+        stored_row_at(&mut state, "k-a", &id("view:loops"));
+        boot(&mut state, &build, day(1));
+        boot(&mut state, &none(), day(2));
+        cases.push(Case {
+            name: "the supply dropped beneath a row",
+            state,
+            supply: none(),
+            handle: "view:loops",
+            page: None,
+            rank: None,
+        });
+
+        // The supply dropped after the operator wrote on it.
+        let mut state = State::default();
+        boot(&mut state, &own_record(), day(1));
+        let identity = import::supply_identity("view:loops");
+        name_overlay(&mut state, &identity, "f1", "Weekly rounds");
+        boot(&mut state, &none(), day(2));
+        cases.push(Case {
+            name: "the supply dropped with an operator write",
+            state,
+            supply: none(),
+            handle: "view:loops",
+            page: None,
+            rank: None,
+        });
+
+        let mut problems: Vec<String> = Vec::new();
+        for case in cases {
+            let Case {
+                name,
+                state,
+                supply,
+                handle,
+                page,
+                rank,
+            } = case;
+            let thing = state.resolve(handle).expect(name).clone();
+            let served = state.composed_prose(handle, "");
+            if !page.map_or(served.is_empty(), |page| served.starts_with(page)) {
+                problems.push(format!("{name}: the page served is {served:?}"));
+            }
+            let fields = state.fields(&thing, &state.declared_types());
+            if fields.get("rank").map(String::as_str) != rank {
+                problems.push(format!("{name}: the fields read serves {fields:?}"));
+            }
+            let found = state.keys_holding("rank", &Test::Exists, None);
+            if found.contains(&id(handle)) != rank.is_some() {
+                problems.push(format!("{name}: a key query finds {found:?}"));
+            }
+            if let Some(rank) = rank
+                && !state
+                    .keys_holding("rank", &Test::Equals(rank.into()), None)
+                    .contains(&id(handle))
+            {
+                problems.push(format!("{name}: a key query by the value misses it"));
+            }
+            if !reconcile(&state, &supply, day(9)).is_empty() {
+                problems.push(format!("{name}: a second boot appends"));
+            }
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
     }
 
     /// **A dropped record is an ordinary thing a rename moves** (rule 508): the
