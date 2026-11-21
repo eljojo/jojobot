@@ -361,9 +361,8 @@ pub fn overlaid(shipped: &Entity, fields: &BTreeMap<String, String>) -> Entity {
 /// there, as it does in every read, and what the build ships stays under the
 /// keys the row holds. An upgrade never stops the server over one (rule 508).
 ///
-/// **Read against the BARE store**, before it is wrapped in `Provisioned`: a
-/// store already carrying the decorator would resolve the handle to the
-/// supplied record and report nothing.
+/// **Read from the store's own listing**, which names a handle a stored row
+/// wears and nothing else.
 pub async fn stored_rows_under_supplied_handles<M: super::Memory + ?Sized>(
     store: &M,
     provisions: &Provisions,
