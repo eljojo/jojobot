@@ -97,7 +97,9 @@ fn plan_of(
         .into_iter()
         .filter_map(|record| {
             let held = state.record(record)?;
-            Some((record.clone(), FactId(held.claim.label.clone())))
+            // **A claim an earlier merge left unmapped is homed on another object**:
+            // the duplicate does not serve it, so it moves nowhere and takes no id.
+            (held.claim.home == *folded).then(|| (record.clone(), FactId(held.claim.label.clone())))
         })
         .collect();
     moving.sort_by_key(|(_, label)| label.ordinal());

@@ -9,7 +9,7 @@ use super::{MergeRequest, prepare_merge};
 use crate::log::claims::tests::{apply, archived, body, claim, created, object, replay, write};
 use crate::log::claims::{ClaimEvent, ObjectBody, State};
 use crate::memory::numbered::NUMBERS_BY;
-use crate::memory::{EntityId, MemoryError};
+use crate::memory::{EntityId, FactId, MemoryError};
 
 fn handle(slug: &str) -> EntityId {
     EntityId(format!("thing:{slug}"))
@@ -207,4 +207,35 @@ fn a_merge_is_refused_when_the_survivor_numbers_by_another_key_or_none() {
             other => panic!("expected NumberFreed for {key:?}, got {other:?}"),
         }
     }
+}
+
+/// **A claim an earlier merge left unmapped on the duplicate is not served, so it
+/// moves nowhere and takes no number**: the duplicate's own claim moves under the
+/// next id, and the leftover that shares its label is not counted beside it.
+#[test]
+fn a_claim_an_earlier_merge_left_unmapped_is_not_moved_by_the_next_merge() {
+    crate::memory::kinds::load_shipped();
+    let mut events = [
+        thing("alpha", None),
+        thing("beta", None),
+        thing("iota", None),
+    ]
+    .concat();
+    events.push(created("r-alpha", claim("f1", "thing:alpha", "own", 1)));
+    events.push(created("r-iota", claim("f1", "thing:iota", "left", 1)));
+    events.push(ClaimEvent::ObjectsMerged {
+        folded: object("thing:iota"),
+        survivor: object("thing:alpha"),
+        records: Vec::new(),
+        writes: Vec::new(),
+    });
+    let state = replay(&events);
+    let plan = merging(&state).expect("the merge lands");
+    assert_eq!(
+        plan.moves,
+        vec![(FactId("f1".into()), FactId("f1".into()))],
+        "only the claim the duplicate serves moves"
+    );
+    assert_eq!(plan.records.len(), 1);
+    assert_eq!(plan.account, FactId("f2".into()));
 }
