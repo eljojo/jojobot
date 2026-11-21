@@ -287,6 +287,13 @@ fn lay_back_overlay(
     events
 }
 
+/// **Whether anything was filed under a supply identity besides what the build
+/// supplies**: a claim or field written on it, a name or alias overlay, or a page.
+fn holds_an_operator_write(held: &State, identity: &ObjectId, body: &ObjectBody) -> bool {
+    body.metadata.contains_key(super::entity_write::PROSE)
+        || !held.records_homed_on(identity).is_empty()
+}
+
 /// **A handle the build stops supplying stays readable as a stored thing holding
 /// the operator's writes** (rule 508). Its supply identity is retired: the
 /// operator's name and aliases are folded into the object, the build's page and
@@ -295,7 +302,7 @@ fn lay_back_overlay(
 fn retire_what_the_build_dropped(
     held: &State,
     current: &BTreeSet<ObjectId>,
-    _day: Date,
+    day: Date,
 ) -> Vec<Event<ClaimEvent>> {
     let mut events = Vec::new();
     let dropped: Vec<ObjectId> = held
@@ -308,6 +315,17 @@ fn retire_what_the_build_dropped(
         let Some(mut body) = held.object(&identity).cloned() else {
             continue;
         };
+        if !holds_an_operator_write(held, &identity, &body) {
+            // Nobody wrote on it: it goes with the build and names nothing after.
+            events.extend(held.addresses_of(&identity).into_iter().map(|address| {
+                event(ClaimEvent::AddressRetired {
+                    object: identity.clone(),
+                    address,
+                    day,
+                })
+            }));
+            continue;
+        }
         if let Some((bare, overlay)) = held.supplied_row(&identity) {
             let served = crate::memory::owned::overlaid(&bare, &overlay);
             body.name = served.name;
@@ -1213,6 +1231,50 @@ mod tests {
         );
     }
 
+    /// **A dropped handle nobody wrote on is gone, and leaves no retired thing
+    /// behind.** Only an address that holds an operator write becomes an ordinary
+    /// thing. A build that supplies the handle again serves it as the build's.
+    #[test]
+    fn a_dropped_handle_with_no_write_is_gone_and_returns_as_the_builds() {
+        let (handle, supplied) = loops();
+        let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
+        let identity = import::supply_identity("view:loops");
+        boot(
+            &mut state,
+            &Provisions::default(),
+            jiff::civil::date(2026, 4, 2),
+        );
+        assert!(state.resolve(handle.as_str()).is_none(), "nothing answers");
+        assert!(
+            state.listing().into_iter().all(|row| row.id != handle),
+            "no listing names it"
+        );
+        assert!(
+            state
+                .object(&identity)
+                .is_some_and(|body| !body.metadata.contains_key(RETIRED)),
+            "no retired thing is left"
+        );
+        assert!(
+            reconcile(
+                &state,
+                &Provisions::default(),
+                jiff::civil::date(2026, 4, 3)
+            )
+            .is_empty(),
+            "a second boot appends nothing"
+        );
+        boot(&mut state, &supplied, jiff::civil::date(2026, 4, 4));
+        assert_eq!(state.resolve(handle.as_str()), Some(&identity));
+        assert!(state.is_supplied(&identity));
+        let listed = state
+            .listing()
+            .into_iter()
+            .find(|row| row.id == handle)
+            .expect("listed again");
+        assert_eq!(listed.name, "Loops");
+    }
+
     /// **An overlay the operator held before the handle was dropped does not come
     /// back when the operator's last name equals the build's.** Nothing is laid
     /// back then, so only the clear at retirement keeps the old overlay off.
@@ -1333,6 +1395,8 @@ mod tests {
         use crate::log::claims::prepare::{RenameInputs, RenameRequest, prepare_rename};
         let (_, supplied) = loops();
         let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
+        let identity = import::supply_identity("view:loops");
+        name_overlay(&mut state, &identity, "f1", "Weekly rounds");
         boot(
             &mut state,
             &Provisions::default(),

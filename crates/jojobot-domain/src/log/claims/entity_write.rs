@@ -32,7 +32,7 @@ use crate::memory::{self, Archived, EntityId, MemoryError};
 const ARCHIVED_REASON: &str = "archived_reason";
 const ARCHIVED_AT: &str = "archived_at";
 /// The metadata key that holds the prose of the page.
-const PROSE: &str = "prose";
+pub(super) const PROSE: &str = "prose";
 
 /// **One archive, as the caller asks it.** `handle` is the spelling the caller
 /// typed.
