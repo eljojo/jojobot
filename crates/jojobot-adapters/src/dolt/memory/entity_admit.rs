@@ -112,6 +112,88 @@ impl DoltMemory {
         crate::writer::sql::emit(events).map_err(store)
     }
 
+    /// **The job a call that carries none is decided under**: the actor named, no
+    /// bot read for a run, no claim weighed and no boot measured, as the store's
+    /// writes without a job always were.
+    pub(super) fn jobless_job(
+        actor: &jojobot_domain::actor::Actor,
+    ) -> jojobot_domain::log::claims::job::CaptureJob {
+        jojobot_domain::log::claims::job::CaptureJob::new(
+            actor,
+            None,
+            Arc::new(|_, _| {
+                Some(jojobot_domain::log::claims::ClaimSize {
+                    size: 0,
+                    room: usize::MAX,
+                    row: None,
+                })
+            }),
+            None,
+        )
+    }
+
+    /// **Create a thing and decide its first claim, and the engine's own records
+    /// beside it, over the State** (rule 498: the one place that does).
+    ///
+    /// The first claim is decided under `job`, after the creation it follows,
+    /// over a State that already holds the new thing; the records beside it are
+    /// the engine's and are decided under the engine's own. Every row the events
+    /// stand for is written in the caller's transaction. A block answers the
+    /// refused name and the candidates, and the caller commits nothing.
+    pub(super) async fn create_with_first_claim_in(
+        &self,
+        tx: &mut Transaction<'_, MySql>,
+        seam: &Arc<Seam>,
+        new: NewEntity,
+        first: &NewFact,
+        also: &[NewFact],
+        job: &jojobot_domain::log::claims::job::CaptureJob,
+    ) -> Result<
+        Result<(Entity, Fact), (EntityId, Vec<jojobot_domain::memory::guard::EntityMatch>)>,
+        MemoryError,
+    > {
+        use jojobot_domain::log::claims::Declined;
+        let engine = Self::jobless_job(&jojobot_domain::actor::Actor::System("first_claim".into()));
+        crate::writer::sql::preparing(seam.read_claims(Clone::clone), async {
+            let entity = match self.create_decided_in(tx, seam, new).await? {
+                Guarded::Written(entity) => entity,
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => return Ok(Err((attempted, candidates))),
+            };
+            let mut landed = None;
+            for (at, record) in std::iter::once(first).chain(also).enumerate() {
+                let under = if at == 0 { job } else { &engine };
+                let admitted =
+                    match crate::claims_capture::admit_fact(seam, record, under, self.clock.now())
+                        .await?
+                    {
+                        Ok(admitted) => admitted,
+                        Err(Declined::Blocked {
+                            attempted,
+                            candidates,
+                        }) => return Ok(Err((attempted, candidates))),
+                        Err(Declined::Refused(error)) => return Err(error),
+                    };
+                self.write_admitted(tx, seam, &admitted.events, &admitted.places)
+                    .await?;
+                if at == 0 {
+                    landed = crate::writer::sql::prepared().and_then(|held| {
+                        held.lock()
+                            .expect("the prepared state is not poisoned")
+                            .fact(&admitted.record)
+                    });
+                }
+            }
+            let fact = landed.ok_or_else(|| {
+                MemoryError::Store("an admitted first claim is not held".to_string())
+            })?;
+            Ok(Ok((entity, fact)))
+        })
+        .await
+    }
+
     /// **The thing as the State lists it after the commit applied the batch**, with
     /// the names of what was folded into it, which only a listing names.
     pub(super) fn entity_after(seam: &Arc<Seam>, handle: &EntityId) -> Result<Entity, MemoryError> {

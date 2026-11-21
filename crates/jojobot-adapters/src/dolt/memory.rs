@@ -1744,25 +1744,14 @@ impl DoltMemory {
         // A call that carries no job names no writer for the companion claim, measures
         // no claim and weighs no boot, as the store's writes without a job always did.
         let job = jojobot_domain::log::claims::job::current().unwrap_or_else(|| {
-            jojobot_domain::log::claims::job::CaptureJob::new(
-                &jojobot_domain::actor::Actor::System(
-                    if retraction.is_some() {
-                        "retract"
-                    } else {
-                        "update_fact"
-                    }
-                    .into(),
-                ),
-                None,
-                std::sync::Arc::new(|_, _| {
-                    Some(jojobot_domain::log::claims::ClaimSize {
-                        size: 0,
-                        room: usize::MAX,
-                        row: None,
-                    })
-                }),
-                None,
-            )
+            Self::jobless_job(&jojobot_domain::actor::Actor::System(
+                if retraction.is_some() {
+                    "retract"
+                } else {
+                    "update_fact"
+                }
+                .into(),
+            ))
         });
         let seam = self.open_claims_seam().await?;
         let runs = self.bots_of_the_runs_behind(&seam, address, &patch).await?;
@@ -4566,32 +4555,62 @@ impl Memory for DoltMemory {
         // returns before the commit, so the entity is never stored without it.
         let mut tx = self.pool.begin().await.map_err(store)?;
         let seam = self.entity_seam().await?;
-        let entity = match self.create_decided_in(&mut tx, &seam, new).await? {
-            Guarded::Written(entity) => entity,
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } => {
-                return Ok(Guarded::Blocked {
+        // A call that carries a job is decided over the State; one with none names
+        // no writer for its claim and keeps the route it always had, as `capture`
+        // does until 9.3.8.
+        let Some(job) = jojobot_domain::log::claims::job::current() else {
+            let entity = match self.create_decided_in(&mut tx, &seam, new).await? {
+                Guarded::Written(entity) => entity,
+                Guarded::Blocked {
                     attempted,
                     candidates,
-                });
-            }
-        };
-        match self.capture_in(&mut tx, first).await? {
-            Guarded::Written(fact) => {
-                for record in also {
-                    if let Guarded::Blocked {
+                } => {
+                    return Ok(Guarded::Blocked {
                         attempted,
                         candidates,
-                    } = self.capture_in(&mut tx, record).await?
-                    {
-                        return Ok(Guarded::Blocked {
-                            attempted,
-                            candidates,
-                        });
-                    }
+                    });
                 }
+            };
+            let fact = match self.capture_in(&mut tx, first).await? {
+                Guarded::Written(fact) => fact,
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+            };
+            for record in also {
+                if let Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } = self.capture_in(&mut tx, record).await?
+                {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+            }
+            super::requests::commit(tx, &self.clock, || {
+                serde_json::json!({
+                    "handle": entity.id.to_string(),
+                    "address": fact.address().to_string(),
+                })
+                .to_string()
+            })
+            .await
+            .map_err(store)?;
+            return Ok(Guarded::Written((entity, fact)));
+        };
+        match self
+            .create_with_first_claim_in(&mut tx, &seam, new, &first, &also, &job)
+            .await?
+        {
+            Ok((entity, fact)) => {
                 super::requests::commit(tx, &self.clock, || {
                     serde_json::json!({
                         "handle": entity.id.to_string(),
@@ -4603,10 +4622,7 @@ impl Memory for DoltMemory {
                 .map_err(store)?;
                 Ok(Guarded::Written((entity, fact)))
             }
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } => Ok(Guarded::Blocked {
+            Err((attempted, candidates)) => Ok(Guarded::Blocked {
                 attempted,
                 candidates,
             }),
@@ -7086,60 +7102,19 @@ impl DoltMemory {
             None => {
                 let app = jojobot_domain::app::AppId::parse(&event.app)
                     .map_err(|why| MemoryError::InvalidFact(why.to_string()))?;
-                jojobot_domain::log::claims::job::CaptureJob::new(
-                    &jojobot_domain::actor::Actor::App(app),
-                    None,
-                    std::sync::Arc::new(|_, _| {
-                        Some(jojobot_domain::log::claims::ClaimSize {
-                            size: 0,
-                            room: usize::MAX,
-                            row: None,
-                        })
-                    }),
-                    None,
-                )
+                Self::jobless_job(&jojobot_domain::actor::Actor::App(app))
             }
         };
-        let decided = crate::writer::sql::preparing(seam.read_claims(Clone::clone), async {
-            let entity = match self
-                .create_decided_in(&mut tx, &seam, event.entity.clone())
-                .await?
-            {
-                Guarded::Written(entity) => entity,
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => return Ok(Err((attempted, candidates))),
-            };
-            let admitted = match crate::claims_capture::admit_fact(
+        let decided = self
+            .create_with_first_claim_in(
+                &mut tx,
                 &seam,
+                event.entity.clone(),
                 &event.first,
+                &[],
                 &job,
-                self.clock.now(),
             )
-            .await?
-            {
-                Ok(admitted) => admitted,
-                Err(jojobot_domain::log::claims::Declined::Blocked {
-                    attempted,
-                    candidates,
-                }) => return Ok(Err((attempted, candidates))),
-                Err(jojobot_domain::log::claims::Declined::Refused(error)) => return Err(error),
-            };
-            self.write_admitted(&mut tx, &seam, &admitted.events, &admitted.places)
-                .await?;
-            let fact = crate::writer::sql::prepared()
-                .and_then(|held| {
-                    held.lock()
-                        .expect("the prepared state is not poisoned")
-                        .fact(&admitted.record)
-                })
-                .ok_or_else(|| {
-                    MemoryError::Store("an admitted first claim is not held".to_string())
-                })?;
-            Ok::<_, MemoryError>(Ok((entity, fact)))
-        })
-        .await?;
+            .await?;
         let (entity, fact) = match decided {
             Ok(pair) => pair,
             Err((attempted, candidates)) => {
