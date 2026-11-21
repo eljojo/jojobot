@@ -54,6 +54,11 @@ pub struct MergePlan {
     pub records: Vec<MovedRecord>,
     /// The key writes the event places among the survivor's.
     pub writes: Vec<MovedWrite>,
+    /// Where each section or entry of a folded document or list goes after the
+    /// survivor's last, by the id it had.
+    pub placed: Vec<memory::document::Relocated>,
+    /// The ticks of a folded list, each with the id its entry takes on the survivor.
+    pub ticks: Vec<memory::entries::TickMoved>,
 }
 
 /// **A key write as the State holds it**, placed among another thing's writes of
@@ -77,7 +82,13 @@ impl ServedWrite for HeldWrite {
 }
 
 /// **Where each claim and each key write goes**, worked out from the State.
-fn plan_of(state: &State, folded: &ObjectId, survivor: &ObjectId) -> MergePlan {
+fn plan_of(
+    state: &State,
+    declared: &[DeclaredType],
+    folded: &ObjectId,
+    survivor: &ObjectId,
+    folded_handle: &EntityId,
+) -> Result<MergePlan, MemoryError> {
     let mut moving: Vec<(RecordId, FactId)> = state
         .records_homed_on(folded)
         .into_iter()
@@ -130,14 +141,44 @@ fn plan_of(state: &State, folded: &ObjectId, survivor: &ObjectId) -> MergePlan {
             label: now.0.clone(),
         })
         .collect();
-    MergePlan {
+    let pairs: Vec<(FactId, FactId)> = minted
+        .iter()
+        .map(|(_, was, now)| (was.clone(), now.clone()))
+        .collect();
+    // **Two documents become one**: the folded sections follow the survivor's last
+    // section, and a list's ticks name their entries by the new ids.
+    let (mut placed, mut ticks) = (Vec::new(), Vec::new());
+    if memory::entries::places_its_records(folded_handle.kind()) {
+        let claims_of = |object: &ObjectId| -> Vec<Fact> {
+            state
+                .document_scan(object, declared)
+                .map(|scan| scan.facts)
+                .unwrap_or_default()
+        };
+        let (survivor_records, folded_records) = (claims_of(survivor), claims_of(folded));
+        let is_list = folded_handle.kind() == Some(memory::EntityKind::LIST);
+        placed = if is_list {
+            memory::entries::append_after(&survivor_records, &folded_records)
+        } else {
+            memory::document::append_after(&survivor_records, &folded_records, &pairs)
+        }
+        .map_err(|e| {
+            MemoryError::InvalidFact(format!("the folded sections cannot be placed: {e}"))
+        })?;
+        if is_list {
+            ticks = memory::entries::ticks_following(&folded_records, &pairs);
+        }
+    }
+    Ok(MergePlan {
         folded: folded.clone(),
         survivor: survivor.clone(),
-        moves: minted.into_iter().map(|(_, was, now)| (was, now)).collect(),
+        moves: pairs,
         account,
         records,
         writes,
-    }
+        placed,
+        ticks,
+    })
 }
 
 /// **Decide one merge over the state.**
@@ -209,7 +250,8 @@ pub fn prepare_merge(
         },
     )
     .map_err(Declined::Refused)?;
-    let plan = plan_of(state, &folded_object, &survivor_object);
+    let plan = plan_of(state, declared, &folded_object, &survivor_object, folded)
+        .map_err(Declined::Refused)?;
     refuses_what_the_merge_leaves(state, declared, &plan).map_err(Declined::Refused)?;
     Ok(plan)
 }

@@ -1476,26 +1476,37 @@ impl DoltMemory {
         if jojobot_domain::memory::entries::places_its_records(folded.kind()) {
             let claims: Vec<(FactId, FactId)> =
                 moving.iter().cloned().zip(minted.iter().cloned()).collect();
-            let survivor_records = self.facts_projected(tx, &survivor_key).await?;
             let folded_records = self.facts_projected(tx, &folded_key).await?;
-            let placed = if folded.kind() == Some(EntityKind::LIST) {
-                jojobot_domain::memory::entries::append_after(&survivor_records, &folded_records)
-            } else {
-                jojobot_domain::memory::document::append_after(
-                    &survivor_records,
-                    &folded_records,
-                    &claims,
-                )
-            }
-            .map_err(|e| {
-                MemoryError::InvalidFact(format!("the folded sections cannot be placed: {e}"))
-            })?;
-            // **A folded list's ticks name their entries by the new ids**, the
-            // ids the merge gave the entries on the survivor.
-            let ticks = if folded.kind() == Some(EntityKind::LIST) {
-                jojobot_domain::memory::entries::ticks_following(&folded_records, &claims)
-            } else {
-                Vec::new()
+            // **The placement is the decision's** when the claims State made one;
+            // a store with no State places from its rows.
+            let (placed, ticks) = match plan {
+                Some(plan) => (plan.placed.clone(), plan.ticks.clone()),
+                None => {
+                    let survivor_records = self.facts_projected(tx, &survivor_key).await?;
+                    let placed = if folded.kind() == Some(EntityKind::LIST) {
+                        jojobot_domain::memory::entries::append_after(
+                            &survivor_records,
+                            &folded_records,
+                        )
+                    } else {
+                        jojobot_domain::memory::document::append_after(
+                            &survivor_records,
+                            &folded_records,
+                            &claims,
+                        )
+                    }
+                    .map_err(|e| {
+                        MemoryError::InvalidFact(format!(
+                            "the folded sections cannot be placed: {e}"
+                        ))
+                    })?;
+                    let ticks = if folded.kind() == Some(EntityKind::LIST) {
+                        jojobot_domain::memory::entries::ticks_following(&folded_records, &claims)
+                    } else {
+                        Vec::new()
+                    };
+                    (placed, ticks)
+                }
             };
             for tick in ticks {
                 let Some(mut record) = folded_records
