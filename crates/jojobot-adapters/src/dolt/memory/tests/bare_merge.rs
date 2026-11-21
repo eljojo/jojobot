@@ -106,3 +106,16 @@ async fn a_merge_on_a_store_with_no_writer_is_refused_for_a_number_it_would_free
     );
     assert_eq!(merged_rows(&pool).await, 0, "the refusal folded no row");
 }
+
+/// **A build without the cases-only feature refuses a merge on a store with no
+/// writer seam.** The branch that says so is `cfg(not(any(test, feature =
+/// "testing")))`, which no test build compiles, so this pins the answer the
+/// function that decides it gives: a store error, which is a refusal and neither a
+/// panic nor a merge. The build job of CI compiles the branch itself.
+#[test]
+fn a_merge_with_no_writer_seam_is_a_store_refusal() {
+    assert!(matches!(
+        merge_needs_the_writer_seam(),
+        MemoryError::Store(_)
+    ));
+}
