@@ -7005,6 +7005,7 @@ async fn append_merge_event(
     Ok(())
 }
 
+#[cfg(any(test, feature = "testing"))]
 mod adopt;
 mod ages;
 mod assembly;
@@ -7013,6 +7014,7 @@ mod entity_admit;
 mod entity_events;
 #[cfg(test)]
 mod entity_events_tests;
+#[cfg(any(test, feature = "testing"))]
 pub mod import_rows;
 mod key_trails;
 #[cfg(test)]

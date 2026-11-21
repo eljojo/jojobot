@@ -46,7 +46,12 @@ tracing-log = { workspace = true, optional = true }
 # The port helper these suites share lives behind this feature so it compiles
 # for tests and NEVER ships in a production binary.
 [features]
-testing = ["dep:jojobot-ports", "dep:tracing-subscriber", "dep:tracing-log"]
+testing = [
+    "dep:jojobot-ports",
+    "dep:tracing-subscriber",
+    "dep:tracing-log",
+    "jojobot-domain/testing",
+]
 
 [dev-dependencies]
 schemars = { workspace = true }

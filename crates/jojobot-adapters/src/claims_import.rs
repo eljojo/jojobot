@@ -1,27 +1,20 @@
-//! **The one-time import of today's claims, fields and identities into the event
-//! log.** It reads every row the claims import names ([`DoltMemory::import_rows`]),
-//! maps them to events ([`import`]) and appends them as bounded batches, in one
-//! transaction, so a log that holds a claims event holds the whole import and a
-//! start cut short leaves nothing. A log that already holds a claims event is
-//! never imported into again.
+//! **The boot passes over the claims log.** It begins a fresh log from the
+//! supply list of the build, tells whether a log already holds an import, and
+//! reconciles the supply list, the shipped declarations and the kinds with the
+//! log at every start. Each runs as a job of the writer, so the log head is the
+//! one every family shares. A refusal appends nothing: a crash loop is the cost
+//! of silent damage in the log.
 //!
-//! **A boot step, run after every pass that rewrites this data.** The row repairs
-//! that stay until 9.3.10 (rule 706) run first; this reads what they left. It
-//! runs as a job of the writer so the log's head is the one every family shares,
-//! and it refuses rather than guess: a row the reader could not place, or a set of
-//! rows the mapping will not accept, fails the call with nothing appended (a crash
-//! loop is the cost of silent damage in the log, and the import is run again at
-//! the next start).
+//! The importer of stored rows lives in the gated [`importer`] module.
 
 use jiff::Timestamp;
-use jojobot_domain::log::claims::import::{import, import_completed, unexplained_merge_numbers};
+use jojobot_domain::log::claims::import::import_completed;
 use jojobot_domain::log::{BatchId, Position, SealedBatch};
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::types::DeclaredType;
 use sqlx::MySqlPool;
 
 use crate::claims_log::codec;
-use crate::dolt::memory::DoltMemory;
 use crate::ledger_log::READ_BOUND;
 use crate::writer::{Writer, sql};
 
@@ -64,6 +57,7 @@ pub enum ClaimsImportError {
     #[error("the log holds a claims event the import cannot read: {0}")]
     Log(String),
     /// The reader found rows it would not place. Each is `table row: what`.
+    #[cfg(any(test, feature = "testing"))]
     #[error("the claims import found {count} stored rows it will not guess at: {rows}")]
     Findings { count: usize, rows: String },
     /// The rows do not map to events.
@@ -116,23 +110,6 @@ impl crate::writer::recovery::StoreError for ClaimsImportError {
 
 fn log_failed(error: jojobot_domain::log::LogError) -> ClaimsImportError {
     ClaimsImportError::Store(error.to_string())
-}
-
-/// **Import today's claims once.** Appends nothing when the log already holds a
-/// claims event.
-pub async fn import_claims_once(
-    writer: &Writer,
-    pool: &MySqlPool,
-    supplied: &Provisions,
-    at: Timestamp,
-) -> Result<Imported, ClaimsImportError> {
-    refuse_two_records_with_one_first_handle(supplied)?;
-    let pool = sql::Pool::from(pool.clone());
-    let owner = writer.clone();
-    let supplied = supplied.clone();
-    writer
-        .run(async move { import_in_job(&owner, &pool, supplied, at).await })
-        .await
 }
 
 /// **Does the log hold a claims event?** The one test of "the import is done",
@@ -198,51 +175,6 @@ pub async fn memory_rows_held(pool: &MySqlPool) -> Result<bool, ClaimsImportErro
     .await
     .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
     Ok(held != 0)
-}
-
-async fn import_in_job(
-    writer: &Writer,
-    pool: &sql::Pool,
-    supplied: Provisions,
-    at: Timestamp,
-) -> Result<Imported, ClaimsImportError> {
-    if log_holds_an_import(writer, pool).await? {
-        return Ok(Imported::AlreadyDone);
-    }
-
-    let read = DoltMemory::open((**pool).clone())
-        .knowing(supplied)
-        .import_rows()
-        .await
-        .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
-    if !read.findings.is_empty() {
-        return Err(ClaimsImportError::Findings {
-            count: read.findings.len(),
-            rows: read
-                .findings
-                .iter()
-                .map(|finding| format!("{} {}: {}", finding.table, finding.row, finding.what))
-                .collect::<Vec<_>>()
-                .join("; "),
-        });
-    }
-    let events = import(&read.rows).map_err(|e| ClaimsImportError::Unmappable(e.to_string()))?;
-    let empty_merge_numbers = unexplained_merge_numbers(&read.rows)
-        .map_err(|e| ClaimsImportError::Unmappable(e.to_string()))?;
-    // **The last member says the import ran to its end**, and it is the only member
-    // when the store held nothing to map, so a log that holds a completed import is
-    // told from one that holds none by this event.
-    let mapped = events.len();
-    let mut events = events;
-    events.push(import_completed(mapped));
-    stage_the_import(writer, pool, events, at).await?;
-    Ok(Imported::Done {
-        events: mapped,
-        empty_merge_numbers,
-        skipped_homes: read.skipped_homes,
-        dangling_pointers: read.dangling_pointers,
-        skipped_key_writes: read.skipped_key_writes,
-    })
 }
 
 /// **The seam stages the import**, under the id it reads as a completed import:
@@ -532,6 +464,12 @@ pub fn supplied_rows(
         )
         .collect()
 }
+
+/// The one-time import of stored rows. Only a test or the `testing` feature builds it.
+#[cfg(any(test, feature = "testing"))]
+mod importer;
+#[cfg(any(test, feature = "testing"))]
+pub use importer::import_claims_once;
 
 #[cfg(test)]
 mod tests {

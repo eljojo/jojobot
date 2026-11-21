@@ -2,12 +2,15 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 
+use super::importer::origin_of;
 use super::*;
 use crate::app::{AppId, AppStamp};
 use crate::log::claims::tests::{body, claim, key, object};
-use crate::log::claims::{Revision, State};
+use crate::log::claims::{ClaimBody, FieldValue, MovedRecord, ObjectSnapshot, Revision, State};
 use crate::memory::merge;
 use crate::memory::types::DeclaredType;
+use crate::memory::write_origin;
+use crate::memory::{EntityId, WriteClass};
 use crate::memory::{FactId, FactStatus, KeyWrite, RETRACTS};
 
 fn at(second: i64) -> Option<Timestamp> {
