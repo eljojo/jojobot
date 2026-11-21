@@ -13,7 +13,7 @@
 //! handle nobody wears) keeps its stored spelling and is reported as a
 //! [`Finding`]; it is never repaired by guessing.
 
-use crate::claims_import::{DanglingPointer, supplied_rows};
+use crate::claims_import::DanglingPointer;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use jiff::Timestamp;
@@ -1013,4 +1013,20 @@ impl DoltMemory {
         }
         Ok(())
     }
+}
+
+/// **The records a build supplies, as the importer is handed them.**
+fn supplied_rows(supplied: &Provisions) -> Vec<jojobot_domain::log::claims::import::SuppliedRow> {
+    supplied
+        .records_with_first_handles()
+        .map(
+            |(entity, first)| jojobot_domain::log::claims::import::SuppliedRow {
+                handle: entity.id.to_string(),
+                first_handle: first.to_string(),
+                kind: entity.kind.as_token().to_string(),
+                name: entity.name.clone(),
+                source: entity.source.clone(),
+            },
+        )
+        .collect()
 }

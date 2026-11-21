@@ -235,9 +235,9 @@ pub async fn begin_a_fresh_log(
                 return Ok(Imported::AlreadyDone);
             }
             let day = at.to_zoned(jiff::tz::TimeZone::UTC).date();
-            let mut events = jojobot_domain::log::claims::import::reconcile_supply_list(
+            let mut events = jojobot_domain::log::claims::supplied::reconcile(
                 &jojobot_domain::log::claims::State::default(),
-                &supplied_rows(&supplied),
+                &supplied,
                 day,
             );
             let mapped = events.len();
@@ -445,24 +445,6 @@ pub struct DanglingPointer {
     pub row: String,
     pub column: String,
     pub value: String,
-}
-
-/// **The records a build supplies, as the import and the reconcile are handed them.**
-pub fn supplied_rows(
-    supplied: &Provisions,
-) -> Vec<jojobot_domain::log::claims::import::SuppliedRow> {
-    supplied
-        .records_with_first_handles()
-        .map(
-            |(entity, first)| jojobot_domain::log::claims::import::SuppliedRow {
-                handle: entity.id.to_string(),
-                first_handle: first.to_string(),
-                kind: entity.kind.as_token().to_string(),
-                name: entity.name.clone(),
-                source: entity.source.clone(),
-            },
-        )
-        .collect()
 }
 
 /// The one-time import of stored rows. Only a test or the `testing` feature builds it.
