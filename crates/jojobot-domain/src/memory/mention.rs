@@ -1672,14 +1672,15 @@ impl super::Memory for Mentioning {
     async fn restore_entity(
         &self,
         id: &EntityId,
+        history: Option<&super::restore_history::RestoreHistory>,
         session: Option<&str>,
-    ) -> Result<(Entity, super::Archived), super::MemoryError> {
-        let (entity, mut was) = self.inner.restore_entity(id, session).await?;
+    ) -> Result<(Entity, super::Archived, Option<super::Fact>), super::MemoryError> {
+        let (entity, mut was, claim) = self.inner.restore_entity(id, history, session).await?;
         if was.reason.contains(MARK) {
             let known = self.known_among(&[was.reason.as_str()]).await?;
             was.reason = rendered(&was.reason, &known);
         }
-        Ok((entity, was))
+        Ok((entity, was, claim))
     }
     /// **Resolved on the way in.** Every handle an author wrote becomes the
     /// badge its row wears, so the claim keeps a pointer rather than a

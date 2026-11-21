@@ -979,48 +979,23 @@ impl Memory for Folded {
     async fn restore_entity(
         &self,
         id: &EntityId,
+        history: Option<&jojobot_domain::memory::restore_history::RestoreHistory>,
         session: Option<&str>,
-    ) -> Result<(Entity, Archived), MemoryError> {
-        owned!(
-            self,
-            this,
-            [id = id.clone(), session = session.map(str::to_string)],
-            this.restore_entity(&id, session.as_deref()).await
-        );
-        self.scoped(async {
-            let restored = self.inner.restore_entity(id, session).await?;
-            Folded::follow("restore_entity", self.refresh(&restored.0.id).await);
-            Ok(restored)
-        })
-        .await
-    }
-
-    async fn restore_entity_with_history(
-        &self,
-        id: &EntityId,
-        history: &jojobot_domain::memory::restore_history::RestoreHistory,
-        session: Option<&str>,
-    ) -> Result<(Entity, Archived, Fact), MemoryError> {
+    ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
         owned!(
             self,
             this,
             [
                 id = id.clone(),
-                history = history.clone(),
+                history = history.cloned(),
                 session = session.map(str::to_string)
             ],
-            this.restore_entity_with_history(&id, &history, session.as_deref())
+            this.restore_entity(&id, history.as_ref(), session.as_deref())
                 .await
         );
         self.scoped(async {
-            let restored = self
-                .inner
-                .restore_entity_with_history(id, history, session)
-                .await?;
-            Folded::follow(
-                "restore_entity_with_history",
-                self.refresh(&restored.0.id).await,
-            );
+            let restored = self.inner.restore_entity(id, history, session).await?;
+            Folded::follow("restore_entity", self.refresh(&restored.0.id).await);
             Ok(restored)
         })
         .await

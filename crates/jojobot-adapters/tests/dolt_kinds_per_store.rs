@@ -153,7 +153,7 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
             .await
             .expect("the archive lands");
         writer
-            .restore_entity(&homer, None)
+            .restore_entity(&homer, None, None)
             .await
             .expect("the restore lands");
     })

@@ -8169,9 +8169,7 @@ async fn a_restore_whose_history_claim_fails_leaves_the_entity_archived() {
     .execute(&pool)
     .await
     .expect("the trigger is made");
-    let failed = memory
-        .restore_entity_with_history(&milhouse, &history, None)
-        .await;
+    let failed = memory.restore_entity(&milhouse, Some(&history), None).await;
     assert!(failed.is_err(), "{failed:?}");
     assert!(
         archived(&memory).await,
@@ -8191,12 +8189,12 @@ async fn a_restore_whose_history_claim_fails_leaves_the_entity_archived() {
         .await
         .expect("the trigger goes");
     let (entity, was, claim) = memory
-        .restore_entity_with_history(&milhouse, &history, None)
+        .restore_entity(&milhouse, Some(&history), None)
         .await
         .expect("the restore and its claim land");
     assert_eq!(entity.id, milhouse);
     assert_eq!(was.reason, "listed twice");
-    let recorded = claim;
+    let recorded = claim.expect("the history asked for a claim");
     assert!(
         recorded.content.contains("it was real") && recorded.content.contains("listed twice"),
         "{}",

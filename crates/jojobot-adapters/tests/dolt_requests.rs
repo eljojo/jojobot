@@ -378,8 +378,8 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
     covered!(
         "archive_entity",
         "k-restore",
-        memory.restore_entity(&marge, None),
-        memory.restore_entity(&nelson, None)
+        memory.restore_entity(&marge, None, None),
+        memory.restore_entity(&nelson, None, None)
     );
     let claim = memory
         .capture(claim_about(&marge, "makes pie"))
@@ -1438,12 +1438,12 @@ async fn a_restore_as_a_part_keeps_what_it_cleared_for_the_claim_that_records_it
     let first = request_on("archive_entity", "restore-part-1");
     let scope = Scope::new(first.clone());
 
-    let (_, was) = within(
+    let (_, was, _) = within(
         Arc::clone(&scope),
         jojobot_domain::request::armed_part(
             "restore",
             None,
-            memory.restore_entity(&milhouse, None),
+            memory.restore_entity(&milhouse, None, None),
         ),
     )
     .await

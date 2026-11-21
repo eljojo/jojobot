@@ -438,52 +438,15 @@ impl DoltMemory {
         Ok(stored)
     }
 
+    /// **A restore, and with `history` the claim that records it, in one transaction.**
+    /// The restore is decided over the State and written; the claim is made from what
+    /// it cleared and written after it; the commit holds both or neither.
     pub(super) async fn restore_on_the_log(
         &self,
         id: &EntityId,
+        history: Option<&jojobot_domain::memory::restore_history::RestoreHistory>,
         session: Option<&str>,
-    ) -> Result<(Entity, Archived), MemoryError> {
-        validate_write_subject_in(&self.own_kinds().await?, id)?;
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let seam = self.entity_seam().await?;
-        let at = self.clock.now();
-        let ((events, was), handle) = seam
-            .read_claims(|state| {
-                prepare_restore(state, id.as_str(), &current_actor()).map(|decided| {
-                    let handle = handle_of_revision(state, &decided.0);
-                    (decided, handle)
-                })
-            })
-            .map_err(EntityRefusal::error)?;
-        let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
-        self.write_entity_events(&mut tx, &seam, events, at, session)
-            .await?;
-        // **What the restore cleared is part of what it returned**, because the
-        // row no longer says it and the claim that records the restore needs it.
-        super::super::requests::commit(tx, &self.clock, || {
-            serde_json::json!({
-                "handle": handle.to_string(),
-                "archived_at": was.at.to_string(),
-                "archived_reason": was.reason.clone(),
-            })
-            .to_string()
-        })
-        .await
-        .map_err(store)?;
-        Ok((Self::entity_after(&seam, &handle)?, was))
-    }
-}
-
-impl DoltMemory {
-    /// **A restore and the claim that records it, in one transaction.** The restore is
-    /// decided over the State and written; the claim is made from what it cleared and
-    /// written after it; the commit holds both or neither.
-    pub(super) async fn restore_with_history_on_the_log(
-        &self,
-        id: &EntityId,
-        history: &jojobot_domain::memory::restore_history::RestoreHistory,
-        session: Option<&str>,
-    ) -> Result<(Entity, Archived, jojobot_domain::memory::Fact), MemoryError> {
+    ) -> Result<(Entity, Archived, Option<jojobot_domain::memory::Fact>), MemoryError> {
         let kinds = self.own_kinds().await?;
         validate_write_subject_in(&kinds, id)?;
         let mut tx = self.pool.begin().await.map_err(store)?;
@@ -498,26 +461,35 @@ impl DoltMemory {
             })
             .map_err(EntityRefusal::error)?;
         let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
-        let claim = history.claim(&handle, &was, session);
-        jojobot_domain::memory::validate_new_fact_in(&kinds, &claim)?;
+        let claim = history.map(|history| history.claim(&handle, &was, session));
+        if let Some(claim) = &claim {
+            jojobot_domain::memory::validate_new_fact_in(&kinds, claim)?;
+        }
         self.write_entity_events(&mut tx, &seam, events, at, session)
             .await?;
-        let fact = match self.capture_in(&mut tx, claim).await? {
-            jojobot_domain::memory::Guarded::Written(fact) => fact,
-            jojobot_domain::memory::Guarded::Blocked { attempted, .. } => {
-                return Err(MemoryError::InvalidFact(format!(
-                    "the claim that records the restore of {attempted} was blocked"
-                )));
-            }
+        let fact = match claim {
+            None => None,
+            Some(claim) => match self.capture_in(&mut tx, claim).await? {
+                jojobot_domain::memory::Guarded::Written(fact) => Some(fact),
+                jojobot_domain::memory::Guarded::Blocked { attempted, .. } => {
+                    return Err(MemoryError::InvalidFact(format!(
+                        "the claim that records the restore of {attempted} was blocked"
+                    )));
+                }
+            },
         };
+        // **What the restore cleared is part of what it returned**, because the
+        // row no longer says it and the claim that records the restore needs it.
         super::super::requests::commit(tx, &self.clock, || {
-            serde_json::json!({
+            let mut body = serde_json::json!({
                 "handle": handle.to_string(),
                 "archived_at": was.at.to_string(),
                 "archived_reason": was.reason.clone(),
-                "address": fact.address().to_string(),
-            })
-            .to_string()
+            });
+            if let Some(fact) = &fact {
+                body["address"] = fact.address().to_string().into();
+            }
+            body.to_string()
         })
         .await
         .map_err(store)?;

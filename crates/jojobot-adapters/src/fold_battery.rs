@@ -575,7 +575,7 @@ pub async fn walk_every_kind_of_write(p: &Probe<'_>) {
         .await
         .expect("archive_entity");
     p.agree("after an archive").await;
-    w.restore_entity(&id("person:bart"), None)
+    w.restore_entity(&id("person:bart"), None, None)
         .await
         .expect("restore_entity");
     p.agree("after a restore").await;

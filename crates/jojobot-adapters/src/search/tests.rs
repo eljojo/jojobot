@@ -776,7 +776,10 @@ async fn an_archive_and_a_restore_are_found_without_a_scan_of_the_store() {
                 .await
                 .expect("archives");
         } else {
-            store.restore_entity(&pet, None).await.expect("restores");
+            store
+                .restore_entity(&pet, None, None)
+                .await
+                .expect("restores");
         }
         let scans = fake.full_scans();
         let fast = answers(&retrieval, &pet, &holder).await;
@@ -4534,8 +4537,9 @@ impl Memory for Scanned {
     async fn restore_entity(
         &self,
         id: &EntityId,
+        _history: Option<&jojobot_domain::memory::restore_history::RestoreHistory>,
         _session: Option<&str>,
-    ) -> Result<(Entity, Archived), MemoryError> {
+    ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
         let mut docs = self.docs.write().expect("docs poisoned");
         let doc = docs
             .iter_mut()
@@ -4548,7 +4552,7 @@ impl Memory for Scanned {
             .ok_or_else(|| MemoryError::NotArchived {
                 attempted: id.to_string(),
             })?;
-        Ok((entity.clone(), was))
+        Ok((entity.clone(), was, None))
     }
     /// Same shape as `update_entity` above: no guard, because what is
     /// under test is what the decorator does after the write, not

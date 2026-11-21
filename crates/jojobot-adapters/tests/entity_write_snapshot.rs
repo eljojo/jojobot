@@ -113,7 +113,7 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
         .await
         .expect("an archive");
     writer
-        .restore_entity(&handcart, Some("mk06"))
+        .restore_entity(&handcart, None, Some("mk06"))
         .await
         .expect("a restore");
 

@@ -7602,6 +7602,12 @@ pub trait Memory: Send + Sync {
     /// carries the archive it cleared because the row no longer does: whoever
     /// restores has to be able to record what was undone.
     ///
+    /// **With `history`, the claim that records the restore is written in the
+    /// same act** (made by [`restore_history::RestoreHistory::claim`] from what the
+    /// restore cleared) and comes back as the third part: no store shows the
+    /// restore without the claim, or the claim without the restore. A claim the
+    /// store refuses refuses the whole restore.
+    ///
     /// An entity that is not archived is [`MemoryError::NotArchived`], for the
     /// same reason a second archive is [`MemoryError::AlreadyArchived`]. A
     /// build-supplied record is [`MemoryError::SuppliedHandle`], a folded one
@@ -7610,32 +7616,9 @@ pub trait Memory: Send + Sync {
     async fn restore_entity(
         &self,
         id: &EntityId,
+        history: Option<&restore_history::RestoreHistory>,
         session: Option<&str>,
-    ) -> Result<(Entity, Archived), MemoryError>;
-
-    /// **A restore and the claim that records it, as one act.** The claim is made
-    /// from what the restore cleared (see [`restore_history::RestoreHistory`]), so
-    /// the answer is the entity as it stands, what it cleared, and the claim: no
-    /// store shows the restore without the claim, or the claim without the restore.
-    /// A store that cannot write both in one transaction writes the restore and
-    /// then the claim, and a failure of the claim leaves the restore standing.
-    async fn restore_entity_with_history(
-        &self,
-        id: &EntityId,
-        history: &restore_history::RestoreHistory,
-        session: Option<&str>,
-    ) -> Result<(Entity, Archived, Fact), MemoryError> {
-        let (entity, was) = self.restore_entity(id, session).await?;
-        match self
-            .capture(history.claim(&entity.id, &was, session))
-            .await?
-        {
-            Guarded::Written(fact) => Ok((entity, was, fact)),
-            Guarded::Blocked { attempted, .. } => Err(MemoryError::InvalidFact(format!(
-                "the claim that records the restore of {attempted} was blocked"
-            ))),
-        }
-    }
+    ) -> Result<(Entity, Archived, Option<Fact>), MemoryError>;
 
     /// Write a fact and return it with the id its home assigned, its content
     /// normalized. The returned fact must be visible — byte-identical — to a

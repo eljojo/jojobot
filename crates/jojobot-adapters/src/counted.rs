@@ -351,25 +351,12 @@ impl Memory for Counted {
     async fn restore_entity(
         &self,
         id: &EntityId,
+        history: Option<&jojobot_domain::memory::restore_history::RestoreHistory>,
         session: Option<&str>,
-    ) -> Result<(Entity, Archived), MemoryError> {
+    ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
         self.hit("restore_entity");
-        let landed = self.inner.restore_entity(id, session).await;
+        let landed = self.inner.restore_entity(id, history, session).await;
         self.hang_if_armed("restore_entity").await;
-        landed
-    }
-    async fn restore_entity_with_history(
-        &self,
-        id: &EntityId,
-        history: &jojobot_domain::memory::restore_history::RestoreHistory,
-        session: Option<&str>,
-    ) -> Result<(Entity, Archived, Fact), MemoryError> {
-        self.hit("restore_entity_with_history");
-        let landed = self
-            .inner
-            .restore_entity_with_history(id, history, session)
-            .await;
-        self.hang_if_armed("restore_entity_with_history").await;
         landed
     }
     async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {

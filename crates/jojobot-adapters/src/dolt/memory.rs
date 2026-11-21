@@ -4411,19 +4411,10 @@ impl Memory for DoltMemory {
     async fn restore_entity(
         &self,
         id: &EntityId,
+        history: Option<&jojobot_domain::memory::restore_history::RestoreHistory>,
         session: Option<&str>,
-    ) -> Result<(Entity, Archived), MemoryError> {
-        self.restore_on_the_log(id, session).await
-    }
-
-    async fn restore_entity_with_history(
-        &self,
-        id: &EntityId,
-        history: &jojobot_domain::memory::restore_history::RestoreHistory,
-        session: Option<&str>,
-    ) -> Result<(Entity, Archived, Fact), MemoryError> {
-        self.restore_with_history_on_the_log(id, history, session)
-            .await
+    ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
+        self.restore_on_the_log(id, history, session).await
     }
 
     async fn rename_entity(

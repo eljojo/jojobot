@@ -50,7 +50,7 @@ async fn each_entity_writer_of_the_fake_leaves_its_change_in_the_claims_state() 
         .await
         .expect("the archive lands");
     assert!(held(&fake, "person:homer").expect("held").1.archived);
-    fake.restore_entity(&homer, None)
+    fake.restore_entity(&homer, None, None)
         .await
         .expect("the restore lands");
     assert!(!held(&fake, "person:homer").expect("held").1.archived);

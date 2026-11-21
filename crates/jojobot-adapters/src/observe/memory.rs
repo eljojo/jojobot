@@ -203,23 +203,12 @@ impl Memory for Observed<dyn Memory> {
     async fn restore_entity(
         &self,
         id: &EntityId,
+        history: Option<&jojobot_domain::memory::restore_history::RestoreHistory>,
         session: Option<&str>,
-    ) -> Result<(Entity, Archived), MemoryError> {
+    ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
         self.result(
             Operation::Memory(MemoryOperation::RestoreEntity),
-            self.inner.restore_entity(id, session),
-        )
-        .await
-    }
-    async fn restore_entity_with_history(
-        &self,
-        id: &EntityId,
-        history: &jojobot_domain::memory::restore_history::RestoreHistory,
-        session: Option<&str>,
-    ) -> Result<(Entity, Archived, Fact), MemoryError> {
-        self.result(
-            Operation::Memory(MemoryOperation::RestoreEntity),
-            self.inner.restore_entity_with_history(id, history, session),
+            self.inner.restore_entity(id, history, session),
         )
         .await
     }

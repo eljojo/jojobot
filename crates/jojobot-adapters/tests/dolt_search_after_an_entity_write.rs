@@ -251,7 +251,7 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     let (_, after) = counted(retrieval.search(&holding_companion(&pet))).await;
     eprintln!("STATEMENTS archive_entity write={write} search={after} idle={idle}");
     assert_eq!(after, idle, "a search after archive_entity");
-    let (restored, write) = counted(indexed.restore_entity(&pet, None)).await;
+    let (restored, write) = counted(indexed.restore_entity(&pet, None, None)).await;
     restored.expect("restores");
     let (hits, after) = counted(retrieval.search(&holding_companion(&pet))).await;
     assert!(

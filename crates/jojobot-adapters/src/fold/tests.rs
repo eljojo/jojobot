@@ -428,9 +428,10 @@ impl Memory for AgesBehindAGate {
     async fn restore_entity(
         &self,
         id: &EntityId,
+        history: Option<&jojobot_domain::memory::restore_history::RestoreHistory>,
         session: Option<&str>,
-    ) -> Result<(Entity, Archived), MemoryError> {
-        self.inner.restore_entity(id, session).await
+    ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
+        self.inner.restore_entity(id, history, session).await
     }
     async fn rename_entity(
         &self,
@@ -1176,7 +1177,7 @@ async fn entity_writes_keep_referring_lists_equal_to_the_store() {
         .await
         .unwrap();
     check(&folded, &inner, &targets, "archive").await;
-    folded.restore_entity(&stan, None).await.unwrap();
+    folded.restore_entity(&stan, None, None).await.unwrap();
     check(&folded, &inner, &targets, "restore").await;
     folded
         .set_prose(&stan, "A friend's page.", None)

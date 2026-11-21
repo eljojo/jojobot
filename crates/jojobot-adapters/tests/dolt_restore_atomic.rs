@@ -71,7 +71,7 @@ async fn a_restore_and_its_history_claim_land_together() {
         .execute(&pool)
         .await
         .expect("the history table is moved aside");
-    let failed = writer.restore_entity(&kappa, None).await;
+    let failed = writer.restore_entity(&kappa, None, None).await;
     sqlx::query("RENAME TABLE entity_write_away TO entity_write")
         .execute(&pool)
         .await
@@ -93,7 +93,7 @@ async fn a_restore_and_its_history_claim_land_together() {
     // **The same restore, once the table is back, does both**, so the miss above
     // is the failure and not a thing this store cannot restore.
     writer
-        .restore_entity(&kappa, None)
+        .restore_entity(&kappa, None, None)
         .await
         .expect("the restore is allowed once the store is whole");
     assert!(

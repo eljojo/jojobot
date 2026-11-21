@@ -154,7 +154,7 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
     {
         let (memory, homer) = (memory.clone(), homer.clone());
         world
-            .job(async move { memory.restore_entity(&homer, None).await })
+            .job(async move { memory.restore_entity(&homer, None, None).await })
             .await
             .expect("restore");
     }

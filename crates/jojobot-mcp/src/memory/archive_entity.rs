@@ -176,11 +176,17 @@ impl Jojobot {
             "restore",
             None,
             self.memory
-                .restore_entity_with_history(handle, &history, Some(session)),
+                .restore_entity(handle, Some(&history), Some(session)),
         )
         .await
         {
-            Part::Ran(Ok((entity, _, fact))) => (entity, fact.address().to_string()),
+            Part::Ran(Ok((entity, _, fact))) => (
+                entity,
+                fact.map_or_else(
+                    || "the claim recording it".to_string(),
+                    |fact| fact.address().to_string(),
+                ),
+            ),
             Part::Ran(Err(e)) => return memory_declined("archive_entity", e),
             // The store wrote both and said what it wrote in `landed`; the thing
             // is read as it stands.

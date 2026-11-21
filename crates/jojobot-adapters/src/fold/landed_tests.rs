@@ -78,9 +78,10 @@ impl Memory for WritesThenFailsToReadFields {
     async fn restore_entity(
         &self,
         id: &EntityId,
+        history: Option<&jojobot_domain::memory::restore_history::RestoreHistory>,
         session: Option<&str>,
-    ) -> Result<(Entity, Archived), MemoryError> {
-        self.0.restore_entity(id, session).await
+    ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
+        self.0.restore_entity(id, history, session).await
     }
     async fn rename_entity(
         &self,

@@ -10963,7 +10963,7 @@ pub async fn an_entity_history_returns_each_earlier_value_in_order_naming_its_se
         .await
         .expect("an archive");
     store
-        .restore_entity(&marge, Some("s006"))
+        .restore_entity(&marge, None, Some("s006"))
         .await
         .expect("a restore");
 
@@ -14747,7 +14747,7 @@ pub async fn an_archived_entity_is_restored_and_nothing_else_moves<M: Memory>(st
     // Not archived yet: there is nothing to restore, and nothing is written.
     assert!(
         matches!(
-            store.restore_entity(&board, None).await,
+            store.restore_entity(&board, None, None).await,
             Err(MemoryError::NotArchived { .. })
         ),
         "a restore of something that was never archived is refused"
@@ -14768,8 +14768,8 @@ pub async fn an_archived_entity_is_restored_and_nothing_else_moves<M: Memory>(st
     };
     assert_eq!(state().await, Some(true), "the archive is on the row");
 
-    let (restored, was) = store
-        .restore_entity(&board, None)
+    let (restored, was, _) = store
+        .restore_entity(&board, None, None)
         .await
         .expect("the restore lands");
     assert!(restored.archived.is_none(), "{restored:?}");
@@ -14796,12 +14796,16 @@ pub async fn an_archived_entity_is_restored_and_nothing_else_moves<M: Memory>(st
     // A second restore has nothing left to do; a name that answers to nothing
     // is a miss; and the cycle can go round again.
     assert!(matches!(
-        store.restore_entity(&board, None).await,
+        store.restore_entity(&board, None, None).await,
         Err(MemoryError::NotArchived { .. })
     ));
     assert!(matches!(
         store
-            .restore_entity(&EntityId("project:contract-restore-nobody".into()), None)
+            .restore_entity(
+                &EntityId("project:contract-restore-nobody".into()),
+                None,
+                None
+            )
             .await,
         Err(MemoryError::UnknownEntity { .. })
     ));

@@ -163,8 +163,9 @@ pub trait StoredMemory: Send + Sync {
     async fn restore_entity(
         &self,
         id: &EntityId,
+        history: Option<&super::restore_history::RestoreHistory>,
         session: Option<&str>,
-    ) -> Result<(Entity, super::Archived), super::MemoryError>;
+    ) -> Result<(Entity, super::Archived, Option<super::Fact>), super::MemoryError>;
     async fn capture(
         &self,
         fact: super::NewFact,
@@ -425,9 +426,10 @@ impl StoredMemory for Unrendered {
     async fn restore_entity(
         &self,
         id: &EntityId,
+        history: Option<&super::restore_history::RestoreHistory>,
         session: Option<&str>,
-    ) -> Result<(Entity, super::Archived), super::MemoryError> {
-        self.0.restore_entity(id, session).await
+    ) -> Result<(Entity, super::Archived, Option<super::Fact>), super::MemoryError> {
+        self.0.restore_entity(id, history, session).await
     }
     async fn capture(
         &self,

@@ -3242,51 +3242,73 @@ impl Memory for InMemoryMemory {
     async fn restore_entity(
         &self,
         id: &EntityId,
+        history: Option<&crate::memory::restore_history::RestoreHistory>,
         session: Option<&str>,
-    ) -> Result<(Entity, Archived), MemoryError> {
+    ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
         validate_write_subject_in(&self.own_kinds(), id)?;
+        let before = history.map(|_| self.rows_before_an_act());
         let id = &self.row_handle(id);
-        let mut entities = self.entities.lock().expect("fake mutex poisoned");
-        let Some(entity) = entities.iter_mut().find(|e| &e.id == id) else {
-            if self.is_supplied(id) {
-                return Err(MemoryError::SuppliedHandle {
+        // The lock is held to the end of this block: no await happens under it.
+        let (served, was) = {
+            let mut entities = self.entities.lock().expect("fake mutex poisoned");
+            let Some(entity) = entities.iter_mut().find(|e| &e.id == id) else {
+                if self.is_supplied(id) {
+                    return Err(MemoryError::SuppliedHandle {
+                        attempted: id.to_string(),
+                    });
+                }
+                return Err(MemoryError::UnknownEntity {
+                    attempted: id.to_string(),
+                    nearest: self.nearest_for(id, &entities),
+                });
+            };
+            if let Some(into) = &entity.merged_into {
+                return Err(MemoryError::AlreadyMerged {
+                    attempted: id.to_string(),
+                    into: into.to_string(),
+                });
+            }
+            if entity.archived.is_none() {
+                return Err(MemoryError::NotArchived {
                     attempted: id.to_string(),
                 });
             }
-            return Err(MemoryError::UnknownEntity {
-                attempted: id.to_string(),
-                nearest: self.nearest_for(id, &entities),
-            });
+            let archived = entity.archived.clone().expect("checked just above");
+            self.spend_request(|| {
+                format!(
+                    "{{\"handle\":\"{id}\",\"archived_at\":\"{}\",\"archived_reason\":{}}}",
+                    archived.at,
+                    crate::request::json_text(&archived.reason)
+                )
+            })?;
+            let was = entity.archived.take().expect("checked just above");
+            self.touched(entity, session);
+            self.emit_entity_change(
+                entity,
+                crate::log::claims::entity_change::EntityChange::Revised,
+                session,
+            );
+            let mut served = entity.clone();
+            naming_folded_in(&entities, &mut served);
+            (served, was)
         };
-        if let Some(into) = &entity.merged_into {
-            return Err(MemoryError::AlreadyMerged {
-                attempted: id.to_string(),
-                into: into.to_string(),
-            });
+        // **The claim that records the restore is part of the same act**: a claim that
+        // is refused takes the restore back with it.
+        let Some(history) = history else {
+            return Ok((served, was, None));
+        };
+        let claim = history.claim(&served.id, &was, session);
+        match COMPOSITE_CLAIM.scope((), self.capture(claim)).await {
+            Ok(Guarded::Written(fact)) => Ok((served, was, Some(fact))),
+            refused => {
+                self.put_back_the_rows_of_an_act(before.as_ref().expect("taken with a history"));
+                Err(refused.err().unwrap_or_else(|| {
+                    MemoryError::InvalidFact(
+                        "the claim that records the restore was blocked".into(),
+                    )
+                }))
+            }
         }
-        if entity.archived.is_none() {
-            return Err(MemoryError::NotArchived {
-                attempted: id.to_string(),
-            });
-        }
-        let archived = entity.archived.clone().expect("checked just above");
-        self.spend_request(|| {
-            format!(
-                "{{\"handle\":\"{id}\",\"archived_at\":\"{}\",\"archived_reason\":{}}}",
-                archived.at,
-                crate::request::json_text(&archived.reason)
-            )
-        })?;
-        let was = entity.archived.take().expect("checked just above");
-        self.touched(entity, session);
-        self.emit_entity_change(
-            entity,
-            crate::log::claims::entity_change::EntityChange::Revised,
-            session,
-        );
-        let mut served = entity.clone();
-        naming_folded_in(&entities, &mut served);
-        Ok((served, was))
     }
 
     async fn rename_entity(

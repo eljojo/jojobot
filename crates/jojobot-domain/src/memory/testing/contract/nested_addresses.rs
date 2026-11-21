@@ -191,8 +191,8 @@ pub async fn a_nested_numbered_address_is_the_final_member_everywhere<M: Memory>
         .await
         .expect("a nested address selects the final member");
     assert_eq!(archived.id, w.leaf, "{archived:?}");
-    let (restored, _) = store
-        .restore_entity(&address, None)
+    let (restored, _, _) = store
+        .restore_entity(&address, None, None)
         .await
         .expect("a nested address selects the final member");
     assert_eq!(restored.id, w.leaf, "{restored:?}");

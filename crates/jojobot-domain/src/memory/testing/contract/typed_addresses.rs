@@ -249,8 +249,8 @@ pub async fn a_numbered_address_edits_and_archives_the_member<M: Memory>(store: 
         "{missed:?}"
     );
 
-    let (restored, _) = store
-        .restore_entity(&numbered(&o.collection, 4), None)
+    let (restored, _, _) = store
+        .restore_entity(&numbered(&o.collection, 4), None, None)
         .await
         .expect("a number a member holds selects the member");
     assert_eq!(restored.id, o.fireworks, "{restored:?}");

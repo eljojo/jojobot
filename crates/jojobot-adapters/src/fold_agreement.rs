@@ -352,7 +352,10 @@ async fn rename(rng: &mut Rng, model: &mut Model, w: &dyn Memory) -> String {
 async fn archive(rng: &mut Rng, model: &mut Model, w: &dyn Memory) -> String {
     if let Some(back) = model.archived.pop() {
         let said = format!("restore {back}");
-        return match w.restore_entity(&id(&back), Some("fold-agreement")).await {
+        return match w
+            .restore_entity(&id(&back), None, Some("fold-agreement"))
+            .await
+        {
             Ok(_) => said,
             Err(_) => format!("{said}: refused"),
         };

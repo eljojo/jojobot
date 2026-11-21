@@ -300,7 +300,7 @@ async fn every_memory_write_dropped(store: Arc<dyn Memory>) {
     .await;
     row.dropped(
         "restore_entity",
-        folded.restore_entity(&id("person:bart"), None),
+        folded.restore_entity(&id("person:bart"), None, None),
     )
     .await;
 

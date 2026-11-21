@@ -366,7 +366,7 @@ pub async fn a_receipt_of_a_survivor_names_the_folded_names_the_roster_shows<M: 
         .expect("the archive lands");
     assert_eq!(archived.folded_names, wanted, "the archive's receipt");
     store
-        .restore_entity(&kept, None)
+        .restore_entity(&kept, None, None)
         .await
         .expect("the restore lands");
 
