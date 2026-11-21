@@ -239,3 +239,88 @@ fn a_claim_an_earlier_merge_left_unmapped_is_not_moved_by_the_next_merge() {
     assert_eq!(plan.records.len(), 1);
     assert_eq!(plan.account, FactId("f2".into()));
 }
+
+/// Two documents. The survivor's last section holds an order key no key can follow,
+/// so the folded section cannot be placed after it; the duplicate numbers a member
+/// when `numbered`, which the survivor does not, so the merge also frees a number.
+fn documents(numbered: bool) -> State {
+    crate::memory::kinds::load_shipped();
+    let document = |slug: &str| {
+        let id = format!("document:{slug}");
+        vec![
+            ClaimEvent::ObjectCreated {
+                object: object(&id),
+                body: body("document", &id),
+            },
+            ClaimEvent::AddressBound {
+                object: object(&id),
+                address: id,
+            },
+        ]
+    };
+    let section = |slug: &str, order: &str| {
+        let home = format!("document:{slug}");
+        vec![
+            created(
+                &format!("s-{slug}"),
+                claim(&format!("f-{slug}"), &home, "section", 1),
+            ),
+            write(
+                &format!("s-{slug}"),
+                &home,
+                crate::memory::document::ORDER,
+                1,
+                order,
+            ),
+        ]
+    };
+    let mut events = [document("alpha"), document("beta")].concat();
+    events.extend(section("alpha", "5"));
+    events.extend(section("beta", "10"));
+    if numbered {
+        let mut member = thing("gamma", None);
+        if let ClaimEvent::ObjectCreated { body, .. } = &mut member[0] {
+            body.parent = Some(object("document:alpha"));
+        }
+        events.extend(member);
+        events.extend(holds("gamma", "num", "1", false));
+        let home = "document:alpha";
+        events.push(created("n-alpha", claim("f-n-alpha", home, "c", 1)));
+        events.push(write("n-alpha", home, NUMBERS_BY, 1, "num"));
+    }
+    replay(&events)
+}
+
+/// **A merge that breaks the numbering and the placement tells the numbering**: the
+/// done rule and the numbering come before the place of a folded section, as they
+/// did when each store asked its own rows.
+#[test]
+fn a_merge_that_breaks_numbering_and_placement_is_refused_for_the_numbering() {
+    let request = |state: &State| {
+        prepare_merge(
+            state,
+            &[],
+            &MergeRequest {
+                folded: EntityId("document:alpha".into()),
+                survivor: EntityId("document:beta".into()),
+                reason: None,
+                day: date(2026, 4, 10),
+                caller: EntityId("bot:alpha".into()),
+            },
+        )
+    };
+    assert!(
+        matches!(
+            refused(request(&documents(false))),
+            MemoryError::InvalidFact(_)
+        ),
+        "the placement alone is refused as a placement"
+    );
+    assert!(
+        matches!(
+            refused(request(&documents(true))),
+            MemoryError::NumberFreed { number: 1, .. }
+        ),
+        "the numbering comes first"
+    );
+}

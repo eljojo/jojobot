@@ -85,13 +85,7 @@ impl ServedWrite for HeldWrite {
 }
 
 /// **Where each claim and each key write goes**, worked out from the State.
-fn plan_of(
-    state: &State,
-    declared: &[DeclaredType],
-    folded: &ObjectId,
-    survivor: &ObjectId,
-    folded_handle: &EntityId,
-) -> Result<MergePlan, MemoryError> {
+fn plan_of(state: &State, folded: &ObjectId, survivor: &ObjectId) -> MergePlan {
     let mut moving: Vec<(RecordId, FactId)> = state
         .records_homed_on(folded)
         .into_iter()
@@ -150,40 +144,57 @@ fn plan_of(
         .iter()
         .map(|(_, was, now)| (was.clone(), now.clone()))
         .collect();
-    // **Two documents become one**: the folded sections follow the survivor's last
-    // section, and a list's ticks name their entries by the new ids.
-    let (mut placed, mut ticks) = (Vec::new(), Vec::new());
-    if memory::entries::places_its_records(folded_handle.kind()) {
-        let claims_of = |object: &ObjectId| -> Vec<Fact> {
-            state
-                .document_scan(object, declared)
-                .map(|scan| scan.facts)
-                .unwrap_or_default()
-        };
-        let (survivor_records, folded_records) = (claims_of(survivor), claims_of(folded));
-        let is_list = folded_handle.kind() == Some(memory::EntityKind::LIST);
-        placed = if is_list {
-            memory::entries::append_after(&survivor_records, &folded_records)
-        } else {
-            memory::document::append_after(&survivor_records, &folded_records, &pairs)
-        }
-        .map_err(|e| {
-            MemoryError::InvalidFact(format!("the folded sections cannot be placed: {e}"))
-        })?;
-        if is_list {
-            ticks = memory::entries::ticks_following(&folded_records, &pairs);
-        }
-    }
-    Ok(MergePlan {
+    MergePlan {
         folded: folded.clone(),
         survivor: survivor.clone(),
         moves: pairs,
         account,
         records,
         writes,
-        placed,
-        ticks,
-    })
+        placed: Vec::new(),
+        ticks: Vec::new(),
+    }
+}
+
+/// **Two documents become one**: the folded sections follow the survivor's last
+/// section, and a list's ticks name their entries by the new ids. Asked after the
+/// merge has been judged, so a merge that breaks a rule is told that rule and not
+/// the place of a section.
+fn place_the_folded_records(
+    state: &State,
+    declared: &[DeclaredType],
+    plan: &MergePlan,
+    folded_handle: &EntityId,
+) -> Result<
+    (
+        Vec<memory::document::Relocated>,
+        Vec<memory::entries::TickMoved>,
+    ),
+    MemoryError,
+> {
+    if !memory::entries::places_its_records(folded_handle.kind()) {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let claims_of = |object: &ObjectId| -> Vec<Fact> {
+        state
+            .document_scan(object, declared)
+            .map(|scan| scan.facts)
+            .unwrap_or_default()
+    };
+    let (survivor_records, folded_records) = (claims_of(&plan.survivor), claims_of(&plan.folded));
+    let is_list = folded_handle.kind() == Some(memory::EntityKind::LIST);
+    let placed = if is_list {
+        memory::entries::append_after(&survivor_records, &folded_records)
+    } else {
+        memory::document::append_after(&survivor_records, &folded_records, &plan.moves)
+    }
+    .map_err(|e| MemoryError::InvalidFact(format!("the folded sections cannot be placed: {e}")))?;
+    let ticks = if is_list {
+        memory::entries::ticks_following(&folded_records, &plan.moves)
+    } else {
+        Vec::new()
+    };
+    Ok((placed, ticks))
 }
 
 /// **Decide one merge over the state.**
@@ -255,9 +266,10 @@ pub fn prepare_merge(
         },
     )
     .map_err(Declined::Refused)?;
-    let plan = plan_of(state, declared, &folded_object, &survivor_object, folded)
-        .map_err(Declined::Refused)?;
+    let mut plan = plan_of(state, &folded_object, &survivor_object);
     refuses_what_the_merge_leaves(state, declared, &plan).map_err(Declined::Refused)?;
+    (plan.placed, plan.ticks) =
+        place_the_folded_records(state, declared, &plan, folded).map_err(Declined::Refused)?;
     Ok(plan)
 }
 
