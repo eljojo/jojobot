@@ -555,6 +555,7 @@ async fn record_the_grown_store() {
     );
     drop(log);
     let counts = scale_to_production(store.pool()).await;
+    import_the_recorders_rows(store.pool()).await;
     store.stop().await;
     dump_grown_store(&grown, &out, &counts);
 }
@@ -563,8 +564,10 @@ async fn record_the_grown_store() {
 /// recorder that predates the claims log leaves. The recorder is the last deployed
 /// build, and since 9.3.3 that build imports claims on its own first boot, so its log
 /// already holds them. The batches and the snapshots are removed and the log's
-/// identity row stays. **The head boot refuses a store that holds rows and no import**, so
-/// the import runs here, over the head's schema, as the recorder ran it on its first boot.
+/// identity row stays. The caller scales the rows, then runs
+/// [`import_the_recorders_rows`]: **the head boot refuses a store that holds rows and no
+/// import and imports none itself**, so the import runs over the finished rows, or the
+/// log would not hold what the rows hold.
 async fn remove_the_recorders_log(pool: &sqlx::MySqlPool) {
     sqlx::query("DELETE FROM event_log WHERE slot <> 'validity'")
         .execute(pool)
@@ -573,6 +576,11 @@ async fn remove_the_recorders_log(pool: &sqlx::MySqlPool) {
     jojobot_adapters::dolt::migrate::run(pool)
         .await
         .expect("the head schema applies");
+}
+
+/// **Import the rows of the recorder's store into its log**, over the head's schema, as
+/// the recorder ran it on its first boot. The log held no claims event before it.
+async fn import_the_recorders_rows(pool: &sqlx::MySqlPool) {
     // The boot loads the kind set before it reads a row; so does the import here.
     jojobot_domain::memory::kinds::seed(&jojobot_adapters::dolt::memory::DoltMemory::open(
         pool.clone(),
@@ -1329,6 +1337,7 @@ async fn compare_grown_claims(scaled: bool) {
     } else {
         "unscaled tool-written seed".to_string()
     };
+    import_the_recorders_rows(store.pool()).await;
     store.stop().await;
     let recording = seed.0.join("recording");
     dump_grown_store(&seed, &recording, &counts);
