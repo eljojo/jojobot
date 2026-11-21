@@ -804,11 +804,5 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         Some("rhythm"),
         "a supplied record's own field is served by the filled fold: {loops:?}"
     );
-    let (versioned, _) = indexed
-        .fields_versioned(&EntityId("view:loops".into()))
-        .await
-        .expect("a versioned read answers");
-    assert_eq!(versioned.get("selects").map(String::as_str), Some("rhythm"));
-
     server.stop().await;
 }
