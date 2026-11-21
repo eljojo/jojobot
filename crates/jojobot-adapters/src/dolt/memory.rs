@@ -1888,9 +1888,11 @@ impl DoltMemory {
     /// home and appends nothing to the log, so the claim's own write of `claimed_at`
     /// can be older than the lease; the State holds the renewal as an overlay, and
     /// this read is the store's own copy of the same answer.
-    /// TEMPORARY(9.3.4) `q-934-update-fact-retract-in-prepare`: Dolt's `update_fact_in`
-    /// and its paired path are the only callers, and they go with that card; this goes
-    /// with them, and prepare reads the lease from the State.
+    /// TEMPORARY(9.3.4) `q-934-role-lease-read-from-heartbeat-home`: the write paths
+    /// that decide an edit on the log (`act_on_the_log` and `update_fact_on_the_log`)
+    /// call this and hand the lease to the patch's `lease`, which carries the same
+    /// marker. It goes when prepare reads a role's lease from the State's overlay
+    /// instead; both callers lose their read then, and not before.
     async fn lease_behind(
         &self,
         address: &FactAddress,
