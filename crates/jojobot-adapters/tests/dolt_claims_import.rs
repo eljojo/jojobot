@@ -766,17 +766,17 @@ async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
         .expect("the batches count")
     };
     let after_import = batches(pool.clone()).await;
-    // The import makes the identity and the binding; the first reconcile adds the
-    // build's own values (the page and the defaults) the import did not hold.
-    assert!(
+    // The import takes the supplied records from the same reconcile: the identity, the
+    // binding, the page and the defaults are in the log, so the first reconcile adds nothing.
+    assert_eq!(
         reconcile_supply_list_once(&Writer::default(), &pool, &first, &[], &[], at(), the_day())
             .await
-            .expect("reconcile runs")
-            > 0,
-        "the first reconcile appends the build's values"
+            .expect("reconcile runs"),
+        0,
+        "the import already holds the build's values"
     );
     let after_values = batches(pool.clone()).await;
-    assert_eq!(after_values, after_import + 1, "in one batch");
+    assert_eq!(after_values, after_import, "no batch");
     assert_eq!(
         reconcile_supply_list_once(&Writer::default(), &pool, &first, &[], &[], at(), the_day())
             .await
@@ -1218,9 +1218,17 @@ async fn claims_import_places_a_current_supplied_name_before_a_former_one() {
     let held = logged(&pool).await;
     let supply = jojobot_domain::log::claims::import::supply_identity("view:loops");
     let state = State::replay(held.iter());
+    let claims_on_it = state
+        .active_records(&supply)
+        .into_iter()
+        .filter(|record| {
+            state
+                .fact(record)
+                .is_some_and(|fact| fact.content == "the board is read on Mondays")
+        })
+        .count();
     assert_eq!(
-        state.active_records(&supply).len(),
-        1,
+        claims_on_it, 1,
         "the claim sits on the record the build supplies now: {held:?}"
     );
 }
