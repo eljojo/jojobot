@@ -134,6 +134,7 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
         issuer: Some(support::ISS.to_string()),
         validator: None,
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
+        reads: jojobot_domain::memory::testing::reads_of(indexed.memory().as_ref()),
         memory: indexed.memory(),
         search,
         mailboxes: mailboxes.clone() as Arc<dyn Mailboxes>,

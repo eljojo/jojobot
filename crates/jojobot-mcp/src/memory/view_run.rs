@@ -19,6 +19,7 @@
 use std::collections::BTreeMap;
 
 use jojobot_domain::attention;
+use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::entries;
 use jojobot_domain::memory::graph;
 use jojobot_domain::memory::search::DocScan;
@@ -38,11 +39,13 @@ pub use jojobot_query_api::{
 /// handler, its teaching ledger, or the composition root's application state.
 pub fn handle(
     memory: std::sync::Arc<dyn Memory>,
+    reads: Reads,
     sessions: std::sync::Arc<dyn jojobot_domain::session::Sessions>,
     search: std::sync::Arc<dyn jojobot_domain::memory::search::Search>,
 ) -> jojobot_query_api::QueryHandle {
     struct Reader {
         memory: std::sync::Arc<dyn Memory>,
+        reads: Reads,
         sessions: std::sync::Arc<dyn jojobot_domain::session::Sessions>,
         search: std::sync::Arc<dyn jojobot_domain::memory::search::Search>,
         carriers: Vec<Box<dyn attention::Carrier>>,
@@ -120,6 +123,7 @@ pub fn handle(
                 self.carriers.iter().map(AsRef::as_ref).collect();
             let mut read = answer(
                 &*self.memory,
+                &self.reads,
                 &question,
                 &Context {
                     carriers: &carriers,
@@ -196,6 +200,7 @@ pub fn handle(
     }
     jojobot_query_api::QueryHandle::from(std::sync::Arc::new(Reader {
         memory,
+        reads,
         sessions,
         search,
         carriers: attention::shipped(),
@@ -237,12 +242,12 @@ pub struct Context<'a> {
 /// **The selection, walked.** `sessions` are the runs the caller joins to the
 /// walk, and `window` is the part of a browse the caller will serve.
 pub async fn select(
-    memory: &dyn Memory,
+    reads: &Reads,
     sessions: &[DocScan],
     query: &graph::GraphQuery,
     window: Option<graph::Window<'_>>,
 ) -> Result<graph::Selected, MemoryError> {
-    graph::walk_in_window(memory, sessions, query, window).await
+    graph::walk_in_window(reads, sessions, query, window).await
 }
 
 /// **The narrowings a selection cannot express**, run in the order the verb
@@ -321,10 +326,11 @@ pub fn cut_to_window<T>(
 /// window, no runs joined.
 pub async fn answer(
     memory: &dyn Memory,
+    reads: &Reads,
     question: &Question,
     context: &Context<'_>,
 ) -> Result<Answered, Failed> {
-    let mut selected = select(memory, &[], &question.query, None)
+    let mut selected = select(reads, &[], &question.query, None)
         .await
         .map_err(Failed::Selection)?;
     let narrowed = narrow(memory, &mut selected.objects, &question.asks, context)
@@ -659,7 +665,7 @@ mod tests {
     #[tokio::test]
     async fn a_list_whose_records_cannot_be_read_is_not_a_list_with_no_ticks() {
         let (healthy, blind) =
-            healthy_and_down(Down::RecallOfAfter("list:errands", 1, Default::default()));
+            healthy_and_down(Down::RecallOfAfter("list:errands", 0, Default::default()));
         healthy
             .add_entity(Parameters(add_args("list", "list:errands", "Errands")))
             .await
@@ -678,7 +684,7 @@ mod tests {
             instance: &BTreeMap::new(),
         };
 
-        let read = answer(healthy.memory.as_ref(), &question, &context)
+        let read = answer(healthy.memory.as_ref(), &healthy.reads, &question, &context)
             .await
             .unwrap_or_else(|_| panic!("the healthy store answers"));
         assert!(
@@ -686,7 +692,7 @@ mod tests {
             "the list is read when its records can be"
         );
 
-        let unread = answer(blind.memory.as_ref(), &question, &context)
+        let unread = answer(blind.memory.as_ref(), &blind.reads, &question, &context)
             .await
             .unwrap_or_else(|_| panic!("the selection still answers"));
         assert_eq!(unread.selected.objects.len(), 1);

@@ -239,6 +239,7 @@ async fn main() -> anyhow::Result<()> {
         validator,
         metadata_url,
         memory: booted.memory,
+        reads: booted.reads,
         search: booted.search,
         mailboxes: booted.mailboxes,
         sessions: booted.sessions,

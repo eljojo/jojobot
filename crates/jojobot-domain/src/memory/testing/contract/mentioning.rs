@@ -805,9 +805,13 @@ pub async fn a_reference_typed_field_value_resolves_in_thing_scope_after_a_renam
         masked: Default::default(),
     };
 
-    let found_by_new = graph::walk(mentioning, &[], &query(now.as_str()))
-        .await
-        .expect("a thing-scope filter on a reference key must resolve");
+    let found_by_new = graph::walk(
+        &crate::memory::testing::reads_of(mentioning),
+        &[],
+        &query(now.as_str()),
+    )
+    .await
+    .expect("a thing-scope filter on a reference key must resolve");
     assert_eq!(
         found_by_new
             .objects
@@ -819,9 +823,13 @@ pub async fn a_reference_typed_field_value_resolves_in_thing_scope_after_a_renam
          {found_by_new:?}",
     );
 
-    let found_by_old = graph::walk(mentioning, &[], &query(was.as_str()))
-        .await
-        .expect("a thing-scope filter on a reference key must resolve");
+    let found_by_old = graph::walk(
+        &crate::memory::testing::reads_of(mentioning),
+        &[],
+        &query(was.as_str()),
+    )
+    .await
+    .expect("a thing-scope filter on a reference key must resolve");
     assert!(
         found_by_old.objects.is_empty(),
         "the pet still comes back under the owner's stale handle, in thing scope: \
@@ -1116,7 +1124,7 @@ pub async fn a_rename_moves_the_handle_and_every_reference_still_resolves<
     // trait method resolves an old handle says nothing about what a real
     // caller sees.
     let walked_by_old_name = graph::walk(
-        bare,
+        &crate::memory::testing::reads_of(bare),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -1143,7 +1151,7 @@ pub async fn a_rename_moves_the_handle_and_every_reference_still_resolves<
         "the walk resolved the old handle to the wrong thing, or not at all",
     );
     let walked_never = graph::walk(
-        bare,
+        &crate::memory::testing::reads_of(bare),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -1407,7 +1415,7 @@ pub async fn a_former_handle_reused_after_a_rename_resolves_to_the_newest_event<
         .expect("nothing collides with the destination");
 
     let walked = graph::walk(
-        bare,
+        &crate::memory::testing::reads_of(bare),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {

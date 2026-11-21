@@ -185,6 +185,11 @@ pub struct Jojobot {
     /// The Memory port. Injected: the real adapter in production, a fake in
     /// tests.
     memory: Arc<dyn Memory>,
+    /// **The reads of memory, answered from the claims State.** A read verb asks this
+    /// and not the port. [`Jojobot::carrying`] holds the State the port lends, which
+    /// is every case's State; the binary hands in the one its writer keeps, behind
+    /// the gate that says when the fold may answer, through [`Jojobot::with_reads`].
+    reads: jojobot_domain::log::claims::Reads,
     /// The retrieval port — the search projection over the same store. Injected
     /// separately because it is a different port, not a second store: in
     /// production both are the one indexed adapter.
@@ -258,6 +263,21 @@ const LISTEN_BUDGET: std::time::Duration = std::time::Duration::from_secs(180);
 /// percent. Clients that reconnect together after a restart would otherwise
 /// all end their listens on the same second.
 const LISTEN_JITTER_PERCENT: u32 = 20;
+
+/// **The reads over the State a port lends, asked at each read**: a port opens its
+/// ledgers after the handler is built. A port that lends none gives a read that is
+/// the error of a State that cannot answer: nothing beneath it reads a store.
+fn lent_reads(memory: Arc<dyn Memory>) -> jojobot_domain::log::claims::Reads {
+    struct Lent(Arc<dyn Memory>);
+    impl jojobot_domain::log::claims::ClaimsLender for Lent {
+        fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+            self.0
+                .claims_lender()
+                .is_some_and(|lender| lender.lend(read))
+        }
+    }
+    jojobot_domain::log::claims::Reads::new(Arc::new(Lent(memory)), Arc::new(|| Ok(())))
+}
 
 /// **`budget` moved by a share of itself between minus and plus
 /// [`LISTEN_JITTER_PERCENT`]**, where `unit` runs from 0 (the low end) to 1 (the
@@ -403,6 +423,7 @@ impl Jojobot {
             #[cfg(feature = "room-harness")]
             grading: false,
             tool_router: Self::tool_router(),
+            reads: lent_reads(memory.clone()),
             memory,
             search,
             mailboxes,
@@ -457,6 +478,13 @@ impl Jojobot {
     #[must_use]
     pub fn with_skills(self, skills: &'static [orientation::skills::Skill]) -> Self {
         Self { skills, ..self }
+    }
+
+    /// **The same handler, reading memory through `reads`.** The binary hands in the
+    /// handle its writer's State and the fold's gate make.
+    #[must_use]
+    pub fn with_reads(self, reads: jojobot_domain::log::claims::Reads) -> Self {
+        Self { reads, ..self }
     }
 
     /// **The same handler, keeping request ids in `requests`.** The store that

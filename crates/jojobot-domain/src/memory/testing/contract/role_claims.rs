@@ -84,7 +84,7 @@ pub(super) async fn folded_fields_of<M: Memory>(
     id: &EntityId,
 ) -> std::collections::BTreeMap<String, String> {
     graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {

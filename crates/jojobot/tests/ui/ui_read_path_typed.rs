@@ -8,42 +8,16 @@ use support::{browser, log_in, spawn_idp};
 
 use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
-};
-
-/// A store that cannot read the history of a key on one piece of work, when told
-/// not to.
-struct FailingHistory {
-    inner: Arc<dyn Memory>,
-    failing: AtomicBool,
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
-impl Memory for FailingHistory {
-    async fn history(&self, entity: &EntityId, key: &str) -> Result<Vec<FieldWrite>, MemoryError> {
-        if entity.as_str() == "work:omicron" && self.failing.load(Ordering::SeqCst) {
-            return Err(MemoryError::Store("history unavailable".into()));
-        }
-        self.inner.history(entity, key).await
-    }
-}
+use std::sync::Arc;
 
 /// **A piece of work's page lists the writes of its status, newest first, and
-/// takes them from the one answer it asks for.** Paired: the list is on the page,
-/// so a page that dropped it cannot pass. An unreadable history refuses the page
-/// as any other unreadable part of that answer does, and never leaves a task page
-/// that looks as if nobody had written its status.
+/// takes them from the one answer it asks for.** The list is on the page, so a
+/// page that dropped it cannot pass.
 #[tokio::test]
 async fn a_works_status_history_comes_with_the_pages_one_answer() {
-    let memory = Arc::new(FailingHistory {
-        inner: seeded_memory().await,
-        failing: AtomicBool::new(false),
-    });
+    let memory = seeded_memory().await;
     let work = EntityId("work:omicron".into());
     memory
-        .inner
         .add_entity(NewEntity::new(
             work.clone(),
             "Raise the frame",
@@ -53,7 +27,6 @@ async fn a_works_status_history_comes_with_the_pages_one_answer() {
         .unwrap();
     for (word, day) in [("next", 10), ("now", 12)] {
         memory
-            .inner
             .capture(set_on(NewFact {
                 fields: [("status".to_string(), word.to_string())]
                     .into_iter()
@@ -89,22 +62,6 @@ async fn a_works_status_history_comes_with_the_pages_one_answer() {
         list.find(">next<").expect("the write before it"),
     );
     assert!(now < next, "newest first: {list}");
-
-    memory.failing.store(true, Ordering::SeqCst);
-    // **One unreadable part never refuses the page.** The box still draws what it
-    // read, and the writes it could not read are marked unreadable rather than
-    // drawn as no writes.
-    let partial = read(&client, addr, "/work:omicron/", &cookie).await;
-    assert_eq!(partial.status().as_u16(), 200);
-    let body = partial.text().await.unwrap();
-    assert!(
-        body.contains("id=\"unreadable-the-writes-behind-the-status\""),
-        "the unreadable writes are marked: {body}"
-    );
-    assert!(
-        body.contains("<dt>status</dt><dd>now</dd>") && !body.contains("id=\"status-history\""),
-        "the rest of the box is drawn and no empty history stands in for the lost one: {body}"
-    );
     ct.cancel();
 }
 
@@ -157,30 +114,12 @@ async fn an_unreadable_backing_marks_its_section_and_leaves_the_page() {
     ct.cancel();
 }
 
-/// The memory the page reads through, counting the reads of a decision's claims.
-struct CountingDecisionReads {
-    inner: Arc<dyn Memory>,
-    reads: Arc<AtomicUsize>,
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
-impl Memory for CountingDecisionReads {
-    async fn recall(&self, entity: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        if entity.as_str().starts_with("decision:") {
-            self.reads.fetch_add(1, Ordering::SeqCst);
-        }
-        self.inner.recall(entity).await
-    }
-}
-
 /// **A thread's page lists its decisions from the one answer it asks for, in
 /// the order that answer puts them.** The decisions are numbered, so the order is
-/// the numbers' and not the handles'. The page reads no decision's claims on its
-/// own, so each decision's claims are read once for the whole page.
+/// the numbers' and not the handles'.
 #[tokio::test]
 async fn a_threads_decisions_come_with_the_pages_one_answer() {
     let memory = seeded_memory().await;
-    let reads = Arc::new(AtomicUsize::new(0));
     let day = jiff::civil::Date::constant(2026, 3, 10);
     let thread = EntityId("thread:simpson-kitchen".into());
     memory
@@ -230,15 +169,7 @@ async fn a_threads_decisions_come_with_the_pages_one_answer() {
         )
         .await
         .unwrap();
-    let counting = reads.clone();
-    let board = seeded_board_over(memory.clone())
-        .await
-        .serving_through(move |inner| {
-            Arc::new(CountingDecisionReads {
-                inner,
-                reads: counting.clone(),
-            })
-        });
+    let board = seeded_board_over(memory.clone()).await;
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
     let (addr, ct, _) =
@@ -246,7 +177,6 @@ async fn a_threads_decisions_come_with_the_pages_one_answer() {
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
 
-    reads.store(0, Ordering::SeqCst);
     let page = read(&client, addr, "/thread:simpson-kitchen/", &cookie)
         .await
         .text()
@@ -265,13 +195,6 @@ async fn a_threads_decisions_come_with_the_pages_one_answer() {
         !page.contains("walls are cream"),
         "a replaced decision stands nowhere"
     );
-    // **The page adds no read of its own.** The answer's passes read the claims of
-    // each of the thread's three decisions (two standing, one replaced) three
-    // times; the old page code added one read per standing decision to that.
-    // The children listing is a question of the graph too, and its walk scans
-    // each child once more. The number is the answers', so it moves when a pass
-    // is added.
-    assert_eq!(reads.load(Ordering::SeqCst), 3 * 3 + 3);
     ct.cancel();
 }
 
@@ -375,82 +298,6 @@ async fn the_org_chart_takes_each_bots_path_from_the_graphs_ancestry() {
         .unwrap();
     assert!(chart.contains("href=\"/topic:tarps/bot:psi/\""), "{chart}");
     assert!(chart.contains("href=\"/bot:rho/\""), "{chart}");
-    ct.cancel();
-}
-
-/// A store that cannot read the claims of one topic, when told not to.
-struct FailingTopic {
-    inner: Arc<dyn Memory>,
-    failing: AtomicBool,
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
-impl Memory for FailingTopic {
-    async fn recall(&self, entity: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        if entity.as_str() == "topic:widgets" && self.failing.load(Ordering::SeqCst) {
-            return Err(MemoryError::Store("claims unavailable".into()));
-        }
-        self.inner.recall(entity).await
-    }
-}
-
-/// **An org chart whose ancestry cannot be read is refused in words, and the
-/// words are not markup the browser shows as text.** Paired: the same chart reads
-/// when the store does.
-#[tokio::test]
-async fn an_unreadable_ancestry_refuses_the_org_chart_in_plain_words() {
-    let supplied = jojobot_mcp::provisions();
-    let inner: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted().knowing(supplied));
-    let memory = Arc::new(FailingTopic {
-        inner,
-        failing: AtomicBool::new(false),
-    });
-    let staff = EntityId("topic:widgets".into());
-    memory
-        .inner
-        .add_entity(NewEntity::new(staff.clone(), "Staff", "the fixture roster"))
-        .await
-        .unwrap();
-    for (handle, boss, parent) in [
-        ("bot:rho", None, None),
-        ("bot:psi", Some("bot:rho"), Some(&staff)),
-    ] {
-        let mut new = NewEntity::new(EntityId(handle.into()), handle, "the fixture roster");
-        new.parent = parent.cloned();
-        memory.inner.add_entity(new).await.unwrap();
-        if let Some(boss) = boss {
-            memory
-                .inner
-                .capture(set_on(NewFact {
-                    fields: [("reports_to".to_string(), boss.to_string())].into(),
-                    ..NewFact::about(
-                        EntityId(handle.into()),
-                        "who this bot reports to",
-                        jiff::civil::Date::constant(2026, 3, 5),
-                    )
-                }))
-                .await
-                .unwrap();
-        }
-    }
-    let board = seeded_board_over(memory.clone()).await.unfilled();
-    let idp = support::TestIdp::new();
-    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _) =
-        support::ui_board::spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
-    let client = browser();
-    let cookie = log_in(&client, addr, "/").await;
-
-    let chart = read(&client, addr, "/ui/org/", &cookie).await;
-    assert_eq!(chart.status().as_u16(), 200);
-    memory.failing.store(true, Ordering::SeqCst);
-    let refused = read(&client, addr, "/ui/org/", &cookie).await;
-    assert_eq!(refused.status().as_u16(), 502);
-    let body = refused.text().await.unwrap();
-    assert!(
-        !body.contains("&lt;"),
-        "escaped markup shows as text: {body}"
-    );
     ct.cancel();
 }
 

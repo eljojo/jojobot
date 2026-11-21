@@ -6,47 +6,7 @@ use crate::support;
 use support::ui_board::{CLIENT_ID, READER, read, spawn_jojobot};
 use support::{browser, log_in, spawn_idp};
 
-use jojobot_domain::memory::{EntityId, Memory};
-use std::sync::{
-    Arc,
-    atomic::{AtomicU8, AtomicUsize, Ordering},
-};
-
-struct UnreadableParts {
-    inner: Arc<dyn Memory>,
-    failed: AtomicU8,
-    history_reads: AtomicUsize,
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
-impl Memory for UnreadableParts {
-    async fn claim_history(&self, address: &FactAddress) -> Result<Vec<ClaimWrite>, MemoryError> {
-        if address.home.as_str() == "topic:widgets" {
-            self.history_reads.fetch_add(1, Ordering::SeqCst);
-            if self.failed.load(Ordering::SeqCst) & 4 != 0 {
-                return Err(MemoryError::Store("history unavailable".into()));
-            }
-        }
-        self.inner.claim_history(address).await
-    }
-
-    async fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {
-        if entity.as_str() == "topic:widgets" && self.failed.load(Ordering::SeqCst) & 1 != 0 {
-            return Err(MemoryError::Store("ages unavailable".into()));
-        }
-        self.inner.field_ages(entity).await
-    }
-
-    async fn scan_entity(
-        &self,
-        entity: &EntityId,
-    ) -> Result<Option<jojobot_domain::memory::search::DocScan>, MemoryError> {
-        if entity.as_str() == "topic:widgets" && self.failed.load(Ordering::SeqCst) & 2 != 0 {
-            return Err(MemoryError::Store("scan unavailable".into()));
-        }
-        self.inner.scan_entity(entity).await
-    }
-}
+use jojobot_domain::memory::EntityId;
 
 fn question() -> jojobot_query_api::Question {
     let mut question = jojobot_query_api::Question::new(
@@ -70,21 +30,15 @@ fn question() -> jojobot_query_api::Question {
 
 #[tokio::test]
 async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_renderer() {
-    use support::ui_board::{seeded_board_over, seeded_memory, spawn_jojobot_over};
-    let memory = Arc::new(UnreadableParts {
-        inner: seeded_memory().await,
-        failed: AtomicU8::new(0),
-        history_reads: AtomicUsize::new(0),
-    });
-    use jojobot_domain::memory::filter::{Direction, Order};
-    use jojobot_domain::memory::{EntityKind, NewEntity, NewFact, graph};
+    use jojobot_domain::memory::{NewEntity, NewFact};
+    use support::ui_board::{seeded_board_over, seeded_memory_over_the_fake, spawn_jojobot_over};
+    let (memory, fake) = seeded_memory_over_the_fake().await;
     for (handle, key, value) in [
         ("topic:beta", "pitch", "15"),
         ("view:bare-listing", "selects", "topic"),
     ] {
         let id = EntityId(handle.into());
         memory
-            .inner
             .add_entity(NewEntity::new(id.clone(), handle, "the fixture roster"))
             .await
             .unwrap();
@@ -95,16 +49,17 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
         );
         fact.fields = [(key.into(), value.into())].into();
         fact.sets = [key.into()].into();
-        memory.inner.capture(fact).await.unwrap();
+        memory.capture(fact).await.unwrap();
     }
     memory
-        .inner
         .set_prose(&EntityId("topic:widgets".into()), "alpha", None)
         .await
         .unwrap();
     let board = seeded_board_over(memory.clone()).await.unfilled();
+    let reads = jojobot_domain::memory::testing::reads_of(memory.as_ref());
     let queries = jojobot_mcp::memory::view_run::handle(
         memory.clone(),
+        reads.clone(),
         board.sessions.clone(),
         support::ui_board::search_over(memory.clone()),
     );
@@ -113,70 +68,57 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
     let (addr, ct, _) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
-    for failed in 0..8 {
-        memory.failed.store(failed, Ordering::SeqCst);
+    for damaged in [false, true] {
+        if damaged {
+            // The State holds the topic under a merge chain a log damaged: its read is
+            // the store's to answer, and the State has no store to ask.
+            fake.damage_the_merge_chain_of(&EntityId("topic:widgets".into()));
+        }
         let shared = queries
             .ask(&jojobot_domain::actor::Actor::Operator, question())
             .await
-            .unwrap_or_else(|_| panic!("the shared answer keeps unreadability in row {failed}"));
-        let scan_unreadable = shared
-            .selected
-            .unreadable_scans
-            .contains_key(&EntityId("topic:widgets".into()));
-        let object = shared
-            .selected
-            .subject_object(&EntityId("topic:widgets".into()))
-            .unwrap();
-        assert_eq!(object.fields.get("pitch").map(String::as_str), Some("14"));
-        assert_eq!(object.ages.is_some(), failed & 1 == 0);
-        assert_eq!(object.ages_unreadable.is_some(), failed & 1 != 0);
-        assert_eq!(scan_unreadable, failed & 2 != 0);
-        assert_eq!(object.revisions_unreadable.is_some(), failed & 4 != 0);
-        assert!(!object.facts.is_empty());
-        if failed & 4 == 0 {
-            for fact in &object.facts {
-                assert_eq!(object.fact_revisions[&fact.id], 1);
-            }
-        }
+            .unwrap_or_else(|_| panic!("the shared answer keeps unreadability, damaged {damaged}"));
         assert_eq!(
-            object.prose.as_deref(),
-            Some(if failed & 2 == 0 { "alpha" } else { "" })
+            shared
+                .selected
+                .unreadable_scans
+                .contains_key(&EntityId("topic:widgets".into())),
+            damaged
         );
-        let page = read(&client, addr, "/person:alpha/topic:widgets/", &cookie).await;
-        assert_eq!(
-            page.status().as_u16(),
-            if failed & 1 != 0 { 502 } else { 200 }
-        );
-        if failed & 1 == 0 {
-            let body = page.text().await.unwrap();
-            assert_eq!(body.contains("<pre>alpha</pre>"), failed & 2 == 0);
-            // **The prose that could not be read is said so**, never left out as if
-            // the thing had none.
-            assert_eq!(
-                body.contains("id=\"unreadable-the-prose-of-this-thing\""),
-                failed & 2 != 0,
-                "the prose is marked unreadable exactly when its scan failed, row {failed}"
-            );
+        if !damaged {
+            let object = shared
+                .selected
+                .subject_object(&EntityId("topic:widgets".into()))
+                .unwrap();
+            assert_eq!(object.fields.get("pitch").map(String::as_str), Some("14"));
+            assert_eq!(object.prose.as_deref(), Some("alpha"));
+            assert!(!object.facts.is_empty());
+            let page = read(&client, addr, "/person:alpha/topic:widgets/", &cookie).await;
+            assert_eq!(page.status().as_u16(), 200);
+            assert!(page.text().await.unwrap().contains("<pre>alpha</pre>"));
         }
-        // **The view page is a reader too.** A scan that cannot be read is said on
-        // the page in its own section, never drawn as an empty answer. Revisions are
-        // read only for the facts a question asks, which this view does not.
+        // **The view page is a reader too.** A thing that cannot be read is said on
+        // the page in its own section, never drawn as an empty answer.
         let listing = read(&client, addr, "/view:bare-listing/", &cookie).await;
-        assert_eq!(listing.status().as_u16(), 200, "view page in row {failed}");
+        assert_eq!(
+            listing.status().as_u16(),
+            200,
+            "view page, damaged {damaged}"
+        );
         let listing_body = listing.text().await.unwrap();
         assert_eq!(
             listing_body.contains("id=\"unreadable-the-records-it-selects\""),
-            failed & 2 != 0,
-            "view page, row {failed}: {listing_body}"
+            damaged,
+            "view page, damaged {damaged}: {listing_body}"
         );
         assert_eq!(
             listing_body.contains("topic:widgets"),
-            failed & 2 == 0,
-            "the view's answer lists the topic only when its records read, row {failed}"
+            !damaged,
+            "the view's answer lists the topic only when its records read, damaged {damaged}"
         );
         for view in [None, Some("bare-listing")] {
             let recall = recall_body(addr, view).await;
-            if failed & 6 != 0 {
+            if damaged {
                 // **The verb names the thing it cannot read and serves the rest**: the
                 // subject is the one unreadable thing, so no object comes back and the
                 // damage is named with `fix_by: person`, never an error for the call.
@@ -195,64 +137,6 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
                 assert_eq!(recall["objects"][0]["fields"]["pitch"], "14", "{recall}");
                 assert!(recall.get("unreadable").is_none(), "{recall}");
             }
-        }
-        assert_eq!(
-            graph::walk(memory.as_ref(), &[], &question().query)
-                .await
-                .is_err(),
-            failed & 6 != 0
-        );
-        let mut browse = question().query;
-        browse.select.subject = None;
-        browse.select.kind = Some(EntityKind::TOPIC);
-        browse.select.order = Some(Order::new("pitch", Direction::Ascending));
-        let head = memory
-            .inner
-            .ordered_first_k(
-                "pitch",
-                jojobot_domain::memory::types::ValueType::Number,
-                Direction::Ascending,
-                Some(EntityKind::TOPIC),
-                None,
-                1,
-            )
-            .await
-            .unwrap();
-        assert!(head.cut);
-        assert_eq!(head.head[0].0.as_str(), "topic:widgets");
-        browse.select.ordered_head = Some(head);
-        for budget in [0, usize::MAX] {
-            let before = memory.history_reads.load(Ordering::SeqCst);
-            let selected = jojobot_mcp::memory::view_run::select(
-                memory.as_ref(),
-                &[],
-                &browse,
-                Some(graph::Window {
-                    offset: 0,
-                    budget,
-                    size_of: &|_| 1,
-                }),
-            )
-            .await
-            .unwrap();
-            assert_eq!(selected.left_over, usize::from(budget == 0));
-            let widget = selected
-                .subject_object(&EntityId("topic:widgets".into()))
-                .unwrap();
-            assert_eq!(widget.revisions_unreadable.is_some(), failed & 4 != 0);
-            assert_eq!(
-                memory.history_reads.load(Ordering::SeqCst) - before,
-                widget.facts.len(),
-                "the cached object is not read twice"
-            );
-            assert_eq!(
-                widget.fact_revisions.len(),
-                if failed & 4 == 0 {
-                    widget.facts.len()
-                } else {
-                    0
-                }
-            );
         }
     }
     ct.cancel();
@@ -324,6 +208,7 @@ async fn node_read_path_backing_follows_rewrites_omits_sum_winners_and_keeps_cle
     let board = seeded_board_over(memory.clone()).await;
     let queries = jojobot_mcp::memory::view_run::handle(
         memory.clone(),
+        jojobot_domain::memory::testing::reads_of(memory.as_ref()),
         board.sessions.clone(),
         support::ui_board::search_over(memory.clone()),
     );
@@ -513,48 +398,6 @@ async fn node_key_history_shows_a_clear_as_a_clear() {
     ct.cancel();
 }
 
-/// **A scan that cannot be read is said in the Around section, never drawn as a
-/// cell with fewer neighbours.** Both halves in one test through the real route:
-/// the readable scan shows the neighbour the stall points at, and the failing
-/// scan shows the unreadable section and no neighbour table.
-#[tokio::test]
-async fn node_around_says_so_when_the_scan_cannot_be_read() {
-    use support::ui_board::{seeded_board_over, seeded_memory, spawn_jojobot_over};
-    let memory = Arc::new(UnreadableParts {
-        inner: seeded_memory().await,
-        failed: AtomicU8::new(0),
-        history_reads: AtomicUsize::new(0),
-    });
-    let board = seeded_board_over(memory.clone()).await.unfilled();
-    let idp = support::TestIdp::new();
-    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
-    let client = browser();
-    let cookie = log_in(&client, addr, "/").await;
-    for failed in [0, 2] {
-        memory.failed.store(failed, Ordering::SeqCst);
-        let page = read(&client, addr, "/person:alpha/topic:widgets/", &cookie).await;
-        assert_eq!(page.status().as_u16(), 200, "row {failed}");
-        let body = page.text().await.unwrap();
-        // The town is linked from the facts as well, so only the Around table counts.
-        let around = body
-            .split_once("id=\"around\"")
-            .and_then(|(_, rest)| rest.split_once("</table>"))
-            .map_or("", |(table, _)| table);
-        assert_eq!(
-            around.contains("href=\"/place:shelbyville/\""),
-            failed == 0,
-            "the neighbour shows in Around only when the scan reads, row {failed}: {body}"
-        );
-        assert_eq!(
-            body.contains("id=\"unreadable-what-is-around-this\""),
-            failed != 0,
-            "row {failed}: {body}"
-        );
-    }
-    ct.cancel();
-}
-
 /// A run of `bot` that began `n` minutes after the epoch, with `beats` beats.
 async fn begin_run(
     sessions: &jojobot_domain::session::testing::InMemorySessions,
@@ -623,6 +466,7 @@ async fn the_operator_reads_a_bots_runs_newest_first_with_the_chronologies_of_th
     begin_run(&board.sessions, "bot:lambda", 6, 0).await;
     let queries = jojobot_mcp::memory::view_run::handle(
         board.memory.clone(),
+        jojobot_domain::memory::testing::reads_of(board.memory.as_ref()),
         board.sessions.clone(),
         support::ui_board::search_over(board.memory.clone()),
     );
@@ -671,6 +515,7 @@ async fn a_bot_reads_its_own_runs_not_another_bots_and_an_app_reads_none() {
     begin_run(&board.sessions, "bot:omega", 2, 1).await;
     let queries = jojobot_mcp::memory::view_run::handle(
         board.memory.clone(),
+        jojobot_domain::memory::testing::reads_of(board.memory.as_ref()),
         board.sessions.clone(),
         support::ui_board::search_over(board.memory.clone()),
     );
@@ -717,6 +562,7 @@ async fn a_read_with_no_bot_counts_and_the_served_days_are_those_of_the_runs_ret
     begin_run(&board.sessions, "bot:omega", 2, 1).await;
     let queries = jojobot_mcp::memory::view_run::handle(
         board.memory.clone(),
+        jojobot_domain::memory::testing::reads_of(board.memory.as_ref()),
         board.sessions.clone(),
         support::ui_board::search_over(board.memory.clone()),
     );

@@ -904,8 +904,11 @@ impl InMemoryMemory {
             origins.insert((token.to_string(), row.key.clone()), row.origin);
         }
         types.retain(|held| held.name != token);
-        types.push(effective);
+        types.push(effective.clone());
         self.kind_keys.lock().unwrap().insert(token.to_string());
+        // **The State holds the kind's declaration as the served store's does**, so a
+        // read over the State resolves a kind's keys.
+        self.emit_type_declaration(&effective, None);
         Ok(())
     }
 

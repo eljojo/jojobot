@@ -338,6 +338,7 @@ async fn recall(call: Call) -> Answer {
     };
     let queries = crate::memory::view_run::handle(
         handler.memory.clone(),
+        handler.reads.clone(),
         handler.sessions.clone(),
         handler.search.clone(),
     );

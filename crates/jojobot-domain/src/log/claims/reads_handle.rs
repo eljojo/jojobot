@@ -562,6 +562,12 @@ impl Reads {
         self.served(&address.home, |state, object, declared| {
             let mut chain = match state.claim_chain_of(object, &address.local) {
                 Some(chain) if !chain.is_empty() => chain,
+                // A claim a merge left unmapped is named by the address a read lists it
+                // under, and that address reads its wordings.
+                _ if state.unmapped_chains_of(object).contains_key(address) => state
+                    .unmapped_chains_of(object)
+                    .remove(address)
+                    .unwrap_or_default(),
                 _ => {
                     let scan = state
                         .document_scan(object, declared)

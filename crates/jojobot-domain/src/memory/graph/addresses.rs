@@ -2,8 +2,8 @@
 
 use super::*;
 
-pub(super) async fn parent<M: crate::memory::Memory + ?Sized>(
-    store: &M,
+pub(super) async fn parent(
+    store: &Reads,
     sessions: &[DocScan],
     select: &Selection,
     entities: &[Entity],

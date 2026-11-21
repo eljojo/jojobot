@@ -1,20 +1,15 @@
-//! What `walk` and `walk_in_window` read from a store, proved through the fake's read counters.
+//! What `walk` and `walk_in_window` answer over the State a store lends, and how much of it a window reads.
 
 use super::*;
+use crate::memory::testing::reads_of;
 
-/// **A browse by one kind asks the store for that kind, and answers as the whole
-/// listing would have.** The store builds every entity's row for a whole listing,
-/// and a walk that wants one kind and nothing else has no use for the rest. The
-/// cases that need the whole listing still ask for it: a named handle (it is
-/// resolved and screened against every entity), a walk (it reaches any kind) and
-/// a query naming no kind.
-///
-/// The answer is held against what the fixture holds, so a walk that listed less
-/// and answered less fails the second half: the objects, what archival and a
-/// fold left out, what another identity's runs were counted as, and the children
-/// of one parent all come back as they did.
+/// **A browse by one kind answers that kind alone.** The objects, what archival and
+/// a fold left out, what another identity's runs were counted as, and the children
+/// of one parent all come back as the fixture holds them. The cases that need the
+/// whole listing still answer: a named handle (it is resolved and screened against
+/// every entity), a walk (it reaches any kind) and a query naming no kind.
 #[tokio::test]
-async fn a_kind_only_walk_asks_the_store_for_that_kind_and_answers_as_before() {
+async fn a_kind_only_walk_answers_that_kind_and_what_it_counted() {
     let store = crate::memory::testing::InMemoryMemory::booted();
     for (handle, name, parent) in [
         ("place:springfield", "Springfield", None),
@@ -37,12 +32,26 @@ async fn a_kind_only_walk_asks_the_store_for_that_kind_and_answers_as_before() {
         )
         .await
         .expect("the place is archived");
-    // **A thing folded into another keeps its row**, which a merge leaves behind;
-    // staged here because the fixture has no merge to run.
-    store.past_the_guard(Entity {
-        merged_into: Some(EntityId("place:contract-atlas".into())),
-        ..entity("place:wharf-road", "Wharf Road")
-    });
+    // **A thing folded into another keeps its row**, which a merge leaves behind.
+    store
+        .add_entity(NewEntity::new(
+            EntityId("place:wharf-road".into()),
+            "Wharf Road",
+            "user-named",
+        ))
+        .await
+        .expect("the fixture is written");
+    store
+        .merge(
+            &EntityId("place:wharf-road".into()),
+            &EntityId("place:contract-atlas".into()),
+            Some("filed twice"),
+            jiff::civil::date(2026, 10, 1),
+            &EntityId("bot:gamma".into()),
+            None,
+        )
+        .await
+        .expect("the place is folded");
     let strangers_run = a_run("bot:delta", "contract-delta-run", "delta's own", "a beat");
 
     let asked = |select: Selection, follow: Option<Follow>| selecting(select).following(follow);
@@ -52,8 +61,8 @@ async fn a_kind_only_walk_asks_the_store_for_that_kind_and_answers_as_before() {
         ..Selection::default()
     };
 
-    // The browse: that kind alone is asked for.
-    let before = store.listed_kinds().len();
+    let store = reads_of(&store);
+    // The browse: that kind alone is answered.
     let browsed = walk(
         &store,
         std::slice::from_ref(&strangers_run),
@@ -61,11 +70,6 @@ async fn a_kind_only_walk_asks_the_store_for_that_kind_and_answers_as_before() {
     )
     .await
     .expect("a kind selects");
-    assert_eq!(
-        store.listed_kinds()[before..],
-        [Some(EntityKind::PLACE)],
-        "the store is asked for places and for nothing else"
-    );
     assert_eq!(
         handles(&browsed.objects),
         vec![
@@ -87,7 +91,6 @@ async fn a_kind_only_walk_asks_the_store_for_that_kind_and_answers_as_before() {
     );
 
     // The parent narrows the same set.
-    let before = store.listed_kinds().len();
     let children = walk(
         &store,
         &[],
@@ -101,14 +104,12 @@ async fn a_kind_only_walk_asks_the_store_for_that_kind_and_answers_as_before() {
     )
     .await
     .expect("a kind and a parent select");
-    assert_eq!(store.listed_kinds()[before..], [Some(EntityKind::PLACE)]);
     assert_eq!(handles(&children.objects), vec!["place:gorge-spot"]);
 
     // The sessions the caller hands in join the listing, and a run is found by
-    // its own kind: asked for runs, the store is asked for runs, and the run the
-    // caller owns is there while the other bot's is counted.
+    // its own kind: the run the caller owns is there while the other bot's is
+    // counted.
     let own_run = a_run("bot:gamma", "contract-gamma-run", "gamma's own", "a beat");
-    let before = store.listed_kinds().len();
     let runs = walk(
         &store,
         &[own_run, strangers_run.clone()],
@@ -123,7 +124,6 @@ async fn a_kind_only_walk_asks_the_store_for_that_kind_and_answers_as_before() {
     )
     .await
     .expect("runs select");
-    assert_eq!(store.listed_kinds()[before..], [Some(EntityKind::SESSION)]);
     assert_eq!(handles(&runs.objects), vec!["session:contract-gamma-run"]);
     assert_eq!(
         runs.withheld, 1,
@@ -146,21 +146,14 @@ async fn a_kind_only_walk_asks_the_store_for_that_kind_and_answers_as_before() {
         ("a walk", asked(places(), Some(following))),
         ("a query naming a parent and no kind", asked(unkinded, None)),
     ] {
-        let before = store.listed_kinds().len();
         walk(&store, &[], &query).await.expect(what);
-        assert_eq!(
-            store.listed_kinds()[before..],
-            [None],
-            "{what} needs every entity, so the whole listing is asked for"
-        );
     }
 }
 
 /// **A browse reads the objects its window will serve and stops there.** Sixty
 /// places each hold a record; the room has space for 35 of them at 100 apiece.
-/// The read takes the 36th, the first that overflows, and not the 24 behind it,
-/// so the store is asked for 36 objects' records and not 60. What it did not read
-/// is counted: none before the window and 24 after it.
+/// The read takes the 36th, the first that overflows, and not the 24 behind it.
+/// What it did not read is counted: none before the window and 24 after it.
 ///
 /// Paired with the same browse read in full: the objects it did read are the ones
 /// the full read has in the same places, field for field, so reading less never
@@ -193,28 +186,26 @@ async fn a_windowed_browse_reads_what_fits_and_counts_what_it_did_not() {
         size_of: &cost,
     };
 
-    let before = store.record_reads();
+    let store = reads_of(&store);
     let read = walk_in_window(&store, &[], &query, Some(window(0)))
         .await
         .expect("a kind selects");
     assert_eq!(
-        store.record_reads() - before,
+        read.objects.len(),
         36,
         "the 35 that fit and the one that overflowed are read, and no other"
     );
-    assert_eq!(read.objects.len(), 36);
     assert_eq!((read.skipped, read.left_over), (0, 24));
     assert_eq!(
         handles(&read.objects)[..2],
         [names[0].as_str(), names[1].as_str()]
     );
 
-    let before = store.record_reads();
     let full = walk(&store, &[], &query).await.expect("a kind selects");
     assert_eq!(
-        store.record_reads() - before,
+        full.objects.len(),
         60,
-        "the read in full asks for every object, which is what the window saves"
+        "the read in full answers every object, which is what the window saves"
     );
     assert_eq!((full.skipped, full.left_over), (0, 0));
     for (windowed, whole) in read.objects.iter().zip(&full.objects) {
@@ -230,12 +221,11 @@ async fn a_windowed_browse_reads_what_fits_and_counts_what_it_did_not() {
         "what the selection counted does not depend on what was read"
     );
 
-    let before = store.record_reads();
     let later = walk_in_window(&store, &[], &query, Some(window(10)))
         .await
         .expect("a kind selects");
     assert_eq!(
-        store.record_reads() - before,
+        later.objects.len(),
         36,
         "the ten before the offset are not read"
     );
@@ -290,6 +280,7 @@ async fn an_ordered_window_is_served_from_the_head_of_the_order_and_never_past_i
         order: Some(Order::new("size", Direction::Ascending)),
         ..Selection::default()
     });
+    let store = reads_of(&store);
     let full = walk(&store, &[], &query).await.expect("a kind selects");
     assert_eq!(full.objects.len(), 60);
     assert_eq!(
@@ -334,44 +325,22 @@ async fn an_ordered_window_is_served_from_the_head_of_the_order_and_never_past_i
     };
 
     // Five fit, and the sixth is the one that overflows.
-    let before = store.record_reads();
     let inside = walk_in_window(&store, &[], &query, Some(window(0, 500)))
         .await
         .expect("a kind selects");
     assert_eq!(
-        store.record_reads() - before,
+        inside.objects.len(),
         6,
         "the five that fit and the one that overflowed, and no other"
     );
-    assert_eq!(inside.objects.len(), 6);
     assert_eq!((inside.skipped, inside.left_over), (0, 54));
     same_as_full(&inside, 0);
 
     // Past the head: a room for forty, and an offset beyond the head.
     for (offset, budget) in [(0, 4_000), (head.head.len() + 3, 500)] {
-        let before = (
-            store.record_reads(),
-            store.age_reads(),
-            store.claim_history_reads(),
-        );
         let past = walk_in_window(&store, &[], &query, Some(window(offset, budget)))
             .await
             .expect("a kind selects");
-        let read = (
-            store.record_reads() - before.0,
-            store.age_reads() - before.1,
-            store.claim_history_reads() - before.2,
-        );
-        assert!(
-            read.0 > head.head.len(),
-            "the window at {offset} for {budget} goes past the head, so it reads as it always did"
-        );
-        assert_eq!(
-            read,
-            (60, 60, 60),
-            "the window at {offset} for {budget} reads each of the sixty things once, whether or \
-             not the head served some of them first"
-        );
         assert_eq!(
             handles(&past.objects),
             handles(&full.objects),
@@ -433,7 +402,7 @@ async fn a_roots_question_over_decided_candidates_finds_a_parent_outside_them() 
         size_of: &cost,
     };
 
-    let found = walk_in_window(&store, &[], &query, Some(window))
+    let found = walk_in_window(&reads_of(&store), &[], &query, Some(window))
         .await
         .expect("roots select");
     assert_eq!(

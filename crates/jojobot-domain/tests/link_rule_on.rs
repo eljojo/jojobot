@@ -4,7 +4,7 @@
 //! hold no store to ask. A case that turns it on reaches every other test in its
 //! process, so these get a binary to themselves, as the kind set does.
 
-use jojobot_domain::memory::testing::{InMemoryMemory, contract};
+use jojobot_domain::memory::testing::{self, InMemoryMemory, contract};
 use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact, Override};
 
 #[path = "link_rule_on/rendering.rs"]
@@ -125,7 +125,9 @@ async fn legacy_is_text(
                 direction: Some(direction),
                 ..Follow::hop()
             });
-            let answer = graph::walk(memory, &[], &query).await.unwrap();
+            let answer = graph::walk(&testing::reads_of(memory), &[], &query)
+                .await
+                .unwrap();
             assert_eq!(answer.objects.len(), 1);
             let reached: Vec<_> = answer.objects[0]
                 .connected

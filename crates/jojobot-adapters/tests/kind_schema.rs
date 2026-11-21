@@ -111,7 +111,7 @@ async fn a_kinds_keys_are_a_schema_and_the_two_questions_differ() {
 /// The entities a selection answers with.
 async fn selected<M: Memory>(store: &M, select: graph::Selection) -> Vec<EntityId> {
     graph::walk(
-        store,
+        &jojobot_domain::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select,
@@ -1465,7 +1465,7 @@ async fn the_required_keys_are_the_ones_the_loop_actually_writes() {
     assert_eq!(carried, vec![descale.clone()], "the loop is there at all");
 
     let objects = graph::walk(
-        &store,
+        &jojobot_domain::memory::testing::reads_of(&store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {

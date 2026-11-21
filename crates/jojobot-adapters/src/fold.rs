@@ -107,6 +107,29 @@ impl Folded {
         }
     }
 
+    /// **The reads of memory over the State this fold answers from**: the State of the
+    /// store beneath when it lends one, else the shared writer's ledgers once open,
+    /// behind the gate that holds every read while the rail is uncertain and the fold
+    /// unfilled. The lender looks the ledgers up on each lend, so a handle made before
+    /// they open answers once they do.
+    pub fn reads(&self) -> jojobot_domain::log::claims::Reads {
+        struct Lent(Folded);
+        impl jojobot_domain::log::claims::ClaimsLender for Lent {
+            fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+                match (self.0.inner.claims_lender(), self.0.writer.seam()) {
+                    (Some(lender), _) => lender.lend(read),
+                    (None, Some(seam)) => seam.lend(read),
+                    (None, None) => false,
+                }
+            }
+        }
+        let gated = self.clone();
+        jojobot_domain::log::claims::Reads::new(
+            Arc::new(Lent(self.clone())),
+            Arc::new(move || gated.readable()),
+        )
+    }
+
     /// Say whether the boot's repair passes are writing, before the claims import
     /// has filled the State: a refresh after a write then reads the store. Set once
     /// the fold is filled and cleared once the import is done.
@@ -1687,9 +1710,13 @@ impl Memory for Folded {
     fn read_width(&self) -> usize {
         self.inner.read_width()
     }
-    /// **Straight through**: the State is the inner store's.
+    /// **The State is the inner store's when it lends one, else the shared writer's
+    /// ledgers**, once open: the one [`Folded::claims`] reads. The lend is not gated;
+    /// [`Folded::reads`] is the handle that is.
     fn claims_lender(&self) -> Option<Arc<dyn jojobot_domain::log::claims::ClaimsLender>> {
-        self.inner.claims_lender()
+        self.inner
+            .claims_lender()
+            .or_else(|| self.writer.claims_lender())
     }
     /// **Straight through**: the heartbeat home is the inner store's.
     async fn lease_renewals(

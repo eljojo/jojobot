@@ -69,6 +69,7 @@ async fn serve_counting(apps: Vec<AppPrincipal>, auth_on: bool, counting: bool) 
         issuer: auth_on.then(|| "https://issuer.example".to_string()),
         validator,
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
+        reads: jojobot_domain::memory::testing::reads_of(memory.as_ref()),
         memory: memory.clone(),
         search,
         mailboxes,

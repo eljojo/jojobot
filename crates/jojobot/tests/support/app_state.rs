@@ -19,6 +19,7 @@ pub fn app_state(addr: SocketAddr, indexed: &Arc<IndexedMemory>) -> AppState {
         issuer: None,
         validator: None,
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
+        reads: jojobot_domain::memory::testing::reads_of(indexed.memory().as_ref()),
         memory: indexed.memory(),
         search: Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()])),
         mailboxes: Arc::new(

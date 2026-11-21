@@ -27,6 +27,7 @@ use super::{
     Edge, EdgeShape, Entity, EntityId, EntityKind, Fact, FactAddress, FactId, FactStatus,
     FormerHandle, MemoryError, guard, mention, search::DocScan, types, validate_subject,
 };
+use crate::log::claims::Reads;
 
 /// **How far a walk may go.** A bound rather than a preference: an edge may
 /// point back at where it came from, and a walk with no ceiling on a graph with
@@ -3327,14 +3328,11 @@ impl<'a> Ctx<'a> {
 /// entity, so the rest of this walk (subject resolution, kind filtering,
 /// owner scoping) does not have to know sessions exist at all. Empty for
 /// every caller that is not asking about sessions.
-pub async fn walk<M>(
-    store: &M,
+pub async fn walk(
+    store: &Reads,
     sessions: &[DocScan],
     query: &GraphQuery,
-) -> Result<Selected, MemoryError>
-where
-    M: super::Memory + ?Sized,
-{
+) -> Result<Selected, MemoryError> {
     let selected = walk_in_window(store, sessions, query, None).await?;
     if let Some(error) = unreadable_scan(&selected).or_else(|| unreadable_revisions(&selected)) {
         return Err(error);
@@ -3493,14 +3491,11 @@ fn readable_for_screen(
 /// [`REPLACEMENT_CHAIN_BOUND`] steps. A standing replacer is found by the key in
 /// one lookup, wherever it lives; the retired ones are the archived decisions in
 /// `entities`, each read once for the decision it names.
-async fn replacement_chain<M>(
-    store: &M,
+async fn replacement_chain(
+    store: &Reads,
     entities: &[Entity],
     decision: &Entity,
-) -> Result<Vec<EntityId>, MemoryError>
-where
-    M: super::Memory + ?Sized,
-{
+) -> Result<Vec<EntityId>, MemoryError> {
     let mut replaces_of: BTreeMap<EntityId, Vec<&Entity>> = BTreeMap::new();
     for retired in entities
         .iter()
@@ -3548,15 +3543,12 @@ where
 /// read afterwards, in answer order, until the window's room is spent. Any other
 /// question reads what it always read and answers in full: `skipped` and
 /// `left_over` are then zero, and the caller finds the objects it expects.
-pub async fn walk_in_window<M>(
-    store: &M,
+pub async fn walk_in_window(
+    store: &Reads,
     sessions: &[DocScan],
     query: &GraphQuery,
     window: Option<Window<'_>>,
-) -> Result<Selected, MemoryError>
-where
-    M: super::Memory + ?Sized,
-{
+) -> Result<Selected, MemoryError> {
     query.validate()?;
     // The entity index: what exists, what a kind selects, and what a handle
     // that names nothing is screened against.
@@ -4037,17 +4029,32 @@ struct PreRead {
 
 /// **One entity's document, read from the store**: its records, its prose when
 /// asked for, and its fields.
-async fn read_doc<M>(
-    store: &M,
+async fn read_doc(
+    store: &Reads,
     entity: &Entity,
     prose: bool,
     masked: &BTreeMap<EntityId, Vec<String>>,
     unreadable_scans: &mut BTreeMap<EntityId, MemoryError>,
-) -> Result<DocScan, MemoryError>
-where
-    M: super::Memory + ?Sized,
-{
-    let facts = store.recall(&entity.id).await?;
+) -> Result<DocScan, MemoryError> {
+    // **A thing the State cannot serve is named, and the rest of the walk is served**
+    // (rule 130): its records, fields and scan are all the same refusal.
+    let facts = match store.recall(&entity.id).await {
+        Ok(facts) => facts,
+        Err(error) => {
+            unreadable_scans.insert(entity.id.clone(), error);
+            return Ok(DocScan {
+                doc_id: entity.id.to_string(),
+                title: entity.name.clone(),
+                prose: String::new(),
+                facts: Vec::new(),
+                fields: BTreeMap::new(),
+                field_links: BTreeMap::new(),
+                entity: Some(entity.clone()),
+                owner: None,
+                unmapped: Vec::new(),
+            });
+        }
+    };
     // The scan carries the folded fields, so a readable scan costs no read of its
     // own. A failed scan is the one case that asks the store for them: the answer
     // keeps its fields and names the scan as unreadable.
@@ -4111,13 +4118,10 @@ fn fill_children(objects: &mut [Object], entities: &[Entity], include: Include) 
 
 /// Attach, to an object and everything it reached, when the store took in what
 /// it holds. See [`Object::ages`].
-fn fill_ages<'a, M>(
-    store: &'a M,
+fn fill_ages<'a>(
+    store: &'a Reads,
     object: &'a mut Object,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>
-where
-    M: super::Memory + ?Sized,
-{
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
     Box::pin(async move {
         match store.field_ages(&object.entity.id).await {
             Ok(ages) => object.ages = Some(ages),
@@ -4131,13 +4135,10 @@ where
 
 /// Attach, to every fact on an object and everything it reached, how many
 /// times that claim has been written. See [`Object::fact_revisions`].
-fn fill_revision_counts<'a, M>(
-    store: &'a M,
+fn fill_revision_counts<'a>(
+    store: &'a Reads,
     object: &'a mut Object,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>
-where
-    M: super::Memory + ?Sized,
-{
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
     Box::pin(async move {
         for fact in &object.facts {
             match store.claim_history(&fact.address()).await {
@@ -4166,14 +4167,11 @@ where
 /// **A record is asked of the one object it is filed under.** Its address names
 /// one claim on one thing; hanging that chain on every object of a walk would
 /// report one thing's writes under handles that never carried them.
-fn fill_history<'a, M>(
-    store: &'a M,
+fn fill_history<'a>(
+    store: &'a Reads,
     object: &'a mut Object,
     wanted: &'a History,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), MemoryError>> + Send + 'a>>
-where
-    M: super::Memory + ?Sized,
-{
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), MemoryError>> + Send + 'a>> {
     Box::pin(async move {
         match &wanted.of {
             // A run is not in the memory store: its history is the session

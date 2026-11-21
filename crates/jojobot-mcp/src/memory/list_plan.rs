@@ -44,8 +44,7 @@ impl Jojobot {
             None,
             None,
         );
-        let mut selected =
-            view_run::select(self.memory.as_ref(), &[], &question.query, None).await?;
+        let mut selected = view_run::select(&self.reads, &[], &question.query, None).await?;
         // The walk keeps an unreadable scan or history beside its answer. A thing
         // that cannot be read cannot be planned: it is named beside the plan, as
         // a recall names it, and every readable thing is planned (rule 130).

@@ -153,9 +153,13 @@ fn asking(candidates: &[EntityId], key: &str) -> graph::GraphQuery {
 /// caller to a spelling that is right.
 pub async fn a_where_on_a_key_held_beyond_the_candidates_is_answered<M: Memory>(store: &M) {
     let candidates = a_selection_with_a_holder_beyond_its_candidates(store, &HELD_BY_A_THING).await;
-    let answer = graph::walk(store, &[], &asking(&candidates, HELD_BY_A_THING.release))
-        .await
-        .expect("a key a selected thing holds is asked, not refused");
+    let answer = graph::walk(
+        &crate::memory::testing::reads_of(store),
+        &[],
+        &asking(&candidates, HELD_BY_A_THING.release),
+    )
+    .await
+    .expect("a key a selected thing holds is asked, not refused");
     assert!(
         answer.objects.is_empty(),
         "no candidate keeps both terms: {:?}",
@@ -172,9 +176,13 @@ pub async fn a_where_on_a_key_held_beyond_the_candidates_is_answered<M: Memory>(
 /// that sits outside the candidates among them.
 pub async fn a_where_on_a_key_nobody_holds_is_refused_beyond_the_candidates<M: Memory>(store: &M) {
     let candidates = a_selection_with_a_holder_beyond_its_candidates(store, &MISSPELT).await;
-    let refused = graph::walk(store, &[], &asking(&candidates, "reelase_b"))
-        .await
-        .expect_err("a key no selected thing holds is a misspelling");
+    let refused = graph::walk(
+        &crate::memory::testing::reads_of(store),
+        &[],
+        &asking(&candidates, "reelase_b"),
+    )
+    .await
+    .expect_err("a key no selected thing holds is a misspelling");
     let said = refused.to_string();
     assert!(said.contains("reelase_b"), "it names the key: {said}");
     assert!(
@@ -199,7 +207,7 @@ pub async fn a_keeping_on_a_key_held_beyond_the_candidates_is_answered<M: Memory
         )],
         fits_type: None,
     });
-    graph::walk(store, &[], &query)
+    graph::walk(&crate::memory::testing::reads_of(store), &[], &query)
         .await
         .expect("a key some thing holds is kept by, not refused");
 }
@@ -221,7 +229,7 @@ pub async fn a_keeping_on_a_key_only_an_archived_thing_holds_is_answered<M: Memo
         )],
         fits_type: None,
     });
-    graph::walk(store, &[], &query)
+    graph::walk(&crate::memory::testing::reads_of(store), &[], &query)
         .await
         .expect("a key an archived thing holds is kept by, not refused");
 
@@ -231,7 +239,7 @@ pub async fn a_keeping_on_a_key_only_an_archived_thing_holds_is_answered<M: Memo
         Filter::leaf(Some("reelase_d"), Test::Equals("nine".into())),
         graph::Scope::Thing,
     )];
-    let refused = graph::walk(store, &[], &query)
+    let refused = graph::walk(&crate::memory::testing::reads_of(store), &[], &query)
         .await
         .expect_err("a key no thing of the world holds is a misspelling");
     assert!(
@@ -246,7 +254,7 @@ pub async fn a_where_on_a_key_only_an_archived_thing_holds_is_answered<M: Memory
     let candidates =
         a_selection_with_a_holder_beyond_its_candidates(store, &HELD_BY_AN_ARCHIVED_THING).await;
     graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &asking(&candidates, HELD_BY_AN_ARCHIVED_THING.release),
     )

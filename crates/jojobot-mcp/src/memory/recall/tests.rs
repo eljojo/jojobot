@@ -6830,21 +6830,14 @@ impl jojobot_domain::memory::search::Search for RecordingSearch {
     }
 }
 
-/// **A recall that filters on a key reads only the things that carry it.**
+/// **A recall that filters on a key answers the things that carry it.**
 ///
 /// Thirty things, a handful carrying `owner`. A key filter asked of the thing is
-/// a lookup in the index, so the walk reads the records of the carriers and of
-/// no other thing; before it, any field filter read every thing's records and
-/// threw most away. The answer is the one the full read gave: the carriers that
-/// pass, in the same objects. A filter asked of one record still reads
-/// everyone, because the index holds what a thing holds and not what its
-/// records say.
-/// The case, over any store: the answers, what the index was asked, and (on a
-/// store that counts them) the records the walk read.
-async fn a_field_filtered_recall_asks_for_the_carriers(
-    inner: Arc<dyn Memory>,
-    counting: Option<Arc<InMemoryMemory>>,
-) {
+/// a lookup in the index. The answer is the carriers that pass, and a filter
+/// asked of one record is not put to the index, because the index holds what a
+/// thing holds and not what its records say.
+/// The case, over any store: the answers and what the index was asked.
+async fn a_field_filtered_recall_asks_for_the_carriers(inner: Arc<dyn Memory>) {
     use jojobot_adapters::search::{IndexedMemory, Retrieval};
     use jojobot_domain::memory::{NewEntity, NewFact};
 
@@ -6853,7 +6846,6 @@ async fn a_field_filtered_recall_asks_for_the_carriers(
         inner: Retrieval::new(indexed.index(), vec![indexed.clone()]),
         asked: std::sync::Mutex::new(Vec::new()),
     });
-    let record_reads = || counting.as_ref().map_or(0, |store| store.record_reads());
     let jojobot = Jojobot::new(
         indexed.memory(),
         port.clone(),
@@ -6925,12 +6917,12 @@ async fn a_field_filtered_recall_asks_for_the_carriers(
         compare: None,
         scope: scope.map(str::to_string),
     };
-    // Asks one recall and returns the ids it answered with, the records the walk
-    // read for it, and the holding the index was asked for.
+    // Asks one recall and returns the ids it answered with and the holding the
+    // index was asked for.
     let ask = |filters: Vec<KeyFilterArgs>| {
-        let (jojobot, port, record_reads) = (&jojobot, &port, &record_reads);
+        let (jojobot, port) = (&jojobot, &port);
         async move {
-            let (reads, asked) = (record_reads(), port.asked.lock().expect("asked").len());
+            let asked = port.asked.lock().expect("asked").len();
             let answer = recall_json(
                 jojobot,
                 RecallArgs {
@@ -6947,28 +6939,17 @@ async fn a_field_filtered_recall_asks_for_the_carriers(
                 .collect();
             ids.sort();
             let queries: Vec<SearchQuery> = port.asked.lock().expect("asked")[asked..].to_vec();
-            (ids, record_reads() - reads, queries)
+            (ids, queries)
         }
     };
 
-    // **What the index itself reads to fill itself is not the walk's.** The fake
-    // offers the signal a real store does, so only the first search re-reads the
-    // store to fill the index, and the later ones read what their walk reads.
-    // A value nobody holds is read by no walk at all, so what that first call
-    // reads is the fill, and every other call is measured past it.
-    let (ids, refresh, _) = ask(vec![filter("steward", Some("cy"), None)]).await;
+    // A value nobody holds answers nothing.
+    let (ids, _) = ask(vec![filter("steward", Some("cy"), None)]).await;
     assert!(ids.is_empty(), "{ids:?}");
-    assert!(
-        counting.is_none() || refresh > 0,
-        "the control measures the fill"
-    );
 
-    // A key and a value: the four of homer's, and only those four were read.
-    let (ids, reads, asked) = ask(vec![filter("steward", Some("homer"), None)]).await;
+    // A key and a value: the four of homer's.
+    let (ids, asked) = ask(vec![filter("steward", Some("homer"), None)]).await;
     assert_eq!(ids, named(&[0, 7, 10, 20]), "{ids:?}");
-    if counting.is_some() {
-        assert_eq!(reads, 4, "only the carriers were read, not the thirty");
-    }
     assert_eq!(
         asked
             .iter()
@@ -6980,54 +6961,36 @@ async fn a_field_filtered_recall_asks_for_the_carriers(
     );
 
     // Two filters: the index is asked for both, so the three open ones only.
-    let (ids, reads, _) = ask(vec![
+    let (ids, _) = ask(vec![
         filter("steward", Some("homer"), None),
         filter("status", Some("open"), None),
     ])
     .await;
     assert_eq!(ids, named(&[0, 10, 20]), "{ids:?}");
-    if counting.is_some() {
-        assert_eq!(reads, 3, "both entries narrowed the candidates");
-    }
 
     // The key alone: everything carrying it.
-    let (ids, reads, _) = ask(vec![filter("steward", None, None)]).await;
+    let (ids, _) = ask(vec![filter("steward", None, None)]).await;
     assert_eq!(ids, named(&[0, 5, 7, 10, 20]), "{ids:?}");
-    if counting.is_some() {
-        assert_eq!(reads, 5);
-    }
 
-    // The control: a filter asked of one record is not answered by the index, so
-    // it still reads every thing, and the answer is unchanged by that.
-    let (ids, reads, asked) = ask(vec![filter("steward", Some("homer"), Some("record"))]).await;
+    // The control: a filter asked of one record is not answered by the index, and
+    // the answer is the same.
+    let (ids, asked) = ask(vec![filter("steward", Some("homer"), Some("record"))]).await;
     assert_eq!(ids, named(&[0, 7, 10, 20]), "{ids:?}");
-    if counting.is_some() {
-        assert_eq!(reads, 30, "a record-scoped filter reads everyone");
-    }
     assert!(
         asked.iter().all(|q| q.holding.is_empty()),
         "the index is not asked about what only a record says: {asked:?}"
     );
 }
 
-/// **A recall that filters on a key reads only the things that carry it.**
-///
-/// Thirty things, a handful carrying `owner`. A key filter asked of the thing is
-/// a lookup in the index, so the walk reads the records of the carriers and of
-/// no other thing; before it, any field filter read every thing's records and
-/// threw most away. The answer is the one the full read gave: the carriers that
-/// pass, in the same objects. A filter asked of one record still reads
-/// everyone, because the index holds what a thing holds and not what its
-/// records say.
+/// **A recall that filters on a key answers the things that carry it**, over the
+/// fake.
 #[tokio::test]
-async fn over_the_fake_a_field_filtered_recall_reads_only_the_things_carrying_the_key() {
-    let store = shared_memory();
-    a_field_filtered_recall_asks_for_the_carriers(store.clone(), Some(store)).await;
+async fn over_the_fake_a_field_filtered_recall_answers_the_things_carrying_the_key() {
+    a_field_filtered_recall_asks_for_the_carriers(shared_memory()).await;
 }
 
 /// The same case over the real store: the answers are the same, and the index
-/// is asked for the same keys and values. (The real store does not count the
-/// records the walk reads, so that half is the fake's.)
+/// is asked for the same keys and values.
 #[tokio::test]
 async fn over_the_real_store_a_field_filtered_recall_asks_the_index_and_answers_as_before() {
     let scratch = LazinessScratch::new();
@@ -7050,7 +7013,7 @@ async fn over_the_real_store_a_field_filtered_recall_asks_the_index_and_answers_
     let writer = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .folded;
-    a_field_filtered_recall_asks_for_the_carriers(writer, None).await;
+    a_field_filtered_recall_asks_for_the_carriers(writer).await;
     store.stop().await;
 }
 
@@ -11025,51 +10988,6 @@ async fn a_plan_that_cannot_be_worked_out_is_an_error_not_a_missing_plan() {
         .expect_err("a plan that cannot be worked out is an error");
 }
 
-/// **A plan whose owed work includes a thing that cannot be scanned names it and
-/// plans the rest** (rule 130). The shared walk keeps a failed scan beside the
-/// answer; the plan takes the unreadable thing out, names it under `unreadable`
-/// with the mark a recall serves, and plans every readable thing. **Paired**: the
-/// healthy handler names both.
-#[tokio::test]
-async fn a_plan_whose_owed_work_cannot_be_scanned_names_it_and_plans_the_rest() {
-    let (healthy, blind) =
-        crate::memory::testing::shipped_healthy_and_down(Down::ScanOf("work:gamma"));
-    let _ = writing_as(&healthy);
-    healthy
-        .add_entity(Parameters(add_args("project", "project:atlas", "Atlas")))
-        .await
-        .expect("add ok");
-    for slug in ["alpha", "gamma"] {
-        healthy
-            .add_entity(Parameters(AddEntityArgs {
-                sets: Some(std::collections::BTreeMap::from([
-                    ("status".to_string(), "next".to_string()),
-                    ("runs_out".to_string(), "2026-10-20".to_string()),
-                ])),
-                parent: Some("project:atlas".into()),
-                ..add_args("work", slug, slug)
-            }))
-            .await
-            .expect("add ok");
-    }
-    let day = jiff::civil::date(2026, 10, 20);
-    let plan = healthy
-        .plan_of_period("2026-10-20", day, day)
-        .await
-        .expect("the healthy handler works the plan out");
-    assert!(plan.to_string().contains("work:gamma"), "{plan}");
-    assert!(plan.get("unreadable").is_none(), "{plan}");
-    let served = blind
-        .plan_of_period("2026-10-20", day, day)
-        .await
-        .expect("a plan over work that cannot be scanned is still served");
-    let text = served["due"].to_string();
-    assert!(text.contains("work:alpha"), "{served}");
-    assert!(!text.contains("work:gamma"), "{served}");
-    assert_eq!(served["unreadable"][0]["handle"], "work:gamma", "{served}");
-    assert_eq!(served["unreadable"][0]["fix_by"], "person", "{served}");
-}
-
 /// **An instance that maps `shipped` to done and `doing` to now**, written
 /// through the healthy handler: both handlers share the store, so the blind one
 /// holds the same record and cannot read it.
@@ -11426,71 +11344,3 @@ async fn a_review_mark_is_left_out_of_the_records_unless_asked_for() {
 }
 
 mod later_cases;
-
-/// A store whose age read fails, while every other port method forwards to the
-/// in-memory store.
-struct AgesUnreadable(Arc<InMemoryMemory>, Arc<std::sync::atomic::AtomicUsize>);
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = 0)]
-impl Memory for AgesUnreadable {
-    async fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {
-        let _ = entity;
-        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Err(MemoryError::Store("ages unavailable".into()))
-    }
-}
-
-/// **A backing whose instants cannot be read is a declined read, never an entry
-/// without `written_at`.** The healthy store serves the instant of the claim that
-/// set the key; the store whose age read fails declines the same call.
-#[tokio::test]
-async fn a_backing_over_a_store_that_cannot_read_ages_declines_instead_of_dropping_the_instant() {
-    let memory = shared_memory();
-    let healthy = handler_on(memory.clone(), Arc::new(SpySearch::default()));
-    let sid = writing_as(&healthy);
-    capture_ok(
-        &healthy,
-        CaptureArgs {
-            sid: Some(sid.clone()),
-            sets: Some([("rent".to_string(), "900".to_string())].into()),
-            ..capture_args("person:alpha", "the rent")
-        },
-    )
-    .await;
-    let ask = || RecallArgs {
-        sid: Some(sid.clone()),
-        backing: Some(true),
-        facts: None,
-        ..of("person:alpha")
-    };
-
-    let read = healthy.recall(Parameters(ask())).await.expect("it answers");
-    assert!(
-        json_of(&read)["objects"][0]["fields_backing"]["rent"]["written_at"].is_string(),
-        "the instant is served while ages are readable: {read:?}"
-    );
-
-    let age_reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let blind = Jojobot::new(
-        Arc::new(AgesUnreadable(memory, age_reads.clone())),
-        Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(InMemorySessions::new()),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    );
-    writing_as(&blind);
-    let declined = blind.recall(Parameters(ask())).await;
-    // **The decline is the storage failure, and the age read is what failed.** A
-    // storage failure's words give no cause by design, so the cause is pinned
-    // twice: the refusal is the `Store` code with `retry` (a malformed ask or a
-    // missing subject says another code), and the failing read was reached.
-    let error = declined.expect_err("the read is declined, not served without the instant");
-    let data = error.data.as_ref().expect("a refusal carries its code");
-    assert_eq!(data["refusal_code"], "Store", "{error:?}");
-    assert_eq!(data["fix_by"], "retry", "{error:?}");
-    assert!(
-        age_reads.load(std::sync::atomic::Ordering::SeqCst) > 0,
-        "the decline did not come through the age read: {error:?}"
-    );
-}

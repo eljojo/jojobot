@@ -54,6 +54,8 @@ pub struct AppState {
     /// The Memory port backing the `capture`/`recall` tools. Always the real
     /// adapter (possibly unconfigured) — no toy store ships.
     pub memory: Arc<dyn Memory>,
+    /// **The reads of memory**, answered from the claims State of the one writer.
+    pub reads: jojobot_domain::log::claims::Reads,
     /// The retrieval port backing `search` — the projection over the same store.
     /// A separate port, not a second store: in production both fields are the one
     /// indexed adapter, so every write keeps the index current.
@@ -175,6 +177,7 @@ fn build_app_with(
     }
 
     let memory = state.memory.clone();
+    let reads = state.reads.clone();
     let search = state.search.clone();
     let mailboxes = state.mailboxes.clone();
     let sessions = state.sessions.clone();
@@ -199,6 +202,7 @@ fn build_app_with(
             teachings.clone(),
             registry.clone(),
         )
+        .with_reads(reads.clone())
         .on_clock(clock)
         .with_skills(skills)
         .quiet_after_unless_default(quiet_after);
@@ -272,6 +276,7 @@ fn build_app_with(
         let pages = jojobot_ui::PageState {
             queries: jojobot_mcp::memory::view_run::handle(
                 state.memory.clone(),
+                state.reads.clone(),
                 state.sessions.clone(),
                 state.search.clone(),
             ),

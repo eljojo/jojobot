@@ -61,7 +61,7 @@ pub async fn a_write_after_a_merge_is_the_newest_of_its_key<M: Memory>(store: &M
     // a number that collided with a folded write would show here as an order that
     // is not the order of writing.
     let found = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {

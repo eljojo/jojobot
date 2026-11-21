@@ -717,7 +717,7 @@ impl Jojobot {
         }
 
         let held = match graph::walk(
-            self.memory.as_ref(),
+            &self.reads,
             &[],
             &graph::GraphQuery {
                 select: graph::Selection {

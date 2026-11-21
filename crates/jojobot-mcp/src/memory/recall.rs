@@ -3419,8 +3419,7 @@ impl Jojobot {
             skipped: walked_past,
             subject_children,
             left_over: walked_left,
-        } = match view_run::select(self.memory.as_ref(), &projected_docs, &query, walk_window).await
-        {
+        } = match view_run::select(&self.reads, &projected_docs, &query, walk_window).await {
             Ok(answer) => answer,
             Err(e) => return self.recall_declined(through_view(e)).await,
         };

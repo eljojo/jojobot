@@ -347,6 +347,8 @@ pub struct Booted {
     pub store: Dolt,
     /// What `AppState.memory` is.
     pub memory: Arc<dyn Memory>,
+    /// What `AppState.reads` is: the fold's reads of the writer's State.
+    pub reads: jojobot_domain::log::claims::Reads,
     /// What `AppState.search` is.
     pub search: Arc<dyn Search>,
     /// What `AppState.mailboxes` is.
@@ -975,6 +977,7 @@ pub async fn boot_store_observed(
         served: bare_memory,
         store,
         memory: indexed.memory(),
+        reads: folded.reads(),
         search,
         mailboxes,
         outbox,

@@ -2233,7 +2233,7 @@ mod tests {
                 .expect("the list is added");
         }
         let walked = graph::walk(
-            &store,
+            &jojobot_domain::memory::testing::reads_of(&store),
             &[],
             &graph::GraphQuery {
                 select: graph::Selection {

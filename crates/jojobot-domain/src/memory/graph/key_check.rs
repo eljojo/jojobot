@@ -15,16 +15,13 @@ use super::*;
 /// lookup. Only a key that lookup does not prove is read out, over the selection
 /// (and over the world when a walk keeps by a key), so a misspelt key costs the
 /// read that names the keys held and a held key costs none.
-pub(super) async fn check_whole_selection<M>(
-    store: &M,
+pub(super) async fn check_whole_selection(
+    store: &Reads,
     entities: &[Entity],
     sessions: &[DocScan],
     declarations: &[types::DeclaredType],
     query: &GraphQuery,
-) -> Result<(), MemoryError>
-where
-    M: super::super::Memory + ?Sized,
-{
+) -> Result<(), MemoryError> {
     let select = &query.select;
     let declared = |key: &str| declarations.iter().any(|d| d.field(key).is_some());
     let in_selection = |entity: &Entity| {

@@ -126,6 +126,7 @@ async fn serve_over(
         issuer: None,
         validator: None,
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
+        reads: jojobot_domain::memory::testing::reads_of(memory.as_ref()),
         memory: memory.clone(),
         search,
         mailboxes: mailboxes.clone(),

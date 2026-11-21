@@ -76,7 +76,7 @@ pub(super) async fn thing_fields<M: Memory>(
     id: &EntityId,
 ) -> std::collections::BTreeMap<String, String> {
     graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -12060,7 +12060,7 @@ pub async fn a_graph_query_selects_a_kind_and_returns_its_prose<M: Memory>(store
         .expect("set_prose should succeed");
 
     let found = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -12142,7 +12142,7 @@ pub async fn a_graph_query_filters_on_a_stored_value_and_walks_an_edge<M: Memory
         let answer = answer.to_string();
         async move {
             let found = graph::walk(
-                store,
+                &crate::memory::testing::reads_of(store),
                 &[],
                 &graph::GraphQuery {
                     select: graph::Selection {
@@ -12179,7 +12179,7 @@ pub async fn a_graph_query_filters_on_a_stored_value_and_walks_an_edge<M: Memory
     // The edge, walked back from the thing both records point at. The
     // guests were never named in this query: they are reached.
     let walked = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -12335,7 +12335,7 @@ pub async fn a_value_is_found_without_naming_the_key_it_is_under<M: Memory>(stor
         let value = value.to_string();
         async move {
             graph::walk(
-                store,
+                &crate::memory::testing::reads_of(store),
                 &[],
                 &graph::GraphQuery {
                     select: graph::Selection {
@@ -12504,7 +12504,7 @@ pub async fn a_rewrite_can_take_the_edge_off_and_leaves_it_alone_otherwise<M: Me
     // link the claim no longer draws, while the claim that still draws one
     // is still reached.
     let reached = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -12576,7 +12576,7 @@ pub async fn a_walk_marks_a_link_whose_claim_the_store_took_back<M: Memory>(stor
         .expect("a claim that stands may be taken back");
 
     let walked = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -13458,7 +13458,7 @@ pub async fn a_trip_records_who_came_and_answers_from_either_end<M: Memory>(stor
     )
     .await;
     let read = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -13493,7 +13493,7 @@ async fn walked_from<M: Memory>(
     direction: graph::Direction,
 ) -> Vec<EntityId> {
     let walked = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -13578,7 +13578,7 @@ pub async fn a_relation_walk_reads_what_a_thing_holds_now<M: Memory>(store: &M) 
         let subject = subject.clone();
         async move {
             let walked = graph::walk(
-                store,
+                &crate::memory::testing::reads_of(store),
                 &[],
                 &graph::GraphQuery {
                     select: graph::Selection {
@@ -13680,7 +13680,7 @@ pub async fn a_relation_walk_reads_what_a_thing_holds_now_on_a_store_from_before
         let subject = subject.clone();
         async move {
             let walked = graph::walk(
-                store,
+                &crate::memory::testing::reads_of(store),
                 &[],
                 &graph::GraphQuery {
                     select: graph::Selection {
@@ -13772,7 +13772,7 @@ pub async fn a_declared_reference_key_is_walkable_against_the_store<M: Memory>(s
         let subject = owner.clone();
         async move {
             graph::walk(
-                store,
+                &crate::memory::testing::reads_of(store),
                 &[],
                 &graph::GraphQuery {
                     select: graph::Selection {
@@ -13818,7 +13818,7 @@ pub async fn a_declared_reference_key_is_walkable_against_the_store<M: Memory>(s
     // And the ordering the same declaration licenses, over a value that
     // survived storage rather than one this test still holds.
     let older = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -15116,7 +15116,7 @@ pub async fn a_walk_flags_a_link_drawn_by_a_claim_archived_through_an_ordinary_e
     capture(store, still_attends).await;
 
     let guests = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -15349,7 +15349,7 @@ pub async fn a_filter_tree_gives_the_same_answer_from_every_store<M: Memory>(sto
 
     // The walk recall uses evaluates its key filters through the same tree.
     let walked = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -15419,7 +15419,7 @@ pub async fn a_thing_reads_back_as_its_fields_folded<M: Memory>(store: &M) {
     }
 
     let dense = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -15462,7 +15462,7 @@ pub async fn a_thing_reads_back_as_its_fields_folded<M: Memory>(store: &M) {
     // The other half, and the positive the negative above rests on: asking
     // for the records still gets every one of them, each addressed.
     let whole = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -15789,7 +15789,7 @@ pub async fn a_long_history_is_cut_to_its_newest_and_says_how_many<M: Memory>(st
         let subject = subject.clone();
         async move {
             graph::walk(
-                store,
+                &crate::memory::testing::reads_of(store),
                 &[],
                 &graph::GraphQuery {
                     select: graph::Selection {
@@ -15860,7 +15860,7 @@ pub async fn a_long_history_is_cut_to_its_newest_and_says_how_many<M: Memory>(st
         .await;
     }
     let found = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -15921,7 +15921,7 @@ pub async fn a_read_of_facts_says_how_many_times_each_was_written<M: Memory>(sto
     .await;
 
     let found = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -15970,7 +15970,7 @@ pub async fn a_walk_with_no_facts_carries_no_revision_counts<M: Memory>(store: &
     .await;
 
     let found = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -16858,7 +16858,7 @@ pub async fn a_walk_from_a_folded_handle_says_where_it_went<M: Memory>(store: &M
         let subject = subject.clone();
         async move {
             graph::walk(
-                store,
+                &crate::memory::testing::reads_of(store),
                 &[],
                 &graph::GraphQuery {
                     select: graph::Selection {
@@ -17622,7 +17622,7 @@ async fn held_and_walked<M: Memory>(
     key: &str,
 ) -> (Option<String>, Vec<EntityId>) {
     let walked = graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {

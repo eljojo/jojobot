@@ -124,7 +124,7 @@ pub async fn keys_holding_finds_the_decisions_that_name_a_handle<M: Memory>(stor
 /// What a read of the decision `id` says replaced it, through the walk.
 async fn replaced_by<M: Memory>(store: &M, id: EntityId) -> Option<graph::ReplacedBy> {
     graph::walk(
-        store,
+        &crate::memory::testing::reads_of(store),
         &[],
         &graph::GraphQuery {
             select: graph::Selection {

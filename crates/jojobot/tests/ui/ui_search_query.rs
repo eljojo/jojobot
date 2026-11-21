@@ -10,6 +10,7 @@ async fn searched(words: &str) -> jojobot_query_api::Searched {
     let board = seeded_board_over(memory.clone()).await;
     jojobot_mcp::memory::view_run::handle(
         memory.clone(),
+        jojobot_domain::memory::testing::reads_of(memory.as_ref()),
         board.sessions.clone(),
         search_over(memory),
     )

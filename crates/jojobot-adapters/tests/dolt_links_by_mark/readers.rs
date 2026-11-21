@@ -140,7 +140,18 @@ pub(super) async fn assert_links(
                 direction: Some(direction),
                 ..Follow::hop()
             });
-            let answer = graph::walk(memory.as_ref(), &[], &query).await.unwrap();
+            // The walk reads the claims State only, so a layer that lends none (the
+            // store itself) has no walk to compare.
+            if memory.claims_lender().is_none() {
+                continue;
+            }
+            let answer = graph::walk(
+                &jojobot_domain::memory::testing::reads_of(memory.as_ref()),
+                &[],
+                &query,
+            )
+            .await
+            .unwrap();
             assert_eq!(answer.objects.len(), 1);
             assert_eq!(
                 answer.objects[0]

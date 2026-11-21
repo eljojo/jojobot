@@ -172,6 +172,25 @@ impl InMemoryMemory {
         }
     }
 
+    /// **Damage the merge chain of a thing as a log can hold it**: a merge whose
+    /// folded and surviving objects are one. No verb makes one, so a case that wants
+    /// a thing the State cannot serve stands it up here. A read of the thing is the
+    /// store's to answer, and the State has no store to ask.
+    pub fn damage_the_merge_chain_of(&self, entity: &EntityId) {
+        let key = self.object_key(entity);
+        let event = crate::log::claims::emit::merge(
+            key.clone(),
+            key,
+            Vec::new(),
+            Vec::new(),
+            &Default::default(),
+        );
+        self.claims
+            .lock()
+            .expect("fake mutex poisoned")
+            .apply(&event);
+    }
+
     /// The claims State as the entity writers have left it.
     pub fn claims_state(&self) -> crate::log::claims::State {
         self.claims.lock().expect("fake mutex poisoned").clone()

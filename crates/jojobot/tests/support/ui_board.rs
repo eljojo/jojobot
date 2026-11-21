@@ -91,10 +91,15 @@ pub fn set_on(mut fact: NewFact) -> NewFact {
 }
 
 pub async fn seeded_memory() -> Arc<dyn Memory> {
-    let store: Arc<dyn Memory> =
-        Arc::new(mention::Mentioning::new(Arc::new(InMemoryMemory::booted())));
+    seeded_memory_over_the_fake().await.0
+}
+
+/// [`seeded_memory`] and the fake beneath it, for a case that damages the State.
+pub async fn seeded_memory_over_the_fake() -> (Arc<dyn Memory>, Arc<InMemoryMemory>) {
+    let fake = Arc::new(InMemoryMemory::booted());
+    let store: Arc<dyn Memory> = Arc::new(mention::Mentioning::new(fake.clone()));
     seed(store.as_ref()).await;
-    store
+    (store, fake)
 }
 
 /// The seeded roster plus one entity whose parent names nothing.
@@ -597,6 +602,7 @@ pub async fn spawn_jojobot_clocked(
         issuer: Some(support::ISS.to_string()),
         validator: mcp,
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
+        reads: jojobot_domain::memory::testing::reads_of(served.as_ref()),
         memory: served.clone(),
         search,
         mailboxes: board.mailboxes.clone() as Arc<dyn Mailboxes>,

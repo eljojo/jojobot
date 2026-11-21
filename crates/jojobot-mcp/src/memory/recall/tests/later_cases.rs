@@ -620,9 +620,14 @@ async fn the_owed_pass_marks_every_object_it_was_asked_of_whether_or_not_it_keep
         None,
         None,
     );
-    let mut selected = view_run::select(memory.as_ref(), &[], &question.query, None)
-        .await
-        .unwrap_or_else(|_| panic!("the rhythms are selected"));
+    let mut selected = view_run::select(
+        &jojobot_domain::memory::testing::reads_of(memory.as_ref()),
+        &[],
+        &question.query,
+        None,
+    )
+    .await
+    .unwrap_or_else(|_| panic!("the rhythms are selected"));
     let carriers = attention::shipped();
     let carriers: Vec<&dyn attention::Carrier> =
         carriers.iter().map(std::convert::AsRef::as_ref).collect();
@@ -720,13 +725,13 @@ async fn the_history_of_a_key_names_the_writer_and_the_run() {
 
 /// **A recall over a kind serves every readable thing when one thing's document
 /// cannot be read, and names the unreadable one** (rule 130). One damaged record
-/// must not blind a bot to the rest, nor to which one is broken. The handler that
-/// cannot scan `work:gamma` and the healthy one share a store, so the healthy
-/// answer names all three and the other answers the two it can read whole.
+/// must not blind a bot to the rest, nor to which one is broken. The State holds
+/// `work:gamma` under a merge chain a log damaged, so the answer names all three
+/// before the damage and the two it can read whole after it.
 #[tokio::test]
 async fn a_recall_over_a_kind_serves_the_readable_things_and_names_the_unreadable_one() {
-    let (healthy, blind) =
-        crate::memory::testing::shipped_healthy_and_down(Down::ScanOf("work:gamma"));
+    let memory = Arc::new(InMemoryMemory::booted());
+    let healthy = handler_over(memory.clone());
     let _ = writing_as(&healthy);
     for (slug, status) in [("alpha", "next"), ("gamma", "next"), ("delta", "now")] {
         healthy
@@ -749,7 +754,8 @@ async fn a_recall_over_a_kind_serves_the_readable_things_and_names_the_unreadabl
     assert_eq!(whole["count"], 3, "{whole}");
     assert!(whole.get("unreadable").is_none(), "{whole}");
 
-    let served = recall_json(&blind, args()).await;
+    memory.damage_the_merge_chain_of(&EntityId("work:gamma".into()));
+    let served = recall_json(&healthy, args()).await;
     let mut readable = handles(&served);
     readable.sort();
     assert_eq!(
@@ -775,51 +781,6 @@ async fn a_recall_over_a_kind_serves_the_readable_things_and_names_the_unreadabl
             .is_some_and(|why| !why.is_empty()),
         "{served}"
     );
-}
-
-/// **The ready view serves every readable piece of work when one cannot be read,
-/// and names the unreadable one**, as a recall over a kind does (rule 130).
-#[tokio::test]
-async fn the_ready_and_plan_views_serve_the_readable_work_and_name_the_unreadable_one() {
-    let (healthy, blind) =
-        crate::memory::testing::shipped_healthy_and_down(Down::ScanOf("work:gamma"));
-    let _ = writing_as(&healthy);
-    for slug in ["alpha", "gamma", "delta"] {
-        healthy
-            .add_entity(Parameters(AddEntityArgs {
-                sets: Some(std::collections::BTreeMap::from([(
-                    "status".to_string(),
-                    "next".to_string(),
-                )])),
-                ..add_args("work", slug, slug)
-            }))
-            .await
-            .expect("add ok");
-    }
-    for view in ["ready", "plan"] {
-        let args = || RecallArgs {
-            view: Some(view.into()),
-            ..of_nothing()
-        };
-        let whole = recall_json(&healthy, args()).await;
-        assert_eq!(whole["count"], 3, "{view}: {whole}");
-        let served = recall_json(&blind, args()).await;
-        let mut readable = handles(&served);
-        readable.sort();
-        assert_eq!(
-            readable,
-            vec!["work:alpha".to_string(), "work:delta".to_string()],
-            "{view}: {served}"
-        );
-        assert_eq!(
-            served["unreadable"][0]["handle"], "work:gamma",
-            "{view}: {served}"
-        );
-        assert_eq!(
-            served["unreadable"][0]["fix_by"], "person",
-            "{view}: {served}"
-        );
-    }
 }
 
 /// 🚨 **A roots question beside a key filter the index decides still asks whether

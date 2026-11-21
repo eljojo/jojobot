@@ -45,6 +45,7 @@ pub(super) fn router(state: crate::AppState) -> Router<crate::AppState> {
         state.teachings,
         state.registry,
     )
+    .with_reads(state.reads)
     .on_clock(state.clock);
     route(
         Harness::new(handler),
