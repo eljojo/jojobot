@@ -316,6 +316,13 @@ pub fn refuse_overlay_keys<'a>(
     }
 }
 
+/// **The same refusal for an edit of a claim**: a key it sets and a key it clears
+/// alike, because clearing the overlay's key restores the shipped name without the
+/// screen an edit of the name faces.
+pub fn refuse_overlay_keys_in_patch(patch: &crate::memory::FactPatch) -> Result<(), MemoryError> {
+    refuse_overlay_keys(patch.fields.keys().chain(&patch.clear_fields))
+}
+
 /// **A bag of fields without the overlay's keys.** The overlay is shown through
 /// the record's name and aliases, never as a field a reader could mistake for
 /// the operator's own data.

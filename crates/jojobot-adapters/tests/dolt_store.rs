@@ -8488,6 +8488,20 @@ async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_
             .await,
         Err(MemoryError::InvalidFact(_))
     ));
+    let mut clearing = jojobot_domain::memory::FactPatch::default();
+    clearing.clear_fields.push(OVERLAY_NAME.to_string());
+    assert!(matches!(
+        served
+            .update_fact(&ordinary.address(), clearing.clone(), &caller)
+            .await,
+        Err(MemoryError::InvalidFact(_))
+    ));
+    assert!(matches!(
+        served
+            .update_fact_with_claim(&ordinary.address(), clearing, &caller, sneaking(),)
+            .await,
+        Err(MemoryError::InvalidFact(_))
+    ));
     assert!(matches!(
         served
             .update_fact_with_claim(

@@ -2262,7 +2262,7 @@ impl DoltMemory {
         use jojobot_domain::log::claims::Declined;
         // The one place the fields of an edit and of its companion claim enter an
         // act on the log, for an edit and for a retraction alike.
-        jojobot_domain::memory::owned::refuse_overlay_keys(patch.fields.keys())?;
+        jojobot_domain::memory::owned::refuse_overlay_keys_in_patch(&patch)?;
         if let Some(claim) = &claim {
             jojobot_domain::memory::owned::refuse_overlay_keys(claim.fields.keys())?;
             validate_new_fact_in(&self.own_kinds().await?, claim)?;
@@ -6098,7 +6098,7 @@ impl Memory for DoltMemory {
         patch: FactPatch,
         caller: &EntityId,
     ) -> Result<Guarded<Fact>, MemoryError> {
-        jojobot_domain::memory::owned::refuse_overlay_keys(patch.fields.keys())?;
+        jojobot_domain::memory::owned::refuse_overlay_keys_in_patch(&patch)?;
         if let Some(renewed) = self.renew_lease_in_place(address, &patch).await? {
             return Ok(Guarded::Written(renewed));
         }

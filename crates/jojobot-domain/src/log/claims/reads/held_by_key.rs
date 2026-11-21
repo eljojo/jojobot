@@ -40,15 +40,26 @@ impl State {
     /// the held fold and copied only when a mark of a stored handle has to be
     /// composed to the handle. `None` for a key the thing does not hold.
     pub(super) fn served_value(&self, object: &ObjectId, key: &str) -> Option<Cow<'_, str>> {
-        let value = &self.held_fields.things.get(object)?.keys.get(key)?.value;
+        let held = self
+            .held_fields
+            .things
+            .get(object)
+            .and_then(|held| held.keys.get(key));
+        // **What the build supplies sits beneath what the thing holds**, as the
+        // fields read lays it (rule 498): a key the thing holds nothing under is
+        // served the build's default.
+        let Some(held) = held else {
+            let value = self.supplied_value(object, key)?;
+            return Some(Cow::Owned(self.serve_handles(&value).unwrap_or(value)));
+        };
         if key == crate::session::ROLE_CLAIMED_AT
             && let Some((moment, _)) = self.lease_of(object)
         {
             return Some(Cow::Owned(moment));
         }
-        Some(match self.serve_handles(value) {
+        Some(match self.serve_handles(&held.value) {
             Some(served) => Cow::Owned(served),
-            None => Cow::Borrowed(value.as_str()),
+            None => Cow::Borrowed(held.value.as_str()),
         })
     }
 

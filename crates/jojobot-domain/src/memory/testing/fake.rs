@@ -2933,7 +2933,7 @@ impl Memory for InMemoryMemory {
         caller: &EntityId,
         claim: NewFact,
     ) -> Result<Guarded<(Fact, Fact)>, MemoryError> {
-        crate::memory::owned::refuse_overlay_keys(patch.fields.keys())?;
+        crate::memory::owned::refuse_overlay_keys_in_patch(&patch)?;
         crate::memory::owned::refuse_overlay_keys(claim.fields.keys())?;
         // **One spend for the act**, after its last step.
         let request = crate::request::take();
@@ -4686,7 +4686,7 @@ impl Memory for InMemoryMemory {
         patch: FactPatch,
         caller: &EntityId,
     ) -> Result<Guarded<Fact>, MemoryError> {
-        crate::memory::owned::refuse_overlay_keys(patch.fields.keys())?;
+        crate::memory::owned::refuse_overlay_keys_in_patch(&patch)?;
         let moved = self.moved(address);
         let address = moved.as_ref().unwrap_or(address);
         if let Some(refused) = self.refuses_bookkeeping_patch(address, &patch) {

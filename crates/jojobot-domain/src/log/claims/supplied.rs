@@ -208,6 +208,24 @@ impl State {
             .collect()
     }
 
+    /// **The build's default for one key under a thing**, read from the events the
+    /// way [`State::supplied_fields`] reads them all, for a read that asks one key
+    /// of many things. `None` when the build supplies no value under the key.
+    pub(super) fn supplied_value(&self, subject: &ObjectId, key: &str) -> Option<String> {
+        let supplier = self.supplier(subject)?;
+        let record = defaults_record(&supplier);
+        let write = self
+            .streams
+            .get(&(supplier, KeyId(key.to_string())))?
+            .iter()
+            .rev()
+            .find(|write| write.record == record)?;
+        match &write.write {
+            FieldValue::Set(value) => Some(value.clone()),
+            _ => None,
+        }
+    }
+
     /// **The supply identity under a thing**: the one the boot linked it to, or the
     /// one named for the handle it wears when it was made after the boot.
     fn supplier(&self, subject: &ObjectId) -> Option<ObjectId> {
@@ -575,6 +593,80 @@ mod tests {
         assert_eq!(
             untouched.echoed_defaults("view:loops", &write("cadence")),
             vec!["description".to_string()]
+        );
+    }
+
+    /// **A supplied default is served by every read of a key, not by the read of a
+    /// thing's fields alone** (rule 498): the browse that answers which things hold
+    /// a value, and the ordered head of a key, see the build's value as `fields`
+    /// does, and a value the operator wrote on top wins in all three.
+    #[test]
+    fn a_supplied_default_is_held_by_the_key_queries_as_the_fields_read_serves_it() {
+        use crate::memory::filter::{Direction, Test};
+        use crate::memory::types::ValueType;
+        let (handle, mut supplied) = loops();
+        // A key with a place in the order: text has none.
+        supplied.extend(vec![Provision::field(handle.clone(), "rank", "3")]);
+        let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
+        let identity = import::supply_identity("view:loops");
+        assert_eq!(
+            state
+                .fields(&identity, &state.declared_types())
+                .get("description")
+                .map(String::as_str),
+            Some("cadence"),
+            "the fields read serves the default"
+        );
+        assert_eq!(
+            state.keys_holding("description", &Test::Equals("cadence".into()), None),
+            vec![handle.clone()],
+            "keys_holding finds the thing by the default"
+        );
+        let head = state.ordered_first_k(
+            "rank",
+            ValueType::Number,
+            Direction::Ascending,
+            None,
+            None,
+            5,
+        );
+        assert_eq!(
+            head.head,
+            vec![(handle.clone(), "3".to_string())],
+            "an ordered query places the thing by the default"
+        );
+        // The operator's own write on the key wins in every read.
+        let mut claim = state
+            .record(&defaults_record(&identity))
+            .expect("the defaults record")
+            .claim
+            .clone();
+        claim.content = "Changed the description.".into();
+        claim.label = "f1".into();
+        let record = RecordId(format!("{}/f1", identity.0));
+        state.apply(&event(ClaimEvent::RecordCreated {
+            record: record.clone(),
+            claim,
+        }));
+        let key = KeyId("description".into());
+        let ordinal = state.next_ordinal(&identity, &key);
+        state.apply(&event(ClaimEvent::FieldWritten {
+            record,
+            subject: identity,
+            ordinal,
+            key,
+            class: WriteClass::Sets,
+            write: FieldValue::Set("mine".into()),
+            targets: vec![],
+        }));
+        assert!(
+            state
+                .keys_holding("description", &Test::Equals("cadence".into()), None)
+                .is_empty()
+        );
+        assert_eq!(
+            state.keys_holding("description", &Test::Equals("mine".into()), None),
+            vec![handle]
         );
     }
 

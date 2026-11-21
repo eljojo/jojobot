@@ -285,6 +285,18 @@ async fn the_fold_joins_the_builds_page_and_names_its_defaults_from_the_state() 
             .await
             .is_empty()
     );
+    assert_eq!(
+        folded
+            .keys_holding(
+                "description",
+                &jojobot_domain::memory::filter::Test::Equals("cadence".into()),
+                None,
+            )
+            .await
+            .expect("the browse answers"),
+        vec![handle.clone()],
+        "a supplied default is held by a key query as the fields read serves it"
+    );
     let seen = counted.seen();
     assert_eq!(
         (seen.get("composed_prose"), seen.get("echoed_defaults")),

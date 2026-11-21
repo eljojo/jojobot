@@ -89,6 +89,16 @@ async fn a_claim_edit_or_retraction_cannot_write_the_overlay_keys_against_the_fa
         ),
         "an edit carrying the key in its own fields is refused"
     );
+    let mut clearing = FactPatch::default();
+    clearing.clear_fields.push(owned::OVERLAY_NAME.to_string());
+    assert!(
+        matches!(
+            fake.update_fact(&ordinary.address(), clearing, &caller)
+                .await,
+            Err(MemoryError::InvalidFact(_))
+        ),
+        "an edit that clears the overlay's key is refused: it would restore the shipped name unscreened"
+    );
     assert!(
         matches!(
             fake.update_fact_with_claim(
