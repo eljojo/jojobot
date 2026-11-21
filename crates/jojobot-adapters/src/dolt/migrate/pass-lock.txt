@@ -15,12 +15,9 @@
 # they share a hash.
 #
 # Format: CONSTANT | the name stores record | hash of the driving function
-FORWARDED_LINKS_PASS | forwarded field links repaired | cd801524c854f0c2
-FIELD_LOWERING_PASS | field value lowering | 04f7ee1a212a702e
 UNREADABLE_DUE_PASS | unreadable due day | a7c683d30e4248fc
 OLD_ROLE_CLAIMS_PASS | old role claims | 57767b348d06e1cc
 PASSES | mail mentions | 2171b5815c1f23b6
 PASSES | session mentions | 2171b5815c1f23b6
 PASSES | session bot column | 2171b5815c1f23b6
 PASSES | message sender column | 2171b5815c1f23b6
-FIELD_MARKS_PASS | field value links marked | 04f7ee1a212a702e

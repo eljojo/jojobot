@@ -815,25 +815,13 @@ mod tests {
     /// finding says to rename, or to update the lock and say why.
     #[test]
     fn editing_a_pass_without_renaming_it_is_refused() {
-        let site = "report.settled = true;";
-        // The edit starts at the forwarded-links pass and changes the first
-        // match after it, which is inside that pass's own function.
-        let at = MEMORY_SOURCE
-            .find("pub async fn migrate_forwarded_links")
-            .expect("the pass's function");
-        let edited = format!(
-            "{}{}",
-            &MEMORY_SOURCE[..at],
-            MEMORY_SOURCE[at..].replacen(site, "report.settled = false;", 1)
-        );
-        assert_ne!(edited, MEMORY_SOURCE, "the edit reached the source");
-        let findings = pass_findings(&[&edited, STORE_SOURCE, LINK_RULE_SOURCE], PASS_LOCK);
+        let before = "const SOME_PASS: &str = \"some pass\";\nfn run() {\n    if done(SOME_PASS) { report.settled = true; }\n}\n";
+        let after = before.replacen("report.settled = true;", "report.settled = false;", 1);
+        assert_ne!(after, before, "the edit reached the source");
+        let lock = format!("{}\n", passes_in(before).expect("readable")[0].lock_line());
+        let findings = pass_findings(&[&after], &lock);
         assert_eq!(findings.len(), 1, "{findings:?}");
-        assert!(
-            findings[0].contains("FORWARDED_LINKS_PASS"),
-            "{}",
-            findings[0]
-        );
+        assert!(findings[0].contains("SOME_PASS"), "{}", findings[0]);
         assert!(
             findings[0].contains("Give it a new name"),
             "{}",
@@ -846,20 +834,15 @@ mod tests {
     /// pass.**
     #[test]
     fn a_comment_or_spacing_in_a_pass_is_not_a_change() {
-        let at = MEMORY_SOURCE
-            .find("pub async fn migrate_forwarded_links")
-            .expect("the pass's function");
-        let edited = format!(
-            "{}{}",
-            &MEMORY_SOURCE[..at],
-            MEMORY_SOURCE[at..].replacen(
-                "let mut report = ForwardedLinkReport::default();",
-                "// A comment that was not there.\n        let mut report =   ForwardedLinkReport::default();",
-                1
-            )
+        let before = "const SOME_PASS: &str = \"some pass\";\nfn run() {\n    let mut report = Report::default();\n    if done(SOME_PASS) {}\n}\n";
+        let after = before.replacen(
+            "let mut report = Report::default();",
+            "// A comment that was not there.\n    let mut report =   Report::default();",
+            1,
         );
-        assert_ne!(edited, MEMORY_SOURCE, "the edit reached the source");
-        let findings = pass_findings(&[&edited, STORE_SOURCE, LINK_RULE_SOURCE], PASS_LOCK);
+        assert_ne!(after, before, "the edit reached the source");
+        let lock = format!("{}\n", passes_in(before).expect("readable")[0].lock_line());
+        let findings = pass_findings(&[&after], &lock);
         assert!(findings.is_empty(), "{findings:?}");
     }
 

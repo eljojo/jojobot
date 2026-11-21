@@ -1070,7 +1070,7 @@ const PASSES: [&str; 4] = [
 ];
 
 mod store_passes;
-pub(crate) use store_passes::{finish_pass, finished_passes, finished_passes_checked};
+pub(crate) use store_passes::{finish_pass, finished_passes};
 
 /// **A pass's outcome, with its marker written when the pass finished.**
 /// `Ran` means every row was examined and none failed; anything else leaves the

@@ -178,64 +178,6 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
     world.server.stop().await;
 }
 
-/// **A boot row repair never emits**, even run as a job of the writer. An early
-/// emission would make the claims import skip, because it runs only while the log
-/// holds no claims event, and the history would be lost. The pass here gives a row
-/// to a handle that has claims filed under it and no row, through the same row
-/// writer the entity writers use, and the log must still hold no claims member.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_boot_row_repair_emits_no_claims_event() {
-    let mut world = world("entity-events-repair").await;
-    let handle = "topic:contract-docket";
-    sqlx::query("INSERT INTO supplied_handle (handle) VALUES (?)")
-        .bind(handle)
-        .execute(&world.store)
-        .await
-        .expect("the handle was once supplied by a build");
-    sqlx::query(
-        "INSERT INTO fact (entity, id, content, details, provenance, standing, status, \
-         recorded_at, edge_shape, edge_object, event_kind, derived_from, derived_from_id, \
-         inserted_at, stale_after, happened_at, happened_through) \
-         VALUES (?, 'f1', 'filed under a handle with no row', NULL, 'testimony', 'settled', \
-         'active', '2026-10-08', NULL, NULL, NULL, NULL, NULL, '2026-10-08T14:02:10Z', NULL, \
-         NULL, NULL)",
-    )
-    .bind(handle)
-    .execute(&world.store)
-    .await
-    .expect("a claim filed under the handle");
-    // **Asked inside the job**, because a pass commits natively and never seals
-    // what it emitted: a pass that emitted would leave its events pending in the
-    // job's context, where the log cannot show them.
-    let (report, pending) = {
-        let memory = world.memory.clone();
-        world
-            .job(async move {
-                let report = memory.adopt_handles_without_a_row().await;
-                (report, crate::writer::sql::take_emitted())
-            })
-            .await
-    };
-    assert_eq!(
-        report.expect("the pass runs").adopted,
-        vec![id(handle)],
-        "the pass did its work"
-    );
-    assert!(pending.is_empty(), "the pass emitted: {pending:?}");
-    let members: usize = world
-        .writer
-        .shared_log(&world.store)
-        .read_from(jojobot_domain::log::Position(1), 100)
-        .await
-        .expect("the log reads")
-        .iter()
-        .map(|batch| batch.members().len())
-        .sum();
-    assert_eq!(members, 0, "the repair put nothing in the log");
-    world.writer.drain().await;
-    world.server.stop().await;
-}
-
 /// **A rename retires the old spelling and binds the new one**, and the object is
 /// the same one under both.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

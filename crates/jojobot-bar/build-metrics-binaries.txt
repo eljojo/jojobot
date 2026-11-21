@@ -123,7 +123,6 @@ test-kind_set
 test-known_reds
 test-ledger
 test-link_rule_on
-test-link_rule_text_values
 test-lint_runs_whatever_the_tests_say
 test-lock_query_harness
 test-locked_build

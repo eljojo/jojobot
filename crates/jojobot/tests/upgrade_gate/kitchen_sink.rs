@@ -454,40 +454,6 @@ async fn note_ledger(pool: &sqlx::MySqlPool) {
     assert_eq!(messages, 0);
 }
 
-// LEGACY_ROW(unmarked-field-link): work:q-gate-binary-coverage
-async fn unmarked_link(pool: &sqlx::MySqlPool) {
-    let target = badge(pool, "bot:assistant").await;
-    // The preceding rule stored a bare badge under a declared reference key.
-    field(pool, "ksnote", "reports_to", &target, "sets").await;
-    sqlx::query(
-        "INSERT INTO field_link (entity, `key`, ordinal, target)
-                 VALUES ('ksnote', 'reports_to', 1, ?)",
-    )
-    .bind(&target)
-    .execute(pool)
-    .await
-    .expect("the preceding rule's link row");
-    field(pool, "kstau1", "marked_control", "@#ksheir", "sets").await;
-    sqlx::query(
-        "INSERT INTO field_link (entity, `key`, ordinal, target)
-                 VALUES ('kstau1', 'marked_control', 1, 'ksheir')",
-    )
-    .execute(pool)
-    .await
-    .expect("the already marked control");
-    sqlx::query("DELETE FROM store_pass WHERE name = 'field value links marked'")
-        .execute(pool)
-        .await
-        .expect("the old store has not run the marking");
-    sqlx::query(
-        "INSERT IGNORE INTO store_pass (name, finished_at)
-                 VALUES ('field value lowering', '2026-10-08T14:02:10Z')",
-    )
-    .execute(pool)
-    .await
-    .expect("the preceding pass had finished");
-}
-
 async fn prepared(label: &str) -> Planted {
     let restored = restore_the_fixture(label).await;
     let holder = std::fs::read_to_string(format!("{}/role_holder.txt", fixture_dir()))
@@ -511,7 +477,6 @@ async fn prepared(label: &str) -> Planted {
     let tail_before = lease_tail(pool, &old).await;
     rewritten_list(pool).await;
     note_ledger(pool).await;
-    unmarked_link(pool).await;
     store.stop().await;
     Planted {
         restored,
@@ -802,39 +767,6 @@ async fn the_kitchen_sink_boots_once_and_reads_every_tolerated_shape() {
                 .map(str::trim)
                 .any(|id| id == HELD_NOTE),
     ));
-    let bot_key = badge(store.pool(), "bot:assistant").await;
-    let marked: String = sqlx::query_scalar(
-        "SELECT value FROM field_write
-        WHERE entity = 'ksnote' AND `key` = 'reports_to'",
-    )
-    .fetch_one(store.pool())
-    .await
-    .expect("the old bare badge after marking");
-    let mark_links: Vec<String> = sqlx::query_scalar(
-        "SELECT target FROM field_link
-        WHERE entity = 'ksnote' AND `key` = 'reports_to'",
-    )
-    .fetch_all(store.pool())
-    .await
-    .expect("the marking's link row");
-    let control: String = sqlx::query_scalar(
-        "SELECT value FROM field_write
-        WHERE entity = 'kstau1' AND `key` = 'marked_control'",
-    )
-    .fetch_one(store.pool())
-    .await
-    .expect("the marked control");
-    let passes: Vec<String> = sqlx::query_scalar("SELECT name FROM store_pass")
-        .fetch_all(store.pool())
-        .await
-        .expect("the finished pass markers");
-    results.push((
-        "unmarked-field-link",
-        marked == jojobot_domain::memory::marked_stored_handle(&bot_key)
-            && mark_links == [bot_key]
-            && control == "@#ksheir"
-            && passes.iter().any(|p| p == "field value links marked"),
-    ));
     store.stop().await;
     for (case, okay) in &results {
         eprintln!(
@@ -842,7 +774,7 @@ async fn the_kitchen_sink_boots_once_and_reads_every_tolerated_shape() {
             if *okay { "GREEN" } else { "RED" }
         );
     }
-    assert_eq!(results.len(), 11, "every tolerated family was observed");
+    assert_eq!(results.len(), 10, "every tolerated family was observed");
     assert!(
         results.iter().all(|(_, okay)| *okay),
         "kitchen-sink observations: {results:?}; boot role fields: waiting={}, expected moment={old}; \
