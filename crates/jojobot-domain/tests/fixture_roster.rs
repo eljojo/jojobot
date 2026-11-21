@@ -140,7 +140,6 @@ const EXEMPT: &[(&str, &str)] = &[
     ("place:bet", NEAR_MISS),
     ("person:upgrade-fixture-person", RECORDED),
     ("place:upgrade-fixture-place", RECORDED),
-    ("person:pointer-migration-subject", RECORDED),
     ("place:wonder-lane", PUSHED_MESSAGE),
     ("place:wonder-road", PUSHED_MESSAGE),
 ];
