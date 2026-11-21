@@ -53,15 +53,21 @@ impl State {
         // **What the build supplies sits beneath what the thing holds**, as the
         // fields read lays it (rule 498): a key the thing holds nothing under is
         // served the build's default.
-        let Some(held) = held else {
-            let value = self.supplied_value(object, key)?;
-            return Some(Cow::Owned(self.serve_handles(&value).unwrap_or(value)));
+        let supplied = match held {
+            Some(_) => None,
+            None => Some(self.supplied_value(object, key)?),
         };
+        // **A renewal is served over the value beneath it**, the build's default
+        // included, as the fields read lays it.
         if key == crate::session::ROLE_CLAIMED_AT
             && let Some((moment, _)) = self.lease_of(object)
         {
             return Some(Cow::Owned(moment));
         }
+        let Some(held) = held else {
+            let value = supplied?;
+            return Some(Cow::Owned(self.serve_handles(&value).unwrap_or(value)));
+        };
         Some(match self.serve_handles(&held.value) {
             Some(served) => Cow::Owned(served),
             None => Cow::Borrowed(held.value.as_str()),

@@ -53,7 +53,21 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
     }
     let addresses: BTreeSet<_> = supplied.addresses().cloned().collect();
     let mut current: BTreeSet<ObjectId> = BTreeSet::new();
-    let mut targets: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+    // The thing each supplied handle names once the batch is bound, and so the
+    // identity each thing is linked to.
+    let mut links: BTreeMap<ObjectId, (ObjectId, String)> = BTreeMap::new();
+    for address in &addresses {
+        let first = supplied
+            .records_with_first_handles()
+            .find(|(entity, _)| entity.id == *address)
+            .map_or(address.as_str(), |(_, first)| first);
+        if let Some(target) = held.resolve(address.as_str()) {
+            links.insert(
+                target.clone(),
+                (import::supply_identity(first), address.to_string()),
+            );
+        }
+    }
     for address in addresses {
         let first = supplied
             .records_with_first_handles()
@@ -99,6 +113,7 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
                 .as_ref()
                 .and_then(|id| held.resolve(id.as_str()).cloned());
         }
+        set_link(&mut body.metadata, links.get(&identity));
         if held.object(&identity).is_none() {
             events.push(event(ClaimEvent::ObjectCreated {
                 object: identity.clone(),
@@ -185,55 +200,46 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
                 }));
             }
         }
-        if let Some(target) = target {
-            targets.insert(identity.clone(), target.clone());
-            let mut target_body = if target == identity {
-                body
-            } else {
-                held.object(&target).expect("a resolved target").clone()
-            };
-            if target_body.metadata.get(SUPPLIED_BY) != Some(&identity.0)
-                || target_body.metadata.get(SUPPLIED_AT).map(String::as_str)
-                    != Some(address.as_str())
-            {
-                target_body
-                    .metadata
-                    .insert(SUPPLIED_BY.into(), identity.0.clone());
-                target_body
-                    .metadata
-                    .insert(SUPPLIED_AT.into(), address.to_string());
-                events.push(event(ClaimEvent::ObjectRevised {
-                    object: target,
-                    body: target_body,
-                }));
-            }
-        }
     }
-    events.extend(unlink_what_the_build_supplies_elsewhere(&held, &targets));
+    events.extend(link_the_rows(&held, &links));
     events.extend(retire_what_the_build_dropped(&held, &current, day));
     events
 }
 
-/// **A row linked to a supply identity whose supplied handle is now another
-/// thing's loses the link.** Otherwise a row that wore the old handle, left it and
-/// came back would serve what the build supplies at a handle it no longer
-/// supplies there.
-fn unlink_what_the_build_supplies_elsewhere(
+/// **The link a thing holds to the supply identity that supplies it**, set or
+/// taken off.
+fn set_link(metadata: &mut BTreeMap<String, String>, link: Option<&(ObjectId, String)>) {
+    match link {
+        Some((identity, address)) => {
+            metadata.insert(SUPPLIED_BY.into(), identity.0.clone());
+            metadata.insert(SUPPLIED_AT.into(), address.clone());
+        }
+        None => {
+            metadata.remove(SUPPLIED_BY);
+            metadata.remove(SUPPLIED_AT);
+        }
+    }
+}
+
+/// **Every row's link, decided once from the final supply** (rule 498): a row
+/// holds the link to the identity that supplies the handle it wears and none
+/// otherwise, so a row that left a handle, came back to it, or wears a handle the
+/// build stopped supplying serves nothing the build does not supply there. The
+/// identities are decided with their own bodies, so no row is revised twice.
+fn link_the_rows(
     held: &State,
-    targets: &BTreeMap<ObjectId, ObjectId>,
+    links: &BTreeMap<ObjectId, (ObjectId, String)>,
 ) -> Vec<Event<ClaimEvent>> {
     held.objects
         .iter()
+        .filter(|(object, _)| !object.0.starts_with(import::SUPPLY_PREFIX))
         .filter_map(|(object, body)| {
-            let by = ObjectId(body.metadata.get(SUPPLIED_BY)?.clone());
-            let supplied_to = targets.get(&by)?;
-            (supplied_to != object).then(|| {
-                let mut body = body.clone();
-                body.metadata.remove(SUPPLIED_BY);
-                body.metadata.remove(SUPPLIED_AT);
+            let mut linked = body.clone();
+            set_link(&mut linked.metadata, links.get(object));
+            (linked != *body).then(|| {
                 event(ClaimEvent::ObjectRevised {
                     object: object.clone(),
-                    body,
+                    body: linked,
                 })
             })
         })
@@ -332,6 +338,7 @@ fn retire_what_the_build_dropped(
             body.aliases = served.aliases;
         }
         body.metadata.insert(RETIRED.into(), "1".into());
+        set_link(&mut body.metadata, None);
         // An ordinary thing carries a document id, which a rename needs; a `/`
         // is no badge, so the identity's own text is spelled without it.
         body.metadata
@@ -341,17 +348,6 @@ fn retire_what_the_build_dropped(
             object: identity.clone(),
             body,
         }));
-        let record = defaults_record(&identity);
-        if let Some(old) = held.record(&record) {
-            let mut claim = old.claim.clone();
-            claim.content = String::new();
-            if old.claim != claim {
-                events.push(event(ClaimEvent::RecordRevised {
-                    record: record.clone(),
-                    claim,
-                }));
-            }
-        }
         // The overlay now lives in the name and aliases above, so it is taken off
         // the claim that holds it: the defaults record cannot clear it, and a
         // stale overlay would return over a later edit when the handle comes back.
@@ -380,19 +376,37 @@ fn retire_what_the_build_dropped(
                 targets: vec![],
             }));
         }
-        // The build's own keys are cleared.
-        for key in held.defaults_fields(&identity).into_keys() {
-            let key = KeyId(key);
-            events.push(event(ClaimEvent::FieldWritten {
+        events.extend(clear_what_the_build_supplied(held, &identity));
+    }
+    events
+}
+
+/// **The build's page and defaults taken off a supply identity it no longer
+/// supplies**, so no read through a link or a handle serves them.
+fn clear_what_the_build_supplied(held: &State, identity: &ObjectId) -> Vec<Event<ClaimEvent>> {
+    let mut events = Vec::new();
+    let record = defaults_record(identity);
+    if let Some(old) = held.record(&record) {
+        let mut claim = old.claim.clone();
+        claim.content = String::new();
+        if old.claim != claim {
+            events.push(event(ClaimEvent::RecordRevised {
                 record: record.clone(),
-                subject: identity.clone(),
-                ordinal: held.next_ordinal(&identity, &key),
-                key,
-                class: WriteClass::Own,
-                write: FieldValue::Clear,
-                targets: vec![],
+                claim,
             }));
         }
+    }
+    for key in held.defaults_fields(identity).into_keys() {
+        let key = KeyId(key);
+        events.push(event(ClaimEvent::FieldWritten {
+            record: record.clone(),
+            subject: identity.clone(),
+            ordinal: held.next_ordinal(identity, &key),
+            key,
+            class: WriteClass::Own,
+            write: FieldValue::Clear,
+            targets: vec![],
+        }));
     }
     events
 }
@@ -1386,6 +1400,159 @@ mod tests {
             "the build supplies nothing at view:loops now"
         );
         assert_eq!(state.composed_prose("view:loops", "Own."), "Own.");
+    }
+
+    fn stored_row_at(state: &mut State, key: &str, handle: &EntityId) -> ObjectId {
+        use crate::log::claims::tests::{body, object};
+        let row = object(key);
+        for payload in [
+            ClaimEvent::ObjectCreated {
+                object: row.clone(),
+                body: body("view", "Mine"),
+            },
+            ClaimEvent::AddressBound {
+                object: row.clone(),
+                address: handle.to_string(),
+            },
+        ] {
+            state.apply(&event(payload));
+        }
+        row
+    }
+
+    /// **A stored row at a supplied handle serves nothing of a build that stops
+    /// supplying it** (rule 508), and serves it again when the build returns.
+    #[test]
+    fn a_stored_row_serves_nothing_of_a_supply_the_build_drops() {
+        let (handle, _) = loops();
+        let supplied = Provisions::new(vec![
+            Provision::prose(handle.clone(), "Cadence."),
+            Provision::field(handle.clone(), "rank", "3"),
+        ]);
+        let mut state = State::default();
+        let row = stored_row_at(&mut state, "k-loops", &handle);
+        boot(&mut state, &supplied, the_day());
+        assert_eq!(
+            state
+                .fields(&row, &state.declared_types())
+                .get("rank")
+                .map(String::as_str),
+            Some("3")
+        );
+        boot(
+            &mut state,
+            &Provisions::default(),
+            jiff::civil::date(2026, 4, 2),
+        );
+        assert!(
+            !state
+                .fields(&row, &state.declared_types())
+                .contains_key("rank"),
+            "the dropped default is not served"
+        );
+        assert_eq!(state.composed_prose("view:loops", "Own."), "Own.");
+        assert!(
+            reconcile(
+                &state,
+                &Provisions::default(),
+                jiff::civil::date(2026, 4, 3)
+            )
+            .is_empty(),
+            "a second boot appends nothing"
+        );
+        boot(&mut state, &supplied, jiff::civil::date(2026, 4, 4));
+        assert_eq!(
+            state
+                .fields(&row, &state.declared_types())
+                .get("rank")
+                .map(String::as_str),
+            Some("3"),
+            "a build that supplies it again is served again"
+        );
+    }
+
+    /// **A row's link is decided once from the final supply**, so the order of the
+    /// identities cannot matter: one identity leaves a handle a stored row wears
+    /// while another starts supplying it, and the row is linked to the new one.
+    #[test]
+    fn a_handle_passed_between_identities_links_its_row_to_the_new_one() {
+        use crate::memory::{Entity, EntityKind};
+        let record = |handle: &str, page: &str, first: Option<&str>| {
+            let entity = Entity {
+                id: EntityId(handle.into()),
+                kind: EntityKind::VIEW,
+                name: handle.into(),
+                source: "shipped".into(),
+                aliases: vec![],
+                folded_names: vec![],
+                parent: None,
+                boot: Default::default(),
+                badge: None,
+                archived: None,
+                merged_into: None,
+                crm: None,
+            };
+            let mut provision = Provision::record(entity, BTreeMap::new());
+            if let Some(first) = first {
+                provision = provision.first_supplied_as(first);
+            }
+            vec![provision, Provision::prose(EntityId(handle.into()), page)]
+        };
+        let before = Provisions::new(record("view:loops", "Old page.", Some("view:my-week")));
+        let mut now = record("view:rounds", "Old page.", Some("view:my-week"));
+        now.extend(record("view:loops", "New page.", None));
+        let after = Provisions::new(now);
+        let mut state = State::default();
+        stored_row_at(&mut state, "k-loops", &EntityId("view:loops".into()));
+        boot(&mut state, &before, the_day());
+        boot(&mut state, &after, jiff::civil::date(2026, 4, 2));
+        assert!(
+            state
+                .composed_prose("view:loops", "")
+                .starts_with("New page."),
+            "the row serves the identity that supplies its handle now: {:?}",
+            state.composed_prose("view:loops", "")
+        );
+        assert!(
+            reconcile(&state, &after, jiff::civil::date(2026, 4, 3)).is_empty(),
+            "a second reconcile appends nothing"
+        );
+    }
+
+    /// **A supplied default of the lease moment gives way to the renewal in a key
+    /// query as it does in the fields read.**
+    #[test]
+    fn a_key_query_serves_the_renewal_over_a_supplied_lease_moment() {
+        use crate::memory::filter::Test;
+        let (handle, _) = loops();
+        // A stored row at the handle holds no claimed_at of its own: the build's
+        // default is all it has beneath the renewal.
+        let supplied = Provisions::new(vec![Provision::field(
+            handle.clone(),
+            crate::session::ROLE_CLAIMED_AT,
+            "2026-04-01T00:00:00Z",
+        )]);
+        let mut state = State::default();
+        let row = stored_row_at(&mut state, "k-loops", &handle);
+        boot(&mut state, &supplied, the_day());
+        let kept: jiff::Timestamp = "2026-04-05T10:00:00Z".parse().expect("a moment");
+        assert!(state.note_lease(handle.as_str(), "2026-04-05T10:00:00Z", kept, None));
+        assert_eq!(
+            state
+                .fields(&row, &state.declared_types())
+                .get(crate::session::ROLE_CLAIMED_AT)
+                .map(String::as_str),
+            Some("2026-04-05T10:00:00Z"),
+            "the fields read serves the renewal"
+        );
+        assert_eq!(
+            state.keys_holding(
+                crate::session::ROLE_CLAIMED_AT,
+                &Test::Equals("2026-04-05T10:00:00Z".into()),
+                None
+            ),
+            vec![handle]
+        );
     }
 
     /// **A dropped record is an ordinary thing a rename moves** (rule 508): the
