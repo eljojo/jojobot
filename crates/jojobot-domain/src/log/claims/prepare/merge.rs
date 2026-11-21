@@ -84,8 +84,19 @@ impl ServedWrite for HeldWrite {
     }
 }
 
+/// **Where the folded sections or entries go, and which entry each tick names.**
+type Placement = (
+    Vec<memory::document::Relocated>,
+    Vec<memory::entries::TickMoved>,
+);
+
 /// **Where each claim and each key write goes**, worked out from the State.
-fn plan_of(state: &State, folded: &ObjectId, survivor: &ObjectId) -> MergePlan {
+fn plan_of(
+    state: &State,
+    folded: &ObjectId,
+    survivor: &ObjectId,
+    placement: Option<&Placement>,
+) -> MergePlan {
     let mut moving: Vec<(RecordId, FactId)> = state
         .records_homed_on(folded)
         .into_iter()
@@ -124,7 +135,47 @@ fn plan_of(state: &State, folded: &ObjectId, survivor: &ObjectId) -> MergePlan {
             })
             .collect()
     };
-    let writes: Vec<MovedWrite> = emit::placements(held(folded), held(survivor), &claims)
+    // **The writes the placement appends belong to the plan**: each section or entry
+    // the merge places is written its new order (and the heading it continues, and
+    // the entry a tick names) on the duplicate before the merge event, and each is
+    // newer than every write the State holds. They are placed among the survivor's
+    // writes with the rest, so the order a section is served in does not depend on
+    // which write came first.
+    let mut folded_writes = held(folded);
+    if let Some((placed, ticks)) = placement {
+        let record_of: std::collections::HashMap<&str, &RecordId> = minted
+            .iter()
+            .map(|(record, was, _)| (was.0.as_str(), record))
+            .collect();
+        let mut top: BTreeMap<String, i64> = BTreeMap::new();
+        for write in &folded_writes {
+            let at = top.entry(write.key.clone()).or_default();
+            *at = (*at).max(write.ordinal);
+        }
+        let mut append = |fact: &FactId, key: &str| {
+            if let Some(record) = record_of.get(fact.0.as_str()) {
+                let ordinal = top.entry(key.to_string()).or_default();
+                *ordinal += 1;
+                folded_writes.push(HeldWrite {
+                    record: (*record).clone(),
+                    key: key.to_string(),
+                    ordinal: *ordinal,
+                    at: Some(jiff::Timestamp::MAX),
+                    fact: fact.0.clone(),
+                });
+            }
+        };
+        for tick in ticks {
+            append(&tick.fact, memory::entries::TICK_ENTRY);
+        }
+        for place in placed {
+            append(&place.fact, memory::document::ORDER);
+            if place.continues.is_some() {
+                append(&place.fact, memory::document::CONTINUES);
+            }
+        }
+    }
+    let writes: Vec<MovedWrite> = emit::placements(folded_writes, held(survivor), &claims)
         .into_iter()
         .map(|placed| MovedWrite {
             record: placed.write.record,
@@ -165,13 +216,7 @@ fn place_the_folded_records(
     declared: &[DeclaredType],
     plan: &MergePlan,
     folded_handle: &EntityId,
-) -> Result<
-    (
-        Vec<memory::document::Relocated>,
-        Vec<memory::entries::TickMoved>,
-    ),
-    MemoryError,
-> {
+) -> Result<Placement, MemoryError> {
     if !memory::entries::places_its_records(folded_handle.kind()) {
         return Ok((Vec::new(), Vec::new()));
     }
@@ -266,10 +311,22 @@ pub fn prepare_merge(
         },
     )
     .map_err(Declined::Refused)?;
-    let mut plan = plan_of(state, &folded_object, &survivor_object);
-    refuses_what_the_merge_leaves(state, declared, &plan).map_err(Declined::Refused)?;
-    (plan.placed, plan.ticks) =
-        place_the_folded_records(state, declared, &plan, folded).map_err(Declined::Refused)?;
+    // **The place of the folded records is decided before the writes are placed**, and
+    // refused only after the merge has been judged: a merge that breaks a rule is
+    // told that rule and not the place of a section.
+    let first = plan_of(state, &folded_object, &survivor_object, None);
+    let placement = place_the_folded_records(state, declared, &first, folded);
+    // The merge is judged over the State its event leaves, and the writes the
+    // placement appends are not in that State yet.
+    refuses_what_the_merge_leaves(state, declared, &first).map_err(Declined::Refused)?;
+    let (placed, ticks) = placement.map_err(Declined::Refused)?;
+    let mut plan = plan_of(
+        state,
+        &folded_object,
+        &survivor_object,
+        Some(&(placed.clone(), ticks.clone())),
+    );
+    (plan.placed, plan.ticks) = (placed, ticks);
     Ok(plan)
 }
 

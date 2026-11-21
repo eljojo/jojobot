@@ -393,6 +393,90 @@ fn a_number_taken_back_before_a_stamped_merge_stays_issued_on_the_survivor() {
     assert_eq!(served.next(), 10, "the read: 9 was issued and taken back");
 }
 
+/// **The sections of a merged document are served in the order the merge placed
+/// them**: the survivor holds two sections written earlier, the duplicate one
+/// section written later, and the merge appends the duplicate's new order as a write
+/// after the merge's plan was made. The plan names that write, so the served order
+/// is the survivor's two sections and then the duplicate's, whichever write the
+/// stream held first.
+#[test]
+fn a_placed_section_is_served_after_the_survivors_last_once_a_stamped_merge_has_landed() {
+    use crate::memory::document::{ORDER, placed_in_order};
+    crate::memory::kinds::load_shipped();
+    let document = |slug: &str| {
+        let id = format!("document:{slug}");
+        vec![
+            ClaimEvent::ObjectCreated {
+                object: object(&id),
+                body: body("document", &id),
+            },
+            ClaimEvent::AddressBound {
+                object: object(&id),
+                address: id,
+            },
+        ]
+    };
+    let section = |record: &str, label: &str, home: &str, order: &str| {
+        vec![
+            created(record, claim(label, home, "section", 1)),
+            write(record, home, ORDER, 1, order),
+        ]
+    };
+    let mut events = [document("alpha"), document("beta")].concat();
+    events.extend(section("r-b1", "f1", "document:beta", "3"));
+    events.extend(section("r-b2", "f2", "document:beta", "5"));
+    events.extend(section("r-a1", "f1", "document:alpha", "4"));
+    let mut state = State::default();
+    let next = apply_stamped(&mut state, &events, 0);
+    let plan = prepare_merge(
+        &state,
+        &[],
+        &MergeRequest {
+            folded: EntityId("document:alpha".into()),
+            survivor: EntityId("document:beta".into()),
+            reason: None,
+            day: date(2026, 4, 10),
+            caller: EntityId("bot:alpha".into()),
+        },
+    )
+    .expect("the merge lands");
+    assert_eq!(
+        plan.placed.len(),
+        1,
+        "the duplicate's one section is placed"
+    );
+    // The store appends the placement before it appends the merge event.
+    let at = apply_stamped(
+        &mut state,
+        &[write(
+            "r-a1",
+            "document:alpha",
+            ORDER,
+            2,
+            &plan.placed[0].order,
+        )],
+        next + 50,
+    );
+    apply_stamped(
+        &mut state,
+        &[ClaimEvent::ObjectsMerged {
+            folded: plan.folded,
+            survivor: plan.survivor,
+            records: plan.records,
+            writes: plan.writes,
+        }],
+        at + 50,
+    );
+    let scan = state
+        .document_scan(&object("document:beta"), &[])
+        .expect("the survivor is a document");
+    let served: Vec<String> = placed_in_order(&scan.facts)
+        .iter()
+        .map(|fact| fact.id.0.clone())
+        .collect();
+    assert_eq!(served, ["f1", "f2", "f3"], "the placed section comes last");
+}
+
 /// **A collection the merge folds is its own scope even when an ancestor numbers by
 /// the same key**: the duplicate and the survivor sit under one root that numbers by
 /// `num`, the duplicate numbers a member and the survivor numbers nothing. The root
