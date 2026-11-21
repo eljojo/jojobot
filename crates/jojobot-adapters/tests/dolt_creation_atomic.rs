@@ -139,3 +139,49 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
         "the first claim the call returned is stored on the new thing: {stored:?}"
     );
 }
+
+/// **A first claim is stored as every claim is, whether or not the call carries a
+/// job**: its content trimmed and blank details dropped, the same bytes the call
+/// returns and a later read serves.
+#[tokio::test]
+async fn a_first_claim_under_a_job_is_stored_trimmed_as_without_one() {
+    let scratch = Scratch::new("creation-trimmed");
+    let server = Dolt::start(&scratch.0, free_port())
+        .await
+        .expect("the store comes up");
+    let pool = migrated_database(&server, "creationtrimmed")
+        .await
+        .expect("a database of its own");
+    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    jojobot_domain::memory::kinds::seed(&memory)
+        .await
+        .expect("the kinds are seeded");
+    let theta = EntityId("work:theta".to_string());
+    let mut claim = NewFact::about(theta.clone(), "  alpha  ", date(2026, 10, 7));
+    claim.provenance = Provenance::Testimony;
+    claim.details = Some("   ".to_string());
+    let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
+        "jojobot".into(),
+    ));
+    let (_, made) = Box::pin(jojobot_domain::log::claims::job::within(job, async {
+        memory
+            .add_entity_with_first_claim(
+                NewEntity::new(theta.clone(), "Theta", "contract-fixture"),
+                claim,
+            )
+            .await
+            .expect("the call is allowed")
+            .written()
+            .expect("nothing collides with it")
+    }))
+    .await;
+    assert_eq!(made.content, "alpha", "the claim the call returns");
+    assert_eq!(made.details, None, "blank details are dropped");
+    let stored = memory.recall(&theta).await.expect("the claim reads back");
+    assert!(
+        stored
+            .iter()
+            .any(|fact| fact.id == made.id && fact.content == "alpha" && fact.details.is_none()),
+        "the stored claim is trimmed: {stored:?}"
+    );
+}

@@ -164,6 +164,14 @@ impl DoltMemory {
             };
             let mut landed = None;
             for (at, record) in std::iter::once(first).chain(also).enumerate() {
+                // **Stored as every claim is**: edge whitespace in the content
+                // dropped and blank details gone, whether or not the call carries a
+                // job (the one function `capture_in` normalizes with).
+                let record = &NewFact {
+                    content: jojobot_domain::memory::normalize_content(&record.content),
+                    details: jojobot_domain::memory::normalize_details(record.details.as_deref()),
+                    ..record.clone()
+                };
                 let under = if at == 0 { job } else { &engine };
                 let admitted =
                     match crate::claims_capture::admit_fact(seam, record, under, self.clock.now())
