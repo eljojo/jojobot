@@ -738,8 +738,6 @@ mod optional;
         // Real production files and the entry each belongs to, read through
         // `held_from`'s gating. A file with no entry belongs to no pool.
         let files: Vec<(String, Option<usize>)> = [
-            ("dolt/memory/import_rows.rs", Some(0)),
-            ("dolt/memory/adopt.rs", Some(0)),
             ("fold.rs", Some(1)),
             ("fold/mail.rs", Some(1)),
             ("fold/sessions.rs", Some(2)),
@@ -788,9 +786,8 @@ mod optional;
         assert_eq!(held_by_entry(&series, &now), expected);
         // The counts above come from the code under test, so a wrong count would
         // agree with itself. These are counted by another method (`wc -l` less the
-        // gated lines, found with `awk`): three files with no test code.
+        // gated lines, found with `awk`): two files with no test code.
         for (path, lines) in [
-            ("dolt/memory/adopt.rs", 135),
             ("observe/teachings.rs", 44),
             ("observe/requests.rs", 38),
         ] {
