@@ -2655,3 +2655,37 @@ fn a_supplied_record_at_a_kind_handle_leaves_the_kind_object_its_own_identity() 
         );
     }
 }
+
+/// **A number a member was given after its collection began to number stays issued
+/// when the member's key sorts before the collection's.** The store reads key writes
+/// by the key of the thing they are on, so the member's write is read first; it is
+/// told in the order the writes happened, which puts the collection's `numbers_by`
+/// first. The number was taken back, and the collection issued it.
+#[test]
+fn a_number_taken_back_by_a_member_that_sorts_before_its_collection_stays_issued() {
+    let mut member = entity("a-member", "person:marge");
+    member.parent = Some(object("z-collection"));
+    let mut numbered = set("a-member", "num", 1, "4", "f1", Some(1));
+    numbered.written_at = at(20);
+    let mut founding = set("z-collection", "numbers_by", 1, "num", "f1", Some(1));
+    founding.written_at = at(10);
+    let rows = Rows {
+        entities: vec![member, entity("z-collection", "person:homer")],
+        facts: vec![
+            with_status(
+                fact("a-member", "f1", vec![write_of(1, "n", None, 1)]),
+                FactStatus::Archived,
+            ),
+            fact("z-collection", "f1", vec![write_of(1, "c", None, 1)]),
+        ],
+        field_writes: vec![numbered, founding],
+        ..Rows::default()
+    };
+    let state = state_of(&rows);
+    assert!(
+        state
+            .issued_unheld(&object("z-collection"), "num")
+            .contains(&4),
+        "the collection issued 4 and nobody holds it"
+    );
+}

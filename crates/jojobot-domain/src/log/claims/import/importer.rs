@@ -472,15 +472,36 @@ pub fn import(rows: &Rows) -> Result<Vec<Event<ClaimEvent>>, ImportError> {
     }
     let placed = placed_by_merges(rows);
     let facts = fact_rows(rows);
-    let mut unexplained: Vec<&FieldWriteRow> = Vec::new();
-    for (at, write) in rows.field_writes.iter().enumerate() {
+    let mut unexplained: Vec<(usize, &FieldWriteRow)> = Vec::new();
+    // **The key writes are told in the order they happened**, a write nobody stamped
+    // first. The store reads them by the key of the thing they are on, and a number
+    // a member was given after its collection began to number is issued only when
+    // the collection's write is told before it. A stream keeps its own order: a
+    // write is never told before an earlier write of the same key on the same thing.
+    let told = {
+        let mut newest: HashMap<(&ObjectId, &KeyId), Option<Timestamp>> = HashMap::new();
+        let mut by_moment: Vec<(Option<Timestamp>, usize)> = rows
+            .field_writes
+            .iter()
+            .enumerate()
+            .map(|(at, write)| {
+                let held = newest.entry((&write.entity, &write.key)).or_default();
+                *held = (*held).max(write.written_at);
+                (*held, at)
+            })
+            .collect();
+        by_moment.sort();
+        by_moment
+    };
+    for (_, at) in told {
+        let write = &rows.field_writes[at];
         let Some((subject, ordinal, local)) = placed.get(&at) else {
             continue;
         };
         // **A write whose claim no row holds is named, never given a record**:
         // the import invents no claim for it.
         let Some(created) = claim_row_of(&facts, write, subject, local) else {
-            unexplained.push(write);
+            unexplained.push((at, write));
             continue;
         };
         let origin = created
@@ -522,7 +543,8 @@ pub fn import(rows: &Rows) -> Result<Vec<Event<ClaimEvent>>, ImportError> {
             }
         }));
     }
-    if let Some(first) = unexplained.first() {
+    // The first is the first the store read, whatever order the writes were told in.
+    if let Some((_, first)) = unexplained.iter().min_by_key(|(at, _)| *at) {
         return Err(ImportError::KeyWritesNameNoClaim {
             count: unexplained.len(),
             first: key_write_name(first),
