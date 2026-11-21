@@ -132,3 +132,48 @@ async fn a_store_over_a_fresh_log_serves_what_is_written_through_it() {
         "the State lists what was written: {listed:?}"
     );
 }
+
+/// **The helper that imports before a case opens a writer begins a fresh log when
+/// the database holds no row, and imports the rows when it holds one.** The first
+/// leaves the events a fresh log holds, and the second leaves a baseline of the
+/// row the case seeded.
+#[tokio::test]
+async fn the_import_helper_begins_a_fresh_log_only_where_there_is_nothing_to_import() {
+    use jojobot_domain::log::claims::ClaimEvent;
+
+    let empty = empty_database("fresh_log_helper_empty").await;
+    jojobot_adapters::testing::import_claims_now(&empty).await;
+    let begun = empty_database("fresh_log_helper_begun").await;
+    {
+        let writer = Writer::default();
+        begin_a_fresh_log(&writer, &begun, &Provisions::default(), at())
+            .await
+            .expect("the log begins");
+        writer.drain().await;
+    }
+    // The helper then settles the shipped declarations, as the boot does, so the
+    // events it leaves begin with the fresh log's own.
+    let (helped, fresh) = (claims_events(&empty).await, claims_events(&begun).await);
+    assert_eq!(
+        &helped[..fresh.len()],
+        &fresh[..],
+        "an empty database begins with a fresh log"
+    );
+
+    let seeded = empty_database("fresh_log_helper_rows").await;
+    jojobot_adapters::testing::booted(&seeded).await;
+    jojobot_adapters::testing::seed_entity_rows(
+        &seeded,
+        NewEntity::new(EntityId("person:homer".into()), "Homer", "user-named"),
+    )
+    .await
+    .expect("the row is seeded");
+    jojobot_adapters::testing::import_claims_now(&seeded).await;
+    assert!(
+        claims_events(&seeded).await.iter().any(|event| matches!(
+            &event.payload,
+            ClaimEvent::ObjectBaselined { body, .. } if body.name == "Homer"
+        )),
+        "a database that holds a row is imported"
+    );
+}

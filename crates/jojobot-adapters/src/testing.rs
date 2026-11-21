@@ -260,14 +260,25 @@ async fn try_import_claims(
     pool: &sqlx::MySqlPool,
     supplied: &jojobot_domain::memory::owned::Provisions,
 ) -> Result<(), crate::claims_import::ClaimsImportError> {
+    use jojobot_domain::log::claims::import::Rows;
+    let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
+    // **A database that holds no row to import begins a fresh log**, as a store the
+    // boot finds empty does; one that holds rows is imported.
+    let read = crate::dolt::memory::DoltMemory::open(pool.clone())
+        .knowing(supplied.clone())
+        .import_rows()
+        .await
+        .map_err(|e| crate::claims_import::ClaimsImportError::Store(e.to_string()))?;
+    let nothing = Rows {
+        supplied: read.rows.supplied.clone(),
+        ..Rows::default()
+    };
     let writer = crate::writer::Writer::default();
-    crate::claims_import::import_claims_once(
-        &writer,
-        pool,
-        supplied,
-        jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
-    )
-    .await?;
+    if read.findings.is_empty() && read.rows == nothing {
+        crate::claims_import::begin_a_fresh_log(&writer, pool, supplied, at).await?;
+    } else {
+        crate::claims_import::import_claims_once(&writer, pool, supplied, at).await?;
+    }
     writer.drain().await;
     Ok(())
 }
