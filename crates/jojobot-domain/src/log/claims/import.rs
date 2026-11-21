@@ -180,8 +180,8 @@ pub struct MergeRow {
 }
 
 /// **A record the build supplies**, as the import is handed it. It is no row of
-/// the store: the build owns it, and its fields and prose still answer from the
-/// build's own list.
+/// the store: the build owns it, and the reconcile writes its fields and prose to
+/// the State beside its identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuppliedRow {
     /// The handle it answers at.

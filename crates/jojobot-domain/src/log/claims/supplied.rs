@@ -214,10 +214,9 @@ fn set_link(metadata: &mut BTreeMap<String, String>, link: Option<&(ObjectId, St
 /// **Which identity supplies each thing, decided in one place from the State the
 /// batch leaves** (rule 498): a function of the things, their handles, their
 /// merges and the supply, and of nothing that came before. A thing is linked to
-/// the identity that supplies the handle it wears. A thing that answers to several
-/// supplied handles because stored things were merged into it keeps the one it
-/// wears itself; with none of its own, the first in order. A thing no supplied
-/// handle names has no link, whatever it held before.
+/// the identity that supplies the handle it wears, and to no other: a handle
+/// folded into it by a merge supplies it nothing. A thing no supplied handle names
+/// has no link, whatever it held before.
 fn decide_links(held: &State, supplied: &Provisions) -> BTreeMap<ObjectId, (ObjectId, String)> {
     let addresses: BTreeSet<_> = supplied.addresses().cloned().collect();
     let mut links: BTreeMap<ObjectId, (ObjectId, String)> = BTreeMap::new();
@@ -230,7 +229,7 @@ fn decide_links(held: &State, supplied: &Provisions) -> BTreeMap<ObjectId, (Obje
             continue;
         };
         let wears = held.handle_of(target).is_some_and(|own| own == address);
-        if wears || !links.contains_key(target) {
+        if wears {
             links.insert(
                 target.clone(),
                 (import::supply_identity(first), address.to_string()),
@@ -1420,10 +1419,11 @@ mod tests {
     fn stored_row_at(state: &mut State, key: &str, handle: &EntityId) -> ObjectId {
         use crate::log::claims::tests::{body, object};
         let row = object(key);
+        let kind = handle.as_str().split_once(':').map_or("view", |(k, _)| k);
         for payload in [
             ClaimEvent::ObjectCreated {
                 object: row.clone(),
-                body: body("view", "Mine"),
+                body: body(kind, "Mine"),
             },
             ClaimEvent::AddressBound {
                 object: row.clone(),
@@ -1433,6 +1433,41 @@ mod tests {
             state.apply(&event(payload));
         }
         row
+    }
+
+    /// **What must hold of every link after a boot, whatever led to it**: a link
+    /// names an identity the supply names, at the handle the thing wears, and every
+    /// supplied record's handle answers to something.
+    fn link_problems(state: &State, supply: &Provisions, label: &str) -> Vec<String> {
+        let mut problems = Vec::new();
+        let supplied: BTreeMap<ObjectId, String> = supply
+            .addresses()
+            .map(|address| {
+                let first = supply
+                    .records_with_first_handles()
+                    .find(|(entity, _)| entity.id == *address)
+                    .map_or(address.as_str(), |(_, first)| first);
+                (import::supply_identity(first), address.to_string())
+            })
+            .collect();
+        for (object, body) in &state.objects {
+            let Some(by) = body.metadata.get(SUPPLIED_BY) else {
+                continue;
+            };
+            let at = body.metadata.get(SUPPLIED_AT);
+            let wears = state.handle_of(object).map(|handle| handle.to_string());
+            if supplied.get(&ObjectId(by.clone())) != at || at != wears.as_ref() {
+                problems.push(format!(
+                    "{label}: {object:?} is linked to {by} at {at:?} and wears {wears:?}"
+                ));
+            }
+        }
+        for (entity, _) in supply.records() {
+            if state.resolve(entity.id.as_str()).is_none() {
+                problems.push(format!("{label}: {} answers to nothing", entity.id));
+            }
+        }
+        problems
     }
 
     /// **A stored row at a supplied handle serves nothing of a build that stops
@@ -1767,6 +1802,42 @@ mod tests {
             rank: Some("2"),
         });
 
+        // The merged survivor is supplied nothing by a handle it does not wear: the
+        // supply is only at the handle folded into it.
+        let mut state = State::default();
+        let folded = stored_row_at(&mut state, "k-a", &id("view:loops"));
+        let survivor = stored_row_at(&mut state, "k-b", &id("view:rounds"));
+        state.apply(&event(ClaimEvent::ObjectsMerged {
+            folded,
+            survivor,
+            records: vec![],
+            writes: vec![],
+        }));
+        let only = Provisions::new(supply("view:loops", "A page.", "1"));
+        boot(&mut state, &only, day(1));
+        cases.push(Case {
+            name: "two stored rows merged, the supply only at the folded handle",
+            state,
+            supply: only,
+            handle: "view:rounds",
+            page: None,
+            rank: None,
+        });
+
+        // A stored bot row at a handle the build supplies keeps what it ships.
+        let build = Provisions::new(supply("bot:sigma", "A charter.", "1"));
+        let mut state = State::default();
+        stored_row_at(&mut state, "k-bot", &id("bot:sigma"));
+        boot(&mut state, &build, day(1));
+        cases.push(Case {
+            name: "a stored bot row at a supplied handle",
+            state,
+            supply: build,
+            handle: "bot:sigma",
+            page: Some("A charter."),
+            rank: Some("1"),
+        });
+
         // The supply dropped beneath a row.
         let build = Provisions::new(supply("view:loops", "A page.", "1"));
         let mut state = State::default();
@@ -1830,8 +1901,152 @@ mod tests {
             if !reconcile(&state, &supply, day(9)).is_empty() {
                 problems.push(format!("{name}: a second boot appends"));
             }
+            problems.extend(link_problems(&state, &supply, name));
         }
         assert!(problems.is_empty(), "{problems:#?}");
+    }
+
+    /// **A generated set of sequences of supplies, renames, merges, overlay writes
+    /// and drops keeps the invariants after every boot**: a second boot appends
+    /// nothing, every supplied record's handle answers to something, and every link
+    /// names an identity the supply names at the handle the thing wears. The seed is
+    /// fixed, so a failure names the same sequence every run.
+    #[test]
+    fn generated_sequences_keep_every_boot_idempotent_and_every_link_true() {
+        use crate::memory::{Entity, EntityKind};
+        struct Rng(u64);
+        impl Rng {
+            fn below(&mut self, n: usize) -> usize {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                (self.0 % n as u64) as usize
+            }
+        }
+        let handles = ["view:loops", "view:rounds", "view:my-week"];
+        let id = |handle: &str| EntityId(handle.into());
+        let record = |handle: &str| {
+            Provision::record(
+                Entity {
+                    id: id(handle),
+                    kind: EntityKind::VIEW,
+                    name: handle.into(),
+                    source: "shipped".into(),
+                    aliases: vec![],
+                    folded_names: vec![],
+                    parent: None,
+                    boot: Default::default(),
+                    badge: None,
+                    archived: None,
+                    merged_into: None,
+                    crm: None,
+                },
+                BTreeMap::new(),
+            )
+        };
+        let mut failures: Vec<String> = Vec::new();
+        for seed in 1..=300u64 {
+            let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let mut state = State::default();
+            let mut rows: Vec<ObjectId> = Vec::new();
+            let mut steps: Vec<String> = Vec::new();
+            for step in 0..10i8 {
+                match rng.below(6) {
+                    0 | 1 => {
+                        let mut provisions = Vec::new();
+                        let mut shape = Vec::new();
+                        for handle in handles {
+                            let kind = rng.below(4);
+                            shape.push(format!("{handle}={kind}"));
+                            if kind == 2 {
+                                provisions.push(record(handle));
+                            }
+                            if kind != 0 {
+                                provisions.push(Provision::prose(id(handle), "A page."));
+                                provisions.push(Provision::field(id(handle), "rank", "1"));
+                            }
+                        }
+                        steps.push(format!("boot {}", shape.join(" ")));
+                        let supply = Provisions::new(provisions);
+                        boot(&mut state, &supply, jiff::civil::date(2026, 4, step + 1));
+                        let label = format!("seed {seed}");
+                        let mut problems = link_problems(&state, &supply, &label);
+                        if !reconcile(&state, &supply, jiff::civil::date(2026, 4, 28)).is_empty() {
+                            problems.push(format!("{label}: a second boot appends"));
+                        }
+                        if !problems.is_empty() {
+                            failures.push(format!("{problems:?} after {steps:?}"));
+                            break;
+                        }
+                    }
+                    2 => {
+                        let handle = handles[rng.below(3)];
+                        if state.resolve(handle).is_none() {
+                            let key = format!("k-{}", rows.len());
+                            rows.push(stored_row_at(&mut state, &key, &id(handle)));
+                            steps.push(format!("row at {handle}"));
+                        }
+                    }
+                    3 if !rows.is_empty() => {
+                        let row = rows[rng.below(rows.len())].clone();
+                        let to = handles[rng.below(3)];
+                        if let Some(from) = state.handle_of(&row)
+                            && state.survivor(&row) == &row
+                            && state.resolve(to).is_none()
+                        {
+                            for payload in [
+                                ClaimEvent::AddressRetired {
+                                    object: row.clone(),
+                                    address: from.to_string(),
+                                    day: the_day(),
+                                },
+                                ClaimEvent::AddressBound {
+                                    object: row.clone(),
+                                    address: to.into(),
+                                },
+                            ] {
+                                state.apply(&event(payload));
+                            }
+                            steps.push(format!("rename {from} to {to}"));
+                        }
+                    }
+                    4 if rows.len() > 1 => {
+                        let (a, b) = (rng.below(rows.len()), rng.below(rows.len()));
+                        let (folded, survivor) = (rows[a].clone(), rows[b].clone());
+                        if a != b
+                            && state.survivor(&folded) == &folded
+                            && state.survivor(&survivor) == &survivor
+                        {
+                            steps.push(format!("merge {folded:?} into {survivor:?}"));
+                            state.apply(&event(ClaimEvent::ObjectsMerged {
+                                folded,
+                                survivor,
+                                records: vec![],
+                                writes: vec![],
+                            }));
+                        }
+                    }
+                    5 => {
+                        let handle = handles[rng.below(3)];
+                        let identity = import::supply_identity(handle);
+                        if state.object(&identity).is_some()
+                            && state.record(&defaults_record(&identity)).is_some()
+                        {
+                            let label = format!("f{}", state.highest_claim_number(&identity) + 1);
+                            name_overlay(&mut state, &identity, &label, "Weekly rounds");
+                            steps.push(format!("overlay on {handle}"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} sequences failed, the first few: {:#?}",
+            failures.len(),
+            &failures[..failures.len().min(4)]
+        );
     }
 
     /// **A dropped record is an ordinary thing a rename moves** (rule 508): the
