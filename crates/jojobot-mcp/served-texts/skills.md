@@ -544,7 +544,9 @@ archived is left out and counted. To read one piece alone, name it:
 
 A piece that is not ready says `ready: false` and `blocked_by`, a list of what
 stops it. A blocker is a `dependency` that is `unfinished`, `archived` or `dangling` (its
-handle names nothing), a `waiting_on` handle, or the work itself being
+handle names nothing), `unmapped_status` (its status is a word the instance maps to no
+shipped word) or `never` (nothing can finish it, so use `waiting_on` to wait on a person),
+a `waiting_on` handle, or the work itself being
 `finished` or `archived`. Archived work is never ready, however it is named.
 A `waiting_on` handle keeps work out of the view for as long as the key holds it.
 To wait on an event, which is not a handle, name in `waiting_on` the person who

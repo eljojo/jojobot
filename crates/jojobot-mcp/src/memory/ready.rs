@@ -124,6 +124,8 @@ fn blocker_json(blocker: &Blocker) -> serde_json::Value {
                 Why::Unfinished => "unfinished",
                 Why::Archived => "archived",
                 Why::Dangling => "dangling",
+                Why::UnmappedStatus => "unmapped_status",
+                Why::Never => "never",
             },
         }),
     }
@@ -237,6 +239,8 @@ pub(crate) const BLOCKER_WORDS: &[&str] = &[
     "archived",
     "unfinished",
     "dangling",
+    "unmapped_status",
+    "never",
 ];
 
 #[cfg(test)]
@@ -263,6 +267,14 @@ mod tests {
             Blocker::Dependency {
                 handle: "work:sigma".into(),
                 why: Why::Dangling,
+            },
+            Blocker::Dependency {
+                handle: "work:sigma".into(),
+                why: Why::UnmappedStatus,
+            },
+            Blocker::Dependency {
+                handle: "person:homer".into(),
+                why: Why::Never,
             },
         ];
         let mut written = std::collections::BTreeSet::new();

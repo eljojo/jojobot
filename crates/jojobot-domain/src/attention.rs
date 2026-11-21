@@ -36,6 +36,7 @@ use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 
+use crate::memory::completion::{self, Completion, completion_with};
 use crate::memory::types;
 
 /// **The cadence, in days.** A cadence is always TIME: the time prompts the
@@ -1088,19 +1089,21 @@ pub fn owes_as(
     fields: &BTreeMap<String, String>,
     instance: &BTreeMap<String, String>,
 ) -> Owes {
-    if crate::memory::kinds::is_finished(kind, fields, instance) {
-        return Owes::Finished;
-    }
-    // A carrier that can be ended and holds its ending word has finished with the
-    // thing, whatever day it still holds. A thing no carrier answers for has no
-    // ending to hold, so it stays a thing with nothing that falls due.
-    let ended = carrier_answering(carriers, fields)
-        .is_some_and(|carrier| carrier.ending().is_some())
-        && has_ended(fields);
-    if ended {
+    if completion_with(kind, fields, instance, carriers) == Completion::Met {
         return Owes::Finished;
     }
     Owes::Due(owed(carriers, fields))
+}
+
+/// **Whether a carrier that can end these fields holds its ending word.**
+/// `None` when no carrier that can be ended answers for them: such a thing has
+/// no ending to hold, so it stays a thing with nothing that falls due. A carrier
+/// that holds its ending word has finished with the thing, whatever day it still
+/// holds.
+pub fn ending_held(carriers: &[&dyn Carrier], fields: &BTreeMap<String, String>) -> Option<bool> {
+    carrier_answering(carriers, fields)
+        .is_some_and(|carrier| carrier.ending().is_some())
+        .then(|| has_ended(fields))
 }
 
 /// **What is owed by a thing of this kind**: [`owed`], except that a finished
@@ -1249,7 +1252,7 @@ pub fn moved_due_moment_as(
     instance: &BTreeMap<String, String>,
     today: Date,
 ) -> DueMove {
-    if crate::memory::kinds::is_finished(kind, projected, instance) {
+    if completion::status_met(kind, projected, instance) {
         return match existing {
             Some(_) => DueMove::Cleared,
             None => DueMove::Unchanged,

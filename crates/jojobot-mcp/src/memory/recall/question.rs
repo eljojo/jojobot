@@ -96,45 +96,10 @@ impl Jojobot {
                 }
             }
         };
-        // **Readiness is a question about work, and only work answers it.** The
-        // view selects the work kind; a caller that sent another kind beside it,
-        // or named a subject of another kind, would be handed `ready` for things
-        // that have no dependencies to wait on.
-        if readiness_asked.is_some() {
-            if args
-                .kind
-                .as_deref()
-                .map(parse_kind)
-                .transpose()?
-                .is_some_and(|kind| kind != EntityKind::WORK)
-            {
-                return memory_declined(
-                    "recall",
-                    MemoryError::InvalidQuery(
-                        "the ready view answers for the work kind only: leave kind off, or send \
-                         kind: work"
-                            .into(),
-                    ),
-                )
-                .map(Err);
-            }
-            if let Some(subject) = args.subject.as_deref()
-                && EntityId::person(subject).kind_token() != EntityKind::WORK.as_token()
-            {
-                return memory_declined(
-                    "recall",
-                    MemoryError::InvalidQuery(format!(
-                        "the ready view answers for the work kind only, and '{subject}' is not \
-                         work: name a piece of work in subject, or leave subject off"
-                    )),
-                )
-                .map(Err);
-            }
-        }
-        // **A readiness ask with no kind means the work kind.** Only work is ever
-        // ready or blocked, and a walk over every kind would count a person as
-        // ready, so a view that asks it and selects nothing is asked of work. A
-        // call that named a subject keeps the one it named.
+        // **A readiness ask with no kind means the work kind.** A walk over every
+        // kind would count a person as ready, so a view that asks it and selects
+        // nothing is asked of work. A call that named a kind or a subject keeps
+        // it: `depends_on` is read by its key on any kind.
         let args = if readiness_asked.is_some() && args.kind.is_none() && args.subject.is_none() {
             RecallArgs {
                 kind: Some(EntityKind::WORK.as_token().to_string()),

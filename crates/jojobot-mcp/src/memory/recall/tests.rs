@@ -8083,70 +8083,6 @@ async fn the_plan_note_is_true_of_a_finished_piece_named_by_subject() {
     );
 }
 
-/// **`ready` belongs to the work kind.** A call that uses the view and sends any
-/// other kind is refused, the refusal names the work kind as the one the ask
-/// answers for, and the same call with the work kind is answered.
-#[tokio::test]
-async fn the_ready_view_refuses_a_kind_that_is_not_work() {
-    let jojobot = crate::harness::handler_shipped();
-    work_with(&jojobot, "work:phi", &[("status", "next")]).await;
-    let ask = |kind: &str| RecallArgs {
-        view: Some("ready".into()),
-        kind: Some(kind.into()),
-        facts: None,
-        sid: Some(writing_as(&jojobot)),
-        ..recall_args("work:phi")
-    };
-    let refused = recall_json(
-        &jojobot,
-        RecallArgs {
-            subject: None,
-            ..ask("person")
-        },
-    )
-    .await;
-    assert_eq!(refused["status"], "blocked", "{refused}");
-    assert_eq!(refused["fix_by"], "change", "{refused}");
-    assert!(refused.to_string().contains("work"), "{refused}");
-    let answered = recall_json(
-        &jojobot,
-        RecallArgs {
-            subject: None,
-            ..ask("work")
-        },
-    )
-    .await;
-    assert_eq!(listed(&answered), ["work:phi"], "{answered}");
-}
-
-/// **The ready view refuses a subject that is not work, as it refuses a kind
-/// that is not work.** The thing exists, so the refusal is about the ask and not
-/// about a missing handle; a piece of work named the same way is answered with
-/// `ready` and what blocks it.
-#[tokio::test]
-async fn the_ready_view_refuses_a_subject_that_is_not_work() {
-    let jojobot = crate::harness::handler_shipped();
-    crate::memory::testing::ensure(&jojobot, "person:kenny").await;
-    work_with(&jojobot, "work:sigma", &[("status", "next")]).await;
-    work_with(
-        &jojobot,
-        "work:phi",
-        &[("status", "next"), ("depends_on", "work:sigma")],
-    )
-    .await;
-    let refused = ready_view(&jojobot, Some("person:kenny")).await;
-    assert_eq!(refused["status"], "blocked", "{refused}");
-    assert_eq!(refused["fix_by"], "change", "{refused}");
-    assert!(refused.to_string().contains("work"), "{refused}");
-    let answered = ready_view(&jojobot, Some("work:phi")).await;
-    assert_eq!(listed(&answered), ["work:phi"], "{answered}");
-    assert_eq!(answered["objects"][0]["ready"], false, "{answered}");
-    assert!(
-        answered["objects"][0]["blocked_by"].is_array(),
-        "{answered}"
-    );
-}
-
 /// **A record's address is no subject for the ready view, and through
 /// `history_record` it selects nothing.** The address of a record on a piece of
 /// work in `subject` is refused as no handle, as in every recall, and answers
@@ -8176,7 +8112,7 @@ async fn a_record_address_is_no_subject_for_the_ready_view_and_selects_nothing_b
     assert!(work_address.starts_with("work:phi#"), "{on_work}");
     assert!(person_address.starts_with("person:kenny#"), "{on_person}");
 
-    // As a subject: neither address answers, and the person's names the work kind.
+    // As a subject: neither address answers,
     let work_subject = ready_view(&jojobot, Some(&work_address)).await;
     assert_eq!(work_subject["status"], "blocked", "{work_subject}");
     assert_eq!(work_subject["fix_by"], "change", "{work_subject}");
@@ -8184,10 +8120,6 @@ async fn a_record_address_is_no_subject_for_the_ready_view_and_selects_nothing_b
     let person_subject = ready_view(&jojobot, Some(&person_address)).await;
     assert_eq!(person_subject["status"], "blocked", "{person_subject}");
     assert_eq!(person_subject["fix_by"], "change", "{person_subject}");
-    assert!(
-        person_subject.to_string().contains("work"),
-        "{person_subject}"
-    );
 
     // Through history_record alone: the same ready list for either address,
     // and the positive beside it, that the view does list ready work.

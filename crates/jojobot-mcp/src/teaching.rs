@@ -565,6 +565,9 @@ impl Jojobot {
                 .fields
                 .get(key)
                 .is_some_and(|held| !held.trim().is_empty());
+        if sets_dependencies {
+            self.note_dependencies_that_cannot_finish(fact, body).await;
+        }
         if is_project_work(fact.subject.kind())
             && sets_dependencies
             && self
@@ -572,6 +575,43 @@ impl Jojobot {
                 .await
         {
             crate::answer::note_teaching(body, DEPENDS_ON_READ_TEACHING);
+        }
+    }
+
+    /// **Name each dependency this write holds that can never finish.** The
+    /// stored value is kept: the work lands and stays blocked.
+    async fn note_dependencies_that_cannot_finish(
+        &self,
+        fact: &Fact,
+        body: &mut serde_json::Value,
+    ) {
+        use jojobot_domain::memory::completion::{Completion, completion};
+        let held = fact
+            .fields
+            .get(jojobot_domain::memory::readiness::DEPENDS_ON);
+        let Ok(instance) =
+            crate::orientation::instance_zone::instance_fields_of(self.memory.as_ref()).await
+        else {
+            return;
+        };
+        let mut never = Vec::new();
+        for handle in jojobot_domain::memory::types::list_items(held.map_or("", String::as_str)) {
+            let id = EntityId(handle.to_string());
+            if let (Some(kind), Ok(fields)) = (id.kind(), self.memory.fields(&id).await)
+                && completion(kind.as_token(), &fields, &instance) == Completion::Never
+            {
+                never.push(handle);
+            }
+        }
+        if !never.is_empty() {
+            crate::answer::note_hint(
+                body,
+                format!(
+                    "{} can never finish, so this work is never ready on it. To wait on a \
+                     person, write their handle under `waiting_on`.",
+                    never.join(", ")
+                ),
+            );
         }
     }
 

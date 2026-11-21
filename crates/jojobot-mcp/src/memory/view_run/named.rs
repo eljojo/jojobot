@@ -167,7 +167,11 @@ pub(crate) async fn board_of(
         if !status_words.contains(&word) {
             status_words.push(word);
         }
-        if kinds::is_finished(object.entity.kind.as_token(), &object.fields, &instance) {
+        if jojobot_domain::memory::completion::is_met(
+            object.entity.kind.as_token(),
+            &object.fields,
+            &instance,
+        ) {
             finished.insert(object.entity.id.clone());
         }
     }

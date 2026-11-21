@@ -46,7 +46,7 @@ pub mod expression;
 use std::collections::BTreeMap;
 
 use super::types::{Compare, DeclaredType, ValueType, list_holds, list_items};
-use super::{MemoryError, kinds};
+use super::{MemoryError, completion};
 
 /// **One filter, or a combination of filters.**
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +73,7 @@ pub enum Filter {
         then: Box<Filter>,
     },
     /// **The thing this is evaluated on is finished**, by
-    /// [`kinds::is_finished`] with the instance's own status words. An archived
+    /// [`completion::is_met`] with the instance's own status words. An archived
     /// thing is not finished, whatever it holds.
     Finished,
 }
@@ -426,7 +426,7 @@ impl Filter {
             }
             Filter::Finished => {
                 !subject.archived
-                    && kinds::is_finished(subject.kind, subject.fields, lookup.instance())
+                    && completion::is_met(subject.kind, subject.fields, lookup.instance())
             }
         }
     }

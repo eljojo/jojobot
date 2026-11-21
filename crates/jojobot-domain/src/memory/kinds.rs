@@ -137,22 +137,6 @@ pub fn accepted_words(
     words
 }
 
-/// **Whether a thing of this kind is finished**: a work item or a project whose
-/// status means `done`, by the shipped word or by a word the instance maps to
-/// it. A finished thing is not owed, and its date stays on the record. A word
-/// nobody mapped is not finished. Every other kind owes by its dates alone,
-/// whatever a `status` key on it says.
-pub fn is_finished(
-    kind: &str,
-    fields: &std::collections::BTreeMap<String, String>,
-    instance: &std::collections::BTreeMap<String, String>,
-) -> bool {
-    holds_columns(kind)
-        && fields
-            .get(STATUS)
-            .is_some_and(|held| meaning_of(held, instance) == Some(FINISHED))
-}
-
 /// The key a project holds its own ordered list of statuses under.
 pub const COLUMNS: &str = "columns";
 

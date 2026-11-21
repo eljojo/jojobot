@@ -3490,8 +3490,8 @@ on where the view came from.
 
 What the view says is what this call asks; anything you send beside it
 is yours and wins, so a view is a starting point rather than a cage. The
-one exception: `ready` and `plan` answer for the work kind only, and a
-`kind` or `subject` of another kind beside them is refused.
+one exception: `ready` and `plan` are asked of the work kind unless you
+name a `kind` or a `subject`, and then of that one, by the `depends_on` it holds.
 
 **A view may take inputs, and you fill them with `inputs`** rather than
 with a `where` of your own: `view: "ready", inputs: {project:

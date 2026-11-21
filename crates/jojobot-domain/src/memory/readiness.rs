@@ -11,6 +11,7 @@
 //! dependency is its own record's business, so a cycle reads as blocked on both
 //! sides and no walk can loop.
 
+use super::completion::{Completion, completion};
 use super::filter::{Filter, Lookup, Quantifier, Subject};
 use super::types::list_items;
 
@@ -85,6 +86,12 @@ pub enum Why {
     Archived,
     /// The handle names nothing.
     Dangling,
+    /// The dependency holds a status the instance maps to no shipped word, so it
+    /// is not finished.
+    UnmappedStatus,
+    /// Nothing about the dependency can ever finish it: its kind holds no
+    /// status and no carrier ends it. Waiting on a person is `waiting_on`.
+    Never,
 }
 
 /// **One thing that stops the work.**
@@ -115,12 +122,15 @@ pub fn blocked_by(subject: &Subject<'_>, lookup: &dyn Lookup) -> Vec<Blocker> {
     }
     let held = fields.get(DEPENDS_ON).map_or("", String::as_str);
     for handle in list_items(held) {
-        let finished = Filter::Finished;
         let why = match lookup.thing(handle) {
             None => Some(Why::Dangling),
             Some(named) if named.archived => Some(Why::Archived),
-            Some(named) if !finished.holds_in(&named, lookup) => Some(Why::Unfinished),
-            Some(_) => None,
+            Some(named) => match completion(named.kind, named.fields, lookup.instance()) {
+                Completion::Met => None,
+                Completion::Open => Some(Why::Unfinished),
+                Completion::UnmappedStatus(_) => Some(Why::UnmappedStatus),
+                Completion::Never => Some(Why::Never),
+            },
         };
         if let Some(why) = why {
             blockers.push(Blocker::Dependency {

@@ -236,7 +236,7 @@ impl Jojobot {
                         status: fields.get("status").cloned(),
                         owner: fields.get("owner").cloned(),
                         verdict,
-                        status_finished: jojobot_domain::memory::kinds::is_finished(
+                        status_finished: jojobot_domain::memory::completion::is_met(
                             entity.kind.as_token(),
                             fields,
                             &instance,
