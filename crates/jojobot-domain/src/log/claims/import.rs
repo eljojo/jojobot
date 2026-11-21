@@ -814,8 +814,8 @@ pub fn import(rows: &Rows) -> Result<Vec<Event<ClaimEvent>>, ImportError> {
     // **Each record the build supplies is created under its own identity** and
     // answers to its handle, except where a stored row wears that handle: the
     // stored row holds the binding (rule 508) and the supplied object stays
-    // unbound. Only its identity moves here; its fields and prose still answer
-    // from the build's own list.
+    // unbound. Only its identity is created here; the reconcile writes its fields
+    // and prose to the State beside it.
     for row in &rows.supplied {
         events.push(plain(ClaimEvent::ObjectCreated {
             object: supply_identity(&row.first_handle),

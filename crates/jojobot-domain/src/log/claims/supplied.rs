@@ -1467,6 +1467,27 @@ mod tests {
                 problems.push(format!("{label}: {} answers to nothing", entity.id));
             }
         }
+        // **A thing that wears a supplied handle must be linked to that handle's
+        // identity**: a read that skipped it would serve it none of the supply.
+        for (identity, address) in &supplied {
+            let Some(thing) = state.resolve(address) else {
+                continue;
+            };
+            if state
+                .handle_of(thing)
+                .is_some_and(|own| own.as_str() == address)
+            {
+                let body = state.object(thing).expect("a resolved thing");
+                let linked = body.metadata.get(SUPPLIED_BY) == Some(&identity.0)
+                    && body.metadata.get(SUPPLIED_AT) == Some(address);
+                if !linked {
+                    problems.push(format!(
+                        "{label}: the thing at {address} is not linked to {}",
+                        identity.0
+                    ));
+                }
+            }
+        }
         problems
     }
 
