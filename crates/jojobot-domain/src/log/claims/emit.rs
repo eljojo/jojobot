@@ -217,7 +217,7 @@ mod tests {
     struct Write {
         key: &'static str,
         ordinal: i64,
-        at: i64,
+        at: Option<i64>,
         fact: &'static str,
     }
 
@@ -226,7 +226,8 @@ mod tests {
             (
                 self.key,
                 self.ordinal,
-                Some(Timestamp::from_second(self.at).expect("a moment")),
+                self.at
+                    .map(|at| Timestamp::from_second(at).expect("a moment")),
                 self.fact,
             )
         }
@@ -239,8 +240,15 @@ mod tests {
         Write {
             key,
             ordinal,
-            at,
+            at: Some(at),
             fact,
+        }
+    }
+
+    fn unstamped(key: &'static str, ordinal: i64, fact: &'static str) -> Write {
+        Write {
+            at: None,
+            ..write(key, ordinal, 0, fact)
         }
     }
 
@@ -341,6 +349,52 @@ mod tests {
             got,
             vec![(Side::Folded, "g1", 2), (Side::Survivor, "f2", 3)]
         );
+    }
+
+    /// **A merge places two writes of one key by the rule every store reads them
+    /// by**: an exact tie and two unstamped writes leave the survivor's write the
+    /// newest, and a write with no stamp is older than a stamped one. The folded
+    /// write is named first when it ends up first, and the survivor's write when
+    /// it moves.
+    #[test]
+    fn a_merge_places_a_tie_and_an_unstamped_write_as_the_store_does() {
+        let claims = HashMap::from([("g1", "f9")]);
+        let folded_stamped = write("mood", 1, 10, "g1");
+        let survivor_stamped = write("mood", 1, 10, "f1");
+        let cases = [
+            (
+                "a tie",
+                folded_stamped.clone(),
+                survivor_stamped.clone(),
+                vec![(Side::Folded, "g1", 1), (Side::Survivor, "f1", 2)],
+            ),
+            (
+                "the survivor's has no stamp",
+                folded_stamped.clone(),
+                unstamped("mood", 1, "f1"),
+                vec![(Side::Folded, "g1", 2)],
+            ),
+            (
+                "the duplicate's has no stamp",
+                unstamped("mood", 1, "g1"),
+                survivor_stamped,
+                vec![(Side::Folded, "g1", 1), (Side::Survivor, "f1", 2)],
+            ),
+            (
+                "neither has a stamp",
+                unstamped("mood", 1, "g1"),
+                unstamped("mood", 1, "f1"),
+                vec![(Side::Folded, "g1", 1), (Side::Survivor, "f1", 2)],
+            ),
+        ];
+        for (what, folded, survivor, expected) in cases {
+            let placed = placements(vec![folded], vec![survivor], &claims);
+            let got: Vec<(Side, &str, i64)> = placed
+                .iter()
+                .map(|p| (p.side, p.write.fact, p.ordinal))
+                .collect();
+            assert_eq!(got, expected, "when {what}");
+        }
     }
 
     /// **A folded write of a claim the merge did not map is left out**, and so is
