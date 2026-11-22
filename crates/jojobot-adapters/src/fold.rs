@@ -78,6 +78,27 @@ pub struct Folded {
     /// the boot lays the renewals over the State with [`load_leases`](Folded::load_leases)
     /// and only a read that failed asks the fill to.
     leases_stale: Arc<AtomicBool>,
+    /// **How reads of roles retry the load of the renewals** while the home is down.
+    lease_retry: Arc<LeaseRetry>,
+}
+
+/// **How a read of a role retries the lease load**: one reload at a time, and none
+/// within the backoff after one failed. A recovery of any kind (a retry, a fill)
+/// clears the failure, so a staleness that comes later is tried at once.
+struct LeaseRetry {
+    one_at_a_time: tokio::sync::Mutex<()>,
+    failed_at: std::sync::Mutex<Option<std::time::Instant>>,
+    backoff_ms: AtomicU64,
+}
+
+impl Default for LeaseRetry {
+    fn default() -> Self {
+        LeaseRetry {
+            one_at_a_time: tokio::sync::Mutex::new(()),
+            failed_at: std::sync::Mutex::new(None),
+            backoff_ms: AtomicU64::new(200),
+        }
+    }
 }
 
 /// **Why a refresh got no answer from the claims State.**
@@ -101,6 +122,7 @@ impl Folded {
             inner,
             filled: Arc::new(AtomicBool::new(false)),
             leases_stale: Arc::new(AtomicBool::new(false)),
+            lease_retry: Arc::new(LeaseRetry::default()),
             wanted: Arc::new(AtomicBool::new(false)),
             before_the_import: Arc::new(AtomicBool::new(false)),
             generation: Arc::new(AtomicU64::new(0)),
@@ -126,9 +148,6 @@ impl Folded {
         let gated = self.clone();
         let stale = self.clone();
         let reloaded = self.clone();
-        let last_failure = Arc::new(tokio::sync::Mutex::new(None::<std::time::Instant>));
-        /// How long after a failed reload a read of a role does not ask again.
-        const RELOAD_BACKOFF: std::time::Duration = std::time::Duration::from_millis(200);
         jojobot_domain::log::claims::Reads::new(
             Arc::new(Lent(self.clone())),
             Arc::new(move || gated.readable()),
@@ -141,7 +160,6 @@ impl Folded {
             Arc::new(move || stale.leases_stale.load(Ordering::SeqCst)),
             Arc::new(move || {
                 let fold = reloaded.clone();
-                let last_failure = last_failure.clone();
                 Box::pin(async move {
                     // A read inside a writer job joins that job and shares nothing:
                     // waiting here on a reload queued behind the job would never end.
@@ -151,17 +169,24 @@ impl Folded {
                     // **One reload at a time, and none right after a failure**: reads
                     // that arrive while the home is down share the answer of the one
                     // that asked it, and queue no writer job of their own.
-                    let mut last_failure = last_failure.lock().await;
+                    let retry = fold.lease_retry.clone();
+                    let _one = retry.one_at_a_time.lock().await;
                     if !fold.leases_stale.load(Ordering::SeqCst) {
                         return Ok(());
                     }
-                    if last_failure.is_some_and(|at| at.elapsed() < RELOAD_BACKOFF) {
+                    let backoff =
+                        std::time::Duration::from_millis(retry.backoff_ms.load(Ordering::SeqCst));
+                    let failed_at = *retry.failed_at.lock().expect("never poisoned");
+                    if failed_at.is_some_and(|at| at.elapsed() < backoff) {
                         return Err(MemoryError::Store(
                             "the heartbeat home could not be read into the State".into(),
                         ));
                     }
                     let loaded = fold.load_leases().await;
-                    *last_failure = loaded.is_err().then(std::time::Instant::now);
+                    if loaded.is_err() {
+                        *retry.failed_at.lock().expect("never poisoned") =
+                            Some(std::time::Instant::now());
+                    }
                     loaded
                 })
             }),
@@ -279,6 +304,7 @@ impl Folded {
                     )
                 });
                 self.leases_stale.store(false, Ordering::SeqCst);
+                *self.lease_retry.failed_at.lock().expect("never poisoned") = None;
                 Ok(())
             }
             Err(unread) => {

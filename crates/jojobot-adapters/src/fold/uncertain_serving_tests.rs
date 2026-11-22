@@ -486,12 +486,18 @@ async fn a_failed_lease_load_holds_the_scan_of_every_document() {
 }
 
 /// **While the home is down, reads of roles share one reload** and none starts
-/// another within a short window after a failure, so a walk over many roles does not
-/// queue a writer job per read.
+/// another within the backoff after a failure, so a walk over many roles does not
+/// queue a writer job per read. The backoff is made longer than the case, so the count
+/// does not depend on how fast the reads run: the first read asks the home once and
+/// the other fifteen are answered from its failure.
 #[tokio::test]
 async fn reads_of_roles_while_the_home_is_down_share_one_reload() {
     use std::sync::atomic::Ordering;
-    let (_folded, reads, role, _down, calls) = folded_with_a_failed_lease_load().await;
+    let (folded, reads, role, _down, calls) = folded_with_a_failed_lease_load().await;
+    folded
+        .lease_retry
+        .backoff_ms
+        .store(3_600_000, Ordering::SeqCst);
     let before = calls.load(Ordering::SeqCst);
 
     let mut readers = Vec::new();
@@ -512,7 +518,95 @@ async fn reads_of_roles_while_the_home_is_down_share_one_reload() {
             .expect_err("the role is held while the home is down");
     }
     let asked = calls.load(Ordering::SeqCst) - before;
-    assert!(asked <= 1, "the home was asked {asked} times by 16 reads");
+    assert_eq!(asked, 1, "the home was asked {asked} times by 16 reads");
+}
+
+/// **A recovery clears the failure the backoff counts from.** A read of a role fails
+/// the reload; a fill then lays the renewals over the State; the State goes stale again
+/// and the home is back. The read tries at once and answers, however soon after the
+/// older failure it comes.
+#[tokio::test]
+async fn a_recovery_clears_the_failure_so_a_later_staleness_is_tried_at_once() {
+    use std::sync::atomic::Ordering;
+    let (folded, reads, role, down, _calls) = folded_with_a_failed_lease_load().await;
+    folded
+        .lease_retry
+        .backoff_ms
+        .store(3_600_000, Ordering::SeqCst);
+    reads
+        .fields(&role)
+        .await
+        .expect_err("the reload fails while the home is down");
+
+    down.store(false, Ordering::SeqCst);
+    folded
+        .rebuild()
+        .await
+        .expect("a fill lays the renewals over the State");
+    reads
+        .fields(&role)
+        .await
+        .expect("the role reads once the fill has recovered it");
+
+    down.store(true, Ordering::SeqCst);
+    folded
+        .load_leases()
+        .await
+        .expect_err("the home is down again");
+    down.store(false, Ordering::SeqCst);
+    reads
+        .fields(&role)
+        .await
+        .expect("a staleness that comes after a recovery is tried at once");
+}
+
+/// **The shortcut for a read made inside a writer job is what keeps the job from
+/// waiting on a reload queued behind it.** A task outside the job reads a role and
+/// holds the one reload while it waits for the writer; the job reads a role while it
+/// holds the writer. If the job waited for the reload the two would wait on each
+/// other for good. Each is bounded by a timeout.
+#[tokio::test]
+async fn a_role_read_inside_a_job_does_not_wait_for_a_reload_queued_behind_that_job() {
+    use std::time::Duration;
+    let (folded, reads, role, _down, _calls) = folded_with_a_failed_lease_load().await;
+    let submitted = folded.writer.submitted_jobs();
+
+    // The job: it holds the writer until the outside task's reload is queued behind
+    // it, then reads a role from inside.
+    let job = {
+        let (folded, reads, role) = (folded.clone(), reads.clone(), role.clone());
+        tokio::spawn(async move {
+            let queued = folded.clone();
+            folded
+                .writer
+                .run_as_a_job(async move {
+                    while queued.writer.submitted_jobs() < submitted + 2 {
+                        tokio::task::yield_now().await;
+                    }
+                    reads.fields(&role).await
+                })
+                .await
+        })
+    };
+    // The outside task: its read takes the one reload and queues the load behind the job.
+    while folded.writer.submitted_jobs() < submitted + 1 {
+        tokio::task::yield_now().await;
+    }
+    let outside = {
+        let (reads, role) = (reads.clone(), role.clone());
+        tokio::spawn(async move { reads.fields(&role).await })
+    };
+
+    let in_job = tokio::time::timeout(Duration::from_secs(5), job)
+        .await
+        .expect("the read inside the job does not wait for the reload queued behind it")
+        .expect("joined");
+    in_job.expect_err("the role is held while the home is down");
+    tokio::time::timeout(Duration::from_secs(5), outside)
+        .await
+        .expect("the read outside the job finishes once the job has")
+        .expect("joined")
+        .expect_err("the role is held while the home is down");
 }
 
 /// **A failed lease load holds only the reads of roles.** A read of anything else
