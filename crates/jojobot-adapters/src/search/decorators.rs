@@ -2,7 +2,27 @@ use super::*;
 
 use crate::writer::owned;
 
-type CachedMemoryScan = (WriteSummary, Vec<DocScan>);
+/// **The State, lent at the moment of each read.** The index is built before the
+/// writer's ledgers open, so the lender is looked up when a read asks and not when
+/// the index is made: the memory port callers are served through names it, else the
+/// writer's own.
+struct LateLender {
+    served: Arc<dyn Memory>,
+    writer: crate::writer::Writer,
+}
+
+impl jojobot_domain::log::claims::ClaimsLender for LateLender {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        match self
+            .served
+            .claims_lender()
+            .or_else(|| self.writer.claims_lender())
+        {
+            Some(lender) => lender.lend(read),
+            None => false,
+        }
+    }
+}
 
 /// The memory half of the search projection.
 ///
@@ -10,16 +30,20 @@ type CachedMemoryScan = (WriteSummary, Vec<DocScan>);
 /// re-reads each document the change names, and re-indexes it. That is what makes
 /// read-back cover search too: writing a fact that search can't find is the same
 /// class of failure as writing one `recall` can't return.
+///
+/// **Every document is read through [`Reads`](jojobot_domain::log::claims::Reads)**,
+/// the one place a stored mention is rendered as the handle a reader is served. The
+/// index renders nothing itself.
 #[derive(Clone)]
 pub struct IndexedMemory {
     writer: crate::writer::Writer,
-    inner: Arc<dyn Memory>,
+    /// **The memory port every caller is served through**, kept for the accessor
+    /// [`memory`](IndexedMemory::memory) and nothing else: the index reads no
+    /// document from it.
+    served: Arc<dyn Memory>,
+    /// How the index reads: the claims State, rendered for a reader.
+    reads: jojobot_domain::log::claims::Reads,
     index: Arc<FullTextIndex>,
-    /// **What the last real read saw, and the signal it saw it under.**
-    /// `None` until the first real read lands. Compared against a fresh
-    /// [`Memory::write_summary`] on every call so an unchanged store can be
-    /// answered from here instead of paying for [`Memory::scan`] again.
-    last_scan: Arc<RwLock<Option<CachedMemoryScan>>>,
     /// **The one owner of the copy of this index that the writer delivers to.**
     /// Shared by every clone, so the copy is dropped with the last of them.
     delivery: Arc<std::sync::OnceLock<Arc<IndexedMemory>>>,
@@ -27,10 +51,6 @@ pub struct IndexedMemory {
     #[cfg(any(test, feature = "testing"))]
     state: Option<Arc<crate::fold::Folded>>,
 }
-
-/// **A document the per-write path just re-read**: the entity it is, and the
-/// scan the store answered with, or `None` when the document is gone.
-type Reread = (EntityId, Option<DocScan>);
 
 impl IndexedMemory {
     /// An index over a store, for a fixture: the store gets a fold in front of it
@@ -41,9 +61,9 @@ impl IndexedMemory {
     ///
     /// [`memory`]: IndexedMemory::memory
     #[cfg(any(test, feature = "testing"))]
-    pub fn new(inner: Arc<dyn Memory>) -> Result<Self, MemoryError> {
+    pub fn new(store: Arc<dyn Memory>) -> Result<Self, MemoryError> {
         let writer = crate::writer::Writer::default();
-        let state = Arc::new(crate::fold::Folded::new(inner).with_writer(writer.clone()));
+        let state = Arc::new(crate::fold::Folded::new(store).with_writer(writer.clone()));
         let mut indexed = Self::built(state.clone(), writer)?;
         indexed.state = Some(state);
         Ok(indexed)
@@ -58,22 +78,30 @@ impl IndexedMemory {
             .expect("this index was built over a fold")
     }
 
-    /// An index that reads `inner`, the memory every caller is served by, and
-    /// subscribes to the process writer's publication. The writer is shared with
-    /// the store and the fold, which publish into it.
+    /// An index that reads the claims State and subscribes to the process
+    /// writer's publication. `served` is the memory every caller is served by,
+    /// which the index only hands back through [`memory`](IndexedMemory::memory).
+    /// The writer is shared with the store and the fold, which publish into it.
     pub fn with_writer(
-        inner: Arc<dyn Memory>,
+        served: Arc<dyn Memory>,
         writer: crate::writer::Writer,
     ) -> Result<Self, MemoryError> {
-        Self::built(inner, writer)
+        Self::built(served, writer)
     }
 
-    fn built(inner: Arc<dyn Memory>, writer: crate::writer::Writer) -> Result<Self, MemoryError> {
+    fn built(served: Arc<dyn Memory>, writer: crate::writer::Writer) -> Result<Self, MemoryError> {
+        let reads = jojobot_domain::log::claims::Reads::new(
+            Arc::new(LateLender {
+                served: served.clone(),
+                writer: writer.clone(),
+            }),
+            Arc::new(|| Ok(())),
+        );
         let indexed = IndexedMemory {
             index: Arc::new(FullTextIndex::with_owner(writer.clone())?),
             writer: writer.clone(),
-            inner,
-            last_scan: Arc::new(RwLock::new(None)),
+            served,
+            reads,
             delivery: Arc::new(std::sync::OnceLock::new()),
             #[cfg(any(test, feature = "testing"))]
             state: None,
@@ -91,10 +119,9 @@ impl IndexedMemory {
         Ok(indexed)
     }
 
-    /// The memory port the index reads documents from, which is the one every
-    /// caller is served through.
+    /// The memory port every caller is served through.
     pub fn memory(&self) -> Arc<dyn Memory> {
-        self.inner.clone()
+        self.served.clone()
     }
 
     /// The owner shared by the store, fold, and search publication.
@@ -102,14 +129,14 @@ impl IndexedMemory {
         self.writer.clone()
     }
 
-    /// Rebuild the whole index from a full re-scan of the store — the boot path.
-    /// Returns how many documents were indexed.
+    /// Rebuild the whole index from a full read of the corpus through Reads — the
+    /// boot path. Returns how many documents were indexed.
     ///
     /// **The boot path, and only it, reports what the scan saw.** The
     /// consistency report names rows a hand edit left pointing at nothing; it is
     /// a diagnostic about the corpus, so it is worth one reading of the corpus
-    /// and not one per answer. A read re-scans when its change signal or reload
-    /// state requires it; repeating the report would bury the boot's findings.
+    /// and not one per answer. A refresh that retries a failed fill does not
+    /// repeat the report: it would bury the boot's findings.
     pub async fn rebuild(&self) -> Result<usize, MemoryError> {
         self.rebuild_scanned().await.map(|scan| scan.len())
     }
@@ -118,7 +145,7 @@ impl IndexedMemory {
     /// the boot can ask more of the corpus it already holds in memory without
     /// reading the store again.
     pub async fn rebuild_scanned(&self) -> Result<Vec<DocScan>, MemoryError> {
-        let scan = self.rescan().await?;
+        let scan = self.fill().await?;
         let known = search::known_entities(&scan);
         for doc in &scan {
             report_consistency(doc, &known);
@@ -126,63 +153,23 @@ impl IndexedMemory {
         Ok(scan)
     }
 
-    /// Replace the projection from a full scan of the store, and hand back what
-    /// the scan saw. The one refresh — the boot path and the read path run the
-    /// same one, so there is no second way for the index to be filled that could
-    /// drift from this.
-    ///
-    /// **Skips the read entirely when nothing has changed.** [`Memory::write_summary`]
-    /// is a cheap signal a store may offer; when it matches what the last real
-    /// scan was taken under, no refresh is on record as failed (a stuck
-    /// failure must still get a real attempt to clear it — see
-    /// [`FullTextIndex::memory_refresh_pending`]) and no reload is owed (the
-    /// reader is shared by every half, and a reload another half left owed is
-    /// made up by the scan's ingest, see [`FullTextIndex::owes_a_reload`]), the cached scan from that
-    /// read is the answer, unread again. A store with no signal (`None`) is
-    /// scanned every time, exactly as before this existed.
-    pub(crate) async fn rescan(&self) -> Result<Vec<DocScan>, MemoryError> {
-        match self.catch_up().await? {
-            Some(scan) => Ok(scan),
-            None => Ok(self
-                .last_scan
-                .read()
-                .expect("scan cache poisoned")
-                .as_ref()
-                .map(|(_, scan)| scan.clone())
-                .unwrap_or_default()),
-        }
-    }
-
-    /// Bring the index up to the store, and hand back the scan only when one
-    /// was taken. `None` says the cached scan is still the answer, so a caller
-    /// that only needs the index current — every `search` — copies nothing.
-    async fn catch_up(&self) -> Result<Option<Vec<DocScan>>, MemoryError> {
-        let summary = self.inner.write_summary().await?;
-        if !self.index.memory_refresh_pending()
-            && !self.index.owes_a_reload()
-            && let Some(summary) = &summary
-        {
-            let cached = self.last_scan.read().expect("scan cache poisoned");
-            if let Some((last_summary, _)) = cached.as_ref()
-                && last_summary == summary
-            {
-                return Ok(None);
-            }
-        }
-
+    /// **Replace the projection from the whole corpus, read through Reads**, and
+    /// hand back what the read saw. The one whole read: the boot fill, and the
+    /// retry of a fill that failed. Nothing else scans the corpus.
+    async fn fill(&self) -> Result<Vec<DocScan>, MemoryError> {
         // **Before the read, never after.** What this scan is entitled to clear
         // is what was already marked when it looked; a write that fails its
         // re-read while the scan is in flight is not covered by it.
         let began = self.index.reading_begins();
         let phase = std::time::Instant::now();
-        let scan = self.inner.scan().await?;
+        let scan = self.reads.scan().await?;
         phase_finished("scan", scan.len(), phase);
         let phase = std::time::Instant::now();
         let mut history = CorpusHistoryTerms::new();
         for doc in &scan {
             if let Some(entity) = &doc.entity {
                 let asked = std::time::Instant::now();
-                history.insert(entity.id.clone(), self.history_terms(&entity.id).await?);
+                history.insert(entity.id.clone(), self.earlier_wordings(&entity.id).await?);
                 // **A thing whose history is slow to read is named**, and a long pass
                 // says where it is, so a boot that is slow here is told apart from one
                 // that is slow in the ingest.
@@ -202,10 +189,7 @@ impl IndexedMemory {
         let phase = std::time::Instant::now();
         self.index.ingest_all(&scan, began, &history)?;
         phase_finished("ingest", scan.len(), phase);
-        if let Some(summary) = summary {
-            *self.last_scan.write().expect("scan cache poisoned") = Some((summary, scan.clone()));
-        }
-        Ok(Some(scan))
+        Ok(scan)
     }
 
     /// The index, for handing to whatever serves the `search` verb.
@@ -216,12 +200,11 @@ impl IndexedMemory {
     /// **One entity's facts, each mapped to the terms of its earlier
     /// wordings** — empty for a fact nobody has ever corrected.
     ///
-    /// One batched call against the write substrate rather than one per fact:
-    /// [`Memory::claim_histories`] is the door this reaches through, and the
-    /// reindex path pays one query per entity, not one per claim.
-    async fn history_terms(&self, entity: &EntityId) -> Result<FactHistoryTerms, MemoryError> {
+    /// One read of the State per entity, through Reads, which serves each wording
+    /// rendered as a reader is served it.
+    async fn earlier_wordings(&self, entity: &EntityId) -> Result<FactHistoryTerms, MemoryError> {
         Ok(self
-            .inner
+            .reads
             .claim_histories(entity)
             .await?
             .into_iter()
@@ -242,14 +225,14 @@ impl IndexedMemory {
             .collect())
     }
 
-    /// Re-index one entity's doc by **re-reading it from the store**. A doc that
+    /// Re-index one entity's doc by **re-reading it through Reads**. A doc that
     /// has vanished is dropped from the index rather than left as a ghost — by
     /// the id its postings were stored under, which is the store's, not the
     /// handle (see [`FullTextIndex::forget`]).
     pub(crate) async fn reindex(&self, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
-        match self.inner.scan_entity(entity).await? {
+        match self.reads.scan_entity(entity).await? {
             Some(scan) => {
-                let history = self.history_terms(entity).await?;
+                let history = self.earlier_wordings(entity).await?;
                 self.index.ingest_doc(&scan, &history)?;
                 report_consistency(&scan, &self.index.known_entities());
                 Ok(Some(scan))
@@ -271,12 +254,9 @@ impl IndexedMemory {
     /// makes `search` say so on every answer afterwards. Swallowing the failure
     /// without that mark would trade a wrong answer to one caller for a wrong
     /// answer to every later one.
-    async fn refresh(&self, entity: &EntityId) -> Option<Reread> {
+    async fn reread(&self, entity: &EntityId) {
         match self.reindex(entity).await {
-            Ok(scan) => {
-                self.index.current(entity);
-                Some((entity.clone(), scan))
-            }
+            Ok(_) => self.index.current(entity),
             Err(e) => {
                 self.index.behind(entity);
                 tracing::warn!(
@@ -287,7 +267,6 @@ impl IndexedMemory {
                      itself partial until a write to this document succeeds or the server \
                      restarts. The write itself landed; the memory verbs are unaffected."
                 );
-                None
             }
         }
     }
@@ -300,7 +279,7 @@ impl std::ops::Deref for IndexedMemory {
     type Target = dyn Memory;
 
     fn deref(&self) -> &Self::Target {
-        &*self.inner
+        &*self.served
     }
 }
 
@@ -318,117 +297,52 @@ fn phase_finished(phase: &'static str, count: usize, started: std::time::Instant
     );
 }
 
-impl IndexedMemory {
-    /// **Record that the index has caught up with a write**, so the next read
-    /// does not scan the store for it.
-    ///
-    /// The State counted `first..=last` as its changes for this write, and the
-    /// scan the index holds was taken under the count just before them. With any
-    /// other state, or a document the index could not re-read, this records
-    /// nothing and the next read scans. Otherwise the cached scan takes the re-read
-    /// documents and the State's count now.
-    async fn caught_up(
-        &self,
-        before: impl Fn(&WriteSummary) -> bool,
-        after: impl Fn(&WriteSummary) -> bool,
-        reread: Vec<Option<Reread>>,
-    ) {
-        let Some(reread) = reread.into_iter().collect::<Option<Vec<Reread>>>() else {
-            return;
-        };
-        if self.index.memory_refresh_pending() {
-            return;
-        }
-        let Ok(Some(now)) = self.inner.write_summary().await else {
-            return;
-        };
-        if !after(&now) {
-            return;
-        }
-        let mut cached = self.last_scan.write().expect("scan cache poisoned");
-        let Some((summary, scan)) = cached.as_mut() else {
-            return;
-        };
-        if !before(summary) {
-            return;
-        }
-        for (entity, doc) in reread {
-            let at = scan
-                .iter()
-                .position(|d| d.entity.as_ref().is_some_and(|e| e.id == entity));
-            match (at, doc) {
-                (Some(i), Some(doc)) => scan[i] = doc,
-                (Some(i), None) => {
-                    scan.remove(i);
-                }
-                (None, Some(doc)) => scan.push(doc),
-                (None, None) => {}
-            }
-        }
-        *summary = now;
-    }
-}
-
 /// **The memory half of the index reads what the memory State changed.** For each
-/// thing a change names, the index re-reads its document through the memory
-/// every caller is served by, so search holds what a reader sees. A failure to
-/// re-read is not the write failing: the index marks itself behind that
-/// document, which makes `search` say so on every answer afterwards.
+/// thing a change names, the index re-reads its document through Reads, so search
+/// holds what a reader sees. A rename or a merge changes what other things'
+/// documents say (a mention is served as the handle a thing wears now), so each
+/// thing the State names as holding a record that points at a touched thing is
+/// re-read too. A failure to re-read is not the write failing: the index marks
+/// itself behind that document, which makes `search` say so on every answer
+/// afterwards.
 #[async_trait]
 impl crate::writer::publish::Subscriber for IndexedMemory {
     async fn changed(&self, changes: &[crate::writer::publish::Change]) {
         use crate::writer::publish::Change;
-        let mut reread = Vec::new();
-        let (mut first, mut last, mut counted, mut uncounted) = (None, 0, 0, false);
-        let mut began = None;
         for change in changes {
-            if let Change::Began(summary) = change {
-                began.get_or_insert(summary.clone());
-            }
             let Change::Things {
                 touched,
                 names_changed,
-                generation,
+                ..
             } = change
             else {
                 continue;
             };
-            // A run's owner, and a mention in a message, read as the handle a
-            // thing wears now.
-            // **A rename changes what other things' documents say**, so the
-            // touched things are not the whole change: the index is not marked
-            // current, and the next search reads the corpus again.
+            let mut again: Vec<EntityId> = touched.to_vec();
             if *names_changed {
+                // The sessions half reads run owners by name, so it is told as before.
                 self.index.names_changed();
-                uncounted = true;
-            }
-            for entity in touched {
-                reread.push(self.refresh(entity).await);
-            }
-            match generation {
-                Some(generation) => {
-                    first.get_or_insert(*generation);
-                    last = *generation;
-                    counted += 1;
+                // **The holders are read where the State holds them**, after the
+                // change was applied, so a thing that points at the renamed or merged
+                // one is found by what it holds now.
+                let holders = self
+                    .reads
+                    .at(|state| {
+                        touched
+                            .iter()
+                            .flat_map(|entity| state.holders_of(entity))
+                            .collect::<Vec<EntityId>>()
+                    })
+                    .unwrap_or_default();
+                for holder in holders {
+                    if !again.contains(&holder) {
+                        again.push(holder);
+                    }
                 }
-                None => uncounted = true,
             }
-        }
-        if let (Some(first), false) = (first, uncounted)
-            && last + 1 - first == counted
-        {
-            self.caught_up(
-                |cached| cached.entities.0 + 1 == first as i64,
-                |now| now.entities.0 == last as i64,
-                reread,
-            )
-            .await;
-        } else if first.is_none()
-            && !reread.is_empty()
-            && let Some(began) = began
-        {
-            self.caught_up(|cached| *cached == began, |_| true, reread)
-                .await;
+            for entity in &again {
+                self.reread(entity).await;
+            }
         }
     }
 }
@@ -453,10 +367,17 @@ pub trait Refresh: Send + Sync {
     async fn refresh(&self);
 }
 
+/// **The memory half is kept current by its subscriber, so a search has nothing to
+/// catch up on.** What a refresh still does is retry a whole-corpus fill that
+/// failed, and make up a reload another half left owed: only a real fill clears
+/// either (see [`FullTextIndex::memory_refresh_pending`] and
+/// [`FullTextIndex::owes_a_reload`]).
 #[async_trait]
 impl Refresh for IndexedMemory {
     async fn refresh(&self) {
-        if self.catch_up().await.is_err() {
+        if (self.index.memory_refresh_pending() || self.index.owes_a_reload())
+            && self.fill().await.is_err()
+        {
             self.index.refresh_failed();
         }
     }

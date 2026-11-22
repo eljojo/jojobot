@@ -66,7 +66,7 @@ async fn a_thing_with_two_laps() -> (Arc<InMemoryMemory>, IndexedMemory, EntityI
 
 /// What a search's scan serves for `laps` on the thing.
 async fn laps_served(indexed: &IndexedMemory, thing: &EntityId) -> Option<String> {
-    let scanned = indexed.rescan().await.expect("rescan ok");
+    let scanned = indexed.rebuild_scanned().await.expect("the scan reads");
     scanned
         .iter()
         .find(|d| d.entity.as_ref().is_some_and(|e| &e.id == thing))

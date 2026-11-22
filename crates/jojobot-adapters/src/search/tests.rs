@@ -8427,16 +8427,13 @@ async fn an_edge_filter_beats_a_prose_mention() {
     );
 }
 
-/// **A declaration changes what an already-scanned doc's fields answer, and
-/// the fold counts it.**
+/// **A declaration changes what an already-scanned doc's fields answer.**
 ///
 /// Two captures, no declaration in between: the scan's own fold is
-/// newest-write-wins, which `rescan`'s cache then serves as-is. Declare the key
-/// a counter and ask again with NOTHING else written. The fold holds an image,
-/// so its `write_summary` is the State's own change count, which a declaration
-/// moves; without that count the cache would serve the scan from before.
+/// newest-write-wins. Declare the key a counter and scan again with NOTHING else
+/// written: the next whole scan reads the State as the declaration left it.
 #[tokio::test]
-async fn a_declaration_the_fold_holds_forces_a_real_rescan() {
+async fn a_declaration_the_fold_holds_shows_in_the_next_whole_scan() {
     let inner = Arc::new(InMemoryMemory::booted());
     let alpha = EntityId::person("person:alpha");
     inner
@@ -8466,7 +8463,7 @@ async fn a_declaration_the_fold_holds_forces_a_real_rescan() {
 
     let indexed = IndexedMemory::new(inner).expect("index opens");
     indexed.state().rebuild().await.expect("the fold loads");
-    let scanned = indexed.rescan().await.expect("rescan ok");
+    let scanned = indexed.rebuild_scanned().await.expect("the scan reads");
     let doc = scanned
         .iter()
         .find(|d| d.entity.as_ref().is_some_and(|e| e.id == alpha))
@@ -8488,9 +8485,9 @@ async fn a_declaration_the_fold_holds_forces_a_real_rescan() {
         .await
         .expect("declare ok");
 
-    // Nothing else was written since the first rescan, so only the fold's
-    // count of the declaration can tell the index to read again.
-    let scanned = indexed.rescan().await.expect("rescan ok");
+    // Nothing else was written since the first scan, so only the declaration
+    // can change what the next whole scan reads.
+    let scanned = indexed.rebuild_scanned().await.expect("the scan reads");
     let doc = scanned
         .iter()
         .find(|d| d.entity.as_ref().is_some_and(|e| e.id == alpha))
