@@ -594,7 +594,7 @@ impl crate::Jojobot {
         // for a thing's own handle, and a write that was sent a number would
         // otherwise see no thing before it and report an edit as a creation.
         let id = self.row_handle(id).await.map_err(|_| ())?;
-        self.memory.scan_entity(&id).await.map_err(|_| ())
+        self.reads.scan_entity(&id).await.map_err(|_| ())
     }
 
     /// **What a call changed on one thing**, given its state before the call.
@@ -1112,12 +1112,10 @@ mod tests {
     #[tokio::test]
     async fn a_before_read_that_fails_is_not_read_and_the_rename_still_lands() {
         use crate::changed::NOT_READ;
-        use crate::session::scripted::Scripted;
         use jojobot_domain::memory::testing::InMemoryMemory;
         let inner = Arc::new(InMemoryMemory::seeded());
-        let scripted = Arc::new(Scripted::over(inner.clone()));
         let jojobot = Jojobot::new(
-            scripted.clone(),
+            inner.clone(),
             Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
@@ -1128,10 +1126,23 @@ mod tests {
         ensure(&jojobot, "person:lisa").await;
         let id = jojobot_domain::memory::EntityId("person:lisa".into());
 
-        // The claim room reads the thing first; the before-read is the second scan.
-        scripted.script(|s| s.scan_entity_fails_on = Some(2));
+        // The same handler reading through a handle whose State cannot answer (its
+        // rail is uncertain and unfilled): no read before or after the write works.
+        let closed = jojobot
+            .clone()
+            .with_reads(jojobot_domain::log::claims::Reads::new(
+                jojobot
+                    .reads
+                    .claims_lender()
+                    .expect("the fake lends a State"),
+                Arc::new(|| {
+                    Err(jojobot_domain::memory::MemoryError::Store(
+                        "the rail is uncertain".into(),
+                    ))
+                }),
+            ));
         let blind = json_of(
-            &jojobot
+            &closed
                 .update_entity(Parameters(renaming("person:lisa", "Lisa Simpson")))
                 .await
                 .expect("update_entity answers"),

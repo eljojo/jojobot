@@ -91,7 +91,6 @@ async fn view_read_path_invalid_default_substitution_is_refused_with_its_form() 
     )
     .await;
     let queries = jojobot_mcp::memory::view_run::handle(
-        memory.clone(),
         jojobot_domain::memory::testing::reads_of(memory.as_ref()),
         Arc::new(jojobot_domain::session::testing::InMemorySessions::default()),
         support::ui_board::search_over(memory),
@@ -148,7 +147,6 @@ async fn fixture() -> (Arc<dyn Memory>, jojobot_query_api::QueryHandle) {
     }
     let supplied_memory: Arc<dyn Memory> = Arc::new(SharedStore(memory.clone()));
     let queries = jojobot_mcp::memory::view_run::handle(
-        supplied_memory.clone(),
         jojobot_domain::memory::testing::reads_of(supplied_memory.as_ref()),
         Arc::new(jojobot_domain::session::testing::InMemorySessions::default()),
         support::ui_board::search_over(supplied_memory),

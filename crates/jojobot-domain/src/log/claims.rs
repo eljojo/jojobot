@@ -602,9 +602,10 @@ pub struct State {
     versions: BTreeMap<ObjectId, Vec<ObjectVersion>>,
     /// Every object folded into each survivor, at any depth.
     folded_under: BTreeMap<ObjectId, BTreeSet<ObjectId>>,
-    /// The end of the chain of each merge that would have closed a loop. The merge
-    /// is not applied, and everything under that end is read from the store.
-    merge_damage: BTreeSet<ObjectId>,
+    /// The end of the chain of each merge that would have closed a loop, and the
+    /// things that merge named. The merge is not applied, and a read of everything
+    /// under that end is the damage a person repairs.
+    merge_damage: BTreeMap<ObjectId, BTreeSet<ObjectId>>,
     /// Where in the log the event that folded each object into another sits. A merge
     /// renumbers the writes of a key and moves a folded thing's writes under its survivor,
     /// so the entries of a thing's history cannot be rebuilt from the writes' own events
@@ -1206,7 +1207,10 @@ impl State {
         if self.survivor(survivor) == self.survivor(folded) {
             // The merge is damage in the store: no verb makes one. The end of the
             // chain is marked, and every read under it is the store's to answer.
-            self.merge_damage.insert(self.survivor(folded).clone());
+            let end = self.survivor(folded).clone();
+            let named = self.merge_damage.entry(end).or_default();
+            named.insert(folded.clone());
+            named.insert(survivor.clone());
             return;
         }
         // **The survivor is the end of its own chain.** A mark that folds into a thing
@@ -1360,7 +1364,21 @@ impl State {
     /// **Whether a merge the log holds closed a loop on the thing's chain**: damage
     /// a person repairs, which only the store answers as such.
     pub fn in_merge_damage(&self, object: &ObjectId) -> bool {
-        self.merge_damage.contains(self.survivor(object))
+        self.merge_damage.contains_key(self.survivor(object))
+    }
+
+    /// **The handles of the things a damaging merge named**, for the person who
+    /// repairs it; empty when the object's chain is not damaged.
+    pub fn merge_damage_named(&self, object: &ObjectId) -> Vec<crate::memory::EntityId> {
+        let mut handles: Vec<_> = self
+            .merge_damage
+            .get(self.survivor(object))
+            .into_iter()
+            .flatten()
+            .filter_map(|thing| self.own_handle_of(thing).or_else(|| self.handle_of(thing)))
+            .collect();
+        handles.sort();
+        handles
     }
 
     /// **Whether a read of the object goes to the store**: a merge loop damaged its

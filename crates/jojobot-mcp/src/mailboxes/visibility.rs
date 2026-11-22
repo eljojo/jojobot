@@ -33,9 +33,7 @@ impl Jojobot {
         let Some(caller) = caller else {
             return Ok(visible_boxes(None, &BTreeMap::new(), board));
         };
-        let chart = reports_to_chart(&*self.memory)
-            .await
-            .map_err(memory_error)?;
+        let chart = reports_to_chart(&self.reads).await.map_err(memory_error)?;
         Ok(visible_boxes(Some(caller), &chart, board))
     }
 }
@@ -43,7 +41,7 @@ impl Jojobot {
 /// **The current folded `reports_to` of every bot**, which the one visibility
 /// rule reads on every call. No cached permission decides mail visibility.
 pub(crate) async fn reports_to_chart(
-    memory: &dyn Memory,
+    memory: &jojobot_domain::log::claims::Reads,
 ) -> Result<BTreeMap<EntityId, String>, MemoryError> {
     let mut chart = BTreeMap::new();
     for bot in memory.list_entities(Some(EntityKind::BOT)).await? {

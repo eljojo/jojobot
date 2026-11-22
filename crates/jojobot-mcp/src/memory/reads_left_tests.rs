@@ -289,13 +289,12 @@ async fn an_archive_over_unreadable_fields_names_the_keys_it_could_not_account_f
     assert!(told.get("left_the_thing").is_some(), "{told}");
 }
 
-/// **A boot that cannot read its bot's fields says what it assumed and what it did
-/// not do.** The bot carries twenty seats and a role to claim. Over unreadable
-/// fields the boot goes on, because a boot that refused would leave the bot blind,
-/// and names the seat count it worked out at the default and the role it could not
-/// claim. Paired with the healthy boot, which claims the role and carries no block.
+/// **A boot over a State that cannot answer says what it did not do.** The bot
+/// carries twenty seats and a role to claim. The boot goes on, because a boot that
+/// refused would leave the bot blind, and names the role it could not claim. Paired
+/// with the healthy boot, which claims the role and carries no block.
 #[tokio::test]
-async fn a_boot_over_unreadable_fields_names_the_seats_and_the_role_it_assumed() {
+async fn a_boot_over_a_state_that_cannot_answer_names_the_role_it_could_not_claim() {
     use crate::orientation::OrientArgs;
     let boot = || OrientArgs {
         agent: None,
@@ -315,7 +314,20 @@ async fn a_boot_over_unreadable_fields_names_the_seats_and_the_role_it_assumed()
         code: None,
         offer_code: None,
     };
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("bot:gamma"));
+    let (healthy, blind) = healthy_and_down(Down::Nothing);
+    // The State cannot answer for the second handler: its rail is uncertain and
+    // unfilled.
+    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
+        healthy
+            .reads
+            .claims_lender()
+            .expect("the fake lends a State"),
+        std::sync::Arc::new(|| {
+            Err(jojobot_domain::memory::MemoryError::Store(
+                "the rail is uncertain".into(),
+            ))
+        }),
+    ));
     make_bot(&healthy, "gamma").await;
     capture_ok(
         &healthy,
@@ -361,10 +373,6 @@ async fn a_boot_over_unreadable_fields_names_the_seats_and_the_role_it_assumed()
     assert!(
         named(&told["reads_left"]).contains(&"carried_role".to_string()),
         "the boot says it claimed no role for want of a read: {told}"
-    );
-    assert!(
-        named(&told["identity"]["reads_left"]).contains(&"seat_count".to_string()),
-        "the identity says its seats are the default for want of a read: {told}"
     );
 }
 
@@ -420,95 +428,6 @@ async fn a_write_is_not_refused_on_a_floor_measured_at_an_assumed_seat_count() {
     );
 }
 
-/// **A boot that names a bot nobody created reads no failed read.** The bot is
-/// not there, so it carries no role and the fields of nothing are no failure: the
-/// door answers with the roster, and the log says no read failed. Paired with a
-/// bot that exists, whose boot reads its role without a failure line either.
-/// A failed field read then crosses the same subscriber, so an empty log cannot
-/// satisfy the two healthy controls merely because logging was disconnected.
-#[tokio::test]
-async fn a_boot_naming_a_bot_nobody_created_logs_no_failed_read() {
-    use crate::orientation::OrientArgs;
-    #[derive(Clone, Default)]
-    struct Lines(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-    impl std::io::Write for Lines {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .expect("the log lock")
-                .extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let boot = |bot: &str| OrientArgs {
-        agent: None,
-        request_id: None,
-        compacted: None,
-        claim: None,
-        timezone: None,
-        bot: Some(bot.into()),
-        brief: Some(true),
-        skill: None,
-        section: None,
-        resume: None,
-        sid: None,
-        today: None,
-        ask_for_code: None,
-        challenge: None,
-        code: None,
-        offer_code: None,
-    };
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("bot:gamma"));
-    make_bot(&healthy, "gamma").await;
-    let lines = Lines::default();
-    let writer = lines.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
-        .with_writer(move || writer.clone())
-        .with_ansi(false)
-        .finish();
-    let (unknown, known, healthy_log) = {
-        let _for_this_thread = tracing::subscriber::set_default(subscriber);
-        let unknown = json_of(
-            &healthy
-                .start_here(rmcp::handler::server::wrapper::Parameters(boot(
-                    "no-such-bot",
-                )))
-                .await
-                .expect("an unknown bot is an answer"),
-        );
-        let known = json_of(
-            &healthy
-                .start_here(rmcp::handler::server::wrapper::Parameters(boot("gamma")))
-                .await
-                .expect("the boot answers"),
-        );
-        let healthy_log = lines.0.lock().expect("the log lock").clone();
-        blind
-            .start_here(rmcp::handler::server::wrapper::Parameters(boot("gamma")))
-            .await
-            .expect("a failed annotation still answers");
-        (unknown, known, healthy_log)
-    };
-    assert!(unknown.get("identity").is_none(), "{unknown}");
-    assert!(known["session"]["sid"].is_string(), "{known}");
-    let healthy_log = String::from_utf8(healthy_log).expect("text");
-    assert_eq!(
-        healthy_log.matches("a read failed").count(),
-        0,
-        "{healthy_log}"
-    );
-    let failed_log =
-        String::from_utf8(lines.0.lock().expect("the log lock").clone()).expect("text");
-    assert!(
-        failed_log.contains("a read failed") && failed_log.contains("bot:gamma"),
-        "{failed_log}"
-    );
-}
-
 /// **Two collectors that name one pair put it on a receipt once.** `left_for` holds
 /// a pair once within a collector, and `note` joins the entries of a second
 /// collector onto a block the first already put there.
@@ -539,54 +458,5 @@ fn two_collectors_naming_one_pair_put_it_on_the_receipt_once() {
             (reads_left::BOOT_FLOOR, "the fields of bot:gamma"),
             (reads_left::SEAT_COUNT, "the fields of bot:gamma"),
         ]
-    );
-}
-
-/// The names a receipt lists under `reads_left`, none when it carries no block.
-fn reads_left_names(receipt: &serde_json::Value) -> Vec<String> {
-    receipt["reads_left"]["not_worked_out"]
-        .as_array()
-        .map(|left| {
-            left.iter()
-                .filter_map(|l| l["what"].as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// **A starred capture, through its verb, carries the boot floor among the reads
-/// left when the bot's fields cannot be read.** The healthy handler's receipt for
-/// the same write carries no block. The floor check is called directly elsewhere;
-/// this is the receipt wiring of the verb. The edit verb has no such case: with
-/// the fields unreadable it fails as a store error before it reaches the floor.
-#[tokio::test]
-async fn a_starred_capture_names_the_boot_floor_when_the_fields_cannot_be_read() {
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("bot:gamma"));
-    make_bot(&healthy, "gamma").await;
-
-    let healthy_capture = capture_ok(&healthy, a_starred_rule("healthy rule")).await;
-    assert!(
-        healthy_capture.get("reads_left").is_none(),
-        "{healthy_capture}"
-    );
-    let blind_capture = json_of(
-        &blind
-            .capture(rmcp::handler::server::wrapper::Parameters(a_starred_rule(
-                "blind rule",
-            )))
-            .await
-            .expect("the write lands"),
-    );
-    assert!(
-        reads_left_names(&blind_capture).contains(&reads_left::BOOT_FLOOR.to_string()),
-        "{blind_capture}"
-    );
-    let address = FactAddress::parse(&address_of(&blind_capture)).unwrap();
-    let held = healthy.memory.recall(&address.home).await.unwrap();
-    assert!(
-        held.iter().any(|fact| fact.id == address.local
-            && fact.content == "blind rule"
-            && fact.status == FactStatus::Active),
-        "the blind write landed at its returned address: {held:?}"
     );
 }

@@ -9,9 +9,10 @@ use std::sync::Arc;
 
 use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::claims::Reads;
 use jojobot_domain::mailbox::visibility::{MessageVisibility, VisibleBoxes, visible_boxes};
 use jojobot_domain::mailbox::{Acting, Mailbox, MailboxError, Mailboxes, MessageId};
-use jojobot_domain::memory::{EntityId, Memory, MemoryError};
+use jojobot_domain::memory::{EntityId, MemoryError};
 use jojobot_query_api::{
     MailHandle, MailRail, OperatorIs, OperatorMail, OperatorMailCommands, RailMessages, Refused,
 };
@@ -19,14 +20,14 @@ use jojobot_query_api::{
 use crate::orientation::instance_zone::operator_of;
 
 struct Rail {
-    memory: Arc<dyn Memory>,
+    reads: Reads,
     mailboxes: Arc<dyn Mailboxes>,
 }
 
 #[async_trait::async_trait]
 impl MailRail for Rail {
     async fn operator(&self) -> Result<OperatorIs, MemoryError> {
-        operator_of(&*self.memory).await
+        operator_of(&self.reads).await
     }
 
     async fn boxes(&self, asker: &Actor) -> Result<Vec<Mailbox>, MailboxError> {
@@ -79,7 +80,7 @@ impl Rail {
         asker: &Actor,
         board: &[Mailbox],
     ) -> Result<VisibleBoxes, MailboxError> {
-        let chart = super::visibility::reports_to_chart(&*self.memory)
+        let chart = super::visibility::reports_to_chart(&self.reads)
             .await
             .map_err(|err| MailboxError::Store(err.to_string()))?;
         Ok(visible_boxes(asker.bot(), &chart, board))
@@ -87,12 +88,12 @@ impl Rail {
 }
 
 /// The read handle for the mail rail.
-pub fn rail(memory: Arc<dyn Memory>, mailboxes: Arc<dyn Mailboxes>) -> MailHandle {
-    MailHandle::from(Arc::new(Rail { memory, mailboxes }) as Arc<dyn MailRail>)
+pub fn rail(reads: Reads, mailboxes: Arc<dyn Mailboxes>) -> MailHandle {
+    MailHandle::from(Arc::new(Rail { reads, mailboxes }) as Arc<dyn MailRail>)
 }
 
 struct Commands {
-    memory: Arc<dyn Memory>,
+    reads: Reads,
     mailboxes: Arc<dyn Mailboxes>,
     clock: Clock,
 }
@@ -102,7 +103,7 @@ impl Commands {
     /// the instance names an operator who is a person and has one box, and the
     /// message is in it. Returns the operator and the box.
     async fn guard(&self, id: &MessageId) -> Result<(EntityId, Mailbox), Refused> {
-        let operator = match operator_of(&*self.memory).await {
+        let operator = match operator_of(&self.reads).await {
             Ok(OperatorIs::Person(operator)) => operator,
             Ok(OperatorIs::Nobody) => return Err(Refused::NoOperator),
             Ok(OperatorIs::NotAPerson(held)) => return Err(Refused::NotAPerson(held)),
@@ -166,13 +167,9 @@ impl OperatorMail for Commands {
 }
 
 /// The handle for the operator's two actions.
-pub fn commands(
-    memory: Arc<dyn Memory>,
-    mailboxes: Arc<dyn Mailboxes>,
-    clock: Clock,
-) -> OperatorMailCommands {
+pub fn commands(reads: Reads, mailboxes: Arc<dyn Mailboxes>, clock: Clock) -> OperatorMailCommands {
     OperatorMailCommands::from(Arc::new(Commands {
-        memory,
+        reads,
         mailboxes,
         clock,
     }) as Arc<dyn OperatorMail>)

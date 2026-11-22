@@ -8,10 +8,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use jojobot_domain::log::claims::Reads;
+use jojobot_domain::memory::MemoryError;
 use jojobot_domain::memory::filter::{Lookup, Subject};
 use jojobot_domain::memory::readiness::{self, Blocker, Why};
 use jojobot_domain::memory::types::list_items;
-use jojobot_domain::memory::{Memory, MemoryError};
 
 use crate::orientation::instance_zone::instance_fields_of;
 
@@ -59,10 +60,7 @@ impl Lookup for Referents {
 pub use jojobot_query_api::Verdict;
 
 /// **The verdict on each piece of work, in the order they were given.**
-pub async fn verdicts_of(
-    memory: &dyn Memory,
-    asked: &[Asked<'_>],
-) -> Result<Vec<Verdict>, MemoryError> {
+pub async fn verdicts_of(reads: &Reads, asked: &[Asked<'_>]) -> Result<Vec<Verdict>, MemoryError> {
     let wanted: BTreeSet<&str> = asked
         .iter()
         .filter_map(|work| work.fields.get(readiness::DEPENDS_ON))
@@ -70,9 +68,9 @@ pub async fn verdicts_of(
         .collect();
     let mut named = BTreeMap::new();
     if !wanted.is_empty() {
-        for entity in memory.list_entities(None).await? {
+        for entity in reads.list_entities(None).await? {
             if wanted.contains(entity.id.as_str()) {
-                let fields = memory.fields(&entity.id).await?;
+                let fields = reads.fields(&entity.id).await?;
                 named.insert(
                     entity.id.to_string(),
                     (
@@ -86,7 +84,7 @@ pub async fn verdicts_of(
     }
     let referents = Referents {
         named,
-        instance: instance_fields_of(memory).await?,
+        instance: instance_fields_of(reads).await?,
     };
     Ok(asked
         .iter()

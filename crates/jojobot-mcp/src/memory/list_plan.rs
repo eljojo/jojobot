@@ -91,7 +91,7 @@ impl Jojobot {
                 archived: object.entity.archived.is_some(),
             })
             .collect();
-        let verdicts = ready::verdicts_of(self.memory.as_ref(), &asked).await?;
+        let verdicts = ready::verdicts_of(&self.reads, &asked).await?;
         let ready_items: Vec<serde_json::Value> = found
             .iter()
             .filter(|object| matches!(object.entity.kind, EntityKind::WORK | EntityKind::PROJECT))

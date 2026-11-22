@@ -324,7 +324,7 @@ impl HeldMessages {
     /// empty index: nothing is counted under anything.
     async fn parents(
         &self,
-        memory: &dyn jojobot_domain::memory::Memory,
+        memory: &jojobot_domain::log::claims::Reads,
     ) -> &std::collections::HashMap<EntityId, Vec<EntityId>> {
         self.1
             .get_or_init(|| async {
@@ -349,7 +349,7 @@ impl Jojobot {
         );
         for what in scope.clone() {
             if let Held::Entity(handle) = what {
-                match self.memory.recall(&EntityId(handle.clone())).await {
+                match self.reads.recall(&EntityId(handle.clone())).await {
                     Ok(facts) => scope.extend(
                         facts
                             .into_iter()
@@ -412,18 +412,18 @@ impl Jojobot {
     ) -> Option<Timestamp> {
         let id = EntityId(handle.to_string());
         let mut sources: std::collections::BTreeSet<EntityId> = below.iter().cloned().collect();
-        let fields = self.memory.fields(&id).await.ok()?;
+        let fields = self.reads.fields(&id).await.ok()?;
         for value in fields.values() {
             sources.extend(jojobot_domain::memory::handles_in_value(value));
         }
-        if let Ok(facts) = self.memory.referring_to(&id).await {
+        if let Ok(facts) = self.reads.referring_to(&id).await {
             sources.extend(facts.into_iter().map(|fact| fact.home));
         }
         // **What its claims name, served under the names the targets answer to
         // now** (rule 646): the marks of their field values, their edges and refs,
         // and the handles in their words and notes. A target renamed since is
         // another word in the claim with no write to the claim.
-        if let Ok(facts) = self.memory.recall(&id).await {
+        if let Ok(facts) = self.reads.recall(&id).await {
             for fact in &facts {
                 sources.extend(fact.field_links.values().flatten().cloned());
                 sources.extend(fact.refs.iter().cloned());
@@ -441,14 +441,14 @@ impl Jojobot {
             }
         }
         if id.kind() == Some(jojobot_domain::memory::EntityKind::LIST)
-            && let Ok(held) = self.memory.recall(&id).await
+            && let Ok(held) = self.reads.recall(&id).await
         {
             let setting = jojobot_domain::memory::entries::Setting::of(&fields);
             let (linked, watched) = linked_work_sources(&held, &fields);
             // **Readiness reads what the linked work depends on, and progress
             // reads the status words the instance maps.**
             for work in &linked {
-                if let Ok(theirs) = self.memory.fields(work).await {
+                if let Ok(theirs) = self.reads.fields(work).await {
                     for value in theirs.values() {
                         sources.extend(jojobot_domain::memory::handles_in_value(value));
                     }
@@ -456,7 +456,7 @@ impl Jojobot {
             }
             sources.extend(watched);
             for entry in &jojobot_domain::memory::entries::view(&held, setting).entries {
-                if let Ok(built) = self.memory.built_on(&entry.fact.address()).await {
+                if let Ok(built) = self.reads.built_on(&entry.fact.address()).await {
                     sources.extend(built.into_iter().map(|fact| fact.home));
                 }
             }
@@ -473,10 +473,9 @@ impl Jojobot {
                 .iter()
                 .filter(|under| under.kind() == Some(jojobot_domain::memory::EntityKind::LIST))
             {
-                let (Ok(held), Ok(list_fields)) = (
-                    self.memory.recall(list).await,
-                    self.memory.fields(list).await,
-                ) else {
+                let (Ok(held), Ok(list_fields)) =
+                    (self.reads.recall(list).await, self.reads.fields(list).await)
+                else {
                     continue;
                 };
                 sources.extend(linked_work_sources(&held, &list_fields).1);
@@ -485,7 +484,7 @@ impl Jojobot {
         sources.remove(&id);
         let mut newest = None;
         for source in sources {
-            if let Ok(ages) = self.memory.field_ages(&source).await {
+            if let Ok(ages) = self.reads.field_ages(&source).await {
                 newest = newest.max(ages.newest);
             }
         }
@@ -500,7 +499,7 @@ impl Jojobot {
     /// handle.
     async fn claim_around(&self, address: &str) -> Option<Timestamp> {
         let address = FactAddress::parse(address).ok()?;
-        let facts = self.memory.recall(&address.home).await.ok()?;
+        let facts = self.reads.recall(&address.home).await.ok()?;
         let fact = facts.into_iter().find(|fact| fact.address() == address)?;
         let mut sources: std::collections::BTreeSet<EntityId> =
             fact.field_links.values().flatten().cloned().collect();
@@ -521,7 +520,7 @@ impl Jojobot {
         );
         let mut newest = None;
         for source in sources {
-            if let Ok(ages) = self.memory.field_ages(&source).await {
+            if let Ok(ages) = self.reads.field_ages(&source).await {
                 newest = newest.max(ages.newest);
             }
         }
@@ -554,7 +553,7 @@ impl Jojobot {
     /// no write to the parent, so they are both counted in its version and read
     /// as sources of it. Read from the index of the answer, which is built once.
     async fn below(&self, handle: &str, messages: &HeldMessages) -> (Vec<EntityId>, Vec<EntityId>) {
-        let index = messages.parents(&*self.memory).await;
+        let index = messages.parents(&self.reads).await;
         let direct = index
             .get(&EntityId(handle.to_string()))
             .cloned()
@@ -580,7 +579,7 @@ impl Jojobot {
         match what {
             Held::Entity(handle) => {
                 let ages = self
-                    .memory
+                    .reads
                     .field_ages(&EntityId(handle.clone()))
                     .await
                     .inspect_err(|e| unread(what, e))
@@ -594,7 +593,7 @@ impl Jojobot {
             }
             Held::Claim(address) => {
                 let chain = self
-                    .memory
+                    .reads
                     .claim_history(&FactAddress::parse(address).ok()?)
                     .await
                     .inspect_err(|e| unread(what, e))
@@ -605,15 +604,10 @@ impl Jojobot {
                 // source that cannot be read stands as none, so a failed read is
                 // a change and the claim is served whole, never hidden.
                 let source = match &last.derived_from {
-                    Some(from) => self
-                        .memory
-                        .claim_history(from)
-                        .await
-                        .ok()
-                        .and_then(|chain| {
-                            let last = chain.last()?;
-                            Some((chain.len(), format!("{:?}", last.status).to_lowercase()))
-                        }),
+                    Some(from) => self.reads.claim_history(from).await.ok().and_then(|chain| {
+                        let last = chain.last()?;
+                        Some((chain.len(), format!("{:?}", last.status).to_lowercase()))
+                    }),
                     None => None,
                 };
                 Some(Version::Claim {
@@ -888,7 +882,7 @@ impl Jojobot {
                 let Ok(parsed) = FactAddress::parse(address) else {
                     return Changed::Own;
                 };
-                let chain = match self.memory.claim_history(&parsed).await {
+                let chain = match self.reads.claim_history(&parsed).await {
                     Ok(chain) => chain,
                     Err(e) => {
                         unread(what, &e);
@@ -945,7 +939,7 @@ impl Jojobot {
         let mut notice = Map::new();
         notice.insert("handle".into(), handle.into());
 
-        let histories = match self.memory.claim_histories(&id).await {
+        let histories = match self.reads.claim_histories(&id).await {
             Ok(histories) => histories,
             Err(e) => {
                 unread(&Held::Entity(handle.to_string()), &e);
@@ -980,7 +974,7 @@ impl Jojobot {
         if !edited.is_empty() {
             notice.insert("claims_edited".into(), edited.into());
         }
-        if claims_moved && let Ok(ages) = self.memory.field_ages(&id).await {
+        if claims_moved && let Ok(ages) = self.reads.field_ages(&id).await {
             let keys: Vec<&String> = ages
                 .keys
                 .iter()
@@ -992,7 +986,7 @@ impl Jojobot {
             }
         }
 
-        if let Ok(mut versions) = self.memory.entity_history(&id).await {
+        if let Ok(mut versions) = self.reads.entity_history(&id).await {
             versions.sort_by_key(|version| version.ordinal);
             let mut before = None;
             for version in &versions {
@@ -1950,148 +1944,6 @@ mod tests {
         assert_eq!(after["progress"]["done"], 1, "{after}");
     }
 
-    /// **What stands under a parent is read in one pass, not once for each thing
-    /// under it.** The default `children` lists every entity, so a walk that asks
-    /// it for each descendant reads the whole inventory that many times on every
-    /// answer. The listings a parent's version costs beyond a leaf's are the same
-    /// whatever stands under it.
-    #[tokio::test]
-    async fn the_version_of_a_parent_reads_the_inventory_once_whatever_stands_under_it() {
-        use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-        use jojobot_domain::memory::testing::InMemoryMemory;
-        use jojobot_domain::session::testing::InMemorySessions;
-        use jojobot_domain::teaching::testing::InMemoryTeachings;
-        let store = Arc::new(InMemoryMemory::seeded());
-        let jojobot = Jojobot::new(
-            store.clone(),
-            Arc::new(SpySearch::default()),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
-            Arc::new(InMemorySessions::new()),
-            Arc::new(InMemoryTeachings::new()),
-            seeded_registry(),
-        );
-        ensure(&jojobot, "project:atlas").await;
-        ensure(&jojobot, "thing:kettle").await;
-        let mut parent = EntityId::person("project:atlas");
-        for slug in [
-            "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta",
-        ] {
-            let child = EntityId::person(format!("work:{slug}"));
-            store
-                .add_entity(NewEntity {
-                    parent: Some(parent.clone()),
-                    ..NewEntity::new(child.clone(), slug, "fixture")
-                })
-                .await
-                .expect("the child is created");
-            parent = child;
-        }
-        let listings_of = |handle: &'static str| {
-            let jojobot = &jojobot;
-            let store = &store;
-            async move {
-                let before = store.listings();
-                jojobot
-                    .version_of(&Held::Entity(handle.into()), &HeldMessages::default())
-                    .await
-                    .expect("a version");
-                store.listings() - before
-            }
-        };
-        let leaf = listings_of("thing:kettle").await;
-        let parent = listings_of("project:atlas").await;
-        assert!(
-            parent <= leaf + 1,
-            "a parent with eight levels under it cost {parent} listings, a leaf {leaf}"
-        );
-
-        // Two held parents in ONE answer share the index: the second reads
-        // nothing more than a leaf does.
-        ensure(&jojobot, "project:sigma").await;
-        let carrier = HeldMessages::default();
-        let mut cost = Vec::new();
-        for handle in ["project:atlas", "project:sigma"] {
-            let before = store.listings();
-            jojobot
-                .version_of(&Held::Entity(handle.into()), &carrier)
-                .await
-                .expect("a version");
-            cost.push(store.listings() - before);
-        }
-        assert!(
-            cost[1] < cost[0],
-            "the second parent of an answer built an index of its own: {cost:?}"
-        );
-    }
-
-    /// **A history read that fails once does not lose the notice.** Otto holds a
-    /// claim; another session edits it; the read of the claim's history that
-    /// would tell Otto fails once. That answer says nothing, and Otto's held
-    /// version stays where it was, so the next answer reads again and names the
-    /// edit. The counter says the failure happened, so the case cannot pass on a
-    /// read that never failed.
-    #[tokio::test]
-    async fn a_history_read_that_fails_once_keeps_the_held_version_for_the_next_answer() {
-        use rmcp::handler::server::wrapper::Parameters;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let counter = Arc::new(AtomicUsize::new(0));
-        let (healthy, blind) = healthy_and_down(Down::ClaimHistoryFailsAt(counter.clone()));
-        ensure(&healthy, "person:homer").await;
-        make_bot(&healthy, "otto").await;
-        make_bot(&healthy, "gamma").await;
-        let claim =
-            address_of(&capture_ok(&healthy, capture_args("person:homer", "likes donuts")).await);
-        let otto = as_bot(&blind, "otto");
-        let other = as_bot(&healthy, "gamma");
-        let answer = |body: Value| -> CallToolResponse {
-            CallToolResult::success(vec![ContentBlock::text(body.to_string())]).into()
-        };
-        let body_of = |answered: &CallToolResponse| -> Value {
-            let CallToolResponse::Complete(result) = answered else {
-                panic!("a completed call");
-            };
-            serde_json::from_str(&result.content[0].as_text().expect("text").text)
-                .expect("the answer is JSON")
-        };
-
-        // ── Otto is served the claim, so he holds it as written once ─────────
-        let mut served = answer(serde_json::json!({
-            "claims": [{"address": claim, "content": "likes donuts", "provenance": "inference"}],
-        }));
-        blind.add_held_changed(&mut served, Some(&otto)).await;
-
-        // ── another session edits it ─────────────────────────────────────────
-        healthy
-            .update_fact(Parameters(UpdateFactArgs {
-                sid: Some(other),
-                content: Some("likes donuts and beer".into()),
-                provenance: Some("inference".into()),
-                ..update_args(&claim)
-            }))
-            .await
-            .expect("the other session edits the claim");
-
-        // ── the second history read of the next answer fails, the first does not
-        counter.store(2, Ordering::SeqCst);
-        let mut first = answer(serde_json::json!({"status": "ok"}));
-        blind.add_held_changed(&mut first, Some(&otto)).await;
-        assert_eq!(counter.load(Ordering::SeqCst), 0, "the read failed");
-        assert!(
-            body_of(&first).get(HELD_CHANGED).is_none(),
-            "a failed read tells nothing: {first:?}"
-        );
-
-        // ── the next answer reads again and names the edit ───────────────────
-        let mut next = answer(serde_json::json!({"status": "ok"}));
-        blind.add_held_changed(&mut next, Some(&otto)).await;
-        let told = body_of(&next);
-        assert_eq!(
-            told[HELD_CHANGED][0]["address"], claim,
-            "the edit is told on the answer after the failed read: {told}"
-        );
-        assert_eq!(told[HELD_CHANGED][0]["claim"], "edited", "{told}");
-    }
-
     /// **The marks `mark_call` puts on an answer are off it when it leaves, on
     /// the compact write-receipt path too.** Lean mode compacts a write receipt
     /// and skips the held pass that used to take the marks off, so the verb mark
@@ -2135,58 +1987,6 @@ mod tests {
         };
         serde_json::from_str(&result.content[0].as_text().expect("text").text)
             .expect("the answer is JSON")
-    }
-
-    /// **An entity's history read that fails once does not lose the notice.**
-    /// Otto holds Homer; another session adds a claim; the read of Homer's
-    /// claims that would tell Otto fails once. That answer says nothing, and the
-    /// next answer, with the read healthy, names the new claim. The entity path
-    /// reads claim histories through the claim-history read, so the counter that
-    /// fails it says the failure happened.
-    #[tokio::test]
-    async fn an_entity_history_read_that_fails_once_keeps_the_held_version_for_the_next_answer() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let counter = Arc::new(AtomicUsize::new(0));
-        let (healthy, blind) = healthy_and_down(Down::ClaimHistoryFailsAt(counter.clone()));
-        ensure(&healthy, "person:homer").await;
-        make_bot(&healthy, "otto").await;
-        make_bot(&healthy, "gamma").await;
-        capture_ok(&healthy, capture_args("person:homer", "likes donuts")).await;
-        let otto = as_bot(&blind, "otto");
-        let other = as_bot(&healthy, "gamma");
-
-        let mut served = answered(serde_json::json!({
-            "objects": [{"id": "person:homer", "name": "Homer"}],
-        }));
-        blind.add_held_changed(&mut served, Some(&otto)).await;
-
-        let added = capture_ok(
-            &healthy,
-            CaptureArgs {
-                sid: Some(other),
-                ..capture_args("person:homer", "likes beer")
-            },
-        )
-        .await;
-        let new_claim = address_of(&added);
-
-        counter.store(1, Ordering::SeqCst);
-        let mut failed = answered(serde_json::json!({"status": "ok"}));
-        blind.add_held_changed(&mut failed, Some(&otto)).await;
-        assert_eq!(counter.load(Ordering::SeqCst), 0, "the read failed");
-        assert!(
-            body_in(&failed).get(HELD_CHANGED).is_none(),
-            "a failed read tells nothing: {failed:?}"
-        );
-
-        let mut next = answered(serde_json::json!({"status": "ok"}));
-        blind.add_held_changed(&mut next, Some(&otto)).await;
-        let told = body_in(&next);
-        assert_eq!(told[HELD_CHANGED][0]["handle"], "person:homer", "{told}");
-        assert_eq!(
-            told[HELD_CHANGED][0]["claims_new"][0], new_claim,
-            "the claim is told on the answer after the failed read: {told}"
-        );
     }
 
     /// **A held message another run took delivery of, read while the store

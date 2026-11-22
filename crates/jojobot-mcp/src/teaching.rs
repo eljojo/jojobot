@@ -589,15 +589,14 @@ impl Jojobot {
         let held = fact
             .fields
             .get(jojobot_domain::memory::readiness::DEPENDS_ON);
-        let Ok(instance) =
-            crate::orientation::instance_zone::instance_fields_of(self.memory.as_ref()).await
+        let Ok(instance) = crate::orientation::instance_zone::instance_fields_of(&self.reads).await
         else {
             return;
         };
         let mut never = Vec::new();
         for handle in jojobot_domain::memory::types::list_items(held.map_or("", String::as_str)) {
             let id = EntityId(handle.to_string());
-            if let (Some(kind), Ok(fields)) = (id.kind(), self.memory.fields(&id).await)
+            if let (Some(kind), Ok(fields)) = (id.kind(), self.reads.fields(&id).await)
                 && completion(kind.as_token(), &fields, &instance) == Completion::Never
             {
                 never.push(handle);

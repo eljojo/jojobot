@@ -23,7 +23,7 @@ use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::entries;
 use jojobot_domain::memory::graph;
 use jojobot_domain::memory::search::DocScan;
-use jojobot_domain::memory::{EntityId, EntityKind, Memory, MemoryError};
+use jojobot_domain::memory::{EntityId, EntityKind, MemoryError};
 
 mod named;
 pub(crate) use named::{Binding, bind_view, board_of};
@@ -38,13 +38,11 @@ pub use jojobot_query_api::{
 /// Build the read facade from the two read dependencies, without the MCP
 /// handler, its teaching ledger, or the composition root's application state.
 pub fn handle(
-    memory: std::sync::Arc<dyn Memory>,
     reads: Reads,
     sessions: std::sync::Arc<dyn jojobot_domain::session::Sessions>,
     search: std::sync::Arc<dyn jojobot_domain::memory::search::Search>,
 ) -> jojobot_query_api::QueryHandle {
     struct Reader {
-        memory: std::sync::Arc<dyn Memory>,
         reads: Reads,
         sessions: std::sync::Arc<dyn jojobot_domain::session::Sessions>,
         search: std::sync::Arc<dyn jojobot_domain::memory::search::Search>,
@@ -78,7 +76,7 @@ pub fn handle(
             }
             let mut view = match question.view.take() {
                 Some(request) => {
-                    let prepared = named::prepare(&*self.memory, request).await?;
+                    let prepared = named::prepare(&self.reads, request).await?;
                     question = prepared.0;
                     Some(prepared.1)
                 }
@@ -101,13 +99,13 @@ pub fn handle(
                 });
             }
             let stale =
-                super::working_on::stale_working_on_bots(&*self.memory, &*self.sessions).await;
+                super::working_on::stale_working_on_bots(&self.reads, &*self.sessions).await;
             question
                 .query
                 .masked
                 .extend(super::working_on::masked_working_on(&stale));
             let instance = if question.asks.overdue.is_some() {
-                crate::orientation::instance_zone::instance_fields_of(&*self.memory)
+                crate::orientation::instance_zone::instance_fields_of(&self.reads)
                     .await
                     .map_err(|error| {
                         if view.is_some() {
@@ -122,7 +120,6 @@ pub fn handle(
             let carriers: Vec<&dyn attention::Carrier> =
                 self.carriers.iter().map(AsRef::as_ref).collect();
             let mut read = answer(
-                &*self.memory,
                 &self.reads,
                 &question,
                 &Context {
@@ -135,7 +132,7 @@ pub fn handle(
                 && named::is_board(&question)
             {
                 match board_of(
-                    &*self.memory,
+                    &self.reads,
                     question.query.select.parent.as_ref(),
                     &read.selected.objects,
                 )
@@ -166,7 +163,7 @@ pub fn handle(
             &self,
             _asker: &jojobot_domain::actor::Actor,
         ) -> Result<Vec<jojobot_domain::memory::Entity>, MemoryError> {
-            self.memory.list_entities(None).await
+            self.reads.list_entities(None).await
         }
 
         async fn search(
@@ -199,7 +196,6 @@ pub fn handle(
         }
     }
     jojobot_query_api::QueryHandle::from(std::sync::Arc::new(Reader {
-        memory,
         reads,
         sessions,
         search,
@@ -213,7 +209,7 @@ pub(crate) fn visible_fact(fact: &jojobot_domain::memory::Fact, review: bool, no
 }
 
 pub(crate) async fn backing_of(
-    memory: &dyn Memory,
+    memory: &Reads,
     objects: &[graph::Object],
     masked: &BTreeMap<EntityId, Vec<String>>,
 ) -> BTreeMap<EntityId, Result<jojobot_query_api::Backing, MemoryError>> {
@@ -253,7 +249,7 @@ pub async fn select(
 /// **The narrowings a selection cannot express**, run in the order the verb
 /// has always run them: what is owed, then what is ready.
 pub async fn narrow(
-    memory: &dyn Memory,
+    memory: &Reads,
     found: &mut Vec<graph::Object>,
     asks: &Asks,
     context: &Context<'_>,
@@ -325,12 +321,11 @@ pub fn cut_to_window<T>(
 /// **Answer a question** as the page of a view does: the whole selection, no
 /// window, no runs joined.
 pub async fn answer(
-    memory: &dyn Memory,
-    reads: &Reads,
+    memory: &Reads,
     question: &Question,
     context: &Context<'_>,
 ) -> Result<Answered, Failed> {
-    let mut selected = select(reads, &[], &question.query, None)
+    let mut selected = select(memory, &[], &question.query, None)
         .await
         .map_err(Failed::Selection)?;
     let narrowed = narrow(memory, &mut selected.objects, &question.asks, context)
@@ -564,7 +559,7 @@ pub fn keep_owed(
 /// **except the one thing a call named**, which always comes back so a caller
 /// can read why. There is one readiness question for both asks.
 pub async fn keep_ready(
-    memory: &dyn Memory,
+    memory: &Reads,
     found: &mut Vec<graph::Object>,
     asked: &Readiness,
 ) -> Result<ReadyPass, MemoryError> {
@@ -657,15 +652,17 @@ mod tests {
         }
     }
 
-    use crate::memory::testing::{Down, add_args, healthy_and_down};
+    use crate::memory::testing::add_args;
+    use jojobot_domain::memory::testing::InMemoryMemory;
     use rmcp::handler::server::wrapper::Parameters;
 
     /// **A list whose records cannot be read is told apart from a list nobody
-    /// ticked**: the page of a view reads the same answer.
+    /// ticked**: the page of a view reads the same answer. The list's merge chain
+    /// is damaged in the State after the first read.
     #[tokio::test]
     async fn a_list_whose_records_cannot_be_read_is_not_a_list_with_no_ticks() {
-        let (healthy, blind) =
-            healthy_and_down(Down::RecallOfAfter("list:errands", 0, Default::default()));
+        let memory = std::sync::Arc::new(InMemoryMemory::booted());
+        let healthy = crate::harness::handler_over(memory.clone());
         healthy
             .add_entity(Parameters(add_args("list", "list:errands", "Errands")))
             .await
@@ -684,7 +681,7 @@ mod tests {
             instance: &BTreeMap::new(),
         };
 
-        let read = answer(healthy.memory.as_ref(), &healthy.reads, &question, &context)
+        let read = answer(&healthy.reads, &question, &context)
             .await
             .unwrap_or_else(|_| panic!("the healthy store answers"));
         assert!(
@@ -692,7 +689,8 @@ mod tests {
             "the list is read when its records can be"
         );
 
-        let unread = answer(blind.memory.as_ref(), &blind.reads, &question, &context)
+        memory.damage_the_merge_chain_of(&EntityId("list:errands".into()));
+        let unread = answer(&healthy.reads, &question, &context)
             .await
             .unwrap_or_else(|_| panic!("the selection still answers"));
         assert_eq!(unread.selected.objects.len(), 1);

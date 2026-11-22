@@ -461,18 +461,9 @@ pub(crate) enum Down {
     /// flag is set by the write, and every read of the roster once it is set fails
     /// with a store error. The stand-in for a read that fails right after a write.
     TypeRosterAfterDeclare(Arc<std::sync::atomic::AtomicBool>),
-    /// **One claim-history read fails, counted from the value set**: the counter
-    /// holds how many of the next claim-history reads to let through before the
-    /// one that fails, once; every later read and every other read answers. `2`
-    /// lets one read through and fails the next. The stand-in for a read that
-    /// fails between two reads of the same answer.
-    ClaimHistoryFailsAt(Arc<std::sync::atomic::AtomicUsize>),
     /// **The fields of ONE handle cannot be read**: that handle's read fails with
     /// a store error, and the fields of every other handle answer.
     FieldsOf(&'static str),
-    /// **The scan of ONE handle cannot be read**: that handle's entity scan fails
-    /// with a store error, and every other read answers.
-    ScanOf(&'static str),
     /// **The claims of ONE handle stop being readable after a number of reads**:
     /// the first `allowed` reads of that handle answer and every later one fails
     /// with a store error, which is what a store that goes down between two reads
@@ -497,8 +488,6 @@ pub(crate) enum Down {
     /// **Only the role named cannot be released**: the release of any other role
     /// lands, so a holder of two roles keeps just the named one.
     RoleReleaseOnly(&'static str),
-    /// RAM fields have no readable image; asynchronous reads and writes still answer.
-    ImageFields,
     /// **Nothing fails.** The healthy half of a pair that needs both halves to
     /// be the same kind of store.
     Nothing,
@@ -565,29 +554,6 @@ fn pair_of_handlers() -> impl Fn(Arc<dyn Memory>) -> Jojobot {
             registry.clone(),
         )
     }
-}
-
-/// **[`healthy_and_down`] over a store that answers for what the build
-/// supplies**, so the shipped views (`ready`, `board`) are there to be asked.
-/// The healthy handler's store fails nothing it is asked.
-pub(crate) fn shipped_healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
-    let supplied = crate::provisions();
-    let memory = Arc::new(InMemoryMemory::seeded().knowing(supplied));
-    let boxes = Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
-    let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
-    let registry = seeded_registry();
-    let build = |down: Down| {
-        Jojobot::new(
-            Arc::new(DownMemory(down, memory.clone())),
-            Arc::new(SpySearch::default()),
-            boxes.clone(),
-            sessions.clone(),
-            teachings.clone(),
-            registry.clone(),
-        )
-    };
-    (build(Down::FieldsOf("machine:phi")), build(down))
 }
 
 /// **A role claim taken at the boot door**, and the address of the record that
@@ -976,29 +942,6 @@ impl Memory for FailsOnCapture {
         self.inner
             .update_entity_with_claim(handle, patch, claim)
             .await
-    }
-}
-
-/// **A store whose reads of a piece of work's fields fail from the moment a test
-/// sets the flag**, while every other read and every write answers. The stand-in
-/// for a read that fails between the render of an answer and the pass that holds it.
-pub(crate) struct WorkFieldsDownFrom {
-    pub(crate) inner: Arc<dyn Memory>,
-    pub(crate) down: Arc<std::sync::atomic::AtomicBool>,
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
-impl Memory for WorkFieldsDownFrom {
-    async fn fields(
-        &self,
-        entity: &EntityId,
-    ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
-        if self.down.load(std::sync::atomic::Ordering::SeqCst)
-            && entity.as_str().starts_with("work:")
-        {
-            return Err(MemoryError::Store("a work's fields cannot be read".into()));
-        }
-        self.inner.fields(entity).await
     }
 }
 

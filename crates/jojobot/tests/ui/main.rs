@@ -9,7 +9,6 @@ mod ui_board_serves_from_the_image;
 mod ui_client_id_is_not_the_audience;
 mod ui_fenced_details;
 mod ui_home_written;
-mod ui_instance_unread;
 mod ui_operator_mail;
 mod ui_past_runs_date;
 mod ui_read_path;

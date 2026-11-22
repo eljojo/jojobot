@@ -70,9 +70,7 @@ impl Reads {
                 .resolved_entity(entity)
                 .ok_or_else(|| state.unknown_entity(entity))?;
             let object = state.resolve(&found.id.0).ok_or_else(|| declined(entity))?;
-            if state.reads_from_the_store(object) {
-                return Err(declined(entity));
-            }
+            served_object(state, object, entity)?;
             read(state, object, &state.declared_types_shared())
         })?
     }
@@ -112,12 +110,15 @@ impl Reads {
         })
     }
 
+    /// **What a read of the page would serve were `own` the caller's half**: the
+    /// build's layer for the thing joined to `own`, as a read joins it, so a writer
+    /// measures what a boot will serve.
     pub async fn composed_prose(
         &self,
-        _entity: &EntityId,
+        entity: &EntityId,
         own: &str,
     ) -> Result<String, MemoryError> {
-        self.at(|_| own.trim().to_string())
+        self.at(|state| state.composed_prose(entity.as_str(), own))
     }
 
     pub fn image_field(&self, entity: &EntityId, key: &str) -> Option<Option<String>> {
@@ -216,9 +217,7 @@ impl Reads {
                 let object = state
                     .resolve(&entity.id.0)
                     .ok_or_else(|| declined(&entity.id))?;
-                if state.reads_from_the_store(object) {
-                    return Err(declined(&entity.id));
-                }
+                served_object(state, object, &entity.id)?;
                 docs.push(
                     state
                         .document_scan(object, &declared)
@@ -333,17 +332,14 @@ impl Reads {
             let Some(found) = state.resolved_entity(entity) else {
                 return Ok(None);
             };
-            if found.id != *entity {
-                return Ok(None);
-            }
             let object = state.resolve(&found.id.0).ok_or_else(|| declined(entity))?;
-            if state.reads_from_the_store(object) {
-                return Err(declined(entity));
-            }
+            served_object(state, object, entity)?;
             let declared = state.declared_types_shared();
-            let mut doc = state
-                .document_scan(object, &declared)
-                .ok_or_else(|| declined(entity))?;
+            // A spelling with no document of its own has none; a thing folded away
+            // answers with its row's forwarding stub.
+            let Some(mut doc) = state.document_scan_named(entity, &declared) else {
+                return Ok(None);
+            };
             if doc.prose.is_empty() && doc.facts.is_empty() {
                 return Ok(Some(doc));
             }
@@ -380,9 +376,7 @@ impl Reads {
                 return Ok(false);
             }
             let object = state.resolve(&found.id.0).ok_or_else(|| declined(entity))?;
-            if state.reads_from_the_store(object) {
-                return Err(declined(entity));
-            }
+            served_object(state, object, entity)?;
             Ok(state.has_prose(object))
         })?
     }
@@ -642,9 +636,7 @@ pub(super) fn numbered_scope_in(
     let object = state
         .resolve(&found.id.0)
         .ok_or_else(|| declined(collection))?;
-    if state.reads_from_the_store(object) {
-        return Err(declined(collection));
-    }
+    served_object(state, object, collection)?;
     let declared = state.declared_types_shared();
     let held = fields_in(state, object, &declared)?;
     let Some(key) = held
@@ -659,9 +651,7 @@ pub(super) fn numbered_scope_in(
         let object = state
             .resolve(&member.id.0)
             .ok_or_else(|| declined(&member.id))?;
-        if state.reads_from_the_store(object) {
-            return Err(declined(&member.id));
-        }
+        served_object(state, object, &member.id)?;
         if let Some(value) = fields_in(state, object, &declared)?.get(&key) {
             fields.insert(
                 member.id.clone(),
@@ -834,6 +824,26 @@ fn known_among(state: &State, texts: &[&str]) -> Result<Vec<Entity>, MemoryError
                     .into(),
             )
         })
+}
+
+/// **A thing whose chain a merge loop damaged is not served**: the damage is a
+/// person's to repair, and the answer names the things in the loop as handles.
+fn served_object(state: &State, object: &ObjectId, entity: &EntityId) -> Result<(), MemoryError> {
+    if !state.reads_from_the_store(object) {
+        return Ok(());
+    }
+    let named = state.merge_damage_named(object);
+    if named.is_empty() {
+        return Err(declined(entity));
+    }
+    let things = named
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(MemoryError::StoredDamage {
+        what: format!("merge events lead back to where they began, among {things}"),
+    })
 }
 
 fn declined(entity: &EntityId) -> MemoryError {

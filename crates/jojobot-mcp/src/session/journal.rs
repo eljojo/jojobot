@@ -149,7 +149,7 @@ impl Jojobot {
                         )),
                     );
                 }
-                if let Err(e) = self.memory.recall(&thing).await {
+                if let Err(e) = self.reads.recall(&thing).await {
                     return memory_declined("journal", e);
                 }
                 Some(crate::memory::working_on::Declared::At(thing))

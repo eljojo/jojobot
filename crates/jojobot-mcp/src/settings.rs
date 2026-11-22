@@ -18,7 +18,7 @@ impl Jojobot {
                 readable: true,
             };
         };
-        match self.memory.image_field(&caller.bot, "setting_token_saving") {
+        match self.reads.image_field(&caller.bot, "setting_token_saving") {
             Some(value) => TokenSaving {
                 on: value.as_deref() == Some("on"),
                 readable: true,

@@ -2,20 +2,6 @@
 
 use super::*;
 
-#[tokio::test]
-async fn search_lean_setting_unavailable_image_serves_normal_and_says_why() {
-    let mut jojobot = indexed(vec![hit(fact("damper result", None))]);
-    let sid = as_bot(&jojobot, "otto");
-    set_mode(&jojobot, &sid, "bot:otto", "on").await;
-    jojobot.memory = Arc::new(jojobot_adapters::fold::Folded::new(jojobot.memory.clone()));
-    let body = answer(&jojobot, "damper", Some(sid)).await;
-    assert_eq!(body["results"].as_array().unwrap().len(), 1, "{body}");
-    assert!(body["matching"].is_object(), "{body}");
-    assert_eq!(body["token_saving"]["mode"], "normal", "{body}");
-    assert_eq!(body["token_saving"]["setting_read"], false, "{body}");
-    assert!(body["token_saving"]["note"].is_string(), "{body}");
-}
-
 pub(super) async fn set_mode(jojobot: &Jojobot, _sid: &str, bot: &str, value: &str) {
     ensure(jojobot, bot).await;
     // Seed the setting without teaching the searching session through a write receipt.

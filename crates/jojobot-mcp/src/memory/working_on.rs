@@ -13,7 +13,7 @@
 
 use super::*;
 
-use jojobot_domain::memory::Memory;
+use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::graph::Object;
 use jojobot_domain::memory::kinds::WORKING_ON;
 use jojobot_domain::memory::{FactAddress, FactPatch, Guarded, NewFact};
@@ -48,7 +48,7 @@ pub enum WorkingOn {
 /// holds it. The web page asks this too, so no surface serves the stored value
 /// on its own.
 pub async fn working_on_of(
-    memory: &dyn Memory,
+    memory: &Reads,
     sessions: &dyn Sessions,
     bot: &EntityId,
 ) -> Result<WorkingOn, MemoryError> {
@@ -185,7 +185,7 @@ impl Jojobot {
         if matches!(moved_to_now, Ok(false)) || thing.kind() != Some(EntityKind::WORK) {
             return;
         }
-        let owner = match self.memory.fields(thing).await {
+        let owner = match self.reads.fields(thing).await {
             Ok(held) => held.get("owner").cloned(),
             Err(e) => {
                 tracing::warn!(error = %e, %thing, "could not read the owner of moved work");
@@ -215,7 +215,7 @@ impl Jojobot {
 
     /// The bot's one working-on record, if it has one.
     async fn working_on_record(&self, bot: &EntityId) -> Result<Option<FactAddress>, MemoryError> {
-        working_on_record_of(&*self.memory, bot).await
+        working_on_record_of(&self.reads, bot).await
     }
 
     /// **The bots whose stored `working_on` is not shown**: the session that
@@ -223,13 +223,13 @@ impl Jojobot {
     /// session cannot be decided is counted as gone, so the stored value is never
     /// the fallback.
     pub(crate) async fn stale_working_on_bots(&self) -> BTreeSet<EntityId> {
-        stale_working_on_bots(&*self.memory, &*self.sessions).await
+        stale_working_on_bots(&self.reads, &*self.sessions).await
     }
 }
 
 /// The bot's one working-on record, if it has one.
 async fn working_on_record_of(
-    memory: &dyn Memory,
+    memory: &Reads,
     bot: &EntityId,
 ) -> Result<Option<FactAddress>, MemoryError> {
     let facts = match memory.recall(bot).await {
@@ -247,10 +247,7 @@ pub use jojobot_query_api::{BotWrites, Declaration, declarations_from};
 
 /// **The bots whose stored `working_on` is not shown**, for any surface that
 /// holds the two ports.
-pub async fn stale_working_on_bots(
-    memory: &dyn Memory,
-    sessions: &dyn Sessions,
-) -> BTreeSet<EntityId> {
+pub async fn stale_working_on_bots(memory: &Reads, sessions: &dyn Sessions) -> BTreeSet<EntityId> {
     let mut stale = BTreeSet::new();
     let bots = match memory.list_entities(Some(EntityKind::BOT)).await {
         Ok(bots) => bots,
@@ -322,6 +319,7 @@ pub(crate) fn hidden_note(bots: &BTreeSet<EntityId>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jojobot_domain::memory::Memory;
     use jojobot_domain::memory::testing::InMemoryMemory;
     use jojobot_domain::memory::{ClaimWrite, FieldWrite};
     use jojobot_domain::session::testing::InMemorySessions;

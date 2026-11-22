@@ -337,7 +337,6 @@ async fn recall(call: Call) -> Answer {
         Err(e) => return mistaken(e),
     };
     let queries = crate::memory::view_run::handle(
-        handler.memory.clone(),
         handler.reads.clone(),
         handler.sessions.clone(),
         handler.search.clone(),
@@ -623,7 +622,7 @@ impl Jojobot {
     /// filed under, so a write taken late in the evening is not dated the next
     /// UTC day.
     async fn instance_today(&self) -> jiff::civil::Date {
-        let frame = crate::orientation::instance_zone::unzoned_frame(&*self.memory).await;
+        let frame = crate::orientation::instance_zone::unzoned_frame(&self.reads).await;
         self.clock().today_in(&frame)
     }
 }

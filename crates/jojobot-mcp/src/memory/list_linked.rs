@@ -223,7 +223,7 @@ impl Jojobot {
                 archived: entity.archived.is_some(),
             })
             .collect();
-        let verdicts = ready::verdicts_of(self.memory.as_ref(), &asked).await?;
+        let verdicts = ready::verdicts_of(&self.reads, &asked).await?;
         let instance = self.instance_fields().await?;
         Ok(found
             .iter()

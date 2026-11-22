@@ -2920,6 +2920,10 @@ async fn each_receipts_warning_blocks_survive_beside_the_notes_taught_once() {
         Arc::new(InMemoryMemory::booted()),
         std::sync::atomic::AtomicBool::new(false),
     ));
+    // The State answers until the memory degrades, and then it cannot: the rail is
+    // uncertain and unfilled, so the instance record is not read.
+    let state_down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let gate = state_down.clone();
     let jojobot = Jojobot::new(
         memory.clone(),
         Arc::new(SpySearch::default()),
@@ -2928,6 +2932,21 @@ async fn each_receipts_warning_blocks_survive_beside_the_notes_taught_once() {
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
     );
+    let jojobot = jojobot
+        .clone()
+        .with_reads(jojobot_domain::log::claims::Reads::new(
+            jojobot
+                .reads
+                .claims_lender()
+                .expect("the fake lends a State"),
+            Arc::new(move || {
+                if gate.load(std::sync::atomic::Ordering::SeqCst) {
+                    Err(MemoryError::Store("the rail is uncertain".into()))
+                } else {
+                    Ok(())
+                }
+            }),
+        ));
     make_bot(&jojobot, "gamma").await;
     let sid = booted(&jojobot, "gamma").await;
     // The served layer shapes a receipt (`success`, the nested notes) and then runs the
@@ -2966,6 +2985,7 @@ async fn each_receipts_warning_blocks_survive_beside_the_notes_taught_once() {
     assert!(first.get("instance_unread").is_none(), "{first}");
 
     memory.degrades();
+    state_down.store(true, std::sync::atomic::Ordering::SeqCst);
     for content in ["plays billiards", "plays dominoes"] {
         let receipt = served(content).await;
         assert_ne!(receipt["status"], "blocked", "{receipt}");

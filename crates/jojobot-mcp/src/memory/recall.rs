@@ -1624,7 +1624,7 @@ impl Jojobot {
                 )));
             }
         };
-        let binding = view_run::Binding::read(&*self.memory)
+        let binding = view_run::Binding::read(&self.reads)
             .await
             .map_err(|(_, error)| ViewStop::Outage(error))?;
         let (asked, view_parent) =
@@ -3546,7 +3546,7 @@ impl Jojobot {
             None => Default::default(),
         };
         let narrowed = match view_run::narrow(
-            &*self.memory,
+            &self.reads,
             &mut found,
             &asks,
             &view_run::Context {
@@ -3573,7 +3573,7 @@ impl Jojobot {
         }
         // The board's totals and vocabulary describe the whole selection, before its page is cut.
         let board = if board_requested {
-            match view_run::board_of(&*self.memory, query.select.parent.as_ref(), &found).await {
+            match view_run::board_of(&self.reads, query.select.parent.as_ref(), &found).await {
                 Ok(board) => Some(board),
                 Err(error) => return memory_declined("recall", error),
             }
@@ -3598,7 +3598,7 @@ impl Jojobot {
         let hidden_working_on = super::working_on::stale_in(&found, &stale_working_on);
         let mut backing = Vec::new();
         if args.backing.unwrap_or(false) {
-            let mut values = view_run::backing_of(&*self.memory, &found, &query.masked).await;
+            let mut values = view_run::backing_of(&self.reads, &found, &query.masked).await;
             for object in &found {
                 match values.remove(&object.entity.id).transpose() {
                     Ok(value) => {

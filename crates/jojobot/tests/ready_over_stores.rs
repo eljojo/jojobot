@@ -44,7 +44,7 @@ async fn verdict(memory: &dyn Memory, handle: &str) -> Verdict {
         fields: &fields,
         archived: entity.archived.is_some(),
     }];
-    verdicts_of(memory, &asked)
+    verdicts_of(&jojobot_domain::memory::testing::reads_of(memory), &asked)
         .await
         .expect("the verdict")
         .remove(0)

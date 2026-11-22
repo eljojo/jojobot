@@ -34,13 +34,6 @@ impl DownMemory {
 
 #[jojobot_domain::forward(jojobot_domain::forward_memory, via = 1)]
 impl Memory for DownMemory {
-    fn image_field(&self, entity: &EntityId, key: &str) -> Option<Option<String>> {
-        match self.0 {
-            Down::ImageFields => None,
-            _ => self.1.image_field(entity, key),
-        }
-    }
-
     async fn record_app_event(
         &self,
         event: jojobot_domain::app::AppEvent,
@@ -66,18 +59,15 @@ impl Memory for DownMemory {
             | Down::ThingFields
             | Down::WorkFields
             | Down::AppEvent
-            | Down::ClaimHistoryFailsAt(_)
             | Down::ResemblerBeforeFirstClaim { .. }
             | Down::TypeRosterAfterDeclare(_)
             | Down::FieldsOf(_)
-            | Down::ScanOf(_)
             | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
             | Down::ListingKind(_)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
             | Down::RoleReleaseOnly(_)
-            | Down::ImageFields
             | Down::Nothing
             | Down::BuiltOn
             | Down::Writes => self.1.list_entities(kind).await,
@@ -139,18 +129,15 @@ impl Memory for DownMemory {
             | Down::ThingFields
             | Down::WorkFields
             | Down::AppEvent
-            | Down::ClaimHistoryFailsAt(_)
             | Down::ResemblerBeforeFirstClaim { .. }
             | Down::TypeRosterAfterDeclare(_)
             | Down::FieldsOf(_)
-            | Down::ScanOf(_)
             | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
             | Down::ListingKind(_)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
             | Down::RoleReleaseOnly(_)
-            | Down::ImageFields
             | Down::Nothing
             | Down::BuiltOn
             | Down::Writes => self.1.declared_kinds().await,
@@ -175,18 +162,15 @@ impl Memory for DownMemory {
             | Down::ThingFields
             | Down::WorkFields
             | Down::AppEvent
-            | Down::ClaimHistoryFailsAt(_)
             | Down::ResemblerBeforeFirstClaim { .. }
             | Down::TypeRosterAfterDeclare(_)
             | Down::FieldsOf(_)
-            | Down::ScanOf(_)
             | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
             | Down::ListingKind(_)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
             | Down::RoleReleaseOnly(_)
-            | Down::ImageFields
             | Down::Nothing
             | Down::BuiltOn
             | Down::Writes => self.1.declared_types().await,
@@ -211,20 +195,17 @@ impl Memory for DownMemory {
             | Down::RecallNeverLoaded
             | Down::InstanceRecord
             | Down::FieldsOf(_)
-            | Down::ScanOf(_)
             | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
             | Down::ListingKind(_)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
             | Down::RoleReleaseOnly(_)
-            | Down::ImageFields
             | Down::Nothing
             | Down::BuiltOn
             | Down::ThingFields
             | Down::WorkFields
             | Down::AppEvent
-            | Down::ClaimHistoryFailsAt(_)
             | Down::ResemblerBeforeFirstClaim { .. }
             | Down::TypeRosterAfterDeclare(_) => self.1.capture(fact).await,
         }
@@ -247,41 +228,20 @@ impl Memory for DownMemory {
             | Down::Writes
             | Down::InstanceRecord
             | Down::FieldsOf(_)
-            | Down::ScanOf(_)
             | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
             | Down::ListingKind(_)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
             | Down::RoleReleaseOnly(_)
-            | Down::ImageFields
             | Down::Nothing
             | Down::BuiltOn
             | Down::ThingFields
             | Down::WorkFields
             | Down::AppEvent
-            | Down::ClaimHistoryFailsAt(_)
             | Down::ResemblerBeforeFirstClaim { .. }
             | Down::TypeRosterAfterDeclare(_) => self.1.recall(subject).await,
         }
-    }
-    async fn claim_history(
-        &self,
-        address: &jojobot_domain::memory::FactAddress,
-    ) -> Result<Vec<jojobot_domain::memory::ClaimWrite>, MemoryError> {
-        if let Down::ClaimHistoryFailsAt(until) = &self.0 {
-            use std::sync::atomic::Ordering;
-            let left = until.load(Ordering::SeqCst);
-            if left > 0 {
-                until.store(left - 1, Ordering::SeqCst);
-                if left == 1 {
-                    return Err(MemoryError::Store(
-                        "a claim's history cannot be read".into(),
-                    ));
-                }
-            }
-        }
-        self.1.claim_history(address).await
     }
     async fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
         if matches!(self.0, Down::BuiltOn) {
@@ -334,20 +294,17 @@ impl Memory for DownMemory {
             | Down::RecallNeverLoaded
             | Down::InstanceRecord
             | Down::FieldsOf(_)
-            | Down::ScanOf(_)
             | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
             | Down::ListingKind(_)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
             | Down::RoleReleaseOnly(_)
-            | Down::ImageFields
             | Down::Nothing
             | Down::BuiltOn
             | Down::ThingFields
             | Down::WorkFields
             | Down::AppEvent
-            | Down::ClaimHistoryFailsAt(_)
             | Down::ResemblerBeforeFirstClaim { .. }
             | Down::TypeRosterAfterDeclare(_) => self.1.update_fact(address, patch, caller).await,
         }
@@ -369,16 +326,5 @@ impl Memory for DownMemory {
             histories.insert(fact.id, chain);
         }
         Ok(histories)
-    }
-    async fn scan_entity(
-        &self,
-        entity: &EntityId,
-    ) -> Result<Option<jojobot_domain::memory::search::DocScan>, MemoryError> {
-        if matches!(self.0, Down::ScanOf(handle) if handle == entity.as_str()) {
-            return Err(MemoryError::Store(format!(
-                "the scan of {entity} cannot be read"
-            )));
-        }
-        self.1.scan_entity(entity).await
     }
 }

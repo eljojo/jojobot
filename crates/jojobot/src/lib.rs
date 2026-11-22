@@ -275,17 +275,16 @@ fn build_app_with(
     let ui_router = state.ui.as_ref().map(|ui| {
         let pages = jojobot_ui::PageState {
             queries: jojobot_mcp::memory::view_run::handle(
-                state.memory.clone(),
                 state.reads.clone(),
                 state.sessions.clone(),
                 state.search.clone(),
             ),
             mail: jojobot_mcp::mailboxes::operator_rail::rail(
-                state.memory.clone(),
+                state.reads.clone(),
                 state.mailboxes.clone(),
             ),
             commands: jojobot_mcp::mailboxes::operator_rail::commands(
-                state.memory.clone(),
+                state.reads.clone(),
                 state.mailboxes.clone(),
                 state.clock,
             ),

@@ -182,7 +182,7 @@ impl Jojobot {
     /// names the floor among the reads it left (`reads`); a boot that is over its
     /// ceiling says so itself.
     async fn seats_read(&self, bot: &EntityId, reads: &ReadsLeft) -> Option<usize> {
-        match self.memory.fields(bot).await {
+        match self.reads.fields(bot).await {
             Ok(fields) => Some(rule_seats_of(&fields)),
             Err(e) => {
                 reads.left(BOOT_FLOOR, bot, &e);
@@ -194,7 +194,7 @@ impl Jojobot {
     /// **The claims a bot holds now, read for the floor check.** A read that fails
     /// is named on the answer with the floor, as the seats are.
     async fn held_for_the_floor(&self, bot: &EntityId, reads: &ReadsLeft) -> Option<Vec<Fact>> {
-        match self.memory.recall(bot).await {
+        match self.reads.recall(bot).await {
             Ok(held) => Some(held),
             Err(e) => {
                 reads.left(BOOT_FLOOR, bot, &e);
@@ -207,7 +207,7 @@ impl Jojobot {
     /// named on the answer with the floor, as the claims and the seats are; a bot
     /// the store does not hold names nothing, because there is no boot to measure.
     async fn entity_for_the_floor(&self, bot: &EntityId, reads: &ReadsLeft) -> Option<Entity> {
-        match self.memory.scan_entity(bot).await {
+        match self.reads.scan_entity(bot).await {
             Ok(scan) => scan?.entity,
             Err(e) => {
                 reads.left(BOOT_FLOOR, bot, &e);
@@ -242,7 +242,7 @@ impl Jojobot {
         creating: Option<&Entity>,
         relabelled: Option<&Entity>,
     ) -> Option<Floor> {
-        let mut index = self.memory.list_entities(None).await;
+        let mut index = self.reads.list_entities(None).await;
         // **A bot that does not exist yet is measured as it will exist once its
         // creation commits**: it is the entity the boot would name, and it joins
         // the snapshot's counts, because the boot that follows the creation
@@ -280,14 +280,9 @@ impl Jojobot {
             // The proposed text alone is what a caller sends and not what a
             // boot serves, and counting it alone leaves a bot with a shipped
             // layer thousands of characters over a ceiling the check passed.
-            Some(proposed) => Some(self.memory.composed_prose(bot, proposed).await.ok()?),
+            Some(proposed) => Some(self.reads.composed_prose(bot, proposed).await.ok()?),
             None if creating.is_some() => None,
-            None => self
-                .memory
-                .scan_entity(bot)
-                .await
-                .ok()?
-                .map(|doc| doc.prose),
+            None => self.reads.scan_entity(bot).await.ok()?.map(|doc| doc.prose),
         }
         .filter(|prose| !prose.trim().is_empty());
         // **A rule's staleness is read on the day the boot serves it.** The boot
@@ -490,7 +485,7 @@ impl Jojobot {
         {
             return None;
         }
-        let scanned = match self.memory.scan_entity(bot).await {
+        let scanned = match self.reads.scan_entity(bot).await {
             Ok(scanned) => scanned,
             Err(e) => {
                 reads.left(BOOT_FLOOR, bot, &e);
@@ -531,7 +526,7 @@ impl Jojobot {
     /// and cannot be refused. A bot whose floor a store cannot measure is left
     /// out: an unmeasured bot is not a bot known to be over.
     pub(crate) async fn boot_floors_of_bots(&self, reads: &ReadsLeft) -> Vec<(EntityId, usize)> {
-        let index = match self.memory.list_entities(None).await {
+        let index = match self.reads.list_entities(None).await {
             Ok(index) => index,
             Err(e) => {
                 reads.left(BOOT_FLOOR, "the list of bots", &e);

@@ -43,7 +43,14 @@ pub(crate) fn booting_unknown(
     // wherever it appears. The caller named no bot that exists, so no handle is
     // kept for it.
     let (roster, left_out) = capped_roster(all, None);
-    let how_to_proceed: WayForward = if roster.is_empty() {
+    // **A process that lost the set of kinds reads no bot at all**, because the State
+    // files things by kind: saying the server has none would be false, so it says why.
+    let how_to_proceed: WayForward = if !jojobot_domain::memory::kinds::known(EntityKind::BOT.as_token()) {
+        format!(
+            "Nothing was written and no session was started. '{attempted}' cannot be looked up: {}.",
+            jojobot_domain::memory::kinds::NotAKind::SetNeverLoaded
+        )
+    } else if roster.is_empty() {
         format!(
             "Nothing was written and no session was started. '{attempted}' is not a bot jojobot \
              knows, and there are no bots on this server at all yet. Call start_here with no bot \
@@ -394,7 +401,7 @@ impl Jojobot {
         let charter = match answering != Answering::Nothing {
             true => None,
             false => self
-                .memory
+                .reads
                 .scan_entity(bot)
                 .await
                 .map_err(memory_error)?
@@ -426,7 +433,7 @@ impl Jojobot {
         // [`jojobot_domain::memory::rules_in_force`] — shared with the write
         // that stars a rule, so the two cannot disagree about what counts.
         let in_force = jojobot_domain::memory::rules_in_force(
-            &self.memory.recall(bot).await.map_err(memory_error)?,
+            &self.reads.recall(bot).await.map_err(memory_error)?,
         );
         // **A boot carries at most `CARRIED_RULES_CAP` of a bot's own
         // records — the backpack model.** Which ones is NOT computed: no
@@ -443,7 +450,7 @@ impl Jojobot {
         // **A count that cannot be read is named**: the boot goes on at the default
         // and says so, since a boot that refused would leave the bot blind.
         let reads = crate::memory::reads_left::ReadsLeft::default();
-        let seat_count = match self.memory.fields(bot).await {
+        let seat_count = match self.reads.fields(bot).await {
             Ok(fields) => jojobot_domain::memory::rule_seats_of(&fields),
             Err(e) => {
                 reads.left(crate::memory::reads_left::SEAT_COUNT, bot, &e);
@@ -477,7 +484,7 @@ impl Jojobot {
         if let Answering::Offer(offered_at) = answering {
             let mut since = Vec::new();
             for rule in &in_force {
-                let last_write = match self.memory.claim_history(&rule.address()).await {
+                let last_write = match self.reads.claim_history(&rule.address()).await {
                     Ok(chain) => chain.last().and_then(|write| write.written_at),
                     Err(_) => None,
                 }
@@ -809,7 +816,7 @@ impl Jojobot {
             // through its own degrade path — nothing new to say here.
             return Ok(None);
         };
-        let former = self.memory.former_handles().await.map_err(memory_error)?;
+        let former = self.reads.former_handles().await.map_err(memory_error)?;
         // **Deduplicated by handle, not one entry per former-handle row.**
         // A handle vacated and reclaimed writes the SAME former handle more
         // than once (0045's own doc: renaming A to B, back to A, then to B

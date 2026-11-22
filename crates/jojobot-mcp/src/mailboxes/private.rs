@@ -195,7 +195,7 @@ impl Jojobot {
         &self,
         addressee: &EntityId,
     ) -> Result<mailbox::MailboxName, CallToolResult> {
-        let operator = match crate::orientation::instance_zone::operator_of(&*self.memory).await {
+        let operator = match crate::orientation::instance_zone::operator_of(&self.reads).await {
             Ok(operator) => operator,
             Err(e) => {
                 tracing::warn!(error = %e, "the instance's record could not be read for a post");

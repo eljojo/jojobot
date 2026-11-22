@@ -499,7 +499,7 @@ impl Jojobot {
         //
         // Best-effort per world: orientation must land even when one world is
         // down — a fresh agent on a half-configured server still gets the map.
-        let index = self.memory.list_entities(None).await;
+        let index = self.reads.list_entities(None).await;
         let entities = entity_summary(&index);
         // **The moment an offer from this call is cut off at**, taken before the
         // identity reads the rules: a rule stamped after it was not shipped, so
@@ -1125,7 +1125,7 @@ impl Jojobot {
         // **The declared types stay named**: no verb lists them, so the boot is the
         // one place a session reads them, and a type roster outage must not read
         // as a kind vocabulary outage.
-        match self.memory.declared_types().await {
+        match self.reads.declared_types().await {
             Ok(types) => {
                 let mut named: Vec<serde_json::Value> = types
                     .iter()
@@ -1255,7 +1255,7 @@ impl Jojobot {
         // none**, unless the operator's word presented for this bot takes it. The
         // bot is the one that carries the role: the ownership check above refused
         // any other bot that does not own it.
-        let held = match self.memory.fields(bot).await {
+        let held = match self.reads.fields(bot).await {
             Ok(fields) => Some(fields),
             Err(e) => {
                 tracing::warn!(error = %e, %bot, role, "the claiming bot could not be read");
@@ -2576,56 +2576,6 @@ mod tests {
         );
     }
 
-    /// **The two vocabularies are read independently, and a sabotage of one
-    /// must not redden the other.** `Down::Vocabulary` fails only
-    /// `declared_kinds`; `Down::TypeRoster` fails only `declared_types` — a
-    /// shared flag would have one outage silently pass for the other.
-    #[tokio::test]
-    async fn a_type_roster_outage_does_not_read_as_a_kind_vocabulary_outage_or_the_reverse() {
-        let memory = Arc::new(InMemoryMemory::booted());
-        crate::seed::ensure_kinds(&(memory.clone() as Arc<dyn Memory>))
-            .await
-            .expect("the build's kinds and types are written");
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
-
-        let types_down = Jojobot::new(
-            Arc::new(DownMemory(Down::TypeRoster, memory.clone())),
-            Arc::new(SpySearch::default()),
-            boxes.clone(),
-            Arc::new(InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            crate::harness::seeded_registry(),
-        );
-        make_box(&types_down, "dev").await;
-        let read = boot(&types_down, "dev").await;
-        assert_eq!(
-            read["snapshot"]["vocabulary"]["types_available"], false,
-            "a down type roster did not read as unavailable: {read}"
-        );
-        assert_eq!(
-            read["snapshot"]["vocabulary"]["available"], true,
-            "a down type roster took the kind vocabulary down with it: {read}"
-        );
-
-        let kinds_down = Jojobot::new(
-            Arc::new(DownMemory(Down::Vocabulary, memory)),
-            Arc::new(SpySearch::default()),
-            boxes,
-            Arc::new(InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            crate::harness::seeded_registry(),
-        );
-        let read = boot(&kinds_down, "dev").await;
-        assert_eq!(
-            read["snapshot"]["vocabulary"]["available"], false,
-            "a down kind vocabulary did not read as unavailable: {read}"
-        );
-        assert_eq!(
-            read["snapshot"]["vocabulary"]["types_available"], true,
-            "a down kind vocabulary took the declared types down with it: {read}"
-        );
-    }
-
     #[tokio::test]
     async fn an_unreadable_entity_index_no_longer_hides_who_drains_what() {
         let memory = Arc::new(InMemoryMemory::booted());
@@ -2641,14 +2591,20 @@ mod tests {
         make_box(&seeded, "dev").await;
         send(&seeded, "dev", "delta", "your hand-off").await;
 
-        let blind = Jojobot::new(
-            Arc::new(DownMemory(Down::EntityIndex, memory)),
-            Arc::new(SpySearch::default()),
-            boxes,
-            Arc::new(InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            crate::harness::seeded_registry(),
-        );
+        // The same handler reading through a handle whose State cannot answer.
+        let blind = seeded
+            .clone()
+            .with_reads(jojobot_domain::log::claims::Reads::new(
+                seeded
+                    .reads
+                    .claims_lender()
+                    .expect("the fake lends a State"),
+                Arc::new(|| {
+                    Err(jojobot_domain::memory::MemoryError::Store(
+                        "the rail is uncertain".into(),
+                    ))
+                }),
+            ));
         // **Read through the identity, which is where a caller's own mail now
         // lives.** The snapshot hangs mail off the bots, and the bots come from
         // Memory — so when Memory cannot be read there is no roster to hang

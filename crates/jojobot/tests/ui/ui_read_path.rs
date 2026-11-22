@@ -58,7 +58,6 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
     let board = seeded_board_over(memory.clone()).await.unfilled();
     let reads = jojobot_domain::memory::testing::reads_of(memory.as_ref());
     let queries = jojobot_mcp::memory::view_run::handle(
-        memory.clone(),
         reads.clone(),
         board.sessions.clone(),
         support::ui_board::search_over(memory.clone()),
@@ -207,7 +206,6 @@ async fn node_read_path_backing_follows_rewrites_omits_sum_winners_and_keeps_cle
     }
     let board = seeded_board_over(memory.clone()).await;
     let queries = jojobot_mcp::memory::view_run::handle(
-        memory.clone(),
         jojobot_domain::memory::testing::reads_of(memory.as_ref()),
         board.sessions.clone(),
         support::ui_board::search_over(memory.clone()),
@@ -465,7 +463,6 @@ async fn the_operator_reads_a_bots_runs_newest_first_with_the_chronologies_of_th
     // The newest run wrote nothing: it is in the table and has no chronology.
     begin_run(&board.sessions, "bot:lambda", 6, 0).await;
     let queries = jojobot_mcp::memory::view_run::handle(
-        board.memory.clone(),
         jojobot_domain::memory::testing::reads_of(board.memory.as_ref()),
         board.sessions.clone(),
         support::ui_board::search_over(board.memory.clone()),
@@ -514,7 +511,6 @@ async fn a_bot_reads_its_own_runs_not_another_bots_and_an_app_reads_none() {
     begin_run(&board.sessions, "bot:lambda", 1, 1).await;
     begin_run(&board.sessions, "bot:omega", 2, 1).await;
     let queries = jojobot_mcp::memory::view_run::handle(
-        board.memory.clone(),
         jojobot_domain::memory::testing::reads_of(board.memory.as_ref()),
         board.sessions.clone(),
         support::ui_board::search_over(board.memory.clone()),
@@ -561,7 +557,6 @@ async fn a_read_with_no_bot_counts_and_the_served_days_are_those_of_the_runs_ret
     begin_run(&board.sessions, "bot:lambda", 1, 1).await;
     begin_run(&board.sessions, "bot:omega", 2, 1).await;
     let queries = jojobot_mcp::memory::view_run::handle(
-        board.memory.clone(),
         jojobot_domain::memory::testing::reads_of(board.memory.as_ref()),
         board.sessions.clone(),
         support::ui_board::search_over(board.memory.clone()),

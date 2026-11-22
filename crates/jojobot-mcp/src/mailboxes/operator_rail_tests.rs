@@ -40,7 +40,7 @@ async fn opening_takes_delivery_of_the_one_message_and_names_the_operator() {
     let jojobot = mailbox_handler();
     let (theirs, others) = a_world(&jojobot).await;
     let acting = commands(
-        jojobot.memory.clone(),
+        jojobot.reads.clone(),
         jojobot.mailboxes.clone(),
         jojobot_domain::clock::Clock::default(),
     );
@@ -57,7 +57,7 @@ async fn marking_processed_keeps_the_note_and_leaves_the_rest_of_the_box() {
     let second = send(&jojobot, "person:milhouse", "epsilon", "a second").await;
     let second = MessageId(second["id"].as_str().expect("an id").to_string());
     let acting = commands(
-        jojobot.memory.clone(),
+        jojobot.reads.clone(),
         jojobot.mailboxes.clone(),
         jojobot_domain::clock::Clock::default(),
     );
@@ -81,7 +81,7 @@ async fn a_message_in_a_bots_box_is_refused_and_changes_nothing() {
     let jojobot = mailbox_handler();
     let (_, others) = a_world(&jojobot).await;
     let acting = commands(
-        jojobot.memory.clone(),
+        jojobot.reads.clone(),
         jojobot.mailboxes.clone(),
         jojobot_domain::clock::Clock::default(),
     );
@@ -100,7 +100,7 @@ async fn an_instance_with_no_operator_refuses_both_actions() {
     let sent = send(&jojobot, "gamma", "gamma", "to myself").await;
     let id = MessageId(sent["id"].as_str().expect("an id").to_string());
     let acting = commands(
-        jojobot.memory.clone(),
+        jojobot.reads.clone(),
         jojobot.mailboxes.clone(),
         jojobot_domain::clock::Clock::default(),
     );
@@ -121,7 +121,7 @@ async fn an_operator_with_no_box_yet_refuses_both_actions() {
     let sent = send(&jojobot, "gamma", "epsilon", "for gamma").await;
     let id = MessageId(sent["id"].as_str().expect("an id").to_string());
     let acting = commands(
-        jojobot.memory.clone(),
+        jojobot.reads.clone(),
         jojobot.mailboxes.clone(),
         jojobot_domain::clock::Clock::default(),
     );
@@ -136,7 +136,7 @@ async fn an_operator_owning_two_boxes_is_damage_and_not_a_choice() {
     let (theirs, _) = a_world(&jojobot).await;
     a_second_box_for_a_person(&jojobot, "milhouse", "milhouse-spare").await;
     let acting = commands(
-        jojobot.memory.clone(),
+        jojobot.reads.clone(),
         jojobot.mailboxes.clone(),
         jojobot_domain::clock::Clock::default(),
     );
@@ -149,7 +149,7 @@ async fn an_operator_owning_two_boxes_is_damage_and_not_a_choice() {
 async fn reading_the_rail_moves_no_message() {
     let jojobot = mailbox_handler();
     let (theirs, others) = a_world(&jojobot).await;
-    let read = rail(jojobot.memory.clone(), jojobot.mailboxes.clone());
+    let read = rail(jojobot.reads.clone(), jojobot.mailboxes.clone());
     assert_eq!(
         read.operator().await.expect("the record reads"),
         OperatorIs::Person(EntityId("person:milhouse".into()))
@@ -232,7 +232,7 @@ async fn the_rail_answers_a_bot_only_what_the_chart_lets_it_read_and_the_operato
         let message = send(&jojobot, to, from, name).await;
         sent.insert(name, message["id"].as_str().expect("an id").to_string());
     }
-    let read = rail(jojobot.memory.clone(), jojobot.mailboxes.clone());
+    let read = rail(jojobot.reads.clone(), jojobot.mailboxes.clone());
     let epsilon = Actor::Bot(EntityId("bot:epsilon".into()));
 
     let owners: Vec<String> = read
@@ -331,7 +331,7 @@ async fn the_rail_takes_the_recipients_notes_off_mail_the_asker_wrote() {
             .expect("the recipient closes it");
     }
     let id = |sent: &serde_json::Value| MessageId(sent["id"].as_str().expect("an id").to_string());
-    let read = rail(jojobot.memory.clone(), jojobot.mailboxes.clone());
+    let read = rail(jojobot.reads.clone(), jojobot.mailboxes.clone());
 
     let as_gamma = read
         .messages(&Actor::Bot(EntityId("bot:gamma".into())))

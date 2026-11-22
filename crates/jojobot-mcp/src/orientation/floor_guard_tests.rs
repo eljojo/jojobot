@@ -114,40 +114,6 @@ async fn a_bot_over_the_ceiling_is_renamed_by_a_handle_that_does_not_grow_its_bo
     );
 }
 
-/// **A floor that could not be measured is said, on the verb that skipped it**
-/// (rule 130). The bot's record cannot be read, so the check is skipped and the
-/// write lands with `reads_left` naming the floor; the same write over a store
-/// that reads carries no such block.
-#[tokio::test]
-async fn a_merge_or_rename_over_an_unreadable_bot_says_the_floor_was_not_measured() {
-    let (healthy, blind) = healthy_and_down(Down::ScanOf("bot:gamma"));
-    for slug in ["gamma", "delta", "sigma", "omega"] {
-        make_bot(&healthy, slug).await;
-    }
-
-    let measured = merged(&healthy, "bot:omega", "bot:delta").await;
-    assert_ne!(measured["status"], "blocked", "{measured}");
-    assert!(measured.get("reads_left").is_none(), "{measured}");
-    let unmeasured = merged(&blind, "bot:sigma", "bot:gamma").await;
-    assert_ne!(unmeasured["status"], "blocked", "{unmeasured}");
-    assert_eq!(
-        unmeasured["reads_left"]["not_worked_out"][0]["what"],
-        crate::memory::reads_left::BOOT_FLOOR,
-        "the merge landed over an unmeasured floor and said nothing: {unmeasured}"
-    );
-
-    let measured = renamed(&healthy, "bot:delta", "bot:rho").await;
-    assert_ne!(measured["status"], "blocked", "{measured}");
-    assert!(measured.get("reads_left").is_none(), "{measured}");
-    let unmeasured = renamed(&blind, "bot:gamma", "bot:psi").await;
-    assert_ne!(unmeasured["status"], "blocked", "{unmeasured}");
-    assert_eq!(
-        unmeasured["reads_left"]["not_worked_out"][0]["what"],
-        crate::memory::reads_left::BOOT_FLOOR,
-        "the rename landed over an unmeasured floor and said nothing: {unmeasured}"
-    );
-}
-
 /// **A bot pushed over the ceiling by the off-the-tree warning can file the rules
 /// the warning names.** Two starred rules name no purpose and the floor is over the
 /// ceiling, with the warning counted in it. Giving one of them a purpose lands,

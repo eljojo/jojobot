@@ -3,7 +3,7 @@ use jojobot_domain::memory::{Entity, FormerHandle, kinds, types::DeclaredType, v
 use jojobot_query_api::{Board, ViewAnswer, ViewOutcome, ViewRequest};
 
 pub(crate) async fn read_view(
-    memory: &dyn Memory,
+    memory: &Reads,
     view: &EntityId,
 ) -> Result<graph::Asked, MemoryError> {
     let held = memory.fields(view).await?;
@@ -17,7 +17,7 @@ pub(crate) struct Binding {
 }
 
 impl Binding {
-    pub(crate) async fn read(memory: &dyn Memory) -> Result<Self, (&'static str, MemoryError)> {
+    pub(crate) async fn read(memory: &Reads) -> Result<Self, (&'static str, MemoryError)> {
         Ok(Self {
             known: memory
                 .list_entities(None)
@@ -42,7 +42,7 @@ pub(crate) fn bind_view(
 }
 
 pub(super) async fn prepare(
-    memory: &dyn Memory,
+    memory: &Reads,
     request: ViewRequest,
 ) -> Result<(Question, ViewAnswer), Failed> {
     let view = request.view;
@@ -146,7 +146,7 @@ pub(super) fn is_board(question: &Question) -> bool {
 }
 
 pub(crate) async fn board_of(
-    memory: &dyn Memory,
+    memory: &Reads,
     parent: Option<&EntityId>,
     objects: &[graph::Object],
 ) -> Result<Board, MemoryError> {

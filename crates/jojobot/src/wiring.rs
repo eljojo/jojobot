@@ -950,6 +950,7 @@ pub async fn boot_store_observed(
             &store,
             &supplied,
             &bare_memory,
+            &folded.reads(),
             &clock,
         )),
     )
@@ -1170,8 +1171,11 @@ pub async fn run_startup_passes(
 
 /// **The day a boot-time pass stamps**, read the way a run that states no zone is
 /// answered: in the instance's zone, and in UTC when the instance holds none.
-async fn the_day_of_this_boot(memory: &dyn Memory, clock: &Clock) -> jiff::civil::Date {
-    clock.today_in(&jojobot_mcp::orientation::instance_zone::unzoned_frame(memory).await)
+async fn the_day_of_this_boot(
+    reads: &jojobot_domain::log::claims::Reads,
+    clock: &Clock,
+) -> jiff::civil::Date {
+    clock.today_in(&jojobot_mcp::orientation::instance_zone::unzoned_frame(reads).await)
 }
 
 /// **What the boot says when the claims import stops**, for the log and for the
@@ -1225,6 +1229,7 @@ pub async fn reconcile_claims_supply(
     store: &Dolt,
     supplied: &jojobot_domain::memory::owned::Provisions,
     memory: &dyn Memory,
+    reads: &jojobot_domain::log::claims::Reads,
     clock: &Clock,
 ) -> Result<usize, jojobot_adapters::claims_import::ClaimsImportError> {
     let stored_kinds = memory
@@ -1241,7 +1246,7 @@ pub async fn reconcile_claims_supply(
         &shipped_names(),
         &stored_kinds,
         clock.now(),
-        the_day_of_this_boot(memory, clock).await,
+        the_day_of_this_boot(reads, clock).await,
     )
     .await
 }
@@ -1556,7 +1561,11 @@ mod tests {
         let utc_day = Clock::Real.today_in(&jiff::tz::TimeZone::UTC);
         let memory = InMemoryMemory::booted();
         assert_eq!(
-            the_day_of_this_boot(&memory, &Clock::Real).await,
+            the_day_of_this_boot(
+                &jojobot_domain::memory::testing::reads_of(&memory),
+                &Clock::Real
+            )
+            .await,
             utc_day,
             "no zone on the instance: UTC's day"
         );
@@ -1582,7 +1591,11 @@ mod tests {
             .expect("not blocked");
         assert_ne!(instances_day, utc_day, "the case needs two different days");
         assert_eq!(
-            the_day_of_this_boot(&memory, &Clock::Real).await,
+            the_day_of_this_boot(
+                &jojobot_domain::memory::testing::reads_of(&memory),
+                &Clock::Real
+            )
+            .await,
             instances_day,
             "the instance holds {zone}: its day"
         );
@@ -1670,6 +1683,7 @@ mod tests {
             &store,
             &view("view:board", Some("view:loops")),
             &memory,
+            &jojobot_domain::memory::testing::reads_of(&memory),
             &Clock::Real,
         )
         .await

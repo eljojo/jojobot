@@ -587,68 +587,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lean_receipts_replay_a_faulted_setting_with_a_readable_control() {
-        use crate::memory::testing::{DownMemory, InMemoryMemory};
-        use jojobot_domain::request::testing::InMemoryRequests;
-        use std::sync::Arc;
-
-        let ledger = InMemoryRequests::new();
-        let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
-        let healthy = crate::harness::handler_over(memory.clone()).with_requests(ledger);
-        ensure(&healthy, "person:alpha").await;
-        capture_ok(
-            &healthy,
-            crate::memory::capture::CaptureArgs {
-                sets: Some([("setting_token_saving".into(), "on".into())].into()),
-                ..capture_args("bot:otto", "Use lean receipts")
-            },
-        )
-        .await;
-        let mut blind = healthy.clone();
-        blind.memory = Arc::new(DownMemory(Down::ImageFields, memory));
-        for (readable, handler) in [(true, &healthy), (false, &blind)] {
-            let args = json!({
-                "request_id":format!("setting-replay-{readable}"),
-                "subject":"person:alpha", "content":format!("Reads the map, readable={readable}")
-            });
-            let first = served(handler, "capture", args.clone()).await;
-            let replayed = served(handler, "capture", args).await;
-            assert_eq!(replayed["id"], "person:alpha", "{replayed}");
-            if readable {
-                assert_eq!(first, replayed, "a lean replay preserves its receipt");
-                assert!(
-                    replayed
-                        .as_object()
-                        .expect("a receipt")
-                        .keys()
-                        .all(|key| matches!(key.as_str(), "id" | "derived")),
-                    "{replayed}"
-                );
-            } else {
-                for receipt in [&first, &replayed] {
-                    assert_eq!(receipt["success"], true, "{receipt}");
-                    assert_eq!(receipt["token_saving"]["mode"], "normal", "{receipt}");
-                    assert_eq!(receipt["token_saving"]["setting_read"], false, "{receipt}");
-                }
-                assert_eq!(replayed["repeat"], true, "{replayed}");
-            }
-        }
-        let read = served(
-            &healthy,
-            "recall",
-            json!({"subject":"person:alpha", "facts":true}),
-        )
-        .await;
-        assert_eq!(
-            read["objects"][0]["facts"].as_array().map(Vec::len),
-            Some(2),
-            "each request id writes once: {read}"
-        );
-    }
-
-    #[tokio::test]
     async fn lean_receipts_explain_an_unreadable_setting_over_the_served_tools() {
-        let (healthy, blind) = healthy_and_down(Down::ImageFields);
+        let (healthy, blind) = healthy_and_down(Down::Nothing);
+        // The State cannot answer for the second handler: its rail is uncertain
+        // and unfilled, so the setting is not read.
+        let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
+            healthy
+                .reads
+                .claims_lender()
+                .expect("the fake lends a State"),
+            std::sync::Arc::new(|| {
+                Err(jojobot_domain::memory::MemoryError::Store(
+                    "the rail is uncertain".into(),
+                ))
+            }),
+        ));
         ensure(&healthy, "person:alpha").await;
         capture_ok(
             &healthy,

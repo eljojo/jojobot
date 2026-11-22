@@ -38,13 +38,13 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
     let store = Arc::new(InMemoryMemory::booted());
     let indexed = Arc::new(IndexedMemory::new(store).expect("the search index opens"));
     let state = app_state::app_state(addr, &indexed);
-    // **A store with its records, and a process that never loaded the set.**
-    // That is the state `main` tolerates and logs: the store was unreachable
-    // when the boot reached for the kinds, and it serves anyway rather than
-    // refusing to start. So the identity is seeded here — the store is fine —
-    // and the set is emptied afterwards, which is the half that failed.
+    // **A store with its records, and a process that loses the set.** That is the
+    // state `main` tolerates and logs: the kinds could not be reached, and it serves
+    // anyway rather than refusing to start. The identity is seeded while the set is
+    // loaded, a session is opened by the door, and the set is emptied after that,
+    // which is the half that failed: the State reads its things by kind, so the
+    // door cannot hand out a session once the set is gone.
     jojobot_mcp::seed::ensure_default_identity(&state.memory, &state.mailboxes).await;
-    jojobot_domain::memory::kinds::load::<[&str; 0], &str>([]);
 
     let ct = CancellationToken::new();
     let app = build_app(state, ct.child_token());
@@ -56,7 +56,7 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
             .unwrap();
     });
 
-    let (listed, declared) = verbs_that_name_a_kind(addr).await;
+    let (listed, declared, door_again) = verbs_that_name_a_kind(addr).await;
     // **Both verbs, because they are two resolutions.** One takes the kind as
     // its own argument; the other takes a token with a kind inside it, and
     // that one can fail as though the caller's value type were wrong.
@@ -82,6 +82,13 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
             );
         }
     }
+
+    // **The door over a lost set names the set**, and does not say the server has no
+    // bots when the store holds one.
+    assert!(
+        door_again.contains("never loaded") && !door_again.contains("no bots on this server"),
+        "the door over a lost set says the set is gone: {door_again}"
+    );
 
     ct.cancel();
     jojobot_domain::memory::kinds::load_shipped();
@@ -124,7 +131,7 @@ async fn ask(http: &reqwest::Client, url: &str, session: &Option<String>, body: 
 /// makes and it needs no session of its own: a write is refused for having no
 /// `sid` before it ever reaches a kind, so the door is where an unseeded
 /// process actually meets a caller.
-async fn verbs_that_name_a_kind(addr: SocketAddr) -> (String, String) {
+async fn verbs_that_name_a_kind(addr: SocketAddr) -> (String, String, String) {
     let http = reqwest::Client::new();
     let url = format!("http://{addr}/mcp");
     let opened = http
@@ -159,6 +166,8 @@ async fn verbs_that_name_a_kind(addr: SocketAddr) -> (String, String) {
         .unwrap_or_else(|| panic!("the door hands back a sid: {booted}"))
         .to_string();
 
+    // The set is lost after the door has opened a session.
+    jojobot_domain::memory::kinds::load::<[&str; 0], &str>([]);
     let listed = ask(
         &http,
         &url,
@@ -177,5 +186,15 @@ async fn verbs_that_name_a_kind(addr: SocketAddr) -> (String, String) {
         ),
     )
     .await;
-    (listed, declared)
+    // **The door asked again, now that the set is gone.** It cannot find the bot it
+    // opened a session for a moment ago, and it says why instead of saying the
+    // server has no bots.
+    let door_again = ask(
+        &http,
+        &url,
+        &session,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"start_here","arguments":{"bot":"assistant","brief":true}}}"#,
+    )
+    .await;
+    (listed, declared, door_again)
 }

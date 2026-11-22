@@ -8,6 +8,7 @@
 //! wins. Nothing here names a zone: the software holds a handle and a key.
 
 use super::*;
+use jojobot_domain::log::claims::Reads;
 
 /// The record the instance holds about itself. The operator creates it and
 /// writes [`INSTANCE_ZONE_KEY`] on it once.
@@ -49,8 +50,8 @@ impl InstanceZone {
 /// directly so a reader that is not a [`Jojobot`] can ask too. A store that
 /// cannot be read answers [`InstanceZone::Unreadable`], never an instance that
 /// set no zone.
-pub(crate) async fn instance_zone_of(memory: &dyn Memory) -> InstanceZone {
-    let fields = match instance_fields_of(memory).await {
+pub(crate) async fn instance_zone_of(reads: &Reads) -> InstanceZone {
+    let fields = match instance_fields_of(reads).await {
         Ok(fields) => fields,
         Err(e) => {
             tracing::warn!(error = %e, "the instance's record could not be read for its zone");
@@ -72,8 +73,8 @@ pub(crate) async fn instance_zone_of(memory: &dyn Memory) -> InstanceZone {
 /// failed read falls back to UTC here, and the boot says so. One
 /// answer for every unzoned read, public so the operator's window reads the day
 /// the same way the verbs do.
-pub async fn unzoned_frame(memory: &dyn Memory) -> jiff::tz::TimeZone {
-    instance_zone_of(memory)
+pub async fn unzoned_frame(reads: &Reads) -> jiff::tz::TimeZone {
+    instance_zone_of(reads)
         .await
         .name()
         .and_then(|name| jiff::tz::TimeZone::get(name).ok())
@@ -91,9 +92,9 @@ pub use jojobot_query_api::words::{
 /// (rule 130). Public so the operator's window reads a status the same way the
 /// verbs do.
 pub async fn instance_fields_of(
-    memory: &dyn Memory,
+    reads: &Reads,
 ) -> Result<std::collections::BTreeMap<String, String>, jojobot_domain::memory::MemoryError> {
-    match memory.fields(&EntityId(INSTANCE_RECORD.to_string())).await {
+    match reads.fields(&EntityId(INSTANCE_RECORD.to_string())).await {
         Err(jojobot_domain::memory::MemoryError::UnknownEntity { .. }) => Ok(Default::default()),
         read => read,
     }
@@ -105,17 +106,17 @@ impl Jojobot {
         &self,
     ) -> Result<std::collections::BTreeMap<String, String>, jojobot_domain::memory::MemoryError>
     {
-        instance_fields_of(&*self.memory).await
+        instance_fields_of(&self.reads).await
     }
 
     /// **What the instance's record holds for its zone.**
     pub(crate) async fn instance_zone(&self) -> InstanceZone {
-        instance_zone_of(&*self.memory).await
+        instance_zone_of(&self.reads).await
     }
 
     /// The frame an unzoned read is answered in; see [`unzoned_frame`].
     pub(crate) async fn unzoned_frame(&self) -> jiff::tz::TimeZone {
-        unzoned_frame(&*self.memory).await
+        unzoned_frame(&self.reads).await
     }
 }
 
@@ -150,9 +151,9 @@ pub use jojobot_query_api::OperatorIs;
 /// cannot be told who the operator is by guessing, and must not be told to name
 /// one.
 pub async fn instance_operator_of(
-    memory: &dyn Memory,
+    reads: &Reads,
 ) -> Result<Option<EntityId>, jojobot_domain::memory::MemoryError> {
-    Ok(instance_fields_of(memory)
+    Ok(instance_fields_of(reads)
         .await?
         .get(INSTANCE_OPERATOR_KEY)
         .map(|raw| raw.trim().to_string())
@@ -162,10 +163,8 @@ pub async fn instance_operator_of(
 
 /// **The operator, as the verbs and the window both read them.** The person rule
 /// is here and nowhere else: a handle of any other kind names nobody.
-pub async fn operator_of(
-    memory: &dyn Memory,
-) -> Result<OperatorIs, jojobot_domain::memory::MemoryError> {
-    Ok(match instance_operator_of(memory).await? {
+pub async fn operator_of(reads: &Reads) -> Result<OperatorIs, jojobot_domain::memory::MemoryError> {
+    Ok(match instance_operator_of(reads).await? {
         None => OperatorIs::Nobody,
         Some(held) if held.kind() == Some(EntityKind::PERSON) => OperatorIs::Person(held),
         Some(held) => OperatorIs::NotAPerson(held),
@@ -178,7 +177,7 @@ impl Jojobot {
     pub(crate) async fn instance_operator(
         &self,
     ) -> Result<Option<EntityId>, jojobot_domain::memory::MemoryError> {
-        instance_operator_of(&*self.memory).await
+        instance_operator_of(&self.reads).await
     }
 
     /// **The boot's one line about the operator**: the handle the instance's
@@ -395,13 +394,24 @@ mod tests {
     }
 
     /// **An instance record that cannot be read is said, and the run is answered
-    /// in UTC** (rule 130). Two handlers over one store, the second unable to
-    /// read the instance's record: the healthy boot answers the zone the
+    /// in UTC** (rule 130). Two handlers over one store, the second reading through a
+    /// handle whose State cannot answer: the healthy boot answers the zone the
     /// operator set, and the other answers UTC with a note naming the record.
     /// Neither reads as an instance that set no zone.
     #[tokio::test]
     async fn an_instance_record_that_cannot_be_read_is_said_and_answers_in_utc() {
-        let (healthy, blind) = healthy_and_down(Down::FieldsOf(INSTANCE_RECORD));
+        let (healthy, blind) = healthy_and_down(Down::Nothing);
+        let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
+            healthy
+                .reads
+                .claims_lender()
+                .expect("the fake lends a State"),
+            std::sync::Arc::new(|| {
+                Err(jojobot_domain::memory::MemoryError::Store(
+                    "the rail is uncertain".into(),
+                ))
+            }),
+        ));
         make_bot(&healthy, "otto").await;
         let zone = a_zone_whose_day_is_not_utcs();
         the_operator_sets_the_zone(&healthy, zone).await;

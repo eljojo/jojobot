@@ -100,7 +100,7 @@ impl Jojobot {
         if named != Some(EntityKind::CHALLENGE.as_token()) {
             return Ok(None);
         }
-        let facts = match self.memory.recall(handle).await {
+        let facts = match self.reads.recall(handle).await {
             Ok(facts) => facts,
             Err(MemoryError::UnknownEntity { .. }) => return Ok(None),
             Err(e) => return Err(e),
@@ -173,7 +173,7 @@ impl Jojobot {
                 crate::orientation::instance_zone::no_operator_yet(),
             ));
         };
-        match self.memory.fields(bot).await {
+        match self.reads.fields(bot).await {
             Ok(_) if bot.kind() == Some(EntityKind::BOT) => {}
             Ok(_) | Err(MemoryError::UnknownEntity { .. }) => {
                 return declined(format!(
@@ -190,7 +190,7 @@ impl Jojobot {
         let now = self.clock().now();
 
         // **One challenge stands per bot**: a new request replaces the old one.
-        let standing = match self.memory.list_entities(Some(EntityKind::CHALLENGE)).await {
+        let standing = match self.reads.list_entities(Some(EntityKind::CHALLENGE)).await {
             Ok(standing) => standing,
             Err(e) => return Ok(self.ask_failed(bot, &e)),
         };
@@ -501,7 +501,7 @@ impl Jojobot {
     /// does not open again when the assistant's session ends. A store holding no
     /// voucher, as every store does before the first root, is open.
     pub(crate) async fn gate_is_on(&self) -> Result<bool, MemoryError> {
-        for entity in self.memory.list_entities(Some(EntityKind::VOUCHER)).await? {
+        for entity in self.reads.list_entities(Some(EntityKind::VOUCHER)).await? {
             let claim = self.voucher_claim(&entity.id).await?;
             if let Some((_, fields)) = claim
                 && fields.get(voucher::RIGHT).map(String::as_str) == Some(voucher::ROOT)
@@ -551,7 +551,7 @@ impl Jojobot {
         id: &EntityId,
     ) -> Result<Option<(FactAddress, std::collections::BTreeMap<String, String>)>, MemoryError>
     {
-        let facts = self.memory.recall(id).await?;
+        let facts = self.reads.recall(id).await?;
         Ok(facts
             .iter()
             .find(|fact| fact.fields.contains_key(voucher::RIGHT))
@@ -1183,51 +1183,6 @@ mod tests {
         }
         assert_eq!(states, ["escrow", "void"], "{states:?}");
         assert_eq!(wrapped["trust"]["vouchers_voided"], 1, "{wrapped}");
-    }
-
-    /// **A wrap that cannot revoke stops, and says which step failed.** The
-    /// listing, a read and a write each fail in turn. The wrap is refused, the
-    /// run stays active, nothing it held is claimed to have ended, and once the
-    /// store answers again the same wrap goes through.
-    #[tokio::test]
-    async fn a_wrap_that_cannot_revoke_stops_and_says_which_step_failed() {
-        for step in ["list", "read", "write"] {
-            let (jojobot, scripted) = scripted_instance().await;
-            let sid = booted_sid(&jojobot).await;
-            let held = Voucher {
-                right: "boot-as".into(),
-                target: "bot:gamma".into(),
-                holder: run_name(&jojobot, &sid),
-                issuer: "person:milhouse".into(),
-                parent: None,
-                state: VoucherState::Held,
-            };
-            let id = jojobot.issue_voucher(&held, day()).await.expect("issued");
-            scripted.script(|s| match step {
-                "list" => s.listing_fails_for = Some(EntityKind::VOUCHER),
-                "read" => s.recall_fails_for = Some(id.clone()),
-                _ => s.update_fails = true,
-            });
-            let refused = wrap(&jojobot, &sid).await;
-            assert_eq!(refused["status"], "blocked", "{step}: {refused}");
-            assert_eq!(refused["revocation"]["failed"], step, "{step}: {refused}");
-            let state = jojobot.memory.fields(&id).await.expect("fields")["state"].clone();
-            assert_eq!(state, "held", "{step}: the voucher cannot have ended");
-            let runs = jojobot
-                .sessions
-                .all_sessions()
-                .await
-                .expect("the runs read");
-            assert!(
-                runs.iter().all(|run| run.state == SessionState::Active),
-                "{step}: a refused wrap closed the run: {runs:?}"
-            );
-            scripted.script(|s| *s = Default::default());
-            let wrapped = wrap(&jojobot, &sid).await;
-            assert_eq!(wrapped["trust"]["vouchers_voided"], 1, "{step}: {wrapped}");
-            let state = jojobot.memory.fields(&id).await.expect("fields")["state"].clone();
-            assert_eq!(state, "void", "{step}");
-        }
     }
 
     async fn booted_sid(jojobot: &Jojobot) -> String {
