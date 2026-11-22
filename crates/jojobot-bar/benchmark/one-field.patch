@@ -287,22 +287,6 @@ index 7f24fab72..256f414c5 100644
          edge: None,
          fields: Default::default(),
          refs: Vec::new(),
-@@ -4475,6 +4476,7 @@ impl Memory for Scanned {
-             recorded_at: fact.recorded_at,
-             happened_at: None,
-             happened_through: None,
-+            kiln_label: None,
-             edge: fact.edge,
-             fields: fact.fields,
-             refs: fact.refs,
-@@ -4701,6 +4703,7 @@ fn ferret() -> NewFact {
-         recorded_at: date(2026, 1, 1),
-         happened_at: None,
-         happened_through: None,
-+        kiln_label: None,
-         edge: None,
-         fields: Default::default(),
-         refs: Vec::new(),
 diff --git a/crates/jojobot-domain/src/log/claims.rs b/crates/jojobot-domain/src/log/claims.rs
 index fb3b24481..1c5aa3d14 100644
 --- a/crates/jojobot-domain/src/log/claims.rs
