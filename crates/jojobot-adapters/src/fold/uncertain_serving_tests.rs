@@ -394,6 +394,97 @@ impl jojobot_domain::memory::Memory for HomeReadFails {
     }
 }
 
+/// **A heartbeat home that can be taken down and brought back**: the read of every
+/// renewal fails while `down` is set.
+struct HomeThatFlaps {
+    store: Arc<InMemoryMemory>,
+    down: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[jojobot_domain::forward(jojobot_domain::forward_memory, via = store)]
+impl jojobot_domain::memory::Memory for HomeThatFlaps {
+    async fn lease_renewals(
+        &self,
+        only: Option<&EntityId>,
+    ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
+        if only.is_none() && self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(MemoryError::Store(
+                "the heartbeat home cannot be read".into(),
+            ));
+        }
+        self.store.lease_renewals(only).await
+    }
+}
+
+/// **A failed lease load holds only the reads of roles.** A read of anything else
+/// answers while the State lacks the renewals, because no other answer depends on
+/// them.
+#[tokio::test]
+async fn a_failed_lease_load_leaves_the_reads_that_are_not_of_a_role_answering() {
+    let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let folded = Folded::new(Arc::new(HomeThatFlaps {
+        store: Arc::new(InMemoryMemory::booted()),
+        down: down.clone(),
+    }));
+    folded
+        .rebuild()
+        .await
+        .expect("a fill reads nothing from the store");
+    let (bot, _role, _address, _renewal) = claimed_role(&folded).await;
+    down.store(true, std::sync::atomic::Ordering::SeqCst);
+    folded
+        .load_leases()
+        .await
+        .expect_err("the heartbeat home is down");
+
+    let reads = folded.reads();
+    reads
+        .fields(&bot)
+        .await
+        .expect("a bot's fields do not depend on the renewals");
+    reads
+        .recall(&bot)
+        .await
+        .expect("a bot's claims do not depend on the renewals");
+    reads
+        .list_entities(None)
+        .await
+        .expect("a listing of every thing does not depend on the renewals");
+}
+
+/// **A role read retries the lease load, and answers once it succeeds with no write
+/// between** (rule 130). While the home is down the read is an error.
+#[tokio::test]
+async fn a_role_read_retries_the_lease_load_and_answers_once_it_succeeds() {
+    let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let folded = Folded::new(Arc::new(HomeThatFlaps {
+        store: Arc::new(InMemoryMemory::booted()),
+        down: down.clone(),
+    }));
+    folded
+        .rebuild()
+        .await
+        .expect("a fill reads nothing from the store");
+    let (_bot, role, _address, _renewal) = claimed_role(&folded).await;
+    let reads = folded.reads();
+
+    down.store(true, std::sync::atomic::Ordering::SeqCst);
+    folded
+        .load_leases()
+        .await
+        .expect_err("the heartbeat home is down");
+    reads
+        .fields(&role)
+        .await
+        .expect_err("the role is not served while the renewals are missing");
+
+    down.store(false, std::sync::atomic::Ordering::SeqCst);
+    reads
+        .fields(&role)
+        .await
+        .expect("the next read of the role retries the load and answers");
+}
+
 /// **A role claimed in `folded`**, and the call that renews it.
 async fn claimed_role(
     folded: &Folded,

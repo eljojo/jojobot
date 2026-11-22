@@ -1893,7 +1893,7 @@ mod lease_tests;
 mod prepare;
 mod reads;
 mod reads_handle;
-pub use reads_handle::{ReadGate, Reads};
+pub use reads_handle::{LeaseGate, ReadGate, Reads};
 mod rules;
 pub mod supplied;
 pub mod type_change;

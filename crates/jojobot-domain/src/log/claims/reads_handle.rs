@@ -27,16 +27,67 @@ use crate::memory::{
 /// What a read asks first: whether the rail the State follows can be read now.
 pub type ReadGate = Arc<dyn Fn() -> Result<(), MemoryError> + Send + Sync>;
 
+/// **What a read of a role asks beside the gate**: whether the State still lacks the
+/// renewals the heartbeat home holds, and the load that lays them over it. Only a
+/// read of a role, or of roles by kind, asks it; every other read ignores it.
+#[derive(Clone)]
+pub struct LeaseGate {
+    stale: Arc<dyn Fn() -> bool + Send + Sync>,
+    reload: LeaseReload,
+}
+
+/// The load of the renewals the State lacks, as a future one read awaits.
+pub type LeaseReload = Arc<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), MemoryError>> + Send>>
+        + Send
+        + Sync,
+>;
+
+impl LeaseGate {
+    pub fn new(stale: Arc<dyn Fn() -> bool + Send + Sync>, reload: LeaseReload) -> LeaseGate {
+        LeaseGate { stale, reload }
+    }
+}
+
 /// **A cheap handle on the claims State for reads.**
 #[derive(Clone)]
 pub struct Reads {
     lender: Arc<dyn ClaimsLender>,
     gate: ReadGate,
+    leases: Option<LeaseGate>,
 }
 
 impl Reads {
     pub fn new(lender: Arc<dyn ClaimsLender>, gate: ReadGate) -> Reads {
-        Reads { lender, gate }
+        Reads {
+            lender,
+            gate,
+            leases: None,
+        }
+    }
+
+    /// **The lease gate a read of a role asks**, for a State that is filled
+    /// without the renewals of the heartbeat home.
+    pub fn with_leases(mut self, leases: LeaseGate) -> Reads {
+        self.leases = Some(leases);
+        self
+    }
+
+    /// **A read of a role while the State lacks its renewals retries the load**; the
+    /// read answers once it succeeds, with no write between, and is an error while it
+    /// fails (rule 130). A read of anything else is not asked.
+    async fn leased(&self, entity: &EntityId) -> Result<(), MemoryError> {
+        self.leased_kind(entity.kind()).await
+    }
+
+    async fn leased_kind(&self, kind: Option<memory::EntityKind>) -> Result<(), MemoryError> {
+        let Some(leases) = &self.leases else {
+            return Ok(());
+        };
+        if kind != Some(memory::EntityKind::ROLE) || !(leases.stale)() {
+            return Ok(());
+        }
+        (leases.reload)().await
     }
 
     /// **One lend of the State, for a read that needs one position.** The gate
@@ -122,6 +173,14 @@ impl Reads {
     }
 
     pub fn image_field(&self, entity: &EntityId, key: &str) -> Option<Option<String>> {
+        // A role read while the renewals are missing is no answer; this read is
+        // sync, so it does not retry the load.
+        if let Some(leases) = &self.leases
+            && entity.kind() == Some(memory::EntityKind::ROLE)
+            && (leases.stale)()
+        {
+            return None;
+        }
         self.at(|state| {
             let found = state.resolved_entity(entity)?;
             let object = state.resolve(&found.id.0)?;
@@ -240,6 +299,7 @@ impl Reads {
         &self,
         entity: &EntityId,
     ) -> Result<std::collections::BTreeMap<String, memory::FieldBacking>, MemoryError> {
+        self.leased(entity).await?;
         self.served(entity, |state, object, declared| {
             let mut backing = state.backing(object, declared);
             let notes: Vec<&str> = backing
@@ -266,6 +326,7 @@ impl Reads {
         among: Option<&[EntityId]>,
         k: usize,
     ) -> Result<memory::holders::OrderedHead, MemoryError> {
+        self.leased_kind(kind).await?;
         self.at(|state| state.ordered_first_k(key, holds, direction, kind, among, k))
     }
 
@@ -304,6 +365,7 @@ impl Reads {
         test: &memory::filter::Test,
         kind: Option<memory::EntityKind>,
     ) -> Result<Vec<EntityId>, MemoryError> {
+        self.leased_kind(kind).await?;
         self.at(|state| {
             if !state.declined_among(kind).is_empty() {
                 return Err(MemoryError::Store(
@@ -316,6 +378,7 @@ impl Reads {
 
     /// **The claims on a thing, as a reader is served them.**
     pub async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
+        self.leased(subject).await?;
         self.served(subject, |state, object, declared| {
             let facts = state
                 .document_scan(object, declared)
@@ -354,6 +417,7 @@ impl Reads {
         &self,
         entity: &EntityId,
     ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
+        self.leased(entity).await?;
         self.served(entity, |state, object, declared| {
             fields_in(state, object, declared)
         })
@@ -361,6 +425,7 @@ impl Reads {
 
     /// **When each key of a thing was last written.**
     pub async fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {
+        self.leased(entity).await?;
         self.served(entity, |state, object, declared| {
             Ok(state.field_ages_of(object, declared))
         })
@@ -386,6 +451,7 @@ impl Reads {
         &self,
         address: &FactAddress,
     ) -> Result<std::collections::BTreeSet<String>, MemoryError> {
+        self.leased(&address.home).await?;
         self.served(&address.home, |state, object, declared| {
             if state
                 .claim_chain_of(object, &address.local)
@@ -461,6 +527,7 @@ impl Reads {
         &self,
         kind: Option<crate::memory::EntityKind>,
     ) -> Result<Vec<Entity>, MemoryError> {
+        self.leased_kind(kind).await?;
         self.at(|state| {
             let mut listed: Vec<Entity> = state
                 .listing()
@@ -492,6 +559,7 @@ impl Reads {
         entity: &EntityId,
         key: &str,
     ) -> Result<Vec<FieldWrite>, MemoryError> {
+        self.leased(entity).await?;
         self.served(entity, |state, object, _| {
             let mut writes = state.key_history(object, key);
             if writes.iter().all(|w| w.note.is_none()) {
@@ -508,6 +576,7 @@ impl Reads {
 
     /// **The trails of every key a thing holds**, each note served rendered.
     pub async fn key_trails(&self, entity: &EntityId) -> Result<KeyTrails, MemoryError> {
+        self.leased(entity).await?;
         self.served(entity, |state, object, _| {
             let mut trails = state.key_trails_served(object);
             let notes: Vec<&str> = trails
@@ -532,6 +601,7 @@ impl Reads {
         &self,
         entity: &EntityId,
     ) -> Result<HashMap<FactId, Vec<ClaimWrite>>, MemoryError> {
+        self.leased(entity).await?;
         self.served(entity, |state, object, _| {
             let mut chains = state.claim_chains_of(object);
             let texts: Vec<&str> = chains
@@ -553,6 +623,7 @@ impl Reads {
         &self,
         address: &FactAddress,
     ) -> Result<Vec<ClaimWrite>, MemoryError> {
+        self.leased(&address.home).await?;
         self.served(&address.home, |state, object, declared| {
             // An address on a thing merged away is moved first, when the merge kept
             // an event that maps it.
@@ -593,6 +664,7 @@ impl Reads {
         &self,
         entity: &EntityId,
     ) -> Result<Vec<EntityVersion>, MemoryError> {
+        self.leased(entity).await?;
         self.served(entity, |state, object, _| {
             let mut versions = state.entity_versions_of(object);
             let prose: Vec<&str> = versions

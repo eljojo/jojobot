@@ -124,21 +124,23 @@ impl Folded {
             }
         }
         let gated = self.clone();
+        let stale = self.clone();
+        let reloaded = self.clone();
         jojobot_domain::log::claims::Reads::new(
             Arc::new(Lent(self.clone())),
-            Arc::new(move || {
-                gated.readable()?;
-                // **A State without the renewals the heartbeat home holds serves every
-                // role at the moment of its claim**, so a read of it is not an answer:
-                // it fails until a fill lays the renewals over it (rule 130).
-                if gated.leases_stale.load(Ordering::SeqCst) {
-                    return Err(MemoryError::Store(
-                        "the heartbeat home could not be read into the State".into(),
-                    ));
-                }
-                Ok(())
-            }),
+            Arc::new(move || gated.readable()),
         )
+        // **A State without the renewals the heartbeat home holds serves every role at
+        // the moment of its claim**, so only a read of a role is held for it: it
+        // retries the load, answers once the load succeeds and fails while it does
+        // not (rule 130). Every other read answers.
+        .with_leases(jojobot_domain::log::claims::LeaseGate::new(
+            Arc::new(move || stale.leases_stale.load(Ordering::SeqCst)),
+            Arc::new(move || {
+                let fold = reloaded.clone();
+                Box::pin(async move { fold.load_leases().await })
+            }),
+        ))
     }
 
     /// Say whether the boot's repair passes are writing, before the claims import
