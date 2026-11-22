@@ -399,6 +399,8 @@ impl jojobot_domain::memory::Memory for HomeReadFails {
 struct HomeThatFlaps {
     store: Arc<InMemoryMemory>,
     down: Arc<std::sync::atomic::AtomicBool>,
+    /// How many reads of every renewal were asked of the home.
+    calls: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 #[jojobot_domain::forward(jojobot_domain::forward_memory, via = store)]
@@ -407,6 +409,9 @@ impl jojobot_domain::memory::Memory for HomeThatFlaps {
         &self,
         only: Option<&EntityId>,
     ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
+        if only.is_none() {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         if only.is_none() && self.down.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(MemoryError::Store(
                 "the heartbeat home cannot be read".into(),
@@ -414,6 +419,100 @@ impl jojobot_domain::memory::Memory for HomeThatFlaps {
         }
         self.store.lease_renewals(only).await
     }
+}
+
+/// **A fold whose lease load has failed**, the handle over it, a role it holds, the
+/// switch that takes the home down and the count of reads the home was asked.
+async fn folded_with_a_failed_lease_load() -> (
+    Arc<Folded>,
+    jojobot_domain::log::claims::Reads,
+    EntityId,
+    Arc<std::sync::atomic::AtomicBool>,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let folded = Arc::new(Folded::new(Arc::new(HomeThatFlaps {
+        store: Arc::new(InMemoryMemory::booted()),
+        down: down.clone(),
+        calls: calls.clone(),
+    })));
+    folded
+        .rebuild()
+        .await
+        .expect("a fill reads nothing from the store");
+    let (_bot, role, _address, _renewal) = claimed_role(&folded).await;
+    down.store(true, std::sync::atomic::Ordering::SeqCst);
+    folded
+        .load_leases()
+        .await
+        .expect_err("the heartbeat home is down");
+    let reads = folded.reads();
+    (folded, reads, role, down, calls)
+}
+
+/// **A read that can serve a role's lease is held while the State lacks the
+/// renewals, whatever the read names** (rule 130): a key holder listing over every
+/// kind carries a role at the moment of its claim, which reads a lapsed lease as live.
+#[tokio::test]
+async fn a_failed_lease_load_holds_a_key_holder_listing_over_every_kind() {
+    let (_folded, reads, _role, _down, _calls) = folded_with_a_failed_lease_load().await;
+    reads
+        .keys_holding(
+            jojobot_domain::session::ROLE_HOLDER,
+            &jojobot_domain::memory::filter::Test::Exists,
+            None,
+        )
+        .await
+        .expect_err("a holder listing over every kind is held");
+}
+
+/// **One role's document is held while the State lacks the renewals.**
+#[tokio::test]
+async fn a_failed_lease_load_holds_the_document_of_a_role() {
+    let (_folded, reads, role, _down, _calls) = folded_with_a_failed_lease_load().await;
+    reads
+        .scan_entity(&role)
+        .await
+        .expect_err("a role's document is held");
+}
+
+/// **Every document is held while the State lacks the renewals**, since each carries
+/// the roles among them.
+#[tokio::test]
+async fn a_failed_lease_load_holds_the_scan_of_every_document() {
+    let (_folded, reads, _role, _down, _calls) = folded_with_a_failed_lease_load().await;
+    reads.scan().await.expect_err("every document is held");
+}
+
+/// **While the home is down, reads of roles share one reload** and none starts
+/// another within a short window after a failure, so a walk over many roles does not
+/// queue a writer job per read.
+#[tokio::test]
+async fn reads_of_roles_while_the_home_is_down_share_one_reload() {
+    use std::sync::atomic::Ordering;
+    let (_folded, reads, role, _down, calls) = folded_with_a_failed_lease_load().await;
+    let before = calls.load(Ordering::SeqCst);
+
+    let mut readers = Vec::new();
+    for _ in 0..8 {
+        let (reads, role) = (reads.clone(), role.clone());
+        readers.push(tokio::spawn(async move { reads.fields(&role).await }));
+    }
+    for reader in readers {
+        reader
+            .await
+            .expect("joined")
+            .expect_err("the role is held while the home is down");
+    }
+    for _ in 0..8 {
+        reads
+            .fields(&role)
+            .await
+            .expect_err("the role is held while the home is down");
+    }
+    let asked = calls.load(Ordering::SeqCst) - before;
+    assert!(asked <= 1, "the home was asked {asked} times by 16 reads");
 }
 
 /// **A failed lease load holds only the reads of roles.** A read of anything else
@@ -425,6 +524,7 @@ async fn a_failed_lease_load_leaves_the_reads_that_are_not_of_a_role_answering()
     let folded = Folded::new(Arc::new(HomeThatFlaps {
         store: Arc::new(InMemoryMemory::booted()),
         down: down.clone(),
+        calls: Arc::default(),
     }));
     folded
         .rebuild()
@@ -460,6 +560,7 @@ async fn a_role_read_retries_the_lease_load_and_answers_once_it_succeeds() {
     let folded = Folded::new(Arc::new(HomeThatFlaps {
         store: Arc::new(InMemoryMemory::booted()),
         down: down.clone(),
+        calls: Arc::default(),
     }));
     folded
         .rebuild()
@@ -479,6 +580,8 @@ async fn a_role_read_retries_the_lease_load_and_answers_once_it_succeeds() {
         .expect_err("the role is not served while the renewals are missing");
 
     down.store(false, std::sync::atomic::Ordering::SeqCst);
+    // A reload that just failed is not asked again within a short window.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     reads
         .fields(&role)
         .await
@@ -496,6 +599,7 @@ async fn a_role_read_inside_a_writer_job_retries_the_lease_load_without_waiting_
     let folded = Folded::new(Arc::new(HomeThatFlaps {
         store: Arc::new(InMemoryMemory::booted()),
         down: down.clone(),
+        calls: Arc::default(),
     }));
     folded
         .rebuild()
@@ -523,6 +627,8 @@ async fn a_role_read_inside_a_writer_job_retries_the_lease_load_without_waiting_
     while_down.expect_err("the role is not served while the renewals are missing");
 
     down.store(false, std::sync::atomic::Ordering::SeqCst);
+    // A reload that just failed is not asked again within a short window.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     tokio::time::timeout(Duration::from_secs(5), in_a_job(reads, role))
         .await
         .expect("the read inside the job does not wait on the job it runs in")

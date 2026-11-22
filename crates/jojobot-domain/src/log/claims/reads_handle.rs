@@ -80,11 +80,37 @@ impl Reads {
         self.leased_kind(entity.kind()).await
     }
 
+    /// A listing of roles by kind.
     async fn leased_kind(&self, kind: Option<memory::EntityKind>) -> Result<(), MemoryError> {
+        if kind != Some(memory::EntityKind::ROLE) {
+            return Ok(());
+        }
+        self.reload_if_stale().await
+    }
+
+    /// **A read whose answer is decided by the values things hold**, held by what
+    /// the answer can contain and not by the kind the call names: a call over every
+    /// kind, over roles, or over a list that names a role can serve a role at the
+    /// moment of its claim.
+    async fn leased_values(
+        &self,
+        kind: Option<memory::EntityKind>,
+        among: Option<&[EntityId]>,
+    ) -> Result<(), MemoryError> {
+        let roles = |id: &EntityId| id.kind() == Some(memory::EntityKind::ROLE);
+        if kind.is_none_or(|kind| kind == memory::EntityKind::ROLE)
+            || among.is_some_and(|among| among.iter().any(roles))
+        {
+            return self.reload_if_stale().await;
+        }
+        Ok(())
+    }
+
+    async fn reload_if_stale(&self) -> Result<(), MemoryError> {
         let Some(leases) = &self.leases else {
             return Ok(());
         };
-        if kind != Some(memory::EntityKind::ROLE) || !(leases.stale)() {
+        if !(leases.stale)() {
             return Ok(());
         }
         (leases.reload)().await
@@ -269,6 +295,8 @@ impl Reads {
     }
 
     pub async fn scan(&self) -> Result<Vec<DocScan>, MemoryError> {
+        // Every document is read, the roles among them.
+        self.reload_if_stale().await?;
         self.at(|state| {
             let declared = state.declared_types_shared();
             let mut docs = Vec::new();
@@ -326,7 +354,7 @@ impl Reads {
         among: Option<&[EntityId]>,
         k: usize,
     ) -> Result<memory::holders::OrderedHead, MemoryError> {
-        self.leased_kind(kind).await?;
+        self.leased_values(kind, among).await?;
         self.at(|state| state.ordered_first_k(key, holds, direction, kind, among, k))
     }
 
@@ -365,7 +393,7 @@ impl Reads {
         test: &memory::filter::Test,
         kind: Option<memory::EntityKind>,
     ) -> Result<Vec<EntityId>, MemoryError> {
-        self.leased_kind(kind).await?;
+        self.leased_values(kind, None).await?;
         self.at(|state| {
             if !state.declined_among(kind).is_empty() {
                 return Err(MemoryError::Store(
@@ -391,6 +419,7 @@ impl Reads {
     /// **A thing's document, as a reader is served it.** `None` for a spelling that is
     /// not the thing's own handle.
     pub async fn scan_entity(&self, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
+        self.leased(entity).await?;
         self.at(|state| {
             let Some(found) = state.resolved_entity(entity) else {
                 return Ok(None);

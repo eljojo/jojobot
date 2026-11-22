@@ -126,6 +126,9 @@ impl Folded {
         let gated = self.clone();
         let stale = self.clone();
         let reloaded = self.clone();
+        let last_failure = Arc::new(tokio::sync::Mutex::new(None::<std::time::Instant>));
+        /// How long after a failed reload a read of a role does not ask again.
+        const RELOAD_BACKOFF: std::time::Duration = std::time::Duration::from_millis(200);
         jojobot_domain::log::claims::Reads::new(
             Arc::new(Lent(self.clone())),
             Arc::new(move || gated.readable()),
@@ -138,7 +141,29 @@ impl Folded {
             Arc::new(move || stale.leases_stale.load(Ordering::SeqCst)),
             Arc::new(move || {
                 let fold = reloaded.clone();
-                Box::pin(async move { fold.load_leases().await })
+                let last_failure = last_failure.clone();
+                Box::pin(async move {
+                    // A read inside a writer job joins that job and shares nothing:
+                    // waiting here on a reload queued behind the job would never end.
+                    if fold.writer.inside() {
+                        return fold.load_leases().await;
+                    }
+                    // **One reload at a time, and none right after a failure**: reads
+                    // that arrive while the home is down share the answer of the one
+                    // that asked it, and queue no writer job of their own.
+                    let mut last_failure = last_failure.lock().await;
+                    if !fold.leases_stale.load(Ordering::SeqCst) {
+                        return Ok(());
+                    }
+                    if last_failure.is_some_and(|at| at.elapsed() < RELOAD_BACKOFF) {
+                        return Err(MemoryError::Store(
+                            "the heartbeat home could not be read into the State".into(),
+                        ));
+                    }
+                    let loaded = fold.load_leases().await;
+                    *last_failure = loaded.is_err().then(std::time::Instant::now);
+                    loaded
+                })
             }),
         ))
     }
