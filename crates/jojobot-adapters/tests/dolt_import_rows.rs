@@ -159,9 +159,9 @@ async fn a_shared_stored_row_keeps_both_former_owners_histories() {
             .await
             .expect("a legacy write");
     }
-    let writer = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    // The rows above are the importer's input, so the writer is the importing one: a
+    // fresh log would skip the orphan `entity_write` rows without a word.
+    let writer = jojobot_adapters::testing::legacy::writer_over(&pool).await;
     for (from, old_name, to) in [
         ("person:bart", "Bart", "person:homer"),
         ("person:bart", "Bart", "person:lisa"),

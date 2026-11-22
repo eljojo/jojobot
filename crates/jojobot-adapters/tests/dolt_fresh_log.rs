@@ -9,7 +9,8 @@
 use std::collections::BTreeMap;
 
 use jojobot_adapters::claims_import::{
-    Imported, begin_a_fresh_log, begin_a_fresh_log_of_an_empty_store, import_claims_once,
+    ClaimsImportError, Imported, begin_a_fresh_log, begin_a_fresh_log_of_an_empty_store,
+    import_claims_once,
 };
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{TestStore, claims_events, shared_database};
@@ -198,16 +199,25 @@ async fn a_fresh_log_refuses_a_database_that_holds_a_row() {
     let begun =
         begin_a_fresh_log_of_an_empty_store(&writer, &pool, &Provisions::default(), at()).await;
     assert!(
-        begun.is_err(),
-        "the log began over a row it would never import"
+        matches!(&begun, Err(ClaimsImportError::Unmappable(why)) if why.contains("omit")),
+        "the refusal is the Unmappable error that names the omitted rows: {begun:?}"
     );
 
     let opened = {
         let pool = pool.clone();
         tokio::spawn(async move { TestStore::open(&pool).await.reads }).await
     };
+    let Err(refused) = opened else {
+        panic!("a store opened over a planted row must refuse");
+    };
+    let payload = refused.into_panic();
+    let said = payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|text| text.to_string()))
+        .expect("the refusal panics with a message");
     assert!(
-        opened.is_err_and(|error| error.is_panic()),
-        "a store opened over a planted row must refuse"
+        said.contains("Unmappable") && said.contains("omit"),
+        "the store refuses with the same Unmappable error: {said}"
     );
 }
