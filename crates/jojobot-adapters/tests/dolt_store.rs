@@ -8205,3 +8205,117 @@ async fn a_restore_whose_history_claim_fails_leaves_the_entity_archived() {
 
     store.stop().await;
 }
+
+/// **A rename and the claim that keeps its reason are one act over the real store.**
+/// A claim the store refuses after the rename's rows are written leaves the entity at
+/// its old handle and writes no claim: no read shows the rename alone. **Paired**: the
+/// same call without the refusal renames the entity and keeps the reason.
+#[tokio::test]
+async fn a_rename_whose_reason_claim_fails_leaves_the_entity_at_its_old_handle() {
+    use jojobot_domain::memory::{Guarded, Override, guard};
+
+    let scratch = Scratch::new("rename_reason_fused");
+    let mut store = jojobot_adapters::testing::start_unhurried(&scratch.0, free_port())
+        .await
+        .expect("the store comes up");
+    let pool = store
+        .database_with("memory", 16)
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
+    let tavern = EntityId("org:moes-tavern".into());
+    let selma = EntityId("place:gorge-spot".into());
+    let resembling = EntityId("place:moes-tavern".into());
+    for (handle, name) in [(&tavern, "Moes Tavern"), (&selma, "The back room")] {
+        memory
+            .add_entity(NewEntity::new(handle.clone(), name, "user-named"))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("not blocked");
+    }
+    let listed = |memory: &Folded| {
+        let memory = memory.clone();
+        async move {
+            memory
+                .list_entities(None)
+                .await
+                .expect("the listing reads")
+                .into_iter()
+                .map(|entity| entity.id)
+                .collect::<Vec<_>>()
+        }
+    };
+    let rename = |memory: &Folded, token: Option<String>| {
+        let (memory, selma, resembling) = (memory.clone(), selma.clone(), resembling.clone());
+        async move {
+            memory
+                .rename_entity(
+                    &selma,
+                    &resembling,
+                    None,
+                    date(2026, 3, 9),
+                    Override::new(
+                        token.as_deref(),
+                        token.as_ref().map(|_| "a different person"),
+                    ),
+                    None,
+                )
+                .await
+        }
+    };
+    let Guarded::Blocked {
+        attempted,
+        candidates,
+    } = rename(&memory, None).await.expect("the rename answers")
+    else {
+        panic!("the new handle holds the name of another thing: the screen blocks it");
+    };
+    let token = guard::override_token(&attempted, &candidates);
+
+    // The store refuses the reason claim's rows, after the rename's are written.
+    sqlx::raw_sql(
+        "CREATE TRIGGER refuse_the_reason_claim BEFORE INSERT ON fact_write FOR EACH ROW \
+         BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'the case refuses this claim'; END",
+    )
+    .execute(&pool)
+    .await
+    .expect("the trigger is made");
+    let failed = rename(&memory, Some(token.clone())).await;
+    assert!(failed.is_err(), "{failed:?}");
+    let ids = listed(&memory).await;
+    assert!(
+        ids.contains(&selma) && !ids.contains(&resembling),
+        "the rename alone is visible: {ids:?}"
+    );
+    assert!(
+        memory
+            .recall(&selma)
+            .await
+            .expect("the claims read")
+            .is_empty(),
+        "no claim was written"
+    );
+
+    sqlx::raw_sql("DROP TRIGGER refuse_the_reason_claim")
+        .execute(&pool)
+        .await
+        .expect("the trigger goes");
+    rename(&memory, Some(token))
+        .await
+        .expect("the rename answers")
+        .written()
+        .expect("the rename and its claim land");
+    let ids = listed(&memory).await;
+    assert!(
+        ids.contains(&resembling) && !ids.contains(&selma),
+        "{ids:?}"
+    );
+    assert_eq!(memory.recall(&resembling).await.expect("claims").len(), 1);
+
+    store.stop().await;
+}

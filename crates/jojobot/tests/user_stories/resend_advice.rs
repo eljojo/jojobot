@@ -73,14 +73,32 @@ async fn a_restore_whose_history_claim_was_refused_is_told_to_change() {
 
     story.refuses_every_commit_of("restore", RULE);
     change_naming_the_rule(&s.refused("archive_entity", args.clone()).await);
-    // The positive the negative rests on: the entity was archived to begin with.
-    let listed = s.list("person").await;
-    assert!(
-        !listed.raw().contains("person:milhouse"),
-        "the restore alone is visible: {}",
-        listed.raw()
-    );
+    // The positive the negative rests on: the entity is still archived, with its reason.
+    s.recall("person:milhouse").await.says("listed twice");
     change_naming_the_rule(&s.refused("archive_entity", args).await);
+}
+
+/// **The claim itself is refused, not the request ledger's commit.** The restore is
+/// written before the claim is, so only a store that takes it back leaves the entity
+/// archived. The reason spans two lines, which a claim's words
+/// cannot carry.
+#[tokio::test]
+async fn a_restore_whose_claim_was_refused_leaves_the_entity_archived() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("person:milhouse", "Milhouse").await;
+    s.call(
+        "archive_entity",
+        json!({ "handle": "person:milhouse", "reason": "listed twice" }),
+    )
+    .await;
+    let args = json!({
+        "handle": "person:milhouse", "reason": "first line\nsecond line", "restore": true,
+    });
+
+    s.refused("archive_entity", args).await;
+    let held = s.recall("person:milhouse").await;
+    held.says("listed twice");
+    held.never_says("Restored");
 }
 
 #[tokio::test]
@@ -119,6 +137,30 @@ async fn a_rename_whose_reason_was_refused_is_told_to_change() {
     s.recall("place:gorge-spot").await.says("back room");
     s.list("place").await.never_says("moes-tavern");
     change_naming_the_rule(&s.refused("rename_entity", args).await);
+}
+
+/// **The claim itself is refused, not the request ledger's commit.** The rename is
+/// written before the claim is, so only a store that takes it back leaves the thing
+/// at its old handle. The reason is the handle of nothing, which a field cannot hold.
+#[tokio::test]
+async fn a_rename_whose_reason_claim_was_refused_leaves_the_thing_at_its_old_handle() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("org:moes-tavern", "Moes Tavern").await;
+    s.add("place:moes", "Moe's").await;
+    s.add("place:gorge-spot", "The back room").await;
+    let call = json!({"handle": "place:gorge-spot", "to": "place:moes-tavern"});
+    let token = s
+        .refused("rename_entity", call.clone())
+        .await
+        .advised("override_token");
+    let args = json!({
+        "handle": "place:gorge-spot", "to": "place:moes-tavern",
+        "override_token": token, "override_reason": "person:nelson",
+    });
+
+    s.refused("rename_entity", args).await;
+    s.recall("place:gorge-spot").await.says("back room");
+    s.list("place").await.never_says("moes-tavern");
 }
 
 #[tokio::test]
