@@ -6,17 +6,14 @@
 //! search index and the `scan_entity` comparison over what each part leaves
 //! behind. Each part starts its own Dolt server and database.
 
-use std::sync::Arc;
-
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::fold::Folded;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::testing::{Scratch, booted, free_port, migrated_database};
 use jojobot_domain::memory::EntityId;
 use jojobot_domain::memory::Memory;
 use jojobot_domain::memory::testing::contract as memory;
+use std::sync::Arc;
 
 /// **One part of a contract, on a database of its own.**
 ///
@@ -70,9 +67,9 @@ fn the_parts_of_every_contract_family_cover_every_case() {
 async fn folded_contract_part(part: usize) {
     let expected = memory::part_share(memory::case_count(), part);
     one_part_of_the_contract("memory_folded", part, expected, move |pool| async move {
-        jojobot_adapters::testing::import_claims_now(&pool).await;
-        let folded = Folded::new(Arc::new(DoltMemory::open(pool).journaled()));
-        folded.rebuild().await.expect("the image fills");
+        let folded = jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded();
         memory::run_part(&folded, part, memory::PARTS).await
     })
     .await;
@@ -113,11 +110,12 @@ async fn scan_entity_part(part: usize) {
     // its own cases made.
     let expected = memory::part_share(memory::case_count(), part);
     one_part_of_the_contract("scan-entity", part, expected, move |pool| async move {
-        jojobot_adapters::testing::import_claims_now(&pool).await;
-        let memory = Arc::new(DoltMemory::open(pool).journaled());
-        let folded = Folded::new(memory.clone());
-        folded.rebuild().await.expect("the image fills");
-        let ran = memory::run_part(&folded, part, memory::PARTS).await;
+        let jojobot_adapters::testing::TestStore {
+            folded,
+            store: memory,
+            ..
+        } = jojobot_adapters::testing::TestStore::open(&pool).await;
+        let ran = memory::run_part(&*folded, part, memory::PARTS).await;
 
         let whole = memory.scan().await.expect("the full scan answers");
         // The floor of the whole run was fifty documents; each part holds its
@@ -190,10 +188,13 @@ jojobot_domain::contract_parts!(tokio::test(flavor = "multi_thread", worker_thre
 async fn indexed_contract_part(part: usize) {
     let expected = memory::searchable_part_share(part);
     one_part_of_the_contract("memory-indexed", part, expected, move |pool| async move {
-        jojobot_adapters::testing::import_claims_now(&pool).await;
         let indexed = Arc::new(
-            IndexedMemory::new(Arc::new(DoltMemory::open(pool).journaled()))
-                .expect("the search index opens"),
+            IndexedMemory::new(
+                jojobot_adapters::testing::TestStore::open(&pool)
+                    .await
+                    .store,
+            )
+            .expect("the search index opens"),
         );
         // The fold holds its image and no half refreshes before an answer, so a
         // part reads what the writer's delivery left in the index.

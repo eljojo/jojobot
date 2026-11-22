@@ -46,7 +46,7 @@ async fn every_read_a_stored_merge_loop_touches_is_answered_as_damage_a_person_r
     kinds::seed(&seeding).await.expect("the kinds are declared");
     let (homer, apu) = (person("homer"), person("apu"));
     for (id, name) in [(&homer, "Homer"), (&apu, "Apu")] {
-        jojobot_adapters::testing::seed_entity_rows(
+        jojobot_adapters::testing::legacy::seed_entity_rows(
             seeding_server.pool(),
             NewEntity::new(id.clone(), name, "test"),
         )
@@ -132,7 +132,7 @@ async fn every_read_a_stored_merge_loop_touches_is_answered_as_damage_a_person_r
     }
     // The binary refuses a store that holds rows and no claims import: the earlier build's
     // import is done here, as that build did on its first boot.
-    jojobot_adapters::testing::import_claims_now(seeding_server.pool()).await;
+    jojobot_adapters::testing::legacy::import_claims_now(seeding_server.pool()).await;
     seeding_server.stop().await;
     kinds::load_shipped();
 

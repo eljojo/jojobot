@@ -5,7 +5,7 @@ use jojobot_domain::log::{BatchId, Event, LogStore, ObjectId, Position, SealedBa
 
 use super::fixtures::{at, claims_events, event, homer};
 use crate::dolt::Dolt;
-use crate::testing::{Scratch, free_port, imported_database};
+use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::Writer;
 use crate::writer_log::WriterLog;
 
@@ -19,7 +19,8 @@ async fn opening_the_seam_replays_the_claims_members_of_the_log() {
     use jojobot_domain::teaching::events::{RunId as TeachingRun, TeachingEvent};
     let scratch = Scratch::new("seam-claims");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = imported_database(&server, "alpha").await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
 
     // **The log is seeded by a writer of its own.** A writer opens its seam at its
     // first transaction, and a seam does not see a batch appended after it by
@@ -206,7 +207,8 @@ fn marge_events() -> Vec<Event<ClaimEvent>> {
 async fn a_store_with_no_snapshot_table_opens_the_seam_by_replay() {
     let scratch = Scratch::new("seam-no-snapshot-table");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = imported_database(&server, "alpha").await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
     sqlx::query("DROP TABLE log_snapshot")
         .execute(&store)
         .await
@@ -238,7 +240,8 @@ async fn a_store_with_no_snapshot_table_opens_the_seam_by_replay() {
 async fn a_warm_boot_loads_the_claims_from_the_snapshot_and_replays_only_the_tail() {
     let scratch = Scratch::new("seam-warm-boot");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = imported_database(&server, "alpha").await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
 
     let seeding = Writer::default();
     let covered = {
@@ -367,7 +370,8 @@ async fn a_member_of_another_family_on_each_side_leaves_the_seams_claims_equal()
     use jojobot_domain::teaching::events::{RunId as TeachingRun, TeachingEvent};
     let scratch = Scratch::new("seam-claims-foreign");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = imported_database(&server, "alpha").await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
     let foreign = crate::teaching_log::codec::encode(&TeachingEvent::Cleared {
         run: TeachingRun("marge".into()),
     });
@@ -392,7 +396,8 @@ async fn an_unknown_own_kind_makes_the_seam_refuse_to_lend_its_claims() {
     use jojobot_domain::log::claims::ClaimsLender;
     let scratch = Scratch::new("seam-claims-unknown-kind");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = imported_database(&server, "alpha").await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
     let future = br#"{"event_kind":"ClaimsSomethingNew","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"shape":"SomethingNew"}}"#;
     let (writer, seam) = seam_after_seeding(&store, vec![("future", vec![future.to_vec()])]).await;
     let mut ran = false;
@@ -413,7 +418,8 @@ async fn an_unknown_own_kind_makes_the_seam_refuse_to_lend_its_claims() {
 async fn no_snapshot_is_taken_while_a_claims_member_is_unreadable() {
     let scratch = Scratch::new("seam-claims-no-snapshot");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = imported_database(&server, "alpha").await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
     let future = br#"{"event_kind":"ClaimsSomethingNew","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"shape":"SomethingNew"}}"#;
     let writer = Writer::default();
     let log = WriterLog::open(store.clone(), writer.clone())
@@ -464,7 +470,8 @@ async fn a_durable_duplicate_handle_replays_safely_as_a_former_handle_and_warns_
     let sink = crate::log_capture::log_sink();
     let scratch = Scratch::new("seam-claims-duplicate");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = imported_database(&server, "alpha").await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
     let bound = |address: &str, second: i64| Event {
         written_at: Some(at(second)),
         ..event(ClaimEvent::AddressBound {
@@ -538,7 +545,7 @@ async fn a_seam_opened_before_the_import_knows_the_things_the_import_appended() 
             .expect("the seam opens")
     };
     // A row of the old tables, written by a bare store: it emits no event.
-    crate::testing::seed_entity_rows(
+    crate::testing::legacy::seed_entity_rows(
         &store,
         NewEntity::new(EntityId("person:homer".into()), "Homer", "fixture"),
     )

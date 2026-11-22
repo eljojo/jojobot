@@ -11,7 +11,7 @@ use jojobot_domain::request::{self, Request, RequestId, Scope};
 
 use crate::dolt::Dolt;
 use crate::dolt::requests;
-use crate::testing::{Scratch, free_port, imported_database};
+use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::{Writer, sql};
 
 fn homer() -> ObjectId {
@@ -59,7 +59,8 @@ fn scope() -> std::sync::Arc<Scope> {
 async fn store_with_homer(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, sql::Pool, Writer) {
     let scratch = Scratch::new(name);
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = imported_database(&server, "alpha").await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
     sqlx::query(
         "INSERT INTO entity (id, kind, name, source, boot, prose) \
          VALUES ('person:homer', 'person', 'Homer', 'fixture', 'on-demand', '')",

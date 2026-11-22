@@ -23,7 +23,7 @@ use jojobot_domain::memory::{
 use super::{Admission, admit};
 use crate::dolt::Dolt;
 use crate::dolt::requests;
-use crate::testing::{Scratch, free_port, imported_database};
+use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::{Writer, sql};
 
 fn at() -> Timestamp {
@@ -193,7 +193,8 @@ async fn world(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, sql::Pool, Writer
     jojobot_domain::memory::kinds::load_shipped();
     let scratch = Scratch::new(name);
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = imported_database(&server, "alpha").await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
     let pool = sql::Pool::from(store.clone());
     let seeding = Writer::default();
     {

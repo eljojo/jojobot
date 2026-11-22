@@ -56,7 +56,7 @@ async fn the_real_server_binary_logs_serving_before_it_mails_the_first_release_n
     let owners = Arc::new(MemoryOwners::new(memory.clone()));
     let mailboxes = DoltMailboxes::open(seeding_server.pool().clone(), owners);
     let bot = EntityId("bot:milhouse".into());
-    jojobot_adapters::testing::seed_entity_rows(
+    jojobot_adapters::testing::legacy::seed_entity_rows(
         seeding_server.pool(),
         NewEntity::new(bot.clone(), "Milhouse", "test"),
     )
@@ -68,7 +68,7 @@ async fn the_real_server_binary_logs_serving_before_it_mails_the_first_release_n
         .expect("the box opens");
     // The binary refuses a store that holds rows and no claims import: the earlier build's
     // import is done here, as that build did on its first boot.
-    jojobot_adapters::testing::import_claims_now(seeding_server.pool()).await;
+    jojobot_adapters::testing::legacy::import_claims_now(seeding_server.pool()).await;
     seeding_server.stop().await;
     kinds::load_shipped();
 

@@ -49,7 +49,7 @@ pub fn scratch_path(name: &str) -> std::path::PathBuf {
 /// meets and not a state a suite should be in silently. Opening a store does
 /// not do this, deliberately: a load hidden inside `open` would make a suite
 /// that touches memory look seeded while one that touches only the mail rail
-/// does not.
+/// does not. A [`TestStore`] seeds the kinds itself.
 pub async fn booted(pool: &sqlx::MySqlPool) {
     jojobot_domain::memory::kinds::seed(&crate::dolt::memory::DoltMemory::open(pool.clone()))
         .await
@@ -227,26 +227,10 @@ fn shared_port() -> u16 {
     })
 }
 
-/// [`migrated_database`] with the claims import done on it: the log holds a
-/// completed import, as the log of a started server does before anything is
-/// served. The seam refuses a claims event until the log holds one, so a case
-/// whose writes emit claims opens its database here. A case about the import
-/// itself keeps [`migrated_database`].
-pub async fn imported_database(
-    store: &crate::dolt::Dolt,
-    name: &str,
-) -> Result<sqlx::MySqlPool, crate::dolt::StartError> {
-    let pool = migrated_database(store, name).await?;
-    try_import_claims(&pool, &jojobot_domain::memory::owned::Provisions::default())
-        .await
-        .map_err(|e| crate::dolt::StartError::Spawn(e.to_string()))?;
-    Ok(pool)
-}
-
 /// **Open the ledgers of a writer over a database now**, as the boot does before
 /// anything serves, so a fold on this writer reads the claims State from its first
 /// read and not from its first write. The database holds the claims import
-/// ([`import_claims_now`]) before this runs.
+/// ([`TestStore::open`]) before this runs.
 pub async fn open_seam(writer: &crate::writer::Writer, pool: &sqlx::MySqlPool) {
     writer
         .open_ledgers(pool)
@@ -255,199 +239,39 @@ pub async fn open_seam(writer: &crate::writer::Writer, pool: &sqlx::MySqlPool) {
 }
 
 /// The claims import on a pool, on a writer of its own that is drained before it
-/// returns. The one recipe [`imported_database`] and [`import_claims_now`] share.
+/// returns.
 async fn try_import_claims(
     pool: &sqlx::MySqlPool,
     supplied: &jojobot_domain::memory::owned::Provisions,
 ) -> Result<(), crate::claims_import::ClaimsImportError> {
-    use jojobot_domain::log::claims::import::Rows;
     let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
-    // **A database that holds no row to import begins a fresh log**, as a store the
-    // boot finds empty does; one that holds rows is imported.
-    let read = crate::dolt::memory::DoltMemory::open(pool.clone())
-        .knowing(supplied.clone())
-        .import_rows()
-        .await
-        .map_err(|e| crate::claims_import::ClaimsImportError::Store(e.to_string()))?;
-    let nothing = Rows {
-        supplied: read.rows.supplied.clone(),
-        ..Rows::default()
-    };
     let writer = crate::writer::Writer::default();
-    if read.findings.is_empty() && read.rows == nothing {
-        crate::claims_import::begin_a_fresh_log(&writer, pool, supplied, at).await?;
-    } else {
-        crate::claims_import::import_claims_once(&writer, pool, supplied, at).await?;
-    }
+    crate::claims_import::import_claims_once(&writer, pool, supplied, at).await?;
     writer.drain().await;
     Ok(())
 }
 
-/// **The claims import, done on a database now**, for a case that seeds rows
-/// first and then builds a fold over the store. The fold refreshes from the claims
-/// State after a write, and the State holds what the log holds: the writer opens
-/// its seam on the first write and replays the log, import included. A case calls
-/// this after it has seeded and before the fold's first write; what it writes
-/// before the call is imported, and what it writes to the rows after the call, with
-/// no writer to emit events, the State never holds.
-pub async fn import_claims_now(pool: &sqlx::MySqlPool) {
-    import_claims_supplying(pool, &jojobot_domain::memory::owned::Provisions::default()).await;
+/// **Begin a fresh log on a database that holds no rows**, as a boot does over an
+/// empty store, and nothing more: no fold, no shipped declarations. A case that counts
+/// the events of the log, or runs its own writer over it, starts here.
+pub async fn begin_fresh_log(pool: &sqlx::MySqlPool) {
+    begin_the_log(pool, &jojobot_domain::memory::owned::Provisions::default()).await;
 }
 
-/// Seed the legacy rows an importing or repairing boot reads, without emitting
-/// claims events. Call before opening a writer over this database.
-pub async fn seed_entity_rows(
+async fn begin_the_log(
     pool: &sqlx::MySqlPool,
-    new: jojobot_domain::memory::NewEntity,
-) -> Result<jojobot_domain::memory::Entity, sqlx::Error> {
-    use jojobot_domain::memory::Entity;
-    let mut tx = pool.begin().await?;
-    let badge = jojobot_domain::handle::draw(6);
-    let ordinal: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM entity_write WHERE entity = ?",
-    )
-    .bind(new.id.as_str())
-    .fetch_one(&mut *tx)
-    .await?;
-    let parent: Option<String> = match &new.parent {
-        Some(parent) => {
-            sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
-                .bind(parent.as_str())
-                .fetch_one(&mut *tx)
-                .await?
-        }
-        None => None,
-    };
-    let entity = Entity {
-        kind: new.id.kind().expect("a fixture handle has a declared kind"),
-        id: new.id,
-        name: new.name.trim().to_string(),
-        aliases: new.aliases.iter().map(|a| a.trim().to_string()).collect(),
-        source: new.source.trim().to_string(),
-        crm: new.crm.map(|c| c.trim().to_string()),
-        parent: new.parent,
-        boot: new.boot,
-        badge: Some(badge.clone()),
-        archived: None,
-        merged_into: None,
-        folded_names: Vec::new(),
-    };
-    sqlx::query("INSERT INTO entity (id, kind, name, source, crm, parent, boot, prose, badge) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)")
-        .bind(entity.id.as_str()).bind(entity.kind.as_token()).bind(&entity.name)
-        .bind(&entity.source).bind(&entity.crm).bind(&parent).bind(entity.boot.as_token())
-        .bind(&badge).execute(&mut *tx).await?;
-    for (ordinal, alias) in entity.aliases.iter().enumerate() {
-        sqlx::query("INSERT INTO entity_alias (entity, ordinal, alias) VALUES (?, ?, ?)")
-            .bind(&badge)
-            .bind(ordinal as i64 + 1)
-            .bind(alias)
-            .execute(&mut *tx)
-            .await?;
-    }
-    sqlx::query("INSERT INTO entity_write (entity, ordinal, written_at, kind, name, source, crm, parent, boot, aliases, prose, badge, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)")
-        .bind(entity.id.as_str()).bind(ordinal).bind(jiff::Timestamp::now().to_string())
-        .bind(entity.kind.as_token()).bind(&entity.name).bind(&entity.source).bind(&entity.crm)
-        .bind(&parent).bind(entity.boot.as_token())
-        .bind(serde_json::to_string(&entity.aliases).expect("aliases are JSON"))
-        .bind(&badge).bind(new.session).execute(&mut *tx).await?;
-    tx.commit().await?;
-    Ok(entity)
-}
-
-/// Seed an empty legacy fold's forwarding row and version, without a merge event.
-/// Claims and child rows stay where they were written, as the legacy reader expects.
-pub async fn seed_merge_rows(
-    pool: &sqlx::MySqlPool,
-    folded: &jojobot_domain::memory::EntityId,
-    survivor: &jojobot_domain::memory::EntityId,
-    moment: jiff::Timestamp,
-) -> Result<(), sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    let ordinal: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM entity_write WHERE entity = ?",
-    )
-    .bind(folded.as_str())
-    .fetch_one(&mut *tx)
-    .await?;
-    let aliases: Option<String> = sqlx::query_scalar(
-        "SELECT aliases FROM entity_write WHERE entity = ? ORDER BY ordinal DESC LIMIT 1",
-    )
-    .bind(folded.as_str())
-    .fetch_one(&mut *tx)
-    .await?;
-    sqlx::query("UPDATE entity SET merged_into = ? WHERE id = ?")
-        .bind(survivor.as_str())
-        .bind(folded.as_str())
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "INSERT INTO entity_write
-         (entity, ordinal, written_at, kind, name, source, crm, parent, boot,
-          archived_reason, archived_at, merged_into, aliases, prose, badge, session)
-         SELECT id, ?, ?, kind, name, source, crm, parent, boot,
-                archived_reason, archived_at, merged_into, ?, prose, badge, NULL
-         FROM entity WHERE id = ?",
-    )
-    .bind(ordinal)
-    .bind(moment.to_string())
-    .bind(aliases)
-    .bind(folded.as_str())
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await
-}
-
-/// **A writer over a database whose rows a case wrote bare**, for the writes that
-/// are decided over the claims State (an archive, a restore): the claims are
-/// imported now, and the fold answers a write through the writer that holds them.
-/// A case calls this after it has written what the State must know.
-pub async fn writer_over(pool: &sqlx::MySqlPool) -> crate::fold::Folded {
-    writer_over_store(
+    supplied: &jojobot_domain::memory::owned::Provisions,
+) {
+    let writer = crate::writer::Writer::default();
+    crate::claims_import::begin_a_fresh_log_of_an_empty_store(
+        &writer,
         pool,
-        std::sync::Arc::new(crate::dolt::memory::DoltMemory::open(pool.clone()).journaled()),
+        supplied,
+        jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
     )
     .await
-}
-
-/// **The same writer, over a journaled store the case holds too**, for a case that
-/// writes through the fold and reads or repairs through the store's own methods.
-pub async fn writer_over_store(
-    pool: &sqlx::MySqlPool,
-    store: std::sync::Arc<crate::dolt::memory::DoltMemory>,
-) -> crate::fold::Folded {
-    import_claims_now(pool).await;
-    let folded = crate::fold::Folded::new(store);
-    folded.rebuild().await.expect("the image fills");
-    folded
-}
-
-/// **A writer over a store that knows the records the build supplies**, with the
-/// claims imported so the State holds each of them under its supply identity. A
-/// case that writes through a store wired with supplied records opens it this way,
-/// and reads or repairs through the store it also gets.
-pub async fn writer_over_knowing(
-    pool: &sqlx::MySqlPool,
-    supplied: jojobot_domain::memory::owned::Provisions,
-) -> (
-    crate::fold::Folded,
-    std::sync::Arc<crate::dolt::memory::DoltMemory>,
-) {
-    import_claims_supplying(pool, &supplied).await;
-    let store = std::sync::Arc::new(
-        crate::dolt::memory::DoltMemory::open(pool.clone())
-            .journaled()
-            .knowing(supplied),
-    );
-    let folded = crate::fold::Folded::new(store.clone());
-    // The boot opens the ledgers before it fills the fold; the State answers from
-    // them, and the supplied records are in it.
-    folded
-        .writer()
-        .open_ledgers(pool)
-        .await
-        .expect("the ledgers open");
-    folded.rebuild().await.expect("the image fills");
-    (folded, store)
+    .expect("the log begins fresh");
+    writer.drain().await;
 }
 
 /// **A store over a database that holds no rows, opened the way a fresh deploy
@@ -475,23 +299,38 @@ impl TestStore {
         pool: &sqlx::MySqlPool,
         supplied: jojobot_domain::memory::owned::Provisions,
     ) -> TestStore {
-        {
-            let writer = crate::writer::Writer::default();
-            crate::claims_import::begin_a_fresh_log(
-                &writer,
-                pool,
-                &supplied,
-                jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
-            )
-            .await
-            .expect("the log begins fresh");
-            writer.drain().await;
-        }
-        settle_supply(pool, &supplied).await;
         let store = std::sync::Arc::new(
             crate::dolt::memory::DoltMemory::open(pool.clone())
                 .journaled()
-                .knowing(supplied),
+                .knowing(supplied.clone()),
+        );
+        Self::assemble(pool, &supplied, store).await
+    }
+
+    /// A store over a journaled store the case builds itself (a clock, a wrapper),
+    /// for a case that knows no supplied record.
+    pub async fn over(
+        pool: &sqlx::MySqlPool,
+        store: std::sync::Arc<crate::dolt::memory::DoltMemory>,
+    ) -> TestStore {
+        Self::assemble(
+            pool,
+            &jojobot_domain::memory::owned::Provisions::default(),
+            store,
+        )
+        .await
+    }
+
+    async fn assemble(
+        pool: &sqlx::MySqlPool,
+        supplied: &jojobot_domain::memory::owned::Provisions,
+        store: std::sync::Arc<crate::dolt::memory::DoltMemory>,
+    ) -> TestStore {
+        booted(pool).await;
+        begin_the_log(pool, supplied).await;
+        assert!(
+            settle_supply(pool, supplied).await > 0,
+            "the State holds no shipped kind: the kind tables were never seeded"
         );
         let folded = std::sync::Arc::new(crate::fold::Folded::new(store.clone()));
         open_seam(&folded.writer(), pool).await;
@@ -500,6 +339,9 @@ impl TestStore {
             .writer()
             .claims_lender()
             .expect("the opened ledgers hold a claims State");
+        // **The publication gate is open from the first read.** The boot's gate starts
+        // closed and opens when the image is published, so a case here never meets
+        // the closed gate; a case about that window builds its own `Reads`.
         let reads = jojobot_domain::log::claims::Reads::new(lender, std::sync::Arc::new(|| Ok(())));
         TestStore {
             folded,
@@ -507,20 +349,23 @@ impl TestStore {
             reads,
         }
     }
+
+    /// The fold by value, for a case that hands it on or wraps it itself. The fold
+    /// is the only holder of its own `Arc`, so this takes it back out.
+    pub fn into_folded(self) -> crate::fold::Folded {
+        std::sync::Arc::try_unwrap(self.folded)
+            .unwrap_or_else(|_| panic!("nothing else holds the fold of a fresh store"))
+    }
 }
 
-/// **The claims import with the build's supplied records**, as the boot runs it: the
-/// State holds each one under its supply identity, bound to its handle. A case that
-/// serves a supplied record through the fold imports with this, or the State has never
-/// heard of the record, which a served store's State has.
-pub async fn import_claims_supplying(
+async fn import_claims(
     pool: &sqlx::MySqlPool,
     supplied: &jojobot_domain::memory::owned::Provisions,
 ) {
     try_import_claims(pool, supplied)
         .await
         .expect("the claims import runs");
-    settle_supply(pool, supplied).await;
+    let _ = settle_supply(pool, supplied).await;
 }
 
 /// **What the boot does after the import**: the State holds the declarations of the
@@ -528,7 +373,7 @@ pub async fn import_claims_supplying(
 async fn settle_supply(
     pool: &sqlx::MySqlPool,
     supplied: &jojobot_domain::memory::owned::Provisions,
-) {
+) -> usize {
     // The boot then makes the State hold the declarations of the kinds it ships.
     let names: Vec<String> = jojobot_domain::memory::kinds::shipped_declarations()
         .into_iter()
@@ -561,6 +406,7 @@ async fn settle_supply(
     )
     .await
     .expect("the shipped declarations reach the State");
+    shipped.len()
 }
 
 /// **The directory that holds this process's template, and no other
@@ -1064,24 +910,148 @@ impl jojobot_domain::mailbox::OwnerIndex for AnyOwner {
     }
 }
 
-/// **A store a case writes through.** An edit is decided over the claims State a
-/// writer holds, so a case that edits runs its writes as writer jobs: the fold
-/// writes through a writer of its own over the journaled store. Answers the fold
-/// and the store under it, for the checks that ask the store itself. The kinds are
-/// seeded and the claims import runs first, as the boot runs it, so the State holds what the database
-/// holds.
-pub async fn through_a_writer(
-    pool: &sqlx::MySqlPool,
-) -> (crate::fold::Folded, crate::dolt::memory::DoltMemory) {
-    jojobot_domain::memory::kinds::seed(&crate::dolt::memory::DoltMemory::open(pool.clone()))
+/// **The helpers of a case whose subject is the rows themselves**: it plants the
+/// shapes a store from an earlier build holds, and the claims import reads them.
+/// A case that is not about the rows opens a [`TestStore`], which begins a fresh log.
+/// These go with the importer.
+pub mod legacy {
+    /// Seed the legacy rows an importing or repairing boot reads, without emitting
+    /// claims events. Call before opening a writer over this database.
+    pub async fn seed_entity_rows(
+        pool: &sqlx::MySqlPool,
+        new: jojobot_domain::memory::NewEntity,
+    ) -> Result<jojobot_domain::memory::Entity, sqlx::Error> {
+        use jojobot_domain::memory::Entity;
+        let mut tx = pool.begin().await?;
+        let badge = jojobot_domain::handle::draw(6);
+        let ordinal: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM entity_write WHERE entity = ?",
+        )
+        .bind(new.id.as_str())
+        .fetch_one(&mut *tx)
+        .await?;
+        let parent: Option<String> = match &new.parent {
+            Some(parent) => {
+                sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
+                    .bind(parent.as_str())
+                    .fetch_one(&mut *tx)
+                    .await?
+            }
+            None => None,
+        };
+        let entity = Entity {
+            kind: new.id.kind().expect("a fixture handle has a declared kind"),
+            id: new.id,
+            name: new.name.trim().to_string(),
+            aliases: new.aliases.iter().map(|a| a.trim().to_string()).collect(),
+            source: new.source.trim().to_string(),
+            crm: new.crm.map(|c| c.trim().to_string()),
+            parent: new.parent,
+            boot: new.boot,
+            badge: Some(badge.clone()),
+            archived: None,
+            merged_into: None,
+            folded_names: Vec::new(),
+        };
+        sqlx::query("INSERT INTO entity (id, kind, name, source, crm, parent, boot, prose, badge) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)")
+        .bind(entity.id.as_str()).bind(entity.kind.as_token()).bind(&entity.name)
+        .bind(&entity.source).bind(&entity.crm).bind(&parent).bind(entity.boot.as_token())
+        .bind(&badge).execute(&mut *tx).await?;
+        for (ordinal, alias) in entity.aliases.iter().enumerate() {
+            sqlx::query("INSERT INTO entity_alias (entity, ordinal, alias) VALUES (?, ?, ?)")
+                .bind(&badge)
+                .bind(ordinal as i64 + 1)
+                .bind(alias)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query("INSERT INTO entity_write (entity, ordinal, written_at, kind, name, source, crm, parent, boot, aliases, prose, badge, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)")
+        .bind(entity.id.as_str()).bind(ordinal).bind(jiff::Timestamp::now().to_string())
+        .bind(entity.kind.as_token()).bind(&entity.name).bind(&entity.source).bind(&entity.crm)
+        .bind(&parent).bind(entity.boot.as_token())
+        .bind(serde_json::to_string(&entity.aliases).expect("aliases are JSON"))
+        .bind(&badge).bind(new.session).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(entity)
+    }
+
+    /// The claims import for a database that holds rows: the importer runs.
+    pub async fn import_claims_now(pool: &sqlx::MySqlPool) {
+        import_claims_supplying(pool, &jojobot_domain::memory::owned::Provisions::default()).await;
+    }
+
+    /// The claims import with the build's supplied records, as the boot runs it, for a
+    /// database that holds rows.
+    pub async fn import_claims_supplying(
+        pool: &sqlx::MySqlPool,
+        supplied: &jojobot_domain::memory::owned::Provisions,
+    ) {
+        super::import_claims(pool, supplied).await;
+    }
+
+    /// A writer over a database that holds rows: the claims are imported now, and the
+    /// fold answers a write through the writer that holds them.
+    pub async fn writer_over(pool: &sqlx::MySqlPool) -> crate::fold::Folded {
+        writer_over_store(
+            pool,
+            std::sync::Arc::new(crate::dolt::memory::DoltMemory::open(pool.clone()).journaled()),
+        )
         .await
-        .expect("the kinds are seeded");
-    import_claims_now(pool).await;
-    let store = crate::dolt::memory::DoltMemory::open(pool.clone()).journaled();
-    let folded = crate::fold::Folded::new(std::sync::Arc::new(store.clone()));
-    folded.rebuild().await.expect("the image fills");
-    (folded, store)
+    }
+
+    /// The same writer, over a journaled store the case holds too.
+    pub async fn writer_over_store(
+        pool: &sqlx::MySqlPool,
+        store: std::sync::Arc<crate::dolt::memory::DoltMemory>,
+    ) -> crate::fold::Folded {
+        import_claims_supplying(pool, &jojobot_domain::memory::owned::Provisions::default()).await;
+        let folded = crate::fold::Folded::new(store);
+        folded.rebuild().await.expect("the image fills");
+        folded
+    }
+
+    /// A writer over a store that knows the supplied records, for a database that holds rows.
+    pub async fn writer_over_knowing(
+        pool: &sqlx::MySqlPool,
+        supplied: jojobot_domain::memory::owned::Provisions,
+    ) -> (
+        crate::fold::Folded,
+        std::sync::Arc<crate::dolt::memory::DoltMemory>,
+    ) {
+        import_claims_supplying(pool, &supplied).await;
+        let store = std::sync::Arc::new(
+            crate::dolt::memory::DoltMemory::open(pool.clone())
+                .journaled()
+                .knowing(supplied),
+        );
+        let folded = crate::fold::Folded::new(store.clone());
+        // The boot opens the ledgers before it fills the fold; the State answers from
+        // them, and the supplied records are in it.
+        folded
+            .writer()
+            .open_ledgers(pool)
+            .await
+            .expect("the ledgers open");
+        folded.rebuild().await.expect("the image fills");
+        (folded, store)
+    }
+
+    /// A store a case writes through, over a database that holds rows: the kinds are
+    /// seeded and the claims import runs first. Answers the fold and the store under it.
+    pub async fn through_a_writer(
+        pool: &sqlx::MySqlPool,
+    ) -> (crate::fold::Folded, crate::dolt::memory::DoltMemory) {
+        jojobot_domain::memory::kinds::seed(&crate::dolt::memory::DoltMemory::open(pool.clone()))
+            .await
+            .expect("the kinds are seeded");
+        import_claims_supplying(pool, &jojobot_domain::memory::owned::Provisions::default()).await;
+        let store = crate::dolt::memory::DoltMemory::open(pool.clone()).journaled();
+        let folded = crate::fold::Folded::new(std::sync::Arc::new(store.clone()));
+        folded.rebuild().await.expect("the image fills");
+        (folded, store)
+    }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

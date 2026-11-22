@@ -65,7 +65,7 @@ async fn current_handle_after_part(part: usize) {
     let pool = a_store_of_its_own(&format!("part{part}")).await;
     // Entity writes are decided over the claims State a writer holds, so the
     // contract runs through the fold of a journaled store with its claims imported.
-    crate::testing::import_claims_now(&pool).await;
+    crate::testing::TestStore::open(&pool).await;
     let memory = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
     let folded = crate::fold::Folded::new(memory.clone());
     folded.rebuild().await.expect("the image fills");
@@ -115,7 +115,9 @@ jojobot_domain::contract_parts!(tokio::test, current_handle_after_part:
 #[tokio::test]
 async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
     let pool = a_store_of_its_own("control").await;
-    let (writer, dolt) = crate::testing::through_a_writer(&pool).await;
+    let begun = crate::testing::TestStore::open(&pool).await;
+    let dolt = (*begun.store).clone();
+    let writer = begun.into_folded();
 
     // Entities of one family share words, and the guard asks to be told apart.
     for n in 0..51 {

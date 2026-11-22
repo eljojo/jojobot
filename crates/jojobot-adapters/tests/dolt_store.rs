@@ -43,10 +43,9 @@ use jojobot_domain::teaching::testing::contract as teachings;
 /// **The fold image over a store whose claims are imported**, filled and ready to read. The
 /// cases that run a contract through the fold start from this.
 async fn folded_over(pool: &sqlx::MySqlPool) -> Folded {
-    jojobot_adapters::testing::import_claims_now(pool).await;
-    let folded = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
-    folded.rebuild().await.expect("the image fills");
-    folded
+    jojobot_adapters::testing::TestStore::open(pool)
+        .await
+        .into_folded()
 }
 
 /// **What a handle's row is stored under**, for a case that reads the
@@ -399,7 +398,9 @@ async fn a_type_declared_and_redeclared_twice_leaves_three_writes_in_order() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     let keys = |names: &[&str]| -> Vec<Field> {
         names
             .iter()
@@ -602,7 +603,9 @@ async fn an_entity_keeps_its_badge_through_every_rewrite() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     // Entity writes are decided over the claims State a writer holds.
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
 
     let badge = |handle: &str| {
         let pool = pool.clone();
@@ -731,10 +734,11 @@ async fn an_alias_survives_a_rename_and_a_search_still_finds_it_by_nickname() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    jojobot_adapters::testing::import_claims_now(&pool).await;
     let indexed = Arc::new(
         IndexedMemory::new(Arc::new(
-            jojobot_adapters::testing::writer_over(&pool).await,
+            jojobot_adapters::testing::TestStore::open(&pool)
+                .await
+                .into_folded(),
         ))
         .expect("the search index opens"),
     );
@@ -1029,7 +1033,9 @@ async fn a_merge_that_would_leave_a_bot_above_itself_is_refused_in_every_shape()
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
         booted(&pool).await;
-        let memory = jojobot_adapters::testing::writer_over(&pool).await;
+        let memory = jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded();
         for handle in ["bot:otto", "bot:sigma", "bot:gamma"] {
             memory
                 .add_entity(NewEntity::new(
@@ -1110,7 +1116,9 @@ async fn a_refused_write_is_not_reported_as_an_unreachable_store() {
     let pool = gives_up_within(&pool, std::time::Duration::from_secs(5)).await;
     booted(&pool).await;
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
 
     let first = EntityId("thing:contract-links-duplicate".into());
     let second = EntityId("thing:contract-links-survivor".into());
@@ -1192,7 +1200,7 @@ async fn renaming_a_row_with_no_badge_is_a_readable_error_not_a_panic() {
     .expect("a row from before the column");
 
     let now = EntityId("work:rename-no-badge-now".into());
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    let writer = jojobot_adapters::testing::legacy::writer_over(&pool).await;
     // Boot opens the ledger before a call; its first snapshot is a separate job.
     writer
         .writer()
@@ -1241,7 +1249,9 @@ async fn a_rename_near_the_handle_length_limit_still_lands() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let (writer, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let writer = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
 
     // "person:" is 7 characters, so 115 of these keeps the whole handle at
     // 122 — under the domain's 128-character limit and well past the
@@ -1314,7 +1324,9 @@ async fn the_substrate_keeps_what_a_correction_overwrote() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let (memory, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
 
     let subject = EntityId::person("person:contract-kept-alpha");
     let untouched = EntityId::person("person:contract-kept-beta");
@@ -1419,7 +1431,9 @@ async fn a_handle_under_an_undeclared_key_is_stored_as_an_id_and_old_text_is_ser
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let (memory, store) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let store = (*begun.store).clone();
+    let memory = begun.into_folded();
 
     let target = EntityId("work:contract-stored-target".into());
     let other = EntityId("work:contract-stored-other".into());
@@ -1553,7 +1567,9 @@ async fn dolt_follows_a_chain_of_replacements_to_its_bound_and_no_further() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     memory::a_chain_of_replacements_is_followed_to_its_bound_and_no_further(
-        &jojobot_adapters::testing::writer_over(&pool).await,
+        &jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
     )
     .await;
 }
@@ -1651,7 +1667,12 @@ async fn dolt_satisfies_the_receipt_contract() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    memory::run_all_receipt(&jojobot_adapters::testing::writer_over(&pool).await).await;
+    memory::run_all_receipt(
+        &jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    )
+    .await;
 }
 
 /// **The receipt's own contract, through the fold.** The fold image answers a
@@ -1681,7 +1702,9 @@ async fn a_receipt_is_kept_in_one_spelling_and_a_damaged_cell_is_named() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let (memory, store) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let store = (*begun.store).clone();
+    let memory = begun.into_folded();
     let subject = EntityId("thing:contract-receipt-kept".into());
     memory
         .add_entity(NewEntity::new(subject.clone(), "The Bike", "the roster"))
@@ -1793,7 +1816,12 @@ async fn dolt_satisfies_the_numbered_collection_contract() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    memory::run_all_numbered(&jojobot_adapters::testing::writer_over(&pool).await).await;
+    memory::run_all_numbered(
+        &jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    )
+    .await;
 }
 
 /// **The same specs, through the fold**: the image answers a handle and a
@@ -1956,7 +1984,9 @@ async fn a_write_with_no_kept_references_reads_as_not_recorded_and_a_damaged_one
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
     let subject = EntityId::person("person:contract-kept-null");
     let pointed = EntityId::person("person:contract-kept-pointee");
     for (handle, name) in [(&subject, "The Subject"), (&pointed, "The Pointed")] {
@@ -2043,9 +2073,9 @@ async fn what_sits_under_a_supplied_record_answers_over_the_real_store() {
         },
         std::collections::BTreeMap::new(),
     )]);
-    let served = jojobot_adapters::testing::writer_over_knowing(&pool, supplied)
+    let served = jojobot_adapters::testing::TestStore::knowing(&pool, supplied)
         .await
-        .0;
+        .into_folded();
 
     assert_eq!(
         served.children(&shipped).await.expect("the read answers"),
@@ -2083,7 +2113,11 @@ async fn the_dolt_store_keeps_a_mention_as_a_badge_and_serves_it_as_a_handle() {
 
     // The case archives a thing it moved, which is decided over the claims State a
     // writer holds, so the handle moves through that writer too.
-    let writer = Arc::new(jojobot_adapters::testing::writer_over(&pool).await);
+    let writer = Arc::new(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let bare: Arc<dyn Memory> = writer.clone();
     memory::run_all_mentioning(
         &jojobot_domain::memory::mention::Mentioning::new(bare.clone()),
@@ -2157,9 +2191,9 @@ async fn dolt_satisfies_the_supplied_record_guard_contract() {
         },
         std::collections::BTreeMap::new(),
     )]);
-    let known = jojobot_adapters::testing::writer_over_knowing(&pool, supplied.clone())
+    let known = jojobot_adapters::testing::TestStore::knowing(&pool, supplied.clone())
         .await
-        .0;
+        .into_folded();
     memory::add_entity_guards_hold_for_stored_and_supplied(&known, &known).await;
     memory::a_claim_on_a_supplied_record_reads_back(&known).await;
     memory::a_companion_claim_for_a_supplied_record_is_written_and_no_row_appears(&known).await;
@@ -2197,9 +2231,9 @@ async fn dolt_carries_a_claim_on_a_supplied_record_into_its_one_document() {
         },
         std::collections::BTreeMap::new(),
     )]);
-    let served = jojobot_adapters::testing::writer_over_knowing(&pool, supplied)
+    let served = jojobot_adapters::testing::TestStore::knowing(&pool, supplied)
         .await
-        .0;
+        .into_folded();
     memory::a_claim_on_a_supplied_record_is_in_its_one_document(&served).await;
 }
 
@@ -2252,9 +2286,9 @@ async fn dolt_answers_every_entity_read_for_a_supplied_record() {
         },
         std::collections::BTreeMap::new(),
     )]);
-    let known = jojobot_adapters::testing::writer_over_knowing(&pool, supplied)
+    let known = jojobot_adapters::testing::TestStore::knowing(&pool, supplied)
         .await
-        .0;
+        .into_folded();
 
     memory::every_entity_read_answers_for_a_supplied_record(&known).await;
 }
@@ -2290,9 +2324,9 @@ async fn dolt_answers_every_gated_read_alike_stored_and_supplied() {
         },
         std::collections::BTreeMap::new(),
     )]);
-    let known = jojobot_adapters::testing::writer_over_knowing(&pool, supplied)
+    let known = jojobot_adapters::testing::TestStore::knowing(&pool, supplied)
         .await
-        .0;
+        .into_folded();
 
     memory::a_captured_claim_reads_through_every_gated_read_stored_and_supplied(&known, &known)
         .await;
@@ -2330,7 +2364,7 @@ async fn dolt_lands_an_edit_alike_stored_and_supplied() {
     )]);
     // An edit is decided over the State a writer holds, so both ends write through one
     // store that knows what the build supplies.
-    jojobot_adapters::testing::import_claims_supplying(&pool, &supplied).await;
+    jojobot_adapters::testing::TestStore::knowing(&pool, supplied.clone()).await;
     let known = Folded::new(Arc::new(
         DoltMemory::open(pool).journaled().knowing(supplied),
     ));
@@ -2374,7 +2408,7 @@ async fn dolt_lands_a_retraction_alike_stored_and_supplied() {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    jojobot_adapters::testing::import_claims_supplying(&pool, &supplied).await;
+    jojobot_adapters::testing::TestStore::knowing(&pool, supplied.clone()).await;
     let known = Folded::new(Arc::new(
         DoltMemory::open(pool).journaled().knowing(supplied),
     ));
@@ -2421,7 +2455,9 @@ async fn the_real_store_keeps_the_operators_half_and_not_the_builds() {
 
     const SHIPPED: &str = "You answer in one line unless asked otherwise.";
     let bot = EntityId("bot:gamma".into());
-    let bare = jojobot_adapters::testing::writer_over(&pool).await;
+    let bare = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     bare.add_entity(jojobot_domain::memory::NewEntity::new(
         bot.clone(),
         "Gamma",
@@ -2435,7 +2471,7 @@ async fn the_real_store_keeps_the_operators_half_and_not_the_builds() {
     // supplied: one writer holds the log at a time.
     drop(bare);
 
-    let served = jojobot_adapters::testing::writer_over_knowing(
+    let served = jojobot_adapters::testing::legacy::writer_over_knowing(
         &pool,
         Provisions::new(vec![Provision::prose(bot.clone(), SHIPPED)]),
     )
@@ -2513,9 +2549,9 @@ async fn a_record_the_build_ships_is_in_no_table_of_the_real_store() {
     // **Both halves are told the same set**, as the binary wires it: the layer
     // above resolves supplied records into answers, and the store below sees
     // them when its guard asks what exists.
-    let bare = jojobot_adapters::testing::writer_over_knowing(&pool, supplied.clone())
+    let bare = jojobot_adapters::testing::TestStore::knowing(&pool, supplied.clone())
         .await
-        .0;
+        .into_folded();
     bare.add_entity(jojobot_domain::memory::NewEntity::new(
         theirs.clone(),
         "My People",
@@ -2826,7 +2862,9 @@ async fn an_edit_does_not_re_stamp_the_claims_own_column() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let (memory, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
 
     let subject = EntityId::person("person:contract-kept-alpha");
     memory
@@ -2905,7 +2943,9 @@ async fn a_folded_values_backing_carries_the_note_its_record_carries() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
 
     let subject = EntityId::person("person:contract-noted-alpha");
     memory
@@ -2991,7 +3031,9 @@ async fn a_store_acting_out_a_day_stamps_that_day() {
             ))
             .journaled(),
     );
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
 
     let subject = EntityId::person("person:contract-acting-beta");
     memory
@@ -3073,7 +3115,7 @@ async fn the_backfill_is_what_makes_a_claim_older_than_the_substrate_readable() 
     let memory = DoltMemory::open(pool.clone());
 
     let subject = EntityId::person("person:contract-backfill-alpha");
-    jojobot_adapters::testing::seed_entity_rows(
+    jojobot_adapters::testing::legacy::seed_entity_rows(
         &pool,
         NewEntity::new(subject.clone(), "Backfill Alpha", "fixture"),
     )
@@ -3227,7 +3269,9 @@ async fn the_backfill_rewrites_every_retired_status_to_archived() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
 
     let subject = EntityId::person("person:contract-status-archived-alpha");
     memory
@@ -3332,7 +3376,9 @@ async fn a_memory_with_gamma() -> (
     booted(&pool).await;
 
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
     let gamma = EntityId::person("person:gamma");
     memory
         .add_entity(NewEntity::new(gamma.clone(), "Gamma", "user-named"))
@@ -3396,7 +3442,9 @@ async fn a_fields_miss_still_answers_with_its_near_candidates() {
     booted(&pool).await;
 
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
     let gamma = EntityId::person("person:gamma");
     memory
         .add_entity(NewEntity::new(gamma.clone(), "Gamma", "user-named"))
@@ -3452,7 +3500,9 @@ async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
 
     let bot = EntityId("bot:contract-lease-holder".into());
     memory
@@ -3632,14 +3682,14 @@ impl LeaseWorld {
         let bot = EntityId("bot:contract-lease-holder".into());
         // The rows are seeded the way a store from before the log holds them: the
         // writer opened over them below imports them as its State.
-        jojobot_adapters::testing::seed_entity_rows(
+        jojobot_adapters::testing::legacy::seed_entity_rows(
             &pool,
             NewEntity::new(bot.clone(), "Contract Lease World", "user-named"),
         )
         .await
         .expect("the holder is seeded");
         for slug in roles {
-            jojobot_adapters::testing::seed_entity_rows(
+            jojobot_adapters::testing::legacy::seed_entity_rows(
                 &pool,
                 NewEntity {
                     parent: Some(bot.clone()),
@@ -3650,14 +3700,14 @@ impl LeaseWorld {
             .expect("the role is seeded");
         }
         for handle in things {
-            jojobot_adapters::testing::seed_entity_rows(
+            jojobot_adapters::testing::legacy::seed_entity_rows(
                 &pool,
                 NewEntity::new(EntityId((*handle).into()), *handle, "user-named"),
             )
             .await
             .expect("the thing is seeded");
         }
-        let folded = folded_over(&pool).await;
+        let folded = jojobot_adapters::testing::legacy::writer_over(&pool).await;
         jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
         Self {
             store,
@@ -3782,7 +3832,9 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
 
     let bot = EntityId("bot:contract-lease-holder".into());
     memory
@@ -4029,7 +4081,9 @@ async fn a_backing_hit_answers_with_no_full_listing_and_a_miss_still_gets_candid
     booted(&pool).await;
 
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
     let gamma = EntityId::person("person:gamma");
     memory
         .add_entity(NewEntity::new(gamma.clone(), "Gamma", "user-named"))
@@ -4093,7 +4147,9 @@ async fn the_real_store_does_not_owe_a_person_for_a_deadline_on_one_claim() {
     booted(&pool).await;
 
     memory::a_deadline_on_a_claim_about_a_person_does_not_make_the_person_owed(
-        &jojobot_adapters::testing::writer_over(&pool).await,
+        &jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
     )
     .await;
 }
@@ -4248,7 +4304,9 @@ async fn write_summary_answers_the_real_store() {
         "nothing was written, so the signal must not move"
     );
 
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
 
     // `add_entity` moves the entity half.
     let homer = EntityId::person("person:homer");
@@ -4738,7 +4796,9 @@ async fn two_captures_racing_for_the_last_slot_of_a_thread_cannot_both_land() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
 
     let thread = EntityId("thread:record-capacity-race".into());
     memory
@@ -4841,7 +4901,9 @@ async fn a_field_write_leaves_a_link_row_per_target_and_referring_to_reads_them(
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
     memory
         .declare_type(
             DeclaredType::new(
@@ -4958,7 +5020,9 @@ async fn a_merge_leaves_the_link_rows_where_the_writes_were_made() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
 
     let duplicate = EntityId("thing:contract-links-duplicate".into());
     let survivor = EntityId("thing:contract-links-survivor".into());
@@ -5052,7 +5116,9 @@ async fn a_merge_of_two_things_holding_the_same_key_keeps_both_writes() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
 
     let duplicate = EntityId("thing:contract-links-duplicate".into());
     let survivor = EntityId("thing:contract-links-survivor".into());
@@ -5167,7 +5233,9 @@ async fn latest_write_wins(survivor_day: i8, duplicate_day: i8, holds: &str) {
                 .expect("the claim lands");
         };
     {
-        let survivors = jojobot_adapters::testing::writer_over_store(&pool, on(survivor_day)).await;
+        let survivors = jojobot_adapters::testing::TestStore::over(&pool, on(survivor_day))
+            .await
+            .into_folded();
         for (id, name) in [(&survivor, "Survivor"), (&duplicate, "Duplicate")] {
             survivors
                 .add_entity(NewEntity::new(id.clone(), name, "contract-fixture"))
@@ -5178,7 +5246,8 @@ async fn latest_write_wins(survivor_day: i8, duplicate_day: i8, holds: &str) {
         }
         write_status(&survivors, &survivor, "now").await;
     }
-    let survivors = jojobot_adapters::testing::writer_over_store(&pool, on(duplicate_day)).await;
+    let survivors =
+        jojobot_adapters::testing::legacy::writer_over_store(&pool, on(duplicate_day)).await;
     write_status(&survivors, &duplicate, "done").await;
 
     survivors
@@ -5279,7 +5348,9 @@ async fn a_merge_places_a_keys_writes_by_the_stamp_the_store_gave_them() {
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
         booted(&pool).await;
-        let memory = jojobot_adapters::testing::writer_over(&pool).await;
+        let memory = jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded();
 
         let duplicate = EntityId("thing:contract-links-duplicate".into());
         let survivor = EntityId("thing:contract-links-survivor".into());
@@ -5364,7 +5435,9 @@ async fn a_merge_of_two_things_linking_the_same_target_under_one_key_keeps_both_
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
 
     let duplicate = EntityId("thing:contract-links-duplicate".into());
     let survivor = EntityId("thing:contract-links-survivor".into());
@@ -5623,7 +5696,9 @@ async fn as_an_older_build_left_it(pool: &sqlx::MySqlPool, folded: &EntityId, ke
 async fn children_of_folds_that_name_a_worn_handle(
     pool: &sqlx::MySqlPool,
 ) -> Vec<(&'static str, EntityId, EntityId)> {
-    let (writer, _) = jojobot_adapters::testing::through_a_writer(pool).await;
+    let writer = jojobot_adapters::testing::TestStore::open(pool)
+        .await
+        .into_folded();
     let before = fold_then_rename(&writer, "before", "Before", 2).await;
     take_the_freed_handle(&writer, &before.kept, "Before Heir").await;
     as_an_older_build_left_it(pool, &before.folded, &before.kept).await;
@@ -5817,7 +5892,9 @@ async fn dolt_warns_once_about_a_forwarding_row_it_cannot_place() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let (writer, raw_memory) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let raw_memory = (*begun.store).clone();
+    let writer = begun.into_folded();
     let scene = fold_then_rename(&writer, "once", "Once", 12).await;
     take_the_freed_handle(&writer, &scene.kept, "Once Heir").await;
     as_an_older_build_left_it(&pool, &scene.folded, &scene.kept).await;
@@ -5883,7 +5960,9 @@ async fn dolt_leaves_a_forwarding_row_a_rename_does_not_mean() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let (writer, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let writer = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     let sweep = fold_then_rename(&writer, "sweep", "Sweep", 2).await;
     take_the_freed_handle(&writer, &sweep.kept, "Sweep Heir").await;
     as_an_older_build_left_it(&pool, &sweep.folded, &sweep.kept).await;
@@ -5951,7 +6030,9 @@ async fn dolt_keeps_the_session_that_wrote_a_claim_and_holds_a_rewrite_to_it() {
     booted(&pool).await;
 
     memory::a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it(
-        &jojobot_adapters::testing::writer_over(&pool).await,
+        &jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
     )
     .await;
 
@@ -6083,7 +6164,7 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
     let memory = DoltMemory::open(pool.clone());
 
     let thing = EntityId("thing:contract-bags".into());
-    jojobot_adapters::testing::seed_entity_rows(
+    jojobot_adapters::testing::legacy::seed_entity_rows(
         &pool,
         NewEntity::new(thing.clone(), "Contract Bags", "contract-fixture"),
     )
@@ -6131,7 +6212,7 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
 
     // The patch is decided over the State a writer holds, which reads the rows as they
     // now stand: the legacy row stays an own field that reached.
-    let (written, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let written = jojobot_adapters::testing::legacy::writer_over(&pool).await;
     written
         .update_fact(
             &claim.address(),
@@ -6228,7 +6309,9 @@ async fn dolt_takes_an_edit_back_with_the_claim_it_was_made_with() {
     booted(&pool).await;
 
     memory::an_entity_edited_with_a_claim_is_made_whole_or_not_at_all(
-        &jojobot_adapters::testing::writer_over(&pool).await,
+        &jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
     )
     .await;
 
@@ -6470,7 +6553,9 @@ async fn a_capture_on_a_member_of_a_large_numbered_collection_runs_a_bounded_num
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let counter = pool.clone();
-    let memory_store = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory_store = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
 
     // Entities of one family share words, and the guard asks to be told apart.
     let add = |new: NewEntity| {
@@ -6587,7 +6672,7 @@ async fn the_operators_name_on_a_supplied_record_reads_and_screens_over_the_real
     let supplied = overlay_contract::supplied();
     // An edit is decided over the claims State a writer holds, which holds the
     // supplied records under their supply identities.
-    jojobot_adapters::testing::import_claims_supplying(&pool, &supplied).await;
+    jojobot_adapters::testing::TestStore::knowing(&pool, supplied.clone()).await;
     let bare = Folded::new(Arc::new(
         DoltMemory::open(pool.clone())
             .journaled()
@@ -6623,9 +6708,9 @@ async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let served = jojobot_adapters::testing::writer_over_knowing(&pool, supplied())
+    let served = jojobot_adapters::testing::TestStore::knowing(&pool, supplied())
         .await
-        .0;
+        .into_folded();
     let id = EntityId("view:loops".into());
     let sneaking = || {
         let mut fact = NewFact::about(id.clone(), "a name", jiff::civil::date(2026, 10, 12));
@@ -6735,7 +6820,7 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let first_build = supplied();
-    let before = jojobot_adapters::testing::writer_over_knowing(&pool, first_build)
+    let before = jojobot_adapters::testing::legacy::writer_over_knowing(&pool, first_build)
         .await
         .0;
     let named = EntityId("view:loops".into());
@@ -6759,7 +6844,7 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
     ]);
     // The first build is shut down: one writer holds the log at a time.
     drop(before);
-    let after = jojobot_adapters::testing::writer_over_knowing(&pool, second_build)
+    let after = jojobot_adapters::testing::legacy::writer_over_knowing(&pool, second_build)
         .await
         .0;
     let listed = after.list_entities(None).await.expect("lists");
@@ -6795,7 +6880,7 @@ async fn a_sets_only_edit_of_a_still_supplied_record_lands_over_the_real_store()
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let provisions = supplied();
-    jojobot_adapters::testing::import_claims_supplying(&pool, &provisions).await;
+    jojobot_adapters::testing::legacy::import_claims_supplying(&pool, &provisions).await;
     let served = Folded::new(Arc::new(
         DoltMemory::open(pool.clone())
             .journaled()
@@ -7146,14 +7231,14 @@ async fn a_stored_row_at_a_supplied_handle_still_takes_a_legacy_claim() {
     booted(&pool).await;
     let handle = EntityId("view:loops".into());
     // The operator's own row, made before the build supplied the handle.
-    jojobot_adapters::testing::seed_entity_rows(
+    jojobot_adapters::testing::legacy::seed_entity_rows(
         &pool,
         NewEntity::new(handle.clone(), "My rounds", "user-named"),
     )
     .await
     .expect("the row is stored");
     let provisions = supplied();
-    jojobot_adapters::testing::import_claims_supplying(&pool, &provisions).await;
+    jojobot_adapters::testing::legacy::import_claims_supplying(&pool, &provisions).await;
     let served = Folded::new(Arc::new(
         DoltMemory::open(pool.clone())
             .journaled()
@@ -7200,7 +7285,9 @@ async fn a_review_stamp_is_not_a_later_change_than_its_own_write_in_the_real_sto
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     memory::a_review_stamp_is_not_a_later_change_than_the_write_that_carries_it(&memory).await;
 }
 
@@ -7213,7 +7300,9 @@ async fn a_creation_writes_the_records_beside_its_first_claim_in_the_real_store(
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     memory::a_creation_writes_the_records_beside_its_first_claim_in_one_act(&memory).await;
 }
 
@@ -7231,7 +7320,9 @@ async fn a_merged_bots_newest_write_counts_its_real_writes_in_the_real_store() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let (memory, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     memory::a_merged_bots_newest_write_counts_its_real_writes_and_none_of_its_ledgers(&memory)
         .await;
     store.stop().await;
@@ -7247,7 +7338,9 @@ async fn another_sessions_seam_lands_on_a_testimony_section_in_the_real_store() 
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let (memory, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     memory::another_sessions_blank_lead_on_a_testimony_section_lands_and_nothing_else_does(&memory)
         .await;
 }
@@ -7262,7 +7355,9 @@ async fn a_bookkeeping_write_is_no_change_of_the_thing_in_the_real_store() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let (memory, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     memory::a_bookkeeping_write_is_no_change_of_the_thing(&memory).await;
 }
 
@@ -7279,7 +7374,9 @@ async fn a_capture_reads_the_claims_of_its_home_only_where_a_ceiling_applies() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
 
     let person = EntityId::person("person:milhouse");
     memory
@@ -7356,7 +7453,9 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let (memory, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     let sessions = DoltSessions::open(pool.clone());
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
@@ -7584,7 +7683,9 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     let sessions = DoltSessions::open(pool.clone());
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
@@ -7669,7 +7770,9 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let (writer, raw_memory) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let raw_memory = (*begun.store).clone();
+    let writer = begun.into_folded();
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
         ("bot:lisa", "Lisa"),
@@ -7817,7 +7920,9 @@ async fn a_restart_serves_the_lease_of_a_renewed_role(merged: bool) {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let folded = jojobot_adapters::testing::writer_over(&pool).await;
+    let folded = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
 
     let bot = EntityId("bot:contract-lease-holder".into());
     folded
@@ -7893,7 +7998,7 @@ async fn a_restart_serves_the_lease_of_a_renewed_role(merged: bool) {
     // lays the heartbeat home over the State. A fold with no State falls through to the
     // store, which lays the home over the claim itself, so the lease is read with
     // `image_field`, which answers from the State alone.
-    jojobot_adapters::testing::import_claims_now(&pool).await;
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let folded = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
     jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
     folded.rebuild().await.expect("the fold fills");
@@ -7964,7 +8069,7 @@ async fn a_fill_after_a_failed_heartbeat_read_serves_the_renewed_lease() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    jojobot_adapters::testing::import_claims_now(&pool).await;
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let flaky = Arc::new(HomeReadFailsOnce {
         store: Arc::new(DoltMemory::open(pool.clone()).journaled()),
         armed: std::sync::atomic::AtomicBool::new(false),

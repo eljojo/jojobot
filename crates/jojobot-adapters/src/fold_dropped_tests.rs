@@ -885,8 +885,7 @@ mod over_the_real_store {
             .expect("the store comes up");
         let pool = database(&server, "dropped_memory").await;
         jojobot_domain::memory::kinds::load_shipped();
-        crate::testing::import_claims_now(&pool).await;
-        let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
+        let store = crate::testing::TestStore::open(&pool).await.store;
         every_memory_write_dropped(store).await;
         server.stop().await;
     }

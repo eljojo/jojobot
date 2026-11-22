@@ -99,7 +99,9 @@ async fn compare(merged: bool) {
     migrate::run(&pool).await.expect("the schema");
     // The edits are decided over the State a writer holds, so the writes pass through
     // a writer and the reads below ask the store under it.
-    let (memory, store) = crate::testing::through_a_writer(&pool).await;
+    let begun = crate::testing::TestStore::open(&pool).await;
+    let store = (*begun.store).clone();
+    let memory = begun.into_folded();
 
     let homer = thing(&memory, "person:homer", "Homer").await;
     let marge = thing(&memory, "person:marge", "Marge").await;

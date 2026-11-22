@@ -19,7 +19,9 @@ use sqlx::MySqlPool;
 async fn store_of(name: &str) -> (MySqlPool, jojobot_adapters::fold::Folded) {
     let pool = shared_database(name).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");

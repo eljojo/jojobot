@@ -50,8 +50,9 @@ async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Arc<Counted>, Folded
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    jojobot_adapters::testing::import_claims_now(&pool).await;
-    let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let store = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .store;
     let counted = Arc::new(Counted::new(store.clone()));
     let folded = Folded::new(counted.clone());
     jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;

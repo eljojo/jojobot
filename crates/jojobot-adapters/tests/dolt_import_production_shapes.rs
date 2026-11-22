@@ -29,9 +29,12 @@ async fn a_store(label: &str) -> sqlx::MySqlPool {
 
 async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
-    jojobot_adapters::testing::seed_entity_rows(pool, NewEntity::new(id.clone(), name, "fixture"))
-        .await
-        .expect("legacy entity rows");
+    jojobot_adapters::testing::legacy::seed_entity_rows(
+        pool,
+        NewEntity::new(id.clone(), name, "fixture"),
+    )
+    .await
+    .expect("legacy entity rows");
     id
 }
 
@@ -86,7 +89,7 @@ async fn claims_import_takes_ten_merges_of_the_shape_production_holds() {
         // names here are far from each other and from the survivors' (a short slug
         // one letter pair from another, or a name inside another, is refused).
         let duplicate = EntityId((*handle).to_string());
-        jojobot_adapters::testing::seed_entity_rows(
+        jojobot_adapters::testing::legacy::seed_entity_rows(
             &pool,
             NewEntity::new(duplicate.clone(), *name, "fixture"),
         )

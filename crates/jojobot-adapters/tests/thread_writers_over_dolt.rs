@@ -35,7 +35,9 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     let sessions = DoltSessions::open(pool.clone());
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),

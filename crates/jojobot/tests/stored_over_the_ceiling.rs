@@ -195,7 +195,9 @@ async fn a_real_store(
         .await
         .expect("the kinds are seeded");
     let memory = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let writer = jojobot_adapters::testing::writer_over_store(&pool, memory.clone()).await;
+    let writer = jojobot_adapters::testing::TestStore::over(&pool, memory.clone())
+        .await
+        .into_folded();
     (store, memory, writer, dir)
 }
 

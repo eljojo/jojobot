@@ -30,7 +30,9 @@ async fn a_bare_line_name_is_refused_without_a_dangling_link() {
     let pool = shared_database("bare_line_name").await.expect("database");
     migrate::run(&pool).await.expect("schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     memory
         .declare_type(
             DeclaredType::new(
@@ -106,7 +108,9 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
     let pool = shared_database("bare_line_update").await.expect("database");
     migrate::run(&pool).await.expect("schema");
     booted(&pool).await;
-    let (memory, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     memory
         .declare_type(
             DeclaredType::new(

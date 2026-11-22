@@ -46,7 +46,9 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
     let pool = migrated_database(&server, "creationatomic")
         .await
         .expect("a database of its own");
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
@@ -152,7 +154,9 @@ async fn a_first_claim_under_a_job_is_stored_trimmed_as_without_one() {
     let pool = migrated_database(&server, "creationtrimmed")
         .await
         .expect("a database of its own");
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");

@@ -2341,7 +2341,9 @@ mod tests {
             .expect("the kinds are seeded");
 
         let dolt = Arc::new(crate::dolt::memory::DoltMemory::open(pool.clone()).journaled());
-        let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
+        let memory = crate::testing::TestStore::over(&pool, dolt.clone())
+            .await
+            .into_folded();
         memory
             .add_entity(NewEntity::new(
                 EntityId("thing:contract-migrate-mentions-was".to_string()),
@@ -2461,7 +2463,9 @@ mod tests {
             .await
             .expect("the kinds are seeded");
 
-        let (memory, direct) = crate::testing::through_a_writer(&pool).await;
+        let begun = crate::testing::TestStore::open(&pool).await;
+        let direct = (*begun.store).clone();
+        let memory = begun.into_folded();
         memory
             .add_entity(NewEntity::new(
                 EntityId("bot:contract-migrate-sender-column-gamma".to_string()),

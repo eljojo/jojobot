@@ -44,7 +44,9 @@ async fn a_read_on_an_unloaded_process_says_so_rather_than_blaming_the_record() 
     // reachable by the time a caller asks — records on one side, no set on the
     // other.
     kinds::seed(&store).await.expect("the kinds are declared");
-    let writer = jojobot_adapters::testing::writer_over(server.pool()).await;
+    let writer = jojobot_adapters::testing::TestStore::open(server.pool())
+        .await
+        .into_folded();
     let handle = EntityId("person:bart".into());
     writer
         .add_entity(NewEntity::new(handle.clone(), "Bart", "test"))

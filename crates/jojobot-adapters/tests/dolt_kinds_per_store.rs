@@ -56,7 +56,9 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
         .await
         .expect("the kinds are seeded");
     // Entities are made through a writer that holds the claims State.
-    let warm = jojobot_adapters::testing::writer_over(&warm_pool).await;
+    let warm = jojobot_adapters::testing::TestStore::open(&warm_pool)
+        .await
+        .into_folded();
     let homer = EntityId("person:homer".to_string());
     let marge = EntityId("person:marge".to_string());
     for handle in [&homer, &marge] {
@@ -114,8 +116,9 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
         .await
         .expect("the kinds are seeded");
     let homer = EntityId("person:homer".to_string());
-    jojobot_adapters::testing::writer_over(&warm)
+    jojobot_adapters::testing::TestStore::open(&warm)
         .await
+        .into_folded()
         .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
         .await
         .expect("add")

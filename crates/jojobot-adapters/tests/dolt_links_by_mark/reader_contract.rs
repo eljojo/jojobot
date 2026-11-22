@@ -124,7 +124,7 @@ async fn unmarked_person_alpha_links_nowhere_before_and_after_a_store_restart() 
         .into_iter()
         .zip(["Holder", "Alpha", "Beta"])
     {
-        jojobot_adapters::testing::seed_entity_rows(
+        jojobot_adapters::testing::legacy::seed_entity_rows(
             &pool,
             NewEntity::new(id.clone(), name, "contract-fixture"),
         )

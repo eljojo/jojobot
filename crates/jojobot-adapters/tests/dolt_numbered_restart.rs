@@ -27,7 +27,9 @@ async fn dolt_keeps_a_retracted_members_number_issued_across_a_restart() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     memory::a_retracted_members_number_is_never_issued_again(
-        &jojobot_adapters::testing::writer_over(&pool).await,
+        &jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
     )
     .await;
 

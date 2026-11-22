@@ -21,6 +21,8 @@ async fn dolt_gives_a_claim_made_after_a_merge_an_id_nobody_holds() {
         .await
         .expect("the kinds are seeded");
 
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     memory::a_claim_made_after_a_merge_gets_an_id_nobody_holds(&memory).await;
 }

@@ -77,7 +77,7 @@ async fn the_race() {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    jojobot_adapters::testing::import_claims_now(&pool).await;
+    jojobot_adapters::testing::TestStore::open(&pool).await;
 
     let writer = Writer::default();
     let door = Arc::new(Rendezvous {

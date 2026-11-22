@@ -18,7 +18,7 @@ use jojobot_adapters::testing::Scratch;
 
 async fn created(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.into());
-    jojobot_adapters::testing::seed_entity_rows(
+    jojobot_adapters::testing::legacy::seed_entity_rows(
         pool,
         NewEntity::new(id.clone(), name, "assembled-stack-case"),
     )
@@ -86,7 +86,7 @@ async fn the_stack_the_binary_builds_names_the_claim_a_survivor_cannot_serve_and
     let resolved = jojobot::wiring::open_provisioned(bare, supplied.clone())
         .await
         .expect("the build's provisions do not collide with an empty store");
-    jojobot_adapters::testing::import_claims_supplying(server.pool(), &supplied).await;
+    jojobot_adapters::testing::legacy::import_claims_supplying(server.pool(), &supplied).await;
     let (folded, indexed) = jojobot::wiring::assemble_memory(resolved.clone())
         .await
         .expect("the index opens");

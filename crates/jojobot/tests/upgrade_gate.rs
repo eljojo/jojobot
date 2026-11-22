@@ -3771,14 +3771,14 @@ async fn a_stored_cadence_days_rhythm_reads_the_same_on_the_head() {
     // The recording may already hold the thing the rhythm hangs off.
     let held = memory.list_entities(None).await.expect("the entities read");
     if !held.iter().any(|entity| entity.id == kettle) {
-        jojobot_adapters::testing::seed_entity_rows(
+        jojobot_adapters::testing::legacy::seed_entity_rows(
             &pool,
             NewEntity::new(kettle.clone(), "The Kettle", "test"),
         )
         .await
         .expect("the legacy entity row is seeded");
     }
-    jojobot_adapters::testing::seed_entity_rows(
+    jojobot_adapters::testing::legacy::seed_entity_rows(
         &pool,
         NewEntity {
             parent: Some(kettle),
@@ -3897,14 +3897,14 @@ async fn a_stored_cadence_days_rhythm_checks_in_on_the_head_as_it_did_before() {
     for (handle, name, parent, cadence, _) in &loops {
         let parent = EntityId((*parent).into());
         if !held.iter().any(|entity| entity.id == parent) {
-            jojobot_adapters::testing::seed_entity_rows(
+            jojobot_adapters::testing::legacy::seed_entity_rows(
                 &pool,
                 NewEntity::new(parent.clone(), "A thing", "test"),
             )
             .await
             .expect("the legacy entity row is seeded");
         }
-        jojobot_adapters::testing::seed_entity_rows(
+        jojobot_adapters::testing::legacy::seed_entity_rows(
             &pool,
             NewEntity {
                 parent: Some(parent),

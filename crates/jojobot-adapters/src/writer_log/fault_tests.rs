@@ -394,9 +394,10 @@ async fn declaration_after_unknown_commit(change: DeclarationChange) {
     };
     let scratch = Scratch::new("declaration-native-recovery");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = crate::testing::imported_database(&server, "alpha")
+    let store = crate::testing::migrated_database(&server, "alpha")
         .await
         .unwrap();
+    crate::testing::begin_fresh_log(&store).await;
     let native = Arc::new(NativeGate {
         observer: store.clone(),
         armed: AtomicBool::new(false),

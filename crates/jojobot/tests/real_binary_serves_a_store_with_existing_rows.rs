@@ -66,7 +66,7 @@ async fn the_real_server_binary_serves_a_store_a_previous_process_already_wrote_
         .expect("the schema applies");
     let seeding = DoltMemory::open(seeding_server.pool().clone());
     kinds::seed(&seeding).await.expect("the kinds are declared");
-    jojobot_adapters::testing::seed_entity_rows(
+    jojobot_adapters::testing::legacy::seed_entity_rows(
         seeding_server.pool(),
         NewEntity::new(EntityId("bot:milhouse".into()), "Milhouse", "test"),
     )
@@ -74,7 +74,7 @@ async fn the_real_server_binary_serves_a_store_a_previous_process_already_wrote_
     .expect("the legacy entity row is seeded");
     // The binary refuses a store that holds rows and no claims import, so the earlier build's
     // import is done here, as that build did on its first boot.
-    jojobot_adapters::testing::import_claims_now(seeding_server.pool()).await;
+    jojobot_adapters::testing::legacy::import_claims_now(seeding_server.pool()).await;
     seeding_server.stop().await;
     // This process's own copy of the kind set must not leak past the seeding
     // above: the binary under test loads its own, in its own process, and a

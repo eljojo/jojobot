@@ -9,7 +9,7 @@ use jojobot_domain::request::{self, Request, RequestId, Scope};
 
 use crate::dolt::Dolt;
 use crate::dolt::memory::DoltMemory;
-use crate::testing::{Scratch, free_port, imported_database};
+use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::Writer;
 
 fn scope(id: &str) -> std::sync::Arc<Scope> {
@@ -26,7 +26,8 @@ fn scope(id: &str) -> std::sync::Arc<Scope> {
 async fn world(name: &str) -> (Scratch, Dolt, DoltMemory, Writer, sqlx::MySqlPool) {
     let scratch = Scratch::new(name);
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let pool = imported_database(&server, "alpha").await.unwrap();
+    let pool = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&pool).await;
     let memory = DoltMemory::open(pool.clone());
     jojobot_domain::memory::kinds::seed(&memory)
         .await

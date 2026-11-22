@@ -12,7 +12,9 @@ async fn a_calls_fill_does_not_fill_a_newer_attempt() {
     let mut store = start_unhurried(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&store, "receipt_attempt").await.unwrap();
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = crate::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
     jojobot_domain::memory::kinds::seed(&memory).await.unwrap();
     let bot = EntityId("bot:alpha".into());
     memory
@@ -135,7 +137,9 @@ async fn a_late_finish_does_not_complete_an_expired_part() {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .unwrap();
-    let memory = crate::testing::writer_over_store(&pool, dolt).await;
+    let memory = crate::testing::TestStore::over(&pool, dolt)
+        .await
+        .into_folded();
     let bot = EntityId("bot:alpha".into());
     let subject = EntityId("thing:beta".into());
     for (id, name) in [(&bot, "Alpha"), (&subject, "Beta")] {
@@ -216,7 +220,9 @@ async fn a_bots_identity_is_served_from_the_state_with_the_entity_tables_unreach
     let mut store = start_unhurried(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&store, "actor_state").await.unwrap();
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = crate::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
     jojobot_domain::memory::kinds::seed(&memory).await.unwrap();
     let bot = EntityId("bot:alpha".into());
     memory
@@ -257,7 +263,9 @@ async fn a_folded_thing_keeps_its_own_identity_in_the_ledger() {
     let mut store = start_unhurried(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&store, "actor_folded").await.unwrap();
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = crate::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
     jojobot_domain::memory::kinds::seed(&memory).await.unwrap();
     let handles = ["person:lisa", "person:nelson", "bot:sigma"];
     for (handle, name) in handles.into_iter().zip(["Lisa", "Nelson", "Sigma"]) {

@@ -38,7 +38,9 @@ async fn statements_of_a_fill(store: &Dolt, name: &str, things: usize) -> i64 {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     let ids: Vec<EntityId> = (0..things)
         .map(|n| {
             let slug = format!("contract-fill-{n}");
@@ -157,7 +159,7 @@ async fn a_scan_after_the_ledgers_open_reads_no_thing_from_the_store() {
     jojobot_domain::memory::kinds::seed(&rows)
         .await
         .expect("the kinds are seeded");
-    let rows = jojobot_adapters::testing::writer_over(&pool).await;
+    let rows = jojobot_adapters::testing::legacy::writer_over(&pool).await;
     for n in 0..20 {
         let slug = spelled(n);
         let id = EntityId(format!("{}:{}", "thing", slug));
@@ -176,7 +178,7 @@ async fn a_scan_after_the_ledgers_open_reads_no_thing_from_the_store() {
             .expect("not blocked");
     }
     drop(rows);
-    jojobot_adapters::testing::import_claims_now(&pool).await;
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
 
     let counted = Arc::new(jojobot_adapters::counted::Counted::new(Arc::new(
         DoltMemory::open(pool.clone()).journaled(),

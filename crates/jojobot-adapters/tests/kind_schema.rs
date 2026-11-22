@@ -494,7 +494,9 @@ async fn a_store(what: &str) -> (Dolt, Folded, tokio::sync::MutexGuard<'static, 
         .await
         .expect("the kinds are seeded");
     // An edit is decided over the State a writer holds, so the writes pass through one.
-    let (store, _) = jojobot_adapters::testing::through_a_writer(server.pool()).await;
+    let store = jojobot_adapters::testing::TestStore::open(server.pool())
+        .await
+        .into_folded();
     (server, store, turn)
 }
 

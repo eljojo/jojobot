@@ -77,7 +77,9 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
     let pool = migrated_database(&server, "companionatomic")
         .await
         .expect("a database of its own");
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");

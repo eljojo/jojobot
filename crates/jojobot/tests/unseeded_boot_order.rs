@@ -39,7 +39,7 @@ async fn open_provisioned_seeds_kinds_before_the_check_reads_a_stored_row() {
     // restart is in before its own boot has run.
     let seeding = DoltMemory::open(server.pool().clone());
     kinds::seed(&seeding).await.expect("the kinds are declared");
-    jojobot_adapters::testing::seed_entity_rows(
+    jojobot_adapters::testing::legacy::seed_entity_rows(
         server.pool(),
         NewEntity::new(EntityId("bot:assistant".into()), "Assistant", "test"),
     )

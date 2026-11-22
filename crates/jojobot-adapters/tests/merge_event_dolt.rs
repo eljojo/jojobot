@@ -22,9 +22,12 @@ use jojobot_adapters::testing::Scratch;
 
 async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
-    jojobot_adapters::testing::seed_entity_rows(pool, NewEntity::new(id.clone(), name, "fixture"))
-        .await
-        .expect("legacy entity rows");
+    jojobot_adapters::testing::legacy::seed_entity_rows(
+        pool,
+        NewEntity::new(id.clone(), name, "fixture"),
+    )
+    .await
+    .expect("legacy entity rows");
     id
 }
 
@@ -100,7 +103,7 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
         .expect("the old merge's event is taken out");
 
     // The start imports the rows and fills the fold, as a boot does.
-    jojobot_adapters::testing::import_claims_now(&pool).await;
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
     let counted = Arc::new(Counted::new(store.clone()));
     let folded = Folded::new(counted.clone());
@@ -217,7 +220,7 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
     let stray = FactAddress::new(gone.clone(), jojobot_domain::memory::FactId("f9".into()));
 
     // The start imports the rows and fills the fold, as a boot does.
-    jojobot_adapters::testing::import_claims_now(&pool).await;
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
     let counted = Arc::new(Counted::new(store.clone()));
     let folded = Folded::new(counted.clone());

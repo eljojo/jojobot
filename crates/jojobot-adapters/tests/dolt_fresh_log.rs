@@ -8,7 +8,9 @@
 
 use std::collections::BTreeMap;
 
-use jojobot_adapters::claims_import::{Imported, begin_a_fresh_log, import_claims_once};
+use jojobot_adapters::claims_import::{
+    Imported, begin_a_fresh_log, begin_a_fresh_log_of_an_empty_store, import_claims_once,
+};
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{TestStore, claims_events, shared_database};
 use jojobot_adapters::writer::Writer;
@@ -134,15 +136,15 @@ async fn a_store_over_a_fresh_log_serves_what_is_written_through_it() {
 }
 
 /// **The helper that imports before a case opens a writer begins a fresh log when
-/// the database holds no row, and imports the rows when it holds one.** The first
-/// leaves the events a fresh log holds, and the second leaves a baseline of the
-/// row the case seeded.
+/// the database holds no row, and refuses a database that holds one; the legacy
+/// helper imports the rows.** The first leaves the events a fresh log holds, and
+/// the legacy helper leaves a baseline of the row the case seeded.
 #[tokio::test]
 async fn the_import_helper_begins_a_fresh_log_only_where_there_is_nothing_to_import() {
     use jojobot_domain::log::claims::ClaimEvent;
 
     let empty = empty_database("fresh_log_helper_empty").await;
-    jojobot_adapters::testing::import_claims_now(&empty).await;
+    jojobot_adapters::testing::TestStore::open(&empty).await;
     let begun = empty_database("fresh_log_helper_begun").await;
     {
         let writer = Writer::default();
@@ -162,18 +164,50 @@ async fn the_import_helper_begins_a_fresh_log_only_where_there_is_nothing_to_imp
 
     let seeded = empty_database("fresh_log_helper_rows").await;
     jojobot_adapters::testing::booted(&seeded).await;
-    jojobot_adapters::testing::seed_entity_rows(
+    jojobot_adapters::testing::legacy::seed_entity_rows(
         &seeded,
         NewEntity::new(EntityId("person:homer".into()), "Homer", "user-named"),
     )
     .await
     .expect("the row is seeded");
-    jojobot_adapters::testing::import_claims_now(&seeded).await;
+    jojobot_adapters::testing::legacy::import_claims_now(&seeded).await;
     assert!(
         claims_events(&seeded).await.iter().any(|event| matches!(
             &event.payload,
             ClaimEvent::ObjectBaselined { body, .. } if body.name == "Homer"
         )),
         "a database that holds a row is imported"
+    );
+}
+
+/// **A fresh log refuses a database that holds a row to import**, through the
+/// function that begins it and through every store a case opens over it. A log
+/// begun over a planted row would omit the row without a word.
+#[tokio::test]
+async fn a_fresh_log_refuses_a_database_that_holds_a_row() {
+    let pool = empty_database("fresh_log_refuses_rows").await;
+    jojobot_adapters::testing::booted(&pool).await;
+    jojobot_adapters::testing::legacy::seed_entity_rows(
+        &pool,
+        NewEntity::new(EntityId("person:homer".into()), "Homer", "user-named"),
+    )
+    .await
+    .expect("the row is seeded");
+
+    let writer = Writer::default();
+    let begun =
+        begin_a_fresh_log_of_an_empty_store(&writer, &pool, &Provisions::default(), at()).await;
+    assert!(
+        begun.is_err(),
+        "the log began over a row it would never import"
+    );
+
+    let opened = {
+        let pool = pool.clone();
+        tokio::spawn(async move { TestStore::open(&pool).await.reads }).await
+    };
+    assert!(
+        opened.is_err_and(|error| error.is_panic()),
+        "a store opened over a planted row must refuse"
     );
 }

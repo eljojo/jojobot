@@ -25,9 +25,12 @@ use jojobot_domain::memory::{
 
 async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
-    jojobot_adapters::testing::seed_entity_rows(pool, NewEntity::new(id.clone(), name, "fixture"))
-        .await
-        .expect("legacy entity rows");
+    jojobot_adapters::testing::legacy::seed_entity_rows(
+        pool,
+        NewEntity::new(id.clone(), name, "fixture"),
+    )
+    .await
+    .expect("legacy entity rows");
     id
 }
 
@@ -156,7 +159,9 @@ async fn a_shared_stored_row_keeps_both_former_owners_histories() {
             .await
             .expect("a legacy write");
     }
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    let writer = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     for (from, old_name, to) in [
         ("person:bart", "Bart", "person:homer"),
         ("person:bart", "Bart", "person:lisa"),
@@ -312,7 +317,7 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
 
     // An edit is decided over the State a writer holds, so the writes pass through a
     // writer and the reads below ask the store under it.
-    let (memory, store) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let (memory, store) = jojobot_adapters::testing::legacy::through_a_writer(&pool).await;
 
     let eats = say(&memory, &homer, "eats donuts", &[("mood", "happy")], 1).await;
     // A key whose value names another thing writes a link.

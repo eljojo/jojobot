@@ -50,7 +50,9 @@ async fn statements_of_a_full_read(store: &Dolt, name: &str, things: usize, clai
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     let ids: Vec<EntityId> = GREEK[..things]
         .iter()
         .map(|slug| EntityId(format!("thing:{slug}")))

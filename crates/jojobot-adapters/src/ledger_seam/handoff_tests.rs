@@ -12,7 +12,7 @@ use jojobot_domain::teaching::events::{RunId, TeachingEvent};
 
 use crate::dolt::Dolt;
 use crate::teaching_log::LoggedTeachings;
-use crate::testing::{Scratch, free_port, imported_database};
+use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::Writer;
 use crate::writer_log::WriterLog;
 
@@ -24,7 +24,8 @@ use crate::writer_log::WriterLog;
 async fn a_teaching_event_between_the_boot_and_the_handoff_is_not_lost() {
     let scratch = Scratch::new("seam-handoff-between");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = imported_database(&server, "alpha").await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
     let writer = Writer::default();
     let log = Arc::new(
         WriterLog::open(store.clone(), writer.clone())
@@ -76,7 +77,8 @@ async fn a_teaching_event_between_the_boot_and_the_handoff_is_not_lost() {
 async fn the_serving_boot_makes_one_boot_and_the_teaching_ledger_none() {
     let scratch = Scratch::new("seam-handoff-once");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = imported_database(&server, "alpha").await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
     let writer = Writer::default();
     let served = crate::teaching_log::serving(&store, writer.clone())
         .await

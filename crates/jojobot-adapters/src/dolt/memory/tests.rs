@@ -18,7 +18,9 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("schema");
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = crate::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("kinds");
@@ -174,7 +176,9 @@ async fn the_projection_and_the_row_agree() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let (served, memory) = crate::testing::through_a_writer(&pool).await;
+    let begun = crate::testing::TestStore::open(&pool).await;
+    let memory = (*begun.store).clone();
+    let served = begun.into_folded();
 
     let subject = EntityId::person("person:contract-projected");
     served
@@ -289,7 +293,9 @@ async fn a_claim_written_thousands_of_times_is_read_by_its_address_in_linear_tim
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = crate::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
@@ -403,7 +409,7 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
         .expect("the kinds are seeded");
 
     let first = EntityId::person("person:contract-badge-collision-holder");
-    let taken = crate::testing::seed_entity_rows(
+    let taken = crate::testing::legacy::seed_entity_rows(
         &pool,
         NewEntity::new(first.clone(), "First", "contract-fixture"),
     )
@@ -428,7 +434,7 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
 
     let colliding_store =
         std::sync::Arc::new(DoltMemory::open_drawing(pool.clone(), rigged).journaled());
-    let colliding = crate::testing::writer_over_store(&pool, colliding_store.clone()).await;
+    let colliding = crate::testing::legacy::writer_over_store(&pool, colliding_store.clone()).await;
     let second = EntityId::person("person:contract-badge-collision-retried");
     colliding
         .add_entity(NewEntity::new(second.clone(), "Second", "contract-fixture"))
@@ -474,7 +480,7 @@ async fn a_badge_draw_that_never_frees_gives_up_rather_than_duplicating() {
         .expect("the kinds are seeded");
 
     let first = EntityId::person("person:contract-badge-collision-blocker");
-    let taken = crate::testing::seed_entity_rows(
+    let taken = crate::testing::legacy::seed_entity_rows(
         &pool,
         NewEntity::new(first.clone(), "First", "contract-fixture"),
     )
@@ -493,7 +499,7 @@ async fn a_badge_draw_that_never_frees_gives_up_rather_than_duplicating() {
         })
     };
 
-    let stuck = crate::testing::writer_over_store(
+    let stuck = crate::testing::legacy::writer_over_store(
         &pool,
         std::sync::Arc::new(DoltMemory::open_drawing(pool.clone(), never_frees).journaled()),
     )
@@ -526,7 +532,7 @@ async fn dolt_satisfies_the_role_claim_contract() {
         .await
         .expect("the kinds are seeded");
 
-    let (memory, _) = crate::testing::through_a_writer(&pool).await;
+    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
     let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
         "jojobot".into(),
     ));
@@ -606,7 +612,9 @@ async fn a_key_held_by_an_unstamped_write_has_no_age() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = crate::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
@@ -688,7 +696,9 @@ async fn a_key_write_with_no_pointer_names_no_run() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = crate::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
@@ -753,7 +763,9 @@ async fn a_key_write_is_read_once_when_two_runs_share_a_sid() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = crate::testing::writer_over_store(&pool, dolt.clone()).await;
+    let memory = crate::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
@@ -868,7 +880,7 @@ impl Merged {
     /// Make the two things and give each claims, and keep the keys. Nothing is
     /// merged yet, and `moved` is empty until [`Merged::fold`] lands the merge.
     async fn before(pool: sqlx::MySqlPool) -> Merged {
-        crate::testing::import_claims_now(&pool).await;
+        crate::testing::TestStore::open(&pool).await;
         let writer = crate::writer::Writer::default();
         let inside = writer.clone();
         writer
@@ -1933,7 +1945,7 @@ async fn a_dropped_thought_is_archived_by_the_capturing_session_in_the_real_stor
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let (memory, _) = crate::testing::through_a_writer(&pool).await;
+    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
 
     jojobot_domain::memory::testing::contract::a_dropped_thought_is_archived_by_the_session_that_captured(&memory)
         .await;
@@ -1948,7 +1960,7 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let (memory, _) = crate::testing::through_a_writer(&pool).await;
+    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
 
     jojobot_domain::memory::testing::contract::a_nested_merge_keeps_a_foreign_thoughts_author_when_the_cap_is_judged(
         &memory,
@@ -1965,7 +1977,7 @@ async fn a_bot_folded_into_another_reads_as_the_survivor_in_the_real_stores_hist
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let (memory, _) = crate::testing::through_a_writer(&pool).await;
+    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
 
     jojobot_domain::memory::testing::contract::a_bot_folded_into_another_reads_as_the_survivor_in_a_claims_history(
         &memory,
@@ -1981,7 +1993,7 @@ async fn a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer_in_the_real_
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let (memory, _) = crate::testing::through_a_writer(&pool).await;
+    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
 
     jojobot_domain::memory::testing::contract::a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer(
         &memory,
@@ -1998,7 +2010,7 @@ async fn a_record_setting_a_request_key_makes_its_filer_a_writer_in_the_real_sto
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let (memory, _) = crate::testing::through_a_writer(&pool).await;
+    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
 
     jojobot_domain::memory::testing::contract::a_record_setting_a_request_key_makes_its_filer_a_writer_of_the_thread(
         &memory,

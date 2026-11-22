@@ -27,7 +27,9 @@ async fn dolt_still_names_a_missing_subject_before_it_judges_a_malformed_write()
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     let answer = contract::a_setting_with_no_value_on_a_missing_subject(&memory).await;
     store.stop().await;
     match answer {
@@ -47,7 +49,9 @@ async fn dolt_judges_two_missing_names_in_the_decided_order() {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     contract::a_missing_subject_is_refused_before_a_missing_edge_object(&memory).await;
     contract::a_missing_edge_object_is_refused_before_a_missing_ref(&memory).await;
     contract::a_missing_ref_is_refused_before_a_missing_reference_field(&memory).await;
@@ -65,7 +69,9 @@ async fn dolt_judges_the_thought_beside_an_edit_over_what_the_edit_leaves() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let (written_through, _) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let written_through = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     contract::an_edit_and_the_thought_beside_it_are_judged_over_what_the_edit_leaves(
         &written_through,
     )

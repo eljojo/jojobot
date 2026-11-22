@@ -16,7 +16,9 @@ async fn a_store(label: &str) -> (sqlx::MySqlPool, Folded, DoltMemory) {
     migrate::run(&pool).await.expect("the schema");
     // An edit is decided over the State a writer holds, so the writes pass through one
     // and a read of the rows asks the store under it.
-    let (memory, store) = jojobot_adapters::testing::through_a_writer(&pool).await;
+    let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let store = (*begun.store).clone();
+    let memory = begun.into_folded();
     (pool, memory, store)
 }
 

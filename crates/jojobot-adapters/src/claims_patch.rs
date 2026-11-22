@@ -268,7 +268,7 @@ mod tests {
             .await
             .expect("a database");
         migrate::run(&pool).await.expect("the schema");
-        let (memory, _) = crate::testing::through_a_writer(&pool).await;
+        let memory = crate::testing::TestStore::open(&pool).await.into_folded();
         let caller = EntityId("bot:marge".into());
         let role = EntityId("role:alpha".into());
         memory

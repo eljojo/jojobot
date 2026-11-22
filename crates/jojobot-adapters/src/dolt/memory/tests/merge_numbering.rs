@@ -28,10 +28,9 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    crate::testing::import_claims_now(&pool).await;
-    let memory = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let folded = crate::fold::Folded::new(memory.clone());
-    folded.rebuild().await.expect("the image fills");
+    let opened = crate::testing::TestStore::open(&pool).await;
+    let memory = opened.store.clone();
+    let folded = opened.into_folded();
     let (request, one, two, manager) =
         contract::a_request_and_two_notes_that_each_change_its_spec(&folded).await;
 

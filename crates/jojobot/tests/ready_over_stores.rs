@@ -129,7 +129,9 @@ async fn a_real_store(label: &str) -> (Dolt, sqlx::MySqlPool, std::path::PathBuf
 async fn over_the_real_store_readiness_is_read_from_the_store() {
     let (mut store, pool, dir) = a_real_store("ready").await;
     // The case archives, which is decided over the claims State a writer holds.
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    let writer = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     readiness_is_read_from_the_store(&writer).await;
     store.stop().await;
     let _ = std::fs::remove_dir_all(dir);

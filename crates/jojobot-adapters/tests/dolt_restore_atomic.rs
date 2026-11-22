@@ -46,7 +46,9 @@ async fn a_restore_and_its_history_claim_land_together() {
         .await
         .expect("the kinds are seeded");
 
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    let writer = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     let kappa = EntityId("work:kappa".to_string());
     writer
         .add_entity(NewEntity::new(kappa.clone(), "Kappa", "contract-fixture"))

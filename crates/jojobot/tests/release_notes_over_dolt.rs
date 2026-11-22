@@ -14,7 +14,7 @@ use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::owners::MemoryOwners;
-use jojobot_adapters::testing::{free_port, imported_database, start_unhurried};
+use jojobot_adapters::testing::{begin_fresh_log, free_port, migrated_database, start_unhurried};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::mailbox::{MailboxName, Mailboxes, Message, NewMessage};
 use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
@@ -27,9 +27,10 @@ async fn a_real_store() -> (Dolt, sqlx::MySqlPool, std::path::PathBuf) {
     let store = start_unhurried(&dir, free_port())
         .await
         .expect("the store comes up");
-    let pool = imported_database(&store, "notes")
+    let pool = migrated_database(&store, "notes")
         .await
         .expect("a database of this case's own");
+    begin_fresh_log(&pool).await;
     migrate::run(&pool).await.expect("the schema");
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await

@@ -94,7 +94,12 @@ async fn store_of(store: &Dolt, name: &str) -> (Folded, sqlx::MySqlPool) {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    (jojobot_adapters::testing::writer_over(&pool).await, pool)
+    (
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+        pool,
+    )
 }
 
 /// Add a thing, overriding the near-miss screen when things of one family share

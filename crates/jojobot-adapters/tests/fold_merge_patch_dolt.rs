@@ -46,7 +46,9 @@ async fn fold_over(unrelated: usize, name: &str) -> (Dolt, Scratch, Arc<Counted>
     kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let store = jojobot_adapters::testing::writer_over(&pool).await;
+    let store = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     let persons = [
         EntityId::person("person:alpha"),
         EntityId::person("person:beta"),

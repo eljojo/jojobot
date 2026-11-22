@@ -6,7 +6,7 @@ use jojobot_domain::log::Position;
 
 use super::fixtures::{actor, at, claims_events, homer, request_id, spent};
 use crate::dolt::Dolt;
-use crate::testing::{Scratch, free_port, imported_database};
+use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::{Writer, sql};
 
 /// **A write's ledger and claims events are one batch**, at consecutive
@@ -16,7 +16,8 @@ use crate::writer::{Writer, sql};
 async fn a_batch_carries_both_families_and_the_seam_applies_both() {
     let scratch = Scratch::new("seam-two-families");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = imported_database(&server, "alpha").await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
     let pool = sql::Pool::from(store.clone());
     let writer = Writer::default();
     let seam = {
@@ -96,7 +97,8 @@ async fn a_batch_carries_both_families_and_the_seam_applies_both() {
 async fn a_rolled_back_transaction_leaves_neither_family() {
     let scratch = Scratch::new("seam-rolled-back");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = imported_database(&server, "alpha").await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
     let pool = sql::Pool::from(store.clone());
     let writer = Writer::default();
     let seam = {

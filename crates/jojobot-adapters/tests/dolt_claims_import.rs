@@ -24,9 +24,12 @@ use jojobot_domain::memory::{
 
 async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
-    jojobot_adapters::testing::seed_entity_rows(pool, NewEntity::new(id.clone(), name, "fixture"))
-        .await
-        .expect("legacy entity rows");
+    jojobot_adapters::testing::legacy::seed_entity_rows(
+        pool,
+        NewEntity::new(id.clone(), name, "fixture"),
+    )
+    .await
+    .expect("legacy entity rows");
     id
 }
 
@@ -669,7 +672,7 @@ async fn claims_import_carries_the_day_of_a_rename_on_the_retirement() {
     let memory = DoltMemory::open(pool.clone());
     let before = thing(&pool, "person:sigma", "Sigma").await;
     let after = EntityId("person:omega".to_string());
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    let writer = jojobot_adapters::testing::legacy::writer_over(&pool).await;
     writer
         .rename_entity(
             &before,

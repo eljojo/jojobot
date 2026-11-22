@@ -5,8 +5,6 @@
 //! the rows and with the store itself. A failure names the seed; the same seed
 //! replays it over the fake in `fold_agreement_tests`.
 
-use std::sync::Arc;
-
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
@@ -36,8 +34,9 @@ async fn the_fold_the_writes_patched_serves_what_a_fold_filled_anew_and_the_real
             .expect("the kinds are seeded");
         // Entity writes are decided over the claims State a writer holds, so the
         // store is journaled and its claims are imported before the fold writes.
-        jojobot_adapters::testing::import_claims_now(&pool).await;
-        let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
+        let store = jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .store;
         match check_seed(seed, STEPS, store).await {
             Ok(trace) => traces.push(trace),
             Err(report) => failures.push(report),

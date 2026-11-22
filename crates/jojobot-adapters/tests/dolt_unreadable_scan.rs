@@ -16,7 +16,7 @@ use jojobot_domain::memory::{EntityId, EntityKind, Memory, NewEntity, NewFact, g
 
 async fn thing(pool: &sqlx::MySqlPool, memory: &dyn Memory, handle: &str) -> EntityId {
     let id = EntityId(handle.to_string());
-    jojobot_adapters::testing::seed_entity_rows(
+    jojobot_adapters::testing::legacy::seed_entity_rows(
         pool,
         NewEntity::new(id.clone(), handle, "fixture"),
     )

@@ -16,7 +16,6 @@ use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt::requests::DoltRequests;
-use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::AnyOwner;
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::mailbox::{MailboxName, Mailboxes, MessageId, NewMessage};
@@ -142,7 +141,9 @@ async fn a_handle_spelled_with_a_capital_does_not_read_the_thing_the_lower_case_
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    let memory = jojobot_adapters::testing::writer_over(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
 
     let lower = EntityId("thing:kettle".into());
     memory
@@ -204,8 +205,9 @@ async fn request_ids_that_differ_only_in_case_are_two_in_the_real_ledger() {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
-    jojobot_adapters::testing::import_claims_now(&pool).await;
-    let memory = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     let subject = EntityId("thing:kettle".into());
     memory

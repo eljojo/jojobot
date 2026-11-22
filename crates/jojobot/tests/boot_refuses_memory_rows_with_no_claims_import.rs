@@ -29,7 +29,7 @@ async fn a_boot_over_memory_rows_with_no_claims_import_stops_and_names_the_rows(
         .await
         .expect("the kinds are seeded");
     let homer = EntityId("person:homer".to_string());
-    jojobot_adapters::testing::seed_entity_rows(
+    jojobot_adapters::testing::legacy::seed_entity_rows(
         seeding.pool(),
         NewEntity::new(homer.clone(), "Homer", "fixture"),
     )

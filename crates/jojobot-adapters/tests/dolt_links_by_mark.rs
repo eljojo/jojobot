@@ -70,7 +70,7 @@ async fn seeded(pool: &sqlx::MySqlPool) -> (DoltMemory, [EntityId; 3]) {
     ]
     .map(|handle| EntityId(handle.into()));
     for (id, label) in things.iter().zip(["Holder", "Alpha", "Beta"]) {
-        jojobot_adapters::testing::seed_entity_rows(
+        jojobot_adapters::testing::legacy::seed_entity_rows(
             pool,
             NewEntity::new(id.clone(), label, "contract-fixture"),
         )
@@ -203,7 +203,7 @@ async fn unmarked_handle_text_is_served_as_written_and_follows_no_rename() {
         .await
         .expect("the older pass's text is written");
     let renamed = EntityId("work:contract-links-now".into());
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    let writer = jojobot_adapters::testing::legacy::writer_over(&pool).await;
     writer
         .rename_entity(
             &alpha,
@@ -231,7 +231,7 @@ async fn unmarked_handle_text_is_served_as_written_and_follows_no_rename() {
 async fn the_link_contract_runs_on_the_real_store() {
     let (pool, _, _) = shared_world("links-by-mark-contract").await;
     // The contract archives, which is decided over the claims State a writer holds.
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    let writer = jojobot_adapters::testing::legacy::writer_over(&pool).await;
     memory::run_all_link_at_write(&writer).await;
     let former: Vec<String> = sqlx::query_scalar(
         "SELECT f.former_handle FROM entity_former_handle f \

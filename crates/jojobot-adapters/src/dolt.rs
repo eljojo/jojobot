@@ -2729,7 +2729,7 @@ pub(crate) mod tests {
             .expect("the kinds are seeded");
 
         let real_memory = crate::dolt::memory::DoltMemory::open(store.pool().clone());
-        crate::testing::seed_entity_rows(
+        crate::testing::legacy::seed_entity_rows(
             store.pool(),
             NewEntity::new(
                 jojobot_domain::memory::EntityId(
@@ -2824,7 +2824,7 @@ pub(crate) mod tests {
             .expect("the kinds are seeded");
 
         let memory = crate::dolt::memory::DoltMemory::open(store.pool().clone());
-        crate::testing::seed_entity_rows(
+        crate::testing::legacy::seed_entity_rows(
             store.pool(),
             NewEntity::new(
                 jojobot_domain::memory::EntityId(
@@ -2934,7 +2934,7 @@ pub(crate) mod tests {
             .expect("the kinds are seeded");
         let memory = crate::dolt::memory::DoltMemory::open(store.pool().clone());
         let handle = LEGACY_HANDLE.to_string();
-        crate::testing::seed_entity_rows(
+        crate::testing::legacy::seed_entity_rows(
             store.pool(),
             NewEntity::new(
                 jojobot_domain::memory::EntityId(handle.clone()),

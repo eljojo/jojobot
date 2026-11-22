@@ -254,6 +254,36 @@ pub async fn begin_a_fresh_log(
         .await
 }
 
+/// **[`begin_a_fresh_log`] that refuses a store holding a row to import**
+/// ([`ClaimsImportError::Unmappable`]): a log begun over such a row would omit it
+/// without a word. The row reader is the importer's, which only a test or the
+/// `testing` feature builds, so the boot's own call checks nothing here. Every test
+/// store begins its log through this.
+#[cfg(any(test, feature = "testing"))]
+pub async fn begin_a_fresh_log_of_an_empty_store(
+    writer: &Writer,
+    pool: &MySqlPool,
+    supplied: &Provisions,
+    at: Timestamp,
+) -> Result<Imported, ClaimsImportError> {
+    let read = crate::dolt::memory::DoltMemory::open(pool.clone())
+        .knowing(supplied.clone())
+        .import_rows()
+        .await
+        .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
+    // The supplied records are rows the reader always finds; nothing else may be there.
+    let nothing = jojobot_domain::log::claims::import::Rows {
+        supplied: read.rows.supplied.clone(),
+        ..Default::default()
+    };
+    if !read.findings.is_empty() || read.rows != nothing {
+        return Err(ClaimsImportError::Unmappable(
+            "the database holds rows to import, and a fresh log would omit them".into(),
+        ));
+    }
+    begin_a_fresh_log(writer, pool, supplied, at).await
+}
+
 /// **A seam opened before this append takes the batch into its state.** The mail
 /// rail opens the writer's seam during the startup passes, before the import runs,
 /// and a state that never reads the import's batch cannot tell a capture that an

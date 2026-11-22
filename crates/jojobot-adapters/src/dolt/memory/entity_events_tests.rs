@@ -12,7 +12,7 @@ use jojobot_domain::memory::{EntityId, EntityPatch, Memory, NewEntity, Override}
 
 use super::DoltMemory;
 use crate::dolt::Dolt;
-use crate::testing::{Scratch, free_port, imported_database, migrated_database};
+use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::Writer;
 
 struct World {
@@ -33,7 +33,11 @@ async fn world_over(name: &str, imported: bool) -> World {
     let scratch = Scratch::new(name);
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = match imported {
-        true => imported_database(&server, "alpha").await.unwrap(),
+        true => {
+            let pool = migrated_database(&server, "alpha").await.unwrap();
+            crate::testing::begin_fresh_log(&pool).await;
+            pool
+        }
         false => migrated_database(&server, "alpha").await.unwrap(),
     };
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(store.clone()))
@@ -721,7 +725,7 @@ async fn a_journaled_store_refuses_an_entity_write_with_no_writer_job() {
 async fn legacy_entity_rows_are_written_without_claims_events() {
     let mut world = world("entity-events-bare-commits").await;
     let handle = id("person:homer");
-    crate::testing::seed_entity_rows(
+    crate::testing::legacy::seed_entity_rows(
         &world.store,
         NewEntity::new(handle.clone(), "Homer", "fixture"),
     )

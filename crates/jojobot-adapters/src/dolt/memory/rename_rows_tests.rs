@@ -14,7 +14,7 @@ use tracing_subscriber::layer::{Context, SubscriberExt};
 
 use super::DoltMemory;
 use crate::dolt::Dolt;
-use crate::testing::{Scratch, free_port, imported_database};
+use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::Writer;
 
 const TABLES: [&str; 7] = [
@@ -79,7 +79,8 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
     jojobot_domain::memory::kinds::load_shipped();
     let scratch = Scratch::new("rename-rows");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = imported_database(&server, "alpha").await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(store.clone()))
         .await
         .expect("the kinds are seeded");

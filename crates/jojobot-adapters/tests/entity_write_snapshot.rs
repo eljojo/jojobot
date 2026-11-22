@@ -67,7 +67,7 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
     kinds::seed(&memory).await.expect("the kinds are seeded");
 
     let handcart = EntityId("thing:handcart".into());
-    jojobot_adapters::testing::seed_entity_rows(
+    jojobot_adapters::testing::legacy::seed_entity_rows(
         &pool,
         NewEntity {
             session: Some("mk01".into()),
@@ -77,7 +77,7 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
     .await
     .expect("the legacy entity row is seeded");
     // Edits, prose and archives are decided over the claims State a writer holds.
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    let writer = jojobot_adapters::testing::legacy::writer_over(&pool).await;
     writer
         .update_entity(
             &handcart,
@@ -187,7 +187,9 @@ async fn the_history_of_an_entity_follows_its_handle_and_marks_what_an_older_bui
     let memory = DoltMemory::open(pool.clone());
     kinds::seed(&memory).await.expect("the kinds are seeded");
 
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    let writer = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     contract::an_entity_history_returns_each_earlier_value_in_order_naming_its_session(&writer)
         .await;
 
@@ -284,7 +286,9 @@ async fn make(memory: &dyn Memory, handle: &str, name: &str) {
 #[tokio::test]
 async fn an_old_version_filed_under_a_reused_handle_belongs_to_the_thing_that_wore_it_then() {
     let (_scratch, mut store, pool, memory) = store_with_old_rows("reused").await;
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    let writer = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     let krusty = EntityId("person:krusty".into());
     make(&writer, "person:krusty", "Clown").await;
     sqlx::query("UPDATE entity_write SET name = NULL, kind = NULL, source = NULL, boot = NULL, aliases = NULL, prose = NULL, badge = NULL, session = NULL WHERE entity = 'person:krusty'")
@@ -336,7 +340,9 @@ async fn an_old_version_filed_under_a_reused_handle_belongs_to_the_thing_that_wo
 #[tokio::test]
 async fn a_fold_names_its_survivor_by_the_handle_it_wears_after_the_old_handle_is_reused() {
     let (_scratch, mut store, pool, memory) = store_with_old_rows("survivor").await;
-    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    let writer = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     let folded = EntityId("person:krusty".into());
     let survivor = EntityId("person:homer".into());
     make(&writer, "person:krusty", "Clown").await;
