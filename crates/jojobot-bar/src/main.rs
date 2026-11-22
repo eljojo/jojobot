@@ -2048,6 +2048,7 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
         return Ok(ExitCode::FAILURE);
     }
     let mut ignored_names: Vec<_> = ignored_text.lines().map(str::trim_end).collect();
+    let mut left_out: Vec<&str> = Vec::new();
     let runnable: Vec<_> = list_text
         .lines()
         .map(str::trim_end)
@@ -2055,6 +2056,7 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
         .filter(|name| {
             if let Some(at) = ignored_names.iter().position(|ignored| ignored == name) {
                 ignored_names.remove(at);
+                left_out.push(name.trim_end_matches(": test"));
                 false
             } else {
                 true
@@ -2145,6 +2147,17 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
     );
     for name in runnable.iter().filter(|name| !skipped.contains(name)) {
         println!("selected: {name}");
+    }
+    // **An ignored case is left out of the run, and a run that says nothing of
+    // it reads as covering it.** Real-store cases are ignored cases.
+    for name in &left_out {
+        println!("ignored case left out: {name}");
+    }
+    if !left_out.is_empty() {
+        println!(
+            "{} ignored cases left out; they run with cargo test -p {krate} --all-features -- --ignored",
+            left_out.len()
+        );
     }
     std::io::stdout().flush()?;
     let mut test_args: Vec<&str> = vec!["test", "-p", &krate, "--all-features"];

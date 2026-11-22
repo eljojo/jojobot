@@ -180,3 +180,35 @@ fn a_failing_ignored_listing_stops_the_run_instead_of_counting_every_test_as_run
         "the run went on to a green verdict: {stdout}"
     );
 }
+
+/// **An ignored case a run leaves out is named, with the count and the
+/// command that runs it.** One runnable case keeps the run going, so the guard
+/// above does not refuse it, and the ignored one used to vanish from the
+/// output: a whole-crate run read as covering it.
+#[test]
+fn an_ignored_case_beside_a_runnable_one_is_named_with_the_command_that_runs_it() {
+    let (code, stdout) = narrow(
+        "left-out",
+        "alpha::first: test\nalpha::second: test",
+        "alpha::second: test",
+    );
+    assert_eq!(code, Some(0), "{stdout}");
+    assert!(
+        stdout.contains("ignored case left out: alpha::second"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(
+            "1 ignored cases left out; they run with cargo test -p jojobot-bar --all-features -- --ignored"
+        ),
+        "{stdout}"
+    );
+}
+
+/// **A selection with no ignored case prints no such line.**
+#[test]
+fn a_selection_with_no_ignored_case_says_nothing_of_left_out_cases() {
+    let (code, stdout) = narrow("none-left-out", "alpha::first: test", "");
+    assert_eq!(code, Some(0), "{stdout}");
+    assert!(!stdout.contains("left out"), "{stdout}");
+}
