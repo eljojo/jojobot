@@ -171,6 +171,19 @@ fn a_restore_is_refused_by_the_first_guard_it_meets() {
     );
 }
 
+/// A restore at a record the build supplies is decided over the State alone: it
+/// answers the caller's `SuppliedHandle` error and carries no event to write.
+#[test]
+fn a_restore_at_a_supplied_handle_is_refused_and_writes_nothing() {
+    let refusal = prepare_restore(&world(), "view:loops", &bot())
+        .map(|(events, _)| events)
+        .expect_err("a supplied record has no row to restore");
+    assert!(matches!(
+        refusal.error(),
+        MemoryError::SuppliedHandle { attempted } if attempted == "view:loops"
+    ));
+}
+
 /// An archive writes the object with the reason, trimmed, and the moment, and
 /// changes nothing else of it; a restore writes it back and hands back what it
 /// cleared.
