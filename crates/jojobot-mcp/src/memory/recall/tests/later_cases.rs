@@ -993,6 +993,66 @@ async fn a_recall_of_the_children_names_a_damaged_child_once() {
     assert_eq!(unreadable[0]["handle"], "work:sigma", "{served}");
 }
 
+/// **A walk in along an edge shape does not name a damaged child that is no
+/// link of that shape** (rule 130). The child is a child by its parent, which a walk
+/// along a shape never reaches, so it could not have been in the answer.
+#[tokio::test]
+async fn a_walk_in_along_a_shape_does_not_name_a_damaged_child_it_cannot_reach() {
+    let memory = Arc::new(InMemoryMemory::seeded());
+    let healthy = handler_over(memory.clone());
+    crate::memory::testing::ensure(&healthy, "project:atlas").await;
+    child_work(&healthy, "sigma", "project:atlas").await;
+    memory.damage_the_merge_chain_of(&EntityId("work:sigma".into()));
+
+    let served = recall_json(
+        &healthy,
+        RecallArgs {
+            subject: Some("project:atlas".into()),
+            follow: Some(FollowArgs {
+                shape: Some("membership".into()),
+                relation: None,
+                direction: Some("in".into()),
+                depth: Some(1),
+                keeping: None,
+                fits_type: None,
+            }),
+            sid: Some(writing_as(&healthy)),
+            ..of_nothing()
+        },
+    )
+    .await;
+    assert!(
+        served.get("unreadable").is_none_or(|named| named.is_null()),
+        "a damaged child no membership edge reaches was named: {served}"
+    );
+}
+
+/// **A recall of the things under a parent does not name a damaged child of another
+/// kind than the one it asks for.** The kind filter would have left it out.
+#[tokio::test]
+async fn a_recall_under_a_parent_does_not_name_a_damaged_child_of_another_kind() {
+    let memory = Arc::new(InMemoryMemory::seeded());
+    let healthy = handler_over(memory.clone());
+    crate::memory::testing::ensure(&healthy, "project:atlas").await;
+    child_work(&healthy, "sigma", "project:atlas").await;
+    memory.damage_the_merge_chain_of(&EntityId("work:sigma".into()));
+
+    let served = recall_json(
+        &healthy,
+        RecallArgs {
+            parent: Some("project:atlas".into()),
+            kind: Some("project".into()),
+            sid: Some(writing_as(&healthy)),
+            ..of_nothing()
+        },
+    )
+    .await;
+    assert!(
+        served.get("unreadable").is_none_or(|named| named.is_null()),
+        "a damaged child the kind filter leaves out was named: {served}"
+    );
+}
+
 /// **An outage names its thing as one to retry; damage names it as one a person
 /// repairs.** The same list carries both, and an outage heals itself.
 #[test]

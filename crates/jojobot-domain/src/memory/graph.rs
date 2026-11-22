@@ -3416,18 +3416,26 @@ pub fn unreadable_left_over(
     for object in answer {
         gather(object, &mut pointed, &mut held);
     }
-    // Children are reachable when the call asks for what points at the subject.
-    let reaches_children = query.select.parent.is_some()
-        || query
-            .follow
-            .as_ref()
-            .is_some_and(|follow| follow.direction == Some(Direction::In));
+    // **A child is reachable by the call's own words, and by nothing wider.** A walk in
+    // along the tree relation reaches the children of what the answer holds. A selection
+    // under a parent reaches that parent's children, whether or not the parent is in the
+    // answer, so long as the kind it asks for would keep them. A walk along an edge shape
+    // or another relation reaches a thing by a record of its own, which an unreadable
+    // thing cannot show, so its parent says nothing of it.
+    let walks_in_by_parent = query.follow.as_ref().is_some_and(|follow| {
+        follow.direction == Some(Direction::In)
+            && matches!(&follow.along, Along::Relation(key) if key == "parent")
+    });
+    let selected_parent = query.select.parent.as_ref();
+    let kept_by_kind = |id: &EntityId| query.select.kind.is_none_or(|kind| id.kind() == Some(kind));
     scans
         .iter()
         .filter(|(id, _)| {
             pointed.contains(*id)
-                || (reaches_children
+                || (walks_in_by_parent
                     && parents.get(*id).is_some_and(|parent| held.contains(parent)))
+                || (kept_by_kind(id)
+                    && selected_parent.is_some_and(|parent| parents.get(*id) == Some(parent)))
         })
         .filter(|(id, _)| !named.iter().any(|(taken, _)| taken == *id))
         .map(|(id, error)| (id.clone(), error.clone()))
