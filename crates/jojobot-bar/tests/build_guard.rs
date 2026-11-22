@@ -70,6 +70,7 @@ fn guard_command(root: &Path, reported: &Path, checkout: &str, command: &str) ->
     run.arg(&script)
         .args(["sh", "-c", command])
         .env("CARGO", &cargo)
+        .env("BUILD_GUARD_SLOT_DIR", root.join("slots"))
         .env_remove("GITHUB_ACTIONS");
     run
 }
@@ -507,4 +508,89 @@ fn a_guard_ended_by_a_signal_ends_the_tree_of_its_command() {
         );
         let _ = fs::remove_dir_all(root);
     }
+}
+
+/// A guard that holds its command until `root/release-<name>` exists, and
+/// writes `root/in-<name>` once the command runs. `slots` is the slot count.
+fn slot_guard(root: &Path, name: &str, slots: &str) -> std::process::Child {
+    let command = format!(
+        "touch {r}/in-{name}; while [ ! -e {r}/release-{name} ]; do sleep 0.05; done",
+        r = root.display()
+    );
+    // Each guard has a root and a target dir of its own, so only the slots are shared.
+    let own_root = root.join(name);
+    let mut run = guard_command(&own_root, &own_root.join("own"), "own", &command);
+    run.env("BUILD_GUARD_SLOTS", slots)
+        .env("BUILD_GUARD_SLOT_DIR", root.join("slots"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    support::fenced_spawn(&mut run).expect("the guard starts")
+}
+
+fn appears(path: &Path) -> bool {
+    // Generous: the whole binary runs many guards at once on a loaded host.
+    for _ in 0..800 {
+        if path.exists() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    false
+}
+
+/// **Only as many guarded commands run at once as there are slots.** Three
+/// guards share two slots: the third command starts only after one of the first
+/// two ends.
+#[test]
+fn a_third_guarded_command_waits_for_one_of_two_slots() {
+    let root = scratch("slots");
+    let mut guards: Vec<_> = ["a", "b"]
+        .iter()
+        .map(|name| slot_guard(&root, name, "2"))
+        .collect();
+    assert!(appears(&root.join("in-a")) && appears(&root.join("in-b")));
+    guards.push(slot_guard(&root, "c", "2"));
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    assert!(
+        !root.join("in-c").exists(),
+        "a third command ran with two slots held"
+    );
+    fs::write(root.join("release-a"), "").unwrap();
+    assert!(
+        appears(&root.join("in-c")),
+        "the third command never got a slot"
+    );
+    for name in ["b", "c"] {
+        fs::write(root.join(format!("release-{name}")), "").unwrap();
+    }
+    for guard in &mut guards {
+        assert_eq!(guard.wait().unwrap().code(), Some(0));
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+/// **A holder killed with SIGKILL frees its slot**: the kernel drops the lock, so
+/// a waiter runs without anyone cleaning up.
+#[test]
+fn a_waiter_gets_the_slot_of_a_holder_killed_with_sigkill() {
+    let root = scratch("slotkill");
+    let mut holder = slot_guard(&root, "a", "1");
+    assert!(appears(&root.join("in-a")));
+    let mut waiter = slot_guard(&root, "b", "1");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(
+        !root.join("in-b").exists(),
+        "the waiter ran with the slot held"
+    );
+    holder.kill().unwrap();
+    holder.wait().unwrap();
+    assert!(
+        appears(&root.join("in-b")),
+        "the waiter never got the freed slot"
+    );
+    fs::write(root.join("release-a"), "").unwrap();
+    fs::write(root.join("release-b"), "").unwrap();
+    waiter.wait().unwrap();
+    let _ = fs::remove_dir_all(root);
 }
