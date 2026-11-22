@@ -1860,6 +1860,9 @@ pub struct Selected {
     /// Every document read that failed, including an object later filtered out.
     /// Renderers choose whether a failed prose read prevents their answer.
     pub unreadable_scans: BTreeMap<EntityId, MemoryError>,
+    /// The parent of each thing in `unreadable_scans` that has one, so a thing the walk
+    /// could not read can still be told to be a child of something in the answer.
+    pub unreadable_parents: BTreeMap<EntityId, EntityId>,
     /// **What the ordering did**, when the selection asked for one. It says
     /// whether a key read as text although its values would have parsed as
     /// numbers or dates, which the answer owes a caller who did not declare it.
@@ -2005,6 +2008,7 @@ fn resolve_keys(
     Ok(Selected {
         objects,
         unreadable_scans: BTreeMap::new(),
+        unreadable_parents: BTreeMap::new(),
         ordered,
         withheld: ctx.withheld(&query.select),
         unplaced: ctx.unplaced(&query.select),
@@ -3368,36 +3372,63 @@ pub fn key_written_at(object: &Object, key: &str) -> Result<Option<jiff::Timesta
         (None, ages) => Ok(ages.as_ref().and_then(|ages| ages.keys.get(key).copied())),
     }
 }
-/// **The things whose records could not be read and that the answer points at**,
-/// beside those `take_unreadable` named. A walk reads every thing to find where it
-/// goes, and a thing it could not read is not in the answer to be taken out: a link
-/// that leads to it would read as a link to nothing (rule 130), so it is named. Only
-/// a thing an object of the answer points at is named, by its parent, an edge or a
-/// field that links to it. A thing the walk read and the question never reached, or
-/// that a filter left out, is not the answer's to name. A thing already named is not
-/// named twice.
+/// **The parent of each thing whose document could not be read**, taken from the
+/// listing, which holds it whether or not the thing reads.
+fn parents_of(
+    scans: &BTreeMap<EntityId, MemoryError>,
+    entities: &[Entity],
+) -> BTreeMap<EntityId, EntityId> {
+    entities
+        .iter()
+        .filter(|entity| scans.contains_key(&entity.id))
+        .filter_map(|entity| Some((entity.id.clone(), entity.parent.clone()?)))
+        .collect()
+}
+
+/// **The things whose records could not be read and that the answer could have
+/// carried**, beside those `take_unreadable` named. A walk reads every thing to find
+/// where it goes, and a thing it could not read is not in the answer to be taken out:
+/// a link that leads to it would read as a link to nothing (rule 130), so it is named.
+/// One test serves every link: could this thing have been in this answer? A thing an
+/// object of the answer points at, by its parent, an edge or a field, could. So could
+/// a child of an object of the answer when the call asks for what points at it, by
+/// `follow` in or by a parent. A thing the walk read and the question never reached,
+/// or that a filter left out, could not. A thing already named is not named twice.
 pub fn unreadable_left_over(
     scans: &BTreeMap<EntityId, MemoryError>,
+    parents: &BTreeMap<EntityId, EntityId>,
     named: &[(EntityId, MemoryError)],
     answer: &[Object],
+    query: &GraphQuery,
 ) -> Vec<(EntityId, MemoryError)> {
-    fn pointed_at(object: &Object, into: &mut BTreeSet<EntityId>) {
-        into.extend(object.entity.parent.iter().cloned());
+    fn gather(object: &Object, pointed: &mut BTreeSet<EntityId>, held: &mut BTreeSet<EntityId>) {
+        held.insert(object.entity.id.clone());
+        pointed.extend(object.entity.parent.iter().cloned());
         for fact in &object.facts {
-            into.extend(fact.edge.iter().map(|edge| edge.object.clone()));
-            into.extend(fact.field_handles());
+            pointed.extend(fact.edge.iter().map(|edge| edge.object.clone()));
+            pointed.extend(fact.field_handles());
         }
         for reached in &object.connected {
-            pointed_at(reached, into);
+            gather(reached, pointed, held);
         }
     }
-    let mut pointed = BTreeSet::new();
+    let (mut pointed, mut held) = (BTreeSet::new(), BTreeSet::new());
     for object in answer {
-        pointed_at(object, &mut pointed);
+        gather(object, &mut pointed, &mut held);
     }
+    // Children are reachable when the call asks for what points at the subject.
+    let reaches_children = query.select.parent.is_some()
+        || query
+            .follow
+            .as_ref()
+            .is_some_and(|follow| follow.direction == Some(Direction::In));
     scans
         .iter()
-        .filter(|(id, _)| pointed.contains(*id))
+        .filter(|(id, _)| {
+            pointed.contains(*id)
+                || (reaches_children
+                    && parents.get(*id).is_some_and(|parent| held.contains(parent)))
+        })
         .filter(|(id, _)| !named.iter().any(|(taken, _)| taken == *id))
         .map(|(id, error)| (id.clone(), error.clone()))
         .collect()
@@ -4038,6 +4069,7 @@ pub async fn walk_in_window(
         }
     }
     fill_children(&mut found.objects, &entities, query.include);
+    found.unreadable_parents = parents_of(&unreadable_scans, &entities);
     found.unreadable_scans = unreadable_scans;
     found.subject_children = resolved_subject
         .as_ref()

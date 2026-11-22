@@ -3426,6 +3426,7 @@ impl Jojobot {
         let graph::Selected {
             objects: mut found,
             unreadable_scans,
+            unreadable_parents,
             ordered,
             unlicensed,
             withheld,
@@ -3455,8 +3456,10 @@ impl Jojobot {
         let mut unreadable = graph::take_unreadable(&mut found, &unreadable_scans);
         unreadable.extend(graph::unreadable_left_over(
             &unreadable_scans,
+            &unreadable_parents,
             &unreadable,
             &found,
+            &query,
         ));
         // The runs the walk was not shown, counted with the ones it withheld, on a
         // browse of runs and never when a subject is named.

@@ -930,6 +930,69 @@ async fn a_damaged_subject_is_named_once() {
     assert_eq!(unreadable[0]["handle"], "project:atlas", "{served}");
 }
 
+/// **A walk toward the things that point at the subject names a damaged one it
+/// reaches** (rule 130). The same test serves every link: could this thing have been
+/// in this answer? A walk out of the subject does not reach its children, so a damaged
+/// child is not named there; a walk in does, and the child is named once.
+#[tokio::test]
+async fn a_walk_in_names_a_damaged_child_of_the_subject_once() {
+    let memory = Arc::new(InMemoryMemory::seeded());
+    let healthy = handler_over(memory.clone());
+    crate::memory::testing::ensure(&healthy, "project:atlas").await;
+    child_work(&healthy, "sigma", "project:atlas").await;
+    memory.damage_the_merge_chain_of(&EntityId("work:sigma".into()));
+
+    let served = recall_json(
+        &healthy,
+        RecallArgs {
+            subject: Some("project:atlas".into()),
+            follow: Some(FollowArgs {
+                shape: None,
+                relation: Some("parent".into()),
+                direction: Some("in".into()),
+                depth: Some(1),
+                keeping: None,
+                fits_type: None,
+            }),
+            sid: Some(writing_as(&healthy)),
+            ..of_nothing()
+        },
+    )
+    .await;
+    let unreadable = served["unreadable"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the damaged child is not named: {served}"));
+    assert_eq!(unreadable.len(), 1, "{served}");
+    assert_eq!(unreadable[0]["handle"], "work:sigma", "{served}");
+}
+
+/// **A recall of the things under a parent names a damaged one once.** The call
+/// reaches the children, so a child it cannot read is named and not left out.
+#[tokio::test]
+async fn a_recall_of_the_children_names_a_damaged_child_once() {
+    let memory = Arc::new(InMemoryMemory::seeded());
+    let healthy = handler_over(memory.clone());
+    crate::memory::testing::ensure(&healthy, "project:atlas").await;
+    child_work(&healthy, "sigma", "project:atlas").await;
+    child_work(&healthy, "tau", "project:atlas").await;
+    memory.damage_the_merge_chain_of(&EntityId("work:sigma".into()));
+
+    let served = recall_json(
+        &healthy,
+        RecallArgs {
+            parent: Some("project:atlas".into()),
+            sid: Some(writing_as(&healthy)),
+            ..of_nothing()
+        },
+    )
+    .await;
+    let unreadable = served["unreadable"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the damaged child is not named: {served}"));
+    assert_eq!(unreadable.len(), 1, "{served}");
+    assert_eq!(unreadable[0]["handle"], "work:sigma", "{served}");
+}
+
 /// **An outage names its thing as one to retry; damage names it as one a person
 /// repairs.** The same list carries both, and an outage heals itself.
 #[test]
