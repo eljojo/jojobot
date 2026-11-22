@@ -9,7 +9,6 @@ pub(crate) struct Added {
     pub(super) fold_behind: Option<jojobot_domain::memory::search::Behind>,
     pub(super) before: Result<Option<jojobot_domain::memory::search::DocScan>, ()>,
     pub(super) moves_to_now: Result<bool, MemoryError>,
-    pub(super) unread: super::super::instance_unread::InstanceUnread,
     pub(super) floor_reads: super::super::reads_left::ReadsLeft,
     pub(super) floors_before: Option<Vec<(EntityId, usize)>>,
     pub(super) due_moved: jojobot_domain::attention::DueMove,
@@ -54,9 +53,6 @@ impl Jojobot {
             .map(Err);
         }
         let retry = declared_near.map(|near| (args.clone(), near));
-        // **What this write could not work out for want of the instance record**,
-        // named on the receipt.
-        let unread = super::instance_unread::InstanceUnread::default();
         let id = entity_id(&args.kind, &args.handle)?;
         // Kept for the refusal below: which handle the guard turned back is
         // what says whether it was this entity or the one it named as parent.
@@ -302,9 +298,7 @@ impl Jojobot {
                 // **Worked out here too**: a loop made with its cadence is whole
                 // from the moment it is made, with the day it falls due beside
                 // the keys that set it.
-                let (due_on, _) = self
-                    .moved_due_moment(&creating, &fields, &[], day, &unread)
-                    .await;
+                let (due_on, _) = self.moved_due_moment(&creating, &fields, &[], day).await;
                 due_moved = due_on;
                 // **The due moment reaches the new thing**: it is jojobot's own
                 // arithmetic, not a setting the caller sent.
@@ -471,7 +465,6 @@ impl Jojobot {
                     fold_behind,
                     before,
                     moves_to_now,
-                    unread,
                     floor_reads,
                     floors_before,
                     due_moved,

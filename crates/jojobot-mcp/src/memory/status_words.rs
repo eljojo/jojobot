@@ -18,15 +18,9 @@ impl Jojobot {
     ///
     /// A read failure adds no note: this is jojobot's own bookkeeping riding on
     /// somebody else's write, and it must never be the reason that write fails
-    /// or reads as one. A failed read of the instance record is named in
-    /// `unread`, so the missing note never reads as a word the instance maps.
+    /// or reads as one.
     // TEMPORARY(9.3.8): off the composer, capture/add_entity/update_entity/update_fact.
-    pub(crate) async fn note_status_word(
-        &self,
-        fact: &Fact,
-        body: &mut serde_json::Value,
-        unread: &super::instance_unread::InstanceUnread,
-    ) {
+    pub(crate) async fn note_status_word(&self, fact: &Fact, body: &mut serde_json::Value) {
         if !kinds::holds_columns(fact.subject.kind_token()) {
             return;
         }
@@ -39,13 +33,10 @@ impl Jojobot {
             return;
         }
         // A record that cannot be read adds no note, because without it no word
-        // can be called unmapped; the receipt says the note was not worked out.
-        let instance = match self.instance_fields().await {
-            Ok(instance) => instance,
-            Err(e) => {
-                unread.left(super::instance_unread::STATUS_WORD_NOTE, &e);
-                return;
-            }
+        // can be called unmapped. The State answers this read once the fold is
+        // filled, so the write's own failed fill is where that is said.
+        let Ok(instance) = self.instance_fields().await else {
+            return;
         };
         if kinds::meaning_of(word, &instance).is_some() {
             return;

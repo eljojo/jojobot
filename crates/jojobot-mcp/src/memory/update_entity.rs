@@ -56,7 +56,7 @@ pub struct UpdateEntityArgs {
     /// the operator's own word behind a key, write it with `capture`.
     /// Setting `status` to `now` on work your bot owns also points your bot's
     /// `working_on` at it.
-    /// A write whose status words could not be read from `topic:instance` still lands, and its receipt carries `instance_unread`, naming under `not_worked_out` what it left undone. A note the receipt would have carried and a failed read kept from it is named the same way, under `reads_left`.
+    /// A write whose status words could not be read from `topic:instance` still lands. A note the receipt would have carried and a failed read kept from it is named under `reads_left`.
     #[serde(default)]
     pub(crate) sets: Option<std::collections::BTreeMap<String, String>>,
     /// **Mark the thing reviewed, and change nothing else.** Only the bot
@@ -151,9 +151,6 @@ impl Jojobot {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
         };
-        // **What this write could not work out for want of the instance record**,
-        // named on the receipt.
-        let unread = super::instance_unread::InstanceUnread::default();
         // **An edit that ended what is owed and whose claim an earlier call wrote
         // is being finished**: the stored due moment comes off, and the checks that
         // judged the thing before the edit are not asked again.
@@ -383,7 +380,6 @@ impl Jojobot {
                         &fields,
                         &[],
                         self.dated(None, args.sid.as_deref()).await?,
-                        &unread,
                     )
                     .await;
                 due_moved = due_on;
@@ -534,7 +530,7 @@ impl Jojobot {
                 }
                 self.beat("update_entity", entity.id.as_str(), args.sid.as_deref())
                     .await;
-                self.fill_working_on(&caller, &entity.id, &moves_to_now, &unread)
+                self.fill_working_on(&caller, &entity.id, &moves_to_now)
                     .await;
                 let mut body = entity_json(&entity);
                 dropped_keys.note(&mut body);
@@ -547,8 +543,7 @@ impl Jojobot {
                     );
                 }
                 if let Some(fact) = &claim {
-                    self.note_status_word(fact, &mut body, &unread).await;
-                    unread.note(&mut body);
+                    self.note_status_word(fact, &mut body).await;
                     self.note_depends_on_read(fact, &caller, &mut body).await;
                 }
                 let changed = match fold_behind {

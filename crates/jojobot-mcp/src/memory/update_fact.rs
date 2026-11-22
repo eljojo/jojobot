@@ -195,7 +195,7 @@ pub struct UpdateFactArgs {
     /// changes by its items with `sets_add` and `sets_remove`: its whole value
     /// sent here replaces what another session added. Setting `status` to `now`
     /// on work your bot owns also points your bot's `working_on` at it.
-    /// A write whose status words could not be read from `topic:instance` still lands, and its receipt carries `instance_unread`, naming under `not_worked_out` what it left undone. A note the receipt would have carried and a failed read kept from it is named the same way, under `reads_left`.
+    /// A write whose status words could not be read from `topic:instance` still lands. A note the receipt would have carried and a failed read kept from it is named under `reads_left`.
     #[serde(default)]
     pub(crate) sets: Option<std::collections::BTreeMap<String, String>>,
     /// **Items to add to a list key on the thing this claim is about**, as
@@ -454,9 +454,6 @@ impl Jojobot {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
         };
-        // **What this write could not work out for want of the instance record**,
-        // named on the receipt.
-        let unread = super::instance_unread::InstanceUnread::default();
         let address = FactAddress::parse(&args.address).map_err(memory_error)?;
         let address = self
             .address_a_write_is_judged_under(address)
@@ -706,7 +703,6 @@ impl Jojobot {
                 &reaching,
                 &leaving,
                 self.dated(None, args.sid.as_deref()).await?,
-                &unread,
             )
             .await;
         let due_on_set = matches!(due_on_computed, attention::DueMove::Set(_)) && due_on_derived;
@@ -1126,7 +1122,7 @@ impl Jojobot {
                 // **Pointing the bot at its work comes before any step that can end
                 // the call for a resend to finish**: the finishing paths rebuild
                 // the receipt from the claim and do not do it again.
-                self.fill_working_on(&caller, &fact.subject, &moves_to_now, &unread)
+                self.fill_working_on(&caller, &fact.subject, &moves_to_now)
                     .await;
                 // **The chunks of a moved section follow it.** One write each, and a
                 // store that stops partway says which moved: the same call again
@@ -1278,8 +1274,7 @@ impl Jojobot {
                         .await;
                 }
                 reads.note(&mut body);
-                self.note_status_word(&fact, &mut body, &unread).await;
-                unread.note(&mut body);
+                self.note_status_word(&fact, &mut body).await;
                 self.note_depends_on_read(&fact, &caller, &mut body).await;
                 if content_sent {
                     self.note_possible_subject(&fact, &caller, &mut body).await;

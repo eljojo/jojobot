@@ -235,16 +235,13 @@ impl Jojobot {
     ///
     /// A read failure of the thing answers `Unchanged` too: this is jojobot's
     /// own bookkeeping riding along on somebody else's write, and it must never
-    /// be the reason that write fails. A failed read of the instance record is
-    /// named in `unread`, and the day is worked out without the operator's
-    /// status words.
+    /// be the reason that write fails.
     pub(crate) async fn moved_due_moment(
         &self,
         subject: &EntityId,
         incoming: &std::collections::BTreeMap<String, String>,
         cleared: &[String],
         today: jiff::civil::Date,
-        unread: &super::instance_unread::InstanceUnread,
     ) -> (attention::DueMove, bool) {
         // **The keys as the store keeps them**: it trims a key on write, so a
         // padded spelling moves the stored moment like the plain one.
@@ -307,25 +304,9 @@ impl Jojobot {
                 &instance,
                 today,
             ),
-            // **A write is never refused for a record it could not read.** The words
-            // it holds decide the day for a work item or a project at a word of the
-            // operator's own, and for nothing else: where they cannot change the
-            // answer the readable path's answer is stored, and where they could,
-            // no day is stored or taken off and the receipt says so (rule 130).
-            Err(e) => match attention::moved_due_moment_under_unread_mapping(
-                &kind,
-                &carriers,
-                existing_due_on,
-                &held,
-                &projected,
-                today,
-            ) {
-                Some(moved) => moved,
-                None => {
-                    unread.left(super::instance_unread::DUE_ON, &e);
-                    attention::DueMove::Unchanged
-                }
-            },
+            // **A write is never refused for a record it could not read**: no day is
+            // stored or taken off.
+            Err(_) => attention::DueMove::Unchanged,
         };
         (moved, attention::due_is_derived(&carriers, &projected))
     }

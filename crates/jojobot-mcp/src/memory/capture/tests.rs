@@ -2982,7 +2982,6 @@ async fn each_receipts_warning_blocks_survive_beside_the_notes_taught_once() {
     let first = served("plays chess").await;
     assert!(first["how_to_read"].is_string(), "{first}");
     assert!(first.get("fold").is_none(), "{first}");
-    assert!(first.get("instance_unread").is_none(), "{first}");
 
     memory.degrades();
     state_down.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -2991,17 +2990,6 @@ async fn each_receipts_warning_blocks_survive_beside_the_notes_taught_once() {
         assert_ne!(receipt["status"], "blocked", "{receipt}");
         assert_eq!(receipt["fold"]["behind"], "stale", "{receipt}");
         assert!(receipt["fold"]["note"].is_string(), "{receipt}");
-        assert_eq!(
-            receipt["instance_unread"]["record"], "topic:instance",
-            "{receipt}"
-        );
-        assert!(
-            receipt["instance_unread"]["not_worked_out"]
-                .as_array()
-                .is_some_and(|left| left.contains(&serde_json::json!("status_word_note"))),
-            "{receipt}"
-        );
-        assert!(receipt["instance_unread"]["note"].is_string(), "{receipt}");
         assert!(
             receipt.get("how_to_read").is_none(),
             "taught on the first receipt of the session: {receipt}"

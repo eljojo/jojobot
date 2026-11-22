@@ -2,9 +2,8 @@
 //! fails never reads as nothing (rule 130): a note an answer would have carried,
 //! or a count it would have made, is not left off or computed from a default
 //! without saying so. Each step that reads something besides the instance
-//! record names here what it left, and the answer carries one block saying so.
-//! The instance record has its own, [`super::instance_unread`]; this is the same
-//! mechanism for every other read (rule 498).
+//! record names here what it left, and the answer carries one block saying so
+//! (rule 498).
 
 use std::sync::Mutex;
 
@@ -82,7 +81,7 @@ impl ReadsLeft {
     }
 }
 
-/// The key the block rides under, beside `instance_unread`.
+/// The key the block rides under.
 pub(crate) const KEY: &str = "reads_left";
 
 /// **The count of accounts a capture's receipt gives**: left off, since the claims

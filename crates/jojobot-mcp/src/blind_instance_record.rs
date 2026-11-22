@@ -95,3 +95,40 @@ async fn the_boot_tells_no_operator_recorded_from_an_unreadable_record() {
     let named = boot_answering_dated(&healthy, "epsilon", "new", None, None).await;
     assert_eq!(named["operator"], "person:milhouse", "{named}");
 }
+
+/// **Asking after the operator before their box opens, over an unreadable
+/// record, is a failed read and never an empty list.** An empty list says
+/// nothing was sent, so a sender would send the report again. Healthy, the same
+/// ask lists nothing and is not blocked.
+#[tokio::test]
+async fn a_list_sent_to_the_operator_over_an_unreadable_record_is_a_failed_read() {
+    let (healthy, blind) = blind_and_healthy();
+    let sender = crate::mailboxes::testing::owning(&healthy, "epsilon").await;
+    name_the_operator(&healthy, "milhouse").await;
+    let ask = |jojobot: crate::Jojobot| {
+        let sender = sender.clone();
+        async move {
+            json_of(
+                &jojobot
+                    .list_sent(Parameters(crate::mailboxes::list_sent::ListSentArgs {
+                        limit: None,
+                        offset: None,
+                        sender: None,
+                        to: Some("person:milhouse".into()),
+                        include_bodies: None,
+                        sid: Some(sender),
+                    }))
+                    .await
+                    .expect("an answer"),
+            )
+        }
+    };
+
+    let listed = ask(healthy).await;
+    assert_ne!(listed["status"], "blocked", "{listed}");
+    assert_eq!(listed["count"], 0, "{listed}");
+
+    let failed = ask(blind).await;
+    assert_eq!(failed["status"], "blocked", "{failed}");
+    assert!(failed["count"].is_null(), "{failed}");
+}

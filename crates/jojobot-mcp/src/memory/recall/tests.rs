@@ -10674,7 +10674,6 @@ async fn an_instance_record_nobody_wrote_is_no_unread_record() {
     let _ = writing_as(&healthy);
     work_with(&healthy, "work:delta", &[("status", "next")]).await;
     let landed = set_status(&healthy, "work:delta", "shipped").await;
-    assert!(landed["instance_unread"].is_null(), "{landed}");
     assert!(landed["status_word_note"].is_string(), "{landed}");
 }
 

@@ -271,7 +271,7 @@ pub struct CaptureArgs {
     /// (`recall` with `backing: true` names it) takes the key off the thing; on any
     /// other claim it takes the key off that claim only. Setting `status` to `now` on work your bot owns
     /// also points your bot's `working_on` at it.
-    /// A write whose status words could not be read from `topic:instance` still lands, and its receipt carries `instance_unread`, naming under `not_worked_out` what it left undone. A note the receipt would have carried and a failed read kept from it is named the same way, under `reads_left`.
+    /// A write whose status words could not be read from `topic:instance` still lands. A note the receipt would have carried and a failed read kept from it is named under `reads_left`.
     ///
     /// **A container numbers what it holds** when its `sets` carries `numbers_by`
     /// naming a key, `{numbers_by: "number"}`. Every thing under it, at any depth,
@@ -554,7 +554,6 @@ impl<T> Captured<T> {
 struct CaptureContext {
     fold_behind: Option<jojobot_domain::memory::search::Behind>,
     before: Result<Option<jojobot_domain::memory::search::DocScan>, ()>,
-    unread: super::instance_unread::InstanceUnread,
     reads: std::sync::Arc<super::reads_left::ReadsLeft>,
     checked_in: bool,
     due_on_set: bool,
@@ -915,7 +914,6 @@ impl Jojobot {
                 CaptureContext {
                     fold_behind,
                     before,
-                    unread,
                     reads,
                     checked_in,
                     due_on_set,
@@ -1060,8 +1058,7 @@ impl Jojobot {
         }
         self.note_view_narrows_nothing(&mut body, &fact.subject)
             .await;
-        self.note_status_word(&fact, &mut body, &unread).await;
-        unread.note(&mut body);
+        self.note_status_word(&fact, &mut body).await;
         reads.note(&mut body);
         self.note_depends_on_read(&fact, &caller, &mut body).await;
         // **Decided here, spent by the owner**: the note is on the receipt, and the
@@ -1217,9 +1214,6 @@ impl Jojobot {
             )
             .map(Err);
         }
-        // **What this write could not work out for want of the instance record**,
-        // named on the receipt.
-        let unread = super::instance_unread::InstanceUnread::default();
         let reads = std::sync::Arc::new(super::reads_left::ReadsLeft::default());
         // **What the call sent to lift a `must` refusal**, taken before the
         // arguments are moved into the claim.
@@ -1424,9 +1418,8 @@ impl Jojobot {
             .filter(|(key, _)| set_keys.contains(*key) || derived.contains(*key))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        let (due_on_computed, due_on_derived) = self
-            .moved_due_moment(&subject, &reaching, &[], day, &unread)
-            .await;
+        let (due_on_computed, due_on_derived) =
+            self.moved_due_moment(&subject, &reaching, &[], day).await;
         let due_on_set = matches!(due_on_computed, attention::DueMove::Set(_)) && due_on_derived;
         if let attention::DueMove::Set(due_on) = due_on_computed {
             fields.insert(attention::DUE_ON.to_string(), due_on.to_string());
@@ -1796,7 +1789,6 @@ impl Jojobot {
         let mut context = CaptureContext {
             fold_behind: None,
             before,
-            unread,
             reads,
             checked_in,
             due_on_set,
@@ -1901,7 +1893,7 @@ impl Jojobot {
         // and does not point the bot at its work again. A seeded write names
         // no caller, so it points nobody.
         if let Some(caller) = working_on {
-            self.fill_working_on(caller, &captured.subject, &moves_to_now, &context.unread)
+            self.fill_working_on(caller, &captured.subject, &moves_to_now)
                 .await;
         }
         if clears_due_on

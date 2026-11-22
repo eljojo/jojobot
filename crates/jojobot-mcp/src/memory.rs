@@ -38,7 +38,6 @@ mod fillers;
 mod fillers_tests;
 #[cfg(test)]
 mod generation_witnesses;
-pub(crate) mod instance_unread;
 #[cfg(test)]
 mod keys_kept_tests;
 pub mod left_out;

@@ -171,10 +171,8 @@ pub struct AddEntityArgs {
     ///
     /// Creating work your bot owns with `status` set to `now` also points your
     /// bot's `working_on` at it. A write whose status words could not be read from
-    /// `topic:instance` still lands, and its receipt carries `instance_unread`,
-    /// naming under `not_worked_out` what it left undone. A note the receipt would
-    /// have carried and a failed read kept from it is named the same way, under
-    /// `reads_left`.
+    /// `topic:instance` still lands. A note the receipt would have carried and a
+    /// failed read kept from it is named under `reads_left`.
     #[serde(default)]
     pub(crate) sets: Option<std::collections::BTreeMap<String, String>>,
     /// The token a previous call's refusal handed you, sent back after you read
@@ -477,7 +475,6 @@ impl Jojobot {
             fold_behind,
             before,
             moves_to_now,
-            unread,
             floor_reads,
             floors_before,
             due_moved,
@@ -500,7 +497,7 @@ impl Jojobot {
         };
         self.beat("add_entity", entity.id.as_str(), args.sid.as_deref())
             .await;
-        self.fill_working_on(&caller, &entity.id, &moves_to_now, &unread)
+        self.fill_working_on(&caller, &entity.id, &moves_to_now)
             .await;
         let mut body = entity_json(&entity);
         dropped_keys.note(&mut body);
@@ -524,8 +521,7 @@ impl Jojobot {
             crate::answer::note_postcondition(&mut body, due);
         }
         if let Some(fact) = &first_claim {
-            self.note_status_word(fact, &mut body, &unread).await;
-            unread.note(&mut body);
+            self.note_status_word(fact, &mut body).await;
             self.note_depends_on_read(fact, &caller, &mut body).await;
             self.note_unlocks(&entity.id, &caller, &mut body).await;
         }
