@@ -26,7 +26,28 @@ case " $* " in
     exit 0 ;;
 esac
 case "$1" in
-  test) echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'; exit 0 ;;
+  test)
+    # Models cargo: without --no-fail-fast it stops at the first failing binary.
+    if [ -n "$STUB_TWO_FAILING" ]; then
+      for binary in one two; do
+        echo "     Running tests/$binary.rs (target/debug/deps/$binary-1)"
+        echo 'running 1 test'
+        echo "test ${binary}_fails ... FAILED"
+        echo
+        echo 'failures:'
+        echo "    ${binary}_fails"
+        echo
+        echo 'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s'
+        echo
+        case " $* " in
+          *" --no-fail-fast "*) ;;
+          *) echo "error: test failed, to rerun pass \`-p jojobot-bar --test $binary\`"; exit 101 ;;
+        esac
+      done
+      echo 'error: 2 targets failed:'
+      exit 101
+    fi
+    echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'; exit 0 ;;
   *) exit 0 ;;
 esac
 "#;
@@ -62,6 +83,18 @@ fn narrow_filtered(
     ignored_fails: bool,
     filter: Option<&str>,
 ) -> (Option<i32>, String) {
+    run_narrow(tag, all, ignored, ignored_fails, filter, &[])
+}
+
+/// The same, with extra environment for the stub.
+fn run_narrow(
+    tag: &str,
+    all: &str,
+    ignored: &str,
+    ignored_fails: bool,
+    filter: Option<&str>,
+    extra_env: &[(&str, &str)],
+) -> (Option<i32>, String) {
     let dir = scratch_dir(tag);
     let fake_cargo = write_listing_cargo(&dir);
     let mut command = Command::new(env!("CARGO_BIN_EXE_jojobot-bar"));
@@ -71,7 +104,8 @@ fn narrow_filtered(
         .env("TMPDIR", &dir)
         .env("CARGO", &fake_cargo)
         .env("STUB_ALL", all)
-        .env("STUB_IGNORED", ignored);
+        .env("STUB_IGNORED", ignored)
+        .envs(extra_env.iter().copied());
     if let Some(filter) = filter {
         command.args(["--filter", filter]);
     }
@@ -211,4 +245,23 @@ fn a_selection_with_no_ignored_case_says_nothing_of_left_out_cases() {
     let (code, stdout) = narrow("none-left-out", "alpha::first: test", "");
     assert_eq!(code, Some(0), "{stdout}");
     assert!(!stdout.contains("left out"), "{stdout}");
+}
+
+/// **A run goes on past a failing test binary and names every failure.** The
+/// stub stops at the first failing binary unless `--no-fail-fast` is passed,
+/// as cargo does; a binary that cannot pass locally must not hide the next.
+#[test]
+fn a_failing_binary_does_not_hide_the_failure_in_the_next_one() {
+    let (code, stdout) = run_narrow(
+        "two-failing",
+        "alpha::first: test",
+        "",
+        false,
+        None,
+        &[("STUB_TWO_FAILING", "1")],
+    );
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(stdout.contains("verdict: RED"), "{stdout}");
+    assert!(stdout.contains("one_fails"), "{stdout}");
+    assert!(stdout.contains("two_fails"), "{stdout}");
 }

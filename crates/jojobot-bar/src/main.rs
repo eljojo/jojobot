@@ -526,6 +526,10 @@ impl Prebuilt {
     }
 }
 
+/// **The flag every `cargo test` the bar runs carries**, so a failing binary
+/// never hides the binaries after it.
+const NO_FAIL_FAST: &str = "--no-fail-fast";
+
 /// **What each test job did, in the order the jobs were listed**: whether it
 /// exited zero, and the wall time of that one job.
 type JobWalls = Vec<(bool, std::time::Duration)>;
@@ -627,7 +631,7 @@ fn run_test_jobs(
                                             .env_remove("BAR_SELECT_BY_CRATE")
                                             .arg("test")
                                             .args(job_args(prefix, job))
-                                            .args(["--no-fail-fast", "--locked"])
+                                            .args([NO_FAIL_FAST, "--locked"])
                                             .arg("--"),
                                     )
                                     .stdout(Stdio::from(out))
@@ -2160,7 +2164,7 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
         );
     }
     std::io::stdout().flush()?;
-    let mut test_args: Vec<&str> = vec!["test", "-p", &krate, "--all-features"];
+    let mut test_args: Vec<&str> = vec!["test", "-p", &krate, "--all-features", NO_FAIL_FAST];
     if !filters.is_empty() || !flags.is_empty() || !skipped.is_empty() {
         test_args.push("--");
         test_args.extend(&filters);
