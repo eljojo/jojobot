@@ -684,3 +684,142 @@ fn a_merge_into_an_unnumbered_survivor_under_a_numbering_root_frees_the_duplicat
         other => panic!("expected NumberFreed of the duplicate's own numbering, got {other:?}"),
     }
 }
+
+/// **A merge places each key's writes by the moment the State holds for them, and
+/// the newest holds the key.** The survivor wrote `status` as `now` and the duplicate
+/// wrote it as `done`; the stamps are set on the writes as a stored log carries
+/// them, covering the cases the store's own case cannot reach because the writer
+/// stamps every write it takes: an exact tie, and a write with no stamp, which an
+/// older build appended. The survivor wins a tie and an unstamped write is older
+/// than a stamped one. The order is read back from the merged survivor, which is
+/// where the fold decides by it.
+#[test]
+fn a_merge_places_a_keys_writes_by_the_stamp_the_state_holds() {
+    crate::memory::kinds::load_shipped();
+    let some = jiff::Timestamp::from_second(1_800_000_100).expect("a moment");
+    // (what stands, the survivor's stamp, the duplicate's stamp, the order the
+    // writes end up in oldest first, the value the survivor holds)
+    type Scenario = (
+        &'static str,
+        Option<jiff::Timestamp>,
+        Option<jiff::Timestamp>,
+        [&'static str; 2],
+        &'static str,
+    );
+    let scenarios: [Scenario; 4] = [
+        (
+            "an exact tie",
+            Some(some),
+            Some(some),
+            ["done", "now"],
+            "now",
+        ),
+        (
+            "the survivor's has no stamp",
+            None,
+            Some(some),
+            ["now", "done"],
+            "done",
+        ),
+        (
+            "the duplicate's has no stamp",
+            Some(some),
+            None,
+            ["done", "now"],
+            "now",
+        ),
+        ("neither has a stamp", None, None, ["done", "now"], "now"),
+    ];
+    for (what, survivors, duplicates, order, holds_value) in scenarios {
+        let mut events = [thing("alpha", None), thing("beta", None)].concat();
+        events.extend(holds("alpha", "status", "done", false));
+        events.extend(holds("beta", "status", "now", false));
+        let mut state = State::default();
+        for event in &events {
+            let mut stamped = under(Some(Actor::Operator), None, event.clone());
+            if let ClaimEvent::FieldWritten { subject, .. } = event {
+                stamped.written_at = if subject == &object("thing:alpha") {
+                    duplicates
+                } else {
+                    survivors
+                };
+            }
+            state.apply(&stamped);
+        }
+        let plan = merging(&state).unwrap_or_else(|e| panic!("the merge lands when {what}: {e:?}"));
+        let merged = under(
+            Some(Actor::Operator),
+            None,
+            ClaimEvent::ObjectsMerged {
+                folded: plan.folded,
+                survivor: plan.survivor,
+                records: plan.records,
+                writes: plan.writes,
+            },
+        );
+        state.apply(&merged);
+        let writes: Vec<Option<String>> = state
+            .key_history(&object("thing:beta"), "status")
+            .into_iter()
+            .map(|write| write.value)
+            .collect();
+        assert_eq!(
+            writes,
+            vec![Some(order[0].to_string()), Some(order[1].to_string())],
+            "when {what}, the survivor serves the writes oldest first",
+        );
+        assert_eq!(
+            writes.last().cloned().flatten().as_deref(),
+            Some(holds_value),
+            "when {what}, the survivor holds the newest write",
+        );
+    }
+}
+
+/// **A thing folded into one that was folded again answers with the one hop it
+/// made**, as a forwarding row does: alpha went into beta and beta into gamma, so a
+/// merge naming alpha, on either side, is refused as already merged into beta, the
+/// thing alpha was folded into, and not into gamma.
+#[test]
+fn a_merge_naming_a_thing_in_a_chain_of_folds_names_the_one_hop() {
+    crate::memory::kinds::load_shipped();
+    let events = [
+        thing("alpha", None),
+        thing("beta", None),
+        thing("gamma", None),
+        thing("delta", None),
+    ]
+    .concat();
+    let mut state = replay(&events);
+    let request = |folded: &str, survivor: &str| MergeRequest {
+        folded: handle(folded),
+        survivor: handle(survivor),
+        reason: None,
+        day: date(2026, 4, 10),
+        caller: EntityId("bot:alpha".into()),
+    };
+    let mut at = 0;
+    for (folded, survivor) in [("alpha", "beta"), ("beta", "gamma")] {
+        let plan = prepare_merge(&state, &[], &request(folded, survivor))
+            .unwrap_or_else(|e| panic!("{folded} folds into {survivor}: {e:?}"));
+        at = apply_stamped(
+            &mut state,
+            &[ClaimEvent::ObjectsMerged {
+                folded: plan.folded,
+                survivor: plan.survivor,
+                records: plan.records,
+                writes: plan.writes,
+            }],
+            at + 100,
+        );
+    }
+    for (folded, survivor) in [("alpha", "delta"), ("delta", "alpha")] {
+        match refused(prepare_merge(&state, &[], &request(folded, survivor))) {
+            MemoryError::AlreadyMerged { attempted, into } => {
+                assert_eq!(attempted, "thing:alpha", "merging {folded} into {survivor}");
+                assert_eq!(into, "thing:beta", "merging {folded} into {survivor}");
+            }
+            other => panic!("expected AlreadyMerged, got {other:?}"),
+        }
+    }
+}
