@@ -60,6 +60,25 @@ impl State {
                     holders.insert(handle);
                 }
             }
+            // A page that mentions the thing, or a thing folded into it, stores the
+            // badge of what it mentions, so a rename or a merge changes the page a
+            // reader is served: one pass over the pages, paid by a merge or a rename
+            // and never by a read.
+            let marks: Vec<String> = std::iter::once(root)
+                .chain(self.folded_under.get(root).into_iter().flatten())
+                .filter_map(|thing| self.objects.get(thing)?.metadata.get("badge"))
+                .map(|badge| format!("{}{badge}", crate::memory::mention::MARK))
+                .collect();
+            for (page, body) in &self.objects {
+                if body
+                    .metadata
+                    .get(crate::log::claims::entity_write::PROSE)
+                    .is_some_and(|prose| marks.iter().any(|mark| prose.contains(mark.as_str())))
+                    && let Some(handle) = self.handle_of(page)
+                {
+                    holders.insert(handle);
+                }
+            }
             // A claim that stands for one of the thing's claims names it in its mark,
             // which no index holds: one pass over the records, paid by a merge or a
             // rename and never by a read.

@@ -42,7 +42,6 @@ use std::collections::{BTreeMap, HashSet};
 
 use jojobot_domain::memory::{
     Edge, EdgeShape, Entity, EntityId, Fact, FactAddress, FactId, FactStatus, Memory, MemoryError,
-    WriteSummary,
     guard::{self, MatchReason},
     kinds,
     search::{
@@ -811,6 +810,13 @@ impl FullTextIndex {
         self.mail_refresh_failed_at
             .load(std::sync::atomic::Ordering::Acquire)
             != 0
+    }
+
+    /// Whether the memory half has had its whole-corpus fill: until it has, a
+    /// refresh makes the attempt again.
+    pub(crate) fn memory_is_loaded(&self) -> bool {
+        self.memory_loaded
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// The same, for the whole-corpus refresh of the memory half.

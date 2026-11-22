@@ -9,10 +9,17 @@ use crate::writer::owned;
 struct LateLender {
     served: Arc<dyn Memory>,
     writer: crate::writer::Writer,
+    /// A case that needs a read the State cannot answer turns it on.
+    #[cfg(test)]
+    blind: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl jojobot_domain::log::claims::ClaimsLender for LateLender {
     fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        #[cfg(test)]
+        if self.blind.load(std::sync::atomic::Ordering::SeqCst) {
+            return false;
+        }
         match self
             .served
             .claims_lender()
@@ -43,6 +50,9 @@ pub struct IndexedMemory {
     served: Arc<dyn Memory>,
     /// How the index reads: the claims State, rendered for a reader.
     reads: jojobot_domain::log::claims::Reads,
+    /// Shared with the lender behind `reads`: while on, the State cannot answer.
+    #[cfg(test)]
+    blind: Arc<std::sync::atomic::AtomicBool>,
     index: Arc<FullTextIndex>,
     /// **The one owner of the copy of this index that the writer delivers to.**
     /// Shared by every clone, so the copy is dropped with the last of them.
@@ -90,10 +100,14 @@ impl IndexedMemory {
     }
 
     fn built(served: Arc<dyn Memory>, writer: crate::writer::Writer) -> Result<Self, MemoryError> {
+        #[cfg(test)]
+        let blind = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let reads = jojobot_domain::log::claims::Reads::new(
             Arc::new(LateLender {
                 served: served.clone(),
                 writer: writer.clone(),
+                #[cfg(test)]
+                blind: blind.clone(),
             }),
             Arc::new(|| Ok(())),
         );
@@ -102,6 +116,8 @@ impl IndexedMemory {
             writer: writer.clone(),
             served,
             reads,
+            #[cfg(test)]
+            blind,
             delivery: Arc::new(std::sync::OnceLock::new()),
             #[cfg(any(test, feature = "testing"))]
             state: None,
@@ -122,6 +138,20 @@ impl IndexedMemory {
     /// The memory port every caller is served through.
     pub fn memory(&self) -> Arc<dyn Memory> {
         self.served.clone()
+    }
+
+    /// **Make the State unable to answer the index's reads, or able again.** The
+    /// served port and every write still work: only what the index reads from.
+    #[cfg(test)]
+    pub(crate) fn blind_reads(&self, on: bool) {
+        self.blind.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// **The whole corpus as the index reads it**, for a case that holds a reading
+    /// across a write.
+    #[cfg(test)]
+    pub(crate) async fn read_corpus(&self) -> Result<Vec<DocScan>, MemoryError> {
+        self.reads.scan().await
     }
 
     /// The owner shared by the store, fold, and search publication.
@@ -300,11 +330,11 @@ fn phase_finished(phase: &'static str, count: usize, started: std::time::Instant
 /// **The memory half of the index reads what the memory State changed.** For each
 /// thing a change names, the index re-reads its document through Reads, so search
 /// holds what a reader sees. A rename or a merge changes what other things'
-/// documents say (a mention is served as the handle a thing wears now), so each
-/// thing the State names as holding a record that points at a touched thing is
-/// re-read too. A failure to re-read is not the write failing: the index marks
-/// itself behind that document, which makes `search` say so on every answer
-/// afterwards.
+/// documents say (a mention is served as the handle a thing wears now), so the
+/// fold publishes with the things it names every thing the State's `holders_of`
+/// names for them, and each is re-read. A failure to re-read is not the write
+/// failing: the index marks itself behind that document, which makes `search`
+/// say so on every answer afterwards.
 #[async_trait]
 impl crate::writer::publish::Subscriber for IndexedMemory {
     async fn changed(&self, changes: &[crate::writer::publish::Change]) {
@@ -318,29 +348,21 @@ impl crate::writer::publish::Subscriber for IndexedMemory {
             else {
                 continue;
             };
-            let mut again: Vec<EntityId> = touched.to_vec();
             if *names_changed {
                 // The sessions half reads run owners by name, so it is told as before.
                 self.index.names_changed();
-                // **The holders are read where the State holds them**, after the
-                // change was applied, so a thing that points at the renamed or merged
-                // one is found by what it holds now.
-                let holders = self
-                    .reads
-                    .at(|state| {
-                        touched
-                            .iter()
-                            .flat_map(|entity| state.holders_of(entity))
-                            .collect::<Vec<EntityId>>()
-                    })
-                    .unwrap_or_default();
-                for holder in holders {
-                    if !again.contains(&holder) {
-                        again.push(holder);
-                    }
-                }
             }
-            for entity in &again {
+            // **A change that names nothing and moved names is a change of unknown
+            // reach**: the fold holds no image to say which things it touched, so a
+            // filled index reads the whole corpus again. One that is not filled yet
+            // has nothing to correct: its fill reads the State as it stands.
+            if *names_changed && touched.is_empty() {
+                if self.index.memory_is_loaded() && self.fill().await.is_err() {
+                    self.index.refresh_failed();
+                }
+                continue;
+            }
+            for entity in touched {
                 self.reread(entity).await;
             }
         }
@@ -368,14 +390,17 @@ pub trait Refresh: Send + Sync {
 }
 
 /// **The memory half is kept current by its subscriber, so a search has nothing to
-/// catch up on.** What a refresh still does is retry a whole-corpus fill that
-/// failed, and make up a reload another half left owed: only a real fill clears
-/// either (see [`FullTextIndex::memory_refresh_pending`] and
-/// [`FullTextIndex::owes_a_reload`]).
+/// catch up on.** What a refresh still does is make the whole-corpus fill again
+/// when it has not landed (the boot fill failed, or a retry did), and make up a
+/// reload another half left owed: only a real fill clears either (see
+/// [`FullTextIndex::memory_is_loaded`], [`FullTextIndex::memory_refresh_pending`]
+/// and [`FullTextIndex::owes_a_reload`]).
 #[async_trait]
 impl Refresh for IndexedMemory {
     async fn refresh(&self) {
-        if (self.index.memory_refresh_pending() || self.index.owes_a_reload())
+        if (!self.index.memory_is_loaded()
+            || self.index.memory_refresh_pending()
+            || self.index.owes_a_reload())
             && self.fill().await.is_err()
         {
             self.index.refresh_failed();
