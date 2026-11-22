@@ -182,12 +182,7 @@ impl Folded {
                             "the heartbeat home could not be read into the State".into(),
                         ));
                     }
-                    let loaded = fold.load_leases().await;
-                    if loaded.is_err() {
-                        *retry.failed_at.lock().expect("never poisoned") =
-                            Some(std::time::Instant::now());
-                    }
-                    loaded
+                    fold.load_leases().await
                 })
             }),
         ))
@@ -309,6 +304,10 @@ impl Folded {
             }
             Err(unread) => {
                 self.leases_stale.store(true, Ordering::SeqCst);
+                // The failure is recorded where the load runs, under the writer, so a fill
+                // that succeeds cannot be overwritten by a reader that saw it fail.
+                *self.lease_retry.failed_at.lock().expect("never poisoned") =
+                    Some(std::time::Instant::now());
                 self.filled.store(false, Ordering::SeqCst);
                 self.generation.fetch_add(1, Ordering::SeqCst);
                 Err(unread)

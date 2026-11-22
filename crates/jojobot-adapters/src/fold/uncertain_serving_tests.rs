@@ -498,6 +498,9 @@ async fn reads_of_roles_while_the_home_is_down_share_one_reload() {
         .lease_retry
         .backoff_ms
         .store(3_600_000, Ordering::SeqCst);
+    // The load that set the case up recorded its own failure; the reads that follow
+    // are counted from a clean start.
+    *folded.lease_retry.failed_at.lock().expect("never poisoned") = None;
     let before = calls.load(Ordering::SeqCst);
 
     let mut readers = Vec::new();
@@ -521,28 +524,42 @@ async fn reads_of_roles_while_the_home_is_down_share_one_reload() {
     assert_eq!(asked, 1, "the home was asked {asked} times by 16 reads");
 }
 
-/// **A recovery clears the failure the backoff counts from.** A read of a role fails
-/// the reload; a fill then lays the renewals over the State; the State goes stale again
-/// and the home is back. The read tries at once and answers, however soon after the
-/// older failure it comes.
+/// **The failure the backoff counts from is recorded by the load that failed and
+/// cleared by any load that succeeds.** It is written where the load runs, under the
+/// writer, so a reader that saw the load fail cannot write it after a fill has
+/// recovered the renewals. A fill that recovers them clears it, and a failure that
+/// comes after is recorded at once.
 #[tokio::test]
-async fn a_recovery_clears_the_failure_so_a_later_staleness_is_tried_at_once() {
+async fn a_load_records_its_failure_and_a_recovery_clears_it() {
     use std::sync::atomic::Ordering;
     let (folded, reads, role, down, _calls) = folded_with_a_failed_lease_load().await;
     folded
         .lease_retry
         .backoff_ms
         .store(3_600_000, Ordering::SeqCst);
+    let failed_at = || {
+        folded
+            .lease_retry
+            .failed_at
+            .lock()
+            .expect("never poisoned")
+            .is_some()
+    };
+    assert!(failed_at(), "the load that failed records when it failed");
     reads
         .fields(&role)
         .await
-        .expect_err("the reload fails while the home is down");
+        .expect_err("a read within the backoff is held without asking again");
 
     down.store(false, Ordering::SeqCst);
     folded
         .rebuild()
         .await
         .expect("a fill lays the renewals over the State");
+    assert!(
+        !failed_at(),
+        "a fill that recovers the renewals clears the failure"
+    );
     reads
         .fields(&role)
         .await
@@ -553,11 +570,10 @@ async fn a_recovery_clears_the_failure_so_a_later_staleness_is_tried_at_once() {
         .load_leases()
         .await
         .expect_err("the home is down again");
-    down.store(false, Ordering::SeqCst);
-    reads
-        .fields(&role)
-        .await
-        .expect("a staleness that comes after a recovery is tried at once");
+    assert!(
+        failed_at(),
+        "a failure after a recovery is recorded at once"
+    );
 }
 
 /// **The shortcut for a read made inside a writer job is what keeps the job from
@@ -570,6 +586,9 @@ async fn a_role_read_inside_a_job_does_not_wait_for_a_reload_queued_behind_that_
     use std::time::Duration;
     let (folded, reads, role, _down, _calls) = folded_with_a_failed_lease_load().await;
     let submitted = folded.writer.submitted_jobs();
+    // The load that set the case up recorded its own failure; the outside read must
+    // reload, not be held by the backoff.
+    *folded.lease_retry.failed_at.lock().expect("never poisoned") = None;
 
     // The job: it holds the writer until the outside task's reload is queued behind
     // it, then reads a role from inside.
