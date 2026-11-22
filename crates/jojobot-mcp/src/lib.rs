@@ -33,6 +33,8 @@ mod answer;
 pub mod app_ops;
 mod arguments;
 mod beat;
+#[cfg(test)]
+mod blind_instance_record;
 mod boundary;
 mod caller;
 mod calls;

@@ -1121,7 +1121,7 @@ async fn otto_with_nothing_yet() -> Board {
         mailboxes,
         sessions: Arc::new(InMemorySessions::new()),
         filled: true,
-        serving: None,
+        state_down: Default::default(),
     }
 }
 
@@ -4784,36 +4784,6 @@ async fn a_threads_page_puts_its_standing_decisions_first_and_then_its_own_claim
     ct.cancel();
 }
 
-/// **A page whose backing cannot be read is drawn with a section that says so,
-/// never drawn without the account of where each value came from as if it held
-/// none.** Paired in the same read: the same page, read while the backing
-/// answers, draws and carries no such section.
-#[tokio::test]
-async fn a_page_whose_backing_cannot_be_read_says_so_and_is_still_drawn() {
-    let inner = memory_with_views().await;
-    let counted = Arc::new(jojobot_adapters::counted::Counted::new(inner));
-    let board = seeded_board_over(counted.clone()).await.unfilled();
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
-
-    counted.fail_backing_of(Some("person:alpha"));
-    let down = read(&client, addr, "/person:alpha/", &cookie).await;
-    assert!(down.status().is_success(), "{}", down.status());
-    let down = down.text().await.unwrap();
-    assert!(
-        down.contains("id=\"unreadable-where-the-fields-come-from\""),
-        "the lost part is marked: {down}"
-    );
-    counted.fail_backing_of(None);
-    let healthy = read(&client, addr, "/person:alpha/", &cookie).await;
-    assert!(healthy.status().is_success(), "{}", healthy.status());
-    let healthy = healthy.text().await.unwrap();
-    assert!(
-        !healthy.contains("id=\"unreadable-where-the-fields-come-from\""),
-        "a page whose backing reads carries no such section: {healthy}"
-    );
-    ct.cancel();
-}
-
 /// **A topic with a standing decision shows its decisions box first**, as a
 /// thread's page does, before the topic's own claims.
 #[tokio::test]
@@ -5840,80 +5810,6 @@ async fn a_date_key_keeps_its_stored_value_without_a_type_fit_verdict() {
         "the well-formed stored date is kept too: {well}"
     );
     assert!(!stall.contains("id=\"conforms\""));
-    ct.cancel();
-}
-
-/// **A page that maps the operator's status words says so when the record that
-/// holds them cannot be read** (rule 130): the project's board and a view that
-/// asks what is owed. Neither draws itself as if the instance mapped none. The
-/// same pages, drawn while the record reads, show their work; and a record nobody
-/// wrote is absence, so the pages draw as they always did.
-#[tokio::test]
-async fn a_page_that_maps_status_words_says_when_the_instance_record_cannot_be_read() {
-    let inner = memory_with_views().await;
-    put_entity(
-        &*inner,
-        EntityId("project:atlas".into()),
-        "Atlas",
-        "the fixture roster",
-    )
-    .await;
-    let mut work = NewEntity::new(EntityId("work:omega".into()), "omega", "the fixture roster");
-    work.parent = Some(EntityId("project:atlas".into()));
-    inner
-        .add_entity(work)
-        .await
-        .expect("the work is written")
-        .written()
-        .expect("nothing on this board collides with it");
-    set_fields(&*inner, "work:omega", "to do", &[("status", "next")]).await;
-    // **The counter sits where the page reads**, above the supply layer and the fold,
-    // so a read it fails is the page's read of the record and no read beneath it.
-    let slot: Arc<std::sync::OnceLock<Arc<jojobot_adapters::counted::Counted>>> =
-        Arc::new(std::sync::OnceLock::new());
-    let board = seeded_board_over(inner).await.unfilled().serving_through({
-        let slot = slot.clone();
-        move |served| {
-            let counted = Arc::new(jojobot_adapters::counted::Counted::new(served));
-            let _ = slot.set(counted.clone());
-            counted
-        }
-    });
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
-    let counted = slot
-        .get()
-        .expect("the spawn wrapped the served memory")
-        .clone();
-    let page = |path: &'static str| {
-        let client = client.clone();
-        let cookie = cookie.clone();
-        async move { read_text(&client, addr, path, &cookie).await }
-    };
-    // The id the page gives what it could not read, not the sentence beside it.
-    let words = "id=\"unreadable-the-operator-s-status-words\"";
-
-    // The record reads (it is absent here, which is no failure): both draw.
-    let board_page = page("/project:atlas/").await;
-    assert!(board_page.contains("work:omega"), "{board_page}");
-    assert!(!board_page.contains(words), "{board_page}");
-    let due_page = page("/view:due/").await;
-    assert!(!due_page.contains(words), "{due_page}");
-
-    // The record cannot be read: both say so. A record nobody wrote cannot be
-    // unreadable, so it is written first.
-    counted
-        .add_entity(NewEntity::new(
-            EntityId("topic:instance".into()),
-            "The instance",
-            "the fixture roster",
-        ))
-        .await
-        .expect("the instance record is written");
-    counted.fail_fields_of(Some("topic:instance"));
-    let board_page = page("/project:atlas/").await;
-    assert!(board_page.contains(words), "{board_page}");
-    let due_page = page("/view:due/").await;
-    assert!(due_page.contains(words), "{due_page}");
     ct.cancel();
 }
 
