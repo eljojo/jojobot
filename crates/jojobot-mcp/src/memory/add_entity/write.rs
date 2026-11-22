@@ -82,7 +82,7 @@ impl Jojobot {
         // from the thing it resembles is shown beside its name wherever the two are
         // seen together. It rides only with a token: a reason alone overrides
         // nothing.
-        let override_reason = kept_override_reason(
+        let override_reason = guard::kept_override_reason(
             args.override_token.as_deref(),
             args.override_reason.as_deref(),
         );

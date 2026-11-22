@@ -210,7 +210,7 @@ impl Jojobot {
         };
         // **An override's reason is a key on the thing**, set in the same act as the
         // edit through the combined write below.
-        let override_reason = kept_override_reason(
+        let override_reason = guard::kept_override_reason(
             args.override_token.as_deref(),
             args.override_reason.as_deref(),
         );

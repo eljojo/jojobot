@@ -40,7 +40,7 @@ async fn lifting(
     let MemoryError::BreaksMust { subject, .. } = refused else {
         return None;
     };
-    let reason = super::declined::kept_override_reason(token, reason)?;
+    let reason = jojobot_domain::memory::guard::kept_override_reason(token, reason)?;
     let token = token?;
     let declared = memory.declared_types().await.ok()?;
     let name = declared.iter().find_map(|declaration| {

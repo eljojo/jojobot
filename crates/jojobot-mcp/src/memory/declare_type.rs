@@ -338,7 +338,10 @@ impl Jojobot {
         if !moved.is_empty() {
             let token = fold_move_token(&incoming, &moved);
             let lifted = args.override_token().is_some_and(|sent| sent == token);
-            match kept_override_reason(args.override_token(), args.override_reason()) {
+            match jojobot_domain::memory::guard::kept_override_reason(
+                args.override_token(),
+                args.override_reason(),
+            ) {
                 Some(reason) if lifted => overridden = Some(reason.to_string()),
                 _ => {
                     return Ok(Err(refusal_for_fold_moves(

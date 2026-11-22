@@ -173,16 +173,6 @@ impl Jojobot {
     }
 }
 
-/// **The reason a call carries, when it carries one that counts**: present,
-/// not blank once trimmed, and sent beside the token it explains. A reason
-/// alone overrides nothing, so it is not kept.
-pub(crate) fn kept_override_reason<'a>(
-    token: Option<&str>,
-    reason: Option<&'a str>,
-) -> Option<&'a str> {
-    jojobot_domain::memory::guard::kept_override_reason(token, reason)
-}
-
 /// **What a refused `must` asks the caller to send**, said once for every verb
 /// that words the refusal (rule 498): the keys the record lacks, joined as the rule
 /// joins them, else the comparison it failed.
