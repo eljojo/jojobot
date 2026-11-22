@@ -538,6 +538,16 @@ fn too_big_to_read(
     CallToolResult::success(vec![ContentBlock::text(body.to_string())])
 }
 
+/// **Whether a read of a thing failed**, as opposed to finding nothing there: an
+/// outage, stored damage, or a read the State does not serve. A caller that takes a
+/// miss for "no such thing" must not take any of these for one (rule 130).
+pub(crate) fn is_a_failed_read(e: &MemoryError) -> bool {
+    matches!(
+        e,
+        MemoryError::Store(_) | MemoryError::StoredDamage { .. } | MemoryError::StateDeclines(_)
+    )
+}
+
 /// **The word every memory refusal wears, in one exhaustive match.** There is
 /// no wildcard arm: a kind added to [`MemoryError`] without a word does not
 /// compile, so a refusal cannot ship without one. [`memory_declined`] and
@@ -3123,6 +3133,26 @@ pub(crate) mod tests {
         assert_error_word("StateDeclines", &declined, Some("change"));
         let outage = memory_error(MemoryError::Store("the store is gone".into()));
         assert_error_word("Store", &outage, Some("retry"));
+    }
+
+    /// **A view whose read failed is never "no such view"** (rule 130): an outage, stored
+    /// damage and a read the State does not serve each stop the view's lookup as a failed
+    /// read, while a thing that is not there stays a miss. The State serves a merged thing
+    /// or a supplied record as a stub today, so the three are told apart here by error.
+    #[test]
+    fn a_failed_read_is_told_apart_from_a_miss() {
+        assert!(is_a_failed_read(&MemoryError::Store("down".into())));
+        assert!(is_a_failed_read(&MemoryError::StoredDamage {
+            what: "a loop".into(),
+            things: Vec::new(),
+        }));
+        assert!(is_a_failed_read(&MemoryError::StateDeclines(
+            "a merged thing".into()
+        )));
+        assert!(!is_a_failed_read(&MemoryError::UnknownEntity {
+            attempted: "view:alpha".into(),
+            nearest: Vec::new(),
+        }));
     }
 
     /// **`memory_error` routes `Refused` through `refused`, not `store_failed`**

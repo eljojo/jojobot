@@ -1597,7 +1597,7 @@ impl Jojobot {
         let held = match held {
             Ok(held) if !held.is_empty() => held,
             // **A read the store could not serve is not "no such view".**
-            Err(e @ (MemoryError::Store(_) | MemoryError::StoredDamage { .. })) => {
+            Err(e) if super::declined::is_a_failed_read(&e) => {
                 return Err(ViewStop::Outage(e));
             }
             // **No view under that name.** The candidates are the views that

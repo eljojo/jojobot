@@ -124,7 +124,7 @@ pub(super) async fn prepare(
         Err(error) => {
             if matches!(meta.outcome, ViewOutcome::Answered) {
                 meta.outcome = match error {
-                    MemoryError::Store(_) | MemoryError::StoredDamage { .. } => {
+                    error if super::super::declined::is_a_failed_read(&error) => {
                         ViewOutcome::Unreadable("the declared types", error)
                     }
                     MemoryError::ViewNarrowsNothing { view } => {
