@@ -18,7 +18,9 @@ job builds in the shared target dir its runner sets, which no checkout name
 fits, so the ownership check is skipped there. A launch is never relied on.
 
 SLOTS. After the ownership check the guard takes one of BUILD_GUARD_SLOTS (default 2)
-host-wide flocks in BUILD_GUARD_SLOT_DIR, and waits when all are held. A runner skips it.
+host-wide flocks in BUILD_GUARD_SLOT_DIR, and waits when all are held. The slot is held
+until the command's leader exits, so a killed guard whose command still runs keeps it, and
+a daemon the command leaves behind does not. A runner skips it.
 
 SIGNALS. TERM, INT and HUP sent to the guard (by `timeout`, or a terminal) go down
 to the command's whole process group, which has a few seconds to end before it is
@@ -135,8 +137,8 @@ def recover(marker, incremental):
 def take_slot():
     """Hold one of BUILD_GUARD_SLOTS (default 2) host-wide flocks until this process ends.
 
-    The kernel drops a flock on any exit, SIGKILL included, so no slot stays held.
-    A forge runner skips it: its builds are not the lines' and CI must not queue.
+    The lock lives on the open file. The guard and a holder process share it, so the
+    kernel frees the slot when both have exited. A forge runner skips it: its builds are not the lines' and CI must not queue.
     """
     if os.environ.get("GITHUB_ACTIONS") == "true":
         return None
@@ -179,7 +181,7 @@ def main(command):
             raise Refused(f"expected a target dir named {CHECKOUT.name} or {CHECKOUT / 'target'}, "
                           f"found {found}; ask the EM to correct the target, "
                           "do not override CARGO_TARGET_DIR")
-        slot = take_slot()  # held until this process exits; taken before the snapshot goes stale
+        slot = take_slot()  # taken before the snapshot goes stale
         incremental, marker = found / "debug" / "incremental", found / ".build-guard.json"
         confine(found, incremental)
         if marker.exists():
@@ -195,6 +197,14 @@ def main(command):
     child = subprocess.Popen(["sh", "-c", 'read go <&$0 || exit 1; exec "$@"', str(ready), *command],
                              pass_fds=(ready,), start_new_session=True)
     os.close(ready)
+    if slot:
+        # A holder of its own, in its own session, keeps the slot until the command's leader
+        # exits, so a SIGKILLed guard does not free it and a daemon the command leaves behind
+        # (it inherited no fd) does not hold it.
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--hold-slot",
+                          str(child.pid), str(start_time(child.pid))], pass_fds=(slot.fileno(),),
+                         start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     # The command runs in a session of its own, so a signal to this process (from
     # `timeout` or a terminal) never reaches it. Pass TERM down to its group, then
     # wait for the group to end before this process does. The handlers are in place
@@ -245,5 +255,14 @@ def main(command):
     return code
 
 
+def hold_slot(pid, start):
+    """Keep the inherited slot fd open until the process `pid` (started at `start`) is gone."""
+    while start_time(pid) == start:
+        time.sleep(0.2)
+    return 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--hold-slot"]:
+        sys.exit(hold_slot(int(sys.argv[2]), sys.argv[3]))
     sys.exit(main(sys.argv[1:]) if sys.argv[1:] else 2)

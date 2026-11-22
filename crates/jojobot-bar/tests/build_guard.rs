@@ -570,27 +570,67 @@ fn a_third_guarded_command_waits_for_one_of_two_slots() {
     let _ = fs::remove_dir_all(root);
 }
 
-/// **A holder killed with SIGKILL frees its slot**: the kernel drops the lock, so
-/// a waiter runs without anyone cleaning up.
+/// **The slot belongs to the command, not the guard.** A guard killed with
+/// SIGKILL while its command still runs keeps the slot: a waiter runs only after
+/// the command exits, and then without anyone cleaning up.
 #[test]
-fn a_waiter_gets_the_slot_of_a_holder_killed_with_sigkill() {
+fn a_slot_stays_held_until_the_command_of_a_killed_guard_exits() {
     let root = scratch("slotkill");
     let mut holder = slot_guard(&root, "a", "1");
     assert!(appears(&root.join("in-a")));
     let mut waiter = slot_guard(&root, "b", "1");
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    assert!(
-        !root.join("in-b").exists(),
-        "the waiter ran with the slot held"
-    );
     holder.kill().unwrap();
     holder.wait().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1000));
     assert!(
-        appears(&root.join("in-b")),
-        "the waiter never got the freed slot"
+        !root.join("in-b").exists(),
+        "the waiter ran while the killed guard's command still ran"
     );
     fs::write(root.join("release-a"), "").unwrap();
+    assert!(
+        appears(&root.join("in-b")),
+        "the waiter never got the slot after the command exited"
+    );
     fs::write(root.join("release-b"), "").unwrap();
     waiter.wait().unwrap();
+    let _ = fs::remove_dir_all(root);
+}
+
+/// **A daemon the command leaves behind does not hold the slot.** The command
+/// starts a detached long-lived child and exits; the slot is free when the
+/// command's leader is gone, so a waiter runs while the daemon still lives.
+#[test]
+fn a_daemon_left_by_the_command_does_not_hold_the_slot() {
+    let root = scratch("slotdaemon");
+    let pidfile = root.join("daemon.pid");
+    let own_root = root.join("a");
+    // python3 detaches the daemon: the Nix test sandbox has no `setsid` binary, and a
+    // missing one left a pid file naming a process that never ran. close_fds=False keeps
+    // the daemon inheriting every fd of the command, as a shell-started daemon does.
+    let command = format!(
+        "python3 -c 'import subprocess as s; d = s.DEVNULL; \
+         open(\"{}\", \"w\").write(str(s.Popen([\"sleep\", \"300\"], \
+         start_new_session=True, close_fds=False, stdin=d, stdout=d, stderr=d).pid))'",
+        pidfile.display()
+    );
+    let mut run = guard_command(&own_root, &own_root.join("own"), "own", &command);
+    run.env("BUILD_GUARD_SLOTS", "1")
+        .env("BUILD_GUARD_SLOT_DIR", root.join("slots"));
+    let status = support::status_fenced(&mut run).expect("the guard runs");
+    assert_eq!(status.code(), Some(0));
+    let daemon = fs::read_to_string(&pidfile).unwrap().trim().to_string();
+    // The precondition, before anything is measured: a daemon that never ran proves nothing.
+    assert!(
+        is_running(&daemon),
+        "the daemon was not running after the command exited"
+    );
+    let mut waiter = slot_guard(&root, "b", "1");
+    let got = appears(&root.join("in-b"));
+    let alive = is_running(&daemon);
+    let _ = Command::new("kill").args(["-KILL", &daemon]).status();
+    fs::write(root.join("release-b"), "").unwrap();
+    waiter.wait().unwrap();
+    assert!(alive, "the daemon ended before the waiter ran");
+    assert!(got, "a daemon of the command held the slot");
     let _ = fs::remove_dir_all(root);
 }
