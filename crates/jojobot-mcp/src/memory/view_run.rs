@@ -699,4 +699,67 @@ mod tests {
             "a list whose records failed to read is unreadable, not unticked"
         );
     }
+
+    /// **A page of a view whose declared types the State does not serve is told as a
+    /// failed read** (rule 130), not as a refusal of the view: the same page asked again
+    /// meets the same answer, so it says what could not be read. The gate declines the
+    /// last read the preparation makes, the declared types, which a view that names a
+    /// type asks for.
+    #[tokio::test]
+    async fn a_page_whose_declared_types_the_state_does_not_serve_is_unreadable() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let memory = std::sync::Arc::new(InMemoryMemory::booted());
+        let healthy = crate::harness::handler_over(memory.clone());
+        healthy
+            .add_entity(Parameters(crate::AddEntityArgs {
+                sets: Some(BTreeMap::from([(
+                    "answers_type".to_string(),
+                    "pet".to_string(),
+                )])),
+                ..add_args("view", "alpha", "Alpha")
+            }))
+            .await
+            .expect("add ok");
+        let (calls, fail_at) = (
+            std::sync::Arc::new(AtomicUsize::new(0)),
+            std::sync::Arc::new(AtomicUsize::new(usize::MAX)),
+        );
+        let reads = jojobot_domain::log::claims::Reads::new(
+            healthy
+                .reads
+                .claims_lender()
+                .expect("the fake lends a State"),
+            {
+                let (calls, fail_at) = (calls.clone(), fail_at.clone());
+                std::sync::Arc::new(move || {
+                    match calls.fetch_add(1, Ordering::SeqCst) == fail_at.load(Ordering::SeqCst) {
+                        true => Err(MemoryError::StateDeclines("a merged thing".into())),
+                        false => Ok(()),
+                    }
+                })
+            },
+        );
+        let request = || jojobot_query_api::ViewRequest {
+            view: EntityId("view:alpha".into()),
+            inputs: Default::default(),
+            clock: Default::default(),
+        };
+
+        // A first run counts the reads the preparation makes.
+        named::prepare(&reads, request())
+            .await
+            .unwrap_or_else(|_| panic!("the preparation answers"));
+        fail_at.store(calls.swap(0, Ordering::SeqCst) - 1, Ordering::SeqCst);
+
+        let (_, page) = named::prepare(&reads, request())
+            .await
+            .unwrap_or_else(|_| panic!("the preparation answers"));
+        assert!(
+            matches!(
+                page.outcome,
+                jojobot_query_api::ViewOutcome::Unreadable(_, MemoryError::StateDeclines(_))
+            ),
+            "a read the State does not serve was told as a refusal of the view"
+        );
+    }
 }

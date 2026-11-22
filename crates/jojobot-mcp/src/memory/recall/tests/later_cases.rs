@@ -1053,6 +1053,73 @@ async fn a_recall_under_a_parent_does_not_name_a_damaged_child_of_another_kind()
     );
 }
 
+/// **A read of a view the State does not serve stops the lookup and is never "no such
+/// view"** (rule 130). The lookup reads the view first; that read answers that the State
+/// does not serve it, and the stop says so instead of offering the views that exist.
+#[tokio::test]
+async fn a_view_the_state_does_not_serve_stops_the_lookup_and_is_not_no_such_view() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (healthy, blind) = healthy_and_down(Down::Nothing);
+    // The first read of the lookup is the view itself: the gate declines that one.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let declining = blind.with_reads(jojobot_domain::log::claims::Reads::new(
+        healthy
+            .reads
+            .claims_lender()
+            .expect("the fake lends a State"),
+        Arc::new(move || match calls.fetch_add(1, Ordering::SeqCst) {
+            0 => Err(MemoryError::StateDeclines("a merged thing".into())),
+            _ => Ok(()),
+        }),
+    ));
+
+    let stopped = declining
+        .asked_by_name("alpha", of_nothing(), jiff::civil::date(2026, 11, 22))
+        .await;
+    assert!(
+        matches!(
+            stopped,
+            Err(ViewStop::Outage(MemoryError::StateDeclines(_)))
+        ),
+        "a view the State does not serve was not stopped as a failed read"
+    );
+}
+
+/// **A walk in along `parent` follows the KEY called parent on records, and not the tree**
+/// (rule 130 for what it may name). `parent` is declared a reference key on vouchers, so
+/// the relation is accepted, and it reaches records whose `parent` field points at the
+/// subject. A child filed under the subject by the tree is not reached, so a call that
+/// asks for what points at the subject along it does not ask for the tree children.
+#[tokio::test]
+async fn a_walk_in_along_parent_follows_the_key_and_not_the_tree() {
+    let memory = Arc::new(InMemoryMemory::seeded());
+    let healthy = handler_over(memory.clone());
+    crate::memory::testing::ensure(&healthy, "project:atlas").await;
+    child_work(&healthy, "sigma", "project:atlas").await;
+    let served = recall_json(
+        &healthy,
+        RecallArgs {
+            subject: Some("project:atlas".into()),
+            follow: Some(FollowArgs {
+                shape: None,
+                relation: Some("parent".into()),
+                direction: Some("in".into()),
+                depth: Some(1),
+                keeping: None,
+                fits_type: None,
+            }),
+            sid: Some(writing_as(&healthy)),
+            ..of_nothing()
+        },
+    )
+    .await;
+    assert_eq!(
+        served["objects"][0]["connected"],
+        serde_json::json!([]),
+        "{served}"
+    );
+}
+
 /// **An outage names its thing as one to retry; damage names it as one a person
 /// repairs.** The same list carries both, and an outage heals itself.
 #[test]
