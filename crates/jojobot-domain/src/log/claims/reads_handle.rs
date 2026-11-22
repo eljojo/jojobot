@@ -396,8 +396,8 @@ impl Reads {
         self.leased_values(kind, None).await?;
         self.at(|state| {
             if !state.declined_among(kind).is_empty() {
-                return Err(MemoryError::Store(
-                    "the State declines a thing in the key selection".into(),
+                return Err(MemoryError::StateDeclines(
+                    "a thing in the key selection".into(),
                 ));
             }
             Ok(state.keys_holding(key, test, kind))
@@ -920,9 +920,8 @@ fn known_among(state: &State, texts: &[&str]) -> Result<Vec<Entity>, MemoryError
         .names_read(&wanted)
         .map(|names| names.known)
         .ok_or_else(|| {
-            MemoryError::Store(
-                "the State declines a numbered address through a merged or archived collection"
-                    .into(),
+            MemoryError::StateDeclines(
+                "a numbered address through a merged or archived collection".into(),
             )
         })
 }
@@ -949,7 +948,5 @@ fn served_object(state: &State, object: &ObjectId, entity: &EntityId) -> Result<
 }
 
 fn declined(entity: &EntityId) -> MemoryError {
-    MemoryError::Store(format!(
-        "the claims State does not serve {entity} yet (a merged thing or a supplied record)"
-    ))
+    MemoryError::StateDeclines(format!("{entity} is a merged thing or a supplied record"))
 }

@@ -74,6 +74,7 @@ memory_refusal_code, MEMORY_REFUSAL_CODES, MemoryError;
     UnreceiptedSettling,
     ReceiptWithoutSettling,
     Store(..),
+    StateDeclines(..),
     StoredDamage { .. },
     Refused(..),
     Conflict,
