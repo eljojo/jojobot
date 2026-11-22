@@ -3391,9 +3391,11 @@ fn parents_of(
 /// a link that leads to it would read as a link to nothing (rule 130), so it is named.
 /// One test serves every link: could this thing have been in this answer? A thing an
 /// object of the answer points at, by its parent, an edge or a field, could. So could
-/// a child of an object of the answer when the call asks for what points at it, by
-/// `follow` in or by a parent. A thing the walk read and the question never reached,
-/// or that a filter left out, could not. A thing already named is not named twice.
+/// a child of the parent a selection names, whether or not that parent is in the
+/// answer, if the kind the selection asks for would keep it. A walk never reaches the
+/// children of an object by the tree, so a damaged child is named for no walk. A thing
+/// the walk read and the question never reached, or that a filter left out, could not
+/// have been. A thing already named is not named twice.
 pub fn unreadable_left_over(
     scans: &BTreeMap<EntityId, MemoryError>,
     parents: &BTreeMap<EntityId, EntityId>,
@@ -3401,39 +3403,26 @@ pub fn unreadable_left_over(
     answer: &[Object],
     query: &GraphQuery,
 ) -> Vec<(EntityId, MemoryError)> {
-    fn gather(object: &Object, pointed: &mut BTreeSet<EntityId>, held: &mut BTreeSet<EntityId>) {
-        held.insert(object.entity.id.clone());
+    fn gather(object: &Object, pointed: &mut BTreeSet<EntityId>) {
         pointed.extend(object.entity.parent.iter().cloned());
         for fact in &object.facts {
             pointed.extend(fact.edge.iter().map(|edge| edge.object.clone()));
             pointed.extend(fact.field_handles());
         }
         for reached in &object.connected {
-            gather(reached, pointed, held);
+            gather(reached, pointed);
         }
     }
-    let (mut pointed, mut held) = (BTreeSet::new(), BTreeSet::new());
+    let mut pointed = BTreeSet::new();
     for object in answer {
-        gather(object, &mut pointed, &mut held);
+        gather(object, &mut pointed);
     }
-    // **A child is reachable by the call's own words, and by nothing wider.** A walk in
-    // along the tree relation reaches the children of what the answer holds. A selection
-    // under a parent reaches that parent's children, whether or not the parent is in the
-    // answer, so long as the kind it asks for would keep them. A walk along an edge shape
-    // or another relation reaches a thing by a record of its own, which an unreadable
-    // thing cannot show, so its parent says nothing of it.
-    let walks_in_by_parent = query.follow.as_ref().is_some_and(|follow| {
-        follow.direction == Some(Direction::In)
-            && matches!(&follow.along, Along::Relation(key) if key == "parent")
-    });
     let selected_parent = query.select.parent.as_ref();
     let kept_by_kind = |id: &EntityId| query.select.kind.is_none_or(|kind| id.kind() == Some(kind));
     scans
         .iter()
         .filter(|(id, _)| {
             pointed.contains(*id)
-                || (walks_in_by_parent
-                    && parents.get(*id).is_some_and(|parent| held.contains(parent)))
                 || (kept_by_kind(id)
                     && selected_parent.is_some_and(|parent| parents.get(*id) == Some(parent)))
         })

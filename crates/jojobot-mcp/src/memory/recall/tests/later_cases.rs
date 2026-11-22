@@ -930,12 +930,12 @@ async fn a_damaged_subject_is_named_once() {
     assert_eq!(unreadable[0]["handle"], "project:atlas", "{served}");
 }
 
-/// **A walk toward the things that point at the subject names a damaged one it
-/// reaches** (rule 130). The same test serves every link: could this thing have been
-/// in this answer? A walk out of the subject does not reach its children, so a damaged
-/// child is not named there; a walk in does, and the child is named once.
+/// **A walk in does not name a damaged tree child** (rule 130). A walk in along `parent`
+/// follows the key of that name on records, and a child filed under the subject by the
+/// tree is not reached, so it could not have been in the answer. Children are named for a
+/// recall with a parent, and only there.
 #[tokio::test]
-async fn a_walk_in_names_a_damaged_child_of_the_subject_once() {
+async fn a_walk_in_does_not_name_a_damaged_tree_child_of_the_subject() {
     let memory = Arc::new(InMemoryMemory::seeded());
     let healthy = handler_over(memory.clone());
     crate::memory::testing::ensure(&healthy, "project:atlas").await;
@@ -959,11 +959,10 @@ async fn a_walk_in_names_a_damaged_child_of_the_subject_once() {
         },
     )
     .await;
-    let unreadable = served["unreadable"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the damaged child is not named: {served}"));
-    assert_eq!(unreadable.len(), 1, "{served}");
-    assert_eq!(unreadable[0]["handle"], "work:sigma", "{served}");
+    assert!(
+        served.get("unreadable").is_none_or(|named| named.is_null()),
+        "a damaged tree child no walk in reaches was named: {served}"
+    );
 }
 
 /// **A recall of the things under a parent names a damaged one once.** The call
