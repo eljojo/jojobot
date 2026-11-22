@@ -139,11 +139,12 @@ async fn a_project_depending_on_a_project_answers_the_ready_view() {
     );
 }
 
-/// "I let the loan expire; does the board still show it as open?" Work holding a
-/// status the instance maps to nothing AND an ending word is finished by the
-/// ending: the board says so and work that waited on it is ready.
+/// "I said I would finish the shed door; I wrote that it ended. Is it done?" Work
+/// is finished by its status alone: an ending word on it changes nothing. The
+/// board says not finished, the work stays ready and what waited on it stays
+/// blocked until its status says done.
 #[tokio::test]
-async fn work_with_an_unmapped_status_and_an_ending_word_is_finished_on_the_board() {
+async fn work_holding_an_ending_word_stays_open_until_its_status_is_done() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("project:the-shed", "The shed").await;
     let piece = |slug: &str, sets: serde_json::Value| {
@@ -152,7 +153,7 @@ async fn work_with_an_unmapped_status_and_an_ending_word_is_finished_on_the_boar
     };
     s.call(
         "add_entity",
-        piece("phi", json!({"status": "parked", "runs_out": "2026-12-01"})),
+        piece("phi", json!({"status": "now", "promised_by": "2026-12-01"})),
     )
     .await;
     s.call(
@@ -160,7 +161,13 @@ async fn work_with_an_unmapped_status_and_an_ending_word_is_finished_on_the_boar
         piece("sigma", json!({"status": "next", "depends_on": "work:phi"})),
     )
     .await;
-    let open = s
+    s.call(
+        "capture",
+        json!({"subject": "work:phi", "content": "said it ended",
+               "provenance": "testimony", "sets": {"ended": "kept"}}),
+    )
+    .await;
+    let board = s
         .call(
             "recall",
             json!({"view": "board", "inputs": {"project": "project:the-shed"}}),
@@ -175,22 +182,28 @@ async fn work_with_an_unmapped_status_and_an_ending_word_is_finished_on_the_boar
             .expect("on the board")["finished"]
             .clone()
     };
-    assert_eq!(finished_of(&open, "work:phi"), false, "{}", open.raw());
-    s.call(
-        "capture",
-        json!({"subject": "work:phi", "content": "let it run out",
-               "provenance": "testimony", "sets": {"ended": "kept"}}),
-    )
-    .await;
-    let after = s
-        .call(
-            "recall",
-            json!({"view": "board", "inputs": {"project": "project:the-shed"}}),
-        )
+    assert_eq!(finished_of(&board, "work:phi"), false, "{}", board.raw());
+    let phi = s
+        .call("recall", json!({"view": "ready", "subject": "work:phi"}))
         .await;
-    assert_eq!(finished_of(&after, "work:phi"), true, "{}", after.raw());
-    let ready = s
+    assert_eq!(phi.json()["objects"][0]["ready"], true, "{}", phi.raw());
+    let sigma = s
         .call("recall", json!({"view": "ready", "subject": "work:sigma"}))
         .await;
-    assert_eq!(ready.json()["objects"][0]["ready"], true, "{}", ready.raw());
+    assert_eq!(
+        sigma.json()["objects"][0]["ready"],
+        false,
+        "{}",
+        sigma.raw()
+    );
+    s.call(
+        "capture",
+        json!({"subject": "work:phi", "content": "done", "provenance": "testimony",
+               "sets": {"status": "done"}}),
+    )
+    .await;
+    let freed = s
+        .call("recall", json!({"view": "ready", "subject": "work:sigma"}))
+        .await;
+    assert_eq!(freed.json()["objects"][0]["ready"], true, "{}", freed.raw());
 }

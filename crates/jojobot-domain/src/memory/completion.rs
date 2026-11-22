@@ -1,8 +1,8 @@
 //! **The one predicate for "finished"** (rule 498).
 //!
-//! Either a status that means done on a kind that holds columns, or an ending
-//! word on a carrier that can end the thing, finishes it. Holding both is met by
-//! whichever is true.
+//! A kind that holds columns (work, project) is finished by its status alone; an
+//! ending word it also holds changes nothing. The ending word finishes only a
+//! kind with no columns (promise, rhythm, thread).
 
 use super::kinds::{self, STATUS};
 use crate::attention::{self, Carrier};
@@ -49,11 +49,10 @@ pub fn completion_with(
     instance: &BTreeMap<String, String>,
     carriers: &[&dyn Carrier],
 ) -> Completion {
-    let ending = attention::ending_held(carriers, fields);
-    if status_met(kind, fields, instance) || ending == Some(true) {
-        return Completion::Met;
-    }
     if kinds::holds_columns(kind) {
+        if status_met(kind, fields, instance) {
+            return Completion::Met;
+        }
         return match fields.get(STATUS) {
             Some(word) if kinds::meaning_of(word, instance).is_none() => {
                 Completion::UnmappedStatus(word.trim().to_string())
@@ -61,8 +60,9 @@ pub fn completion_with(
             _ => Completion::Open,
         };
     }
-    match ending {
-        Some(_) => Completion::Open,
+    match attention::ending_held(carriers, fields) {
+        Some(true) => Completion::Met,
+        Some(false) => Completion::Open,
         None => Completion::Never,
     }
 }

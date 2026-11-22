@@ -108,47 +108,59 @@ fn readiness_reads_the_same_predicate_on_any_kind() {
     );
 }
 
-/// **An ended thing is finished and stops being due, even when its status maps to
-/// nothing**: work holding an unmapped status AND the ending word of its
-/// carrier is met by the ending, the finished filter holds, work that depends on
-/// it is ready, and the due-move clears its derived due day (the written
-/// `runs_out` stays).
+/// **A kind with columns is finished by its status alone.** Work at `now` or at
+/// an unmapped status that also holds the ending word stays open: the finished
+/// filter does not hold, work that depends on it stays blocked, and the due-move
+/// still clears its derived due day (the written `promised_by` stays).
 #[test]
-fn an_ended_thing_with_an_unmapped_status_is_finished_and_stops_being_due() {
+fn work_holding_an_ending_word_is_finished_by_its_status_alone() {
     let none = bag(&[]);
-    let before = bag(&[("status", "parked"), ("runs_out", "2026-12-01")]);
-    let ended = bag(&[
+    let now = bag(&[
+        ("status", "now"),
+        ("promised_by", "2026-12-01"),
+        ("ended", "kept"),
+    ]);
+    let parked = bag(&[
         ("status", "parked"),
         ("runs_out", "2026-12-01"),
         ("ended", "kept"),
     ]);
+    let done = bag(&[("status", "done"), ("ended", "kept")]);
+    assert_eq!(completion("work", &now, &none), Completion::Open);
     assert_eq!(
-        completion("work", &before, &none),
+        completion("work", &parked, &none),
         Completion::UnmappedStatus("parked".into())
     );
-    assert_eq!(completion("work", &ended, &none), Completion::Met);
-    let world = Held(BTreeMap::from([(
-        "work:phi".into(),
-        ("work", ended.clone()),
-    )]));
+    assert_eq!(completion("work", &done, &none), Completion::Met);
+    let world = Held(BTreeMap::from([
+        ("work:phi".into(), ("work", now.clone())),
+        ("work:chi".into(), ("work", parked.clone())),
+    ]));
+    let waiting = [
+        bag(&[("depends_on", "work:phi")]),
+        bag(&[("depends_on", "work:chi")]),
+    ];
     let subject = |fields| filter::Subject {
         kind: "work",
         fields,
         archived: false,
     };
-    assert!(filter::Filter::Finished.holds_in(&subject(&ended), &world));
-    assert!(!filter::Filter::Finished.holds_in(&subject(&before), &world));
-    let needs = bag(&[("depends_on", "work:phi")]);
-    assert!(readiness::is_ready(&subject(&needs), &world));
+    assert!(!filter::Filter::Finished.holds_in(&subject(&now), &world));
+    assert!(!filter::Filter::Finished.holds_in(&subject(&parked), &world));
+    assert!(filter::Filter::Finished.holds_in(&subject(&done), &world));
+    for needs in &waiting {
+        assert!(!readiness::is_ready(&subject(needs), &world), "{needs:?}");
+    }
     let shipped = crate::attention::shipped();
     let carriers: Vec<&dyn crate::attention::Carrier> = shipped.iter().map(AsRef::as_ref).collect();
     let day: jiff::civil::Date = "2026-12-01".parse().expect("a day");
+    let before = bag(&[("status", "parked"), ("runs_out", "2026-12-01")]);
     let moved = crate::attention::moved_due_moment_as(
         "work",
         &carriers,
         Some(day),
         &before,
-        &ended,
+        &parked,
         &none,
         "2026-11-21".parse().expect("a day"),
     );
