@@ -226,9 +226,12 @@ impl DoltMemory {
                         .cloned(),
                 )
             });
+            let name = name.ok_or_else(|| {
+                MemoryError::Store("the renamed thing is not in the State".into())
+            })?;
             let claim = jojobot_domain::memory::rename_reason::claim(
                 to,
-                name.as_deref().unwrap_or_default(),
+                &name,
                 held.as_deref(),
                 reason,
                 date,
