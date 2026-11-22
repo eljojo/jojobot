@@ -38,6 +38,7 @@ pub struct MergeLoop {
 impl From<MergeLoop> for super::MemoryError {
     fn from(looped: MergeLoop) -> Self {
         super::MemoryError::StoredDamage {
+            things: Vec::new(),
             what: looped.to_string(),
         }
     }

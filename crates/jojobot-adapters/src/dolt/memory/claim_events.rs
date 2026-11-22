@@ -364,6 +364,7 @@ impl DoltMemory {
                 Some(next) if visited.insert(next.clone()) => at = next,
                 Some(_) => {
                     return Err(MemoryError::StoredDamage {
+                        things: Vec::new(),
                         what: format!("the merges of {key} loop back on themselves"),
                     });
                 }
@@ -452,6 +453,7 @@ impl DoltMemory {
                 Some(next) if visited.insert(next.clone()) => at = next,
                 Some(_) => {
                     return Err(MemoryError::StoredDamage {
+                        things: Vec::new(),
                         what: format!("the merges of {home}/{local} loop back on themselves"),
                     });
                 }

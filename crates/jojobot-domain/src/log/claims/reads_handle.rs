@@ -836,13 +836,14 @@ fn served_object(state: &State, object: &ObjectId, entity: &EntityId) -> Result<
     if named.is_empty() {
         return Err(declined(entity));
     }
-    let things = named
+    let among = named
         .iter()
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(", ");
     Err(MemoryError::StoredDamage {
-        what: format!("merge events lead back to where they began, among {things}"),
+        what: format!("merge events lead back to where they began, among {among}"),
+        things: named,
     })
 }
 

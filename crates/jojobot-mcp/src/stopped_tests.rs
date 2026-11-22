@@ -46,7 +46,10 @@ fn a_store_failure_is_store_a_refusal_keeps_its_words_and_damage_is_unexplained(
         Stopped::Refused(_)
     ));
     assert!(matches!(
-        Stopped::of_memory(&MemoryError::StoredDamage { what: "x".into() }),
+        Stopped::of_memory(&MemoryError::StoredDamage {
+            what: "x".into(),
+            things: Vec::new()
+        }),
         Stopped::Unexplained
     ));
 }

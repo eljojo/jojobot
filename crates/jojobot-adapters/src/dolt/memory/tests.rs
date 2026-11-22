@@ -1443,7 +1443,7 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
 /// outage's error is not it.
 fn damage_of<T: std::fmt::Debug>(answer: Result<T, MemoryError>, what_it_is: &str) -> String {
     match answer {
-        Err(MemoryError::StoredDamage { what }) => what,
+        Err(MemoryError::StoredDamage { what, .. }) => what,
         other => panic!("{what_it_is}, and is answered as stored damage: {other:?}"),
     }
 }

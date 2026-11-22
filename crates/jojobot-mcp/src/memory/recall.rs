@@ -1335,6 +1335,24 @@ pub(crate) fn unreadable_things_json(unreadable: &[(EntityId, MemoryError)]) -> 
         .into()
 }
 
+/// **The answer for stored damage the reader could name**: the damaged things
+/// under `unreadable`, each with the error, and nothing else. `None` when the
+/// error is no damage or names no thing, so the caller answers it as it
+/// answers any other refusal.
+fn damaged_things_unreadable(error: &MemoryError) -> Option<serde_json::Value> {
+    let MemoryError::StoredDamage { things, .. } = error else {
+        return None;
+    };
+    if things.is_empty() {
+        return None;
+    }
+    let named: Vec<(EntityId, MemoryError)> = things
+        .iter()
+        .map(|thing| (thing.clone(), error.clone()))
+        .collect();
+    Some(serde_json::json!({ "unreadable": unreadable_things_json(&named) }))
+}
+
 /// **One run's history on the wire.** A field comes back as the changes it went
 /// through, oldest first, each with its place in the run's order, what kind of
 /// change it was, when the store made the record and what was kept of it. A
@@ -3417,25 +3435,15 @@ impl Jojobot {
             left_over: walked_left,
         } = match view_run::select(&self.reads, &projected_docs, &query, walk_window).await {
             Ok(answer) => answer,
-            // **Stored damage under the one address a call asked for names that
-            // address's thing under `unreadable`**, the answer a damaged thing gets
-            // when the call selected others beside it (rule 130).
-            Err(damage @ MemoryError::StoredDamage { .. }) => {
-                let asked = args
-                    .history_record
-                    .as_deref()
-                    .and_then(|address| FactAddress::parse(address).ok())
-                    .or_else(|| built_on_address.clone())
-                    .map(|address| address.home)
-                    .or_else(|| args.subject.as_deref().map(|s| EntityId(s.to_string())));
-                return match asked {
-                    Some(home) => json_result(&serde_json::json!({
-                        "unreadable": unreadable_things_json(&[(home, damage)]),
-                    })),
+            // **Stored damage names the damaged things themselves under
+            // `unreadable`**, whichever argument met them: the answer a damaged
+            // thing gets when the call selected others beside it (rule 130).
+            Err(damage) => {
+                return match damaged_things_unreadable(&damage) {
+                    Some(body) => json_result(&body),
                     None => self.recall_declined(through_view(damage)).await,
                 };
             }
-            Err(e) => return self.recall_declined(through_view(e)).await,
         };
         // **A thing whose records cannot be read is named, never the end of the
         // answer** (rule 130): one damaged record must not blind a reader to every
@@ -3687,12 +3695,10 @@ impl Jojobot {
                         }
                         Some(lineage)
                     }
-                    Err(damage @ MemoryError::StoredDamage { .. }) => {
-                        return json_result(&serde_json::json!({
-                            "unreadable": unreadable_things_json(&[(source.home.clone(), damage)]),
-                        }));
-                    }
-                    Err(e) => return memory_declined("recall", e),
+                    Err(e) => match damaged_things_unreadable(&e) {
+                        Some(body) => return json_result(&body),
+                        None => return memory_declined("recall", e),
+                    },
                 }
             }
         };

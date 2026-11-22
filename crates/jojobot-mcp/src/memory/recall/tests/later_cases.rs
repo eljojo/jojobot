@@ -783,6 +783,35 @@ async fn a_recall_over_a_kind_serves_the_readable_things_and_names_the_unreadabl
     );
 }
 
+/// **A key history asked of a damaged thing names that thing under `unreadable`**
+/// (rule 130), with `fix_by: person`: the reader that met the damage names the
+/// things in the loop, and the answer carries nothing else it could have taken for
+/// the thing asked about.
+#[tokio::test]
+async fn a_key_history_of_a_damaged_thing_names_it_as_unreadable() {
+    let memory = Arc::new(InMemoryMemory::seeded());
+    let healthy = handler_over(memory.clone());
+    crate::memory::testing::ensure(&healthy, "project:atlas").await;
+    memory.damage_the_merge_chain_of(&EntityId("project:atlas".into()));
+
+    let served = recall_json(
+        &healthy,
+        RecallArgs {
+            subject: Some("project:atlas".into()),
+            history: Some("status".into()),
+            sid: Some(writing_as(&healthy)),
+            ..of_nothing()
+        },
+    )
+    .await;
+    let unreadable = served["unreadable"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the damage is not named: {served}"));
+    assert_eq!(unreadable.len(), 1, "{served}");
+    assert_eq!(unreadable[0]["handle"], "project:atlas", "{served}");
+    assert_eq!(unreadable[0]["fix_by"], "person", "{served}");
+}
+
 /// 🚨 **A roots question beside a key filter the index decides still asks whether
 /// each parent stands.** The filter keeps the work whose status is `now`, so the
 /// index hands the walk those candidates and no others; a standing project that

@@ -2407,7 +2407,7 @@ fn memory_error_arms(e: MemoryError) -> McpError {
         // **Damage is not an outage.** The store answered and what it holds is
         // wrong; the sentence names the damage and says a person must repair it,
         // and never says to try again.
-        MemoryError::StoredDamage { what } => {
+        MemoryError::StoredDamage { what, .. } => {
             McpError::internal_error(crate::boundary::damaged("this call", &what), None)
         }
         // **A refusal is not an outage** — see the domain's own doc on
@@ -3074,7 +3074,10 @@ pub(crate) mod tests {
     fn stored_damage_names_the_damage_and_never_says_to_try_again() {
         let what = "the merge events in the store lead back to where they began: \
                     person:alpha, person:beta";
-        let damage = memory_error(MemoryError::StoredDamage { what: what.into() });
+        let damage = memory_error(MemoryError::StoredDamage {
+            what: what.into(),
+            things: Vec::new(),
+        });
         assert!(
             damage.message.contains("person:alpha") && damage.message.contains("person:beta"),
             "the damaged things are named: {}",
@@ -3672,6 +3675,7 @@ pub(crate) mod tests {
             (
                 "StoredDamage",
                 MemoryError::StoredDamage {
+                    things: Vec::new(),
                     what: s(
                         "the merge events in the store lead back to where they began: person:alpha, person:beta",
                     ),

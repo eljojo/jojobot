@@ -1232,7 +1232,7 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
         let mut tx = world.store.begin().await.expect("a transaction");
         let walked = DoltMemory::final_survivor(&mut tx, &alpha_key).await;
         assert!(
-            matches!(&walked, Err(jojobot_domain::memory::MemoryError::StoredDamage { what }) if what.contains("loop")),
+            matches!(&walked, Err(jojobot_domain::memory::MemoryError::StoredDamage { what, .. }) if what.contains("loop")),
             "{name}: the walk of the last survivor refuses: {walked:?}"
         );
         let _ = tx.rollback().await;
@@ -1265,7 +1265,7 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
     let mut tx = world.store.begin().await.expect("a transaction");
     let walked = DoltMemory::served_address(&mut tx, &alpha_key, held.local.as_str()).await;
     assert!(
-        matches!(&walked, Err(jojobot_domain::memory::MemoryError::StoredDamage { what }) if what.contains("loop")),
+        matches!(&walked, Err(jojobot_domain::memory::MemoryError::StoredDamage { what, .. }) if what.contains("loop")),
         "the walk of the address refuses: {walked:?}"
     );
     let _ = tx.rollback().await;
@@ -1309,7 +1309,7 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
     .await
     .expect("the walk of a loop of two addresses ends");
     assert!(
-        matches!(&walked, Err(jojobot_domain::memory::MemoryError::StoredDamage { what }) if what.contains("loop")),
+        matches!(&walked, Err(jojobot_domain::memory::MemoryError::StoredDamage { what, .. }) if what.contains("loop")),
         "the walk of a loop of two addresses refuses: {walked:?}"
     );
     let _ = tx.rollback().await;

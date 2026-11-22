@@ -6834,6 +6834,9 @@ pub enum MemoryError {
     StoredDamage {
         /// What is damaged and which things are in it.
         what: String,
+        /// The handles of the damaged things, when the reader knows them apart
+        /// from the sentence. Empty when it names them only in `what`.
+        things: Vec<EntityId>,
     },
     /// **The store was reached and refused the write**: a rule it enforces
     /// itself (a key that would be held twice, a reference to nothing, a

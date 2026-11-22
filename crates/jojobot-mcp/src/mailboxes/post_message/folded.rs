@@ -56,6 +56,7 @@ pub(super) fn follow(addressee: &EntityId, bots: &[Entity]) -> Result<Option<Fol
             && !bots.iter().any(|bot| &bot.id == next)
         {
             return Err(MemoryError::StoredDamage {
+                things: Vec::new(),
                 what: format!("{at} was folded into {next}, which is no bot jojobot holds"),
             });
         }

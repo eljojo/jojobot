@@ -184,7 +184,10 @@ impl Memory for DownMemory {
             {
                 Err(match damage {
                     Cause::Outage => MemoryError::Store("a claim cannot be written".into()),
-                    Cause::Damage(what) => MemoryError::StoredDamage { what: what.into() },
+                    Cause::Damage(what) => MemoryError::StoredDamage {
+                        what: what.into(),
+                        things: Vec::new(),
+                    },
                     Cause::Refusal(what) => MemoryError::Refused(what.into()),
                 })
             }

@@ -1953,6 +1953,7 @@ impl Jojobot {
                         &fact,
                         self.dated(None, args.sid.as_deref()).await?,
                         MemoryError::StoredDamage {
+                            things: Vec::new(),
                             what: "the saved check-in schedule plan cannot be read".to_string(),
                         },
                     );
