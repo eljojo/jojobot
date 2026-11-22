@@ -3368,18 +3368,36 @@ pub fn key_written_at(object: &Object, key: &str) -> Result<Option<jiff::Timesta
         (None, ages) => Ok(ages.as_ref().and_then(|ages| ages.keys.get(key).copied())),
     }
 }
-
-/// **The things whose records could not be read and that no object of the answer
-/// carries**, beside those `take_unreadable` named. A walk reads every thing to find
-/// where it goes, and a thing it could not read is not in the answer to be taken out:
-/// it is named all the same, so a link that leads to it never reads as a link to
-/// nothing (rule 130).
+/// **The things whose records could not be read and that the answer points at**,
+/// beside those `take_unreadable` named. A walk reads every thing to find where it
+/// goes, and a thing it could not read is not in the answer to be taken out: a link
+/// that leads to it would read as a link to nothing (rule 130), so it is named. Only
+/// a thing an object of the answer points at is named, by its parent, an edge or a
+/// field that links to it. A thing the walk read and the question never reached, or
+/// that a filter left out, is not the answer's to name. A thing already named is not
+/// named twice.
 pub fn unreadable_left_over(
     scans: &BTreeMap<EntityId, MemoryError>,
     named: &[(EntityId, MemoryError)],
+    answer: &[Object],
 ) -> Vec<(EntityId, MemoryError)> {
+    fn pointed_at(object: &Object, into: &mut BTreeSet<EntityId>) {
+        into.extend(object.entity.parent.iter().cloned());
+        for fact in &object.facts {
+            into.extend(fact.edge.iter().map(|edge| edge.object.clone()));
+            into.extend(fact.field_handles());
+        }
+        for reached in &object.connected {
+            pointed_at(reached, into);
+        }
+    }
+    let mut pointed = BTreeSet::new();
+    for object in answer {
+        pointed_at(object, &mut pointed);
+    }
     scans
         .iter()
+        .filter(|(id, _)| pointed.contains(*id))
         .filter(|(id, _)| !named.iter().any(|(taken, _)| taken == *id))
         .map(|(id, error)| (id.clone(), error.clone()))
         .collect()

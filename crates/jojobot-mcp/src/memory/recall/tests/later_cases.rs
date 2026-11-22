@@ -859,6 +859,77 @@ async fn a_walk_that_reaches_a_damaged_thing_names_it_as_unreadable() {
     assert_eq!(unreadable[0]["fix_by"], "person", "{served}");
 }
 
+/// **A walk names only the damaged things its answer points at** (rule 130). It
+/// reads every thing to find where it goes, so a damaged thing the question never
+/// reached is read too; the answer has nothing to say of it, and naming it would
+/// tell a caller of damage that is no part of what they asked.
+#[tokio::test]
+async fn a_walk_does_not_name_a_damaged_thing_its_answer_never_points_at() {
+    let memory = Arc::new(InMemoryMemory::seeded());
+    let healthy = handler_over(memory.clone());
+    crate::memory::testing::ensure(&healthy, "project:atlas").await;
+    child_work(&healthy, "sigma", "project:atlas").await;
+    child_work(&healthy, "omega", "project:atlas").await;
+    memory.damage_the_merge_chain_of(&EntityId("work:omega".into()));
+
+    let served = recall_json(
+        &healthy,
+        RecallArgs {
+            subject: Some("work:sigma".into()),
+            follow: Some(FollowArgs {
+                shape: None,
+                relation: Some("parent".into()),
+                direction: None,
+                depth: Some(1),
+                keeping: None,
+                fits_type: None,
+            }),
+            sid: Some(writing_as(&healthy)),
+            ..of_nothing()
+        },
+    )
+    .await;
+    assert!(
+        served.get("unreadable").is_none_or(|named| named.is_null()),
+        "a damaged sibling the answer does not point at was named: {served}"
+    );
+}
+
+/// **A damaged thing the answer serves as its subject is named once.** The walk
+/// reads it and its read fails, the answer takes it out and names it, and the naming
+/// of what the answer points at does not name it again.
+#[tokio::test]
+async fn a_damaged_subject_is_named_once() {
+    let memory = Arc::new(InMemoryMemory::seeded());
+    let healthy = handler_over(memory.clone());
+    crate::memory::testing::ensure(&healthy, "project:atlas").await;
+    child_work(&healthy, "sigma", "project:atlas").await;
+    memory.damage_the_merge_chain_of(&EntityId("project:atlas".into()));
+
+    let served = recall_json(
+        &healthy,
+        RecallArgs {
+            subject: Some("project:atlas".into()),
+            follow: Some(FollowArgs {
+                shape: None,
+                relation: Some("parent".into()),
+                direction: None,
+                depth: Some(1),
+                keeping: None,
+                fits_type: None,
+            }),
+            sid: Some(writing_as(&healthy)),
+            ..of_nothing()
+        },
+    )
+    .await;
+    let unreadable = served["unreadable"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the damage is not named: {served}"));
+    assert_eq!(unreadable.len(), 1, "{served}");
+    assert_eq!(unreadable[0]["handle"], "project:atlas", "{served}");
+}
+
 /// **An outage names its thing as one to retry; damage names it as one a person
 /// repairs.** The same list carries both, and an outage heals itself.
 #[test]

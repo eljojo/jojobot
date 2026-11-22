@@ -3453,7 +3453,11 @@ impl Jojobot {
         // answer** (rule 130): one damaged record must not blind a reader to every
         // other thing the question selected, nor to which one is broken.
         let mut unreadable = graph::take_unreadable(&mut found, &unreadable_scans);
-        unreadable.extend(graph::unreadable_left_over(&unreadable_scans, &unreadable));
+        unreadable.extend(graph::unreadable_left_over(
+            &unreadable_scans,
+            &unreadable,
+            &found,
+        ));
         // The runs the walk was not shown, counted with the ones it withheld, on a
         // browse of runs and never when a subject is named.
         let withheld = if browses_runs {
