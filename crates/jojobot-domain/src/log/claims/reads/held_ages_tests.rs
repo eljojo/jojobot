@@ -366,3 +366,81 @@ fn a_merge_holds_the_newest_change_of_a_claim_revised_after_its_last_write() {
         "the folded thing's revised claim is the survivor's newest change"
     );
 }
+
+/// **A merge is a change to the survivor, in the one value both readers take.**
+/// The review queue asks `review::is_unreviewed` of a thing's ages, and the held
+/// version of an entity is `Version::Entity { own: ages.newest }` read from the
+/// same ages (`jojobot-mcp/src/held.rs`), so asking the State for the ages answers
+/// both: a survivor defrag had reviewed is listed again, and its version moved to
+/// the merge's moment. The events are what a merge writes, in its order: the
+/// account claim homed on the survivor, then the merge event. **Paired**: a
+/// reviewed thing nobody merged into keeps its ages.
+#[test]
+fn a_merge_puts_a_reviewed_survivor_back_in_the_queue_and_moves_its_held_version() {
+    let mut state = two_things();
+    apply_at(
+        &mut state,
+        1,
+        ClaimEvent::ObjectCreated {
+            object: object("k3"),
+            body: body("person", "person:gamma"),
+        },
+    );
+    apply_at(
+        &mut state,
+        1,
+        ClaimEvent::AddressBound {
+            object: object("k3"),
+            address: "person:gamma".to_string(),
+        },
+    );
+    for (day, home, record_id) in [(5, "k1", "k1/r1"), (5, "k3", "k3/r1")] {
+        apply_at(
+            &mut state,
+            day,
+            created(record_id, claim("f2", home, "reviewed", 1)),
+        );
+        apply_at(
+            &mut state,
+            day,
+            write(record_id, home, review::DEFRAGGED_AT, 1, "2026-04-05"),
+        );
+    }
+    apply_at(&mut state, 3, created("k2/r1", claim("f1", "k2", "b", 1)));
+    let ages = |state: &State, id: &str| state.field_ages_of(&object(id), &[]);
+    let before = ages(&state, "k1");
+    assert!(!review::is_unreviewed(&before), "reviewed: {before:?}");
+    assert_eq!(before.newest, Some(at(5)));
+
+    apply_at(
+        &mut state,
+        10,
+        created("k1/r9", claim("f9", "k1", "merged k2 into k1", 1)),
+    );
+    apply_at(
+        &mut state,
+        10,
+        ClaimEvent::ObjectsMerged {
+            folded: object("k2"),
+            survivor: object("k1"),
+            records: Vec::new(),
+            writes: Vec::new(),
+        },
+    );
+    let after = ages(&state, "k1");
+    assert!(
+        review::is_unreviewed(&after),
+        "the survivor waits for defrag again: {after:?}"
+    );
+    assert_eq!(
+        after.newest,
+        Some(at(10)),
+        "the version a session holds moved to the merge: {after:?}"
+    );
+    let kept = ages(&state, "k3");
+    assert!(
+        !review::is_unreviewed(&kept),
+        "nobody merged into it: {kept:?}"
+    );
+    assert_eq!(kept.newest, Some(at(5)));
+}
