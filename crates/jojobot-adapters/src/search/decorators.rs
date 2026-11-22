@@ -53,6 +53,10 @@ pub struct IndexedMemory {
     /// Shared with the lender behind `reads`: while on, the State cannot answer.
     #[cfg(test)]
     blind: Arc<std::sync::atomic::AtomicBool>,
+    /// The document the next re-read of a thing is handed instead of the State's, for
+    /// a case about what the write path does with a document the State cannot make.
+    #[cfg(test)]
+    planted: Arc<std::sync::Mutex<Option<DocScan>>>,
     index: Arc<FullTextIndex>,
     /// **The one owner of the copy of this index that the writer delivers to.**
     /// Shared by every clone, so the copy is dropped with the last of them.
@@ -118,6 +122,8 @@ impl IndexedMemory {
             reads,
             #[cfg(test)]
             blind,
+            #[cfg(test)]
+            planted: Arc::new(std::sync::Mutex::new(None)),
             delivery: Arc::new(std::sync::OnceLock::new()),
             #[cfg(any(test, feature = "testing"))]
             state: None,
@@ -260,7 +266,7 @@ impl IndexedMemory {
     /// the id its postings were stored under, which is the store's, not the
     /// handle (see [`FullTextIndex::forget`]).
     pub(crate) async fn reindex(&self, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
-        match self.reads.scan_entity(entity).await? {
+        match self.read_doc(entity).await? {
             Some(scan) => {
                 let history = self.earlier_wordings(entity).await?;
                 self.index.ingest_doc(&scan, &history)?;
@@ -269,6 +275,21 @@ impl IndexedMemory {
             }
             None => self.index.forget(entity).map(|()| None),
         }
+    }
+
+    /// One thing's document as a reader is served it.
+    async fn read_doc(&self, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
+        #[cfg(test)]
+        if let Some(doc) = self.planted.lock().expect("planted lock").take() {
+            return Ok(Some(doc));
+        }
+        self.reads.scan_entity(entity).await
+    }
+
+    /// **Hand the next re-read of a thing this document**, whatever the State holds.
+    #[cfg(test)]
+    pub(crate) fn plant_next_read(&self, doc: DocScan) {
+        *self.planted.lock().expect("planted lock") = Some(doc);
     }
 
     /// Refresh the projection for a document a **committed** write just changed.

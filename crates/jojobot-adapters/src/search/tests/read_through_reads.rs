@@ -556,3 +556,133 @@ async fn a_scan_counts_and_logs_a_row_about_another_entity() {
         1
     );
 }
+
+/// **A write re-reads its doc and counts the subjects it finds**, as the fill does:
+/// one naming no entity, and one naming another that exists. The write goes through
+/// the subscriber, so a re-read that dropped the report goes quiet for as long as
+/// the server stays up — exactly the window in which a damaged page does its harm.
+/// The State serves no such page, so the re-read is handed one.
+#[tokio::test]
+async fn a_write_re_reads_its_doc_and_counts_the_subjects_it_finds() {
+    let logged = log_sink();
+    const DOC: &str = "outline-uuid-w4r1t3";
+    let (_fake, store) = an_index_over_one_page().await;
+    let kappa = EntityId::person("person:kappa");
+    store
+        .add_entity(NewEntity::new(kappa.clone(), "Kappa", "user-named"))
+        .await
+        .expect("adds")
+        .written()
+        .expect("lands");
+
+    store.plant_next_read(scan(
+        DOC,
+        Some(entity("person:alpha", "Alpha")),
+        "",
+        vec![
+            Fact {
+                subject: EntityId::person("person:iota"),
+                ..fact(
+                    "person:alpha",
+                    "f1",
+                    "subject cell retyped by hand",
+                    date(2026, 1, 1),
+                )
+            },
+            Fact {
+                subject: kappa,
+                ..fact(
+                    "person:alpha",
+                    "f2",
+                    "subject cell retyped onto a live handle",
+                    date(2026, 1, 1),
+                )
+            },
+        ],
+    ));
+    store
+        .capture(a_ferret())
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("lands");
+
+    // Per LINE, not per buffer: the sink is process-wide and append-only, so a
+    // substring match would happily find another test's event.
+    let text = logged.text();
+    let own_doc = format!("doc={DOC}");
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| line.split_whitespace().any(|word| word == own_doc))
+        .collect();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("person:iota") && l.contains("no known entity")),
+        "the write path must count the orphan subject: {text}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("person:kappa")
+                && l.contains("about a different entity that exists")),
+        "…and the foreign one, not only the orphans: {text}"
+    );
+}
+
+/// **The answer never claims to be complete after a fill that could not read the
+/// State.** Rule 130: a wrong answer is a defect, and a wrong answer that vouches
+/// for itself is worse. A change of unknown reach reaches a filled index, which
+/// reads the corpus again and cannot: the answers still come (degrade, don't
+/// error) and say they hold an older version, until a fill reads the State.
+#[tokio::test]
+async fn coverage_stops_claiming_loaded_when_a_fill_cannot_reach_the_state() {
+    let (_fake, store) = an_index_over_one_page().await;
+    assert_eq!(
+        store.memory_coverage_via_port(),
+        Coverage::Loaded,
+        "a fill that just succeeded is complete coverage"
+    );
+
+    store.blind_reads(true);
+    crate::writer::publish::Subscriber::changed(
+        store.as_ref(),
+        &[crate::writer::publish::Change::Things {
+            touched: Vec::new(),
+            names_changed: true,
+            generation: None,
+        }],
+    )
+    .await;
+
+    assert_eq!(
+        store.memory_coverage_via_port(),
+        Coverage::Partial(Behind::Stale),
+        "the index could not read the State, so it holds an older version"
+    );
+    assert_eq!(
+        store
+            .search_via_port(&SearchQuery::text("person:alpha"))
+            .await
+            .expect("search ok")
+            .len(),
+        1,
+        "degrade, don't error: the last good fill still answers"
+    );
+
+    store.blind_reads(false);
+    assert_eq!(
+        store
+            .search_via_port(&SearchQuery::text("person:alpha"))
+            .await
+            .expect("search ok")
+            .len(),
+        1,
+        "the entity is still there and still served"
+    );
+    assert_eq!(
+        store.memory_coverage_via_port(),
+        Coverage::Loaded,
+        "the search that could reach the State made the fill, so the hedge is gone"
+    );
+}
