@@ -348,9 +348,10 @@ async fn the_record_and_the_fold_link_by_the_marks_and_not_by_the_words() {
         &holder,
         &alpha,
         &beta,
+        false,
     )
     .await;
-    readers::assert_links(folded.clone(), &holder, &alpha, &beta).await;
+    readers::assert_links(folded.clone(), &holder, &alpha, &beta, false).await;
     for fields in [
         vec![
             Field::listing("labels", ValueType::Reference),
@@ -377,10 +378,10 @@ async fn the_record_and_the_fold_link_by_the_marks_and_not_by_the_words() {
             std::sync::Arc::new(store_memory.clone()) as std::sync::Arc<dyn Memory>,
             folded.clone(),
         ] {
-            readers::assert_links(layer, &holder, &alpha, &beta).await;
+            readers::assert_links(layer, &holder, &alpha, &beta, false).await;
         }
         folded.rebuild().await.unwrap();
-        readers::assert_links(folded.clone(), &holder, &alpha, &beta).await;
+        readers::assert_links(folded.clone(), &holder, &alpha, &beta, false).await;
         assert_eq!(stored(&pool, &holder_badge, "legacy").await, legacy_raw);
     }
 }

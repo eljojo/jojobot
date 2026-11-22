@@ -122,6 +122,9 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
         IndexedMemory::with_writer(Arc::new(Mentioning::new(folded.clone())), folded.writer())
             .expect("the search index opens"),
     );
+    // The boot opens the ledgers before it fills the fold; the index reads the State
+    // they hold.
+    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
     folded.rebuild().await.expect("the fold loads");
     indexed.rebuild().await.expect("the boot scan reads");
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);

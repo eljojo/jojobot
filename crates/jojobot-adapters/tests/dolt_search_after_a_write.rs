@@ -168,6 +168,7 @@ async fn a_search_after_a_write_costs_what_a_search_after_none_costs() {
         IndexedMemory::new(Arc::new(DoltMemory::open(pool.clone()).journaled()))
             .expect("the search index opens"),
     );
+    jojobot_adapters::testing::open_seam(&indexed.writer(), &pool).await;
     indexed.state().rebuild().await.expect("the fold loads");
     indexed.rebuild().await.expect("the boot scan reads");
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
@@ -254,6 +255,7 @@ async fn a_search_while_the_memory_rail_is_uncertain_says_the_answer_may_be_behi
         IndexedMemory::new(Arc::new(DoltMemory::open(pool.clone()).journaled()))
             .expect("the search index opens"),
     );
+    jojobot_adapters::testing::open_seam(&indexed.writer(), &pool).await;
     indexed.state().rebuild().await.expect("the fold loads");
     indexed.rebuild().await.expect("the boot scan reads");
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);

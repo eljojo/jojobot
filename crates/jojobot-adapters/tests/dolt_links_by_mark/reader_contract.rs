@@ -59,7 +59,7 @@ async fn unmarked_person_alpha_links_nowhere_in_the_fake_after_rename_and_reuse(
         )
         .await
         .unwrap();
-    readers::assert_links(memory.clone(), &holder, &plain, &marked).await;
+    readers::assert_links(memory.clone(), &holder, &plain, &marked, true).await;
     memory
         .rename_entity(
             &plain,
@@ -97,10 +97,10 @@ async fn unmarked_person_alpha_links_nowhere_in_the_fake_after_rename_and_reuse(
         .into_iter()
         .find_map(|fact| fact.fields.get("legacy").cloned());
     assert_eq!(legacy, Some(format!("pantry, {plain}, {marked}")));
-    readers::assert_links(memory.clone(), &holder, &plain, &marked).await;
+    readers::assert_links(memory.clone(), &holder, &plain, &marked, true).await;
     let folded = Arc::new(Folded::new(memory));
     folded.rebuild().await.unwrap();
-    readers::assert_links(folded, &holder, &plain, &marked).await;
+    readers::assert_links(folded, &holder, &plain, &marked, true).await;
 }
 
 /// An older negative decision survives declarations, every reader and a real
@@ -208,10 +208,10 @@ async fn unmarked_person_alpha_links_nowhere_before_and_after_a_store_restart() 
             "person:alpha"
         );
         assert_eq!(stored(&pool, &holder_badge, "legacy").await, legacy);
-        readers::assert_links(Arc::new(memory.clone()), &holder, &plain, &marked).await;
+        readers::assert_links(Arc::new(memory.clone()), &holder, &plain, &marked, false).await;
         let folded = Arc::new(Folded::new(Arc::new(memory.clone())));
         folded.rebuild().await.unwrap();
-        readers::assert_links(folded, &holder, &plain, &marked).await;
+        readers::assert_links(folded, &holder, &plain, &marked, false).await;
     }
     pool.close().await;
     store.stop().await;

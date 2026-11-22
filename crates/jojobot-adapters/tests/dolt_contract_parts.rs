@@ -198,6 +198,9 @@ async fn indexed_contract_part(part: usize) {
         );
         // The fold holds its image and no half refreshes before an answer, so a
         // part reads what the writer's delivery left in the index.
+        // The index reads the claims State, which the writer holds once its ledgers
+        // are open over this store.
+        jojobot_adapters::testing::open_seam(&indexed.writer(), &pool).await;
         indexed.state().rebuild().await.expect("the fold loads");
         indexed.rebuild().await.expect("the boot scan reads");
         memory::run_part_searchable(

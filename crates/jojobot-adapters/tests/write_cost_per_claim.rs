@@ -217,6 +217,9 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
             .knowing(supplied),
     );
     let folded = Arc::new(Folded::new(provisioned));
+    // The index reads the claims State, which the writer holds once its ledgers are
+    // open, as the boot opens them before the fill.
+    jojobot_adapters::testing::open_seam(&folded.writer(), &counter).await;
     folded.rebuild().await.expect("the image fills");
     let indexed = Arc::new(
         IndexedMemory::with_writer(Arc::new(Mentioning::new(folded.clone())), folded.writer())

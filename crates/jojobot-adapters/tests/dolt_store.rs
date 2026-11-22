@@ -734,13 +734,16 @@ async fn an_alias_survives_a_rename_and_a_search_still_finds_it_by_nickname() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
+    // The index shares the fold's writer, which holds the State it reads, as the
+    // server wires it.
+    let folded = Arc::new(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let indexed = Arc::new(
-        IndexedMemory::new(Arc::new(
-            jojobot_adapters::testing::TestStore::open(&pool)
-                .await
-                .into_folded(),
-        ))
-        .expect("the search index opens"),
+        IndexedMemory::with_writer(folded.clone(), folded.writer())
+            .expect("the search index opens"),
     );
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 

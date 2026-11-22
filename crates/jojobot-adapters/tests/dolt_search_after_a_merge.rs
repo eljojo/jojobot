@@ -34,6 +34,7 @@ async fn a_claim_of_the_folded_thing_is_found_under_the_survivor_in_the_real_sto
         IndexedMemory::new(Arc::new(DoltMemory::open(pool.clone()).journaled()))
             .expect("the search index opens"),
     );
+    jojobot_adapters::testing::open_seam(&indexed.writer(), &pool).await;
     indexed.rebuild().await.expect("the boot scan reads");
     contract::a_claim_of_the_folded_thing_is_found_under_the_survivor_after_a_fold(
         &*indexed.state(),

@@ -10,6 +10,7 @@ pub(super) async fn assert_links(
     holder: &EntityId,
     plain: &EntityId,
     marked: &EntityId,
+    search: bool,
 ) {
     let claims = memory.recall(holder).await.unwrap();
     let linked: Vec<_> = claims
@@ -61,49 +62,53 @@ pub(super) async fn assert_links(
         }
     );
 
-    let indexed = Arc::new(IndexedMemory::new(memory.clone()).unwrap());
-    indexed.rebuild().await.unwrap();
-    let search = Retrieval::new(indexed.index(), vec![indexed]);
-    for claim in &linked {
+    // **The index reads the claims State**, which holds no legacy row: a store of
+    // legacy rows is asked of the store alone.
+    if search {
+        let indexed = Arc::new(IndexedMemory::new(memory.clone()).unwrap());
+        indexed.rebuild().await.unwrap();
+        let search = Retrieval::new(indexed.index(), vec![indexed]);
+        for claim in &linked {
+            let hits = search
+                .search(&SearchQuery {
+                    text: Some(claim.content.clone()),
+                    subject: Some(holder.clone()),
+                    edge: Some(EdgeFilter {
+                        shape: None,
+                        object: marked.clone(),
+                    }),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let facts: Vec<_> = hits
+                .iter()
+                .filter_map(|hit| match hit {
+                    Hit::Fact { fact, .. } => Some(fact),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                facts.iter().map(|fact| fact.address()).collect::<Vec<_>>(),
+                vec![claim.address()]
+            );
+            assert_eq!(facts[0].field_handles(), vec![marked.clone()]);
+        }
         let hits = search
             .search(&SearchQuery {
-                text: Some(claim.content.clone()),
-                subject: Some(holder.clone()),
                 edge: Some(EdgeFilter {
                     shape: None,
-                    object: marked.clone(),
+                    object: plain.clone(),
                 }),
                 ..Default::default()
             })
             .await
             .unwrap();
-        let facts: Vec<_> = hits
-            .iter()
-            .filter_map(|hit| match hit {
-                Hit::Fact { fact, .. } => Some(fact),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            facts.iter().map(|fact| fact.address()).collect::<Vec<_>>(),
-            vec![claim.address()]
+        assert!(
+            hits.is_empty(),
+            "unmarked words draw no search posting: {hits:?}"
         );
-        assert_eq!(facts[0].field_handles(), vec![marked.clone()]);
     }
-    let hits = search
-        .search(&SearchQuery {
-            edge: Some(EdgeFilter {
-                shape: None,
-                object: plain.clone(),
-            }),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    assert!(
-        hits.is_empty(),
-        "unmarked words draw no search posting: {hits:?}"
-    );
 
     let mut paths = vec![(Along::AnyEdge, true)];
     for key in ["labels", "legacy", "owner_of"] {
@@ -217,7 +222,7 @@ async fn link_rule_leftovers_search_and_walk_read_marked_own_and_held_fields() {
             ),
         ],
     );
-    assert_links(memory.clone(), &holder, &plain, &marked).await;
+    assert_links(memory.clone(), &holder, &plain, &marked, true).await;
     for fields in [
         vec![
             Field::listing("labels", ValueType::Reference),
@@ -239,11 +244,11 @@ async fn link_rule_leftovers_search_and_walk_read_marked_own_and_held_fields() {
             .declare_type(DeclaredType::new("contract-legacy-links", fields), None)
             .await
             .unwrap();
-        assert_links(memory.clone(), &holder, &plain, &marked).await;
+        assert_links(memory.clone(), &holder, &plain, &marked, true).await;
         let folded = Arc::new(jojobot_adapters::fold::Folded::new(memory.clone()));
         folded.rebuild().await.unwrap();
-        assert_links(folded.clone(), &holder, &plain, &marked).await;
+        assert_links(folded.clone(), &holder, &plain, &marked, true).await;
         folded.rebuild().await.unwrap();
-        assert_links(folded, &holder, &plain, &marked).await;
+        assert_links(folded, &holder, &plain, &marked, true).await;
     }
 }
