@@ -3369,6 +3369,22 @@ pub fn key_written_at(object: &Object, key: &str) -> Result<Option<jiff::Timesta
     }
 }
 
+/// **The things whose records could not be read and that no object of the answer
+/// carries**, beside those `take_unreadable` named. A walk reads every thing to find
+/// where it goes, and a thing it could not read is not in the answer to be taken out:
+/// it is named all the same, so a link that leads to it never reads as a link to
+/// nothing (rule 130).
+pub fn unreadable_left_over(
+    scans: &BTreeMap<EntityId, MemoryError>,
+    named: &[(EntityId, MemoryError)],
+) -> Vec<(EntityId, MemoryError)> {
+    scans
+        .iter()
+        .filter(|(id, _)| !named.iter().any(|(taken, _)| taken == *id))
+        .map(|(id, error)| (id.clone(), error.clone()))
+        .collect()
+}
+
 /// **Take out of an answer the things whose records could not be read**, and say
 /// which they were and why, so a reader serves the rest and names the damage
 /// instead of failing whole. A thing is unreadable when its document scan failed

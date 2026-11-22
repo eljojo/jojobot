@@ -783,6 +783,45 @@ async fn a_recall_over_a_kind_serves_the_readable_things_and_names_the_unreadabl
     );
 }
 
+/// **Damage names the damaged thing, never the thing the call asked about**
+/// (rule 130). A walk from the healthy `work:sigma` reaches its project,
+/// `project:atlas`, whose merge chain is damaged, and a key history is asked of
+/// every object it reaches: the answer names `project:atlas` under `unreadable`
+/// with `fix_by: person`, whatever else the answer serves.
+#[tokio::test]
+async fn damage_met_in_a_walk_names_the_damaged_thing_not_the_subject() {
+    let memory = Arc::new(InMemoryMemory::seeded());
+    let healthy = handler_over(memory.clone());
+    crate::memory::testing::ensure(&healthy, "project:atlas").await;
+    child_work(&healthy, "sigma", "project:atlas").await;
+    memory.damage_the_merge_chain_of(&EntityId("project:atlas".into()));
+
+    let served = recall_json(
+        &healthy,
+        RecallArgs {
+            subject: Some("work:sigma".into()),
+            history: Some("status".into()),
+            follow: Some(FollowArgs {
+                shape: None,
+                relation: Some("parent".into()),
+                direction: None,
+                depth: Some(1),
+                keeping: None,
+                fits_type: None,
+            }),
+            sid: Some(writing_as(&healthy)),
+            ..of_nothing()
+        },
+    )
+    .await;
+    let unreadable = served["unreadable"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the damage is not named: {served}"));
+    assert_eq!(unreadable.len(), 1, "{served}");
+    assert_eq!(unreadable[0]["handle"], "project:atlas", "{served}");
+    assert_eq!(unreadable[0]["fix_by"], "person", "{served}");
+}
+
 /// **A key history asked of a damaged thing names that thing under `unreadable`**
 /// (rule 130), with `fix_by: person`: the reader that met the damage names the
 /// things in the loop, and the answer carries nothing else it could have taken for
