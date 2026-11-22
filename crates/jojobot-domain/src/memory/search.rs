@@ -25,7 +25,6 @@
 //! This module is pure vocabulary — no tantivy, no I/O. The index that satisfies
 //! [`Search`] lives in the adapters.
 
-use std::collections::HashSet;
 
 use super::{
     Edge, EdgeShape, Entity, EntityId, EntityKind, Fact, FactAddress, FactStatus, MemoryError,
@@ -82,63 +81,6 @@ pub struct DocScan {
     /// no merge event**, so the thing cannot serve them. They are named, never
     /// dropped without a word. Empty on every thing nobody merged into.
     pub unmapped: Vec<crate::memory::unmapped::UnmappedClaim>,
-}
-
-/// The subjects in `doc`'s table that name **no known entity** — the split-brain
-/// tell, deduped and in first-seen order.
-///
-/// A row is legitimately homed in its doc and legitimately about another entity;
-/// what is never legitimate is a subject cell naming something that does not
-/// exist. That is a hand edit gone wrong, and it stays invisible otherwise:
-/// the row stays reachable through its home (so nothing breaks) while
-/// quietly projecting onto a handle no other read would ever agree on.
-///
-/// Counting is all this does. **A scan must never hard-fail on one, and must
-/// never drop it** — the row is a fact somebody wrote. Surfacing the quarantine
-/// to the caller is later work; being able to see it in a log is the floor.
-pub fn orphan_subjects(doc: &DocScan, known: &HashSet<EntityId>) -> Vec<EntityId> {
-    let mut seen = HashSet::new();
-    doc.facts
-        .iter()
-        .map(|f| &f.subject)
-        .filter(|s| !known.contains(*s))
-        .filter(|s| seen.insert((*s).clone()))
-        .cloned()
-        .collect()
-}
-
-/// The subjects in `doc`'s table that name **a different entity that exists** —
-/// the doc's declared id and its own rows disagreeing, deduped and in first-seen
-/// order.
-///
-/// This is the split-brain tell in its commoner disguise. [`orphan_subjects`]
-/// only fires when a subject names *nothing*; a hand edit that retypes the cell
-/// into another live handle leaves every read working — the row answers to one
-/// id and lives under another, and the entity ends up readable under one and
-/// writable under the other. Unlike an orphan, this **can be perfectly
-/// legitimate**: a fact about one entity is often written on another's page. So
-/// it is a signal, not a fault — counted, said out loud, and nothing more.
-///
-/// A doc that declares no entity has no id for its rows to disagree with.
-pub fn foreign_subjects(doc: &DocScan, known: &HashSet<EntityId>) -> Vec<EntityId> {
-    let Some(home) = doc.entity.as_ref().map(|e| &e.id) else {
-        return Vec::new();
-    };
-    let mut seen = HashSet::new();
-    doc.facts
-        .iter()
-        .map(|f| &f.subject)
-        .filter(|s| *s != home && known.contains(*s))
-        .filter(|s| seen.insert((*s).clone()))
-        .cloned()
-        .collect()
-}
-
-/// Every entity a scan declares — the set [`orphan_subjects`] checks against.
-pub fn known_entities(scan: &[DocScan]) -> HashSet<EntityId> {
-    scan.iter()
-        .filter_map(|d| d.entity.as_ref().map(|e| e.id.clone()))
-        .collect()
 }
 
 /// Match facts by the edge they draw. `shape: None` means **any** shape pointing
@@ -480,7 +422,7 @@ impl SearchQuery {
 /// call to learn whether that is Homer Simpson, and a third to learn he is also Max Power.
 ///
 /// `name` is `None` when the handle resolves to no entity the index holds. That
-/// is the orphan case ([`orphan_subjects`]) and it is left visibly empty rather
+/// is the orphan case and it is left visibly empty rather
 /// than filled with the handle: a missing name is a fact about the store, and
 /// papering over it is how the split brain stayed invisible in the first place.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -973,198 +915,6 @@ mod tests {
             ..Default::default()
         };
         assert!(open.validate().is_ok());
-    }
-
-    /// A subject naming an entity nobody declares is counted; one naming a real
-    /// entity — this doc's own, or another doc's — is not. The row is never
-    /// dropped and never fails the scan: it is a fact somebody wrote, and the
-    /// point is only that it stops being invisible.
-    #[test]
-    fn a_subject_that_names_no_known_entity_is_counted_once() {
-        // **This case runs in a booted process.** It parses a handle and asserts
-        // about something else, so the set is setup — and setup comes from
-        // standing a store up, filled from what that store holds.
-        let _booted = crate::memory::testing::InMemoryMemory::booted();
-        use crate::memory::{Boot, FactId};
-        use jiff::civil::date;
-
-        let entity = |id: &str| Entity {
-            folded_names: Vec::new(),
-            id: EntityId(id.into()),
-            kind: EntityId(id.into())
-                .kind()
-                .expect("test ids are well-formed"),
-            name: String::new(),
-            aliases: Vec::new(),
-            source: "test".into(),
-            crm: None,
-            parent: None,
-            boot: Boot::OnDemand,
-            merged_into: None,
-            badge: None,
-            archived: None,
-        };
-        let row = |id: &str, subject: &str| Fact {
-            app_stamp: None,
-            written_by_another: false,
-            sets: Default::default(),
-            reaching: Default::default(),
-            field_links: Default::default(),
-            id: FactId(id.into()),
-            home: EntityId::person("person:alpha"),
-            subject: EntityId(subject.into()),
-            content: "a claim".into(),
-            details: None,
-            provenance: Provenance::Inference,
-            standing: Standing::Open,
-            status: FactStatus::Active,
-            recorded_at: date(2026, 7, 1),
-            happened_at: None,
-            happened_through: None,
-            edge: None,
-            fields: Default::default(),
-            refs: Vec::new(),
-            derived_from: None,
-            stands_for: Vec::new(),
-            inserted_at: None,
-            stale_after: None,
-            receipt: None,
-        };
-
-        let doc = DocScan {
-            doc_id: "doc-1".into(),
-            title: "Alpha".into(),
-            prose: String::new(),
-            entity: Some(entity("person:alpha")),
-            facts: vec![
-                row("f1", "person:alpha"),  // its own entity
-                row("f2", "person:beta"),   // another doc's entity, legitimately
-                row("f3", "person:alphaa"), // names nothing — the hand-edit tell
-                row("f4", "person:alphaa"), // …twice, reported once
-            ],
-            fields: Default::default(),
-            owner: None,
-            field_links: Default::default(),
-            unmapped: Vec::new(),
-        };
-        let known: HashSet<EntityId> = [
-            EntityId::person("person:alpha"),
-            EntityId::person("person:beta"),
-        ]
-        .into_iter()
-        .collect();
-
-        assert_eq!(
-            orphan_subjects(&doc, &known),
-            vec![EntityId::person("person:alphaa")],
-            "only the subject naming no entity, and only once"
-        );
-        assert_eq!(
-            known_entities(std::slice::from_ref(&doc)),
-            [EntityId::person("person:alpha")]
-                .into_iter()
-                .collect::<HashSet<_>>(),
-            "a scan's known set is the entities its docs declare"
-        );
-    }
-
-    /// The **other** half of the split-brain tell, and the one the Max Power incident
-    /// actually wore: a row whose subject names a real entity that is not the doc
-    /// it sits in. A hand edit retyped the subject cell into another live handle,
-    /// so nothing was orphaned — the row simply answered to one id and lived under
-    /// another, and the orphan counter (which only fires on a subject naming
-    /// *nothing*) had nothing to say about it.
-    #[test]
-    fn a_subject_naming_another_existing_entity_is_counted_apart_from_an_orphan() {
-        // **This case runs in a booted process.** It parses a handle and asserts
-        // about something else, so the set is setup — and setup comes from
-        // standing a store up, filled from what that store holds.
-        let _booted = crate::memory::testing::InMemoryMemory::booted();
-        use crate::memory::{Boot, FactId};
-        use jiff::civil::date;
-
-        let entity = |id: &str| Entity {
-            folded_names: Vec::new(),
-            id: EntityId(id.into()),
-            kind: EntityId(id.into())
-                .kind()
-                .expect("test ids are well-formed"),
-            name: String::new(),
-            aliases: Vec::new(),
-            source: "test".into(),
-            crm: None,
-            parent: None,
-            boot: Boot::OnDemand,
-            merged_into: None,
-            badge: None,
-            archived: None,
-        };
-        let row = |id: &str, subject: &str| Fact {
-            app_stamp: None,
-            written_by_another: false,
-            sets: Default::default(),
-            reaching: Default::default(),
-            field_links: Default::default(),
-            id: FactId(id.into()),
-            home: EntityId::person("person:alpha"),
-            subject: EntityId(subject.into()),
-            content: "a claim".into(),
-            details: None,
-            provenance: Provenance::Inference,
-            standing: Standing::Open,
-            status: FactStatus::Active,
-            recorded_at: date(2026, 7, 1),
-            happened_at: None,
-            happened_through: None,
-            edge: None,
-            fields: Default::default(),
-            refs: Vec::new(),
-            derived_from: None,
-            stands_for: Vec::new(),
-            inserted_at: None,
-            stale_after: None,
-            receipt: None,
-        };
-        let doc = DocScan {
-            doc_id: "doc-1".into(),
-            title: "Alpha".into(),
-            prose: String::new(),
-            entity: Some(entity("person:alpha")),
-            facts: vec![
-                row("f1", "person:alpha"),  // its own entity
-                row("f2", "person:beta"),   // a different entity that exists
-                row("f3", "person:beta"),   // …twice, reported once
-                row("f4", "person:alphaa"), // names nothing: an orphan, not this
-            ],
-            fields: Default::default(),
-            owner: None,
-            field_links: Default::default(),
-            unmapped: Vec::new(),
-        };
-        let known: HashSet<EntityId> = [
-            EntityId::person("person:alpha"),
-            EntityId::person("person:beta"),
-        ]
-        .into_iter()
-        .collect();
-
-        assert_eq!(
-            foreign_subjects(&doc, &known),
-            vec![EntityId::person("person:beta")],
-            "only the subject naming another live entity, and only once"
-        );
-        assert_eq!(
-            orphan_subjects(&doc, &known),
-            vec![EntityId::person("person:alphaa")],
-            "the two counters must not swallow each other's case"
-        );
-
-        // A doc that declares no entity has no id to disagree with.
-        let loose = DocScan {
-            entity: None,
-            ..doc
-        };
-        assert!(foreign_subjects(&loose, &known).is_empty());
     }
 
     #[test]

@@ -1464,17 +1464,6 @@ impl FullTextIndex {
         Ok(())
     }
 
-    /// Every entity the index currently holds — the set an incremental reindex
-    /// checks a doc's subjects against.
-    pub fn known_entities(&self) -> std::collections::HashSet<EntityId> {
-        self.docs
-            .read()
-            .expect("doc mirror poisoned")
-            .iter()
-            .filter_map(|d| d.entity.as_ref().map(|e| e.id.clone()))
-            .collect()
-    }
-
     /// Drop everything indexed under `entity`'s document — the doc is gone from
     /// the store, so its hits must go with it.
     ///
@@ -2344,64 +2333,6 @@ fn payload_json(payload: &Payload) -> Result<String, MemoryError> {
 
 fn store_err(e: impl std::fmt::Display) -> MemoryError {
     MemoryError::Store(format!("search index: {e}"))
-}
-
-/// Say out loud that a doc holds rows whose subject names no entity — the
-/// split-brain tell a hand edit leaves behind.
-///
-/// **Never a failure, never a drop.** The rows stay indexed and reachable
-/// through their home; what is wrong with them is that nobody can tell.
-/// Surfacing the quarantine to the caller is later work — being able to see it
-/// at all is the floor, and a scan that quietly normalizes a corruption is how
-/// the corruption becomes permanent.
-fn report_orphans(doc: &DocScan, known: &std::collections::HashSet<EntityId>) {
-    let orphans = search::orphan_subjects(doc, known);
-    if orphans.is_empty() {
-        return;
-    }
-    let subjects: Vec<&str> = orphans.iter().map(EntityId::as_str).collect();
-    tracing::warn!(
-        doc = %doc.doc_id,
-        entity = %doc.entity.as_ref().map_or("-", |e| e.id.as_str()),
-        count = orphans.len(),
-        subjects = ?subjects,
-        "fact rows name a subject that is no known entity; reachable through their home doc, \
-         not dropped — a hand-edited subject cell is the usual cause"
-    );
-}
-
-/// Say out loud that a doc's declared id and its own rows' subjects disagree —
-/// the consistency check [`report_orphans`] cannot make, because these subjects
-/// name entities that **exist**.
-///
-/// This is the shape a split brain arrives in: a retyped subject cell landing on
-/// another live handle, so nothing is orphaned, every read goes on working, and
-/// the entity is readable under one id and writable under the other. It is also,
-/// routinely, nothing at all — a fact about one entity written
-/// on another's page is ordinary. Hence a count and a line, never a verdict.
-fn report_foreign_subjects(doc: &DocScan, known: &std::collections::HashSet<EntityId>) {
-    let foreign = search::foreign_subjects(doc, known);
-    if foreign.is_empty() {
-        return;
-    }
-    let subjects: Vec<&str> = foreign.iter().map(EntityId::as_str).collect();
-    tracing::warn!(
-        doc = %doc.doc_id,
-        entity = %doc.entity.as_ref().map_or("-", |e| e.id.as_str()),
-        count = foreign.len(),
-        subjects = ?subjects,
-        "fact rows in this doc are about a different entity that exists; often legitimate, but \
-         a doc whose declared id disagrees with its own rows is how one entity becomes readable \
-         under one handle and writable under another"
-    );
-}
-
-/// Everything a scan of one doc has to say about its own consistency. One call
-/// site for both counters, so a new scan path cannot pick up one and forget the
-/// other.
-fn report_consistency(doc: &DocScan, known: &std::collections::HashSet<EntityId>) {
-    report_orphans(doc, known);
-    report_foreign_subjects(doc, known);
 }
 
 /// **Does this THING answer the type, and if so, say how — on the hit.**
