@@ -789,7 +789,7 @@ async fn a_recall_over_a_kind_serves_the_readable_things_and_names_the_unreadabl
 /// every object it reaches: the answer names `project:atlas` under `unreadable`
 /// with `fix_by: person`, whatever else the answer serves.
 #[tokio::test]
-async fn damage_met_in_a_walk_names_the_damaged_thing_not_the_subject() {
+async fn a_key_history_over_a_walk_that_reaches_damage_names_the_damaged_thing() {
     let memory = Arc::new(InMemoryMemory::seeded());
     let healthy = handler_over(memory.clone());
     crate::memory::testing::ensure(&healthy, "project:atlas").await;
@@ -820,6 +820,65 @@ async fn damage_met_in_a_walk_names_the_damaged_thing_not_the_subject() {
     assert_eq!(unreadable.len(), 1, "{served}");
     assert_eq!(unreadable[0]["handle"], "project:atlas", "{served}");
     assert_eq!(unreadable[0]["fix_by"], "person", "{served}");
+}
+
+/// **A walk that reaches a damaged thing names it, with no key history asked**
+/// (rule 130). The walk reads every thing to find where it goes; the damaged
+/// project's record cannot be read and the project is not in the answer, so only
+/// what the walk could not read, kept apart from the answer, can name it.
+#[tokio::test]
+async fn a_walk_that_reaches_a_damaged_thing_names_it_as_unreadable() {
+    let memory = Arc::new(InMemoryMemory::seeded());
+    let healthy = handler_over(memory.clone());
+    crate::memory::testing::ensure(&healthy, "project:atlas").await;
+    child_work(&healthy, "sigma", "project:atlas").await;
+    memory.damage_the_merge_chain_of(&EntityId("project:atlas".into()));
+
+    let served = recall_json(
+        &healthy,
+        RecallArgs {
+            subject: Some("work:sigma".into()),
+            follow: Some(FollowArgs {
+                shape: None,
+                relation: Some("parent".into()),
+                direction: None,
+                depth: Some(1),
+                keeping: None,
+                fits_type: None,
+            }),
+            sid: Some(writing_as(&healthy)),
+            ..of_nothing()
+        },
+    )
+    .await;
+    let unreadable = served["unreadable"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the damage is not named: {served}"));
+    assert_eq!(unreadable.len(), 1, "{served}");
+    assert_eq!(unreadable[0]["handle"], "project:atlas", "{served}");
+    assert_eq!(unreadable[0]["fix_by"], "person", "{served}");
+}
+
+/// **An outage names its thing as one to retry; damage names it as one a person
+/// repairs.** The same list carries both, and an outage heals itself.
+#[test]
+fn an_unreadable_thing_is_told_by_what_failed_to_read_it() {
+    let thing = EntityId("role:kappa".into());
+    let named = unreadable_things_json(&[
+        (
+            thing.clone(),
+            MemoryError::Store("the heartbeat home could not be read".into()),
+        ),
+        (
+            thing,
+            MemoryError::StoredDamage {
+                what: "merge events lead back to where they began".into(),
+                things: Vec::new(),
+            },
+        ),
+    ]);
+    assert_eq!(named[0]["fix_by"], "retry", "{named}");
+    assert_eq!(named[1]["fix_by"], "person", "{named}");
 }
 
 /// **A key history asked of a damaged thing names that thing under `unreadable`**

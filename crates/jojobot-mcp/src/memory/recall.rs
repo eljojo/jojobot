@@ -1328,7 +1328,11 @@ pub(crate) fn unreadable_things_json(unreadable: &[(EntityId, MemoryError)]) -> 
             serde_json::json!({
                 "handle": handle.as_str(),
                 "unreadable": why.to_string(),
-                "fix_by": crate::answer::FixBy::Person.as_token(),
+                // Stored damage is a person's to repair; an outage heals itself
+                // and the same read may get past it.
+                "fix_by": crate::memory::declined::memory_fix_by(why)
+                    .unwrap_or(crate::answer::FixBy::Person)
+                    .as_token(),
             })
         })
         .collect::<Vec<_>>()
