@@ -3739,6 +3739,13 @@ pub(crate) mod tests {
                 },
                 Some("person"),
             ),
+            // **A read the State does not serve yet, set beside the outage it is not**:
+            // the same call meets the same answer, so the call changes.
+            (
+                "StateDeclines",
+                MemoryError::StateDeclines(s("a numbered address through a merged collection")),
+                Some("change"),
+            ),
         ];
         rows
     }

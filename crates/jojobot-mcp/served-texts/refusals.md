@@ -1045,6 +1045,17 @@ answer: protocol error: this call could not be completed — what jojobot stores
 }
 ```
 
+### Memory refusal `StateDeclines`
+
+```text
+reads: the claims State does not serve this read yet (a numbered address through a merged collection); sending the same call again meets the same answer
+answer: protocol error: this call is not served yet: the claims State does not serve a numbered address through a merged collection. Sending the same call again will meet the same answer, so change the call.
+{
+  "fix_by": "change",
+  "refusal_code": "StateDeclines"
+}
+```
+
 ### Mailbox refusal `InvalidName`
 
 ```text
