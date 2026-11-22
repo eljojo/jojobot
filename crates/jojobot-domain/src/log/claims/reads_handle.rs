@@ -560,7 +560,11 @@ impl Reads {
         address: &FactAddress,
     ) -> Result<Vec<ClaimWrite>, MemoryError> {
         self.served(&address.home, |state, object, declared| {
-            let mut chain = match state.claim_chain_of(object, &address.local) {
+            // An address on a thing merged away is moved first, when the merge kept
+            // an event that maps it.
+            let moved = moved_address_in(state, address)?;
+            let local = moved.as_ref().map_or(&address.local, |moved| &moved.local);
+            let mut chain = match state.claim_chain_of(object, local) {
                 Some(chain) if !chain.is_empty() => chain,
                 // A claim a merge left unmapped is named by the address a read lists it
                 // under, and that address reads its wordings.

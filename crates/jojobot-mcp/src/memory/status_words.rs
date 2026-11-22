@@ -62,7 +62,7 @@ impl Jojobot {
             }
         };
         let project_fields = match &project {
-            Some(project) => match self.memory.fields(project).await {
+            Some(project) => match self.reads.fields(project).await {
                 Ok(fields) => Some(fields),
                 Err(e) => {
                     reads.left(super::reads_left::BOARD_WORD_NOTE, project, &e);
@@ -108,7 +108,7 @@ impl Jojobot {
         let Some(kind) = subject.kind() else {
             return Ok(None);
         };
-        let held = self.memory.list_entities(Some(kind)).await?;
+        let held = self.reads.list_entities(Some(kind)).await?;
         let Some(entity) = held.iter().find(|entity| &entity.id == subject) else {
             return Ok(None);
         };

@@ -91,12 +91,12 @@ impl Jojobot {
         };
         let facts = match &as_of {
             Some((_, then)) => then.facts.clone(),
-            None => match self.memory.recall(&subject).await {
+            None => match self.reads.recall(&subject).await {
                 Ok(facts) => facts,
                 Err(e) => return memory_declined("read_document", e),
             },
         };
-        let thing = match self.memory.scan_entity(&subject).await {
+        let thing = match self.reads.scan_entity(&subject).await {
             Ok(Some(scanned)) => scanned,
             Ok(None) => {
                 return memory_declined(

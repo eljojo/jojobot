@@ -225,11 +225,11 @@ impl Jojobot {
         body: &mut serde_json::Value,
         mut owed: Option<&mut Vec<OwedUnlock>>,
     ) {
-        let Ok(fields) = self.memory.fields(subject).await else {
+        let Ok(fields) = self.reads.fields(subject).await else {
             return;
         };
         let mut steps = loop_steps(subject, &fields);
-        if let Ok(types) = self.memory.declared_types().await {
+        if let Ok(types) = self.reads.declared_types().await {
             // **A key the server computes is never offered**, by a loop step or by a
             // type's: writing it by hand changes nothing.
             let mut named: Vec<String> = steps.iter().flat_map(|step| step.add.clone()).collect();
@@ -264,7 +264,7 @@ impl Jojobot {
         if steps.is_empty() {
             return;
         }
-        let Ok(records) = self.memory.recall(subject).await else {
+        let Ok(records) = self.reads.recall(subject).await else {
             return;
         };
         let records = records

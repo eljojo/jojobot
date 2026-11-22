@@ -79,7 +79,7 @@ impl Jojobot {
         const PAGE: usize = 10;
         // **A queue that cannot be read is said, never an absent queue**: a boot that
         // left `review_queue` off would read like a queue of nothing.
-        let things = match self.memory.list_entities(None).await {
+        let things = match self.reads.list_entities(None).await {
             Ok(things) => things,
             Err(e) => {
                 tracing::warn!(error = %e, "the review queue could not be read for defrag's boot");
@@ -94,7 +94,7 @@ impl Jojobot {
         // by a thing that was left out without a word.
         let mut unread = 0usize;
         for thing in things.iter().filter(|thing| thing.browsable()) {
-            let Ok(ages) = self.memory.field_ages(&thing.id).await else {
+            let Ok(ages) = self.reads.field_ages(&thing.id).await else {
                 unread += 1;
                 continue;
             };

@@ -46,7 +46,7 @@ impl Jojobot {
         if keys.is_empty() {
             return Ok(());
         }
-        let declared = self.memory.declared_types().await?;
+        let declared = self.reads.declared_types().await?;
         let kind = thing.kind().map(|kind| kind.as_token());
         for key in &keys {
             if sets.contains_key(*key) {
@@ -65,10 +65,10 @@ impl Jojobot {
                 )));
             }
         }
-        let held = self.memory.fields(thing).await?;
+        let held = self.reads.fields(thing).await?;
         let (known, former) = (
-            self.memory.list_entities(None).await?,
-            self.memory.former_handles().await?,
+            self.reads.list_entities(None).await?,
+            self.reads.former_handles().await?,
         );
         for key in keys {
             let items = |from: &BTreeMap<String, String>| -> Vec<String> {

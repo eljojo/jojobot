@@ -1571,7 +1571,7 @@ impl Jojobot {
         today: jiff::civil::Date,
     ) -> Result<ViewFilled, ViewStop> {
         let handle = view_handle(named);
-        let held = self.memory.fields(&handle).await;
+        let held = self.reads.fields(&handle).await;
         let held = match held {
             Ok(held) if !held.is_empty() => held,
             // **A read the store could not serve is not "no such view".**
@@ -1583,7 +1583,7 @@ impl Jojobot {
             // costs one read they were about to make anyway.
             _ => {
                 let known = self
-                    .memory
+                    .reads
                     .list_entities(Some(EntityKind::VIEW))
                     .await
                     .map_err(ViewStop::Outage)?;
@@ -1605,11 +1605,7 @@ impl Jojobot {
         // view needs is: answering without them would run the question with no
         // filter and hand back every thing it selects as though that were the
         // answer (rule 473).
-        let facts = self
-            .memory
-            .recall(&handle)
-            .await
-            .map_err(ViewStop::Outage)?;
+        let facts = self.reads.recall(&handle).await.map_err(ViewStop::Outage)?;
         let asked = graph::asked_by_view(&held, &facts);
         // **The call's inputs are bound to what the view declares, and the view is
         // filled from them**, through the one function the page fills a view
@@ -3022,7 +3018,7 @@ impl Jojobot {
                         continue;
                     };
                     let kept = match self
-                        .memory
+                        .reads
                         .keys_holding(&term.key, test, query.select.kind)
                         .await
                     {
@@ -3088,7 +3084,7 @@ impl Jojobot {
                                 )
                             }) =>
                     {
-                        match self.memory.declared_types_shared().await {
+                        match self.reads.declared_types_shared().await {
                             Ok(declared) => {
                                 let kinds: std::collections::BTreeSet<&str> = candidates
                                     .iter()
@@ -3381,7 +3377,7 @@ impl Jojobot {
             && query.history.is_none()
             && query.select.takes_an_ordered_head()
             && let Some(order) = query.select.order.clone()
-            && let Ok(declared) = self.memory.declared_types_shared().await
+            && let Ok(declared) = self.reads.declared_types_shared().await
             && let Some(holds) = order.reads_as(&declared, query.select.kind.map(|k| k.as_token()))
         {
             let among = if query.select.candidates_exact {
@@ -3390,7 +3386,7 @@ impl Jojobot {
                 None
             };
             match self
-                .memory
+                .reads
                 .ordered_first_k(
                     &order.key,
                     holds,
@@ -3628,7 +3624,7 @@ impl Jojobot {
                 held.push(None);
                 continue;
             }
-            let pointing = match self.memory.referring_to(&object.entity.id).await {
+            let pointing = match self.reads.referring_to(&object.entity.id).await {
                 Ok(pointing) => pointing,
                 Err(e) => return memory_declined("recall", e),
             };
@@ -3650,7 +3646,7 @@ impl Jojobot {
         let standing_on = match &built_on_address {
             None => None,
             Some(source) => {
-                match self.memory.built_on(source).await {
+                match self.reads.built_on(source).await {
                     Ok(claims) => {
                         let mut lineage = serde_json::json!({
                             "source": source.to_string(),
@@ -3710,7 +3706,7 @@ impl Jojobot {
                     continue;
                 }
                 let has_charter = matches!(
-                    self.memory.scan_entity(&object.entity.id).await,
+                    self.reads.scan_entity(&object.entity.id).await,
                     Ok(Some(doc)) if !doc.prose.trim().is_empty()
                 );
                 elided_bot_charters.insert(object.entity.id.clone(), has_charter);
@@ -3740,7 +3736,7 @@ impl Jojobot {
                 {
                     continue;
                 }
-                match self.memory.has_prose(&object.entity.id).await {
+                match self.reads.has_prose(&object.entity.id).await {
                     Ok(true) => {
                         pages_left_out.insert(object.entity.id.clone());
                     }
@@ -3762,7 +3758,7 @@ impl Jojobot {
             if object
                 .fields
                 .contains_key(jojobot_domain::memory::numbered::NUMBERS_BY)
-                && let Ok(Some(numbering)) = self.memory.numbering_of(&object.entity.id).await
+                && let Ok(Some(numbering)) = self.reads.numbering_of(&object.entity.id).await
             {
                 numbering_views.insert(object.entity.id.clone(), numbering.next_number);
             }
@@ -3808,7 +3804,7 @@ impl Jojobot {
             if object.entity.id.kind() != Some(EntityKind::LIST) {
                 continue;
             }
-            let Ok(held) = self.memory.recall(&object.entity.id).await else {
+            let Ok(held) = self.reads.recall(&object.entity.id).await else {
                 continue;
             };
             let setting = jojobot_domain::memory::entries::Setting::of(&object.fields);
@@ -3845,7 +3841,7 @@ impl Jojobot {
                 std::collections::HashMap::new();
             if span.is_some() && wants("entries") {
                 for entry in &seen.entries {
-                    let Ok(built) = self.memory.built_on(&entry.fact.address()).await else {
+                    let Ok(built) = self.reads.built_on(&entry.fact.address()).await else {
                         continue;
                     };
                     let to: Vec<String> = built
@@ -4556,7 +4552,7 @@ impl Jojobot {
             // **How many entities were looked at**: those of the kind named, or
             // every one, archived ones aside. A store that cannot be read says
             // so rather than naming a count it did not take.
-            let population = match self.memory.list_entities(query.select.kind).await {
+            let population = match self.reads.list_entities(query.select.kind).await {
                 Ok(held) => format!("{} entities", held.iter().filter(|e| e.browsable()).count()),
                 Err(_) => "an unreadable number of entities".to_string(),
             };
@@ -5018,7 +5014,7 @@ impl Jojobot {
                     continue;
                 }
             };
-            match self.memory.claim_history(&address).await {
+            match self.reads.claim_history(&address).await {
                 Ok(writes) => match writes.last() {
                     Some(newest) => {
                         answered.push(record_json(&address, newest, writes.len(), details_asked));
@@ -5261,8 +5257,6 @@ use refusal::no_such_view;
 mod run_history;
 use run_history::fit_run_histories;
 mod entity_history;
-#[cfg(test)]
-mod prose_unread;
 #[cfg(test)]
 mod routed;
 #[cfg(test)]

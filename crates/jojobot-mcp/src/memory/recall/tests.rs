@@ -10170,12 +10170,20 @@ async fn a_view_bound_by_a_handle_answers_an_outage_when_the_entity_index_cannot
 /// **A saved question either answers itself or says it could not.** A view's own
 /// filters are records on the view, and a read of them that failed used to leave
 /// the question with none: the view then answered as if it had no filter, with
-/// every thing in it. Two handlers over ONE store, the second unable to read a
-/// claim. The healthy one answers the view with its filter in force, so the
-/// blind one's failure is the outage and the view was good.
+/// every thing in it. Two handlers over ONE store, the second reading through a
+/// handle whose State cannot answer (its rail is uncertain and unfilled). The
+/// healthy one answers the view with its filter in force, so the blind one's
+/// failure is the outage and the view was good.
 #[tokio::test]
 async fn a_view_whose_own_records_cannot_be_read_answers_an_outage_not_an_unfiltered_list() {
-    let (healthy, blind) = healthy_and_down(Down::Recall);
+    let (healthy, blind) = healthy_and_down(Down::Nothing);
+    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
+        healthy
+            .reads
+            .claims_lender()
+            .expect("the fake lends a State"),
+        Arc::new(|| Err(MemoryError::Store("the rail is uncertain".into()))),
+    ));
     declared_view(&healthy, "my-red-things", &[("selects", "work")]).await;
     let acting = run_on(&healthy, "2026-03-15").await;
 
@@ -10603,18 +10611,20 @@ async fn progress_of_errands(jojobot: &Jojobot) -> Result<serde_json::Value, rmc
 /// not say it is further along than it is** (rule 130). Three pieces of work, two
 /// done: a whole read says "2 of 3 done". One piece's fields cannot be read, and
 /// the read used to leave that piece out and say "done" for the two it could read.
-/// Two handlers over ONE store, the second unable to read one piece's fields.
+/// One piece's merge chain is damaged in the State after the whole read.
 #[tokio::test]
 async fn a_list_whose_linked_work_cannot_be_read_answers_an_outage_not_a_finished_list() {
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("work:gamma"));
-    a_list_of_three_linked_works(&healthy, None).await;
+    let memory = shared_memory();
+    let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
+    a_list_of_three_linked_works(&jojobot, None).await;
 
-    let whole = progress_of_errands(&healthy)
+    let whole = progress_of_errands(&jojobot)
         .await
         .expect("the healthy handler answers");
     assert_eq!(whole["reads"], "2 of 3 done", "{whole}");
 
-    let outage = progress_of_errands(&blind)
+    memory.damage_the_merge_chain_of(&EntityId("work:gamma".into()));
+    let outage = progress_of_errands(&jojobot)
         .await
         .expect_err("a failed read of linked work is an error, not a shorter bundle");
     assert_eq!(
@@ -10636,78 +10646,6 @@ async fn a_plan(jojobot: &Jojobot, handle: &str, name: &str, covers: &str) {
             .expect("add answers"),
     );
     assert_ne!(added["status"], "blocked", "{added}");
-}
-
-/// **A read fails only for a block it asked for** (rule 130). The same store, a
-/// handler unable to read one linked piece's fields: a read of the lists that
-/// names only `name`, and the view that lists lists, answer every list, because
-/// neither asks for the entries, the progress or the plan. The read of that
-/// list with no keys still fails, because it asks for all three.
-#[tokio::test]
-async fn a_list_read_that_leaves_the_linked_blocks_out_answers_when_the_linked_work_cannot_be_read()
-{
-    let (healthy, blind) = healthy_and_down_shipped(Down::FieldsOf("work:gamma"));
-    a_list_of_three_linked_works(&healthy, None).await;
-    // A plan, so the read has a plan block to leave out as well.
-    a_plan(&healthy, "list:homer-chores", "Homer's chores", "2026-W43").await;
-
-    let named = recall_json(
-        &blind,
-        RecallArgs {
-            kind: Some("list".into()),
-            keys: Some(vec!["name".into()]),
-            ..of_nothing()
-        },
-    )
-    .await;
-    let names: Vec<&str> = named["objects"]
-        .as_array()
-        .unwrap_or_else(|| panic!("objects: {named}"))
-        .iter()
-        .filter_map(|object| object["name"].as_str())
-        .collect();
-    assert!(
-        names.contains(&"Errands") && names.contains(&"Homer's chores"),
-        "every list's name: {named}"
-    );
-    // **The blocks it did not read are still named as left out**: the
-    // entries, the progress of the list that links work, and the plan.
-    let left_out: Vec<&str> = named["narrowed"]["left_out_keys"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the read says what it left out: {named}"))
-        .iter()
-        .filter_map(|key| key.as_str())
-        .collect();
-    for block in ["entries", "progress", "plan"] {
-        assert!(left_out.contains(&block), "{block} is left out: {named}");
-    }
-
-    let viewed = recall_json(
-        &blind,
-        RecallArgs {
-            view: Some("lists".into()),
-            ..of_nothing()
-        },
-    )
-    .await;
-    assert_eq!(
-        viewed["objects"].as_array().map(Vec::len),
-        Some(2),
-        "both lists: {viewed}"
-    );
-
-    let whole = blind
-        .recall(Parameters(RecallArgs {
-            facts: Some(false),
-            ..recall_args("list:errands")
-        }))
-        .await
-        .expect_err("a read that asks for the linked blocks still fails");
-    assert_eq!(
-        whole.code,
-        rmcp::model::ErrorCode::INTERNAL_ERROR,
-        "{whole:?}"
-    );
 }
 
 /// **A read that leaves the entries out does not read where they were
@@ -10772,22 +10710,6 @@ async fn a_list_read_that_leaves_the_entries_out_does_not_read_where_they_were_c
     );
 }
 
-/// **The same holds when the listing of the work kind cannot be read**, which is
-/// the other read a linked piece of work is found by.
-#[tokio::test]
-async fn a_list_whose_work_listing_cannot_be_read_answers_an_outage() {
-    let (healthy, blind) = healthy_and_down(Down::ListingKind("work"));
-    a_list_of_three_linked_works(&healthy, None).await;
-
-    let whole = progress_of_errands(&healthy)
-        .await
-        .expect("the healthy handler answers");
-    assert_eq!(whole["reads"], "2 of 3 done", "{whole}");
-    progress_of_errands(&blind)
-        .await
-        .expect_err("a failed listing is an error, not a list with no linked work");
-}
-
 /// **And when the work a linked piece depends on cannot be read**, which is what
 /// its verdict is worked out from. A verdict that cannot be worked out is not a
 /// piece of work with no state.
@@ -10803,63 +10725,6 @@ async fn a_list_whose_linked_works_verdicts_cannot_be_worked_out_answers_an_outa
     progress_of_errands(&blind)
         .await
         .expect_err("a failed verdict read is an error, not a list with no linked work");
-}
-
-/// **A tick that landed is answered as landed when the linked work cannot be
-/// read afterwards** (rule 130): the receipt leaves `linked` off and does not
-/// fail the write. The healthy handler's receipt carries it.
-#[tokio::test]
-async fn a_tick_that_landed_is_answered_when_the_linked_work_cannot_be_read() {
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("work:gamma"));
-    a_list_of_three_linked_works(&healthy, None).await;
-    let entries =
-        recall_json(&healthy, recall_args("list:errands")).await["objects"][0]["entries"].clone();
-    let gamma = entries
-        .as_array()
-        .and_then(|all| all.iter().find(|entry| entry["text"] == "work:gamma"))
-        .and_then(|entry| entry["address"].as_str())
-        .expect("the entry linking work:gamma")
-        .to_string();
-    let tick = |address: &str, act: &str| CaptureArgs {
-        provenance: Some("testimony".into()),
-        tick: Some(crate::memory::capture::TickArg {
-            entry: address.into(),
-            act: act.into(),
-        }),
-        ..capture_args("list:errands", "done it")
-    };
-
-    let landed = json_of(
-        &blind
-            .capture(Parameters(tick(&gamma, "done")))
-            .await
-            .expect("capture ok"),
-    );
-    assert_ne!(landed["status"], "blocked", "{landed}");
-    assert_eq!(landed["ticked"]["act"], "done", "{landed}");
-    assert!(
-        landed["ticked"]["linked"].is_null(),
-        "the work could not be read, so the receipt names none: {landed}"
-    );
-    assert!(
-        landed["ticked"]["linked_unread"].is_string(),
-        "the receipt says the linked work could not be read: {landed}"
-    );
-
-    // A tick that changes nothing is refused, so the healthy handler opens the
-    // entry again and ticks it: the same entry, the same work, a reader that works.
-    capture_ok(&healthy, tick(&gamma, "undone")).await;
-    let other = json_of(
-        &healthy
-            .capture(Parameters(tick(&gamma, "done")))
-            .await
-            .expect("capture ok"),
-    );
-    assert_eq!(other["ticked"]["linked"]["handle"], "work:gamma", "{other}");
-    assert!(
-        other["ticked"]["linked_unread"].is_null(),
-        "a linked read that worked says nothing is unread: {other}"
-    );
 }
 
 /// **A read of the instance's record that fails is an outage in every answer

@@ -265,7 +265,7 @@ impl Jojobot {
         // Every key some declaration made a reference — what makes a value a
         // link. Read once, here, so the ranking stays a function of what it is
         // handed.
-        let keys = match self.memory.declared_types().await {
+        let keys = match self.reads.declared_types().await {
             Ok(declared) => graph::reference_keys(&declared),
             Err(e) => return memory_declined("recall", e).map(Err),
         };

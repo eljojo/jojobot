@@ -576,7 +576,7 @@ impl Jojobot {
             // caller who then creates it makes a second. Naming them is all this
             // does: it asks the caller a question and never refuses anything.
             if let Some(text) = query.text.as_deref() {
-                let sharing = match self.memory.list_entities(query.kind).await {
+                let sharing = match self.reads.list_entities(query.kind).await {
                     Ok(entities) => {
                         let found = jojobot_domain::memory::words::sharing_a_word(text, &entities);
                         if found.is_empty() {
@@ -831,7 +831,7 @@ impl Jojobot {
         let mut found = std::collections::BTreeMap::new();
         for entity in hits.iter().filter_map(entity_of) {
             if let Some(told) = self
-                .memory
+                .reads
                 .fields(&entity.id)
                 .await
                 .ok()
@@ -862,7 +862,7 @@ impl Jojobot {
                 continue;
             }
             let one_liner = self
-                .memory
+                .reads
                 .fields(&home.id)
                 .await
                 .ok()

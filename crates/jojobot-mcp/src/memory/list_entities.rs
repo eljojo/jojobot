@@ -74,11 +74,7 @@ impl Jojobot {
         }
         let kind = args.kind.as_deref().map(parse_kind).transpose()?;
         let entities = match args.parent.as_deref() {
-            None => self
-                .memory
-                .list_entities(kind)
-                .await
-                .map_err(memory_error)?,
+            None => self.reads.list_entities(kind).await.map_err(memory_error)?,
             // **Direct children only — `Memory::children` already holds that
             // line**, so this wraps it rather than walking the tree itself.
             // An unresolved parent is `MemoryError::UnknownEntity`, which

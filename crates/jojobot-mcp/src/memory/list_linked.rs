@@ -143,7 +143,7 @@ impl Jojobot {
         &self,
         bundle: &EntityId,
     ) -> Result<Vec<serde_json::Value>, MemoryError> {
-        let lists = self.memory.list_entities(Some(EntityKind::LIST)).await?;
+        let lists = self.reads.list_entities(Some(EntityKind::LIST)).await?;
         let mut under: Vec<&Entity> = jojobot_domain::memory::children_in(&lists, bundle)
             .into_iter()
             .filter(|list| list.archived.is_none())
@@ -151,8 +151,8 @@ impl Jojobot {
         under.sort_by(|a, b| a.id.cmp(&b.id));
         let mut rows = Vec::new();
         for list in under {
-            let held = self.memory.recall(&list.id).await?;
-            let fields = self.memory.fields(&list.id).await?;
+            let held = self.reads.recall(&list.id).await?;
+            let fields = self.reads.fields(&list.id).await?;
             let setting = jojobot_domain::memory::entries::Setting::of(&fields);
             let counted = jojobot_domain::memory::entries::counted_links(&held, setting);
             let linked = self.linked_state(&counted).await?;
@@ -174,8 +174,8 @@ impl Jojobot {
         &self,
         list: &EntityId,
     ) -> Result<serde_json::Map<String, serde_json::Value>, MemoryError> {
-        let held = self.memory.recall(list).await?;
-        let fields = self.memory.fields(list).await?;
+        let held = self.reads.recall(list).await?;
+        let fields = self.reads.fields(list).await?;
         let setting = jojobot_domain::memory::entries::Setting::of(&fields);
         let counted = jojobot_domain::memory::entries::counted_links(&held, setting);
         let linked = self.linked_state(&counted).await?;
@@ -209,9 +209,9 @@ impl Jojobot {
             if !handles.iter().any(|handle| handle.kind() == Some(kind)) {
                 continue;
             }
-            let all = self.memory.list_entities(Some(kind)).await?;
+            let all = self.reads.list_entities(Some(kind)).await?;
             for entity in all.into_iter().filter(|e| handles.contains(&e.id)) {
-                let fields = self.memory.fields(&entity.id).await?;
+                let fields = self.reads.fields(&entity.id).await?;
                 found.push((entity, fields));
             }
         }
