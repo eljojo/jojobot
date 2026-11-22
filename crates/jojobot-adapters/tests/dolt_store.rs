@@ -8286,7 +8286,12 @@ async fn a_rename_whose_reason_claim_fails_leaves_the_entity_at_its_old_handle()
     .await
     .expect("the trigger is made");
     let failed = rename(&memory, Some(token.clone())).await;
-    assert!(failed.is_err(), "{failed:?}");
+    // The server's own words never cross, so the refusal reads as a store error; the
+    // paired call below, with the trigger gone, shows the trigger was the cause.
+    assert!(
+        matches!(&failed, Err(jojobot_domain::memory::MemoryError::Store(_))),
+        "the store's refusal failed the rename: {failed:?}"
+    );
     let ids = listed(&memory).await;
     assert!(
         ids.contains(&selma) && !ids.contains(&resembling),

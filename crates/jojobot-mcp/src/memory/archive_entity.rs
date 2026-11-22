@@ -139,8 +139,8 @@ impl Jojobot {
     /// The store clears the archive and hands back what it cleared, because the
     /// row no longer says it. The record is an ordinary claim on the entity,
     /// worked out by the restorer rather than said by the operator, that names
-    /// both acts. It is written after the restore, so a failure to write it is
-    /// said in the answer rather than undoing a restore that landed.
+    /// both acts. The restore and the claim are one write: a claim the store
+    /// refuses takes the restore back with it, and the entity stays archived.
     // TEMPORARY(9.3.8): off the composer, archive_entity restore.
     async fn restore(
         &self,
