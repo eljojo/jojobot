@@ -397,8 +397,9 @@ async fn fill_fold(folded: &Folded) {
     if let Err(e) = folded.load_leases().await {
         tracing::warn!(
             error = %e,
-            "the heartbeat home could not be read, so every memory read goes to the store \
-             until a write through this process fills the fold again"
+            "the heartbeat home could not be read, so a read the State answers fails and a \
+             read not yet moved onto the State goes to the store, until a write through this \
+             process fills the fold again"
         );
     }
     match folded.rebuild().await {
@@ -409,9 +410,9 @@ async fn fill_fold(folded: &Folded) {
         ),
         Err(e) => tracing::warn!(
             error = %e,
-            "FOLD EMPTY — the boot read failed, so every memory read goes to the store until a \
-             write through this process fills it again. Nothing is wrong; every read stays \
-             correct and only slower until then."
+            "FOLD EMPTY — the boot read failed, so a read the State answers fails and a read \
+             not yet moved onto the State goes to the store, until a write through this \
+             process fills it again."
         ),
     }
 }
@@ -916,8 +917,9 @@ pub async fn boot_store_observed(
     if !import_done && let Err(e) = folded.load_leases().await {
         tracing::warn!(
             error = %e,
-            "the heartbeat home could not be read, so every memory read goes to the store \
-             until a write through this process fills the fold again"
+            "the heartbeat home could not be read, so a read the State answers fails and a \
+             read not yet moved onto the State goes to the store, until a write through this \
+             process fills the fold again"
         );
     }
 

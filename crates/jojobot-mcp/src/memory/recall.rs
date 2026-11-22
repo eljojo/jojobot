@@ -3417,6 +3417,24 @@ impl Jojobot {
             left_over: walked_left,
         } = match view_run::select(&self.reads, &projected_docs, &query, walk_window).await {
             Ok(answer) => answer,
+            // **Stored damage under the one address a call asked for names that
+            // address's thing under `unreadable`**, the answer a damaged thing gets
+            // when the call selected others beside it (rule 130).
+            Err(damage @ MemoryError::StoredDamage { .. }) => {
+                let asked = args
+                    .history_record
+                    .as_deref()
+                    .and_then(|address| FactAddress::parse(address).ok())
+                    .or_else(|| built_on_address.clone())
+                    .map(|address| address.home)
+                    .or_else(|| args.subject.as_deref().map(|s| EntityId(s.to_string())));
+                return match asked {
+                    Some(home) => json_result(&serde_json::json!({
+                        "unreadable": unreadable_things_json(&[(home, damage)]),
+                    })),
+                    None => self.recall_declined(through_view(damage)).await,
+                };
+            }
             Err(e) => return self.recall_declined(through_view(e)).await,
         };
         // **A thing whose records cannot be read is named, never the end of the
@@ -3668,6 +3686,11 @@ impl Jojobot {
                             lineage[wire::OBJECT_LEFT_OUT_AT] = at.into();
                         }
                         Some(lineage)
+                    }
+                    Err(damage @ MemoryError::StoredDamage { .. }) => {
+                        return json_result(&serde_json::json!({
+                            "unreadable": unreadable_things_json(&[(source.home.clone(), damage)]),
+                        }));
                     }
                     Err(e) => return memory_declined("recall", e),
                 }

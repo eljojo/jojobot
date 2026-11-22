@@ -224,27 +224,15 @@ async fn every_read_a_stored_merge_loop_touches_is_answered_as_damage_a_person_r
     let _ = child.wait().await;
 
     for (label, answer) in &answers {
-        // **A refusal, or the thing named under `unreadable`**: a read that selects the
-        // damaged thing among others names it and serves the rest (rule 130).
+        // **One answer: the damaged thing named under `unreadable`**, which a person
+        // repairs (rule 130).
         let body = serde_json::from_str::<serde_json::Value>(answer).unwrap_or_default();
-        let (said, a_person_repairs) = match (
-            body["transport_error"].as_str(),
-            body["unreadable"][0]["unreadable"].as_str(),
-        ) {
-            (Some(refused), _) => (
-                refused.to_string(),
-                refused.ends_with(r#"({"fix_by":"person","refusal_code":"StoredDamage"})"#),
-            ),
-            (None, Some(named)) => (
-                named.to_string(),
-                body["unreadable"][0]["fix_by"] == "person",
-            ),
-            (None, None) => {
-                panic!("{label}: the damage was not answered as a refusal: {answer}")
-            }
-        };
-        assert!(
-            a_person_repairs,
+        let said = body["unreadable"][0]["unreadable"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{label}: the damage was not named as unreadable: {answer}"))
+            .to_string();
+        assert_eq!(
+            body["unreadable"][0]["fix_by"], "person",
             "{label}: a person must repair it, and the answer says so: {said}"
         );
         assert!(

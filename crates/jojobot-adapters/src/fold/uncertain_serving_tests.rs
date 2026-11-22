@@ -474,6 +474,35 @@ async fn a_load_that_cannot_read_the_heartbeat_home_fails() {
     );
 }
 
+/// **A role read through the Reads handle is unreadable while the State lacks the
+/// renewals the heartbeat home holds** (rule 130). Such a State serves every role at the
+/// moment of its claim, which is not the lease. The same read answers before the load
+/// fails, so the failure cannot pass for a role that holds nothing.
+#[tokio::test]
+async fn a_role_read_over_a_state_without_the_renewals_is_unreadable() {
+    let folded = Folded::new(Arc::new(HomeReadFails {
+        store: Arc::new(InMemoryMemory::booted()),
+        fails_fill: true,
+    }));
+    folded
+        .rebuild()
+        .await
+        .expect("a fill reads nothing from the store");
+    let (_bot, role, _address, _renewal) = claimed_role(&folded).await;
+    let reads = folded.reads();
+    reads
+        .fields(&role)
+        .await
+        .expect("the role reads while the State holds its renewals");
+
+    let _ = folded.load_leases().await;
+    let unread = reads.fields(&role).await;
+    assert!(
+        matches!(&unread, Err(MemoryError::Store(why)) if why.contains("heartbeat home")),
+        "the role was served at the moment of its claim: {unread:?}"
+    );
+}
+
 /// **A renewal whose heartbeat read fails is told to the caller**, as a write that
 /// landed and left the fold behind. The State would otherwise go on serving the
 /// claim's moment, and a rival could take a role that was renewed.

@@ -126,7 +126,18 @@ impl Folded {
         let gated = self.clone();
         jojobot_domain::log::claims::Reads::new(
             Arc::new(Lent(self.clone())),
-            Arc::new(move || gated.readable()),
+            Arc::new(move || {
+                gated.readable()?;
+                // **A State without the renewals the heartbeat home holds serves every
+                // role at the moment of its claim**, so a read of it is not an answer:
+                // it fails until a fill lays the renewals over it (rule 130).
+                if gated.leases_stale.load(Ordering::SeqCst) {
+                    return Err(MemoryError::Store(
+                        "the heartbeat home could not be read into the State".into(),
+                    ));
+                }
+                Ok(())
+            }),
         )
     }
 
