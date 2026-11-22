@@ -61,7 +61,7 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
     (
         "the-instance-unread-block-is-gone-from-write-receipts",
         include_str!(
-            "../release-notes/deploy-9.3.4/the-instance-unread-block-is-gone-from-write-receipts.md"
+            "../release-notes/deploy-9.3.5/the-instance-unread-block-is-gone-from-write-receipts.md"
         ),
     ),
     (
