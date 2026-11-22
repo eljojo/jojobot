@@ -59,6 +59,12 @@ pub(crate) struct Note {
 /// fails for it.
 pub(crate) const SHIPPED: &[(&str, &str)] = &[
     (
+        "the-instance-unread-block-is-gone-from-write-receipts",
+        include_str!(
+            "../release-notes/deploy-9.3.4/the-instance-unread-block-is-gone-from-write-receipts.md"
+        ),
+    ),
+    (
         "a-role-claim-keeps-the-runs-boot-agent",
         include_str!("../release-notes/deploy-9.3.3.1/a-role-claim-keeps-the-runs-boot-agent.md"),
     ),
