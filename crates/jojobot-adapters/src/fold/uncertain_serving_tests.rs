@@ -485,6 +485,50 @@ async fn a_role_read_retries_the_lease_load_and_answers_once_it_succeeds() {
         .expect("the next read of the role retries the load and answers");
 }
 
+/// **A role read made from inside a writer job retries the lease load in that job**
+/// and neither waits on the job it runs in nor hangs: the load joins the write it is
+/// called from. While the home is down the read is an error, and once it is up the
+/// same read answers.
+#[tokio::test]
+async fn a_role_read_inside_a_writer_job_retries_the_lease_load_without_waiting_on_it() {
+    use std::time::Duration;
+    let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let folded = Folded::new(Arc::new(HomeThatFlaps {
+        store: Arc::new(InMemoryMemory::booted()),
+        down: down.clone(),
+    }));
+    folded
+        .rebuild()
+        .await
+        .expect("a fill reads nothing from the store");
+    let (_bot, role, _address, _renewal) = claimed_role(&folded).await;
+    down.store(true, std::sync::atomic::Ordering::SeqCst);
+    folded
+        .load_leases()
+        .await
+        .expect_err("the heartbeat home is down");
+
+    let reads = folded.reads();
+    let in_a_job = |reads: jojobot_domain::log::claims::Reads, role: EntityId| {
+        folded
+            .writer
+            .run_as_a_job(async move { reads.fields(&role).await })
+    };
+    let while_down = tokio::time::timeout(
+        Duration::from_secs(5),
+        in_a_job(reads.clone(), role.clone()),
+    )
+    .await
+    .expect("the read inside the job does not wait on the job it runs in");
+    while_down.expect_err("the role is not served while the renewals are missing");
+
+    down.store(false, std::sync::atomic::Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(5), in_a_job(reads, role))
+        .await
+        .expect("the read inside the job does not wait on the job it runs in")
+        .expect("the retried load answers the role");
+}
+
 /// **A role claimed in `folded`**, and the call that renews it.
 async fn claimed_role(
     folded: &Folded,
