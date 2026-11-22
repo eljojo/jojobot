@@ -25,7 +25,6 @@
 //! This module is pure vocabulary — no tantivy, no I/O. The index that satisfies
 //! [`Search`] lives in the adapters.
 
-
 use super::{
     Edge, EdgeShape, Entity, EntityId, EntityKind, Fact, FactAddress, FactStatus, MemoryError,
     Provenance, Standing, types, validate_edge, validate_subject,
@@ -773,7 +772,6 @@ pub trait Search: Send + Sync {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Standing;
     use super::*;
 
     #[test]

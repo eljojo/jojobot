@@ -564,26 +564,6 @@ index 784487e71..25477945d 100644
          edge: None,
          fields: fields
              .iter()
-diff --git a/crates/jojobot-domain/src/memory/search.rs b/crates/jojobot-domain/src/memory/search.rs
-index 1b4c36416..a7cc0e110 100644
---- a/crates/jojobot-domain/src/memory/search.rs
-+++ b/crates/jojobot-domain/src/memory/search.rs
-@@ -1021,6 +1021,7 @@ mod tests {
-             recorded_at: date(2026, 7, 1),
-             happened_at: None,
-             happened_through: None,
-+            kiln_label: None,
-             edge: None,
-             fields: Default::default(),
-             refs: Vec::new(),
-@@ -1116,6 +1117,7 @@ mod tests {
-             recorded_at: date(2026, 7, 1),
-             happened_at: None,
-             happened_through: None,
-+            kiln_label: None,
-             edge: None,
-             fields: Default::default(),
-             refs: Vec::new(),
 diff --git a/crates/jojobot-domain/src/memory/testing/contract/base.rs b/crates/jojobot-domain/src/memory/testing/contract/base.rs
 index ae8b42612..14a7ddf87 100644
 --- a/crates/jojobot-domain/src/memory/testing/contract/base.rs

@@ -45,8 +45,8 @@ use jojobot_domain::memory::{
     guard::{self, MatchReason},
     kinds,
     search::{
-        self, Behind, Coverage, DocScan, EntityRef, Hit, RankClock, RankedPage, Search,
-        SearchQuery, SourceStanding, relevance,
+        Behind, Coverage, DocScan, EntityRef, Hit, RankClock, RankedPage, Search, SearchQuery,
+        SourceStanding, relevance,
     },
     types::DeclaredType,
 };

@@ -406,7 +406,10 @@ mod tests {
         let page = index.search_page(&query).expect("strict type search");
         let elapsed = began.elapsed();
         assert_eq!(page.total, candidates.div_ceil(2));
-        assert_eq!(page.hits.len(), search::DEFAULT_LIMIT);
+        assert_eq!(
+            page.hits.len(),
+            jojobot_domain::memory::search::DEFAULT_LIMIT
+        );
         assert!(page.hits.iter().all(whole));
         println!(
             "SEARCH_LEAN_STRICT_MEASURE kind=person candidates={candidates} valid={} served={} elapsed_us={}",

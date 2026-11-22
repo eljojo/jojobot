@@ -4,7 +4,6 @@
 
 use super::*;
 
-
 /// One entity, Alpha, in a fake store the index reads through the State: the
 /// fold is loaded, the index is filled.
 async fn an_index_over_one_page() -> (Arc<InMemoryMemory>, Arc<IndexedMemory>) {
