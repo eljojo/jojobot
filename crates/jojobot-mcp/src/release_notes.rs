@@ -66,6 +66,12 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
         ),
     ),
     (
+        "a-write-is-refused-while-the-state-cannot-answer-its-guards",
+        include_str!(
+            "../release-notes/deploy-9.3.5/a-write-is-refused-while-the-state-cannot-answer-its-guards.md"
+        ),
+    ),
+    (
         "a-role-claim-keeps-the-runs-boot-agent",
         include_str!("../release-notes/deploy-9.3.3.1/a-role-claim-keeps-the-runs-boot-agent.md"),
     ),
