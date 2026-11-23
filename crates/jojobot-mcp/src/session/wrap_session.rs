@@ -776,8 +776,11 @@ mod tests {
     /// and the run is still active (the close failed).** A closed run takes no entry.
     /// The story names a handle that names nothing, so the chronology reads it back as
     /// other words; the retry recognises its own entry by those words, which it can
-    /// work out only when the State answers.
-    async fn closing_entries_after_a_retry(state_answers: bool) -> usize {
+    /// work out only when the State answers. `failing` is the number of the read the
+    /// retry makes that fails, counting from the retry's first; `None` for a State that
+    /// answers every read. `None` is answered when the retry is refused for a read that
+    /// is not the story's.
+    async fn closing_entries_after_a_retry(failing: Option<usize>) -> Option<usize> {
         let store = Arc::new(InMemorySessions::new());
         let jojobot = with_sessions(store.clone());
         make_bot(&jojobot, "gamma").await;
@@ -800,11 +803,12 @@ mod tests {
             )
             .await
             .expect("the first attempt told the story");
-        let retrying = if state_answers {
-            jojobot
-        } else {
-            let blind = crate::memory::testing::blind_reads(&jojobot);
-            jojobot.with_reads(blind)
+        let retrying = match failing {
+            None => jojobot,
+            Some(read) => {
+                let failing = crate::memory::testing::reads_failing_read(&jojobot, read);
+                jojobot.with_reads(failing)
+            }
         };
         let retried = json_of(
             &retrying
@@ -815,20 +819,34 @@ mod tests {
                 .await
                 .expect("wrap answers"),
         );
-        assert_ne!(retried["status"], "blocked", "{retried}");
+        if retried["status"] == "blocked" {
+            return None;
+        }
         let entries = store.read_session(&card).await.expect("read").entries;
-        entries.iter().filter(|e| e.closing && !e.is_auto()).count()
+        Some(entries.iter().filter(|e| e.closing && !e.is_auto()).count())
     }
 
     /// **A retry whose story cannot be read back tells the story a second time.**
     /// Told once when the State answers; told twice when the read of the story fails,
     /// because the entry cannot be matched. The port read failed the same way and fell
     /// back the same way: the fallback is the story as sent, and the cost is one more
-    /// closing entry on a failure of that read only.
+    /// closing entry on a failure of that read only. The retry makes other reads (the
+    /// vouchers it ends) whose failure refuses the wrap, so the failing read is found by
+    /// counting: the one count at which the wrap lands is the story's own read.
     #[tokio::test]
     async fn a_retry_that_cannot_read_its_story_back_tells_it_a_second_time() {
-        assert_eq!(closing_entries_after_a_retry(true).await, 1);
-        assert_eq!(closing_entries_after_a_retry(false).await, 2);
+        assert_eq!(closing_entries_after_a_retry(None).await, Some(1));
+        let mut told_twice = false;
+        for read in 0..64 {
+            if closing_entries_after_a_retry(Some(read)).await == Some(2) {
+                told_twice = true;
+                break;
+            }
+        }
+        assert!(
+            told_twice,
+            "no failing read of the retry makes it tell its story a second time"
+        );
     }
 
     /// **A retry whose run history cannot be read offers no code.** The run holds

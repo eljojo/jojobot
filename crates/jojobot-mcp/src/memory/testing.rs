@@ -559,15 +559,17 @@ pub(crate) fn healthy_and_blind_to_roles() -> (Jojobot, Jojobot) {
     (healthy, blind.with_reads(gated))
 }
 
-/// **Two handlers over one store, the second's State failing its read number `reads`
-/// and answering every other**: its rail turns uncertain for one read. The one read
-/// fault a `Reads` handle holds for the whole State, placed at a read of a case's
-/// choosing by counting.
-pub(crate) fn healthy_and_blind_at(reads: usize) -> (Jojobot, Jojobot) {
-    let (healthy, blind) = healthy_and_down(Down::Nothing);
+/// **The reads of `jojobot` with its read number `reads` failing and every other
+/// answering**: its rail turns uncertain for one read. The one read fault a `Reads`
+/// handle holds for the whole State, placed at a read of a case's choosing by counting
+/// the reads asked from here on.
+pub(crate) fn reads_failing_read(
+    jojobot: &Jojobot,
+    reads: usize,
+) -> jojobot_domain::log::claims::Reads {
     let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let gated = jojobot_domain::log::claims::Reads::new(
-        healthy
+    jojobot_domain::log::claims::Reads::new(
+        jojobot
             .reads
             .claims_lender()
             .expect("the fake lends a State"),
@@ -578,7 +580,14 @@ pub(crate) fn healthy_and_blind_at(reads: usize) -> (Jojobot, Jojobot) {
                 Ok(())
             }
         }),
-    );
+    )
+}
+
+/// **Two handlers over one store, the second's State failing its read number `reads`
+/// and answering every other.** See [`reads_failing_read`].
+pub(crate) fn healthy_and_blind_at(reads: usize) -> (Jojobot, Jojobot) {
+    let (healthy, blind) = healthy_and_down(Down::Nothing);
+    let gated = reads_failing_read(&healthy, reads);
     (healthy, blind.with_reads(gated))
 }
 
