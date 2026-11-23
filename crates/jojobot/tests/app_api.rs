@@ -107,7 +107,6 @@ async fn serve_counting(apps: Vec<AppPrincipal>, auth_on: bool, counting: bool) 
                 jojobot::metrics::Ports {
                     sessions: state.sessions.clone(),
                     mailboxes: state.mailboxes.clone(),
-                    memory: state.memory.clone(),
                 },
             );
             tokio::spawn(async move { axum::serve(scraping, router).await.unwrap() });

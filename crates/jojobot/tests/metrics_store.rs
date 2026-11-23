@@ -37,7 +37,6 @@ async fn process_memory_is_on_each_metrics_scrape() {
         mailboxes: Arc::new(
             jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
         ),
-        memory: Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted()),
         sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
     };
     for _ in 0..2 {
@@ -76,7 +75,6 @@ async fn metrics_store_mailbox_labels_use_the_shipped_owner_not_the_stored_name(
         Arc::new(Metrics::new()),
         Ports {
             mailboxes,
-            memory: Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted()),
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
         },
     )
@@ -231,7 +229,6 @@ async fn observed_calls() -> String {
     scrape(
         metrics,
         Ports {
-            memory,
             sessions,
             mailboxes,
         },
@@ -356,6 +353,45 @@ async fn metrics_store_observer_times_the_operation_on_all_five_rails() {
     );
 }
 
+/// **The per-verb timing is the one that outlives the per-port operation on the
+/// memory rail.** The mcp layer times every verb it answers, whatever store reads sit
+/// beneath it, so a verb that reads from the State leaves this series and no
+/// `memory` operation. One call of `recall` is counted and timed under its verb.
+#[tokio::test]
+async fn metrics_store_times_each_verb_the_mcp_layer_answers() {
+    use jojobot_mcp::observe::{CallEnd, CallObserver};
+    let metrics = Arc::new(Metrics::new());
+    metrics.call_answered("recall", CallEnd::Answered, "", Duration::from_millis(5));
+    let text = scrape(
+        metrics,
+        Ports {
+            mailboxes: Arc::new(
+                jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
+            ),
+            sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
+        },
+    )
+    .await;
+    assert_eq!(
+        sample(
+            &text,
+            "jojobot_mcp_call_duration_seconds_count",
+            &[("verb", "recall")]
+        ),
+        Some(1.0),
+        "{text}"
+    );
+    assert!(
+        sample(
+            &text,
+            "jojobot_mcp_call_duration_seconds_sum",
+            &[("verb", "recall")]
+        )
+        .is_some_and(|elapsed| elapsed > 0.0),
+        "{text}"
+    );
+}
+
 #[tokio::test]
 async fn metrics_store_observer_labels_are_closed_and_carry_no_record_data() {
     let text = observed_calls().await;
@@ -442,7 +478,6 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
     pool.close().await;
     let ports = Ports {
         sessions,
-        memory: Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted()),
         mailboxes: Arc::new(
             jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
         ),
@@ -485,7 +520,6 @@ async fn every_reason_a_boot_skips_a_snapshot_is_on_the_scrape() {
             mailboxes: Arc::new(
                 jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
             ),
-            memory: Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted()),
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
         },
     )

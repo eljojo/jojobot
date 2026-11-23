@@ -35,7 +35,7 @@ use prometheus_client::registry::Registry;
 
 use jojobot_domain::app::AppPrincipal;
 use jojobot_domain::mailbox::{Mailbox, MailboxName, Mailboxes};
-use jojobot_domain::memory::{EntityId, Memory, kinds};
+use jojobot_domain::memory::{EntityId, kinds};
 use jojobot_domain::session::{SessionState, Sessions};
 use jojobot_mcp::observe::{CallEnd, CallObserver};
 
@@ -229,9 +229,9 @@ pub struct Metrics {
     things: Family<Kind, Gauge>,
     snapshot_skips: Family<SnapshotSkip, Gauge>,
     read_ok: Family<Read, Gauge>,
-    /// The claims State a scrape counts the payload of, set once the store is wired. A
-    /// served store lends none of its own, so the process says where its State is.
-    claims: std::sync::OnceLock<Arc<dyn jojobot_domain::log::claims::ClaimsLender>>,
+    /// The reads over the State a scrape counts the entities and the payload of, set once
+    /// the store is wired.
+    reads: std::sync::OnceLock<jojobot_domain::log::claims::Reads>,
     /// **One scrape at a time**, holding when the gauges were last read: a
     /// scrape clears and refills them, and two at once would encode each
     /// other's half-filled families.
@@ -401,7 +401,7 @@ impl Metrics {
             things,
             snapshot_skips,
             read_ok,
-            claims: std::sync::OnceLock::new(),
+            reads: std::sync::OnceLock::new(),
             scraping: tokio::sync::Mutex::new(None),
             refresh_every: REFRESH_EVERY,
         }
@@ -441,10 +441,11 @@ impl Metrics {
         }
     }
 
-    /// **Count the payload of this State on every read of the gauges.** Set once, when
-    /// the store is wired; a second call changes nothing.
-    pub fn watch_claims(&self, lender: Arc<dyn jojobot_domain::log::claims::ClaimsLender>) {
-        let _ = self.claims.set(lender);
+    /// **Count the entities and the payload of this State on every read of the
+    /// gauges.** Set once, when the store is wired; a second call changes nothing. A
+    /// scrape before it has no sample for either.
+    pub fn watch_reads(&self, reads: jojobot_domain::log::claims::Reads) {
+        let _ = self.reads.set(reads);
     }
 
     fn http(&self, route: String, status: StatusCode, elapsed: Duration) {
@@ -564,9 +565,17 @@ impl Metrics {
         self.answered(READ_MAIL, read);
 
         self.things.clear();
-        let things = tokio::time::timeout(READ_TIMEOUT, ports.memory.list_entities(None)).await;
+        // **A State that cannot answer gives the gauge no sample**, never a failed
+        // scrape: the read is `Reads`', which answers an error when the fold is not
+        // filled or is behind the log.
+        let things = match self.reads.get() {
+            Some(reads) => tokio::time::timeout(READ_TIMEOUT, reads.list_entities(None))
+                .await
+                .ok(),
+            None => None,
+        };
         let read = match things {
-            Ok(Ok(things)) => {
+            Some(Ok(things)) => {
                 for thing in things.iter().filter(|thing| thing.browsable()) {
                     self.things
                         .get_or_create(&Kind {
@@ -581,10 +590,9 @@ impl Metrics {
         self.answered(READ_THINGS, read);
 
         let payload = self
-            .claims
+            .reads
             .get()
-            .cloned()
-            .or_else(|| ports.memory.claims_lender())
+            .and_then(|reads| reads.claims_lender())
             .and_then(|lender| Self::payload_of(lender.as_ref()));
         self.payload_bytes
             .set(payload.map_or(0, |held| i64::try_from(held.bytes).unwrap_or(i64::MAX)));
@@ -695,7 +703,6 @@ pub async fn track_app_write(
 pub struct Ports {
     pub sessions: Arc<dyn Sessions>,
     pub mailboxes: Arc<dyn Mailboxes>,
-    pub memory: Arc<dyn Memory>,
 }
 
 #[derive(Clone)]
@@ -741,7 +748,72 @@ pub fn overhead(lender: &dyn jojobot_domain::log::claims::ClaimsLender) -> Optio
 mod tests {
     use super::*;
     use jojobot_domain::mailbox::{MailboxName, StateCounts};
-    use jojobot_domain::memory::{EntityId, NewEntity};
+    use jojobot_domain::memory::{EntityId, Memory, NewEntity};
+
+    /// The reads over the State the fake lends, as the process builds them from the
+    /// fold's own lender.
+    fn reads_of(
+        memory: &jojobot_domain::memory::testing::InMemoryMemory,
+    ) -> jojobot_domain::log::claims::Reads {
+        jojobot_domain::log::claims::Reads::new(
+            memory.claims_lender().expect("the fake lends its State"),
+            Arc::new(|| Ok(())),
+        )
+    }
+
+    /// **A State that cannot answer gives the entity gauge no sample, and the scrape
+    /// still answers** (rule 130). The read says so on `read_ok` for the entities; it
+    /// neither fails the scrape nor serves a count from anywhere else. The payload is
+    /// the State's own count, taken from its lender and not through the read gate, so
+    /// it is unchanged. Paired with the same scrape over a State that answers.
+    #[tokio::test]
+    async fn a_scrape_over_a_state_that_cannot_answer_has_no_entity_sample() {
+        let memory = jojobot_domain::memory::testing::InMemoryMemory::booted();
+        memory
+            .add_entity(NewEntity::new(
+                EntityId("person:milhouse".into()),
+                "Milhouse",
+                "fixture",
+            ))
+            .await
+            .expect("add")
+            .written()
+            .expect("not blocked");
+        let ports = Ports {
+            sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
+            mailboxes: Arc::new(
+                jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
+            ),
+        };
+        let closed = Metrics::new();
+        closed.watch_reads(jojobot_domain::log::claims::Reads::new(
+            memory.claims_lender().expect("the fake lends its State"),
+            Arc::new(|| {
+                Err(jojobot_domain::memory::MemoryError::Store(
+                    "the rail is uncertain".into(),
+                ))
+            }),
+        ));
+        let text = closed.scrape(&ports).await;
+        assert!(
+            !text.lines().any(|line| line.starts_with("jojobot_things{")),
+            "{text}"
+        );
+        assert!(
+            text.lines()
+                .any(|line| line == "jojobot_scrape_read_ok{read=\"things\"} 0"),
+            "{text}"
+        );
+
+        let open = Metrics::new();
+        open.watch_reads(reads_of(&memory));
+        let text = open.scrape(&ports).await;
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with(r#"jojobot_things{kind="person"}"#)),
+            "{text}"
+        );
+    }
 
     #[tokio::test]
     async fn refusal_statistics_scrape_labels_the_reason_without_unbounded_values() {
@@ -755,7 +827,6 @@ mod tests {
         );
         metrics.call_answered("recall", CallEnd::Answered, "", Duration::ZERO);
         let ports = Ports {
-            memory: Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted()),
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             mailboxes: Arc::new(
                 jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
@@ -802,7 +873,6 @@ mod tests {
     async fn a_failed_allocator_read_keeps_the_last_heap_and_says_so_on_the_read_gauge() {
         let metrics = Metrics::new().with_allocator(answers_once);
         let ports = Ports {
-            memory: Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted()),
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             mailboxes: Arc::new(
                 jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
@@ -867,7 +937,6 @@ mod tests {
     async fn a_scrape_says_the_payload_beside_the_resident_bytes() {
         let memory = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
         let ports = Ports {
-            memory: memory.clone(),
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             mailboxes: Arc::new(
                 jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
@@ -897,7 +966,9 @@ mod tests {
             .lend(&mut |state| held = state.payload());
         assert!(held.bytes > 0 && held.records >= 2, "{held:?}");
 
-        let text = Metrics::new().scrape(&ports).await;
+        let metrics = Metrics::new();
+        metrics.watch_reads(reads_of(&memory));
+        let text = metrics.scrape(&ports).await;
         let value = |name: &str| -> f64 {
             text.lines()
                 .find(|line| line.starts_with(&format!("{name} ")))
@@ -951,7 +1022,6 @@ mod tests {
             .written()
             .expect("not blocked");
         let ports = Ports {
-            memory: Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted()),
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             mailboxes: Arc::new(
                 jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
@@ -962,12 +1032,13 @@ mod tests {
             lender.lend(&mut |state| held = state.payload());
             held
         };
+        let other = jojobot_domain::memory::testing::InMemoryMemory::booted();
         let watched = count(served.claims_lender().expect("the fake lends"));
-        let ports_own = count(ports.memory.claims_lender().expect("the fake lends"));
-        assert_ne!(watched.records, ports_own.records, "the two States differ");
+        let others = count(other.claims_lender().expect("the fake lends"));
+        assert_ne!(watched.records, others.records, "the two States differ");
 
         let metrics = Metrics::new();
-        metrics.watch_claims(served.claims_lender().expect("the fake lends"));
+        metrics.watch_reads(reads_of(&served));
         let text = metrics.scrape(&ports).await;
         assert!(
             text.lines()
@@ -1005,21 +1076,21 @@ mod tests {
     /// the last read, so a thing made since is not counted until the next one.
     #[tokio::test]
     async fn a_scrape_inside_the_interval_serves_the_last_read() {
-        let memory: Arc<dyn Memory> =
-            Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
+        let memory = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
         let ports = Ports {
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             mailboxes: Arc::new(
                 jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
             ),
-            memory: memory.clone(),
         };
         let people = |text: &str| {
             text.lines()
                 .any(|line| line.starts_with(r#"jojobot_things{kind="person"}"#))
         };
         let held = Metrics::new().refreshing_every(Duration::from_secs(3600));
+        held.watch_reads(reads_of(&memory));
         let fresh = Metrics::new().refreshing_every(Duration::ZERO);
+        fresh.watch_reads(reads_of(&memory));
         assert!(!people(&held.scrape(&ports).await));
         assert!(!people(&fresh.scrape(&ports).await));
         memory

@@ -218,13 +218,12 @@ async fn main() -> anyhow::Result<()> {
         .writer
         .claims_lender()
         .or_else(|| booted.memory.claims_lender());
-    if let (Some(metrics), Some(lender)) = (&metrics, &claims) {
-        metrics.watch_claims(lender.clone());
+    if let Some(metrics) = &metrics {
+        metrics.watch_reads(booted.reads.clone());
     }
     let scraped = jojobot::metrics::Ports {
         sessions: booted.sessions.clone(),
         mailboxes: booted.mailboxes.clone(),
-        memory: booted.memory.clone(),
     };
     // **The grants are resolved here, not when the configuration is read**: they
     // name kinds, and the kind set is loaded when the store comes up.
