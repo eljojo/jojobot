@@ -49,6 +49,14 @@ impl WriterLog {
         Ok(this)
     }
 
+    /// **The log over the writer whose job is running, and the store the seam holds.** The
+    /// ledger seam commits a write through it from inside the job of that write: the writer
+    /// runs a nested call in the job it is in, so the append shares the write's connection
+    /// and fence, and the log's uncertainty is tracked as for every other append.
+    pub(crate) fn over(writer: Writer, pool: sql::Pool, log: DoltLog) -> Self {
+        Self { writer, pool, log }
+    }
+
     /// The last position the log holds, as its one writer knows it. None while a
     /// commit of unknown outcome has left the head unsettled.
     pub fn head(&self) -> Option<Position> {

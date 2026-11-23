@@ -343,7 +343,8 @@ impl FaultLog for Faulted {
 }
 
 macro_rules! case {
-    ($($name:ident),+ $(,)?) => {$(
+    ($($name:ident),+ $(,)?) => { case!(through = Faulted::plain; $($name),+); };
+    (through = $through:path; $($name:ident),+ $(,)?) => {$(
         #[tokio::test]
         async fn $name() {
             let scratch = Scratch::new("writer-log-faults");
@@ -362,7 +363,7 @@ macro_rules! case {
                 }
             });
             let current = Faulted::open(store.clone(), port).await.unwrap();
-            let log = Faulted { plan, store, port, current: Mutex::new(Some(current)) };
+            let log = $through(Faulted { plan, store, port, current: Mutex::new(Some(current)) });
             contract::$name(&log).await;
             drop(log);
             proxy.abort();
@@ -570,6 +571,90 @@ case!(
     restart_excludes_a_late_predecessor,
     cancelling_an_acknowledgement_does_not_cancel_the_commit,
 );
+
+impl Faulted {
+    fn plain(self) -> Faulted {
+        self
+    }
+}
+
+/// **The log the ledger seam commits a write through, behind the same fault proxy.** An
+/// append runs as the job of the writer that it is inside of a write, through
+/// `ledger_seam::RowsLog`, which stages and commits in the job's own transaction; every
+/// other call is the writer log's. The contract's fault cases run on it unchanged.
+struct Rows(Faulted);
+
+impl Faulted {
+    fn through_rows(self) -> Rows {
+        Rows(self)
+    }
+}
+
+#[async_trait::async_trait]
+impl LogStore for Rows {
+    async fn validity(&self) -> Result<Validity, LogError> {
+        self.0.validity().await
+    }
+
+    async fn append(&self, head: Position, batch: &SealedBatch) -> Result<Append, LogError> {
+        let fault = *self.0.plan.fault.lock().unwrap();
+        let _release = matches!(fault, Some(Fault::CancelledAcknowledgement))
+            .then(|| ReleaseOnDrop(self.0.plan.clone()));
+        let (log, writer) = self.0.current.lock().unwrap().clone().unwrap();
+        let rows = crate::ledger_seam::RowsLog::new(log.log.clone(), log.pool.clone());
+        let batch = batch.clone();
+        writer
+            .run(async move { jojobot_domain::log::LogStore::append(&rows, head, &batch).await })
+            .await
+    }
+
+    async fn read_from(
+        &self,
+        position: Position,
+        bound: usize,
+    ) -> Result<Vec<SealedBatch>, LogError> {
+        self.0.read_from(position, bound).await
+    }
+
+    async fn load_snapshot(&self) -> Result<Option<ValidatedSnapshot>, LogError> {
+        self.0.load_snapshot().await
+    }
+
+    async fn store_snapshot(&self, snapshot: &ValidatedSnapshot) -> Result<(), LogError> {
+        self.0.store_snapshot(snapshot).await
+    }
+}
+
+#[async_trait::async_trait]
+impl FaultLog for Rows {
+    async fn inject(&self, fault: Fault) {
+        self.0.inject(fault).await;
+    }
+    async fn acknowledgement_pending(&self) {
+        self.0.acknowledgement_pending().await;
+    }
+    async fn finish_delayed(&self, commit: bool) {
+        self.0.finish_delayed(commit).await;
+    }
+    async fn restart(&self) {
+        self.0.restart().await;
+    }
+}
+
+/// **The seam's append over the rows meets the cases the writer log meets**: an absence with
+/// no terminal fence is uncertain, a fenced abort leaves the head, a restart excludes a
+/// late predecessor, and cancelling an acknowledgement does not cancel the commit.
+mod rows {
+    use super::*;
+
+    case!(
+        through = Faulted::through_rows;
+        absence_without_a_terminal_fence_is_uncertain,
+        a_fenced_abort_leaves_the_same_head,
+        restart_excludes_a_late_predecessor,
+        cancelling_an_acknowledgement_does_not_cancel_the_commit,
+    );
+}
 
 fn committed(id: &str) -> jojobot_domain::request::events::LedgerEvent {
     use jojobot_domain::log::{ObjectId, RequestId};

@@ -60,6 +60,9 @@ mod two_families_tests;
 #[cfg(test)]
 mod logstore_tests;
 
+#[cfg(test)]
+mod rows_submit_tests;
+
 /// **The batch id prefix of the claims import.** A log that holds a batch with
 /// this prefix holds a completed import; until it does, no claims event is staged
 /// (see [`Seam::stage_with`]).
@@ -151,8 +154,15 @@ pub(crate) struct Seam {
 
 /// **The log as the boot reads it from inside the seam's own open.** The open already runs as a
 /// job of the writer, so it reads through the log handle and not through the writer's queue,
-/// which it would wait on for ever. Only snapshot publication writes; the boot never appends events.
-struct RowsLog(DoltLog, sql::Pool);
+/// which it would wait on for ever. A write that commits through the seam ([`Seam::submit`])
+/// appends here too, in a transaction of the job that is running, never through the writer's queue.
+pub(crate) struct RowsLog(DoltLog, sql::Pool);
+
+impl RowsLog {
+    pub(crate) fn new(log: DoltLog, pool: sql::Pool) -> Self {
+        Self(log, pool)
+    }
+}
 
 #[async_trait::async_trait]
 impl jojobot_domain::log::LogStore for RowsLog {
@@ -162,14 +172,25 @@ impl jojobot_domain::log::LogStore for RowsLog {
         self.0.validity().await
     }
 
+    /// **Append as the log's own writer does, inside the job that is running.** The writer runs
+    /// a nested call in the job it is in (`Writer::run` awaits it where it stands), so the
+    /// append stages and commits in that job's transaction and fence, and a commit whose
+    /// outcome is not known marks the log uncertain and answers the port's `Indeterminate`:
+    /// the seam goes behind and settles before its next write. Outside a job of a writer
+    /// there is nothing to share, and the append is refused.
     async fn append(
         &self,
-        _expected_head: Position,
-        _batch: &SealedBatch,
+        expected_head: Position,
+        batch: &SealedBatch,
     ) -> Result<jojobot_domain::log::Append, jojobot_domain::log::LogError> {
-        Err(jojobot_domain::log::LogError::Store(
-            "the boot reads the log and never appends to it".into(),
-        ))
+        let Some(writer) = Writer::current() else {
+            return Err(jojobot_domain::log::LogError::Store(
+                "a write commits through the seam inside a job of the writer".into(),
+            ));
+        };
+        crate::writer_log::WriterLog::over(writer, self.1.clone(), self.0.clone())
+            .append(expected_head, batch)
+            .await
     }
 
     async fn read_from(
@@ -395,7 +416,7 @@ impl Seam {
         // **The boot reads the log's identity**, which a log being opened for the first time
         // does not hold yet: this makes it, as it is made when the log opens, and it is idempotent.
         log.create_validity().await.map_err(refused)?;
-        let store: Arc<dyn LogStore> = Arc::new(RowsLog(log.clone(), pool.clone()));
+        let store: Arc<dyn LogStore> = Arc::new(RowsLog::new(log.clone(), pool.clone()));
         Self::assembled(store, Some(log), applied).await
     }
 
