@@ -5532,11 +5532,6 @@ impl Memory for DoltMemory {
         self.scan_docs().await
     }
 
-    /// The pool's size: each read holds one connection at a time.
-    fn read_width(&self) -> usize {
-        self.pool.options().get_max_connections() as usize
-    }
-
     /// **Two aggregates, not a read of either table's rows — plus two
     /// hashes, which are not either.** [`Self::scan`] pays for every entity
     /// and fact body it returns; the aggregates pay for neither —

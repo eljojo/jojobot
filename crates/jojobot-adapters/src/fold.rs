@@ -1775,10 +1775,6 @@ impl Memory for Folded {
         }
     }
 
-    /// **Straight through**: the width of a read is the inner store's.
-    fn read_width(&self) -> usize {
-        self.inner.read_width()
-    }
     /// **The State is the inner store's when it lends one, else the shared writer's
     /// ledgers**, once open: the one [`Folded::claims`] reads. The lend is not gated;
     /// [`Folded::reads`] is the handle that is.

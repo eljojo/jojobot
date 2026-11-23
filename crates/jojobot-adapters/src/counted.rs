@@ -286,9 +286,6 @@ impl Memory for Counted {
             .ordered_first_k(key, holds, direction, kind, among, k)
             .await
     }
-    fn read_width(&self) -> usize {
-        self.inner.read_width()
-    }
     fn claims_lender(&self) -> Option<Arc<dyn jojobot_domain::log::claims::ClaimsLender>> {
         self.inner.claims_lender()
     }

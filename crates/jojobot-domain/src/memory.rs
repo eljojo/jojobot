@@ -8073,17 +8073,6 @@ pub trait Memory: Send + Sync {
             .await
     }
 
-    /// **How many reads this store answers at once without making one wait.**
-    ///
-    /// A reader that fans out over many things reads no more at once than this,
-    /// so it never queues on the store's own connections. A store backed by a
-    /// pool answers the pool's size, and every layer over a store forwards the
-    /// answer of the layer beneath. **The default is one**: a store that does
-    /// not say is read one thing at a time.
-    fn read_width(&self) -> usize {
-        1
-    }
-
     /// **The claims State this store keeps, when it keeps one the reads above it
     /// can use**, lent through the handle. Every layer over a store forwards the
     /// answer of the layer beneath. The default is none: a store that does not

@@ -269,10 +269,6 @@ impl Reads {
         .flatten()
     }
 
-    pub fn read_width(&self) -> usize {
-        1
-    }
-
     pub fn claims_lender(&self) -> Option<Arc<dyn ClaimsLender>> {
         Some(self.lender.clone())
     }

@@ -102,7 +102,6 @@ test-fold_agreement_fake
 test-fold_contract_parts
 test-fold_fill_statements
 test-fold_image_dolt
-test-fold_load_width
 test-fold_merge_patch_dolt
 test-fold_rails_image_dolt
 test-fold_read_statements

@@ -689,7 +689,6 @@ async fn reads_missing_pages_and_composed_prose_match_the_port() {
         reads.image_field(&things[0], "name"),
         port.image_field(&things[0], "name")
     );
-    assert_eq!(reads.read_width(), port.read_width());
     assert!(reads.claims_lender().is_some());
     let expected = port
         .declared_types_shared()

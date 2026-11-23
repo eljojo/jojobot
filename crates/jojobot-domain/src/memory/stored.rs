@@ -302,9 +302,6 @@ pub trait StoredMemory: Send + Sync {
     ) -> Result<Stored<Vec<super::Fact>>, super::MemoryError>;
     async fn thought_writers(&self, thread: &EntityId)
     -> Result<Vec<EntityId>, super::MemoryError>;
-    /// [`Memory::read_width`](super::Memory::read_width) of the store beneath.
-    /// No default, so a layer that forgets it does not compile.
-    fn read_width(&self) -> usize;
     /// [`Memory::claims_lender`](super::Memory::claims_lender) of the store
     /// beneath: none unless the store keeps a State.
     fn claims_lender(&self) -> Option<std::sync::Arc<dyn crate::log::claims::ClaimsLender>> {
@@ -648,9 +645,6 @@ impl StoredMemory for Unrendered {
         thread: &EntityId,
     ) -> Result<Vec<EntityId>, super::MemoryError> {
         self.0.thought_writers(thread).await
-    }
-    fn read_width(&self) -> usize {
-        self.0.read_width()
     }
     fn claims_lender(&self) -> Option<std::sync::Arc<dyn crate::log::claims::ClaimsLender>> {
         self.0.claims_lender()
