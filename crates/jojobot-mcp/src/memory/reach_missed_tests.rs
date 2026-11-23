@@ -365,9 +365,12 @@ async fn a_failed_read_is_said_where_the_sentence_would_have_been() {
         if receipt["status"] == "blocked" {
             continue;
         }
-        let left = left_unworked(&receipt).contains(&"keys_missed_note".to_string());
+        let unworked = left_unworked(&receipt);
+        let left = unworked.contains(&"keys_missed_note".to_string());
+        // A reach read that failed leaves no landed key to check, and says so itself.
+        let reach_unread = unworked.contains(&"reach_note".to_string());
         assert!(
-            receipt.get(SENTENCE_KEY).is_some() || left,
+            receipt.get(SENTENCE_KEY).is_some() || left || reach_unread,
             "read {failing} failed and the receipt neither says it nor that it did not check: {receipt}"
         );
         said |= left;
