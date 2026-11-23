@@ -2459,14 +2459,16 @@ fn a_changed_shipped_declaration_is_declared_again_and_an_unchanged_one_is_not()
     });
     let unchanged = [shipped_declaration("person", &["mood"])];
     assert!(
-        reconcile_shipped_declarations(&State::replay(&held), &unchanged).is_empty(),
+        reconcile_shipped_declarations(&State::replay(&held), &unchanged, Timestamp::UNIX_EPOCH)
+            .is_empty(),
         "an unchanged declaration appends nothing"
     );
     let build = [
         shipped_declaration("person", &["mood", "hat"]),
         shipped_declaration("runs-out", &["runs_out"]),
     ];
-    let added = reconcile_shipped_declarations(&State::replay(&held), &build);
+    let added =
+        reconcile_shipped_declarations(&State::replay(&held), &build, Timestamp::UNIX_EPOCH);
     assert_eq!(
         added.len(),
         2,
@@ -2477,7 +2479,7 @@ fn a_changed_shipped_declaration_is_declared_again_and_an_unchanged_one_is_not()
     assert_eq!(state.declared(&object("person")), Some(&build[0]));
     assert_eq!(state.declared(&object("runs-out")), Some(&build[1]));
     assert!(
-        reconcile_shipped_declarations(&state, &build).is_empty(),
+        reconcile_shipped_declarations(&state, &build, Timestamp::UNIX_EPOCH).is_empty(),
         "a second pass appends nothing"
     );
 }

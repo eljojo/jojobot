@@ -88,7 +88,11 @@ async fn a_boot_keeps_a_key_a_caller_added_to_a_shipped_kind() {
         !held.is_empty(),
         "the store holds declarations under the shipped names"
     );
-    let again = jojobot_domain::log::claims::import::reconcile_shipped_declarations(&state, &held);
+    let again = jojobot_domain::log::claims::import::reconcile_shipped_declarations(
+        &state,
+        &held,
+        jiff::Timestamp::UNIX_EPOCH,
+    );
     assert!(
         again.is_empty(),
         "a second boot would append {} declarations: {again:?}",

@@ -332,10 +332,12 @@ pub fn kind_objects_of(state: &State, held: &[(String, Origin)]) -> Vec<Event<Cl
 /// shipped declaration the State does not hold as it is, or does not hold at all,
 /// is declared again, so the newest in force is the build's. The shipped list is
 /// authoritative for the names it carries; a declaration already held appends
-/// nothing.
+/// nothing. **Each event carries `at`, the boot's moment**, so a shipped declaration
+/// that lands on a caller's leaves the day it did so in the State.
 pub fn reconcile_shipped_declarations(
     state: &State,
     shipped: &[DeclaredType],
+    at: Timestamp,
 ) -> Vec<Event<ClaimEvent>> {
     shipped
         .iter()
@@ -343,10 +345,14 @@ pub fn reconcile_shipped_declarations(
             state.declared(&ObjectId(declaration.name.clone())) != Some(*declaration)
         })
         .map(|declaration| {
-            plain(ClaimEvent::TypeDeclared {
-                kind: ObjectId(declaration.name.clone()),
-                declaration: declaration.clone(),
-            })
+            live(
+                ClaimEvent::TypeDeclared {
+                    kind: ObjectId(declaration.name.clone()),
+                    declaration: declaration.clone(),
+                },
+                at,
+                None,
+            )
         })
         .collect()
 }

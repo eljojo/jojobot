@@ -558,6 +558,16 @@ thread_local! {
     static TRAIL_WRITES_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// **What a shipped declaration took from a caller's**: the keys the caller's type named
+/// and the day the shipped one landed.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+struct DisplacedNote {
+    fields: Vec<crate::memory::types::Field>,
+    replaced_on: Date,
+}
+
 /// **What the events so far say.**
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
@@ -579,6 +589,13 @@ pub struct State {
     streams: BTreeMap<(ObjectId, KeyId), Vec<Write>>,
     /// Every declaration of each kind, oldest first.
     declarations: BTreeMap<ObjectId, Vec<DeclaredType>>,
+    /// **The caller's declaration that a shipped one took the name from**, kept while
+    /// the shipped one is in force: what the caller's type held and the UTC day the
+    /// landing event says. It is derived as the declarations apply and serialized, so
+    /// a State read back from a snapshot keeps it. A snapshot from before it existed
+    /// holds none.
+    #[serde(default)]
+    displaced: BTreeMap<ObjectId, DisplacedNote>,
     /// **What each thing holds, folded** under the declarations in force: a write
     /// folds the thing it lands on, a declaration folds the things that hold a key
     /// it names, and a read takes this and folds nothing. Keyed by the survivor of a
@@ -942,6 +959,19 @@ impl State {
                 // The keys the kind named before and the keys it names now fold
                 // differently when the new declaration says something else of them.
                 let mut keys = self.keys_named_by(kind);
+                if let Some(held) = self.declared(kind)
+                    && held.origin == crate::memory::types::Origin::Declared
+                    && declaration.origin == crate::memory::types::Origin::Shipped
+                    && let Some(at) = event.imported_source_time.or(event.written_at)
+                {
+                    self.displaced.insert(
+                        kind.clone(),
+                        DisplacedNote {
+                            fields: held.fields.clone(),
+                            replaced_on: at.to_zoned(jiff::tz::TimeZone::UTC).date(),
+                        },
+                    );
+                }
                 self.declarations
                     .entry(kind.clone())
                     .or_default()
@@ -953,6 +983,7 @@ impl State {
             ClaimEvent::TypeWithdrawn { kind } => {
                 let keys = self.keys_named_by(kind);
                 self.declarations.remove(kind);
+                self.displaced.remove(kind);
                 self.rebuild_declared_snapshot();
                 self.refold_holders_of(&keys);
             }
@@ -1066,6 +1097,19 @@ impl State {
     /// **The declaration of a kind in force now**: the newest one.
     pub fn declared(&self, kind: &ObjectId) -> Option<&DeclaredType> {
         self.declarations.get(kind).and_then(|held| held.last())
+    }
+
+    /// **What a caller's own declaration of `name` held before a shipped one took the
+    /// name**, and the UTC day it did. `None` for a name nothing was taken from, and for
+    /// one whose declaration was withdrawn.
+    pub fn displaced_type(&self, name: &str) -> Option<crate::memory::types::Displaced> {
+        self.displaced.get(&ObjectId(name.to_string())).map(|note| {
+            crate::memory::types::Displaced {
+                name: name.to_string(),
+                fields: note.fields.clone(),
+                replaced_on: note.replaced_on,
+            }
+        })
     }
 
     /// **Every declaration in force now**, the newest of each kind: what the
@@ -1921,6 +1965,9 @@ mod generation_tests;
 
 #[cfg(test)]
 mod positions_tests;
+
+#[cfg(test)]
+mod displaced_tests;
 
 #[cfg(test)]
 mod history_entries_tests;

@@ -340,7 +340,7 @@ impl Jojobot {
             // the type this answers with, and if that used to be a caller's,
             // with different keys, silence here is the same silence
             // `declare_type`'s own refusal used to carry.
-            let displaced = match self.memory.displaced_type(&found.name).await {
+            let displaced = match self.reads.displaced_type(&found.name).await {
                 Ok(displaced) => displaced,
                 Err(e) => return memory_declined(did, e).map(Err),
             };

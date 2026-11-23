@@ -507,6 +507,15 @@ impl Reads {
         self.at(|state| state.declared_types_shared().as_ref().clone())
     }
 
+    /// **What a caller's own declaration of `name` held before a shipped one took the
+    /// name.** `None` when nothing was taken from the name.
+    pub async fn displaced_type(
+        &self,
+        name: &str,
+    ) -> Result<Option<crate::memory::types::Displaced>, MemoryError> {
+        self.at(|state| state.displaced_type(name))
+    }
+
     /// **The kinds declared**, each with its origin. An empty list is a State that no
     /// reconcile has filled with kinds, which a caller must not read as "no kinds".
     pub async fn declared_kinds(

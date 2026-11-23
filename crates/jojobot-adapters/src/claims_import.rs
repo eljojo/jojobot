@@ -394,7 +394,7 @@ async fn reconcile_in_job(
     let state = jojobot_domain::log::claims::State::replay(held.iter());
     let mut events = jojobot_domain::log::claims::supplied::reconcile(&state, &supplied, day);
     events.extend(
-        jojobot_domain::log::claims::import::reconcile_shipped_declarations(&state, &shipped),
+        jojobot_domain::log::claims::import::reconcile_shipped_declarations(&state, &shipped, at),
     );
     let removed =
         jojobot_domain::log::claims::import::reconcile_removed_declarations(&state, &ships);
