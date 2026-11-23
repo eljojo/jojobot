@@ -1,5 +1,5 @@
-use super::super::tests::{body, moment, object, record, under};
-use super::super::{ClaimEvent, MovedRecord, State};
+use super::super::tests::{body, claim, moment, object, record, under};
+use super::super::{ClaimBody, ClaimEvent, MovedRecord, State};
 use crate::log::Event;
 use crate::memory::{EntityId, FactId, MergeEvent};
 
@@ -265,5 +265,149 @@ fn a_merge_event_names_the_survivor_its_event_named() {
         pairs(state.merge_events(Some(&handle("person:gamma")))),
         vec![("person:beta".to_string(), "person:gamma".to_string())],
         "gamma is a side of the merge that named it, and not of the one that named beta"
+    );
+}
+
+fn claim_made(id: &str, label: &str, home: &str) -> Event<ClaimEvent> {
+    plain(ClaimEvent::RecordCreated {
+        record: record(id),
+        claim: claim(label, home, &format!("{label} of {home}"), 1),
+    })
+}
+
+fn merged(folded: &str, survivor: &str, moves: &[(&str, &str)]) -> Event<ClaimEvent> {
+    plain(ClaimEvent::ObjectsMerged {
+        folded: object(folded),
+        survivor: object(survivor),
+        records: moves
+            .iter()
+            .map(|(id, label)| MovedRecord {
+                record: record(id),
+                label: label.to_string(),
+            })
+            .collect(),
+        writes: Vec::new(),
+    })
+}
+
+/// **When two merge events give one folded claim an address, the claim is served
+/// where the newest event put it.** The State holds one event for a thing it
+/// folded, so the two events are the list a store edited by hand serves, and the
+/// position of an event in the list is its order. **Paired**: the claim the
+/// second event does not name keeps the label the first gave it.
+#[test]
+fn a_claim_given_an_address_by_two_events_is_served_where_the_newest_put_it() {
+    use crate::memory::claim_walk::{MergeLoop, follow_claim, moves_in};
+    let event = |claims: &[(&str, &str)]| MergeEvent {
+        folded: handle("person:beta"),
+        survivor: handle("person:alpha"),
+        merged_at: moment("2026-04-02T00:00:00Z"),
+        session: None,
+        claims: claims
+            .iter()
+            .map(|(was, now)| (FactId(was.to_string()), FactId(now.to_string())))
+            .collect(),
+    };
+    let events = [
+        event(&[("f1", "f4"), ("f2", "f5")]),
+        event(&[("f1", "f77")]),
+    ];
+    let walked = |local: &str| {
+        follow_claim::<_, MergeLoop>(
+            handle("person:beta"),
+            FactId(local.into()),
+            moves_in(&events),
+        )
+        .expect("the walk ends")
+        .map(|(home, local)| (home.0, local.0))
+    };
+    assert_eq!(
+        walked("f1"),
+        Some(("person:alpha".to_string(), "f77".to_string())),
+        "the newest merge decides"
+    );
+    assert_eq!(
+        walked("f2"),
+        Some(("person:alpha".to_string(), "f5".to_string())),
+        "the claim the newest merge does not move keeps its first label"
+    );
+}
+
+/// **A claim stored under the folded thing that no merge lists is named, not
+/// dropped.** The survivor serves the claims the merge moved, names the one it
+/// did not move with the merge that left it, and the address named reads it.
+/// **Paired**: a thing nobody merged into names nothing, and the moved claim is
+/// not named.
+#[test]
+fn a_claim_under_the_folded_thing_that_no_merge_lists_is_named() {
+    let state = state_of(
+        made("k1", "person:alpha")
+            .into_iter()
+            .chain(made("k2", "person:beta"))
+            .chain(made("k3", "person:gamma"))
+            .map(plain)
+            .chain([
+                claim_made("k2/f1", "f1", "k2"),
+                merged("k2", "k1", &[("k2/f1", "f4")]),
+                // The claim lands under the folded key after the merge.
+                claim_made("k2/f9", "f9", "k2"),
+            ]),
+    );
+    let number = state.merge_events(None).len() as u64;
+    assert_eq!(number, 1, "the one merge");
+    let named = state.unmapped_claims_of(&object("k1"));
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].address.to_string(), "person:beta#f9");
+    assert_eq!(
+        named[0].reason(),
+        format!("unmapped by merge event {}", named[0].merge_no)
+    );
+    assert!(named[0].merge_no > 0, "the merge that left it is named");
+    assert!(
+        state
+            .unmapped_chains_of(&object("k1"))
+            .contains_key(&named[0].address),
+        "the address named reads the claim"
+    );
+    assert!(
+        state.unmapped_claims_of(&object("k3")).is_empty(),
+        "a thing nobody merged into names nothing"
+    );
+}
+
+/// **A claim's history follows a second merge.** A claim of a third thing that
+/// stands for a folded claim, and the claim is moved by two merges: its history
+/// names the survivor of the last and the label the claim has there.
+#[test]
+fn a_history_names_the_label_a_chain_of_merges_gave_the_claim() {
+    let state = state_of(
+        made("k1", "person:alpha")
+            .into_iter()
+            .chain(made("k2", "person:beta"))
+            .chain(made("k3", "person:gamma"))
+            .chain(made("k4", "person:delta"))
+            .map(plain)
+            .chain([
+                claim_made("k2/f1", "f1", "k2"),
+                plain(ClaimEvent::RecordCreated {
+                    record: record("k4/f1"),
+                    claim: ClaimBody {
+                        stands_for: vec![record("k2/f1")],
+                        ..claim("f1", "k4", "points at the source", 2)
+                    },
+                }),
+                merged("k2", "k1", &[("k2/f1", "f2")]),
+                merged("k1", "k3", &[("k2/f1", "f3")]),
+            ]),
+    );
+    let chains = state.claim_chains_of(&object("k4"));
+    let write = &chains[&FactId("f1".into())][0];
+    assert_eq!(
+        write.stands_for,
+        Some(vec![crate::memory::FactAddress::new(
+            handle("person:gamma"),
+            FactId("f3".into())
+        )]),
+        "the stand-in names the claim where the last merge put it"
     );
 }
