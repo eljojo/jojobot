@@ -15,7 +15,7 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact, kinds};
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact, kinds};
 use tokio::io::AsyncBufReadExt;
 
 use jojobot_adapters::testing::Scratch;
@@ -55,14 +55,14 @@ async fn every_read_a_stored_merge_loop_touches_is_answered_as_damage_a_person_r
     }
     for (id, what) in [(&homer, "keeps bees"), (&apu, "runs the store")] {
         seeding
-            .capture(NewFact::about(id.clone(), what, date(2026, 9, 1)))
+            .seed_capture(NewFact::about(id.clone(), what, date(2026, 9, 1)))
             .await
             .expect("capture")
             .written()
             .expect("not blocked");
     }
     seeding
-        .merge(
+        .seed_merge(
             &apu,
             &homer,
             Some("filed twice"),

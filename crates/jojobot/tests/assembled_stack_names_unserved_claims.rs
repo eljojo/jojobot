@@ -12,7 +12,7 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
-use jojobot_domain::memory::{EntityId, FactAddress, FactId, Memory, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, FactAddress, FactId, NewEntity, NewFact};
 
 use jojobot_adapters::testing::Scratch;
 
@@ -46,13 +46,13 @@ async fn the_stack_the_binary_builds_names_the_claim_a_survivor_cannot_serve_and
     let homer = created(server.pool(), "person:homer", "Homer").await;
     let apu = created(server.pool(), "person:apu", "Apu").await;
     for (who, what) in [(&homer, "keeps bees"), (&apu, "runs the store")] {
-        bare.capture(NewFact::about(who.clone(), what, date(2026, 9, 1)))
+        bare.seed_capture(NewFact::about(who.clone(), what, date(2026, 9, 1)))
             .await
             .expect("capture ok")
             .written()
             .expect("nothing collides");
     }
-    bare.merge(
+    bare.seed_merge(
         &apu,
         &homer,
         Some("filed twice"),
