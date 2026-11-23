@@ -81,7 +81,10 @@ impl Jojobot {
         if address.home.kind() != Some(EntityKind::BOT) {
             return None;
         }
-        let held = self.reads.recall(&address.home).await.ok()?;
+        let held = match self.reads.recall(&address.home).await {
+            Ok(held) => held,
+            Err(unread) => return Some(unread),
+        };
         let mut edited = held.iter().find(|fact| fact.id == address.local)?.clone();
         jojobot_domain::memory::apply_fact_patch(&mut edited, patch).ok()?;
         if edited.fields.get("starred").is_none_or(|v| v != "true")
@@ -99,7 +102,10 @@ impl Jojobot {
         bot: &EntityId,
         written: Option<&FactAddress>,
     ) -> Option<MemoryError> {
-        let held = self.reads.recall(bot).await.ok()?;
+        let held = match self.reads.recall(bot).await {
+            Ok(held) => held,
+            Err(unread) => return Some(unread),
+        };
         self.refuses_a_star_over(bot, held, written).await
     }
 
@@ -110,9 +116,13 @@ impl Jojobot {
         written: Option<&FactAddress>,
     ) -> Option<MemoryError> {
         let in_force = jojobot_domain::memory::rules_in_force(&held);
-        // A count that cannot be read is no reason to refuse: the default would
-        // refuse a star the bot has seats for.
-        let seats = jojobot_domain::memory::rule_seats_of(&self.reads.fields(bot).await.ok()?);
+        // A count that cannot be read refuses the star with the read's own error: a star
+        // let through unchecked can breach the cap (rule 130), and the default count
+        // would refuse a star the bot has seats for.
+        let seats = match self.reads.fields(bot).await {
+            Ok(fields) => jojobot_domain::memory::rule_seats_of(&fields),
+            Err(unread) => return Some(unread),
+        };
         jojobot_domain::memory::seats::refuses_a_star(bot, &in_force, written, seats)
     }
 }

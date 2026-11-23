@@ -262,12 +262,12 @@ async fn a_boot_over_a_state_that_cannot_answer_names_the_role_it_could_not_clai
 
 /// **A write is not refused on a boot floor measured at an assumed seat count.**
 /// The bot holds five long starred rules and has then been cut to one seat, as a
-/// store written before the seat refusal can be. Over unreadable fields the floor
-/// would be measured at the default of five and could refuse a rule the real boot
-/// carries. It is skipped instead, and the write lands. Paired with the healthy
-/// write, which the seats refuse and the floor does not.
+/// store written before the seat refusal can be. Over a State that cannot be read
+/// the seats are not measured at the default of five: the star is refused with the
+/// read's own error and nothing is written (rule 130). Paired with the healthy
+/// write, which the seats refuse by name.
 #[tokio::test]
-async fn a_write_is_not_refused_on_a_floor_measured_at_an_assumed_seat_count() {
+async fn a_star_is_refused_when_the_seats_cannot_be_read() {
     let (healthy, blind) = healthy_and_down(Down::Nothing);
     // The State cannot answer for the second handler: the seats of the bot are unreadable.
     let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
@@ -312,15 +312,52 @@ async fn a_write_is_not_refused_on_a_floor_measured_at_an_assumed_seat_count() {
         refused.get("seated").is_some(),
         "the seats refuse it, naming the seated rules: {refused}"
     );
-    let told = json_of(
-        &blind
-            .capture(rmcp::handler::server::wrapper::Parameters(rule(8, 400)))
-            .await
-            .expect("the write answers"),
-    );
+    let told = blind
+        .capture(rmcp::handler::server::wrapper::Parameters(rule(8, 400)))
+        .await;
     assert!(
-        told.get("address").is_some(),
-        "no refusal on a floor measured at the default: {told}"
+        told.is_err(),
+        "a star whose seats cannot be read is refused: {told:?}"
+    );
+    let held = healthy
+        .reads
+        .recall(&jojobot_domain::memory::EntityId("bot:gamma".into()))
+        .await
+        .expect("the State reads");
+    assert!(
+        !held.iter().any(|fact| fact.content.starts_with("8 ")),
+        "the refused star was written"
+    );
+}
+
+/// **A star put on a rule by an edit is refused when the seats cannot be read**, as
+/// the capture of a star is: a star let through unchecked can breach the cap (rule 130).
+#[tokio::test]
+async fn an_edit_that_stars_a_rule_is_refused_when_the_seats_cannot_be_read() {
+    let (healthy, blind) = healthy_and_down(Down::Nothing);
+    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
+        healthy
+            .reads
+            .claims_lender()
+            .expect("the fake lends a State"),
+        std::sync::Arc::new(|| {
+            Err(jojobot_domain::memory::MemoryError::Store(
+                "the rail is uncertain".into(),
+            ))
+        }),
+    ));
+    make_bot(&healthy, "gamma").await;
+    let said = capture_ok(&healthy, capture_args("bot:gamma", "a rule")).await;
+    let star = UpdateFactArgs {
+        fields: Some([("starred".to_string(), "true".to_string())].into()),
+        ..update_args(&address_of(&said))
+    };
+    let told = blind
+        .update_fact(rmcp::handler::server::wrapper::Parameters(star))
+        .await;
+    assert!(
+        told.is_err(),
+        "an edit that stars a rule whose seats cannot be read is refused: {told:?}"
     );
 }
 
