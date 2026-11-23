@@ -324,17 +324,34 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     let folded = Arc::new(bare);
     folded.rebuild().await.expect("the image fills");
 
+    // **The full ask is a scan of every thing's claims**, each read through the
+    // Reads handle and kept when it names the owner by its `owner` key, whatever its
+    // status, as the list the store gave: no list the fold keeps is consulted, so it
+    // cannot agree with itself.
     let held = async |when: &str| {
         for name in [&owner, &other] {
             let patched = folded.referring_to(name).await.expect("the fold answers");
-            let asked = folded
-                .reads()
-                .referring_to(name)
-                .await
-                .expect("the State answers");
+            let mut listed: Vec<(String, String)> = patched
+                .iter()
+                .map(|fact| (fact.home.to_string(), fact.id.to_string()))
+                .collect();
+            let mut asked: Vec<(String, String)> = Vec::new();
+            for thing in [&owner, &other, &subject, &sibling] {
+                for fact in folded
+                    .reads()
+                    .recall(thing)
+                    .await
+                    .expect("the State answers")
+                {
+                    if fact.fields.get("owner").map(String::as_str) == Some(name.as_str()) {
+                        asked.push((fact.home.to_string(), fact.id.to_string()));
+                    }
+                }
+            }
+            listed.sort();
+            asked.sort();
             assert_eq!(
-                format!("{patched:?}"),
-                format!("{asked:?}"),
+                listed, asked,
                 "{when}: who points at {name} differs between the fold and a full ask"
             );
         }
