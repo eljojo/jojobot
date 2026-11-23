@@ -195,8 +195,7 @@ impl DoltMemory {
                 }
                 Err(Declined::Refused(error)) => return Err(error),
             };
-        self.write_admitted(tx, seam, &admitted.events, &admitted.places)
-            .await?;
+        Box::pin(self.note_role_claims(tx, seam, &admitted.events)).await?;
         seam.read_claims(|state| state.fact(&admitted.record))
             .map(Guarded::Written)
             .ok_or_else(|| MemoryError::Store("an admitted claim is not held".to_string()))
@@ -246,8 +245,6 @@ impl DoltMemory {
                         }) => return Ok(Err((attempted, candidates))),
                         Err(Declined::Refused(error)) => return Err(error),
                     };
-                self.write_admitted(tx, seam, &admitted.events, &admitted.places)
-                    .await?;
                 Box::pin(self.note_role_claims(tx, seam, &admitted.events)).await?;
                 if at == 0 {
                     landed = crate::writer::sql::prepared().and_then(|held| {

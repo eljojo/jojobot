@@ -6,11 +6,25 @@
 
 use std::sync::Arc;
 
-use jojobot_domain::log::Event;
-use jojobot_domain::log::claims::{ClaimEvent, FieldValue};
+use jojobot_domain::log::claims::import::SUPPLY_PREFIX;
+use jojobot_domain::log::claims::{ClaimEvent, FieldValue, State};
+use jojobot_domain::log::{Event, ObjectId};
 
 use super::*;
 use crate::ledger_seam::Seam;
+
+/// **The key the rows file a State object under.** A stored thing is filed under
+/// its own id. A record the build supplies has no row, so the rows file it by the
+/// handle it answers to; the State names it by its permanent supply identity,
+/// which no row reader looks for.
+pub(super) fn storage_key_in(state: &State, object: &ObjectId) -> EntityId {
+    match object.0.strip_prefix(SUPPLY_PREFIX) {
+        Some(first_handle) => state
+            .handle(object)
+            .unwrap_or_else(|| EntityId(first_handle.to_string())),
+        None => EntityId(object.0.clone()),
+    }
+}
 
 impl DoltMemory {
     /// **Note, in `tx`, each claim of a seat the admitted events make.** A key write
@@ -38,7 +52,7 @@ impl DoltMemory {
             let Some(handle) = seam.read_claims(|state| state.handle(subject)) else {
                 continue;
             };
-            let thing = seam.read_claims(|state| super::row_writer::storage_key_in(state, subject));
+            let thing = seam.read_claims(|state| storage_key_in(state, subject));
             if jojobot_domain::memory::role_named_by(&handle).is_some() {
                 Self::note_lease_write(tx, &thing, None, moment, &self.clock).await?;
             }

@@ -1557,8 +1557,6 @@ impl DoltMemory {
             }
             Err(Declined::Refused(error)) => return Err(error),
         };
-        self.write_admitted(&mut tx, &seam, &landed.staged.events, &landed.staged.places)
-            .await?;
         Box::pin(self.note_role_claims(&mut tx, &seam, &landed.staged.events)).await?;
         self.keep_the_renewal(&mut tx, &seam, &landed.edited, renewal.as_deref())
             .await?;
@@ -1646,7 +1644,7 @@ impl DoltMemory {
         let role = seam.read_claims(|state| {
             state
                 .record(record)
-                .map(|held| row_writer::storage_key_in(state, &held.claim.home))
+                .map(|held| lease_note::storage_key_in(state, &held.claim.home))
         });
         match role {
             Some(role) => Self::set_lease_heartbeat(tx, &role, moment, &self.clock).await,
@@ -1744,7 +1742,7 @@ impl DoltMemory {
         let home = seam.read_claims(|state| {
             state
                 .record(record)
-                .map(|held| row_writer::storage_key_in(state, &held.claim.home))
+                .map(|held| lease_note::storage_key_in(state, &held.claim.home))
         });
         jojobot_domain::request::claim_landed(
             &address.to_string(),
@@ -1795,8 +1793,6 @@ impl DoltMemory {
             }
             Err(Declined::Refused(error)) => return Err(error),
         };
-        self.write_admitted(&mut tx, &seam, &staged.events, &staged.places)
-            .await?;
         Box::pin(self.note_role_claims(&mut tx, &seam, &staged.events)).await?;
         self.keep_the_renewal(&mut tx, &seam, &record, renewal.as_deref())
             .await?;
@@ -1832,7 +1828,7 @@ impl DoltMemory {
         let Some((fact, key)) = seam.read_claims(|state| {
             let located = state.claim_at(&address.to_string())?;
             let fact = state.fact(&located.record)?;
-            Some((fact, row_writer::storage_key_in(state, &located.home)))
+            Some((fact, lease_note::storage_key_in(state, &located.home)))
         }) else {
             return Ok(None);
         };
@@ -1916,12 +1912,6 @@ impl DoltMemory {
                 }
                 Err(Declined::Refused(error)) => return Err(error),
             };
-        // **The rows are still read until the reads come from the State**, so the
-        // rows the events stand for are written in the same transaction.
-        // TEMPORARY(9.3.5): the bots' read path is the claim rows' last reader, and
-        // this goes with it.
-        self.write_admitted(&mut tx, &seam, &admitted.events, &admitted.places)
-            .await?;
         Box::pin(self.note_role_claims(&mut tx, &seam, &admitted.events)).await?;
         let address = admitted
             .events
@@ -3582,7 +3572,6 @@ impl Memory for DoltMemory {
                     }
                     Err(jojobot_domain::log::claims::Declined::Refused(error)) => return Err(error),
                 };
-                self.write_admitted(&mut tx, &seam, &admitted.events, &admitted.places).await?;
                 Box::pin(self.note_role_claims(&mut tx, &seam, &admitted.events)).await?;
                 let stored = seam.read_claims(|state| state.fact(&admitted.record))
                     .ok_or_else(|| MemoryError::Store("an admitted capture is not held".into()))?;
@@ -5740,14 +5729,11 @@ pub mod import_rows;
 mod key_trails;
 #[cfg(test)]
 mod rename_rows_tests;
-#[cfg(test)]
-mod row_writer_tests;
 use key_trails::trails_from;
 mod lease_note;
 mod link_rule;
 mod numbered;
 mod rename_rows;
-mod row_writer;
 mod scans;
 #[cfg(any(test, feature = "testing"))]
 mod seed_merge;

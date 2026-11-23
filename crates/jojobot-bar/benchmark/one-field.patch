@@ -188,18 +188,6 @@ index ee4d336ac..14fdbf3db 100644
              stale_after: fact.stale_after,
              edge,
              derived_from,
-diff --git a/crates/jojobot-adapters/src/dolt/memory/row_writer.rs b/crates/jojobot-adapters/src/dolt/memory/row_writer.rs
-index 737bf3a7f..958a36692 100644
---- a/crates/jojobot-adapters/src/dolt/memory/row_writer.rs
-+++ b/crates/jojobot-adapters/src/dolt/memory/row_writer.rs
-@@ -201,6 +201,7 @@ fn fact_of(seam: &Arc<Seam>, claim: &ClaimBody) -> Fact {
-         recorded_at: claim.recorded_at,
-         happened_at: claim.happened_at,
-         happened_through: claim.happened_through,
-+        kiln_label: claim.kiln_label.clone(),
-         edge: claim.edge.as_ref().and_then(|(shape, object)| {
-             Some(Edge {
-                 shape: EdgeShape::from_token(shape)?,
 diff --git a/crates/jojobot-adapters/src/dolt/memory/seed_rows.rs b/crates/jojobot-adapters/src/dolt/memory/seed_rows.rs
 index ab01d3df1..b4dc0736e 100644
 --- a/crates/jojobot-adapters/src/dolt/memory/seed_rows.rs
