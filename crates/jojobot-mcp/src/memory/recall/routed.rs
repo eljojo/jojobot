@@ -49,7 +49,8 @@ fn handle(kind: &str, n: u64) -> EntityId {
 /// matches to count and shapes with none.
 async fn tracked(n: usize) -> Arc<InMemoryMemory> {
     let store = Arc::new(InMemoryMemory::seeded());
-    store
+    let writes = jojobot_domain::log::claims::Writes::over(store.clone());
+    writes
         .declare_type(
             DeclaredType::new(
                 "ticket",
@@ -67,7 +68,7 @@ async fn tracked(n: usize) -> Arc<InMemoryMemory> {
         .expect("the type is declared");
     for i in 0..n {
         let id = handle("thing", 1_000 + i as u64);
-        store
+        writes
             .add_entity(NewEntity::new(
                 id.clone(),
                 format!("Piece {}", slug(5_000 + i as u64)),
@@ -115,7 +116,7 @@ async fn tracked(n: usize) -> Arc<InMemoryMemory> {
             first.sets.insert(key.into());
         }
         first.session = Some("fixture".into());
-        store
+        writes
             .capture(first)
             .await
             .expect("captured")
@@ -124,7 +125,7 @@ async fn tracked(n: usize) -> Arc<InMemoryMemory> {
         for note in ["a second record", "a third record"] {
             let mut more = NewFact::about(id.clone(), note, jiff::civil::date(2026, 2, 1));
             more.session = Some("fixture".into());
-            store
+            writes
                 .capture(more)
                 .await
                 .expect("captured")
@@ -132,7 +133,7 @@ async fn tracked(n: usize) -> Arc<InMemoryMemory> {
                 .expect("not blocked");
         }
         if (status == "now" && i % 13 == 0) || (status == "waiting" && i % 11 == 0) {
-            store
+            writes
                 .archive_entity(&id, "finished early", None)
                 .await
                 .expect("archived");

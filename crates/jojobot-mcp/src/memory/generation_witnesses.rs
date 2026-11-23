@@ -22,7 +22,7 @@ async fn a_request_otto_manages(jojobot: &Jojobot) {
         ensure(jojobot, handle).await;
     }
     jojobot
-        .memory
+        .writes
         .capture(jojobot_domain::memory::NewFact {
             fields: [("reports_to".to_string(), "bot:otto".to_string())].into(),
             sets: ["reports_to".to_string()].into(),
