@@ -54,9 +54,18 @@ fn declaring(kind: &str, must: Option<&str>) -> ClaimEvent {
     }
 }
 
+/// The build's declaration landing on a name a caller declared, so the State keeps what it took.
+fn shipping(kind: &str) -> ClaimEvent {
+    let mut shipped = declaring(kind, None);
+    if let ClaimEvent::TypeDeclared { declaration, .. } = &mut shipped {
+        declaration.origin = memory::types::Origin::Shipped;
+    }
+    shipped
+}
+
 /// **Every part of the State, each at least once**: things and their spellings (one given up),
 /// records, key writes of both classes, a clear, a taken-back claim, a declaration made twice,
-/// a merge with moved writes, a redirect and the completed import.
+/// a shipped declaration over a caller's, a merge with moved writes, a redirect and the completed import.
 fn events() -> Vec<ClaimEvent> {
     vec![
         ClaimEvent::ObjectCreated {
@@ -92,6 +101,8 @@ fn events() -> Vec<ClaimEvent> {
         clear("r3", "alpha", "mood", 4),
         super::tests::archived("r3", "f2", "alpha"),
         declaring("thing", Some("rank")),
+        declaring("otter", None),
+        shipping("otter"),
         ClaimEvent::ObjectsMerged {
             folded: object("beta"),
             survivor: object("alpha"),
