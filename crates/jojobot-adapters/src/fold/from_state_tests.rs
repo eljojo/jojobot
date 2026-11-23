@@ -416,8 +416,14 @@ async fn compare(merged: bool) {
         );
     }
     if merged {
-        let stored_merges = memory.merge_events(None).await.expect("the merges");
-        let held_merges = state.merge_events(None);
+        // A merge the State decides holds its claims' moves in the log, and a
+        // row-seeded merge holds them in the row: the pairs are compared, not the moves.
+        let without_moves = |mut events: Vec<jojobot_domain::memory::MergeEvent>| {
+            events.iter_mut().for_each(|event| event.claims.clear());
+            events
+        };
+        let stored_merges = without_moves(memory.merge_events(None).await.expect("the merges"));
+        let held_merges = without_moves(state.merge_events(None));
         if held_merges != stored_merges {
             differences.push(format!(
                 "merge events\n  state:  {held_merges:?}\n  stored: {stored_merges:?}"

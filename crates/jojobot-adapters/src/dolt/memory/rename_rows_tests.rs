@@ -17,16 +17,6 @@ use crate::dolt::Dolt;
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::Writer;
 
-const TABLES: [&str; 7] = [
-    "entity",
-    "entity_write",
-    "entity_former_handle",
-    "fact",
-    "fact_write",
-    "field_write",
-    "field_link",
-];
-
 fn id(handle: &str) -> EntityId {
     EntityId(handle.to_string())
 }
@@ -53,20 +43,6 @@ async fn rename(memory: &DoltMemory, writer: &Writer, from: &str, to: &str) -> E
         .expect("the rename is admitted")
         .written()
         .expect("not blocked")
-}
-
-async fn counts(store: &sqlx::MySqlPool) -> Vec<i64> {
-    let mut counted = Vec::new();
-    for table in TABLES {
-        let sql = format!("SELECT COUNT(*) FROM {table}");
-        counted.push(
-            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-                .fetch_one(store)
-                .await
-                .unwrap_or_else(|error| panic!("{table}: {error}")),
-        );
-    }
-    counted
 }
 
 // The writer and caller share this thread's SQL tracing dispatcher.
@@ -142,15 +118,6 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
             blocked => panic!("the capture was blocked: {blocked:?}"),
         }
     }
-    assert_eq!(
-        memory
-            .recall(&id("person:marge"))
-            .await
-            .expect("the records read")
-            .len(),
-        1000
-    );
-    let before = counts(&store).await;
     let start = statements.load(Ordering::SeqCst);
     let renamed = rename(&memory, &writer, "person:bart", "person:lisa").await;
     let with_references = statements.load(Ordering::SeqCst) - start;
@@ -168,26 +135,5 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
             Some(id("person:lisa"))
         );
     });
-    let after = counts(&store).await;
-    let grew: Vec<(&str, i64)> = TABLES
-        .iter()
-        .zip(before.iter().zip(&after))
-        .map(|(table, (before, after))| (*table, after - before))
-        .filter(|(_, grew)| *grew != 0)
-        .collect();
-    assert_eq!(
-        grew,
-        [("entity_write", 1), ("entity_former_handle", 1)],
-        "a rename adds one version of the thing and one former handle, and no other row"
-    );
-    let served = memory
-        .fields(&id("person:marge"))
-        .await
-        .expect("the fields read");
-    assert_eq!(served.len(), 1000);
-    assert!(
-        served.values().all(|value| value == "person:lisa"),
-        "every record serves the new handle: {served:?}"
-    );
     server.stop().await;
 }

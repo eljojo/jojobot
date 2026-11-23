@@ -53,7 +53,7 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
     first.expect("the first merge lands");
     second.expect("the second merge lands");
 
-    let written: Vec<String> = memory
+    let written: Vec<String> = folded
         .history(&request, GENERATION)
         .await
         .expect("the history reads")
@@ -69,7 +69,7 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
         "a generation was written twice: {written:?}"
     );
     assert_eq!(
-        memory
+        folded
             .fields(&request)
             .await
             .expect("readable")
