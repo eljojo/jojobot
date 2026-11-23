@@ -386,21 +386,6 @@ pub fn merge_staged_events(
             inserted_at: Some(moment),
         },
     }];
-    for (key, value) in &account.fields {
-        let key = KeyId(key.clone());
-        events.push(ClaimEvent::FieldWritten {
-            record: record.clone(),
-            subject: plan.survivor.clone(),
-            ordinal: state.next_ordinal(&plan.survivor, &key),
-            class: WriteClass::Own,
-            targets: memory::field_link_targets(value)
-                .iter()
-                .filter_map(|target| state.resolve(target).cloned())
-                .collect(),
-            write: FieldValue::Set(value.clone()),
-            key,
-        });
-    }
     let record_of: std::collections::HashMap<&str, &RecordId> = plan
         .moves
         .iter()
@@ -472,6 +457,37 @@ pub fn merge_staged_events(
             put(&mut events, record, memory::document::CONTINUES, head);
         }
     }
+    // **The account's key writes take the place after every write of the key the
+    // merge leaves on the survivor**: the survivor's own, the duplicate's and the
+    // writes the placement appended. An earlier merge's account moves here under the
+    // places the event gives it, so the number the survivor holds now is not the
+    // place to take.
+    let account_fields: Vec<ClaimEvent> = account
+        .fields
+        .iter()
+        .map(|(key, value)| {
+            let key = KeyId(key.clone());
+            let survivor_held = state.next_ordinal(&plan.survivor, &key) - 1;
+            let folded_held = next
+                .get(&key.0)
+                .copied()
+                .unwrap_or_else(|| state.next_ordinal(&plan.folded, &key))
+                - 1;
+            ClaimEvent::FieldWritten {
+                record: record.clone(),
+                subject: plan.survivor.clone(),
+                ordinal: survivor_held + folded_held + 1,
+                class: WriteClass::Own,
+                targets: memory::field_link_targets(value)
+                    .iter()
+                    .filter_map(|target| state.resolve(target).cloned())
+                    .collect(),
+                write: FieldValue::Set(value.clone()),
+                key,
+            }
+        })
+        .collect();
+    events.splice(1..1, account_fields);
     Ok(events)
 }
 

@@ -1007,6 +1007,63 @@ fn a_duplicates_thought_written_by_another_bots_run_takes_no_seat_in_the_survivo
     }
 }
 
+/// **A chained merge gives no two writes of a key one place on the survivor.** The
+/// account of an earlier merge into the duplicate moves to the survivor, and the new
+/// merge's own account is written beside it: the two hold different places for each key
+/// they share.
+#[test]
+fn a_chained_merge_leaves_each_key_one_write_to_a_place() {
+    crate::memory::kinds::load_shipped();
+    let mut state = replay(
+        &[
+            thing("alpha", None),
+            thing("beta", None),
+            thing("gamma", None),
+        ]
+        .concat(),
+    );
+    let mut at = 0;
+    for (folded, survivor) in [("alpha", "beta"), ("beta", "gamma")] {
+        let request = MergeRequest {
+            folded: handle(folded),
+            survivor: handle(survivor),
+            reason: None,
+            day: date(2026, 4, 10),
+            caller: EntityId("bot:alpha".into()),
+            runs: Default::default(),
+        };
+        let plan = prepare_merge(&state, &[], &request).expect("the merge lands");
+        let mut events = super::merge_staged_events(
+            &state,
+            &plan,
+            &request,
+            jiff::Timestamp::from_second(1_800_000_000 + at).expect("a moment"),
+        )
+        .expect("the merge stages its events");
+        events.push(ClaimEvent::ObjectsMerged {
+            folded: plan.folded,
+            survivor: plan.survivor,
+            records: plan.records,
+            writes: plan.writes,
+        });
+        at = apply_stamped(&mut state, &events, at + 100);
+    }
+    let gamma = object("thing:gamma");
+    for ((subject, key), stream) in &state.streams {
+        if state.survivor(subject) != &gamma {
+            continue;
+        }
+        let mut places: Vec<u64> = stream.iter().map(|write| write.ordinal).collect();
+        places.sort_unstable();
+        let mut distinct = places.clone();
+        distinct.dedup();
+        assert_eq!(
+            places, distinct,
+            "{key:?} on the survivor holds two writes at one place: {places:?}"
+        );
+    }
+}
+
 /// An object of any kind, and the address it answers to.
 fn of_kind(kind: &str, slug: &str) -> Vec<ClaimEvent> {
     let id = format!("{kind}:{slug}");
