@@ -7180,51 +7180,6 @@ pub trait Memory: Send + Sync {
         ))
     }
 
-    /// **What a numbered collection adds to a read of it**: the key its members
-    /// are numbered by and the number the next member takes (the largest held,
-    /// archived members included, plus one). `None` for a thing that numbers
-    /// nothing. An unknown handle is [`MemoryError::UnknownEntity`].
-    ///
-    /// Defaulted off [`list_entities`](Memory::list_entities) and
-    /// [`fields`](Memory::fields), like [`children`](Memory::children): a layer
-    /// over a store inherits an answer from its own reads, and an adapter that
-    /// can do better overrides it.
-    async fn numbering_of(
-        &self,
-        entity: &EntityId,
-    ) -> Result<Option<numbered::Numbering>, MemoryError> {
-        numbered::numbering_of(self, entity).await
-    }
-
-    /// **The numbered collection a thing is**, read through the trait: the key
-    /// it carries and every descendant's value under that key. The one read
-    /// both defaults above stand on.
-    async fn numbered_scope(
-        &self,
-        collection: &EntityId,
-        all: &[Entity],
-    ) -> Result<Option<numbered::Numbered>, MemoryError> {
-        let held = self.fields(collection).await?;
-        let Some(key) = held
-            .get(numbered::NUMBERS_BY)
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-        else {
-            return Ok(None);
-        };
-        let mut fields = BTreeMap::from([(collection.clone(), held)]);
-        for member in numbered::descendants(collection, all) {
-            if let Some(value) = self.fields(&member.id).await?.get(&key) {
-                fields.insert(
-                    member.id.clone(),
-                    BTreeMap::from([(key.clone(), value.clone())]),
-                );
-            }
-        }
-        let retired = numbered::retired_read(self, collection, all, &key).await?;
-        Ok(numbered::collection_of(collection, all, &fields, &retired))
-    }
-
     /// Every entity jojobot knows, optionally filtered to one kind.
     async fn list_entities(&self, kind: Option<EntityKind>) -> Result<Vec<Entity>, MemoryError>;
 

@@ -264,7 +264,7 @@ async fn the_world<M: Memory>(store: &M) -> World {
 async fn held<M: Memory>(store: &M, w: &World) -> String {
     let mut out = format!(
         "{:?}",
-        store
+        crate::memory::testing::reads_of(store)
             .numbering_of(&w.o.collection)
             .await
             .expect("the collection reads")
@@ -305,7 +305,7 @@ async fn held<M: Memory>(store: &M, w: &World) -> String {
 }
 
 async fn next_number<M: Memory>(store: &M, collection: &EntityId) -> u64 {
-    store
+    crate::memory::testing::reads_of(store)
         .numbering_of(collection)
         .await
         .expect("the collection reads")
@@ -681,7 +681,7 @@ pub async fn no_write_path_skips_a_numbering_guard_except_a_retraction_by_design
         matches!(&refused, Err(MemoryError::NumberRetired { number: 2, .. })),
         "a number a retraction took back is not issued again: {refused:?}"
     );
-    let next = store
+    let next = crate::memory::testing::reads_of(store)
         .numbering_of(&w.o.collection)
         .await
         .expect("the collection reads")

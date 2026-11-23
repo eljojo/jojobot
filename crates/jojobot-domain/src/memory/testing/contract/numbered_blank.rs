@@ -51,7 +51,7 @@ pub async fn an_edit_that_sets_a_blank_number_is_refused_like_a_capture<M: Memor
         })
     };
     let next = || async {
-        store
+        crate::memory::testing::reads_of(store)
             .numbering_of(&o.collection)
             .await
             .expect("the collection reads")

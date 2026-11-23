@@ -69,8 +69,6 @@ operations!(MemoryOperation {
     DeclareKind => "declare_kind",
     ReclaimKind => "reclaim_kind",
     DeclaredKinds => "declared_kinds",
-    NumberingOf => "numbering_of",
-    NumberedScope => "numbered_scope",
 });
 
 operations!(MailboxOperation {

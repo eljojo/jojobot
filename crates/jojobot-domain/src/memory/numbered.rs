@@ -17,9 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::guard::{EntityMatch, MatchReason};
-use super::{
-    Entity, EntityId, FactStatus, FormerHandle, KeyWrite, Memory, MemoryError, resolve_handle,
-};
+use super::{Entity, EntityId, FactStatus, FormerHandle, KeyWrite, Memory, MemoryError};
 
 /// The key a collection carries to say what its members are numbered by.
 pub const NUMBERS_BY: &str = "numbers_by";
@@ -1161,28 +1159,6 @@ pub fn freed_words(
              without {number}"
         )
     }
-}
-
-/// **What a numbered collection adds to a read of it**, over the reads of the
-/// trait: the default of [`Memory::numbering_of`].
-pub async fn numbering_of<M: Memory + ?Sized>(
-    store: &M,
-    entity: &EntityId,
-) -> Result<Option<Numbering>, MemoryError> {
-    super::validate_subject(entity)?;
-    let all = store.list_entities(None).await?;
-    let former = store.former_handles().await?;
-    let Some(resolved) = resolve_handle(entity, &all, &former) else {
-        return Err(MemoryError::UnknownEntity {
-            attempted: entity.to_string(),
-            nearest: super::guard::screen(entity, &[], &all),
-        });
-    };
-    Ok(store
-        .numbered_scope(&resolved.id, &all)
-        .await?
-        .as_ref()
-        .map(Numbering::from))
 }
 
 /// The day every derived former handle carries. **No rename happened**: the

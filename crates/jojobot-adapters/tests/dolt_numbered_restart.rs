@@ -33,10 +33,11 @@ async fn dolt_keeps_a_retracted_members_number_issued_across_a_restart() {
     )
     .await;
 
-    let restarted = Folded::new(Arc::new(DoltMemory::open(pool)));
+    let restarted = Folded::new(Arc::new(DoltMemory::open(pool.clone())));
+    jojobot_adapters::testing::open_seam(&restarted.writer(), &pool).await;
     restarted.rebuild().await.expect("the image fills");
     let collection = EntityId("topic:contract-ordinances-retired".into());
-    let numbering = restarted
+    let numbering = jojobot_domain::memory::testing::reads_of(&restarted)
         .numbering_of(&collection)
         .await
         .expect("the collection reads")

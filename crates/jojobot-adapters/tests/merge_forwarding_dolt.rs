@@ -133,7 +133,7 @@ async fn the_children_of_a_fold_without_an_event_are_served_under_its_survivor()
     let next = |survivor: EntityId| {
         let memory = &memory;
         async move {
-            memory
+            jojobot_domain::memory::testing::reads_of(memory)
                 .numbering_of(&survivor)
                 .await
                 .expect("reads")

@@ -8,7 +8,6 @@ use jojobot_domain::memory::{
     FactPatch, FieldAges, FieldBacking, FieldWrite, FormerHandle, Guarded, Memory, MemoryError,
     Merge, NewEntity, NewFact, Retraction, WriteSummary, filter,
     holders::OrderedHead,
-    numbered,
     search::DocScan,
     types::{self, DeclaredType},
 };
@@ -503,27 +502,6 @@ impl Memory for Observed<dyn Memory> {
         self.result(
             Operation::Memory(MemoryOperation::DeclaredKinds),
             self.inner.declared_kinds(),
-        )
-        .await
-    }
-    async fn numbering_of(
-        &self,
-        entity: &EntityId,
-    ) -> Result<Option<numbered::Numbering>, MemoryError> {
-        self.result(
-            Operation::Memory(MemoryOperation::NumberingOf),
-            self.inner.numbering_of(entity),
-        )
-        .await
-    }
-    async fn numbered_scope(
-        &self,
-        collection: &EntityId,
-        all: &[Entity],
-    ) -> Result<Option<numbered::Numbered>, MemoryError> {
-        self.result(
-            Operation::Memory(MemoryOperation::NumberedScope),
-            self.inner.numbered_scope(collection, all),
         )
         .await
     }

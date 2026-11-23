@@ -130,7 +130,7 @@ pub async fn a_member_is_named_by_its_number_and_the_collection_says_the_next<M:
         Some("Leaf burning")
     );
 
-    let numbering = store
+    let numbering = crate::memory::testing::reads_of(store)
         .numbering_of(&o.collection)
         .await
         .expect("the collection reads")
@@ -141,7 +141,10 @@ pub async fn a_member_is_named_by_its_number_and_the_collection_says_the_next<M:
         "the largest held is 4, and an archived 3 is held too"
     );
     assert_eq!(
-        store.numbering_of(&o.parking).await.expect("reads"),
+        crate::memory::testing::reads_of(store)
+            .numbering_of(&o.parking)
+            .await
+            .expect("reads"),
         None,
         "a member that numbers nothing says nothing"
     );
@@ -211,7 +214,7 @@ pub async fn a_number_is_held_by_one_member_and_a_bad_value_is_refused<M: Memory
     }
     // Nothing was written by any refusal: the next number has not moved.
     assert_eq!(
-        store
+        crate::memory::testing::reads_of(store)
             .numbering_of(&o.collection)
             .await
             .expect("reads")
@@ -227,7 +230,7 @@ pub async fn a_number_is_held_by_one_member_and_a_bad_value_is_refused<M: Memory
         .written()
         .expect("the next free number is not refused");
     assert_eq!(
-        store
+        crate::memory::testing::reads_of(store)
             .numbering_of(&o.collection)
             .await
             .expect("reads")
@@ -279,7 +282,7 @@ pub async fn a_number_is_held_by_one_member_and_a_bad_value_is_refused<M: Memory
         "an edit to another number",
     );
     assert_eq!(
-        store
+        crate::memory::testing::reads_of(store)
             .numbering_of(&o.collection)
             .await
             .expect("reads")
@@ -356,7 +359,7 @@ pub async fn the_highest_number_a_member_can_hold_still_leaves_a_next<M: Memory>
         .written()
         .expect("the highest number there is room above is a number");
     assert_eq!(
-        store
+        crate::memory::testing::reads_of(store)
             .numbering_of(&collection)
             .await
             .expect("the collection reads")
@@ -421,7 +424,7 @@ pub async fn the_whole_subtree_is_the_scope_and_a_thing_outside_is_not<M: Memory
     )
     .await;
     assert_eq!(
-        store
+        crate::memory::testing::reads_of(store)
             .numbering_of(&o.collection)
             .await
             .expect("reads")
@@ -674,7 +677,11 @@ pub async fn a_collection_is_founded_only_over_members_that_already_keep_its_pro
         "an edit is held to the same refusal: {by_edit:?}"
     );
     assert!(
-        store.numbering_of(&twice).await.expect("reads").is_none(),
+        crate::memory::testing::reads_of(store)
+            .numbering_of(&twice)
+            .await
+            .expect("reads")
+            .is_none(),
         "a refusal wrote nothing"
     );
     // A clean subtree: distinct numbers, a member with none, a grandchild, and
@@ -716,7 +723,7 @@ pub async fn a_collection_is_founded_only_over_members_that_already_keep_its_pro
     )
     .await;
     assert_eq!(
-        store
+        crate::memory::testing::reads_of(store)
             .numbering_of(&tidy)
             .await
             .expect("reads")
@@ -767,7 +774,7 @@ pub async fn a_collection_is_founded_only_over_members_that_already_keep_its_pro
     )
     .await;
     assert_eq!(
-        store
+        crate::memory::testing::reads_of(store)
             .numbering_of(&twice)
             .await
             .expect("reads")
@@ -852,7 +859,7 @@ pub async fn a_collection_is_founded_only_over_members_that_already_keep_its_pro
         "a member holds a number under the key being taken off: {dropped:?}"
     );
     assert!(
-        store
+        crate::memory::testing::reads_of(store)
             .numbering_of(&rekey.collection)
             .await
             .expect("reads")
@@ -906,7 +913,11 @@ pub async fn a_collection_is_founded_only_over_members_that_already_keep_its_pro
     )
     .await;
     assert!(
-        store.numbering_of(&bare).await.expect("reads").is_none(),
+        crate::memory::testing::reads_of(store)
+            .numbering_of(&bare)
+            .await
+            .expect("reads")
+            .is_none(),
         "with no number held, the key came off and the thing numbers nothing"
     );
 }
@@ -930,7 +941,7 @@ pub async fn a_retracted_members_number_is_never_issued_again<M: Memory>(store: 
     )
     .await;
     async fn next_of<M: Memory>(store: &M, collection: &EntityId) -> u64 {
-        store
+        crate::memory::testing::reads_of(store)
             .numbering_of(collection)
             .await
             .expect("the collection reads")
@@ -1086,7 +1097,7 @@ pub async fn a_merge_keeps_the_numbers_a_collection_issued<M: Memory>(store: &M)
             .await
             .expect("a member that holds no number merges");
     }
-    let numbering = store
+    let numbering = crate::memory::testing::reads_of(store)
         .numbering_of(&o.collection)
         .await
         .expect("the collection reads")
@@ -1201,7 +1212,7 @@ pub async fn a_member_that_leaves_takes_no_issued_number_with_it<M: Memory>(stor
         .archive_entity(&gate, "repealed", None)
         .await
         .expect("archiving a member that carries a number is served");
-    let numbering = store
+    let numbering = crate::memory::testing::reads_of(store)
         .numbering_of(&o.collection)
         .await
         .expect("the collection reads")
@@ -1279,7 +1290,7 @@ pub async fn a_number_given_before_the_collection_numbered_was_never_issued<M: M
         }),
     )
     .await;
-    let numbering = store
+    let numbering = crate::memory::testing::reads_of(store)
         .numbering_of(&topic)
         .await
         .expect("the collection reads")
@@ -1357,7 +1368,7 @@ pub async fn a_number_taken_back_before_the_member_joined_was_never_issued_here<
         .await
         .expect("a retraction is served");
     let next = || async {
-        store
+        crate::memory::testing::reads_of(store)
             .numbering_of(&topic)
             .await
             .expect("the collection reads")
