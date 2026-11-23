@@ -88,9 +88,22 @@ pub(crate) fn decide(
     request: CaptureRequest,
     at: Timestamp,
 ) -> Result<Result<Admission, Declined>, MemoryError> {
+    // **A bot's write is filed under the id the bot is filed under**, which a
+    // rename never changes (rule 268), and never under the handle it wore.
+    let actor = seam.read_claims(|state| match &request.door.actor {
+        jojobot_domain::actor::Actor::Bot(bot) => state
+            .resolve(bot.as_str())
+            .map(|object| {
+                jojobot_domain::actor::Actor::Bot(jojobot_domain::memory::EntityId(
+                    object.0.clone(),
+                ))
+            })
+            .unwrap_or_else(|| request.door.actor.clone()),
+        other => other.clone(),
+    });
     let staged = match stage(
         seam,
-        &request.door.actor,
+        &actor,
         request.door.run.clone(),
         at,
         |state, declared| {
