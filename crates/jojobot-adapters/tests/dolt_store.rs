@@ -1327,9 +1327,9 @@ async fn the_substrate_keeps_what_a_correction_overwrote() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = opened.reads.clone();
+    let memory = opened.into_folded();
 
     let subject = EntityId::person("person:contract-kept-alpha");
     let untouched = EntityId::person("person:contract-kept-beta");
@@ -1352,7 +1352,7 @@ async fn the_substrate_keeps_what_a_correction_overwrote() {
         .expect("capture ok")
         .written()
         .expect("the guard waves it through");
-    memory
+    let alone_claim = memory
         .capture(NewFact::about(
             untouched.clone(),
             "stayed home",
@@ -1378,14 +1378,13 @@ async fn the_substrate_keeps_what_a_correction_overwrote() {
         .written()
         .expect("the guard waves it through");
 
-    let kept: Vec<String> = sqlx::query_scalar(
-        "SELECT content FROM fact_write WHERE entity = ? AND fact_id = ? ORDER BY ordinal",
-    )
-    .bind(badge_of(&pool, subject.as_str()).await)
-    .bind(claim.id.as_str())
-    .fetch_all(&pool)
-    .await
-    .expect("the substrate is readable");
+    let kept: Vec<String> = reads
+        .claim_history(&claim.address())
+        .await
+        .expect("the chain is readable")
+        .into_iter()
+        .map(|write| write.content)
+        .collect();
     assert_eq!(
         kept,
         vec![
@@ -1396,11 +1395,11 @@ async fn the_substrate_keeps_what_a_correction_overwrote() {
     );
 
     // **The negative.** A claim nobody corrected carries one write.
-    let alone: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM fact_write WHERE entity = ?")
-        .bind(badge_of(&pool, untouched.as_str()).await)
-        .fetch_one(&pool)
+    let alone = reads
+        .claim_history(&alone_claim.address())
         .await
-        .expect("the substrate is readable");
+        .expect("the chain is readable")
+        .len();
     assert_eq!(
         alone, 1,
         "a claim nobody corrected carries a chain, so every claim a reader meets would",
@@ -6085,21 +6084,26 @@ async fn dolt_keeps_the_session_that_wrote_a_claim_and_holds_a_rewrite_to_it() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    memory::a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it(
-        &jojobot_adapters::testing::TestStore::open(&pool)
-            .await
-            .into_folded(),
-    )
-    .await;
+    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = opened.reads.clone();
+    let folded = opened.into_folded();
+    memory::a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it(&folded).await;
 
-    let badge = badge_of(&pool, "person:contract-session-rewrite").await;
-    let kept: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT fact_id, session FROM fact_write WHERE entity = ? AND ordinal = 1 ORDER BY fact_id",
-    )
-    .bind(&badge)
-    .fetch_all(&pool)
-    .await
-    .expect("the writes read");
+    let home = EntityId("person:contract-session-rewrite".into());
+    let mut kept: Vec<(String, Option<String>)> = Vec::new();
+    for local in ["f1", "f2", "f3"] {
+        let first = reads
+            .claim_history(&FactAddress::new(
+                home.clone(),
+                jojobot_domain::memory::FactId(local.into()),
+            ))
+            .await
+            .expect("the chain is readable")
+            .into_iter()
+            .next()
+            .expect("a claim holds a first write");
+        kept.push((local.to_string(), first.session));
+    }
     assert_eq!(
         kept,
         vec![
@@ -7813,12 +7817,14 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
 }
 
 /// **A write keeps the writing bot as the id the bot is filed under**, not the
-/// handle it wore at the time (work: q-writer-identity-stable, rule 268). The
-/// spelling is pinned off the raw column: nothing outside this process declares
-/// it, so a change to it is one every row already written disagrees with. After
+/// handle it wore at the time (work: q-writer-identity-stable, rule 268). After
 /// two renames of the bot the claim still reads as the bot's own and its history
-/// names the bot under today's handle. A row a build that kept handles wrote
-/// reads the same, and a write that kept no bot is read through its run as it was.
+/// names the bot under today's handle: a write that kept the handle it was made
+/// under would read as another's. The spelling of the stored column is not pinned
+/// here: the claim rows stop (step 5c), and what the column held is what these
+/// reads prove (rule 289). The two older shapes this case once planted by SQL (a
+/// row that kept a handle the bot wore, a row that kept no bot) are rows only a
+/// build before this one wrote; they are the import's to read, not this case's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
     let pool = shared_database("writeridentity")
@@ -7827,6 +7833,7 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = begun.reads.clone();
     let raw_memory = (*begun.store).clone();
     let writer = begun.into_folded();
     for (handle, name) in [
@@ -7842,7 +7849,6 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
             .expect("not blocked");
     }
     let milhouse = EntityId("bot:milhouse".into());
-    let key = badge_of(&pool, "bot:milhouse").await;
     let thought = |on: &EntityId, by: &str| NewFact {
         edge: Some(Edge::new(
             EdgeShape::Connection,
@@ -7863,19 +7869,6 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
         .expect("captured")
         .written()
         .expect("not blocked");
-    let kept: Option<String> =
-        sqlx::query_scalar("SELECT bot FROM fact_write WHERE entity = ? AND fact_id = ?")
-            .bind(&key)
-            .bind(own.id.as_str())
-            .fetch_one(&pool)
-            .await
-            .expect("the write is there");
-    assert_eq!(
-        kept.as_deref(),
-        Some(key.as_str()),
-        "the write holds the id the bot is filed under, not a handle"
-    );
-
     for (from, to) in [("bot:milhouse", "bot:omega"), ("bot:omega", "bot:psi")] {
         writer
             .rename_entity(
@@ -7913,7 +7906,7 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
         read_back(renamed.clone(), others.id.clone()).await,
         "another bot's claim still reads as another's"
     );
-    let history = raw_memory
+    let history = reads
         .claim_history(&own.address())
         .await
         .expect("the history reads");
@@ -7921,31 +7914,6 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
         history[0].bot,
         Some(renamed.clone()),
         "the history names the bot under the handle it wears now"
-    );
-
-    // **A row a build that kept handles wrote reads the same.** The first handle
-    // the bot wore is a handle the store still resolves.
-    sqlx::query("UPDATE fact_write SET bot = 'bot:milhouse' WHERE entity = ? AND fact_id = ?")
-        .bind(&key)
-        .bind(own.id.as_str())
-        .execute(&pool)
-        .await
-        .expect("the row is put back as an older build wrote it");
-    assert!(
-        !read_back(renamed.clone(), own.id.clone()).await,
-        "a write that holds a handle the bot wore reads as the bot's own"
-    );
-
-    // **A write that kept no bot is read through its run, as it was.**
-    sqlx::query("UPDATE fact_write SET bot = NULL WHERE entity = ? AND fact_id = ?")
-        .bind(&key)
-        .bind(others.id.as_str())
-        .execute(&pool)
-        .await
-        .expect("the row is put back as 9.1 wrote it");
-    assert!(
-        !read_back(renamed, others.id.clone()).await,
-        "with no bot recorded and no run, a claim reads as the home's own, as it always did"
     );
 }
 
