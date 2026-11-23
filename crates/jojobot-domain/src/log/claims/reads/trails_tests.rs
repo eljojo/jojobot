@@ -150,6 +150,55 @@ fn a_write_without_its_claim_is_left_out_of_the_trails() {
     assert!(trails.kept_off.is_empty());
 }
 
+/// **The writes a folded thing made are in the trail of its survivor.** The key a
+/// folded thing wrote reaches the survivor's history, after the survivor's own
+/// writes of other keys, with its value. **Paired**: the survivor's own key is
+/// still there.
+#[test]
+fn the_keys_a_folded_thing_wrote_are_in_its_survivors_trail() {
+    let mut events = thing();
+    events.push(ClaimEvent::ObjectCreated {
+        object: object("work:beta"),
+        body: ObjectBody {
+            ..body("work", "Beta")
+        },
+    });
+    events.push(ClaimEvent::AddressBound {
+        object: object("work:beta"),
+        address: "work:beta".to_string(),
+    });
+    events.extend([
+        created("r1", claim("f1", "work:alpha", "a", 3)),
+        write("r1", "work:alpha", "owner", 1, "bot:alpha"),
+        created("r2", claim("f1", "work:beta", "b", 3)),
+        write("r2", "work:beta", "instrument", 1, "saxophone"),
+        ClaimEvent::ObjectsMerged {
+            folded: object("work:beta"),
+            survivor: object("work:alpha"),
+            records: vec![super::super::MovedRecord {
+                record: record("r2"),
+                label: "f2".into(),
+            }],
+            writes: vec![super::super::MovedWrite {
+                record: record("r2"),
+                key: key("instrument"),
+                from_ordinal: 1,
+                ordinal: 1,
+            }],
+        },
+    ]);
+    let trails = replayed(&events).key_trails(&object("work:alpha"));
+    assert_eq!(
+        trails.history.keys().cloned().collect::<Vec<_>>(),
+        vec!["instrument".to_string(), "owner".to_string()],
+        "the survivor's trail holds the key the folded thing wrote and its own"
+    );
+    assert_eq!(
+        trails.history["instrument"][0].value,
+        Some("saxophone".to_string())
+    );
+}
+
 /// **A value that links a thing a merge folded away is served as the thing it
 /// became**, in the writes that reach the thing and in the writes that stay on
 /// their record, as the store serves a history (`forward_field_value`): a list
