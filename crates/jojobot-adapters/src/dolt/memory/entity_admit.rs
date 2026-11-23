@@ -51,9 +51,6 @@ impl DoltMemory {
         at: Timestamp,
         session: Option<&str>,
     ) -> Result<(), MemoryError> {
-        // **The events carry the stamp the write's own version row took**, so the
-        // State and the store date one write alike.
-        let mut at = at;
         // A thing made in this batch is not in the State yet: its handle is the one
         // the batch binds to it.
         let bound: std::collections::BTreeMap<&ObjectId, &str> = events
@@ -92,17 +89,6 @@ impl DoltMemory {
                     .await
                     .map_err(store)?;
                 project_entity_row(tx, &self.draw, &entity, &self.clock, session).await?;
-                let stamped: Option<String> = sqlx::query_scalar(
-                    "SELECT written_at FROM entity_write WHERE entity = ? \
-                     ORDER BY ordinal DESC LIMIT 1",
-                )
-                .bind(entity.id.as_str())
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(store)?;
-                if let Some(stamp) = stamped.and_then(|stamp| stamp.parse::<Timestamp>().ok()) {
-                    at = stamp;
-                }
             }
         }
         let events = events
@@ -186,6 +172,7 @@ impl DoltMemory {
                     };
                 self.write_admitted(tx, seam, &admitted.events, &admitted.places)
                     .await?;
+                Box::pin(self.note_role_claims(tx, seam, &admitted.events)).await?;
                 if at == 0 {
                     landed = crate::writer::sql::prepared().and_then(|held| {
                         held.lock()

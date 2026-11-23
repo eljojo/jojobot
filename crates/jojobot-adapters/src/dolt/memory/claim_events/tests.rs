@@ -623,6 +623,139 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
     server.stop().await;
 }
 
+/// **A role that claims its seat through the capture job clears its heartbeat home.**
+/// The claim writes `claimed_at` and the heartbeat row must not keep the moment of a
+/// previous claimant. The note is made from the events the decision admitted.
+#[tokio::test]
+async fn a_claim_of_a_seat_through_the_job_clears_the_heartbeat_home_of_the_role() {
+    use jojobot_domain::session::ROLE_CLAIMED_AT;
+
+    let (_scratch, mut server, memory, writer, pool) = world("claim-events-lease-note").await;
+    let role = EntityId("role:delta".into());
+    {
+        let (memory, role) = (memory.clone(), role.clone());
+        writer
+            .run(async move {
+                memory
+                    .add_entity(NewEntity::new(role, "Delta", "fixture"))
+                    .await
+                    .expect("add")
+                    .written()
+                    .expect("written");
+            })
+            .await;
+    }
+    // The heartbeat home is keyed as the store files the role object.
+    let filed: String = sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
+        .bind(role.as_str())
+        .fetch_one(&pool)
+        .await
+        .expect("the role is filed");
+    sqlx::query("INSERT INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)")
+        .bind(&filed)
+        .bind("2026-04-21T10:00:00Z")
+        .bind("2026-04-21T10:00:00Z")
+        .execute(&pool)
+        .await
+        .expect("a heartbeat is held");
+    let held = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM role_lease_heartbeat WHERE role = ?")
+            .bind(&filed)
+            .fetch_one(&pool)
+            .await
+            .expect("the heartbeat rows count")
+    };
+    assert_eq!(held().await, 1, "the control: the role holds a heartbeat");
+
+    let mut claimed = NewFact::about(role, "the seat is claimed", date(2026, 4, 22));
+    claimed.fields = [(
+        ROLE_CLAIMED_AT.to_string(),
+        "2026-04-22T10:00:00Z".to_string(),
+    )]
+    .into();
+    claimed.sets = [ROLE_CLAIMED_AT.to_string()].into();
+    claimed.derived = [ROLE_CLAIMED_AT.to_string()].into();
+    let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
+        "jojobot".into(),
+    ));
+    let capturing = memory.clone();
+    writer
+        .run(async move {
+            Box::pin(jojobot_domain::log::claims::job::within(job, async move {
+                capturing
+                    .capture(claimed)
+                    .await
+                    .expect("capture")
+                    .written()
+                    .expect("not blocked");
+            }))
+            .await;
+        })
+        .await;
+    assert_eq!(
+        held().await,
+        0,
+        "a claim of the seat clears the heartbeat home"
+    );
+    writer.drain().await;
+    server.stop().await;
+}
+
+/// **The events of an entity write carry the moment the decision was made at.** The
+/// version row the store keeps is stamped by a later clock read, so the two moments
+/// differ, and the event is the one that is the decision's.
+#[tokio::test]
+async fn the_events_of_an_entity_write_carry_the_decisions_moment_and_not_the_version_rows() {
+    let (_scratch, mut server, memory, writer, pool) = world("claim-events-entity-moment").await;
+    let marge = EntityId("person:marge".into());
+    {
+        let (memory, marge) = (memory.clone(), marge.clone());
+        writer
+            .run(async move {
+                memory
+                    .add_entity(NewEntity::new(marge, "Marge", "fixture"))
+                    .await
+                    .expect("add")
+                    .written()
+                    .expect("written");
+            })
+            .await;
+    }
+    writer.drain().await;
+    let stamped: String = sqlx::query_scalar(
+        "SELECT written_at FROM entity_write WHERE entity = ? ORDER BY ordinal DESC LIMIT 1",
+    )
+    .bind(marge.as_str())
+    .fetch_one(&pool)
+    .await
+    .expect("the version row");
+    let row: jiff::Timestamp = stamped.parse().expect("the stamp parses");
+    let decided: Vec<jiff::Timestamp> = writer
+        .shared_log(&pool)
+        .read_from(Position(0), 1000)
+        .await
+        .expect("the log reads")
+        .iter()
+        .flat_map(|batch| batch.members().to_vec())
+        .filter_map(|bytes| crate::claims_log::codec::decode_own(&bytes).ok().flatten())
+        .filter(|event| {
+            matches!(
+                &event.payload,
+                jojobot_domain::log::claims::ClaimEvent::ObjectCreated { body, .. }
+                    if body.name == "Marge"
+            )
+        })
+        .filter_map(|event| event.written_at)
+        .collect();
+    assert_eq!(decided.len(), 1, "one creation event: {decided:?}");
+    assert!(
+        decided[0] < row,
+        "the event's moment {} is the decision's, taken before the version row's {row}",
+        decided[0]
+    );
+    server.stop().await;
+}
+
 /// **A clear in the State is the clear in the store**: sent to a claim that does
 /// not hold the key it withdraws that claim's write and the thing keeps its
 /// value; sent to the claim that holds the key it takes the key off the thing,

@@ -1763,6 +1763,7 @@ impl DoltMemory {
         };
         self.write_admitted(&mut tx, &seam, &landed.staged.events, &landed.staged.places)
             .await?;
+        Box::pin(self.note_role_claims(&mut tx, &seam, &landed.staged.events)).await?;
         self.keep_the_renewal(&mut tx, &seam, &landed.edited, renewal.as_deref())
             .await?;
         let receipt = match retraction {
@@ -1995,6 +1996,7 @@ impl DoltMemory {
         };
         self.write_admitted(&mut tx, &seam, &staged.events, &staged.places)
             .await?;
+        Box::pin(self.note_role_claims(&mut tx, &seam, &staged.events)).await?;
         self.keep_the_renewal(&mut tx, &seam, &record, renewal.as_deref())
             .await?;
         let landed = Self::landed(&seam, address, &record);
@@ -2120,6 +2122,7 @@ impl DoltMemory {
         // this goes with it.
         self.write_admitted(&mut tx, &seam, &admitted.events, &admitted.places)
             .await?;
+        Box::pin(self.note_role_claims(&mut tx, &seam, &admitted.events)).await?;
         let address = admitted
             .events
             .iter()
@@ -4258,7 +4261,7 @@ impl Memory for DoltMemory {
         // commit fails as a conflict; either rolls its whole write back, and the
         // next pass finds the winner's row and answers from it.
         for _ in 0..3 {
-            match self.record_app_event_once(&event).await {
+            match Box::pin(self.record_app_event_once(&event)).await {
                 Err(MemoryError::Conflict) => continue,
                 landed => return landed,
             }
@@ -4486,6 +4489,7 @@ impl Memory for DoltMemory {
                     Err(jojobot_domain::log::claims::Declined::Refused(error)) => return Err(error),
                 };
                 self.write_admitted(&mut tx, &seam, &admitted.events, &admitted.places).await?;
+                Box::pin(self.note_role_claims(&mut tx, &seam, &admitted.events)).await?;
                 let stored = seam.read_claims(|state| state.fact(&admitted.record))
                     .ok_or_else(|| MemoryError::Store("an admitted capture is not held".into()))?;
                 written.push(stored);
@@ -6663,6 +6667,7 @@ mod rename_rows_tests;
 mod row_writer_tests;
 use key_trails::trails_from;
 mod held_kinds;
+mod lease_note;
 mod link_rule;
 mod numbered;
 mod rename_rows;

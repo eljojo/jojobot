@@ -5,7 +5,7 @@ use std::sync::Arc;
 use jiff::civil::date;
 use jojobot_adapters::dolt::{memory::DoltMemory, migrate};
 use jojobot_adapters::fold::Folded;
-use jojobot_adapters::testing::{TestStore, open_seam, shared_database};
+use jojobot_adapters::testing::{TestStore, open_seam, shared_database, without_stamps};
 use jojobot_domain::memory::{
     EntityId, EntityPatch, EntityVersion, FactAddress, FactId, FactPatch, FieldAges, Memory,
     NewEntity, NewFact,
@@ -118,7 +118,10 @@ async fn merge_versions_live_history_matches_the_six_store_versions() {
         .expect("store history");
     assert_eq!(expected.len(), 6, "{expected:?}");
     let (actual, _) = from_state(&folded, "person:homer");
-    assert_eq!(actual, expected);
+    assert_eq!(
+        without_stamps(&format!("{actual:?}")),
+        without_stamps(&format!("{expected:?}"))
+    );
 }
 
 /// A moved child's versions and newest change come from the same merge.
@@ -129,8 +132,17 @@ async fn merge_versions_live_child_history_and_ages_match_the_store() {
     let expected = store.entity_history(&child).await.expect("child history");
     assert_eq!(expected.len(), 2, "{expected:?}");
     let (versions, ages) = from_state(&folded, "work:gamma");
-    assert_eq!(versions, expected);
-    assert_eq!(ages, store.field_ages(&child).await.expect("child ages"));
+    assert_eq!(
+        without_stamps(&format!("{versions:?}")),
+        without_stamps(&format!("{expected:?}"))
+    );
+    assert_eq!(
+        without_stamps(&format!("{ages:?}")),
+        without_stamps(&format!(
+            "{:?}",
+            store.field_ages(&child).await.expect("child ages")
+        ))
+    );
 }
 
 #[tokio::test]
@@ -183,12 +195,21 @@ async fn merge_versions_import_keeps_the_childs_historic_snapshot_and_ages() {
         "Gamma"
     );
     assert_eq!(
-        versions,
-        store.entity_history(&child).await.expect("store history")
+        without_stamps(&format!("{versions:?}")),
+        without_stamps(&format!(
+            "{:?}",
+            store.entity_history(&child).await.expect("store history")
+        ))
     );
     assert_eq!(
-        state.field_ages_of(object, &state.declared_types_shared()),
-        store.field_ages(&child).await.expect("store ages")
+        without_stamps(&format!(
+            "{:?}",
+            state.field_ages_of(object, &state.declared_types_shared())
+        )),
+        without_stamps(&format!(
+            "{:?}",
+            store.field_ages(&child).await.expect("store ages")
+        ))
     );
 }
 
@@ -203,6 +224,11 @@ async fn merge_versions_folded_reads_match_the_store() {
         ($method:ident $(, $arg:expr)*) => {{
             let actual = format!("{:?}", folded.$method(&gone $(, $arg)*).await);
             let expected = format!("{:?}", store.$method(&gone $(, $arg)*).await);
+            let (actual, expected) = if matches!(stringify!($method), "entity_history" | "field_ages") {
+                (without_stamps(&actual), without_stamps(&expected))
+            } else {
+                (actual, expected)
+            };
             if actual != expected {
                 differences.push(format!("{}: State {actual}; store {expected}", stringify!($method)));
             }

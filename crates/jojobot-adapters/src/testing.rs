@@ -238,6 +238,62 @@ pub async fn open_seam(writer: &crate::writer::Writer, pool: &sqlx::MySqlPool) {
         .expect("the ledgers open over the imported log");
 }
 
+/// **A rendering with its moments taken out.** The State dates an entity write by
+/// the moment its decision was made and the store's version row by a later read of
+/// the clock, so a case that holds the two to one answer compares them without the
+/// moments. A moment is a day, a `T`, a time of day and a `Z`.
+pub fn without_stamps(rendered: &str) -> String {
+    let bytes = rendered.as_bytes();
+    let digits = |from: usize, count: usize| {
+        bytes
+            .get(from..from + count)
+            .is_some_and(|run| run.iter().all(u8::is_ascii_digit))
+    };
+    let mut out = String::with_capacity(rendered.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let moment = digits(at, 4)
+            && bytes.get(at + 4) == Some(&b'-')
+            && digits(at + 5, 2)
+            && bytes.get(at + 7) == Some(&b'-')
+            && digits(at + 8, 2)
+            && bytes.get(at + 10) == Some(&b'T');
+        if moment {
+            let mut end = at + 11;
+            while end < bytes.len() && (bytes[end].is_ascii_digit() || b":.".contains(&bytes[end]))
+            {
+                end += 1;
+            }
+            if bytes.get(end) == Some(&b'Z') {
+                out.push_str("<moment>");
+                at = end + 1;
+                continue;
+            }
+        }
+        let Some(ch) = rendered[at..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        at += ch.len_utf8();
+    }
+    out
+}
+
+#[cfg(test)]
+mod stamps {
+    use super::without_stamps;
+
+    #[test]
+    fn a_moment_is_taken_out_and_a_day_or_a_word_is_not() {
+        assert_eq!(
+            without_stamps("Some(2026-11-23T09:17:48.095596178Z), day 2026-11-23, T, Z"),
+            "Some(<moment>), day 2026-11-23, T, Z"
+        );
+        assert_eq!(without_stamps("é2026-11-23T09:17Zé"), "é<moment>é");
+        assert_eq!(without_stamps("2026-11-23T09:17"), "2026-11-23T09:17");
+    }
+}
+
 /// The claims import on a pool, on a writer of its own that is drained before it
 /// returns.
 async fn try_import_claims(

@@ -115,15 +115,6 @@ impl DoltMemory {
                         matches!(write, FieldValue::Clear),
                     )
                     .await?;
-                    // A role's claim of its seat rides the heartbeat home, as the
-                    // old capture noted it.
-                    if key.0 == jojobot_domain::session::ROLE_CLAIMED_AT
-                        && let Some(moment) = &value
-                        && let Some(handle) = seam.read_claims(|state| state.handle(subject))
-                        && self.role_state_of(tx, &handle, &thing).await?.is_some()
-                    {
-                        Self::note_lease_write(tx, &thing, None, moment, &self.clock).await?;
-                    }
                 }
                 _ => {}
             }

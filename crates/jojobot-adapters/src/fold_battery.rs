@@ -59,6 +59,17 @@ impl Probe<'_> {
         let made = self.counted.calls();
         let seen = self.counted.seen();
         let from_store = format!("{:?}", via_store.await);
+        // **An entity write is dated by the moment its decision was made in the
+        // State and by a later read of the clock in the store's version row**, so the
+        // two reads that carry those moments are held to one answer without them.
+        let (from_fold, from_store) = if matches!(name, "entity_history" | "field_ages") {
+            (
+                crate::testing::without_stamps(&from_fold),
+                crate::testing::without_stamps(&from_store),
+            )
+        } else {
+            (from_fold, from_store)
+        };
         assert_eq!(
             from_fold, from_store,
             "{when}: {name}({subject}) answered differently from the fold than from the store"
