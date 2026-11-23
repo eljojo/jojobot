@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::guard::{EntityMatch, MatchReason};
-use super::{Entity, EntityId, FactStatus, FormerHandle, KeyWrite, Memory, MemoryError};
+use super::{Entity, EntityId, FactStatus, FormerHandle, KeyWrite, MemoryError};
 
 /// The key a collection carries to say what its members are numbered by.
 pub const NUMBERS_BY: &str = "numbers_by";
@@ -1023,118 +1023,6 @@ pub fn retired_of_writes(thing: &EntityId, writes: &[KeyWrite]) -> Retired {
         }
     }
     out
-}
-
-/// **The numbers the claims of one member held under `key` that are no longer
-/// current**, read from the key's every write ([`Memory::history`]) so the answer
-/// does not depend on the member still holding a number.
-pub async fn retired_in_history<M: Memory + ?Sized>(
-    store: &M,
-    member: &EntityId,
-    key: &str,
-) -> Result<Vec<TakenBack>, MemoryError> {
-    let writes = store.history(member, key).await?;
-    Ok(retired_numbers(writes.iter().map(|w| {
-        (
-            w.fact.to_string(),
-            w.value.as_deref(),
-            w.status == FactStatus::Active,
-            w.written_at,
-        )
-    })))
-}
-
-/// **What a collection's members' taken-back claims held, and when it began
-/// numbering**, read through the trait: the default read of a collection stands
-/// on it.
-pub async fn retired_read<M: Memory + ?Sized>(
-    store: &M,
-    collection: &EntityId,
-    all: &[Entity],
-    key: &str,
-) -> Result<Retired, MemoryError> {
-    let mut retired = Retired::default();
-    retired.founded.insert(
-        collection.clone(),
-        founded_in_history(store, collection).await?,
-    );
-    for member in descendants(collection, all) {
-        let numbers = retired_in_history(store, &member.id, key).await?;
-        if !numbers.is_empty() {
-            retired.taken_back.insert(
-                member.id.clone(),
-                BTreeMap::from([(key.to_string(), numbers)]),
-            );
-            versions_along(store, &member.id, collection, all, &mut retired).await;
-        }
-    }
-    Ok(retired)
-}
-
-/// **The versions of every thing from `from` up to the collection**, each as the
-/// parent it left and when, and the things folded into any of them (their
-/// versions are part of the history of what they were folded into, marked by the
-/// thing that wrote them). A store that keeps no history of a thing leaves it
-/// empty, which reads as "not known".
-async fn versions_along<M: Memory + ?Sized>(
-    store: &M,
-    from: &EntityId,
-    collection: &EntityId,
-    all: &[Entity],
-    into: &mut Retired,
-) {
-    let mut starts = vec![from.clone()];
-    let mut seen: BTreeSet<EntityId> = BTreeSet::new();
-    while let Some(start) = starts.pop() {
-        let mut at = start;
-        while &at != collection && seen.insert(at.clone()) {
-            let held = store.entity_history(&at).await.unwrap_or_default();
-            let mut by_thing: BTreeMap<EntityId, Vec<ParentVersion>> = BTreeMap::new();
-            for version in &held {
-                by_thing.entry(version.thing.clone()).or_default().push(
-                    version
-                        .snapshot
-                        .as_ref()
-                        .map(|snapshot| (snapshot.parent.clone(), version.written_at)),
-                );
-            }
-            into.versions
-                .insert(at.clone(), by_thing.remove(&at).unwrap_or_default());
-            for (folded, versions) in by_thing {
-                starts.extend(last_parent(&versions));
-                into.folded
-                    .entry(at.clone())
-                    .or_default()
-                    .push(folded.clone());
-                into.versions.insert(folded, versions);
-            }
-            let Some(parent) = all
-                .iter()
-                .find(|e| e.id == at)
-                .and_then(|e| e.parent.clone())
-                .or_else(|| last_parent(&into.versions[&at]))
-            else {
-                break;
-            };
-            at = parent;
-        }
-    }
-}
-
-/// **When the collection began numbering by the key it numbers by now**, read from
-/// the key's every write ([`Memory::history`]): see [`founded_at`].
-pub async fn founded_in_history<M: Memory + ?Sized>(
-    store: &M,
-    collection: &EntityId,
-) -> Result<Option<jiff::Timestamp>, MemoryError> {
-    let writes = store.history(collection, NUMBERS_BY).await?;
-    Ok(founded_at(writes.iter().map(|w| {
-        (
-            w.value.as_deref(),
-            w.status == FactStatus::Active,
-            w.written_at,
-        )
-    })))
 }
 
 /// **What a collection numbering says of a write that would free a number.** A
