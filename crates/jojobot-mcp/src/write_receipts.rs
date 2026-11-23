@@ -585,4 +585,85 @@ mod tests {
     async fn lean_receipts_keep_a_counter_total_when_a_claim_echoes_the_input() {
         counter_derivation(true).await;
     }
+
+    /// The body of the receipt `handler` answers a served `capture` with, or `None`
+    /// when the call was refused.
+    async fn served_capture_body(handler: crate::Jojobot) -> Option<Value> {
+        let request = serde_json::from_value(json!({
+            "jsonrpc":"2.0", "id":1, "method":"tools/call",
+            "params":{"name":"capture", "arguments":{
+                "subject":"person:alpha", "content":"Reads the map", "sid":TEST_SID
+            }}
+        }))
+        .expect("a tool request");
+        let (transport, mut replies) =
+            rmcp::transport::OneshotTransport::<rmcp::RoleServer>::new(request);
+        let mut info = ClientInfo::new(
+            ClientCapabilities::default(),
+            Implementation::new("receipt-case", "0.0.1"),
+        );
+        info.protocol_version = ProtocolVersion::V_2024_11_05;
+        let server = rmcp::service::serve_directly(handler, transport, Some(info));
+        let reply = replies.recv().await.expect("a tool response");
+        server.waiting().await.expect("the request ends");
+        let reply = serde_json::to_value(reply).expect("a JSON response");
+        let text = reply["result"]["content"][0]["text"].as_str()?;
+        Some(serde_json::from_str(text).expect("a receipt body"))
+    }
+
+    /// **A lean receipt over a State that cannot read the setting says so.** The
+    /// setting is read once the write has landed; with the State uncertain from
+    /// that one read, the write lands, the receipt is normal and names the setting
+    /// as not read. Each count of reads is tried over a store of its own, and a write
+    /// refused for a failed guard read is not the case.
+    #[tokio::test]
+    async fn lean_receipts_explain_an_unreadable_setting_over_the_served_tools() {
+        use crate::memory::testing::healthy_and_blind_at;
+        let mut explained = false;
+        for reads in 0..64 {
+            let (healthy, blind) = healthy_and_blind_at(reads);
+            ensure(&healthy, "person:alpha").await;
+            capture_ok(
+                &healthy,
+                crate::memory::capture::CaptureArgs {
+                    sets: Some([("setting_token_saving".into(), "on".into())].into()),
+                    ..capture_args("bot:otto", "Use lean receipts")
+                },
+            )
+            .await;
+            if reads == 0 {
+                let readable = served_capture_body(healthy.clone())
+                    .await
+                    .expect("a receipt over a State that answers");
+                assert_eq!(readable["id"], "person:alpha", "{readable}");
+                assert!(
+                    readable
+                        .as_object()
+                        .expect("a receipt")
+                        .keys()
+                        .all(|key| matches!(key.as_str(), "id" | "derived")),
+                    "{readable}"
+                );
+            }
+            let Some(body) = served_capture_body(blind).await else {
+                continue;
+            };
+            if body["token_saving"]["setting_read"] != false {
+                continue;
+            }
+            assert_eq!(body["id"], "person:alpha", "{body}");
+            assert_eq!(body["success"], true, "{body}");
+            assert_eq!(body["token_saving"]["mode"], "normal", "{body}");
+            let note = body["token_saving"]["note"]
+                .as_str()
+                .expect("an explanation");
+            assert!(!note.is_empty() && !note.contains('\n') && !note.contains("  "));
+            explained = true;
+            break;
+        }
+        assert!(
+            explained,
+            "no count of reads lands the write and leaves only the setting unread"
+        );
+    }
 }

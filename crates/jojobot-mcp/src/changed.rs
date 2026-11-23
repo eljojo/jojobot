@@ -618,9 +618,7 @@ mod tests {
     use crate::memory::testing::*;
     use crate::memory::update_entity::UpdateEntityArgs;
     use crate::memory::update_fact::UpdateFactArgs;
-    use jojobot_domain::memory::Memory;
     use rmcp::handler::server::wrapper::Parameters;
-    use std::sync::Arc;
 
     /// **The verbs that only read.** Every other tool is a write and must
     /// carry `changed`, so a tool added later is a write until it is named
@@ -1112,47 +1110,37 @@ mod tests {
     #[tokio::test]
     async fn a_before_read_that_fails_is_not_read_and_the_rename_still_lands() {
         use crate::changed::NOT_READ;
-        use jojobot_domain::memory::testing::InMemoryMemory;
-        let inner = Arc::new(InMemoryMemory::seeded());
-        let jojobot = Jojobot::new(
-            inner.clone(),
-            Arc::new(SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            seeded_registry(),
-        );
-        writing_as(&jojobot);
-        ensure(&jojobot, "person:lisa").await;
         let id = jojobot_domain::memory::EntityId("person:lisa".into());
 
-        // The same handler reading through a handle whose State cannot answer (its
-        // rail is uncertain and unfilled): no read before or after the write works.
-        let closed = jojobot
-            .clone()
-            .with_reads(jojobot_domain::log::claims::Reads::new(
-                jojobot
-                    .reads
-                    .claims_lender()
-                    .expect("the fake lends a State"),
-                Arc::new(|| {
-                    Err(jojobot_domain::memory::MemoryError::Store(
-                        "the rail is uncertain".into(),
-                    ))
-                }),
-            ));
-        let blind = json_of(
-            &closed
+        // The State fails one read and answers every other: each count of reads is
+        // tried over a store of its own, and a rename refused for a failed guard read
+        // is not the case. The count that lands the rename and fails the read of what
+        // it changed is.
+        let mut found = None;
+        for reads in 0..64 {
+            let (healthy, blind) = healthy_and_blind_at(reads);
+            writing_as(&healthy);
+            ensure(&healthy, "person:lisa").await;
+            let Ok(answered) = blind
                 .update_entity(Parameters(renaming("person:lisa", "Lisa Simpson")))
                 .await
-                .expect("update_entity answers"),
-        );
-        assert_eq!(blind["changed"], NOT_READ, "{blind}");
+            else {
+                continue;
+            };
+            let told = json_of(&answered);
+            if told["changed"] == NOT_READ {
+                found = Some((healthy, told));
+                break;
+            }
+        }
+        let (jojobot, blind) =
+            found.expect("a count of reads at which only the read of the change fails");
         assert!(blind.get("changed_note").is_some(), "{blind}");
-        let stored = inner
+        let stored = jojobot
+            .memory
             .list_entities(None)
             .await
-            .expect("the inner store lists")
+            .expect("the store lists")
             .into_iter()
             .find(|e| e.id == id)
             .expect("the thing is there");

@@ -545,6 +545,29 @@ pub(crate) fn healthy_and_blind_to_roles() -> (Jojobot, Jojobot) {
     (healthy, blind.with_reads(gated))
 }
 
+/// **Two handlers over one store, the second's State failing its read number `reads`
+/// and answering every other**: its rail turns uncertain for one read. The one read
+/// fault a `Reads` handle holds for the whole State, placed at a read of a case's
+/// choosing by counting.
+pub(crate) fn healthy_and_blind_at(reads: usize) -> (Jojobot, Jojobot) {
+    let (healthy, blind) = healthy_and_down(Down::Nothing);
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let gated = jojobot_domain::log::claims::Reads::new(
+        healthy
+            .reads
+            .claims_lender()
+            .expect("the fake lends a State"),
+        std::sync::Arc::new(move || {
+            if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == reads {
+                Err(MemoryError::Store("the rail turned uncertain".into()))
+            } else {
+                Ok(())
+            }
+        }),
+    );
+    (healthy, blind.with_reads(gated))
+}
+
 /// [`healthy_and_down`] over the records the build supplies, its views among
 /// them, as [`crate::harness::handler_shipped`] reads them.
 pub(crate) fn healthy_and_down_shipped(down: Down) -> (Jojobot, Jojobot) {

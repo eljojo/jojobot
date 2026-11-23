@@ -287,7 +287,18 @@ impl Jojobot {
             Err(jojobot_domain::memory::MemoryError::UnknownEntity { .. }) => {
                 std::collections::BTreeMap::new()
             }
-            Err(_) => return (attention::DueMove::Unchanged, false),
+            // **A read that failed is not a thing that holds nothing.** The moment is
+            // left as it was, because this bookkeeping never fails the write it rides
+            // on, and the failure is logged with its own error: an outage, stored
+            // damage or a thing the State does not serve.
+            Err(failed) => {
+                tracing::warn!(
+                    error = %failed,
+                    %subject,
+                    "the due moment of a thing could not be worked out, so none was stored or taken off",
+                );
+                return (attention::DueMove::Unchanged, false);
+            }
         };
         let instance = self.instance_fields().await;
         let existing_due_on = held
@@ -712,7 +723,19 @@ impl Jojobot {
         if !writes && !cleared.iter().any(|k| k.trim() == key) {
             return None;
         }
-        let held = self.reads.fields(subject).await.ok();
+        let held = match self.reads.fields(subject).await {
+            Ok(held) => Some(held),
+            // A read that failed leaves the way out named from what the write sent
+            // alone, as it always did; the error is logged, not dropped.
+            Err(failed) => {
+                tracing::warn!(
+                    error = %failed,
+                    %subject,
+                    "what the thing holds could not be read to name the way out of a due moment",
+                );
+                None
+            }
+        };
         let carriers = self.carriers();
         if !writes
             && let Some(held) = &held

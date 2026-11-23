@@ -279,3 +279,27 @@ async fn a_claim_through_a_shorter_former_handle_is_measured_under_the_current_o
         "the record is served under the current handle, whichever the caller typed"
     );
 }
+
+/// **A claim for a thing the State cannot read is refused with the read's own
+/// error, and never passes in silence** (rule 130). A thing whose merge chain is
+/// damaged is served by no read; a guard that takes that failed read for a thing it
+/// cannot find lets an oversized claim in, unmeasured.
+#[tokio::test]
+async fn a_claim_for_a_thing_the_state_cannot_read_is_not_waved_through() {
+    let memory = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::seeded());
+    let jojobot = handler_over(memory.clone());
+    ensure(&jojobot, "person:milhouse").await;
+    memory.damage_the_merge_chain_of(&EntityId("person:milhouse".into()));
+    let huge = jojobot_domain::memory::NewFact::about(
+        EntityId("person:milhouse".into()),
+        "x".repeat(jojobot_domain::text::ANSWER_CEILING + 64),
+        jiff::civil::date(2026, 11, 7),
+    );
+    let refused = jojobot
+        .refuses_a_new_claim_too_big_to_read(&huge, None)
+        .await;
+    assert!(
+        matches!(refused, Some(MemoryError::StoredDamage { .. })),
+        "the guard did not refuse over a thing it could not read: {refused:?}"
+    );
+}

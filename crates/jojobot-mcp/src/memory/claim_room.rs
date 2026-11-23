@@ -12,6 +12,7 @@
 //! envelope, the first-read teaching, and the record rendered at its widest.
 
 use super::*;
+use crate::memory::declined::is_a_failed_read;
 use crate::memory::recall::record_room;
 use crate::orientation::floor::{prospective_fact, widest_stamp};
 use jojobot_domain::memory::{
@@ -60,15 +61,20 @@ impl Jojobot {
     /// bigger is never refused, so a record already over the ceiling stays
     /// repairable by every write that does not grow it.
     ///
-    /// A thing or a store this cannot measure is not a thing known to be over,
-    /// so it passes.
+    /// A thing this cannot find is not a thing known to be over, so it passes. **A
+    /// read that fails is not a thing this cannot find**: an outage, stored damage or
+    /// a thing the State does not serve is the refusal, never a pass (rule 130).
     pub(crate) async fn refuses_a_claim_too_big_to_read(
         &self,
         fact: &Fact,
         creating: Option<&Entity>,
         before: Option<&Fact>,
     ) -> Option<MemoryError> {
-        let after = self.measured_claim(fact, creating).await?;
+        let after = match self.measured_claim(fact, creating).await {
+            Ok(Some(after)) => after,
+            Ok(None) => return None,
+            Err(failed) => return Some(failed),
+        };
         self.refusal_for(fact, creating, before, after).await
     }
 
@@ -84,11 +90,12 @@ impl Jojobot {
         if after.size <= after.room {
             return None;
         }
-        if let Some(before) = before
-            && let Some(was) = self.measured_claim(before, creating).await
-            && after.size <= was.size
-        {
-            return None;
+        if let Some(before) = before {
+            match self.measured_claim(before, creating).await {
+                Ok(Some(was)) if after.size <= was.size => return None,
+                Err(failed) => return Some(failed),
+                _ => {}
+            }
         }
         // **The cause is named.** A row already over leaves no room for any record,
         // and telling the caller to shorten the record would send it the wrong way.
@@ -116,7 +123,10 @@ impl Jojobot {
     ) -> Option<MemoryError> {
         let held = match creating {
             Some(_) => 0,
-            None => self.reads.recall(&new.subject).await.ok()?.len(),
+            None => match self.recall_for_a_refusal(&new.subject).await {
+                Ok(held) => held.len(),
+                Err(refusal) => return refusal,
+            },
         };
         let fact = prospective_fact(new, held + 1, Some(widest_stamp(self.clock().now())));
         self.refuses_a_claim_too_big_to_read(&fact, creating, None)
@@ -155,7 +165,7 @@ impl Jojobot {
     /// measure is not known to be over, so every record passes it, as in
     /// [`Jojobot::refuses_a_claim_too_big_to_read`].
     pub(crate) async fn room_for_records(&self, subject: &EntityId) -> Option<RecordRoom> {
-        let (entity, folded) = self.thing_as_read(subject, None).await?;
+        let (entity, folded) = self.thing_as_read(subject, None).await.ok()??;
         Some(RecordRoom { entity, folded })
     }
 
@@ -189,7 +199,10 @@ impl Jojobot {
         address: &FactAddress,
         patch: &FactPatch,
     ) -> Option<MemoryError> {
-        let held = self.reads.recall(&address.home).await.ok()?;
+        let held = match self.recall_for_a_refusal(&address.home).await {
+            Ok(held) => held,
+            Err(refusal) => return refusal,
+        };
         let was = held.iter().find(|fact| fact.id == address.local)?;
         let mut edited = was.clone();
         jojobot_domain::memory::apply_fact_patch(&mut edited, patch).ok()?;
@@ -197,9 +210,42 @@ impl Jojobot {
             .await
     }
 
-    async fn measured_claim(&self, fact: &Fact, creating: Option<&Entity>) -> Option<Measured> {
-        let (entity, folded) = self.thing_as_read(&fact.home, creating).await?;
-        Some(self.measured_beside(fact, &entity, folded))
+    async fn measured_claim(
+        &self,
+        fact: &Fact,
+        creating: Option<&Entity>,
+    ) -> Result<Option<Measured>, MemoryError> {
+        Ok(self
+            .thing_as_read(&fact.home, creating)
+            .await?
+            .map(|(entity, folded)| self.measured_beside(fact, &entity, folded)))
+    }
+
+    /// **The records of a thing, for a guard that refuses.** `Err(None)` is a thing
+    /// nobody holds, which no guard refuses; `Err(Some(_))` is a read that failed,
+    /// which is the refusal.
+    async fn recall_for_a_refusal(
+        &self,
+        subject: &EntityId,
+    ) -> Result<Vec<Fact>, Option<MemoryError>> {
+        match self.reads.recall(subject).await {
+            Ok(held) => Ok(held),
+            Err(failed) if is_a_failed_read(&failed) => Err(Some(failed)),
+            Err(_) => Err(None),
+        }
+    }
+
+    /// **The thing as a read serves it, for a guard that refuses**, in the same two
+    /// answers as [`Self::recall_for_a_refusal`].
+    async fn thing_for_a_refusal(
+        &self,
+        id: &EntityId,
+    ) -> Result<(Entity, Fold), Option<MemoryError>> {
+        match self.thing_as_read(id, None).await {
+            Ok(Some(thing)) => Ok(thing),
+            Ok(None) => Err(None),
+            Err(failed) => Err(Some(failed)),
+        }
     }
 
     /// **The record measured beside a thing the caller supplies**, as the thing
@@ -219,25 +265,46 @@ impl Jojobot {
     /// targeted read for a current handle. Only a miss resolves a former handle;
     /// listing every entity on the ordinary path would make every write cost the
     /// size of the store.
+    ///
+    /// `Ok(None)` is a thing nobody holds. `Err` is a read that failed: an outage,
+    /// stored damage or a thing the State does not serve.
     async fn thing_as_read(
         &self,
         id: &EntityId,
         creating: Option<&Entity>,
-    ) -> Option<(Entity, Fold)> {
+    ) -> Result<Option<(Entity, Fold)>, MemoryError> {
         if let Some(entity) = creating {
-            return Some((entity.clone(), Fold::new()));
+            return Ok(Some((entity.clone(), Fold::new())));
         }
-        // A member's number is measured as the member, never as a thing nobody
-        // holds, which no measure would refuse.
-        let id = self.row_handle(id).await.ok()?;
-        let scanned = match self.reads.scan_entity(&id).await.ok()? {
-            Some(scanned) => scanned,
-            None => {
-                let current = self.current_handle(&id).await.ok()?;
-                self.reads.scan_entity(&current).await.ok()??
+        let missed = |e: MemoryError| {
+            if is_a_failed_read(&e) {
+                Err(e)
+            } else {
+                Ok(None)
             }
         };
-        Some((scanned.entity?, scanned.fields))
+        // A member's number is measured as the member, never as a thing nobody
+        // holds, which no measure would refuse.
+        let id = match self.row_handle(id).await {
+            Ok(id) => id,
+            Err(e) => return missed(e),
+        };
+        let scanned = match self.reads.scan_entity(&id).await {
+            Ok(Some(scanned)) => scanned,
+            Ok(None) => {
+                let current = match self.current_handle(&id).await {
+                    Ok(current) => current,
+                    Err(e) => return missed(e),
+                };
+                match self.reads.scan_entity(&current).await {
+                    Ok(Some(scanned)) => scanned,
+                    Ok(None) => return Ok(None),
+                    Err(e) => return missed(e),
+                }
+            }
+            Err(e) => return missed(e),
+        };
+        Ok(scanned.entity.map(|entity| (entity, scanned.fields)))
     }
 
     /// **The refusal for a thing whose own row cannot be read back whole**, or
@@ -284,7 +351,10 @@ impl Jojobot {
         if patch.name.is_none() && patch.aliases.is_none() {
             return None;
         }
-        let (current, fold) = self.thing_as_read(handle, None).await?;
+        let (current, fold) = match self.thing_for_a_refusal(handle).await {
+            Ok(thing) => thing,
+            Err(refusal) => return refusal,
+        };
         let mut after = current.clone();
         if let Some(name) = &patch.name {
             after.name = name.clone();
@@ -307,7 +377,10 @@ impl Jojobot {
         patch: &EntityPatch,
         new: &NewFact,
     ) -> Option<MemoryError> {
-        let (current, fold) = self.thing_as_read(handle, None).await?;
+        let (current, fold) = match self.thing_for_a_refusal(handle).await {
+            Ok(thing) => thing,
+            Err(refusal) => return refusal,
+        };
         let mut after = current.clone();
         if let Some(name) = &patch.name {
             after.name = name.clone();
@@ -315,7 +388,10 @@ impl Jojobot {
         if let Some(aliases) = &patch.aliases {
             after.aliases = aliases.clone();
         }
-        let held = self.reads.recall(&new.subject).await.ok()?.len();
+        let held = match self.recall_for_a_refusal(&new.subject).await {
+            Ok(held) => held.len(),
+            Err(refusal) => return refusal,
+        };
         let fact = prospective_fact(new, held + 1, Some(widest_stamp(self.clock().now())));
         let measured = self.measured_beside(&fact, &after, fold);
         self.refusal_for(&fact, None, None, measured).await
@@ -332,8 +408,14 @@ impl Jojobot {
         reason: Option<&str>,
         date: jiff::civil::Date,
     ) -> Option<MemoryError> {
-        let (kept, was) = self.thing_as_read(survivor, None).await?;
-        let (folded, folded_fields) = self.thing_as_read(duplicate, None).await?;
+        let (kept, was) = match self.thing_for_a_refusal(survivor).await {
+            Ok(thing) => thing,
+            Err(refusal) => return refusal,
+        };
+        let (folded, folded_fields) = match self.thing_for_a_refusal(duplicate).await {
+            Ok(thing) => thing,
+            Err(refusal) => return refusal,
+        };
         let after = survivor_after_a_merge(&kept, &folded);
         let mut now = was.clone();
         for (key, value) in folded_fields {
@@ -348,7 +430,10 @@ impl Jojobot {
         // names and keys on it, because that is the thing a read finds once the
         // merge has landed.
         let new = jojobot_domain::memory::merge_account(duplicate, survivor, reason, date).ok()?;
-        let held = self.reads.recall(survivor).await.ok()?.len();
+        let held = match self.recall_for_a_refusal(survivor).await {
+            Ok(held) => held.len(),
+            Err(refusal) => return refusal,
+        };
         let account = prospective_fact(&new, held + 1, Some(widest_stamp(self.clock().now())));
         let measured = self.measured_beside(&account, &after, now);
         self.refusal_for(&account, None, None, measured).await

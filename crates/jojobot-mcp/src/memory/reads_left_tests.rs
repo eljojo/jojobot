@@ -3,6 +3,7 @@
 //! work out; the same write over a healthy store carries its note.
 
 use super::testing::*;
+use super::update_fact::UpdateFactArgs;
 use super::*;
 use crate::harness::*;
 
@@ -342,4 +343,122 @@ fn two_collectors_naming_one_pair_put_it_on_the_receipt_once() {
             (reads_left::SEAT_COUNT, "the fields of bot:gamma"),
         ]
     );
+}
+
+/// **The receipt of the first count of reads at which the write lands and the receipt
+/// alone cannot work `wanted` out.** Each count is tried over a store of its own; a
+/// write that is refused for a failed guard read is not the case.
+async fn receipt_naming<F, Fut>(wanted: &str, attempt: F) -> serde_json::Value
+where
+    F: Fn(Jojobot, Jojobot) -> Fut,
+    Fut: std::future::Future<Output = Option<serde_json::Value>>,
+{
+    for reads in 0..64 {
+        let (healthy, blind) = healthy_and_blind_at(reads);
+        if let Some(told) = attempt(healthy, blind).await
+            && told["reads_left"]["not_worked_out"]
+                .as_array()
+                .is_some_and(|left| left.iter().any(|entry| entry["what"] == wanted))
+        {
+            return told;
+        }
+    }
+    panic!("no count of reads lands the write and leaves only {wanted} off the receipt");
+}
+
+/// **A receipt over a State that cannot place the keys does not claim they reached.**
+/// A key sent as the claim's own field stays on the claim; with the State silent
+/// about which, the receipt claims no key reached the thing and names the account it
+/// could not make.
+#[tokio::test]
+async fn a_receipt_over_a_state_that_cannot_place_the_keys_does_not_claim_they_reached() {
+    let told = receipt_naming(reads_left::REACH_NOTE, |healthy, blind| async move {
+        ensure(&healthy, "person:homer").await;
+        let write = CaptureArgs {
+            fields: Some([("mood".to_string(), "glad".to_string())].into()),
+            sets: Some([("favourite".to_string(), "donuts".to_string())].into()),
+            ..capture_args("person:homer", "homer likes donuts")
+        };
+        blind
+            .capture(rmcp::handler::server::wrapper::Parameters(write))
+            .await
+            .ok()
+            .map(|answered| json_of(&answered))
+    })
+    .await;
+    assert!(
+        told["reached_the_thing"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "no key is listed as having reached the thing: {told}"
+    );
+}
+
+/// **A rhythm whose fields cannot be read names the policy note it left off.** The
+/// receipt of a healthy write names the policy jojobot applied because the write
+/// named none; when the State cannot say what the rhythm holds, the receipt names
+/// the note instead of saying nothing.
+#[tokio::test]
+async fn a_rhythm_whose_fields_cannot_be_read_names_the_policy_note_it_left_off() {
+    let told = receipt_naming(reads_left::POLICY_NOTE, |healthy, blind| async move {
+        ensure(&healthy, "thing:kettle").await;
+        healthy
+            .add_entity(rmcp::handler::server::wrapper::Parameters(AddEntityArgs {
+                parent: Some("thing:kettle".into()),
+                ..add_args("rhythm", "descale", "descale")
+            }))
+            .await
+            .expect("the rhythm is added");
+        let write = CaptureArgs {
+            sets: Some(
+                [
+                    ("cadence_days".to_string(), "30".to_string()),
+                    ("counts_from".to_string(), "2026-08-01".to_string()),
+                ]
+                .into(),
+            ),
+            ..capture_args("rhythm:descale", "every thirty days")
+        };
+        blind
+            .capture(rmcp::handler::server::wrapper::Parameters(write))
+            .await
+            .ok()
+            .map(|answered| json_of(&answered))
+    })
+    .await;
+    assert!(
+        !told.to_string().contains("check_in_date"),
+        "no policy is named that was not worked out: {told}"
+    );
+}
+
+/// **An archive over fields that cannot be read names the keys it could not account
+/// for.** The receipt of an archive says which keys left the thing; when the State
+/// cannot say what the thing held, it names the note it left off and claims no key
+/// left.
+#[tokio::test]
+async fn an_archive_over_unreadable_fields_names_the_keys_it_could_not_account_for() {
+    let told = receipt_naming(reads_left::KEYS_LEFT_NOTE, |healthy, blind| async move {
+        ensure(&healthy, "person:homer").await;
+        let said = capture_ok(
+            &healthy,
+            CaptureArgs {
+                sets: Some([("mood".to_string(), "glad".to_string())].into()),
+                ..capture_args("person:homer", "homer is glad")
+            },
+        )
+        .await;
+        let archive = UpdateFactArgs {
+            status: Some("archived".into()),
+            details: Some("no longer so".into()),
+            ..update_args(&address_of(&said))
+        };
+        blind
+            .update_fact(rmcp::handler::server::wrapper::Parameters(archive))
+            .await
+            .ok()
+            .map(|answered| json_of(&answered))
+    })
+    .await;
+    assert!(told.get("left_the_thing").is_none(), "{told}");
 }
