@@ -90,10 +90,11 @@ pub(super) fn collection_for_move(
 /// the keys the write sets or computed laid over it. A blank value takes the
 /// key off.
 fn after_the_write(
-    held: &BTreeMap<String, String>,
+    state: &State,
+    declared: &[DeclaredType],
+    home: &ObjectId,
     request: &CaptureRequest,
 ) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
-    let mut after = held.clone();
     let mut written = BTreeMap::new();
     for (key, value) in &request.fields {
         let key = key.trim();
@@ -102,16 +103,26 @@ fn after_the_write(
             .iter()
             .chain(&request.derived)
             .any(|k| k.trim() == key);
-        if !reaches {
-            continue;
-        }
-        written.insert(key.to_string(), value.clone());
-        if crate::memory::types::holds_a_value(value) {
-            after.insert(key.to_string(), value.clone());
-        } else {
-            after.remove(key);
+        if reaches {
+            written.insert(key.to_string(), value.clone());
         }
     }
+    // **Folded as the store folds it**, so a key declared a counter stands as the
+    // total of its writes and not as the value this write sent.
+    let id = crate::memory::FactId(request.record.0.clone());
+    let after = crate::memory::stood_after_record(
+        &state.key_writes(home),
+        &crate::memory::NewRecord {
+            id: &id,
+            fields: &written,
+            status: request.draft.status,
+            provenance: request.draft.provenance,
+            standing: request.draft.standing,
+            note: request.draft.details.as_ref(),
+            recorded_by: request.draft.app.as_ref(),
+        },
+        declared,
+    );
     (after, written)
 }
 
@@ -123,7 +134,7 @@ pub(super) fn refuses(
     request: &CaptureRequest,
 ) -> Option<Refusal> {
     let held = state.fields(home, declared);
-    let (after, written) = after_the_write(&held, request);
+    let (after, written) = after_the_write(state, declared, home, request);
     judged(state, declared, home, &held, &after, &written)
 }
 

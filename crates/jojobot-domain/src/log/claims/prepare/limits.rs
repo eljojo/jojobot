@@ -165,7 +165,8 @@ pub(super) fn refuses_a_role_write(
 
 /// **Whether another bot wrote the claim**: the bot the actor is, else the bot
 /// the writing run belongs to, when that bot is not the thing it writes on.
-/// A claim no bot is known to have written is the thing's own.
+/// A claim no bot is known to have written is the thing's own, and so is every
+/// claim on a thing that is no bot: only a bot has another bot's claims.
 fn written_by_another(state: &State, home: &ObjectId, request: &CaptureRequest) -> bool {
     let writer = match &request.door.actor {
         Actor::Bot(bot) => Some(bot),
@@ -175,9 +176,10 @@ fn written_by_another(state: &State, home: &ObjectId, request: &CaptureRequest) 
             .as_ref()
             .and_then(|run| request.door.runs.get(run)),
     };
-    writer
-        .and_then(|bot| state.resolve(bot.as_str()))
-        .is_some_and(|bot| bot != state.survivor(home))
+    is_a_bot(state, state.survivor(home))
+        && writer
+            .and_then(|bot| writer_object(state, bot))
+            .is_some_and(|bot| state.survivor(&bot) != state.survivor(home))
 }
 
 /// **A thought is a claim the thing keeps of itself**: it draws a `connection`
@@ -260,9 +262,10 @@ pub(super) fn record_by_another(
         Some(Actor::Bot(bot)) => Some(bot),
         _ => record.first_run.as_ref().and_then(|run| runs.get(run)),
     };
-    writer
-        .and_then(|bot| writer_object(state, bot))
-        .is_some_and(|bot| state.survivor(&bot) != state.survivor(home))
+    is_a_bot(state, state.survivor(home))
+        && writer
+            .and_then(|bot| writer_object(state, bot))
+            .is_some_and(|bot| state.survivor(&bot) != state.survivor(home))
 }
 
 /// **The object a writer is**: a writer is kept as the id its bot is filed under or
@@ -380,12 +383,13 @@ pub(super) fn room_for_a_thought(
         let Some(victim) = victim else {
             return Err(refuse(live));
         };
-        // A thought that carries a key only its own relation may change is not
-        // droppable: nothing here says who may change that key.
+        // A thought that carries a key that binds a ceiling or the chart is not
+        // droppable: nothing here says who may change that key. A request's word
+        // (`model`) on a thought is no such key.
         if state
             .streams_written_by(&victim.record)
             .iter()
-            .any(|(_, key)| memory::GUARDED_KEYS.iter().any(|rule| rule.key == key.0))
+            .any(|(_, key)| memory::ceiling_keys().any(|rule| rule.key == key.0))
         {
             return Err(refuse(live));
         }

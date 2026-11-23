@@ -495,6 +495,19 @@ fn a_member_cannot_take_a_number_another_member_holds() {
     );
 }
 
+/// **A number held under a counter key is the total of its writes**, so a member
+/// that holds 1 and writes 0 still holds 1 and is not refused for a bad number.
+#[test]
+fn a_counter_member_is_judged_on_the_total_of_its_writes() {
+    use crate::memory::types::{DeclaredType, Field};
+    let (state, _) = numbered_world();
+    let declared = vec![DeclaredType::new("a-counter", vec![Field::summing("num")])];
+    assert!(
+        prepare(&state, &declared, &numbering("m1", "0")).is_ok(),
+        "the member keeps the total it holds"
+    );
+}
+
 /// A number is judged after every name the write mentions.
 #[test]
 fn a_missing_source_is_told_before_a_held_number() {
@@ -2586,6 +2599,61 @@ fn a_thought_joining_a_full_room_gives_up_one_or_is_refused() {
         apply(&mut mixed, &event);
     }
     assert!(prepare(&mixed, &[], &thinking()).is_ok());
+}
+
+/// **A thought that holds a request's word (`model`) is no setting of the room**, so
+/// a full room may drop it: only a key that binds a ceiling or the chart keeps a
+/// thought from being dropped.
+#[test]
+fn a_thought_holding_a_requests_word_can_be_dropped_to_make_room() {
+    crate::memory::kinds::load_shipped();
+    let own = Actor::Bot(crate::memory::EntityId("bot:alpha".into()));
+    let now: jiff::Timestamp = "2026-04-03T10:00:00Z".parse().unwrap();
+    let mut room = roomy(2, own, now);
+    apply(&mut room, &write("t0", "bot:alpha", "model", 1, "a-model"));
+    let dropping = CaptureRequest {
+        drop: Some(("bot:alpha#f2".into(), "no longer earns it".into())),
+        ..thinking()
+    };
+    let events = prepare(&room, &[], &dropping).expect("a thought with a model is dropped");
+    assert!(matches!(
+        &events[0],
+        ClaimEvent::RecordRevised { record, claim }
+            if record == &super::super::tests::record("t0")
+                && claim.status == FactStatus::Archived
+    ));
+}
+
+/// **A cap set on a thing that is no bot binds a bot's claim there**: no claim on
+/// such a thing is another bot's, so the claim is the thing's own thought.
+#[test]
+fn a_cap_set_on_a_non_bot_binds_a_bots_connection_claim_there() {
+    crate::memory::kinds::load_shipped();
+    let state = replay(
+        &[
+            held(
+                "person",
+                "person:alpha",
+                &[("r1", "f1", "thought_body_cap", "5")],
+            ),
+            held("bot", "bot:beta", &[]),
+        ]
+        .concat(),
+    );
+    let mut sent = CaptureRequest {
+        edge: Some((EdgeShape::Connection, "bot:beta".into())),
+        ..request("person:alpha")
+    };
+    sent.draft.content = "abcdef".into();
+    sent.door.actor = Actor::Bot(crate::memory::EntityId("bot:beta".into()));
+    assert!(matches!(
+        prepare(&state, &[], &sent),
+        Err(Refusal::Invalid(MemoryError::ThoughtTooLong {
+            len: 6,
+            cap: 5,
+            ..
+        }))
+    ));
 }
 
 /// A stored thought's first run identifies its writer when no actor was kept.
