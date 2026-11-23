@@ -100,6 +100,8 @@ async fn serve_counting(apps: Vec<AppPrincipal>, auth_on: bool, counting: bool) 
     let ct = CancellationToken::new();
     let metrics_addr = match &state.metrics {
         Some(metrics) => {
+            // The wiring the binary does, so the served router counts the State.
+            metrics.watch_reads(state.reads.clone());
             let scraping = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let at = scraping.local_addr().unwrap();
             let router = jojobot::metrics::router(
@@ -206,6 +208,10 @@ async fn an_apps_write_is_counted_under_its_name_and_a_refused_token_under_no_ap
             .iter()
             .any(|line| line.starts_with("jojobot_app_writes_total") && line.contains("401")),
         "a refused token names no app: {text}"
+    );
+    assert!(
+        lines.iter().any(|line| line.starts_with("jojobot_things{")),
+        "the served router counts the things of the State: {text}"
     );
     assert!(
         lines.contains(

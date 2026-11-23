@@ -567,7 +567,9 @@ impl Metrics {
         self.things.clear();
         // **A State that cannot answer gives the gauge no sample**, never a failed
         // scrape: the read is `Reads`', which answers an error when the fold is not
-        // filled or is behind the log.
+        // filled or is behind the log. **The timeout is nominal here**: the lend, the
+        // listing and its sort run in one poll over an in-memory State, so it cannot
+        // fire; the fall-through to the store was the only slow path and is gone.
         let things = match self.reads.get() {
             Some(reads) => tokio::time::timeout(READ_TIMEOUT, reads.list_entities(None))
                 .await
