@@ -181,6 +181,7 @@ test-sabotage_probe
 test-sccache_hit_rate
 test-sccache_stable_tmp
 test-scratch_placement
+test-search_fill_without_kinds
 test-seen_question
 test-served_text
 test-server
