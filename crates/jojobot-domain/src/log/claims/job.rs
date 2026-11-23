@@ -56,7 +56,10 @@ pub type RunBotsMeasure = dyn Fn(
     ) -> std::pin::Pin<
         Box<
             dyn Future<
-                    Output = std::collections::BTreeMap<crate::log::RunId, crate::memory::EntityId>,
+                    Output = Result<
+                        std::collections::BTreeMap<crate::log::RunId, crate::memory::EntityId>,
+                        crate::memory::MemoryError,
+                    >,
                 > + Send,
         >,
     > + Send
@@ -129,7 +132,7 @@ impl CaptureJob {
                 Box::pin(async move {
                     let mut bots = std::collections::BTreeMap::new();
                     let Some(sessions) = sessions else {
-                        return bots;
+                        return Ok(bots);
                     };
                     for run in runs {
                         // A run no card answers to names nobody, and a read that
@@ -139,7 +142,7 @@ impl CaptureJob {
                             bots.insert(run, summary.bot);
                         }
                     }
-                    bots
+                    Ok(bots)
                 })
             }),
         }
@@ -219,7 +222,7 @@ mod tests {
             door: Arc::new(|_, _, _| Err(MemoryError::Store("no door in this case".into()))),
             measure: Arc::new(|_, _, _| Measures::default()),
             boot_floor: Arc::new(|_, _| Box::pin(async { None })),
-            run_bots: Arc::new(|_| Box::pin(async { Default::default() })),
+            run_bots: Arc::new(|_| Box::pin(async { Ok(Default::default()) })),
         }
     }
 
@@ -282,7 +285,12 @@ mod tests {
         let measures = (job.measure)(&State::default(), &fact(), &request);
         assert_eq!(measures.claim, Some(size));
         assert_eq!((job.boot_floor)(&fact(), &request).await, Some(heavy));
-        assert!((job.run_bots)(vec![RunId("run-a".into())]).await.is_empty());
+        assert!(
+            (job.run_bots)(vec![RunId("run-a".into())])
+                .await
+                .expect("the runs are read")
+                .is_empty()
+        );
 
         let bare = CaptureJob::new(&Actor::Operator, None, Arc::new(|_, _| None), None);
         assert_eq!((bare.boot_floor)(&fact(), &request).await, None);

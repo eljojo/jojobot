@@ -142,18 +142,25 @@ impl DoltMemory {
             Box::pin(async move {
                 let mut bots = std::collections::BTreeMap::new();
                 for run in runs {
+                    // **A lookup that fails refuses the write**: a run whose bot was
+                    // never read is not a run with no bot, and the claim could be
+                    // judged the thing's own (rule 130).
                     let bot: Option<String> =
                         sqlx::query_scalar("SELECT bot FROM session WHERE sid = ? LIMIT 1")
                             .bind(&run.0)
                             .fetch_optional(&pool)
                             .await
-                            .ok()
-                            .flatten();
+                            .map_err(|error| {
+                                MemoryError::Store(format!(
+                                    "the bot of the run {} could not be read: {error}",
+                                    run.0
+                                ))
+                            })?;
                     if let Some(bot) = bot {
                         bots.insert(run, EntityId(bot));
                     }
                 }
-                bots
+                Ok(bots)
             })
         });
         job

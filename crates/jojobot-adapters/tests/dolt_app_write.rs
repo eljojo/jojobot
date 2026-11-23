@@ -236,7 +236,7 @@ mod capture_done_gate {
                 ..Measures::default()
             }),
             boot_floor: Arc::new(|_, _| Box::pin(async { None })),
-            run_bots: Arc::new(|_| Box::pin(async { Default::default() })),
+            run_bots: Arc::new(|_| Box::pin(async { Ok(Default::default()) })),
         }
     }
 

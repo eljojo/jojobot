@@ -186,7 +186,7 @@ pub(crate) async fn request_of(
         let mut runs = seam.read_claims(|state| state.first_runs_on(&request.subject));
         runs.extend(request.door.run.clone());
         if !runs.is_empty() {
-            request.door.runs = run_bots(runs.into_iter().collect()).await;
+            request.door.runs = run_bots(runs.into_iter().collect()).await?;
         }
     }
     Ok(request)

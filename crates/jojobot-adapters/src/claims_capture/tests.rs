@@ -386,6 +386,35 @@ async fn a_capture_through_a_former_handle_is_written_under_the_current_one() {
     server.stop().await;
 }
 
+/// **A capture with no job in a run whose bot cannot be read is refused**, not
+/// decided as if the run had no bot: authorship was never read, so the claim
+/// could not be told from the thing's own (rule 130).
+#[tokio::test]
+async fn a_capture_with_no_job_is_refused_when_the_bot_of_its_run_cannot_be_read() {
+    let (_scratch, mut server, store, _pool, writer) = world("capture-jobless-run-unread").await;
+    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
+        store.clone(),
+    )))
+    .await;
+    sqlx::query("DROP TABLE session")
+        .execute(&store)
+        .await
+        .expect("the session table is gone, so the run's bot cannot be read");
+    let mut fact = NewFact::about(
+        EntityId("person:homer".into()),
+        "written in a run",
+        date(2026, 4, 19),
+    );
+    fact.session = Some("run-x".into());
+    let answer = writer.run(async move { memory.capture(fact).await }).await;
+    assert!(
+        matches!(&answer, Err(jojobot_domain::memory::MemoryError::Store(_))),
+        "a store error names the read that failed: {answer:?}"
+    );
+    writer.drain().await;
+    server.stop().await;
+}
+
 /// **A bot's write is filed under the id the bot is filed under**, never under the
 /// handle it wore at the write, so a rename of the bot does not change whose write
 /// it was (rule 268).
@@ -460,9 +489,10 @@ async fn a_write_made_in_a_bots_run_is_filed_under_the_bot() {
     );
     job.run_bots = Arc::new(|runs| {
         Box::pin(async move {
-            runs.into_iter()
+            Ok(runs
+                .into_iter()
                 .map(|run| (run, EntityId("person:homer".into())))
-                .collect()
+                .collect())
         })
     });
     let filed = within(
@@ -597,7 +627,7 @@ fn job_as(actor: Actor) -> CaptureJob {
         }),
         measure: Arc::new(|_, _, _| fits()),
         boot_floor: Arc::new(|_, _| Box::pin(async { None })),
-        run_bots: Arc::new(|_| Box::pin(async { BTreeMap::new() })),
+        run_bots: Arc::new(|_| Box::pin(async { Ok(BTreeMap::new()) })),
     }
 }
 
@@ -909,7 +939,7 @@ async fn the_runs_of_a_subject_are_asked_of_a_write_that_could_be_a_thought() {
         CaptureJob {
             run_bots: Arc::new(move |runs| {
                 asked.lock().unwrap().push(runs);
-                Box::pin(async { BTreeMap::new() })
+                Box::pin(async { Ok(BTreeMap::new()) })
             }),
             ..job()
         }
@@ -967,9 +997,10 @@ async fn the_bots_a_callback_names_for_runs_reach_the_door() {
                 let run_bots: Arc<jojobot_domain::log::claims::job::RunBotsMeasure> =
                     Arc::new(|runs| {
                         Box::pin(async move {
-                            runs.into_iter()
+                            Ok(runs
+                                .into_iter()
                                 .map(|run| (run, EntityId("bot:alpha".into())))
-                                .collect()
+                                .collect())
                         })
                     });
                 let decided = admit(
