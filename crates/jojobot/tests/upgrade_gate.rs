@@ -3795,7 +3795,7 @@ async fn a_stored_cadence_days_rhythm_reads_the_same_on_the_head() {
         ("name", "Descale"),
     ];
     memory
-        .capture(NewFact {
+        .seed_capture(NewFact {
             fields: schedule
                 .iter()
                 .map(|(key, value)| (key.to_string(), value.to_string()))
@@ -3922,7 +3922,7 @@ async fn a_stored_cadence_days_rhythm_checks_in_on_the_head_as_it_did_before() {
             ("name", *name),
         ];
         memory
-            .capture(NewFact {
+            .seed_capture(NewFact {
                 fields: schedule
                     .iter()
                     .map(|(key, value)| (key.to_string(), value.to_string()))
