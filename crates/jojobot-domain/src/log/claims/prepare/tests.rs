@@ -3069,3 +3069,38 @@ fn bookkeeping_capture_keeps_challenges_engine_only() {
         },
     );
 }
+
+/// **A write to a thing whose chain a merge loop damaged is refused, and nothing is
+/// written.** The damage is a person's to repair, and the answer names the things in
+/// the loop. A write to a thing outside the loop still lands, so the refusal is the
+/// loop's and not every write's.
+#[test]
+fn a_write_to_a_thing_in_a_merge_loop_is_refused_and_one_outside_it_lands() {
+    crate::memory::kinds::load_shipped();
+    let (mut state, declared) = world();
+    apply(&mut state, &thing("gamma")[0]);
+    apply(&mut state, &thing("gamma")[1]);
+    let merge = |folded: &str, survivor: &str| ClaimEvent::ObjectsMerged {
+        folded: object(folded),
+        survivor: object(survivor),
+        records: Vec::new(),
+        writes: Vec::new(),
+    };
+    apply(&mut state, &merge("alpha", "beta"));
+    // A second merge that closes the loop: the log holds it, the State does not apply
+    // it, and marks the damage.
+    apply(&mut state, &merge("beta", "alpha"));
+    let refused = prepare(&state, &declared, &request("alpha"));
+    assert!(
+        matches!(
+            &refused,
+            Err(Refusal::Invalid(MemoryError::StoredDamage { .. }))
+        ),
+        "a write to a thing in the loop: {refused:?}"
+    );
+    let outside = prepare(&state, &declared, &request("gamma"));
+    assert!(
+        outside.is_ok(),
+        "a write outside the loop lands: {outside:?}"
+    );
+}

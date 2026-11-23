@@ -440,6 +440,20 @@ pub fn prepare(
             candidates::of(state, &request.subject),
         )
     })?;
+    // **A chain a merge loop damaged is no place to write**: the damage is a person's
+    // to repair, and the answer names the things in the loop.
+    if state.in_merge_damage(&home) {
+        let named = state.merge_damage_named(&home);
+        let among = named
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(Refusal::Invalid(MemoryError::StoredDamage {
+            what: format!("merge events lead back to where they began, among {among}"),
+            things: named,
+        }));
+    }
     // Who may write a key: only the app the subject is bound to, and only while
     // its grant stands. A key the kind does not mark, or a subject bound to no
     // app, is open.
