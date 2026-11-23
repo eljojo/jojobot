@@ -22,10 +22,6 @@ async fn two_dolt_stores_each_see_only_the_kinds_they_declare() {
             .await
             .expect("a second database of its own"),
     );
-    jojobot_domain::memory::testing::contract::two_stores_each_see_only_the_kinds_they_declare(
-        &first, &second,
-    )
-    .await;
     jojobot_domain::memory::testing::contract::two_stores_admit_only_the_kinds_they_declare(
         &first, &second,
     )

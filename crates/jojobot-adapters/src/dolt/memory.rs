@@ -6029,10 +6029,6 @@ impl Memory for DoltMemory {
         Ok(())
     }
 
-    async fn kind_declared(&self, token: &str) -> Result<Result<(), NotAKind>, MemoryError> {
-        Ok(self.own_kinds().await?.standing(token))
-    }
-
     async fn declared_kinds(&self) -> Result<Vec<(String, Origin)>, MemoryError> {
         let rows: Vec<(String, String)> =
             sqlx::query_as("SELECT token, origin FROM kind ORDER BY token")
