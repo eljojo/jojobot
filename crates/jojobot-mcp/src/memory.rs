@@ -56,6 +56,8 @@ mod reach_missed;
 #[cfg(test)]
 mod reach_missed_tests;
 pub mod read_document;
+#[cfg(test)]
+mod reads_blind_tests;
 pub(crate) mod reads_left;
 #[cfg(test)]
 mod reads_left_tests;
