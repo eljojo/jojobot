@@ -948,6 +948,27 @@ mod tests {
         a_failed_read_refuses_the_declaration(healthy, watching).await;
     }
 
+    /// **A thing the State does not serve one by one does not refuse the whole
+    /// declaration** (rule 130). The build supplies records that hold no object of their
+    /// own, so a read of their fields is declined; the guard counts the things that hold
+    /// the key and a decline for one of them is no outage. The port answered them, so
+    /// the declaration lands as it did, and the guard still finds the kettle.
+    #[tokio::test]
+    async fn a_supplied_record_does_not_refuse_a_declaration_that_counts_held_keys() {
+        let jojobot = crate::harness::handler_shipped();
+        writing_as(&jojobot);
+        kettle_with_visits(&jojobot).await;
+        let asked = declared(&jojobot, naming_visits("tally", "visits", true)).await;
+        let asked = json_of(&asked);
+        assert_eq!(asked["status"], "blocked", "the guard still asks: {asked}");
+        assert!(
+            asked["how_to_proceed"]
+                .as_str()
+                .is_some_and(|advice| advice.contains("1 thing would change")),
+            "{asked}"
+        );
+    }
+
     /// **The listing of things alone fails**, and the guard that asks which things hold
     /// the key still refuses the declaration instead of finding none.
     #[tokio::test]

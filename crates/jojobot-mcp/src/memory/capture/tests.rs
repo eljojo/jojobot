@@ -3942,6 +3942,94 @@ async fn a_captured_field_equal_to_todays_default_is_named_in_the_receipt() {
     );
 }
 
+/// **A thing the State does not serve one by one does not refuse a write that walks
+/// the chart** (rule 130). The build supplies records that hold no object of their
+/// own, so a read of their fields is declined; the chart guard reads every thing's
+/// fields to find who reports to whom, and a decline for one of them is no outage. The
+/// port answered them, so the write lands as it did.
+#[tokio::test]
+async fn a_supplied_record_does_not_refuse_a_write_that_walks_the_chart() {
+    let jojobot = handler_shipped();
+    make_bot(&jojobot, "gamma").await;
+    make_bot(&jojobot, "otto").await;
+    // The case is not vacuous: the listing holds a record the build supplies, and the
+    // answer for its fields is the one the guard meets.
+    let listed = jojobot.reads.list_entities(None).await.expect("listing");
+    let supplied: Vec<_> = listed.iter().filter(|e| e.badge.is_none()).collect();
+    assert!(!supplied.is_empty(), "the listing holds a supplied record");
+    for record in &supplied {
+        let answer = jojobot.reads.fields(&record.id).await;
+        assert!(
+            answer.is_ok(),
+            "PROBE supplied {} -> {:?}",
+            record.id,
+            answer.as_ref().err()
+        );
+    }
+    let assistant = writing_as_bot(&jojobot, "bot:assistant");
+    let landed = capture_as(
+        &jojobot,
+        &assistant,
+        CaptureArgs {
+            sets: Some([("reports_to".to_string(), "bot:gamma".to_string())].into()),
+            ..capture_args("bot:otto", "otto reports to gamma")
+        },
+    )
+    .await;
+    assert_ne!(landed["status"], "blocked", "{landed}");
+    assert_eq!(
+        fields_of(&jojobot, "bot:otto").await["reports_to"],
+        "bot:gamma",
+        "{landed}"
+    );
+}
+
+/// **A merged thing does not refuse a write that walks the chart** (rule 130): the
+/// listing still holds the folded thing, and the guard reads its fields with the rest.
+#[tokio::test]
+async fn a_merged_thing_does_not_refuse_a_write_that_walks_the_chart() {
+    let jojobot = handler_shipped();
+    make_bot(&jojobot, "gamma").await;
+    make_bot(&jojobot, "otto").await;
+    ensure(&jojobot, "person:alpha").await;
+    ensure(&jojobot, "person:beta").await;
+    let merged = json_of(
+        &jojobot
+            .merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
+                request_id: None,
+                duplicate: "person:alpha".into(),
+                survivor: "person:beta".into(),
+                reason: None,
+                recorded_at: None,
+                sid: Some(writing_as(&jojobot)),
+            }))
+            .await
+            .expect("merge answers"),
+    );
+    assert_ne!(merged["status"], "blocked", "{merged}");
+    let folded = jojobot
+        .reads
+        .fields(&EntityId::person("person:alpha"))
+        .await;
+    assert!(folded.is_ok(), "the folded thing's fields read: {folded:?}");
+    let assistant = writing_as_bot(&jojobot, "bot:assistant");
+    let landed = capture_as(
+        &jojobot,
+        &assistant,
+        CaptureArgs {
+            sets: Some([("reports_to".to_string(), "bot:gamma".to_string())].into()),
+            ..capture_args("bot:otto", "otto reports to gamma")
+        },
+    )
+    .await;
+    assert_ne!(landed["status"], "blocked", "{landed}");
+    assert_eq!(
+        fields_of(&jojobot, "bot:otto").await["reports_to"],
+        "bot:gamma",
+        "{landed}"
+    );
+}
+
 /// **A failed read of the build's defaults is said on the receipt, never an echo
 /// list that names nothing** (rule 130). The defaults are in the State and nowhere
 /// else, so a State that cannot answer cannot say which keys echo one. Each read the

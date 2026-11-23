@@ -1853,8 +1853,9 @@ mod tests {
     /// unchecked. Each read fails once in turn; the new value stands after every one.
     #[tokio::test]
     async fn a_failed_read_while_a_repeated_set_looks_for_its_record_still_sets_the_value() {
+        let (mut landed_through_a_failure, mut refused) = (0, 0);
         for failing in 0..40 {
-            let (healthy, blind, _) =
+            let (healthy, blind, reads) =
                 crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
             let sid = writing_as(&healthy);
             ensure(&healthy, "person:alpha").await;
@@ -1869,18 +1870,31 @@ mod tests {
                 .update_entity(Parameters(set("calm")))
                 .await
                 .expect("the first set lands");
-            if blind
-                .update_entity(Parameters(set("restless")))
-                .await
-                .is_ok()
-            {
+            let answered = blind.update_entity(Parameters(set("restless"))).await;
+            let mood = fields_of(&healthy, "person:alpha").await["mood"].clone();
+            // The read counter passed the failing index: the injected failure happened.
+            let injected = reads.load(std::sync::atomic::Ordering::SeqCst) > failing;
+            if answered.is_ok() {
+                landed_through_a_failure += usize::from(injected);
                 assert_eq!(
-                    fields_of(&healthy, "person:alpha").await["mood"],
-                    "restless",
+                    mood, "restless",
                     "read {failing} failed and the value was not set"
+                );
+            } else {
+                refused += 1;
+                assert_eq!(
+                    mood, "calm",
+                    "read {failing} refused the call and wrote anyway"
                 );
             }
         }
+        // A sweep in which no injected failure landed would prove nothing about the
+        // borrow: the failures that refuse are the guards', and are checked above to
+        // leave the old value.
+        assert!(
+            landed_through_a_failure > 0,
+            "no injected failure let the set land: {refused} refusals"
+        );
     }
 
     /// 🚨 **An override whose held reason cannot be read writes nothing.** The new
