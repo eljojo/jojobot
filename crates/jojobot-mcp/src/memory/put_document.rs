@@ -423,7 +423,7 @@ impl Jojobot {
         );
         let written = jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
             job,
-            self.memory.capture_many(facts, continuation_of),
+            self.writes.capture_many(facts, continuation_of),
         ))
         .await;
         let (facts, fold_behind) = match written {

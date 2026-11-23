@@ -213,7 +213,7 @@ impl Jojobot {
                         day,
                     );
                     ledger.session = by_session.map(str::to_string);
-                    match armed_for(true, self.memory.add_entity_with_first_claim(new, ledger))
+                    match armed_for(true, self.writes.add_entity_with_first_claim(new, ledger))
                         .await
                     {
                         Ok(Guarded::Written((entity, _))) => (Guarded::Written(entity), None),
@@ -238,7 +238,7 @@ impl Jojobot {
                         Err(e) => return memory_declined("add_entity", e).map(Err),
                     }
                 } else {
-                    match armed_for(false, self.memory.add_entity(new)).await {
+                    match armed_for(false, self.writes.add_entity(new)).await {
                         Ok(added) => (added, None),
                         Err(e) => return memory_declined("add_entity", e).map(Err),
                     }
@@ -408,7 +408,7 @@ impl Jojobot {
                 let new_is_a_bot = new.id.kind() == Some(EntityKind::BOT);
                 match armed_for(
                     new_is_a_bot,
-                    self.memory.add_entity_with_first_claim(new, first),
+                    self.writes.add_entity_with_first_claim(new, first),
                 )
                 .await
                 {

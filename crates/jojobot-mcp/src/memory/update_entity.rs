@@ -334,7 +334,7 @@ impl Jojobot {
                     &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
                     std::sync::Arc::clone(&floor_reads),
                 ),
-                self.memory.update_entity(&handle, patch),
+                self.writes.update_entity(&handle, patch),
             ))
             .await
             {
@@ -483,7 +483,7 @@ impl Jojobot {
                             &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
                             std::sync::Arc::clone(&floor_reads),
                         ),
-                        self.memory.update_entity_with_claim(&handle, patch, first),
+                        self.writes.update_entity_with_claim(&handle, patch, first),
                     ),
                 )
                 .await

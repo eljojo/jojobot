@@ -361,7 +361,7 @@ impl Jojobot {
             .await
             .map(|types| types.into_iter().find(|t| t.name == args.name.trim()));
         let declared = match jojobot_domain::request::armed(
-            self.memory
+            self.writes
                 .declare_type(DeclaredType::new(&args.name, fields), by_session),
         )
         .await

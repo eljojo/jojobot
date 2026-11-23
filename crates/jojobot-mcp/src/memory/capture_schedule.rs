@@ -67,7 +67,7 @@ impl Jojobot {
         // a capture with no job is decided by the store's old route, and one call
         // would be judged by two deciders.
         let job = self.capture_job(&jojobot_domain::actor::Actor::Bot(author.clone()), reads);
-        let write = self.memory.capture(NewFact {
+        let write = self.writes.capture(NewFact {
             provenance: Provenance::Inference,
             derived_from: Some(source.address()),
             fields,

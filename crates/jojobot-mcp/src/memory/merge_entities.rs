@@ -206,7 +206,7 @@ impl Jojobot {
         // **A merge into a bot request that changes its folded spec carries the
         // next generation**, which the store writes in the same act from the claims
         // State: this verb works out no number.
-        let merged = jojobot_domain::request::armed(self.memory.merge(
+        let merged = jojobot_domain::request::armed(self.writes.merge(
             &duplicate,
             &survivor,
             args.reason.as_deref(),

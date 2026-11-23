@@ -1743,7 +1743,7 @@ impl Jojobot {
             match part(
                 &format!("chunk-{at}"),
                 None,
-                self.memory.update_fact(chunk, patch, &caller.bot),
+                self.writes.update_fact(chunk, patch, &caller.bot),
             )
             .await
             {

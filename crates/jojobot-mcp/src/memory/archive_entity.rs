@@ -105,7 +105,7 @@ impl Jojobot {
         // **The thing as it stands before the write**, for the receipt's account
         // of what the write changed.
         let before = self.as_it_stands(&handle).await;
-        let entity = match jojobot_domain::request::armed(self.memory.archive_entity(
+        let entity = match jojobot_domain::request::armed(self.writes.archive_entity(
             &handle,
             &args.reason,
             Some(caller.sid.as_str()),
@@ -175,7 +175,7 @@ impl Jojobot {
         let (entity, recorded_as) = match part(
             "restore",
             None,
-            self.memory
+            self.writes
                 .restore_entity(handle, Some(&history), Some(session)),
         )
         .await

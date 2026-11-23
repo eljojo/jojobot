@@ -187,7 +187,7 @@ impl Jojobot {
         let stored = match part(
             "charter",
             None,
-            self.memory.set_prose(bot, prose, by_session),
+            self.writes.set_prose(bot, prose, by_session),
         )
         .await
         {

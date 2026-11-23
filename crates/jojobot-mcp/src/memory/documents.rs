@@ -586,7 +586,7 @@ impl Jojobot {
         for step in plan.steps {
             let written = match step {
                 Step::Rewrite { address, patch } => {
-                    let outcome = self.memory.update_fact(&address, *patch, &caller.bot).await;
+                    let outcome = self.writes.update_fact(&address, *patch, &caller.bot).await;
                     landed_fact(outcome, &mut fold_behind)
                         .map(|_| rewritten.push(address.to_string()))
                 }
@@ -596,7 +596,7 @@ impl Jojobot {
                         session: Some(caller.sid.as_str().to_string()),
                         ..Default::default()
                     };
-                    let outcome = self.memory.update_fact(&address, patch, &caller.bot).await;
+                    let outcome = self.writes.update_fact(&address, patch, &caller.bot).await;
                     landed_fact(outcome, &mut fold_behind)
                         .map(|_| archived.push(address.to_string()))
                 }
@@ -612,7 +612,7 @@ impl Jojobot {
                         new.fields.insert(document::CONTINUES.to_string(), heading);
                     }
                     let is_heading = continues_none(&new);
-                    let outcome = self.memory.capture(*new).await;
+                    let outcome = self.writes.capture(*new).await;
                     landed_fact(outcome, &mut fold_behind).map(|fact| {
                         if is_heading {
                             heading_record = Some(fact.id.0.clone());

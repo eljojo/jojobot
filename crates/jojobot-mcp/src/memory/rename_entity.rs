@@ -172,7 +172,7 @@ impl Jojobot {
         let renamed = match jojobot_domain::request::part(
             "rename",
             Some(from.to_string()),
-            rename_inputs.within(self.memory.rename_entity(
+            rename_inputs.within(self.writes.rename_entity(
                 &from,
                 &to,
                 parent,

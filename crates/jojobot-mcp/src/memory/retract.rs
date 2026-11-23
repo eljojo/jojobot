@@ -160,7 +160,7 @@ impl Jojobot {
                 &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
                 std::sync::Arc::clone(&reads),
             ),
-            jojobot_domain::request::armed(self.memory.retract(
+            jojobot_domain::request::armed(self.writes.retract(
                 &address,
                 args.reason.as_deref(),
                 date,
