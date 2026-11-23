@@ -72,7 +72,7 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
     let old_claim = say(&rows, &old_folded, "plays the saxophone").await;
     let new_claim = say(&rows, &new_folded, "sucks a pacifier").await;
     for (gone, kept) in [(&old_folded, &old_survivor), (&new_folded, &new_survivor)] {
-        rows.merge(
+        rows.seed_merge(
             gone,
             kept,
             Some("filed twice"),
@@ -187,7 +187,7 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
     let survivor = thing(&pool, "person:krusty", "Krusty").await;
     let gone = thing(&pool, "person:skinner", "Skinner").await;
     let mapped = say(&rows, &gone, "plays the saxophone").await;
-    rows.merge(
+    rows.seed_merge(
         &gone,
         &survivor,
         Some("filed twice"),

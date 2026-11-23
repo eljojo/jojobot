@@ -1223,8 +1223,8 @@ async fn a_merge_leaves_the_stored_rows_of_the_folded_thing_as_they_were() {
     tx.commit().await.expect("the read commits");
     assert_eq!(
         served.len(),
-        5,
-        "the survivor's own, two folded claims and the account: {served:?}"
+        4,
+        "the survivor's own and two folded claims; the account is the State's alone: {served:?}"
     );
     for (_, now) in &merged.moved {
         assert!(
@@ -1793,7 +1793,7 @@ async fn a_claim_under_the_folded_thing_that_no_event_lists_is_named_and_readabl
     );
     // The positive half: everything the event maps is still served, and the
     // stray claim is not served under any id.
-    assert_eq!(doc.facts.len(), 5, "{:?}", doc.facts);
+    assert_eq!(doc.facts.len(), 4, "{:?}", doc.facts);
     assert!(
         doc.facts.iter().all(|fact| fact.content != "a stray claim"),
         "the stray claim is left out of the survivor's claims"

@@ -74,7 +74,7 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
     );
     let merged = tokio::time::timeout(
         Duration::from_secs(30),
-        cold.merge(
+        cold.seed_merge(
             &homer,
             &marge,
             Some("filed twice"),

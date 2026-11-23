@@ -114,7 +114,7 @@ async fn claims_import_takes_ten_merges_of_the_shape_production_holds() {
             expected[at % survivors.len()].push(key);
         }
         memory
-            .merge(
+            .seed_merge(
                 &duplicate,
                 &survivors[at % survivors.len()],
                 Some("filed twice"),

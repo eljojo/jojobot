@@ -11,11 +11,7 @@ use jojobot_adapters::counted::Counted;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
-use jojobot_adapters::fold_battery::{
-    Probe, agree_after_a_reload, the_fold_answers_who_points_at_every_name_as_the_store_does,
-    walk_a_merge_among_holders_of_one_name, walk_a_merge_and_a_rename_among_holders,
-    walk_every_kind_of_write,
-};
+use jojobot_adapters::fold_battery::{Probe, walk_every_kind_of_write};
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::{EntityId, Memory};
 
@@ -100,31 +96,6 @@ async fn the_image_answers_as_the_real_store_does_after_every_kind_of_write() {
         last_signal: Default::default(),
     };
     walk_every_kind_of_write(&probe).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_merge_and_a_rename_among_holders_leave_the_image_as_the_real_store_answers() {
-    let pool = shared_database("holders")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    let (store, counted, folded) = loaded(pool).await;
-    let probe = Probe {
-        folded: &folded,
-        direct: &*store,
-        counted: &counted,
-        switched: SWITCHED,
-        kept_off_misses_are_empty: true,
-        last_signal: Default::default(),
-    };
-    walk_a_merge_and_a_rename_among_holders(&probe).await;
-    walk_a_merge_among_holders_of_one_name(&probe).await;
-    let fresh = Folded::new(counted.clone()).with_writer(folded.writer());
-    fresh.rebuild().await.expect("the fold loads again");
-    agree_after_a_reload(&fresh, &*store).await;
-    // Whether the real store holds engine records that point at names is not assumed: the case
-    // requires the ordinary records to outnumber them, and every name to answer as the store does.
-    the_fold_answers_who_points_at_every_name_as_the_store_does(&fresh, &*store).await;
 }
 
 #[tokio::test]

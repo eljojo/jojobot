@@ -5900,6 +5900,8 @@ mod rename_rows;
 mod row_writer;
 mod scans;
 #[cfg(any(test, feature = "testing"))]
+mod seed_merge;
+#[cfg(any(test, feature = "testing"))]
 mod seed_rows;
 use numbered::field_write_of;
 pub(super) use walks::Moment;

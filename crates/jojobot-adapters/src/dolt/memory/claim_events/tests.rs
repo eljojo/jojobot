@@ -304,6 +304,11 @@ async fn agrees(
             state.backing(&key, &declared),
         )
     });
+    // **The account of a merge is the State's alone**: the store writes no row for it,
+    // so its key is compared with nothing.
+    let (mut ages, mut backing) = (ages, backing);
+    ages.remove(jojobot_domain::memory::capacity::ENGINE_RECORD);
+    backing.remove(jojobot_domain::memory::capacity::ENGINE_RECORD);
     let stored = memory.field_ages(thing).await.expect("the store's ages");
     assert_eq!(
         ages, stored.keys,

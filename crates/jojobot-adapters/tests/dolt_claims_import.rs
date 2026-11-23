@@ -134,7 +134,7 @@ async fn claims_import_appends_what_the_rows_mean_once() {
     say(&memory, &homer, "likes donuts").await;
     say(&memory, &bart, "skates").await;
     memory
-        .merge(
+        .seed_merge(
             &bart,
             &homer,
             Some("filed twice"),
@@ -222,7 +222,7 @@ async fn claims_import_reads_a_merge_with_no_event_as_a_redirect() {
     let bart = thing(&pool, "person:bart", "Bart").await;
     let me = thing(&pool, "bot:sigma", "Sigma").await;
     memory
-        .merge(
+        .seed_merge(
             &bart,
             &homer,
             Some("filed twice"),
@@ -274,7 +274,7 @@ async fn claims_import_keeps_a_gap_in_the_merge_numbers() {
     let me = thing(&pool, "bot:sigma", "Sigma").await;
     for folded in [&bart, &lisa] {
         memory
-            .merge(folded, &homer, None, date(2026, 9, 2), &me, None)
+            .seed_merge(folded, &homer, None, date(2026, 9, 2), &me, None)
             .await
             .expect("a merge");
     }
@@ -442,7 +442,7 @@ async fn claims_import_keeps_a_folded_things_claim_under_the_survivor() {
         .written()
         .expect("not blocked");
     memory
-        .merge(
+        .seed_merge(
             &lisa,
             &bart,
             Some("filed twice"),
@@ -490,7 +490,7 @@ async fn claims_import_points_a_citation_at_the_record_a_merged_claim_was_create
     say(&memory, &bart, "skates").await;
     say(&memory, &lisa, "plays the saxophone").await;
     memory
-        .merge(
+        .seed_merge(
             &lisa,
             &bart,
             Some("filed twice"),
@@ -2171,7 +2171,7 @@ async fn claims_import_places_a_write_of_a_claim_a_merge_moved_on_the_row_it_was
         .written()
         .expect("not blocked");
     memory
-        .merge(
+        .seed_merge(
             &lisa,
             &bart,
             Some("filed twice"),

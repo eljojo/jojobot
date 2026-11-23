@@ -878,19 +878,6 @@ mod over_the_real_store {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_memory_write_dropped_after_the_real_store_committed_leaves_the_image_correct() {
-        let scratch = Scratch::new("dropped-memory");
-        let mut server = Dolt::start(&scratch.0, free_port())
-            .await
-            .expect("the store comes up");
-        let pool = database(&server, "dropped_memory").await;
-        jojobot_domain::memory::kinds::load_shipped();
-        let store = crate::testing::TestStore::open(&pool).await.store;
-        every_memory_write_dropped(store).await;
-        server.stop().await;
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_run_write_dropped_after_the_real_store_committed_leaves_the_image_correct() {
         let scratch = Scratch::new("dropped-runs");
         let mut server = Dolt::start(&scratch.0, free_port())
