@@ -126,6 +126,13 @@
           CARGO_PROFILE_RELEASE_LTO = "off";
           # The sandbox's build: cases that need what it lacks are compiled out.
           RUSTFLAGS = "--cfg jojobot_sandbox";
+          # **Cargo runs 4 rustc at once, not one per core.** On the 28-core,
+          # 31 GiB remote builder the suite compile was SIGKILLed (signal 9)
+          # in 3 of the last 4 release runs, after 11 and 17 minutes; the
+          # run that survived took 25 minutes. Many large optimised
+          # test-crate compiles ran side by side and exhausted memory. 4 keeps
+          # about 7 GiB for each compile. Both suite derivations take it.
+          CARGO_BUILD_JOBS = "4";
         };
 
         # **The suite's dependencies are a second build, on purpose.** The
