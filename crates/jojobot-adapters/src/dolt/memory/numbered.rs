@@ -450,47 +450,47 @@ impl DoltMemory {
     /// change**, as they stand now: those that number by one of the keys. A key's
     /// fold is part of what its writes come to, so declaring it a counter changes
     /// what every member holds under it without a write to any member.
-    pub(super) async fn collections_numbering_by(
+    pub(super) fn collections_numbering_by(
         &self,
-        tx: &mut Transaction<'_, MySql>,
         keys: &BTreeSet<&str>,
-    ) -> Result<Vec<(EntityId, Numbered)>, MemoryError> {
-        let stored: Vec<String> =
-            sqlx::query_scalar("SELECT DISTINCT entity FROM field_write WHERE `key` = ?")
-                .bind(NUMBERS_BY)
-                .fetch_all(&mut **tx)
-                .await
-                .map_err(store)?;
-        let mut found: Vec<(EntityId, Numbered)> = Vec::new();
-        for stored in stored {
-            let Some((key, handle)) = self.resolve_stored_key(tx, &stored).await? else {
-                continue;
-            };
-            if found.iter().any(|(_, held)| held.collection == handle) {
-                continue;
+    ) -> Result<Vec<Numbered>, MemoryError> {
+        let seam = self.claims_seam()?;
+        seam.read_claims(|state| {
+            let all = state.listing();
+            let mut found = Vec::new();
+            for collection in state.collections_numbering_by(keys) {
+                if let Some(scope) =
+                    state.numbered_scope_under(&collection, &all, &state.declared_types())?
+                {
+                    found.push(scope);
+                }
             }
-            if let Some(scope) = self.collection_at(tx, &handle, &key).await?
-                && keys.contains(scope.key.as_str())
-            {
-                found.push((key, scope));
-            }
-        }
-        Ok(found)
+            Ok::<_, MemoryError>(found)
+        })
     }
 
     /// **Refuse a declaration that leaves a member with a number it did not hold
     /// before**, given the collections as they stood before it
-    /// ([`Self::collections_numbering_by`]). Asked after the declaration's rows
-    /// are written in the same transaction, so each member's fold is read under the
-    /// declaration being made. One collection at a time: a member of two
+    /// ([`Self::collections_numbering_by`]). Each member's fold is read from the
+    /// claims State under the declaration being made, which the State does not hold
+    /// until the write commits. One collection at a time: a member of two
     /// collections that number by different keys is judged in each by its own key.
-    pub(super) async fn guard_declared_numbering(
+    pub(super) fn guard_declared_numbering(
         &self,
-        tx: &mut Transaction<'_, MySql>,
-        before: Vec<(EntityId, Numbered)>,
+        declaring: &DeclaredType,
+        before: Vec<Numbered>,
     ) -> Result<(), MemoryError> {
-        for (key, scope) in before {
-            let Some(after) = self.collection_at(tx, &scope.collection, &key).await? else {
+        let seam = self.claims_seam()?;
+        for scope in before {
+            // The collection as it reads under the declaration being made: the type
+            // replaces the one of its name, and a key it leaves out is no longer declared.
+            let after = seam.read_claims(|state| {
+                let mut under = state.declared_types();
+                under.retain(|held| held.name != declaring.name);
+                under.push(declaring.clone());
+                state.numbered_scope_under(&scope.collection, &state.listing(), &under)
+            })?;
+            let Some(after) = after else {
                 continue;
             };
             let change = Change {

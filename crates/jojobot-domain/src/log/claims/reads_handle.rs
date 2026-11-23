@@ -790,6 +790,45 @@ pub(super) fn numbered_scope_in(
     collection: &EntityId,
     all: &[Entity],
 ) -> Result<Option<memory::numbered::Numbered>, MemoryError> {
+    numbered_scope_under_in(state, collection, all, &state.declared_types_shared())
+}
+
+impl State {
+    /// **The numbering of a collection as it would read under `declared`**, in place of
+    /// the declarations in force: what a declaration would make of every member's
+    /// number, asked before it is made.
+    pub fn numbered_scope_under(
+        &self,
+        collection: &EntityId,
+        all: &[Entity],
+        declared: &[DeclaredType],
+    ) -> Result<Option<memory::numbered::Numbered>, MemoryError> {
+        numbered_scope_under_in(self, collection, all, declared)
+    }
+
+    /// **The collections that number their members by one of `keys`**, as they stand.
+    pub fn collections_numbering_by(
+        &self,
+        keys: &std::collections::BTreeSet<&str>,
+    ) -> Vec<EntityId> {
+        self.listing()
+            .into_iter()
+            .filter(|entity| {
+                self.resolve(&entity.id.0)
+                    .and_then(|object| self.numbers_by(object))
+                    .is_some_and(|key| keys.contains(key.as_str()))
+            })
+            .map(|entity| entity.id)
+            .collect()
+    }
+}
+
+fn numbered_scope_under_in(
+    state: &State,
+    collection: &EntityId,
+    all: &[Entity],
+    declared: &[DeclaredType],
+) -> Result<Option<memory::numbered::Numbered>, MemoryError> {
     use memory::numbered;
     let found = state
         .resolved_entity(collection)
@@ -798,8 +837,7 @@ pub(super) fn numbered_scope_in(
         .resolve(&found.id.0)
         .ok_or_else(|| declined(collection))?;
     served_object(state, object, collection)?;
-    let declared = state.declared_types_shared();
-    let held = fields_in(state, object, &declared)?;
+    let held = fields_in(state, object, declared)?;
     let Some(key) = held
         .get(numbered::NUMBERS_BY)
         .map(|key| key.trim().to_string())
@@ -813,7 +851,7 @@ pub(super) fn numbered_scope_in(
             .resolve(&member.id.0)
             .ok_or_else(|| declined(&member.id))?;
         served_object(state, object, &member.id)?;
-        if let Some(value) = fields_in(state, object, &declared)?.get(&key) {
+        if let Some(value) = fields_in(state, object, declared)?.get(&key) {
             fields.insert(
                 member.id.clone(),
                 std::collections::BTreeMap::from([(key.clone(), value.clone())]),

@@ -4765,9 +4765,7 @@ impl Memory for DoltMemory {
             .map(|f| f.key.as_str())
             .chain(named_before.iter().map(String::as_str))
             .collect();
-        let numbered_before = self
-            .collections_numbering_by(&mut tx, &declared_keys)
-            .await?;
+        let numbered_before = self.collections_numbering_by(&declared_keys)?;
         sqlx::query("DELETE FROM type_field WHERE type_name = ? AND owner = ?")
             .bind(&declared.name)
             .bind(KEYS_OF_A_TYPE)
@@ -4793,8 +4791,7 @@ impl Memory for DoltMemory {
             .await
             .map_err(store)?;
         }
-        self.guard_declared_numbering(&mut tx, numbered_before)
-            .await?;
+        self.guard_declared_numbering(&declared, numbered_before)?;
         if declared.origin == Origin::Declared {
             append_type_write(
                 &mut tx,
