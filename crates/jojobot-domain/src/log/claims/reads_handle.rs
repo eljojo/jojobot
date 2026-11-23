@@ -198,6 +198,17 @@ impl Reads {
         self.at(|state| state.composed_prose(entity.as_str(), own))
     }
 
+    /// **The keys of a write whose value is the build's default**, which a receipt
+    /// names. A State that cannot answer names none: the write has landed.
+    pub async fn echoed_defaults(
+        &self,
+        entity: &EntityId,
+        fields: &std::collections::BTreeMap<String, String>,
+    ) -> Vec<String> {
+        self.at(|state| state.echoed_defaults(entity.as_str(), fields))
+            .unwrap_or_default()
+    }
+
     pub fn image_field(&self, entity: &EntityId, key: &str) -> Option<Option<String>> {
         // A role read while the renewals are missing is no answer; this read is
         // sync, so it does not retry the load.
