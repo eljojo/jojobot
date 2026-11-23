@@ -72,6 +72,12 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
         ),
     ),
     (
+        "a-star-is-refused-when-the-seats-of-the-bot-cannot-be-read",
+        include_str!(
+            "../release-notes/deploy-9.3.5/a-star-is-refused-when-the-seats-of-the-bot-cannot-be-read.md"
+        ),
+    ),
+    (
         "a-role-claim-keeps-the-runs-boot-agent",
         include_str!("../release-notes/deploy-9.3.3.1/a-role-claim-keeps-the-runs-boot-agent.md"),
     ),
