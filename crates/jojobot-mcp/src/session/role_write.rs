@@ -66,7 +66,7 @@ impl Jojobot {
                     // The record exists: the write patches it in place, so a claim
                     // never multiplies records.
                     (Some(address), _) => self
-                        .memory
+                        .writes
                         .update_fact(&address, patch, bot)
                         .await
                         .map(|_| ()),
@@ -79,14 +79,14 @@ impl Jojobot {
                         fact.derived = patch.derived;
                         fact.fields = patch.fields;
                         fact.session = session.clone();
-                        self.memory.capture(fact).await.map(|_| ())
+                        self.writes.capture(fact).await.map(|_| ())
                     }
                     // A renewal or a release of a role that has no record on its object
                     // yet. The record is made empty, so nothing is claimed by making
                     // it, and the move is applied to it under the store's own check.
                     (None, false) => {
                         let made = self
-                            .memory
+                            .writes
                             .capture(NewFact {
                                 session: session.clone(),
                                 ..NewFact::about(object.clone(), role_claim_content(role), today)
@@ -97,7 +97,7 @@ impl Jojobot {
                                 "the claim record of {object} could not be made"
                             )));
                         };
-                        self.memory
+                        self.writes
                             .update_fact(&fact.address(), patch, bot)
                             .await
                             .map(|_| ())

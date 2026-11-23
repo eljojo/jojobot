@@ -122,7 +122,7 @@ impl Jojobot {
         let record = self.working_on_record(&caller.bot).await?;
         match (record, what) {
             (Some(address), Declared::At(thing)) => {
-                self.memory
+                self.writes
                     .update_fact(
                         &address,
                         FactPatch {
@@ -136,7 +136,7 @@ impl Jojobot {
                     .await?;
             }
             (Some(address), Declared::Nothing) => {
-                self.memory
+                self.writes
                     .update_fact(
                         &address,
                         FactPatch {
@@ -153,7 +153,7 @@ impl Jojobot {
                 fact.fields = [(WORKING_ON.to_string(), thing.as_str().to_string())].into();
                 fact.sets = [WORKING_ON.to_string()].into();
                 fact.session = session;
-                match self.memory.capture(fact).await? {
+                match self.writes.capture(fact).await? {
                     Guarded::Written(_) => {}
                     Guarded::Blocked { attempted, .. } => {
                         return Err(MemoryError::InvalidFact(format!(

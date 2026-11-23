@@ -442,7 +442,7 @@ impl Jojobot {
         match part(
             "clear_due",
             None,
-            self.memory.update_fact(&carrier.address(), patch, bot),
+            self.writes.update_fact(&carrier.address(), patch, bot),
         )
         .await
         {

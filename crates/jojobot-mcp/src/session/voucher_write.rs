@@ -82,7 +82,7 @@ impl Jojobot {
                     // **A creation that landed behind the fold is a creation.** The error
                     // carries what was written, so it is read as the write it reports.
                     let attempt = match self
-                        .memory
+                        .writes
                         .add_entity_with_first_claim(new.clone(), first.clone())
                         .await
                     {
@@ -115,7 +115,7 @@ impl Jojobot {
                                 ),
                                 ..new
                             };
-                            match self.memory.add_entity_with_first_claim(new, first).await {
+                            match self.writes.add_entity_with_first_claim(new, first).await {
                                 Ok(Guarded::Written(_))
                                 | Err(MemoryError::FoldBehind {
                                     landed: Landed::Creation(_),
@@ -207,6 +207,7 @@ mod tests {
             actor,
         });
         jojobot.memory = checked.clone();
+        jojobot.writes = jojobot_domain::log::claims::Writes::over(checked.clone());
         (jojobot, checked)
     }
 

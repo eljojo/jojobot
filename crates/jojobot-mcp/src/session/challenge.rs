@@ -132,7 +132,7 @@ impl Jojobot {
             .collect();
         let written = Box::pin(jojobot_domain::log::claims::job::within(
             crate::memory::capture_job::engine_capture_job(self.clock()),
-            self.memory.update_fact(
+            self.writes.update_fact(
                 address,
                 FactPatch {
                     sets: fields.keys().cloned().collect(),
@@ -601,7 +601,7 @@ impl Jojobot {
             }
             let written = Box::pin(jojobot_domain::log::claims::job::within(
                 crate::memory::capture_job::engine_capture_job(self.clock()),
-                self.memory.update_fact(
+                self.writes.update_fact(
                     &address,
                     FactPatch {
                         fields: [(
