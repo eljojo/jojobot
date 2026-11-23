@@ -108,7 +108,7 @@ async fn opening_the_seam_replays_the_claims_members_of_the_log() {
     assert_eq!(versions.len(), 1, "one write of the row: {versions:?}");
     let position = versions[0];
     let batches = seam
-        .log
+        .store
         .read_from(jojobot_domain::log::Position(position.0 - 1), 1)
         .await
         .unwrap();

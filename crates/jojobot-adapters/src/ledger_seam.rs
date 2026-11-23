@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use jiff::Timestamp;
 use jojobot_domain::log::claims::ClaimEvent;
-use jojobot_domain::log::{BatchId, Event, Position, SealedBatch};
+use jojobot_domain::log::{Append, BatchId, Event, LogStore, Position, SealedBatch};
 use jojobot_domain::request::events::{LedgerEvent, State};
 use sqlx::{MySql, Transaction};
 
@@ -56,6 +56,9 @@ mod kind_set_tests;
 
 #[cfg(test)]
 mod two_families_tests;
+
+#[cfg(test)]
+mod logstore_tests;
 
 /// **The batch id prefix of the claims import.** A log that holds a batch with
 /// this prefix holds a completed import; until it does, no claims event is staged
@@ -118,7 +121,13 @@ impl Held {
 }
 
 pub(crate) struct Seam {
-    log: DoltLog,
+    /// **The log, as the port every store of it answers**: the boot, the catch-up and a
+    /// write's append go through it. Over the rows it is [`RowsLog`]; over any other
+    /// store of the log (the in-memory log of a case) it is that store.
+    store: Arc<dyn LogStore>,
+    /// **The rows' own log**, for the families that still stage a batch inside a SQL
+    /// transaction until 9.3.6. None over a store that has no rows.
+    rows: Option<DoltLog>,
     held: Mutex<Held>,
     /// **The teaching half of the State the boot restored, with the position the boot restored
     /// it at**, held for the teaching ledger to take once. One boot serves every family, so the
@@ -138,10 +147,10 @@ pub(crate) struct Seam {
 /// **The log as the boot reads it from inside the seam's own open.** The open already runs as a
 /// job of the writer, so it reads through the log handle and not through the writer's queue,
 /// which it would wait on for ever. Only snapshot publication writes; the boot never appends events.
-struct BootLog<'a>(&'a DoltLog, &'a sql::Pool);
+struct RowsLog(DoltLog, sql::Pool);
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::LogStore for BootLog<'_> {
+impl jojobot_domain::log::LogStore for RowsLog {
     async fn validity(
         &self,
     ) -> Result<jojobot_domain::log::Validity, jojobot_domain::log::LogError> {
@@ -228,29 +237,13 @@ pub(crate) struct Pending {
 impl Pending {
     pub(crate) fn committed(self) {
         self.staged.committed();
-        let mut held = self.seam.lock();
-        for event in &self.events {
-            if let Err(error) = held.state.apply(event) {
-                // The events were built from this state, so this does not happen;
-                // the log holds them and a restart replays them the same way.
-                tracing::error!(%error, "a committed ledger event could not be applied");
-            }
-        }
-        // A write that carries claims is refused while the claims state is behind
-        // (see `stage_with`), so a batch with claims is applied only to a state
-        // that is current; a ledger-only batch leaves a state that is behind as
-        // it was.
-        if self.imported {
-            held.claims_import = true;
-        }
-        if held.claims_unreadable.is_none() {
-            for (index, claim) in self.claims.iter().enumerate() {
-                let position = Position(self.claims_from + index as u64);
-                crate::claims_log::apply(&mut held.claims, claim, position);
-            }
-            held.claims_applied = self.last;
-        }
-        held.applied = self.last;
+        self.seam.applied_commit(
+            &self.events,
+            &self.claims,
+            self.claims_from,
+            self.imported,
+            self.last,
+        );
     }
 
     pub(crate) fn unknown(self) {
@@ -262,6 +255,99 @@ impl Pending {
 impl Seam {
     fn lock(&self) -> MutexGuard<'_, Held> {
         self.held.lock().expect("the ledger state is not poisoned")
+    }
+
+    /// The rows' own log, for a write that stages in a transaction.
+    pub(super) fn rows(&self) -> Result<&DoltLog, LedgerError> {
+        self.rows.as_ref().ok_or_else(|| {
+            LedgerError::Refused("this seam has no rows to stage a transaction in".into())
+        })
+    }
+
+    /// **Apply a batch the log acknowledged to the held State.** The one place a
+    /// committed write reaches the State, for a batch staged in a transaction and a
+    /// batch appended through the port alike.
+    fn applied_commit(
+        &self,
+        events: &[LedgerEvent],
+        claims: &[Event<ClaimEvent>],
+        claims_from: u64,
+        imported: bool,
+        last: Position,
+    ) {
+        let mut held = self.lock();
+        for event in events {
+            if let Err(error) = held.state.apply(event) {
+                // The events were built from this state, so this does not happen;
+                // the log holds them and a restart replays them the same way.
+                tracing::error!(%error, "a committed ledger event could not be applied");
+            }
+        }
+        // A write that carries claims is refused while the claims state is behind
+        // (see `stage_with`), so a batch with claims is applied only to a state
+        // that is current; a ledger-only batch leaves a state that is behind as
+        // it was.
+        if imported {
+            held.claims_import = true;
+        }
+        if held.claims_unreadable.is_none() {
+            for (index, claim) in claims.iter().enumerate() {
+                let position = Position(claims_from + index as u64);
+                crate::claims_log::apply(&mut held.claims, claim, position);
+            }
+            held.claims_applied = last;
+        }
+        held.applied = last;
+    }
+
+    /// **Commit a write as one append through the log port** (the way the teaching
+    /// family commits): the ledger and claims events are sealed as one batch at the head
+    /// the seam holds and appended. A committed append applies to the State; an append
+    /// whose outcome is not known leaves the seam behind, so the next write settles from
+    /// the log before it builds on the State; a head that has moved (another family
+    /// appended) is read up to and the batch sealed again, once.
+    // TEMPORARY(9.3.5): the cases call this until the write bodies commit through it.
+    #[allow(dead_code)]
+    pub(crate) async fn submit(
+        self: &Arc<Self>,
+        events: Vec<LedgerEvent>,
+        claims: Vec<Event<ClaimEvent>>,
+        at: Timestamp,
+    ) -> Result<(), LedgerError> {
+        self.admit(&events, &claims).await?;
+        let claims = self.checked_claims(self.numbered(claims, at))?;
+        for attempt in 0..2 {
+            let head = self.lock().applied;
+            let batch = Self::seal(head.0, &events, &claims, at, None)?;
+            match self.store.append(head, &batch).await {
+                Ok(Append::Committed(range)) => {
+                    self.applied_commit(
+                        &events,
+                        &claims,
+                        batch.range().first.0 + events.len() as u64,
+                        false,
+                        range.last,
+                    );
+                    return Ok(());
+                }
+                Ok(Append::DefinitelyNotCommitted) => {
+                    return Err(LedgerError::Store(
+                        "the write was not committed; send it again".into(),
+                    ));
+                }
+                Ok(Append::Indeterminate) | Err(jojobot_domain::log::LogError::Indeterminate) => {
+                    self.lock().behind = true;
+                    return Err(LedgerError::Indeterminate);
+                }
+                Err(jojobot_domain::log::LogError::Conflict) if attempt == 0 => {
+                    self.catch_up().await?;
+                }
+                Err(error) => return Err(refused(error)),
+            }
+        }
+        Err(LedgerError::Store(
+            "the log moved under the write twice; send it again".into(),
+        ))
     }
 
     /// **Boot from the snapshot and the tail of the log, and fill an empty ledger once from the
@@ -296,6 +382,29 @@ impl Seam {
         // **The boot reads the log's identity**, which a log being opened for the first time
         // does not hold yet: this makes it, as it is made when the log opens, and it is idempotent.
         log.create_validity().await.map_err(refused)?;
+        let store: Arc<dyn LogStore> = Arc::new(RowsLog(log.clone(), pool.clone()));
+        Self::assembled(store, Some(log), applied).await
+    }
+
+    /// **The seam over a log that is only a [`LogStore`]**: no rows, no transaction. It
+    /// boots from the snapshot and the tail as the rows' seam does, and a write commits
+    /// through [`Seam::submit`].
+    // TEMPORARY(9.3.5): the cases open a seam over an in-memory log until the harness does.
+    #[allow(dead_code)]
+    pub(crate) async fn over(
+        store: Arc<dyn LogStore>,
+        applied: &[String],
+    ) -> Result<Arc<Self>, LedgerError> {
+        let seam = Box::pin(Self::assembled(store, None, applied)).await?;
+        seam.catch_up().await?;
+        Ok(seam)
+    }
+
+    async fn assembled(
+        store: Arc<dyn LogStore>,
+        rows: Option<DoltLog>,
+        applied: &[String],
+    ) -> Result<Arc<Self>, LedgerError> {
         let crate::log_snapshot::Boot {
             state: booted,
             position,
@@ -304,12 +413,9 @@ impl Seam {
             claims_import_batch,
             report,
             ..
-        } = Box::pin(crate::log_snapshot::boot_after_migrations(
-            &BootLog(&log, pool),
-            applied,
-        ))
-        .await
-        .map_err(refused)?;
+        } = Box::pin(crate::log_snapshot::boot_after_migrations(&*store, applied))
+            .await
+            .map_err(refused)?;
         let jojobot_domain::log::projection::State {
             teaching,
             ledger,
@@ -320,7 +426,8 @@ impl Seam {
         // it holds the completed import, and a replay reads the event.
         let claims_import = claims_import_batch || claims.import_completed();
         Ok(Arc::new(Self {
-            log,
+            store,
+            rows,
             held: Mutex::new(Held {
                 state: ledger,
                 claims,
@@ -365,7 +472,7 @@ impl Seam {
         loop {
             let from = self.lock().applied;
             let batches = self
-                .log
+                .store
                 .read_from(from, READ_BOUND)
                 .await
                 .map_err(refused)?;
@@ -465,15 +572,15 @@ impl Seam {
         // a batch boundary, before its first stored row is staged.
         // The import carries the numbers its rows held, and none is made for it.
         let claims = self.checked_claims(claims)?;
-        let mut head = Position(self.log.head_in(tx).await.map_err(refused)?);
+        let mut head = Position(self.rows()?.head_in(tx).await.map_err(refused)?);
         let claims_from = head.0 + 1;
         let mut staged = None;
         for (index, chunk) in claims.chunks(CLAIMS_IMPORT_BATCH_SIZE).enumerate() {
             let batch = Self::seal(head.0, &[], chunk, at, Some(index))?;
             staged = Some(
                 match index {
-                    0 => self.log.stage(tx, head, &batch).await,
-                    _ => self.log.stage_after(tx, head, &batch).await,
+                    0 => self.rows()?.stage(tx, head, &batch).await,
+                    _ => self.rows()?.stage_after(tx, head, &batch).await,
                 }
                 .map_err(refused)?,
             );
@@ -497,6 +604,34 @@ impl Seam {
         claims: Vec<Event<ClaimEvent>>,
         at: Timestamp,
     ) -> Result<Pending, LedgerError> {
+        self.admit(&events, &claims).await?;
+        let claims = self.checked_claims(self.numbered(claims, at))?;
+        let head = self.rows()?.head_in(tx).await.map_err(refused)?;
+        let batch = Self::seal(head, &events, &claims, at, None)?;
+        let staged = self
+            .rows()?
+            .stage(tx, Position(head), &batch)
+            .await
+            .map_err(refused)?;
+        Ok(Pending {
+            seam: Arc::clone(self),
+            staged,
+            claims_from: batch.range().first.0 + events.len() as u64,
+            events,
+            claims,
+            imported: false,
+            last: batch.range().last,
+        })
+    }
+
+    /// **What a batch must pass before it is sealed**, whichever way it commits: the
+    /// seam is settled from the log, the ledgers can apply the events, and the claims
+    /// state is current and holds a completed import.
+    async fn admit(
+        &self,
+        events: &[LedgerEvent],
+        claims: &[Event<ClaimEvent>],
+    ) -> Result<(), LedgerError> {
         if self.lock().behind {
             self.catch_up().await?;
         }
@@ -504,7 +639,7 @@ impl Seam {
         // the log and nothing takes an event back out of it.
         self.lock()
             .state
-            .check(&events)
+            .check(events)
             .map_err(|error| LedgerError::Refused(error.to_string()))?;
         // **A write that carries claims is prepared against the claims state, so it
         // is refused while that state is behind the log**: an event built on what
@@ -524,23 +659,7 @@ impl Seam {
                 ));
             }
         }
-        let claims = self.checked_claims(self.numbered(claims, at))?;
-        let head = self.log.head_in(tx).await.map_err(refused)?;
-        let batch = Self::seal(head, &events, &claims, at, None)?;
-        let staged = self
-            .log
-            .stage(tx, Position(head), &batch)
-            .await
-            .map_err(refused)?;
-        Ok(Pending {
-            seam: Arc::clone(self),
-            staged,
-            claims_from: batch.range().first.0 + events.len() as u64,
-            events,
-            claims,
-            imported: false,
-            last: batch.range().last,
-        })
+        Ok(())
     }
 
     fn checked_claims(
@@ -684,7 +803,7 @@ impl Seam {
         loop {
             let from = self.lock().claims_applied;
             let batches = self
-                .log
+                .store
                 .read_from(from, READ_BOUND)
                 .await
                 .map_err(refused)?;
