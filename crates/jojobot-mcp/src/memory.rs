@@ -62,6 +62,8 @@ mod reads_left_tests;
 pub mod ready;
 pub mod recall;
 mod recall_members;
+#[cfg(test)]
+mod recall_stored_types;
 pub mod receipt;
 pub(crate) mod receipt_owner;
 pub mod rename_entity;

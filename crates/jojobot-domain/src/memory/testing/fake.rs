@@ -1074,7 +1074,10 @@ impl InMemoryMemory {
         let declared = declared.normalized();
         let mut held = self.types.lock().unwrap();
         held.retain(|t| t.name != declared.name);
-        held.push(declared);
+        held.push(declared.clone());
+        // The State holds it too: a read through the Reads handle is served from it,
+        // as a store that kept the type holds it in its State after the import.
+        self.emit_type_declaration(&declared, None);
     }
 
     /// **Stage a record's keys without the write guard seeing them** — the
