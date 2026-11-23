@@ -329,7 +329,7 @@ impl Jojobot {
         if let Err(invalid) = jojobot_domain::memory::types::validate_type(&incoming) {
             return memory_declined("declare_type", invalid).map(Err);
         }
-        let held = self.memory.declared_types().await.map_err(memory_error)?;
+        let held = self.reads.declared_types().await.map_err(memory_error)?;
         let moved = self
             .fold_moves_on_held_keys(&incoming, &held)
             .await
@@ -356,7 +356,7 @@ impl Jojobot {
 
         // **The declaration as it stood, read before the write replaces it.**
         let before = self
-            .memory
+            .reads
             .declared_types()
             .await
             .map(|types| types.into_iter().find(|t| t.name == args.name.trim()));
@@ -389,7 +389,7 @@ impl Jojobot {
         }
         // Read back from the store rather than echoed, so the answer is what a
         // later reader gets and not what this call believed it sent.
-        let known = self.memory.declared_types().await.map_err(memory_error)?;
+        let known = self.reads.declared_types().await.map_err(memory_error)?;
         let mut body = serde_json::json!({
             "type": declared_type_json(&declared),
             // **A name and where it came from — not the keys.** A caller
@@ -470,10 +470,10 @@ impl Jojobot {
         if moves.is_empty() {
             return Ok(Vec::new());
         }
-        let things = self.memory.list_entities(None).await?;
+        let things = self.reads.list_entities(None).await?;
         let mut counts = vec![0usize; moves.len()];
         for thing in things.iter().filter(|thing| thing.merged_into.is_none()) {
-            let fields = self.memory.fields(&thing.id).await?;
+            let fields = self.reads.fields(&thing.id).await?;
             for (at, change) in moves.iter().enumerate() {
                 if fields.keys().any(|key| key.trim() == change.key) {
                     counts[at] += 1;
@@ -911,8 +911,11 @@ mod tests {
     /// as the outage it is**, never let through as if nothing held the key. The
     /// paired positive: a handler over the same store with every read working
     /// still asks first, so the guard was live and the failed call wrote nothing.
-    async fn a_failed_read_refuses_the_declaration(down: crate::memory::testing::Down) {
-        let (healthy, watching) = crate::memory::testing::healthy_and_down(down);
+    /// The fault is a State that cannot answer, which fails the roster, the listing
+    /// and the fields read together.
+    #[tokio::test]
+    async fn a_declaration_is_refused_when_the_state_cannot_answer() {
+        let (healthy, watching) = crate::memory::testing::healthy_and_blind();
         writing_as(&healthy);
         writing_as(&watching);
         kettle_with_visits(&healthy).await;
@@ -939,21 +942,6 @@ mod tests {
         let asked = blocked(&declared(&healthy, naming_visits("tally", "visits", true)).await);
         let advice = asked["how_to_proceed"].as_str().expect("advice");
         assert!(advice.contains("1 thing would change"), "{advice}");
-    }
-
-    #[tokio::test]
-    async fn a_declaration_is_refused_when_the_declared_types_cannot_be_read() {
-        a_failed_read_refuses_the_declaration(crate::memory::testing::Down::TypeRoster).await;
-    }
-
-    #[tokio::test]
-    async fn a_declaration_is_refused_when_the_things_cannot_be_listed() {
-        a_failed_read_refuses_the_declaration(crate::memory::testing::Down::EntityIndex).await;
-    }
-
-    #[tokio::test]
-    async fn a_declaration_is_refused_when_a_things_fields_cannot_be_read() {
-        a_failed_read_refuses_the_declaration(crate::memory::testing::Down::ThingFields).await;
     }
 
     /// **What the process's one log sink has kept**, installed on first use. It

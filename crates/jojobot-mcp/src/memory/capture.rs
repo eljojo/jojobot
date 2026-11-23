@@ -1440,7 +1440,7 @@ impl Jojobot {
         if jojobot_domain::memory::bot_request::is_request(&subject)
             && jojobot_domain::log::claims::job::current().is_none()
         {
-            let held = match self.memory.fields(&subject).await {
+            let held = match self.reads.fields(&subject).await {
                 Ok(held) => held,
                 Err(e) => return memory_declined("capture", e).map(Err),
             };
@@ -1529,11 +1529,11 @@ impl Jojobot {
                 Ok(now) => now,
                 Err(e) => return memory_declined("capture", e).map(Err),
             };
-            let held = match self.memory.recall(&subject).await {
+            let held = match self.reads.recall(&subject).await {
                 Ok(held) => held,
                 Err(e) => return memory_declined("capture", e).map(Err),
             };
-            let setting = match self.memory.fields(&subject).await {
+            let setting = match self.reads.fields(&subject).await {
                 Ok(fields) => jojobot_domain::memory::entries::Setting::of(&fields),
                 Err(e) => return memory_declined("capture", e).map(Err),
             };
@@ -1605,11 +1605,11 @@ impl Jojobot {
                 fields.insert(TICK_SESSION.to_string(), stamp.to_string());
             }
         } else if subject_kind == Some(EntityKind::LIST) {
-            let held = match self.memory.recall(&subject).await {
+            let held = match self.reads.recall(&subject).await {
                 Ok(held) => held,
                 Err(e) => return memory_declined("capture", e).map(Err),
             };
-            let setting = match self.memory.fields(&subject).await {
+            let setting = match self.reads.fields(&subject).await {
                 Ok(fields) => jojobot_domain::memory::entries::Setting::of(&fields),
                 Err(e) => return memory_declined("capture", e).map(Err),
             };
@@ -1765,7 +1765,7 @@ impl Jojobot {
         // naming on the receipt (see `Memory::echoed_defaults`'s own doc for
         // why nothing here can tell a deliberate match from an accidental
         // echo, and does not try to).
-        let echoed_defaults = self.memory.echoed_defaults(&new.subject, &new.fields).await;
+        let echoed_defaults = self.reads.echoed_defaults(&new.subject, &new.fields).await;
         // Routed through the declined path rather than straight to the mapper:
         // a fact the validators refuse is a caller mistake, and it comes back
         // as an answer with a way forward (rule 68).
@@ -1939,7 +1939,7 @@ impl Jojobot {
             return gone("what it wrote cannot be named");
         };
         let Some(fact) = self
-            .memory
+            .reads
             .recall(&address.home)
             .await
             .ok()
@@ -2111,7 +2111,7 @@ impl Jojobot {
         subject: &EntityId,
         written: &std::collections::BTreeMap<String, String>,
     ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
-        let held = self.memory.fields(subject).await?;
+        let held = self.reads.fields(subject).await?;
         let mut changing = std::collections::BTreeMap::new();
         for (key, value) in written {
             let guarded = jojobot_domain::memory::GUARDED_KEYS
@@ -2147,7 +2147,7 @@ impl Jojobot {
         subject: &EntityId,
         named: Option<EntityId>,
     ) -> Result<jojobot_domain::memory::Lineage, MemoryError> {
-        let held = self.memory.fields(subject).await?;
+        let held = self.reads.fields(subject).await?;
         // **A request is judged by its target's chain**, not its own.
         let above = self
             .chain_above(&jojobot_domain::memory::bot_request::chain_start(
@@ -2173,7 +2173,7 @@ impl Jojobot {
         // **Who writes a thing is the domain's one answer**, the thoughts of a
         // thread and the fills of any thing together (rule 598).
         let thoughts = if subject.kind() == Some(jojobot_domain::memory::EntityKind::THREAD) {
-            self.memory.thought_writers(subject).await?
+            self.reads.thought_writers(subject).await?
         } else {
             Vec::new()
         };
@@ -2206,8 +2206,8 @@ impl Jojobot {
     /// archived entities is [`Jojobot::live_chart_heads`], a different question.
     async fn chart_heads(&self) -> Result<Vec<EntityId>, MemoryError> {
         let mut managers = std::collections::BTreeSet::new();
-        for other in self.memory.list_entities(None).await? {
-            let held = self.memory.fields(&other.id).await?;
+        for other in self.reads.list_entities(None).await? {
+            let held = self.reads.fields(&other.id).await?;
             if let Some(manager) = held
                 .get(jojobot_domain::memory::REPORTS_TO)
                 .and_then(|value| jojobot_domain::memory::manager_in(value))
@@ -2261,11 +2261,11 @@ impl Jojobot {
     /// **Whether any other thing reports to `subject`**, read through the
     /// store's folded fields one thing at a time, as the chain is.
     async fn has_reports(&self, subject: &EntityId) -> Result<bool, MemoryError> {
-        for other in self.memory.list_entities(None).await? {
+        for other in self.reads.list_entities(None).await? {
             if &other.id == subject {
                 continue;
             }
-            let held = self.memory.fields(&other.id).await?;
+            let held = self.reads.fields(&other.id).await?;
             if jojobot_domain::memory::reports_to(&held, subject) {
                 return Ok(true);
             }
@@ -2277,7 +2277,7 @@ impl Jojobot {
     pub(crate) async fn chain_above(&self, start: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
         let mut walk = jojobot_domain::memory::ChainWalk::from(start);
         while let Some(at) = walk.at().cloned() {
-            let held = self.memory.fields(&at).await?;
+            let held = self.reads.fields(&at).await?;
             walk.step(
                 held.get(jojobot_domain::memory::REPORTS_TO)
                     .map(String::as_str),

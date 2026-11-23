@@ -73,7 +73,7 @@ impl Jojobot {
         // **A resend of the number the thing holds is not a change**, and a clear
         // of a number it does not hold is not one either.
         let moving = if written.is_empty() {
-            match self.memory.fields(&subject).await {
+            match self.reads.fields(&subject).await {
                 Ok(held) if held.contains_key(key) => {
                     BTreeMap::from([(key.to_string(), String::new())])
                 }
@@ -119,19 +119,19 @@ impl Jojobot {
         // however the key stands now, so each key's writes are read.
         let mut ever = Vec::new();
         for rule in jojobot_domain::memory::ceiling_keys() {
-            for write in self.memory.history(subject, rule.key).await? {
+            for write in self.reads.history(subject, rule.key).await? {
                 ever.push(write.fact.local);
             }
         }
         let settings = jojobot_domain::memory::thread_writers::settings_among(ever);
         for fact in self
-            .memory
+            .reads
             .recall(subject)
             .await?
             .iter()
             .filter(|fact| jojobot_domain::memory::thread_writers::fills(fact, &settings))
         {
-            let chain = self.memory.claim_history(&fact.address()).await?;
+            let chain = self.reads.claim_history(&fact.address()).await?;
             let Some(first) = chain.first() else {
                 continue;
             };
@@ -158,7 +158,7 @@ impl Jojobot {
             // stores' own reads of the thoughts say.
             let bots = match &roster {
                 Some(bots) => bots,
-                None => roster.insert(self.memory.list_entities(Some(EntityKind::BOT)).await?),
+                None => roster.insert(self.reads.list_entities(Some(EntityKind::BOT)).await?),
             };
             let mut writer = writer;
             for _ in 0..bots.len() {

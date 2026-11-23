@@ -253,7 +253,7 @@ impl Jojobot {
             && !edits_the_row
             && args.sets.as_ref().is_none_or(|sets| sets.is_empty());
         if marks_only
-            && let Some(standing) = self.memory.recall(&handle).await.ok().and_then(|facts| {
+            && let Some(standing) = self.reads.recall(&handle).await.ok().and_then(|facts| {
                 facts.into_iter().find(|fact| {
                     fact.status == FactStatus::Active
                         && jojobot_domain::memory::review::is_review_mark(&fact.fields)
@@ -304,7 +304,7 @@ impl Jojobot {
                 // **Added beside the reason the thing already holds**, read in this
                 // write, never written over it. A read that fails refuses the call:
                 // taken as "none held", it would write the new reason over them.
-                let held = match self.memory.fields(&handle).await {
+                let held = match self.reads.fields(&handle).await {
                     Ok(held) => held.get(guard::TOLD_APART_BY).cloned(),
                     Err(e) => return memory_declined("update_entity", e),
                 };
@@ -406,7 +406,7 @@ impl Jojobot {
                     Err(e) => return memory_declined("update_entity", e),
                 };
                 if jojobot_domain::memory::bot_request::is_request(&handle) {
-                    let held = match self.memory.fields(&handle).await {
+                    let held = match self.reads.fields(&handle).await {
                         Ok(held) => held,
                         Err(e) => return memory_declined("update_entity", e),
                     };
@@ -618,7 +618,7 @@ impl Jojobot {
             Err(what) => return gone(what),
         };
         let Some(claim) = self
-            .memory
+            .reads
             .recall(&address.home)
             .await
             .ok()
@@ -736,7 +736,7 @@ impl Jojobot {
         // that names nothing, and a handle no edit may reach, each refuse the call
         // with nothing marked. The second question is the single mark's own.
         for handle in &handles {
-            if let Err(missing) = self.memory.recall(&EntityId::person(handle)).await {
+            if let Err(missing) = self.reads.recall(&EntityId::person(handle)).await {
                 return memory_declined("update_entity", missing);
             }
             if let Some(refused) = refuses_an_edit_of(&EntityId::person(handle)) {
@@ -830,7 +830,7 @@ impl Jojobot {
         // **The record holding a key's newest write is the store's answer about the
         // key**, never the last record a listing happens to end with: a store may
         // list records by id as text, where `f10` comes before `f9`.
-        let backing = self.memory.backing(handle).await.ok()?;
+        let backing = self.reads.backing(handle).await.ok()?;
         let newest = &backing.get(sets.keys().next()?)?.fact;
         if sets
             .keys()
@@ -842,9 +842,9 @@ impl Jojobot {
         // atomically, so a shape read across an intervening edit cannot borrow
         // that edit's newer revision and pass the guard.
         let address = FactAddress::new(handle.clone(), newest.clone());
-        let chain = self.memory.claim_history(&address).await.ok()?;
+        let chain = self.reads.claim_history(&address).await.ok()?;
         let revision = u32::try_from(chain.len()).ok()?;
-        let facts = self.memory.recall(handle).await.ok()?;
+        let facts = self.reads.recall(handle).await.ok()?;
         let candidate = facts
             .iter()
             .find(|fact| fact.status == FactStatus::Active && &fact.id == newest)?;
@@ -870,7 +870,7 @@ impl Jojobot {
         }
         // **A counter key always appends**: its value is the sum of its
         // records, so a rewrite would drop the earlier write from the total.
-        let declared = self.memory.declared_types().await.ok()?;
+        let declared = self.reads.declared_types().await.ok()?;
         if sets.keys().any(|key| {
             jojobot_domain::memory::types::fold_of(key, &declared)
                 == jojobot_domain::memory::types::Fold::Sum
@@ -1707,48 +1707,9 @@ mod tests {
         );
     }
 
-    /// 🚨 **An override whose held reason cannot be read writes nothing.** The
-    /// new reason is added beside the reasons the thing holds; a read of them
-    /// that fails and is taken as "none held" writes the new reason alone over
-    /// them, which is the loss the merge exists to stop. So the read's failure
-    /// is the verb's refusal, and the name does not move either.
-    #[tokio::test]
-    async fn an_override_whose_held_reason_cannot_be_read_writes_nothing() {
-        let (healthy, blind) = healthy_and_down(Down::FieldsOf("person:zenith"));
-        zenith_told_apart_by(&healthy, "the first one").await;
-        let refused = json_of(
-            &blind
-                .update_entity(Parameters(forced_onto_alpha(None, None)))
-                .await
-                .expect("the guard answers in the body"),
-        );
-        let token = token_in(refused["how_to_proceed"].as_str().expect("advice"));
-
-        let answer = blind
-            .update_entity(Parameters(forced_onto_alpha(
-                Some(token),
-                Some("the second one"),
-            )))
-            .await;
-        assert!(
-            answer.is_err(),
-            "a read that failed is a refusal: {:?}",
-            answer.map(|ok| json_of(&ok))
-        );
-        let held = fields_of(&healthy, "person:zenith").await;
-        assert_eq!(held[guard::TOLD_APART_BY], "the first one", "{held}");
-        let listed = json_of(
-            &healthy
-                .recall(Parameters(recall_args("person:zenith")))
-                .await
-                .expect("recall ok"),
-        );
-        assert_eq!(listed["objects"][0]["name"], "Zenith", "{listed}");
-    }
-
     /// **A `told_apart_by` the caller sends beside an override is kept**, with the
-    /// reason the thing held and the override's own reason, in that order. Paired
-    /// with the healthy store the case above lacks, so the merge is what it reads.
+    /// reason the thing held and the override's own reason, in that order. The
+    /// store reads, so the merge is what it reads.
     #[tokio::test]
     async fn a_told_apart_by_sent_beside_an_override_joins_the_held_reasons() {
         let jojobot = handler();

@@ -174,7 +174,7 @@ impl Jojobot {
         fact: &Fact,
         caller: &Caller,
     ) -> Option<PossibleSubject> {
-        let Ok(known) = self.memory.list_entities(None).await else {
+        let Ok(known) = self.reads.list_entities(None).await else {
             return None;
         };
         let text = claim_text(fact);
@@ -495,7 +495,7 @@ mod tests {
     #[tokio::test]
     async fn a_thing_the_build_supplies_is_never_named() {
         let jojobot = handler_shipped();
-        let listed = jojobot.memory.list_entities(None).await.expect("list");
+        let listed = jojobot.reads.list_entities(None).await.expect("list");
         assert!(
             listed.iter().any(|e| e.id.as_str() == "view:ready"),
             "the build supplies view:ready: {listed:?}"

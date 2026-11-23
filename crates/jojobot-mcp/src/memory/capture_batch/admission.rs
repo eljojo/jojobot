@@ -23,12 +23,12 @@ impl Jojobot {
         if adding == 0 {
             return None;
         }
-        let held = match self.memory.fields(subject).await {
+        let held = match self.reads.fields(subject).await {
             Ok(held) => held,
             Err(e) => return Some(memory_declined("capture", e)),
         };
         capacity::ceiling_of(kind, &held)?;
-        let filed = match self.memory.recall(subject).await {
+        let filed = match self.reads.recall(subject).await {
             Ok(filed) => filed,
             Err(e) => return Some(memory_declined("capture", e)),
         };

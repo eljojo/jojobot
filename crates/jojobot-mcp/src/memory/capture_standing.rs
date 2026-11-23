@@ -45,7 +45,7 @@ impl Jojobot {
     ) -> String {
         // **A claim list that cannot be read is named, never counted as none**: the
         // count of accounts, and the reserve notes below, need it.
-        let after = match self.memory.recall(&fact.subject).await {
+        let after = match self.reads.recall(&fact.subject).await {
             Ok(after) => Some(after),
             Err(e) => {
                 reads.left(super::reads_left::ACCOUNT_COUNT, &fact.subject, &e);
@@ -79,7 +79,7 @@ impl Jojobot {
                 |_| false,
             );
         let debt = if a_thought {
-            let fields = match self.memory.fields(&fact.subject).await {
+            let fields = match self.reads.fields(&fact.subject).await {
                 Ok(fields) => Some(fields),
                 Err(e) => {
                     reads.left(super::reads_left::RESERVE_NOTE, &fact.subject, &e);
@@ -138,7 +138,7 @@ impl Jojobot {
         // **The same debt, on the record ceiling.** A write that landed on a
         // thing already holding as many live records as its ceiling allows is the
         // one moment this receipt can say it spent the reserve.
-        let record_fields = match self.memory.fields(&fact.subject).await {
+        let record_fields = match self.reads.fields(&fact.subject).await {
             Ok(fields) => Some(fields),
             Err(e) => {
                 reads.left(super::reads_left::RECORD_RESERVE_NOTE, &fact.subject, &e);
@@ -267,7 +267,7 @@ impl Jojobot {
         // omission.
         let source_note = match &fact.derived_from {
             Some(source) => self
-                .memory
+                .reads
                 .recall(&source.home)
                 .await
                 .ok()

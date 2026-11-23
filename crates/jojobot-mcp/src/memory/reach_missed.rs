@@ -32,7 +32,7 @@ impl Jojobot {
         if landed.is_empty() {
             return;
         }
-        let Ok(known) = self.memory.list_entities(None).await else {
+        let Ok(known) = self.reads.list_entities(None).await else {
             return;
         };
         let parent = known
@@ -53,7 +53,7 @@ impl Jojobot {
             if id == &fact.subject || missed.iter().any(|(seen, _)| *seen == id) {
                 continue;
             }
-            let Ok(held) = self.memory.fields(id).await else {
+            let Ok(held) = self.reads.fields(id).await else {
                 continue;
             };
             if landed.iter().any(|key| held.contains_key(*key)) {

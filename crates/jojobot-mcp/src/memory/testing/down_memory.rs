@@ -47,9 +47,7 @@ impl Memory for DownMemory {
     }
     async fn list_entities(&self, kind: Option<EntityKind>) -> Result<Vec<Entity>, MemoryError> {
         match self.0 {
-            Down::EntityIndex => Err(MemoryError::Store("the entity index cannot be read".into())),
-            Down::TypeRoster
-            | Down::Recall
+            Down::Recall
             | Down::RecallNeverLoaded
             | Down::InstanceRecord
             | Down::ThingFields
@@ -119,14 +117,12 @@ impl Memory for DownMemory {
         &self,
     ) -> Result<Vec<jojobot_domain::memory::types::DeclaredType>, MemoryError> {
         match &self.0 {
-            Down::TypeRoster => Err(MemoryError::Store("the type roster cannot be read".into())),
             Down::TypeRosterAfterDeclare(declared)
                 if declared.load(std::sync::atomic::Ordering::SeqCst) =>
             {
                 Err(MemoryError::Store("the type roster cannot be read".into()))
             }
-            Down::EntityIndex
-            | Down::Recall
+            Down::Recall
             | Down::RecallNeverLoaded
             | Down::InstanceRecord
             | Down::ThingFields
@@ -160,9 +156,7 @@ impl Memory for DownMemory {
                     Cause::Refusal(what) => MemoryError::Refused(what.into()),
                 })
             }
-            Down::EntityIndex
-            | Down::TypeRoster
-            | Down::Recall
+            Down::Recall
             | Down::RecallNeverLoaded
             | Down::InstanceRecord
             | Down::FieldsOf(_)
@@ -192,9 +186,7 @@ impl Memory for DownMemory {
             Down::RecallNeverLoaded => Err(MemoryError::KindsNeverLoaded {
                 attempted: Some(subject.to_string()),
             }),
-            Down::EntityIndex
-            | Down::TypeRoster
-            | Down::Writes
+            Down::Writes
             | Down::InstanceRecord
             | Down::FieldsOf(_)
             | Down::RecallOfAfter(..)
@@ -255,9 +247,7 @@ impl Memory for DownMemory {
             {
                 Err(MemoryError::Store("a role cannot be released".into()))
             }
-            Down::EntityIndex
-            | Down::TypeRoster
-            | Down::Recall
+            Down::Recall
             | Down::RecallNeverLoaded
             | Down::InstanceRecord
             | Down::FieldsOf(_)

@@ -579,7 +579,7 @@ impl Jojobot {
                 Ok(served) => served,
                 Err(e) => return memory_declined("update_fact", e),
             };
-            let subject = match self.memory.recall(&served.home).await {
+            let subject = match self.reads.recall(&served.home).await {
                 Ok(held) => held
                     .iter()
                     .find(|fact| fact.id == served.local)
@@ -760,7 +760,7 @@ impl Jojobot {
                 args.status.as_deref().map(parse_status),
                 Some(Ok(FactStatus::Archived))
             ) {
-                let held = match self.memory.fields(&address.home).await {
+                let held = match self.reads.fields(&address.home).await {
                     Ok(held) => held,
                     Err(e) => return memory_declined("update_fact", e),
                 };
@@ -914,7 +914,7 @@ impl Jojobot {
         let archives_this_write = patch.status == Some(FactStatus::Archived);
         let mut held_before_archive = None;
         if archives_this_write {
-            let carried = match self.memory.recall(&address.home).await {
+            let carried = match self.reads.recall(&address.home).await {
                 Ok(carried) => carried,
                 Err(MemoryError::UnknownEntity { .. }) => Vec::new(),
                 Err(e) => return memory_declined("update_fact", e),
@@ -942,7 +942,7 @@ impl Jojobot {
         let moved_to_sets: Vec<String> = if patch.sets.is_empty() {
             Vec::new()
         } else {
-            match self.memory.keys_kept_off_the_thing(&address).await {
+            match self.reads.keys_kept_off_the_thing(&address).await {
                 Ok(kept) => patch
                     .sets
                     .iter()
@@ -996,7 +996,7 @@ impl Jojobot {
         // it, so it rejoins the room and the store weighs it as it weighs a new
         // one. Every other edit reads no runs.
         if address.home.kind() == Some(EntityKind::BOT) {
-            let fields = match self.memory.fields(&address.home).await {
+            let fields = match self.reads.fields(&address.home).await {
                 Ok(fields) => fields,
                 Err(e) => return memory_declined("update_fact", e),
             };
@@ -1023,7 +1023,7 @@ impl Jojobot {
             || patch.clear_fields.iter().any(|key| key == "starred");
         let was_starred = names_the_star
             && address.home.kind() == Some(EntityKind::BOT)
-            && match self.memory.recall(&address.home).await {
+            && match self.reads.recall(&address.home).await {
                 Ok(held) => held
                     .iter()
                     .find(|fact| fact.id == address.local)
@@ -1046,7 +1046,7 @@ impl Jojobot {
         let held_before = if cleared.is_empty() {
             None
         } else {
-            self.memory.fields(&address.home).await.ok()
+            self.reads.fields(&address.home).await.ok()
         };
         let writing = Box::pin(jojobot_domain::log::claims::job::within(
             self.capture_job(
@@ -1201,7 +1201,7 @@ impl Jojobot {
                     crate::answer::note_fold_behind(&mut body, behind);
                 }
                 let echoed_defaults = self
-                    .memory
+                    .reads
                     .echoed_defaults(&fact.subject, &patch_fields)
                     .await;
                 crate::answer::note_echoes_defaults(&mut body, &echoed_defaults);
@@ -1223,7 +1223,7 @@ impl Jojobot {
                 // **The claim's write count after this edit**, the number `recall`
                 // serves as `revision_count`, so a second guarded edit sends it
                 // without a read in between. Left out when the store cannot say.
-                if let Ok(chain) = self.memory.claim_history(&fact.address()).await {
+                if let Ok(chain) = self.reads.claim_history(&fact.address()).await {
                     body["revision"] = serde_json::json!(chain.len());
                     body["revision_note"] = serde_json::json!(
                         "send revision as expected_revision on the next edit of this claim, and \
@@ -1495,7 +1495,7 @@ impl Jojobot {
             );
         }
         let beside = self
-            .memory
+            .reads
             .recall(&fact.subject)
             .await
             .ok()
@@ -1528,8 +1528,8 @@ impl Jojobot {
         let removed = if cleared.is_empty() {
             String::new()
         } else {
-            let after = self.memory.fields(&fact.subject).await.ok();
-            let backing = self.memory.backing(&fact.subject).await.ok();
+            let after = self.reads.fields(&fact.subject).await.ok();
+            let backing = self.reads.backing(&fact.subject).await.ok();
             let subject = fact.subject.as_str();
             let outcomes: Vec<String> = after
                 .iter()
@@ -1563,7 +1563,7 @@ impl Jojobot {
         // it, does not quiet the loop — it leaves the loop reading overdue
         // instead.** Say what is left and the act that finishes the job,
         // rather than letting the caller believe a half-clear silenced it.
-        let half_cleared = match self.memory.fields(&fact.subject).await {
+        let half_cleared = match self.reads.fields(&fact.subject).await {
             Ok(current) => attention::half_cleared_schedule(cleared, &current)
                 .map(|remaining| {
                     format!(
@@ -1604,7 +1604,7 @@ impl Jojobot {
         // be told rather than left to notice on a later read.
         let source_note = match &fact.derived_from {
             Some(source) => self
-                .memory
+                .reads
                 .recall(&source.home)
                 .await
                 .ok()
@@ -1663,7 +1663,7 @@ impl Jojobot {
     /// negates the sentence, and the record in front of us no longer says what
     /// it was about.
     async fn the_other_path(&self, fact: &Fact) -> String {
-        let Ok(chain) = self.memory.claim_history(&fact.address()).await else {
+        let Ok(chain) = self.reads.claim_history(&fact.address()).await else {
             return String::new();
         };
         // The write before this one. A claim written once has no before, and
@@ -1702,7 +1702,7 @@ impl Jojobot {
     /// cannot confirm its own premise must not spend the session's one
     /// contact on a guess.
     async fn still_has_a_due_moment(&self, subject: &EntityId) -> bool {
-        self.memory
+        self.reads
             .fields(subject)
             .await
             .is_ok_and(|fields| fields.contains_key(attention::DUE_ON))
@@ -1819,7 +1819,7 @@ impl Jojobot {
             Err(_) => return gone("its claim cannot be found"),
         };
         let Some(fact) = self
-            .memory
+            .reads
             .recall(&address.home)
             .await
             .ok()
@@ -1891,7 +1891,7 @@ impl Jojobot {
         };
         let address = FactAddress::parse(&args.address).map_err(memory_error)?;
         let Some(fact) = self
-            .memory
+            .reads
             .recall(&address.home)
             .await
             .ok()

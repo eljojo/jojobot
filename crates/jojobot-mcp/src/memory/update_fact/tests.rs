@@ -3812,7 +3812,7 @@ async fn an_edit_reads_a_bots_runs_only_when_it_could_join_a_room() {
 /// store, where archiving an ordinary claim still lands.
 #[tokio::test]
 async fn update_fact_refuses_to_archive_a_role_record_when_the_store_cannot_be_read() {
-    let (healthy, blind) = healthy_and_blind_to_claims();
+    let (healthy, blind) = healthy_and_blind();
     let claim_address = a_claimed_role(&healthy).await;
 
     let refused = blind

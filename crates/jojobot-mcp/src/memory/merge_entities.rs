@@ -168,7 +168,7 @@ impl Jojobot {
         // asks the question an edit of that number asks**, through the one helper
         // every verb that sets the number reaches: a bot that filled the survivor
         // is not licensed to raise it, whether it wrote a thought or only notes.
-        match self.memory.fields(&duplicate).await {
+        match self.reads.fields(&duplicate).await {
             Ok(carried) => {
                 if let Some(number) = carried.get(jojobot_domain::memory::capacity::RECORD_CAPACITY)
                 {

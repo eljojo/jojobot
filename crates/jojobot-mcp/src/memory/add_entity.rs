@@ -456,7 +456,7 @@ impl Jojobot {
         // A bot that is not in the store cannot be a parent, so a caller whose
         // bot is absent creates at the root as before. A read that failed says
         // nothing about the bot, so it refuses the call.
-        let caller_is_there = match self.memory.scan_entity(&caller.bot).await {
+        let caller_is_there = match self.reads.scan_entity(&caller.bot).await {
             Ok(found) => found.is_some(),
             Err(e) => return memory_declined("add_entity", e),
         };
@@ -676,7 +676,7 @@ impl Jojobot {
             let kind = entity.id.kind().map_or("", |kind| kind.as_token());
             let rarity = match entity.id.kind() {
                 Some(of_kind) => self
-                    .memory
+                    .reads
                     .list_entities(Some(of_kind))
                     .await
                     .map(|held| {
@@ -2179,29 +2179,19 @@ mod tests {
     /// nothing about the bot: the call is refused and nothing is written.
     #[tokio::test]
     async fn a_failed_read_of_the_calling_bot_creates_nothing() {
-        use crate::session::scripted::Scripted;
-        use jojobot_domain::memory::testing::InMemoryMemory;
-        let inner = Arc::new(InMemoryMemory::seeded());
-        let scripted = Arc::new(Scripted::over(inner.clone()));
-        let jojobot = Jojobot::new(
-            scripted.clone(),
-            Arc::new(SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            seeded_registry(),
-        );
-        writing_as(&jojobot);
+        let (healthy, blind) = crate::memory::testing::healthy_and_blind();
+        writing_as(&healthy);
+        writing_as(&blind);
 
-        scripted.script(|s| s.scan_entity_fails_on = Some(1));
-        let refused = jojobot
+        let refused = blind
             .add_entity(Parameters(add_args("person", "lisa", "Lisa")))
             .await;
         assert!(refused.is_err(), "the failed read refuses the call");
-        let made = inner
+        let made = healthy
+            .memory
             .list_entities(None)
             .await
-            .expect("the inner store lists")
+            .expect("the store lists")
             .into_iter()
             .any(|e| e.id.0 == "person:lisa");
         assert!(!made, "nothing was written");

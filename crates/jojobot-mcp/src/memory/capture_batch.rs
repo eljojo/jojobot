@@ -260,8 +260,8 @@ impl Jojobot {
         ),
         MemoryError,
     > {
-        let held = self.memory.recall(list).await?;
-        let setting = entries::Setting::of(&self.memory.fields(list).await?);
+        let held = self.reads.recall(list).await?;
+        let setting = entries::Setting::of(&self.reads.fields(list).await?);
         let states = entries::view(&held, setting).states;
         Ok((setting, states))
     }
@@ -417,11 +417,11 @@ impl Jojobot {
             subject.clone()
         };
         let places = if !ticking && resuming.is_none() {
-            let held = match self.memory.recall(&subject).await {
+            let held = match self.reads.recall(&subject).await {
                 Ok(held) => held,
                 Err(error) => return memory_declined("capture", error),
             };
-            let fields = match self.memory.fields(&subject).await {
+            let fields = match self.reads.fields(&subject).await {
                 Ok(fields) => fields,
                 Err(error) => return memory_declined("capture", error),
             };
@@ -516,7 +516,7 @@ impl Jojobot {
                 if addresses.len() != count {
                     return unreadable();
                 }
-                let held = self.memory.recall(&subject).await.map_err(memory_error)?;
+                let held = self.reads.recall(&subject).await.map_err(memory_error)?;
                 let mut facts = Vec::with_capacity(count);
                 for named in addresses {
                     let address = match FactAddress::parse(&named) {

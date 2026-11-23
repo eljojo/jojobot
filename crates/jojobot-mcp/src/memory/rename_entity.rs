@@ -123,7 +123,7 @@ impl Jojobot {
         if resumed.is_some() {
             let to = EntityId(args.to.trim().to_string());
             let Some(entity) = self
-                .memory
+                .reads
                 .list_entities(None)
                 .await
                 .ok()

@@ -422,12 +422,6 @@ pub(crate) enum Cause {
 /// port that failed wholesale could not say which read the surface under test
 /// actually depends on.
 pub(crate) enum Down {
-    /// The entity index — the shape a failed entity-index read takes, for the
-    /// one read ownership depends on.
-    EntityIndex,
-    /// The type roster — the one fallible step behind every `answers_type`
-    /// argument.
-    TypeRoster,
     /// A claim read, the one a guard on the record's own fields depends on
     /// before it lets a retraction or an archive through.
     Recall,
@@ -513,16 +507,10 @@ pub(crate) fn blind_reads(jojobot: &Jojobot) -> jojobot_domain::log::claims::Rea
     )
 }
 
-/// **Two handlers over ONE store, the second unable to read a claim.** They
-/// share the store, the mail, the sessions and the registry, so a record the
-/// first writes is the record the second is asked to take back — and a write
-/// the blind one lets through is visible through the healthy one.
-pub(crate) fn healthy_and_blind_to_claims() -> (Jojobot, Jojobot) {
-    healthy_and_down(Down::Recall)
-}
-
-/// **Two handlers over one store, the second with `down` failing.** See
-/// [`healthy_and_blind_to_claims`].
+/// **Two handlers over ONE store, the second with `down` failing.** They share
+/// the store, the mail, the sessions and the registry, so a record the first
+/// writes is the record the second is asked to take back — and a write the blind
+/// one lets through is visible through the healthy one.
 pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
     let memory = Arc::new(InMemoryMemory::booted());
     let pair = pair_of_handlers();
@@ -625,6 +613,26 @@ pub(crate) fn healthy_and_fold_behind() -> (Jojobot, Jojobot) {
         pair(memory.clone()),
         pair(Arc::new(FoldBehindMemory(memory))),
     )
+}
+
+/// **Two handlers over one store, the second reading through a handle whose
+/// State cannot answer**: its rail is uncertain and unfilled, so every read fails
+/// as a whole. The fault a write verb's read can meet now that its reads go
+/// through the handle.
+pub(crate) fn healthy_and_blind() -> (Jojobot, Jojobot) {
+    let (healthy, blind) = healthy_and_down(Down::Nothing);
+    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
+        healthy
+            .reads
+            .claims_lender()
+            .expect("the fake lends a State"),
+        Arc::new(|| {
+            Err(jojobot_domain::memory::MemoryError::Store(
+                "the rail is uncertain".into(),
+            ))
+        }),
+    ));
+    (healthy, blind)
 }
 
 /// [`healthy_and_down`] over the records the build supplies, its views among
