@@ -1174,6 +1174,7 @@ impl DoltMemory {
     /// made under answers at the address the merge event gave it**, exactly as
     /// [`Self::facts_projected`] lists it. A key that was merged away answers
     /// for nothing.
+    #[cfg(test)]
     async fn fact_projected(
         &self,
         tx: &mut Transaction<'_, MySql>,
@@ -1242,6 +1243,7 @@ impl DoltMemory {
     }
 
     /// One claim as it is stored at one address: its newest write.
+    #[cfg(test)]
     async fn claim_stored_at(
         &self,
         tx: &mut Transaction<'_, MySql>,
@@ -1679,12 +1681,8 @@ impl DoltMemory {
         if jojobot_domain::memory::role_named_by(&address.home).is_none() {
             return Ok(None);
         }
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let Some((key, handle)) = self.resolve(&mut tx, &address.home).await? else {
-            return Ok(None);
-        };
         Ok(self
-            .role_state_of(&mut tx, &handle, &key)
+            .role_state_of(&address.home)
             .await?
             .map(|(_, lease)| lease))
     }
@@ -1838,24 +1836,21 @@ impl DoltMemory {
         if !jojobot_domain::memory::is_a_plain_renewal(patch) || patch.expected_revision.is_some() {
             return Ok(None);
         }
+        // **The claim and the lease are read from the State**, which holds the claim
+        // wherever a merge moved it and carries the last renewal as its overlay.
+        let seam = self.open_claims_seam().await?;
+        let Some((fact, key)) = seam.read_claims(|state| {
+            let located = state.claim_at(&address.to_string())?;
+            let fact = state.fact(&located.record)?;
+            Some((fact, lease_note::storage_key_in(state, &located.home)))
+        }) else {
+            return Ok(None);
+        };
+        let handle = fact.home.clone();
+        let Some((role, lease)) = self.role_state_of(&handle).await? else {
+            return Ok(None);
+        };
         let mut tx = self.pool.begin().await.map_err(store)?;
-        let moved = self.moved_in(&mut tx, address).await?;
-        let address = moved.as_ref().unwrap_or(address);
-        let Some((key, handle)) = self.resolve(&mut tx, &address.home).await? else {
-            return Ok(None);
-        };
-        let Some((role, lease)) = self.role_state_of(&mut tx, &handle, &key).await? else {
-            return Ok(None);
-        };
-        let Some(fact) = self
-            .read_fact(
-                &mut tx,
-                &FactAddress::new(key.clone(), address.local.clone()),
-            )
-            .await?
-        else {
-            return Ok(None);
-        };
         // A claim that also carries an edge, a source, a ref or a mark is served the
         // ordinary way, as is a renewal the role refuses.
         if fact.status == FactStatus::Archived
@@ -1870,10 +1865,12 @@ impl DoltMemory {
                 &lease,
             )
             .is_some()
-            || !Self::keep_renewal_in_home(&mut tx, &key, moment, &self.clock).await?
+            // The role holds no live moment yet: its first renewal is an append.
+            || lease.claimed_at.is_none()
         {
             return Ok(None);
         }
+        Self::set_lease_heartbeat(&mut tx, &key, moment, &self.clock).await?;
         // The signal `write_summary` reads, so the search index sees the new moment
         // as a change although no claim write was added. **Not an id's write**: a
         // renewal overwrites a moment and is its own repeat, so it spends no request id.
@@ -1955,16 +1952,6 @@ impl DoltMemory {
             .ok_or_else(|| {
                 MemoryError::Store("the capture committed and its record is not held".to_string())
             })
-    }
-
-    /// One addressed fact, or nothing. **`address.home` must already be a
-    /// storage key.**
-    async fn read_fact(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        address: &FactAddress,
-    ) -> Result<Option<Fact>, MemoryError> {
-        self.fact_projected(tx, address).await
     }
 
     /// **Whether the run that first wrote a claim belongs to a bot other than
@@ -2454,51 +2441,22 @@ impl DoltMemory {
         }))
     }
 
-    /// **A role object's lease state, read inside the write's own transaction**,
-    /// or `None` when the subject is no role. The role's own folded fields
-    /// answer.
+    /// **A role object's lease state, read from the claims State**, or `None` when the
+    /// subject is no role or the State holds no such thing. The role's own folded
+    /// fields answer, with the last renewal laid over `claimed_at`.
     async fn role_state_of(
         &self,
-        tx: &mut Transaction<'_, MySql>,
         handle: &EntityId,
-        key: &EntityId,
     ) -> Result<Option<(String, jojobot_domain::session::RoleState)>, MemoryError> {
         let Some(role) = jojobot_domain::memory::role_named_by(handle) else {
             return Ok(None);
         };
-        let child = self.held_by(tx, key).await?;
-        let state = jojobot_domain::session::role_state(Some(&child));
-        Ok(Some((role, state)))
-    }
-    /// **A plain renewal's moment goes to the heartbeat home and nowhere else**
-    /// (rule 743). The holder is alive and only the moment changes, so no row of
-    /// `field_write` is written or changed: the claim's own write keeps the moment
-    /// the claim made, and every read of the lease takes the home's row over it.
-    /// A claim and a release still append and clear the home, so does every other
-    /// key.
-    ///
-    /// `false` when the role holds no moment yet (its first renewal is an append):
-    /// the caller then writes as it always did.
-    async fn keep_renewal_in_home(
-        tx: &mut Transaction<'_, MySql>,
-        role: &EntityId,
-        moment: &str,
-        clock: &Clock,
-    ) -> Result<bool, MemoryError> {
-        let newest: Option<(Option<String>,)> = sqlx::query_as(
-            "SELECT value FROM field_write
-             WHERE entity = ? AND `key` = ? ORDER BY ordinal DESC LIMIT 1",
-        )
-        .bind(role.as_str())
-        .bind(jojobot_domain::session::ROLE_CLAIMED_AT)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(store)?;
-        if !matches!(newest, Some((Some(_),))) {
-            return Ok(false);
-        }
-        Self::set_lease_heartbeat(tx, role, moment, clock).await?;
-        Ok(true)
+        let seam = self.open_claims_seam().await?;
+        let child = seam.read_claims(|state| {
+            let object = state.resolve(handle.as_str())?;
+            Some(state.fields(object, &state.declared_types()))
+        });
+        Ok(child.map(|fields| (role, jojobot_domain::session::role_state(Some(&fields)))))
     }
 
     /// **A thing's fields with its heartbeat laid over `claimed_at`**, when the

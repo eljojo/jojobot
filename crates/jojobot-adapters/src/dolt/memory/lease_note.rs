@@ -39,7 +39,7 @@ impl DoltMemory {
                 continue;
             };
             let thing = seam.read_claims(|state| super::row_writer::storage_key_in(state, subject));
-            if self.role_state_of(tx, &handle, &thing).await?.is_some() {
+            if jojobot_domain::memory::role_named_by(&handle).is_some() {
                 Self::note_lease_write(tx, &thing, None, moment, &self.clock).await?;
             }
         }

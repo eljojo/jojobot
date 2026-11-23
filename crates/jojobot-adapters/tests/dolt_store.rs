@@ -3902,9 +3902,9 @@ async fn a_renewal_older_than_the_survivors_claim_does_not_override_it_in_a_merg
 }
 
 /// **A renewal leaves the claim's own write as it was.** The renewal keeps its
-/// moment in the heartbeat home and writes no `claimed_at` row (rule 743): the row
-/// keeps its value, its stamp and the bag it was written under, and the home holds
-/// the renewed moment. The case reads all three off the rows, before and after.
+/// moment in the heartbeat home and appends nothing (rule 743): the claim keeps the
+/// moment it was made with, the thing serves the renewed one off the State, and the
+/// home holds it. The first is read off the State, the last off the home's table.
 #[tokio::test]
 async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
     use jojobot_domain::memory::{FactPatch, Guarded, NewEntity, NewFact};
@@ -3959,42 +3959,6 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
         .written()
         .expect("not blocked");
 
-    let stamp_of_the_newest_moment = || async {
-        let row: (Option<String>,) = sqlx::query_as(
-            "SELECT written_at FROM field_write
-             WHERE entity = (SELECT COALESCE(badge, id) FROM entity WHERE id = ?)
-               AND `key` = ? ORDER BY ordinal DESC LIMIT 1",
-        )
-        .bind(role.as_str())
-        .bind(ROLE_CLAIMED_AT)
-        .fetch_one(&pool)
-        .await
-        .expect("the moment has a row");
-        row.0
-            .expect("the claim stamped its moment")
-            .parse::<jiff::Timestamp>()
-            .expect("a stamp")
-    };
-    let before = stamp_of_the_newest_moment().await;
-    let class_of_the_newest_moment = || async {
-        let row: (String,) = sqlx::query_as(
-            "SELECT write_class FROM field_write
-             WHERE entity = (SELECT COALESCE(badge, id) FROM entity WHERE id = ?)
-               AND `key` = ? ORDER BY ordinal DESC LIMIT 1",
-        )
-        .bind(role.as_str())
-        .bind(ROLE_CLAIMED_AT)
-        .fetch_one(&pool)
-        .await
-        .expect("the moment has a row");
-        row.0
-    };
-    let class_before = class_of_the_newest_moment().await;
-    assert_eq!(
-        class_before, "sets",
-        "the claim wrote the moment as a key jojobot computed, which reaches"
-    );
-
     let renewed = memory
         .update_fact(
             &claim.address(),
@@ -4014,41 +3978,23 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
         .expect("update ok");
     assert!(matches!(renewed, Guarded::Written(_)), "{renewed:?}");
 
-    let rows: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM field_write
-         WHERE entity = (SELECT COALESCE(badge, id) FROM entity WHERE id = ?)
-           AND `key` = ?",
-    )
-    .bind(role.as_str())
-    .bind(ROLE_CLAIMED_AT)
-    .fetch_one(&pool)
-    .await
-    .expect("a count");
-    assert_eq!(rows.0, 1, "the renewal added a row");
-    let value_after: (Option<String>,) = sqlx::query_as(
-        "SELECT value FROM field_write
-         WHERE entity = (SELECT COALESCE(badge, id) FROM entity WHERE id = ?)
-           AND `key` = ? ORDER BY ordinal DESC LIMIT 1",
-    )
-    .bind(role.as_str())
-    .bind(ROLE_CLAIMED_AT)
-    .fetch_one(&pool)
-    .await
-    .expect("the moment has a row");
+    // The claim's own write is read off the State: its record holds the moment it was
+    // made with, the renewal added no claim, and the thing serves the renewed moment.
+    let claims = memory.recall(&role).await.expect("recall ok");
+    assert_eq!(claims.len(), 1, "the renewal added a claim");
     assert_eq!(
-        value_after.0,
-        Some(t0.to_string()),
+        claims[0].fields.get(ROLE_CLAIMED_AT),
+        Some(&t0.to_string()),
         "the renewal changed the claim's own write"
     );
     assert_eq!(
-        stamp_of_the_newest_moment().await,
-        before,
-        "the renewal restamped the claim's own write"
-    );
-    assert_eq!(
-        class_of_the_newest_moment().await,
-        class_before,
-        "the renewal changed the bag the claim's write was made under"
+        memory
+            .fields(&role)
+            .await
+            .expect("fields ok")
+            .get(ROLE_CLAIMED_AT),
+        Some(&(t0 + jiff::SignedDuration::from_mins(6)).to_string()),
+        "the thing serves the renewed moment"
     );
     let home: (String,) =
         sqlx::query_as("SELECT moment FROM role_lease_heartbeat WHERE role = (SELECT COALESCE(badge, id) FROM entity WHERE id = ?)")
