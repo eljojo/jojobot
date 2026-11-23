@@ -2923,21 +2923,15 @@ async fn dolt_satisfies_the_teaching_contract() {
     store.stop().await;
 }
 
-/// 🚨 **The claim's own column keeps the moment it was taken in, and an edit
-/// does not touch it — asserted AT THE COLUMN.**
+/// 🚨 **The claim keeps the moment it was taken in, and an edit does not touch
+/// it — read from the State.**
 ///
-/// The contract asserts this through a read, which is the behaviour a caller
-/// sees and the right thing to pin there. **It no longer reaches this column**:
-/// a claim read projects from the write table, so the row's `inserted_at` could
-/// be re-stamped by every edit and every read would still answer correctly.
-///
-/// ⚠️ **The column is not dead**, which is why it earns a case of its own: the
-/// backfill copies from it, so a store repaired after an interrupted migration
-/// would take whatever this row holds. A re-stamp here would silently move the
-/// taken-in moment of every claim the backfill touches.
-///
-/// **Read straight out of the table** rather than through any verb, because a
-/// read that projects cannot see what this case is about.
+/// The moment is the claim's own `inserted_at`, which the revised claim carries
+/// whole in its event. A claim read that took the moment from the edit would
+/// answer the edit's, so the case reads it before and after. It no longer reads
+/// the `fact.inserted_at` column: the claim rows stop (step 5c), and the backfill
+/// cases that copy from that column over old rows stay with their own seeds
+/// (rule 289).
 #[tokio::test]
 async fn an_edit_does_not_re_stamp_the_claims_own_column() {
     let pool = shared_database("restamp")
@@ -2945,9 +2939,9 @@ async fn an_edit_does_not_re_stamp_the_claims_own_column() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = opened.reads.clone();
+    let memory = opened.into_folded();
 
     let subject = EntityId::person("person:contract-kept-alpha");
     memory
@@ -2967,18 +2961,17 @@ async fn an_edit_does_not_re_stamp_the_claims_own_column() {
         .written()
         .expect("the guard waves it through");
 
-    let badge = badge_of(&pool, "person:contract-kept-alpha").await;
-    let stamped_at = |pool: sqlx::MySqlPool, badge: String, id: String| async move {
-        sqlx::query_scalar::<_, Option<String>>(
-            "SELECT inserted_at FROM fact WHERE entity = ? AND id = ?",
-        )
-        .bind(badge)
-        .bind(id)
-        .fetch_one(&pool)
-        .await
-        .expect("the row is readable")
+    let stamped_at = || async {
+        reads
+            .recall(&subject)
+            .await
+            .expect("the State reads the thing")
+            .into_iter()
+            .find(|fact| fact.id == claim.id)
+            .expect("the claim is read")
+            .inserted_at
     };
-    let taken_in = stamped_at(pool.clone(), badge.clone(), claim.id.as_str().to_string()).await;
+    let taken_in = stamped_at().await;
     assert!(
         taken_in.is_some(),
         "the store did not stamp when it took the record in, so this case pins nothing",
@@ -3000,10 +2993,9 @@ async fn an_edit_does_not_re_stamp_the_claims_own_column() {
         .expect("the guard waves it through");
 
     assert_eq!(
-        stamped_at(pool.clone(), badge.clone(), claim.id.as_str().to_string()).await,
+        stamped_at().await,
         taken_in,
-        "an edit re-stamped the column that says when jojobot took the record in, which the \
-         backfill copies from",
+        "an edit re-stamped the moment jojobot took the record in",
     );
 }
 
@@ -3083,21 +3075,17 @@ async fn a_folded_values_backing_carries_the_note_its_record_carries() {
     );
 }
 
-/// **A store acting out a day stamps that day**, in the two columns that say
-/// when jojobot took a record in and when a write of it happened.
+/// **A store acting out a day stamps that day**, in the two moments that say when
+/// jojobot took a record in and when a write of it happened.
 ///
-/// ⚠️ **The fake cannot answer this.** Both columns are written by this
-/// adapter, in SQL, and no caller can name either — so a case over the double
-/// would only prove the double stamps what the double stamps. This is the
-/// half that says the real store moved.
+/// ⚠️ **The fake cannot answer this.** Both moments are stamped by this adapter
+/// and no caller can name either — so a case over the double would only prove the
+/// double stamps what the double stamps. This is the half that says the real store
+/// moved.
 ///
-/// **Read straight out of the tables**, for the same reason the case above
-/// does: what is under test is what the columns hold, not what a read projects
-/// from them.
-///
-/// **Both columns**, because they are stamped in different statements: the
-/// claim's own moment is set where the record is assembled, and the write's is
-/// bound where the substrate row is appended.
+/// **Both moments are read from the State**, as the claim's own `inserted_at` and
+/// the first write's `written_at`: the claim rows stop (step 5c), and a column no
+/// reader answers from is not what is under test (rule 289).
 #[tokio::test]
 async fn a_store_acting_out_a_day_stamps_that_day() {
     const JUNE: &str = "2026-06-01";
@@ -3114,9 +3102,9 @@ async fn a_store_acting_out_a_day_stamps_that_day() {
             ))
             .journaled(),
     );
-    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
-        .await
-        .into_folded();
+    let opened = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone()).await;
+    let reads = opened.reads.clone();
+    let memory = opened.into_folded();
 
     let subject = EntityId::person("person:contract-acting-beta");
     memory
@@ -3136,31 +3124,31 @@ async fn a_store_acting_out_a_day_stamps_that_day() {
         .written()
         .expect("the guard waves it through");
 
-    let badge = badge_of(&pool, subject.as_str()).await;
-    let taken_in: Option<String> =
-        sqlx::query_scalar("SELECT inserted_at FROM fact WHERE entity = ? AND id = ?")
-            .bind(&badge)
-            .bind(claim.id.as_str())
-            .fetch_one(&pool)
-            .await
-            .expect("the row is readable");
-    let taken_in = taken_in.expect("the store stamps when it took the record in");
+    let taken_in = reads
+        .recall(&subject)
+        .await
+        .expect("the State reads the thing")
+        .into_iter()
+        .find(|fact| fact.id == claim.id)
+        .expect("the claim is read")
+        .inserted_at
+        .expect("the store stamps when it took the record in");
     assert!(
-        taken_in.starts_with(JUNE),
+        taken_in.to_string().starts_with(JUNE),
         "the store stamped when it took the record in on the wall clock: {taken_in}",
     );
 
-    let written_at: Option<String> = sqlx::query_scalar(
-        "SELECT written_at FROM fact_write WHERE entity = ? AND fact_id = ? ORDER BY ordinal",
-    )
-    .bind(&badge)
-    .bind(claim.id.as_str())
-    .fetch_one(&pool)
-    .await
-    .expect("the write row is readable");
-    let written_at = written_at.expect("the store stamps when the write happened");
+    let written_at = reads
+        .claim_history(&claim.address())
+        .await
+        .expect("the chain is readable")
+        .into_iter()
+        .next()
+        .expect("a claim holds a first write")
+        .written_at
+        .expect("the store stamps when the write happened");
     assert!(
-        written_at.starts_with(JUNE),
+        written_at.to_string().starts_with(JUNE),
         "the store stamped the write itself on the wall clock: {written_at}",
     );
 }
