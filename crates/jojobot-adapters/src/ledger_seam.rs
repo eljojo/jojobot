@@ -88,6 +88,11 @@ struct Held {
     /// A commit's outcome was not known: the log may hold a batch `state` has not
     /// applied.
     behind: bool,
+    /// **The ledger and claims members a catch-up has applied**, counted. A write built on
+    /// this State and met by a moved head reads the count to learn whether what moved the
+    /// head was another family's (the State it was built on is the same) or this one's
+    /// (it is not).
+    caught_up_members: u64,
     /// **The log holds a completed claims import**: a batch whose id has the
     /// [`CLAIMS_IMPORT_PREFIX`]. A claims event staged before it would make the
     /// import skip the history it covers, so none is staged until this is set.
@@ -340,7 +345,15 @@ impl Seam {
                     return Err(LedgerError::Indeterminate);
                 }
                 Err(jojobot_domain::log::LogError::Conflict) if attempt == 0 => {
+                    let before = self.lock().caught_up_members;
                     self.catch_up().await?;
+                    // **Another family's batch moved the head, and sealing again is safe**:
+                    // the State this write was built on is the State now. A batch of this
+                    // family's own moved it past what the write was decided over, so the
+                    // caller decides it again (rule 130: a second writer is never papered over).
+                    if self.lock().caught_up_members != before {
+                        return Err(LedgerError::Conflict);
+                    }
                 }
                 Err(error) => return Err(refused(error)),
             }
@@ -435,6 +448,7 @@ impl Seam {
                 claims_applied,
                 claims_unreadable,
                 behind: false,
+                caught_up_members: 0,
                 claims_import,
             }),
             teaching: Mutex::new(Some((teaching, position))),
@@ -511,7 +525,9 @@ impl Seam {
                     held.state
                         .apply(&event)
                         .map_err(|error| LedgerError::Store(error.to_string()))?;
+                    held.caught_up_members += 1;
                 }
+                held.caught_up_members += claims.len() as u64;
                 held.take_claims(
                     batch.range().last,
                     match unreadable_claim {

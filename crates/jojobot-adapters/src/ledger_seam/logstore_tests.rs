@@ -195,18 +195,70 @@ async fn a_write_is_validated_over_the_kind_set_the_state_holds() {
     );
 }
 
-/// **A head that moved under the seam is read up to, and the write commits after it.**
-/// Another appender took the next position: the seam's first append meets a conflict,
-/// reads the tail, seals again at the new head and commits, once.
+/// **A head that another family moved is read up to, and the write commits after it.**
+/// A teaching batch took the next position (the teaching ledger appends beside the seam
+/// through the one log): the seam's first append meets a conflict, reads the tail, seals
+/// again at the new head and commits, once. The State the write was decided over is the
+/// State after the read, because the batch held nothing of this family's.
 #[tokio::test]
-async fn a_head_that_moved_under_the_seam_is_read_up_to_and_the_write_commits() {
+async fn a_head_that_another_family_moved_is_read_up_to_and_the_write_commits() {
+    use jojobot_domain::teaching::events::{RunId as TeachingRun, TeachingEvent};
     kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
 
     let other = SealedBatch::seal(
-        BatchId("another-appender".into()),
+        BatchId("teaching".into()),
+        Position(1),
+        at(1),
+        REPRESENTATION_VERSION,
+        vec![crate::teaching_log::codec::encode(
+            &TeachingEvent::Cleared {
+                run: TeachingRun("marge".into()),
+            },
+        )],
+    )
+    .expect("a batch");
+    log.append(Position(1), &other)
+        .await
+        .expect("the other family commits");
+
+    seam.submit(vec![], creating(&seam, "person:lisa", "badge-2"), at(2))
+        .await
+        .expect("the write reads up to the moved head and commits");
+    assert!(
+        reads
+            .list_entities(None)
+            .await
+            .expect("the State reads")
+            .iter()
+            .any(|entity| entity.id.as_str() == "person:lisa"),
+        "the write is held"
+    );
+    assert_eq!(
+        log.read_from(Position(0), 10)
+            .await
+            .expect("the log reads")
+            .len(),
+        3,
+        "the import, the teaching batch and this write: one append each"
+    );
+}
+
+/// **A head that a batch of this family moved is a conflict, not a retry.** A second
+/// claims writer took the next position, so the write was decided over a State that is
+/// no longer the State: the seam reads up to the head and hands the caller a conflict to
+/// decide again over what it now holds. Nothing of the write is appended.
+#[tokio::test]
+async fn a_head_that_a_claims_batch_moved_is_a_conflict_the_caller_decides_again() {
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let reads = reads_of(&seam);
+
+    let other = SealedBatch::seal(
+        BatchId("another-claims-writer".into()),
         Position(1),
         at(1),
         REPRESENTATION_VERSION,
@@ -218,11 +270,12 @@ async fn a_head_that_moved_under_the_seam_is_read_up_to_and_the_write_commits() 
     .expect("a batch");
     log.append(Position(1), &other)
         .await
-        .expect("the other appender commits");
+        .expect("the other writer commits");
 
-    seam.submit(vec![], creating(&seam, "person:lisa", "badge-2"), at(2))
-        .await
-        .expect("the write reads up to the moved head and commits");
+    let refused = seam
+        .submit(vec![], creating(&seam, "person:lisa", "badge-2"), at(2))
+        .await;
+    assert!(matches!(refused, Err(LedgerError::Conflict)), "{refused:?}");
     let handles: Vec<String> = reads
         .list_entities(None)
         .await
@@ -232,15 +285,71 @@ async fn a_head_that_moved_under_the_seam_is_read_up_to_and_the_write_commits() 
         .collect();
     assert!(
         handles.contains(&"person:bart".to_string())
-            && handles.contains(&"person:lisa".to_string()),
-        "the other appender's write and this one are both held: {handles:?}"
+            && !handles.contains(&"person:lisa".to_string()),
+        "the other writer's batch is held and the refused write is not: {handles:?}"
     );
     assert_eq!(
         log.read_from(Position(0), 10)
             .await
             .expect("the log reads")
             .len(),
-        3,
-        "the import, the other appender's batch and this write: one append each"
+        2,
+        "the import and the other writer's batch: the refused write appended nothing"
+    );
+    seam.submit(vec![], creating(&seam, "person:lisa", "badge-3"), at(3))
+        .await
+        .expect("decided again over the State it now holds, the write commits");
+}
+
+/// **A write the log does not commit changes nothing, and the next write is not blocked.**
+/// The log took the first member of the batch and failed before the rest (the store's
+/// answer is a definite non-commit): the write is refused with a store error, the State
+/// does not hold it, the seam is not behind, the log holds no batch of it, and the same
+/// write sent again commits.
+#[tokio::test]
+async fn a_write_the_log_does_not_commit_changes_nothing_and_the_next_write_commits() {
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let reads = reads_of(&seam);
+
+    log.inject(Fault::BetweenMembers).await;
+    let refused = seam
+        .submit(vec![], creating(&seam, "person:marge", "badge-1"), at(1))
+        .await;
+    assert!(matches!(refused, Err(LedgerError::Store(_))), "{refused:?}");
+    assert!(
+        !seam.behind(),
+        "the outcome is known: nothing was committed"
+    );
+    assert!(
+        reads
+            .list_entities(None)
+            .await
+            .expect("the State reads")
+            .iter()
+            .all(|entity| entity.id.as_str() != "person:marge"),
+        "the State does not hold a write the log did not commit"
+    );
+    assert_eq!(
+        log.read_from(Position(0), 10)
+            .await
+            .expect("the log reads")
+            .len(),
+        1,
+        "the log holds the import alone"
+    );
+
+    seam.submit(vec![], creating(&seam, "person:marge", "badge-1"), at(1))
+        .await
+        .expect("the same write sent again commits");
+    assert!(
+        reads
+            .list_entities(None)
+            .await
+            .expect("the State reads")
+            .iter()
+            .any(|entity| entity.id.as_str() == "person:marge"),
+        "the write is held once the log commits it"
     );
 }
