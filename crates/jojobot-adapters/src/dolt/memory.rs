@@ -846,72 +846,6 @@ impl DoltMemory {
         Ok(found)
     }
 
-    /// **Every pointer-bearing field on a fact, lowered from served (handle)
-    /// form to stored (badge) form, in one pass, unconditionally.**
-    ///
-    /// `read_fact` serves a record under today's handles — `home`,
-    /// `subject`, `derived_from`, `edge`, `refs` and `stands_for` all come
-    /// back resolved. A verb about to write that record back has to reverse
-    /// every one of them before it does, or a field the write did not
-    /// happen to touch is stored as the handle it was served under —
-    /// correct until the pointed-to thing is renamed, and silently wrong
-    /// after. `home` and `subject` are lowered by the caller, from the
-    /// storage key it already resolved; this lowers the rest, the same way,
-    /// from whatever `apply_fact_patch` left in place.
-    ///
-    /// Called unconditionally, right before the row is written, from both
-    /// `update_fact` and `retract` (rule 268) — never behind a check on
-    /// which field a patch touched, because that check is the defect.
-    async fn lower_pointers(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        fact: &mut Fact,
-        key: &EntityId,
-    ) -> Result<(), MemoryError> {
-        fact.home = key.clone();
-        fact.subject = key.clone();
-        if let Some(source) = &fact.derived_from {
-            let resolved = self
-                .resolve(tx, &source.home)
-                .await?
-                .map(|(key, _)| key)
-                .unwrap_or_else(|| source.home.clone());
-            fact.derived_from = Some(FactAddress::new(resolved, source.local.clone()));
-        }
-        if let Some(edge) = &fact.edge {
-            let resolved = self
-                .resolve(tx, &edge.object)
-                .await?
-                .map(|(key, _)| key)
-                .unwrap_or_else(|| edge.object.clone());
-            fact.edge = Some(Edge {
-                shape: edge.shape,
-                object: resolved,
-            });
-        }
-        let mut lowered_refs = Vec::with_capacity(fact.refs.len());
-        for object in &fact.refs {
-            lowered_refs.push(
-                self.resolve(tx, object)
-                    .await?
-                    .map(|(key, _)| key)
-                    .unwrap_or_else(|| object.clone()),
-            );
-        }
-        fact.refs = lowered_refs;
-        let mut lowered_stands_for = Vec::with_capacity(fact.stands_for.len());
-        for named in &fact.stands_for {
-            let resolved = self
-                .resolve(tx, &named.home)
-                .await?
-                .map(|(key, _)| key)
-                .unwrap_or_else(|| named.home.clone());
-            lowered_stands_for.push(FactAddress::new(resolved, named.local.clone()));
-        }
-        fact.stands_for = lowered_stands_for;
-        Ok(())
-    }
-
     /// **Every reference-typed field value, lowered from whatever handle a
     /// caller wrote to the permanent id the store keeps.** Each item was
     /// already checked to exist by the caller of this function, so
@@ -2670,6 +2604,7 @@ impl DoltMemory {
     /// writes of one key cannot come to share a place in its history. A value
     /// of `None` is a clear, and it is stored rather than acted on: nothing is
     /// removed from this table.
+    #[cfg(any(test, feature = "testing"))]
     async fn append_writes(
         &self,
         tx: &mut Transaction<'_, MySql>,
@@ -2780,29 +2715,6 @@ impl DoltMemory {
         Ok(())
     }
 
-    /// **A claim as it is stored, from the claim as it is served.** A merge leaves
-    /// a folded thing's claims under the key and the id they were made under and
-    /// the survivor serves them under ids of its own, so a write of a served claim
-    /// has to land at the stored address or it starts a second claim at one
-    /// served address. A claim that is stored where it is served comes back as it
-    /// was given.
-    async fn as_stored(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        fact: &Fact,
-    ) -> Result<Fact, MemoryError> {
-        let served = FactAddress::new(fact.home.clone(), fact.id.clone());
-        Ok(match self.stored_address_of(tx, &served).await? {
-            Some(at) if at != served => Fact {
-                subject: at.home.clone(),
-                home: at.home,
-                id: at.local,
-                ..fact.clone()
-            },
-            _ => fact.clone(),
-        })
-    }
-
     /// Write one whole fact — the row and the references under it — replacing
     /// whatever was there under the same address.
     ///
@@ -2819,6 +2731,7 @@ impl DoltMemory {
     /// **One writer for every verb that produces a fact**, so a capture, an
     /// edit and a retraction cannot come to write a record three different
     /// ways.
+    #[cfg(any(test, feature = "testing"))]
     async fn write_fact(
         &self,
         tx: &mut Transaction<'_, MySql>,
@@ -2939,6 +2852,7 @@ impl DoltMemory {
     /// last April and corrected in September has one of the first and two of
     /// the second, and a row copying the claim's would report both corrections
     /// at one instant.
+    #[cfg(any(test, feature = "testing"))]
     async fn append_fact_write(
         tx: &mut Transaction<'_, MySql>,
         fact: &Fact,
@@ -3036,6 +2950,7 @@ impl DoltMemory {
     }
 
     /// **The next `count` ids free on a thing**, in order.
+    #[cfg(any(test, feature = "testing"))]
     async fn mint_many(
         tx: &mut Transaction<'_, MySql>,
         home: &EntityId,

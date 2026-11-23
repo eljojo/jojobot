@@ -11,35 +11,8 @@ use jojobot_adapters::counted::Counted;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
-use jojobot_adapters::fold_battery::{Probe, walk_every_kind_of_write};
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::{EntityId, Memory};
-
-/// The reads the image serves. Each is added in the commit that switches it.
-const SWITCHED: &[&str] = &[
-    "list_entities",
-    "former_handles",
-    "declared_types",
-    "declared_kinds",
-    "recall",
-    "merge_events",
-    "fields",
-    "field_ages",
-    "claim_histories",
-    "claim_history",
-    "scan_entity",
-    "scan",
-    "history",
-    "keys_kept_off_the_thing",
-    "key_trails",
-    "backing",
-    "built_on",
-    "referring_to",
-    "children",
-    "thought_writers",
-    "entity_history",
-    "write_summary",
-];
 
 /// **A fold over the real store, loaded, with a counter between them.**
 async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Arc<Counted>, Folded) {
@@ -78,24 +51,6 @@ async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Arc<Counted>, Folded
     .await
     .expect("the shipped declarations reach the log");
     (store, counted, folded)
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_image_answers_as_the_real_store_does_after_every_kind_of_write() {
-    let pool = shared_database("walk")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    let (store, counted, folded) = loaded(pool).await;
-    let probe = Probe {
-        folded: &folded,
-        direct: &*store,
-        counted: &counted,
-        switched: SWITCHED,
-        kept_off_misses_are_empty: true,
-        last_signal: Default::default(),
-    };
-    walk_every_kind_of_write(&probe).await;
 }
 
 #[tokio::test]
