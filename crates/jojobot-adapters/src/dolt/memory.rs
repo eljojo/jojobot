@@ -1349,10 +1349,12 @@ impl DoltMemory {
         ),
         MemoryError,
     > {
-        if self.claims_seam().is_err() {
-            return Err(merge_needs_the_writer_seam());
-        }
-        let seam = self.open_claims_seam().await?;
+        // The ledgers open on the first transaction a writer job begins, so the seam
+        // is asked for by opening it; a store with no writer has none to open.
+        drop(self.pool.begin().await.map_err(store)?);
+        let seam = self
+            .claims_seam()
+            .map_err(|_| merge_needs_the_writer_seam())?;
         seam.settle()
             .await
             .map_err(|e| MemoryError::Store(e.to_string()))?;

@@ -65,16 +65,21 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
             .expect("not blocked");
     }
 
-    // The same database, a store that has read nothing, one connection.
-    let cold = DoltMemory::open(
-        server
-            .database_with("kindscold", 1)
-            .await
-            .expect("a pool of one connection"),
-    );
+    // The first writer lets go of the log before the second takes it.
+    drop(warm);
+    // The same database, a store that has read nothing, one connection, and the
+    // writer the merge is decided over.
+    let cold = server
+        .database_with("kindscold", 1)
+        .await
+        .expect("a pool of one connection");
+    let writer = jojobot_adapters::fold::Folded::new(std::sync::Arc::new(
+        DoltMemory::open(cold).journaled(),
+    ));
+    writer.rebuild().await.expect("the image fills");
     let merged = tokio::time::timeout(
-        Duration::from_secs(30),
-        cold.seed_merge(
+        Duration::from_secs(60),
+        writer.merge(
             &homer,
             &marge,
             Some("filed twice"),
@@ -85,7 +90,8 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
     )
     .await
     .expect("a cold merge on one connection finishes");
-    merged.expect("the fold lands");
+    let merged = merged.expect("the fold lands");
+    assert_eq!(merged.folded, homer, "the duplicate is the folded side");
     server.stop().await;
 }
 
