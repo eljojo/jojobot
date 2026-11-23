@@ -206,8 +206,8 @@ async fn main() -> anyhow::Result<()> {
         "{}/.well-known/oauth-protected-resource",
         origin_of(&config.resource)
     );
-    let (notes_memory, notes_reads, notes_mailboxes, notes_clock) = (
-        booted.memory.clone(),
+    let (notes_writes, notes_reads, notes_mailboxes, notes_clock) = (
+        booted.writes.clone(),
         booted.reads.clone(),
         booted.mailboxes.clone(),
         booted.clock,
@@ -240,6 +240,7 @@ async fn main() -> anyhow::Result<()> {
         validator,
         metadata_url,
         memory: booted.memory,
+        writes: booted.writes,
         reads: booted.reads,
         search: booted.search,
         mailboxes: booted.mailboxes,
@@ -329,7 +330,7 @@ async fn main() -> anyhow::Result<()> {
     // the next start sends what is still unsent.
     let notes = tokio::spawn(async move {
         jojobot_mcp::release_notes::send_unsent_notes(
-            &notes_memory,
+            &notes_writes,
             &notes_reads,
             &notes_mailboxes,
             &notes_clock,

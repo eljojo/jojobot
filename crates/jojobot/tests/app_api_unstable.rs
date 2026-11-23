@@ -86,6 +86,7 @@ async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
         reads: jojobot_domain::memory::testing::reads_of(memory.as_ref()),
         memory: memory.clone(),
+        writes: jojobot_domain::log::claims::Writes::over(memory.clone()),
         search,
         mailboxes: mailboxes.clone(),
         sessions: sessions.clone(),
@@ -98,8 +99,8 @@ async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
         apps: Apps::new(apps),
         metrics: None,
     };
-    jojobot_mcp::seed::ensure_default_identity(&state.memory, &state.reads, &state.mailboxes).await;
-    let _ = jojobot_mcp::seed::ensure_shipped_types(&state.memory).await;
+    jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads, &state.mailboxes).await;
+    let _ = jojobot_mcp::seed::ensure_shipped_types(&state.writes).await;
     let _ = jojobot_mcp::seed::ensure_kinds(&state.memory).await;
     for (handle, name) in [
         ("role:alpha", "Alpha"),

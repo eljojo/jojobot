@@ -2595,9 +2595,11 @@ mod tests {
         crate::seed::ensure_kinds(&(memory.clone() as Arc<dyn Memory>))
             .await
             .expect("the build's kinds are written");
-        crate::seed::ensure_shipped_types(&(memory.clone() as Arc<dyn Memory>))
-            .await
-            .expect("the build's shipped types are written");
+        crate::seed::ensure_shipped_types(&jojobot_domain::log::claims::Writes::over(
+            memory.clone() as Arc<dyn Memory>,
+        ))
+        .await
+        .expect("the build's shipped types are written");
         let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let jojobot = Jojobot::new(
             memory,

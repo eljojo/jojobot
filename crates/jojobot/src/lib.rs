@@ -54,6 +54,8 @@ pub struct AppState {
     /// The Memory port backing the `capture`/`recall` tools. Always the real
     /// adapter (possibly unconfigured) — no toy store ships.
     pub memory: Arc<dyn Memory>,
+    /// **The writes of memory**, through the one handle over the same port.
+    pub writes: jojobot_domain::log::claims::Writes,
     /// **The reads of memory**, answered from the claims State of the one writer.
     pub reads: jojobot_domain::log::claims::Reads,
     /// The retrieval port backing `search` — the projection over the same store.

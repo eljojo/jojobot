@@ -71,6 +71,7 @@ async fn serve_counting(apps: Vec<AppPrincipal>, auth_on: bool, counting: bool) 
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
         reads: jojobot_domain::memory::testing::reads_of(memory.as_ref()),
         memory: memory.clone(),
+        writes: jojobot_domain::log::claims::Writes::over(memory.clone()),
         search,
         mailboxes,
         sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
@@ -83,8 +84,8 @@ async fn serve_counting(apps: Vec<AppPrincipal>, auth_on: bool, counting: bool) 
         apps: Apps::new(apps),
         metrics: counting.then(|| Arc::new(jojobot::metrics::Metrics::new())),
     };
-    jojobot_mcp::seed::ensure_default_identity(&state.memory, &state.reads, &state.mailboxes).await;
-    let _ = jojobot_mcp::seed::ensure_shipped_types(&state.memory).await;
+    jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads, &state.mailboxes).await;
+    let _ = jojobot_mcp::seed::ensure_shipped_types(&state.writes).await;
     let _ = jojobot_mcp::seed::ensure_kinds(&state.memory).await;
     memory
         .add_entity(NewEntity::new(

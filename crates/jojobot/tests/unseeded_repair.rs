@@ -37,7 +37,7 @@ async fn the_never_loaded_refusal_does_not_send_the_caller_back_into_the_same_ca
     let state = app_state::app_state(addr, &indexed);
     // The store is fine and the set is not loaded — what `main` tolerates when
     // the store was unreachable at startup, and serves anyway.
-    jojobot_mcp::seed::ensure_default_identity(&state.memory, &state.reads, &state.mailboxes).await;
+    jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads, &state.mailboxes).await;
 
     let ct = CancellationToken::new();
     let app = build_app(state, ct.child_token());

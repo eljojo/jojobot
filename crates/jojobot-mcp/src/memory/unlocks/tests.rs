@@ -410,7 +410,7 @@ async fn every_write_that_sets_keys_carries_the_block() {
 async fn a_type_of_computed_keys_is_not_offered_but_a_completable_one_is() {
     let jojobot = handler();
     told_the_first_contact(&jojobot).await;
-    crate::seed::ensure_shipped_types(&jojobot.memory)
+    crate::seed::ensure_shipped_types(&jojobot.writes)
         .await
         .expect("the shipped types declare");
     declare_journey(&jojobot).await;

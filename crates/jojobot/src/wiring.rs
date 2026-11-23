@@ -347,6 +347,8 @@ pub struct Booted {
     pub store: Dolt,
     /// What `AppState.memory` is.
     pub memory: Arc<dyn Memory>,
+    /// What `AppState.writes` is.
+    pub writes: jojobot_domain::log::claims::Writes,
     /// What `AppState.reads` is: the fold's reads of the writer's State.
     pub reads: jojobot_domain::log::claims::Reads,
     /// What `AppState.search` is.
@@ -935,7 +937,7 @@ pub async fn boot_store_observed(
         "startup-passes",
         run_startup_passes(
             &sessions,
-            &indexed.memory(),
+            &jojobot_domain::log::claims::Writes::over(indexed.memory()),
             &folded.reads(),
             &mailboxes,
             &clock,
@@ -986,6 +988,7 @@ pub async fn boot_store_observed(
         served: bare_memory,
         store,
         memory: indexed.memory(),
+        writes: jojobot_domain::log::claims::Writes::over(indexed.memory()),
         reads: folded.reads(),
         search,
         mailboxes,
@@ -1027,12 +1030,11 @@ pub fn require_journaled(store: &DoltMemory) -> anyhow::Result<()> {
 /// the pool, and the kinds, which the store opens with.
 pub async fn run_startup_passes(
     sessions: &Arc<dyn Sessions>,
-    memory: &Arc<dyn Memory>,
+    writes: &jojobot_domain::log::claims::Writes,
     reads: &jojobot_domain::log::claims::Reads,
     mailboxes: &Arc<dyn Mailboxes>,
     clock: &Clock,
 ) -> Arc<jojobot_mcp::sid::SessionRegistry> {
-    let seed_memory = memory.clone();
     // **The handle registry, filled from the board before anything is served.**
     // Eagerly rather than on first miss: a lazy rebuild would hand the first
     // caller after a restart a different answer from the second, and that is the
@@ -1108,7 +1110,7 @@ pub async fn run_startup_passes(
     // write gate shippable at all: an identity IS a bot, so a server with none
     // could never create the first one through its own surface.
     for (bot, seeded) in
-        jojobot_mcp::seed::ensure_shipped_identities(&seed_memory, reads, mailboxes, clock).await
+        jojobot_mcp::seed::ensure_shipped_identities(writes, reads, mailboxes, clock).await
     {
         match seeded {
             jojobot_mcp::seed::Seeded::Created => {
@@ -1133,7 +1135,7 @@ pub async fn run_startup_passes(
     // the zone and every setting the instance holds are keys on it, so a first
     // write onto it must not need a step that only makes it. Created only when
     // no row exists: an instance that already holds one is left as it is.
-    match jojobot_mcp::seed::ensure_instance_record(&seed_memory, reads).await {
+    match jojobot_mcp::seed::ensure_instance_record(writes, reads).await {
         jojobot_mcp::seed::Seeded::Created => {
             tracing::info!(
                 record = jojobot_domain::memory::INSTANCE_RECORD,
@@ -1153,7 +1155,7 @@ pub async fn run_startup_passes(
     // unconditionally: a shipped name is closed to callers, so the only
     // declaration this replaces is a previous build's, and that is how a key
     // this build added reaches an instance that is already running.
-    match jojobot_mcp::seed::ensure_shipped_types(&seed_memory).await {
+    match jojobot_mcp::seed::ensure_shipped_types(writes).await {
         Ok(types) => tracing::info!(types, "declared the types this build ships"),
         Err(e) => tracing::warn!(
             error = %e,

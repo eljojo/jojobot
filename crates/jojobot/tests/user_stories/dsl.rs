@@ -1080,7 +1080,7 @@ impl Story {
         let seed_memory: Arc<dyn jojobot_domain::memory::Memory> = indexed_for_seed.memory();
         let registry = jojobot::wiring::run_startup_passes(
             &sessions_mentioned,
-            &seed_memory,
+            &jojobot_domain::log::claims::Writes::over(seed_memory.clone()),
             &jojobot_domain::memory::testing::reads_of(seed_memory.as_ref()),
             &boxes_for_seed,
             &clock,
@@ -1091,7 +1091,7 @@ impl Story {
         // waits, which leaves every box as a started binary leaves it a moment
         // later.
         jojobot_mcp::release_notes::send_unsent_notes(
-            &seed_memory,
+            &jojobot_domain::log::claims::Writes::over(seed_memory.clone()),
             &jojobot_domain::memory::testing::reads_of(seed_memory.as_ref()),
             &boxes_for_seed,
             &clock,
@@ -1133,6 +1133,7 @@ impl Story {
             metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
             reads: jojobot_domain::memory::testing::reads_of(indexed.memory().as_ref()),
             memory: indexed.memory(),
+            writes: jojobot_domain::log::claims::Writes::over(indexed.memory()),
             search,
             mailboxes: boxes,
             sessions: sessions_mentioned,

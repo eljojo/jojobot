@@ -572,7 +572,7 @@ pub async fn spawn_jojobot_clocked(
     let registry = if board.filled {
         jojobot::wiring::run_startup_passes(
             &(board.sessions.clone() as Arc<dyn Sessions>),
-            &indexed.memory(),
+            &jojobot_domain::log::claims::Writes::over(indexed.memory()),
             &jojobot_domain::memory::testing::reads_of(indexed.memory().as_ref()),
             &(board.mailboxes.clone() as Arc<dyn Mailboxes>),
             &clock,
@@ -606,6 +606,7 @@ pub async fn spawn_jojobot_clocked(
             )
         },
         memory: served.clone(),
+        writes: jojobot_domain::log::claims::Writes::over(served.clone()),
         search,
         mailboxes: board.mailboxes.clone() as Arc<dyn Mailboxes>,
         sessions: board.sessions.clone() as Arc<dyn Sessions>,

@@ -195,7 +195,7 @@ pub async fn deploy_event(
     let frame = jojobot_mcp::orientation::instance_zone::unzoned_frame(&state.reads).await;
     let today = state.clock.today_in(&frame);
     let event = write.into_event(RECORD_DEPLOY_EVENT, received_at, today);
-    match state.memory.record_app_event(event).await {
+    match state.writes.record_app_event(event).await {
         Ok(AppOutcome::Landed(landed)) => match *landed {
             Guarded::Written((entity, fact)) => {
                 tracing::info!(app = %app.id, outcome = "recorded", "app write landed");

@@ -136,6 +136,7 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
         reads: jojobot_domain::memory::testing::reads_of(indexed.memory().as_ref()),
         memory: indexed.memory(),
+        writes: jojobot_domain::log::claims::Writes::over(indexed.memory()),
         search,
         mailboxes: mailboxes.clone() as Arc<dyn Mailboxes>,
         sessions: Arc::new(InMemorySessions::new()) as Arc<dyn Sessions>,

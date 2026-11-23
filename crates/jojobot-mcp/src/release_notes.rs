@@ -20,12 +20,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;
-use jojobot_domain::log::claims::Reads;
+use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::mailbox::{Guarded, Mailboxes, NewMessage};
 use jojobot_domain::memory::capacity::{ENGINE_RECORD, RELEASE_NOTES_RECORD};
 use jojobot_domain::memory::review;
 use jojobot_domain::memory::{
-    EntityId, EntityKind, FactPatch, FactStatus, Memory, MemoryError, NewFact, RELEASE_NOTES_TOLD,
+    EntityId, EntityKind, FactPatch, FactStatus, MemoryError, NewFact, RELEASE_NOTES_TOLD,
     REPORTS_TO,
 };
 
@@ -488,7 +488,7 @@ fn told(ledger: Option<&BTreeSet<String>>, mailed: Option<&BTreeSet<String>>) ->
 /// rules (see [`RELEASE_NOTES_RECORD`]). A ledger that already says this writes
 /// nothing.
 pub(crate) async fn record_told(
-    memory: &Arc<dyn Memory>,
+    writes: &Writes,
     reads: &Reads,
     bot: &EntityId,
     told: &BTreeSet<String>,
@@ -500,7 +500,7 @@ pub(crate) async fn record_told(
     });
     match standing {
         Some(record) if record.fields.get(RELEASE_NOTES_TOLD) == Some(&value) => Ok(()),
-        Some(record) => memory
+        Some(record) => writes
             .update_fact(
                 &record.address(),
                 FactPatch {
@@ -512,7 +512,7 @@ pub(crate) async fn record_told(
             )
             .await
             .map(|_| ()),
-        None => memory
+        None => writes
             .capture(ledger_record(bot, told, day))
             .await
             .map(|_| ()),
@@ -551,12 +551,12 @@ pub(crate) fn ledger_record(
 /// The binary spawns it once the listener is open, and the story harness calls it
 /// when it serves.
 pub async fn send_unsent_notes(
-    memory: &Arc<dyn Memory>,
+    writes: &Writes,
     reads: &Reads,
     mailboxes: &Arc<dyn Mailboxes>,
     clock: &Clock,
 ) {
-    send_from(SHIPPED, memory, reads, mailboxes, clock).await;
+    send_from(SHIPPED, writes, reads, mailboxes, clock).await;
     // **The pass ends with a line of its own**, so a caller that reads the log can
     // tell the notes are in the boxes and the ledgers are written.
     tracing::info!("release notes pass finished");
@@ -568,21 +568,21 @@ pub async fn send_unsent_notes(
 /// store with the job of the engine's writes.
 pub(crate) async fn send_from(
     source: &[(&str, &str)],
-    memory: &Arc<dyn Memory>,
+    writes: &Writes,
     reads: &Reads,
     mailboxes: &Arc<dyn Mailboxes>,
     clock: &Clock,
 ) {
     jojobot_domain::log::claims::job::within(
         crate::memory::capture_job::engine_capture_job(clock),
-        send_each(source, memory, reads, mailboxes, clock),
+        send_each(source, writes, reads, mailboxes, clock),
     )
     .await;
 }
 
 async fn send_each(
     source: &[(&str, &str)],
-    memory: &Arc<dyn Memory>,
+    writes: &Writes,
     reads: &Reads,
     mailboxes: &Arc<dyn Mailboxes>,
     clock: &Clock,
@@ -645,7 +645,7 @@ async fn send_each(
             .collect();
         unsent.sort_by_key(|note| !note.narrows);
         if unsent.is_empty() {
-            keep_ledger(memory, reads, &bot.id, ledger.as_ref(), &told, day).await;
+            keep_ledger(writes, reads, &bot.id, ledger.as_ref(), &told, day).await;
             continue;
         }
         let manager = fields.get(REPORTS_TO).cloned();
@@ -712,7 +712,7 @@ async fn send_each(
                 }
             }
         }
-        keep_ledger(memory, reads, &bot.id, ledger.as_ref(), &told, day).await;
+        keep_ledger(writes, reads, &bot.id, ledger.as_ref(), &told, day).await;
     }
 }
 
@@ -720,7 +720,7 @@ async fn send_each(
 /// warns: the notes it would record are in the box, and the next start seeds
 /// from them again.
 async fn keep_ledger(
-    memory: &Arc<dyn Memory>,
+    writes: &Writes,
     reads: &Reads,
     bot: &EntityId,
     held: Option<&BTreeSet<String>>,
@@ -731,7 +731,7 @@ async fn keep_ledger(
     if held == Some(told) || (held.is_none() && told.is_empty()) {
         return;
     }
-    if let Err(e) = record_told(memory, reads, bot, told, day).await {
+    if let Err(e) = record_told(writes, reads, bot, told, day).await {
         tracing::warn!(bot = %bot, error = %e, "the release notes a bot was told were not recorded");
     }
 }
@@ -742,11 +742,16 @@ mod tests {
     use jojobot_domain::mailbox::testing::InMemoryMailboxes;
     use jojobot_domain::mailbox::{MailboxName, Message};
     use jojobot_domain::memory::testing::InMemoryMemory;
-    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
 
     const ONE: &str = "title: Homer's list can be ticked\nfor: roles whose steps live in prose\nreach_for_it_when: you keep ordered steps as prose\nmiss: Ticks stay unmarked.\n\n## What you can now do\n\nTick an entry.\n\n## Example\n\nHomer ticks the tent.\n\n## What to do\n\nUpdate your process.";
     const TWO: &str = "title: Marge reads her own history\nfor: roles that want their own past\nreach_for_it_when: you cannot find the runs you made\nmiss: History goes unread.\n\n## What you can now do\n\nRead a run.\n\n## Example\n\nMarge reads run one.\n\n## What to do\n\nAsk your manager.";
     const THREE: &str = "title: Bart sends a note\nfor: every bot\nreach_for_it_when: you send a note nobody reads\nmiss: Notes go unsent.\n\n## What you can now do\n\nSend it.\n\n## Example\n\nBart sends it.\n\n## What to do\n\nRead it.";
+
+    /// The handle a pass writes through, over the port the case holds.
+    fn writes_for(memory: &Arc<dyn Memory>) -> Writes {
+        Writes::over(memory.clone())
+    }
 
     /// The reads a pass makes, over the State the store lends.
     fn reads_for(memory: &Arc<dyn Memory>) -> Reads {
@@ -798,7 +803,7 @@ mod tests {
     ) {
         send_from(
             notes,
-            memory,
+            &writes_for(memory),
             &reads_for(memory),
             mailboxes,
             &Clock::default(),
@@ -827,7 +832,7 @@ mod tests {
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let told: BTreeSet<String> = ["tick".to_string()].into();
         record_told(
-            &memory,
+            &writes_for(&memory),
             &reads_for(&memory),
             &homer,
             &told,
@@ -864,7 +869,7 @@ mod tests {
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let told: BTreeSet<String> = ["tick".to_string()].into();
         record_told(
-            &memory,
+            &writes_for(&memory),
             &reads_for(&memory),
             &homer,
             &told,
@@ -1344,7 +1349,14 @@ mod tests {
         reads: &Reads,
         mailboxes: &Arc<dyn Mailboxes>,
     ) {
-        send_from(notes, memory, reads, mailboxes, &Clock::default()).await;
+        send_from(
+            notes,
+            &writes_for(memory),
+            reads,
+            mailboxes,
+            &Clock::default(),
+        )
+        .await;
     }
 
     /// **Reads that fail the one read numbered `failing`**, the closed gate of one read (counting from the first the

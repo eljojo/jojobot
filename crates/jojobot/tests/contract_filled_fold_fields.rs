@@ -191,7 +191,7 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
     let state = support::app_state::app_state(addr, &indexed);
     jojobot::wiring::run_startup_passes(
         &state.sessions,
-        &state.memory,
+        &state.writes,
         &state.reads,
         &state.mailboxes,
         &state.clock,
