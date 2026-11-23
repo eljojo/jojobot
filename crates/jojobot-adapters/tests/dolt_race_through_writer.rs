@@ -136,8 +136,8 @@ async fn the_race() {
         matches!(loser, MemoryError::OverCapacity { .. }),
         "the loser is told the thread is full, not to retry: {loser:?}"
     );
-    let live = door
-        .inner
+    // Read from the claims State, which the writes decided, and not from the rows.
+    let live = served
         .recall(&thread)
         .await
         .expect("recall ok")
