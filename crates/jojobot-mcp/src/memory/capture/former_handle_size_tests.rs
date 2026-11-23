@@ -197,6 +197,7 @@ async fn a_claim_is_measured_from_the_state_as_the_store_measures_it() {
         let room = jojobot
             .room_for_records(&id)
             .await
+            .expect("the read answers")
             .expect("the thing is measurable");
         let (size, room_for_one) = jojobot.record_size_and_room(&room, &new, 1);
         let measured =
@@ -301,5 +302,156 @@ async fn a_claim_for_a_thing_the_state_cannot_read_is_not_waved_through() {
     assert!(
         matches!(refused, Some(MemoryError::StoredDamage { .. })),
         "the guard did not refuse over a thing it could not read: {refused:?}"
+    );
+}
+
+/// **A read the State does not serve does not refuse a write; an outage does.** A
+/// `StateDeclines` says this read does not serve this thing (a mention of a member of a
+/// merged or archived collection, a merged chain), as the port always could; the size
+/// guards of a claim, an edit and a relabelling let such a write pass. The same guards
+/// refuse over an outage (`Store`), with its own error.
+#[tokio::test]
+async fn a_read_the_state_does_not_serve_passes_the_size_guards_and_an_outage_refuses() {
+    let jojobot = handler();
+    ensure(&jojobot, "person:milhouse").await;
+    let said = capture_ok(&jojobot, capture_args("person:milhouse", "plays chess")).await;
+    let address = FactAddress::new(
+        EntityId("person:milhouse".into()),
+        jojobot_domain::memory::FactId(
+            address_of(&said)
+                .rsplit('#')
+                .next()
+                .unwrap_or_default()
+                .into(),
+        ),
+    );
+    let reads_over = |error: MemoryError| {
+        jojobot
+            .clone()
+            .with_reads(jojobot_domain::log::claims::Reads::new(
+                jojobot
+                    .reads
+                    .claims_lender()
+                    .expect("the fake lends a State"),
+                std::sync::Arc::new(move || Err(error.clone())),
+            ))
+    };
+    let huge = "x".repeat(jojobot_domain::text::ANSWER_CEILING + 64);
+    let new = jojobot_domain::memory::NewFact::about(
+        EntityId("person:milhouse".into()),
+        huge.clone(),
+        jiff::civil::date(2026, 11, 7),
+    );
+    let edit = jojobot_domain::memory::FactPatch {
+        content: Some(huge.clone()),
+        ..Default::default()
+    };
+    let relabel = jojobot_domain::memory::EntityPatch {
+        name: Some(huge),
+        ..Default::default()
+    };
+    let milhouse = EntityId("person:milhouse".into());
+
+    let declining = reads_over(MemoryError::StateDeclines(
+        "a numbered address through a merged or archived collection".into(),
+    ));
+    assert!(
+        declining
+            .refuses_a_new_claim_too_big_to_read(&new, None)
+            .await
+            .is_none(),
+        "a read the State does not serve refused a new claim"
+    );
+    assert!(
+        declining
+            .refuses_an_edit_too_big_to_read(&address, &edit)
+            .await
+            .is_none(),
+        "a read the State does not serve refused an edit"
+    );
+    assert!(
+        declining
+            .refuses_a_relabelling_too_big_to_read(&milhouse, &relabel)
+            .await
+            .is_none(),
+        "a read the State does not serve refused a relabelling"
+    );
+
+    let down = reads_over(MemoryError::Store("the rail is uncertain".into()));
+    assert!(
+        matches!(
+            down.refuses_a_new_claim_too_big_to_read(&new, None).await,
+            Some(MemoryError::Store(_))
+        ),
+        "an outage did not refuse a new claim"
+    );
+    assert!(
+        matches!(
+            down.refuses_an_edit_too_big_to_read(&address, &edit).await,
+            Some(MemoryError::Store(_))
+        ),
+        "an outage did not refuse an edit"
+    );
+}
+
+/// **Merging a duplicate that is already folded away reaches the merge's own refusal**,
+/// as it did before the size guard read through the Reads handle: the answer is the
+/// blocked body that says the duplicate is gone, not a store error from a guard.
+#[tokio::test]
+async fn a_merge_of_an_already_folded_duplicate_answers_the_merges_own_refusal() {
+    let jojobot = handler();
+    ensure(&jojobot, "person:nelson").await;
+    ensure(&jojobot, "person:milhouse").await;
+    let merge = || {
+        jojobot.merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
+            request_id: None,
+            duplicate: "person:nelson".into(),
+            survivor: "person:milhouse".into(),
+            reason: None,
+            recorded_at: None,
+            sid: Some(TEST_SID.into()),
+        }))
+    };
+    let first = json_of(&merge().await.expect("the first merge answers"));
+    assert_ne!(first["status"], "blocked", "{first}");
+    let again = json_of(
+        &merge()
+            .await
+            .expect("a folded duplicate is an answer, not a protocol failure"),
+    );
+    assert_eq!(again["status"], "blocked", "{again}");
+    assert_eq!(again["attempted"], "person:nelson", "{again}");
+}
+
+/// **The room of a thing a document is put on follows the same two answers**: an
+/// outage is the error the put refuses with, and a read the State does not serve
+/// leaves the sections unsplit, as before.
+#[tokio::test]
+async fn the_room_for_a_documents_sections_refuses_over_an_outage_and_passes_an_unserved_read() {
+    let jojobot = handler();
+    ensure(&jojobot, "document:homer").await;
+    let id = EntityId("document:homer".into());
+    let reads_over = |error: MemoryError| {
+        jojobot
+            .clone()
+            .with_reads(jojobot_domain::log::claims::Reads::new(
+                jojobot
+                    .reads
+                    .claims_lender()
+                    .expect("the fake lends a State"),
+                std::sync::Arc::new(move || Err(error.clone())),
+            ))
+    };
+    let down = reads_over(MemoryError::Store("the rail is uncertain".into()));
+    assert!(
+        matches!(down.room_for_records(&id).await, Err(MemoryError::Store(_))),
+        "an outage left the room unmeasured"
+    );
+    let declining = reads_over(MemoryError::StateDeclines(
+        "a numbered address through a merged or archived collection".into(),
+    ));
+    assert!(
+        matches!(declining.room_for_records(&id).await, Ok(None)),
+        "a read the State does not serve refused the room"
     );
 }

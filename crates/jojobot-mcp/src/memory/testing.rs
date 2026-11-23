@@ -568,6 +568,19 @@ pub(crate) fn healthy_and_blind_at(reads: usize) -> (Jojobot, Jojobot) {
     (healthy, blind.with_reads(gated))
 }
 
+/// **Two handlers over one store, the second's writes landing while the fold behind
+/// them never confirms**: the first writes as a store does. They share the mail, the
+/// sessions, the teachings and the registry, so what the first taught a session the
+/// second does not teach again.
+pub(crate) fn healthy_and_fold_behind() -> (Jojobot, Jojobot) {
+    let memory = Arc::new(InMemoryMemory::booted());
+    let pair = pair_of_handlers();
+    (
+        pair(memory.clone()),
+        pair(Arc::new(FoldBehindMemory(memory))),
+    )
+}
+
 /// [`healthy_and_down`] over the records the build supplies, its views among
 /// them, as [`crate::harness::handler_shipped`] reads them.
 pub(crate) fn healthy_and_down_shipped(down: Down) -> (Jojobot, Jojobot) {

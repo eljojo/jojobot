@@ -12,7 +12,6 @@
 //! envelope, the first-read teaching, and the record rendered at its widest.
 
 use super::*;
-use crate::memory::declined::is_a_failed_read;
 use crate::memory::recall::record_room;
 use crate::orientation::floor::{prospective_fact, widest_stamp};
 use jojobot_domain::memory::{
@@ -161,12 +160,18 @@ impl Jojobot {
     }
 
     /// **A thing read once, so that many records can be asked whether they pass.**
-    /// `None` when the thing or the store cannot be read: a thing this cannot
-    /// measure is not known to be over, so every record passes it, as in
-    /// [`Jojobot::refuses_a_claim_too_big_to_read`].
-    pub(crate) async fn room_for_records(&self, subject: &EntityId) -> Option<RecordRoom> {
-        let (entity, folded) = self.thing_as_read(subject, None).await.ok()??;
-        Some(RecordRoom { entity, folded })
+    /// `Ok(None)` when the thing is nobody's or its read is one the State does not
+    /// serve: a thing this cannot measure is not known to be over, so every record
+    /// passes it, as in [`Jojobot::refuses_a_claim_too_big_to_read`]. `Err` is a read
+    /// that failed (an outage or stored damage), which the caller refuses with.
+    pub(crate) async fn room_for_records(
+        &self,
+        subject: &EntityId,
+    ) -> Result<Option<RecordRoom>, MemoryError> {
+        Ok(self
+            .thing_as_read(subject, None)
+            .await?
+            .map(|(entity, folded)| RecordRoom { entity, folded }))
     }
 
     /// **Whether a record about to be created passes the write guard** beside
@@ -222,16 +227,19 @@ impl Jojobot {
     }
 
     /// **The records of a thing, for a guard that refuses.** `Err(None)` is a thing
-    /// nobody holds, which no guard refuses; `Err(Some(_))` is a read that failed,
-    /// which is the refusal.
+    /// this cannot measure, which no guard refuses; `Err(Some(_))` is a read that
+    /// failed, which is the refusal. See [`refuses_on`].
     async fn recall_for_a_refusal(
         &self,
         subject: &EntityId,
     ) -> Result<Vec<Fact>, Option<MemoryError>> {
         match self.reads.recall(subject).await {
             Ok(held) => Ok(held),
-            Err(failed) if is_a_failed_read(&failed) => Err(Some(failed)),
-            Err(_) => Err(None),
+            Err(failed) if refuses_on(&failed) => Err(Some(failed)),
+            Err(unserved) => {
+                passes_unmeasured(subject, &unserved);
+                Err(None)
+            }
         }
     }
 
@@ -277,9 +285,10 @@ impl Jojobot {
             return Ok(Some((entity.clone(), Fold::new())));
         }
         let missed = |e: MemoryError| {
-            if is_a_failed_read(&e) {
+            if refuses_on(&e) {
                 Err(e)
             } else {
+                passes_unmeasured(id, &e);
                 Ok(None)
             }
         };
@@ -628,6 +637,30 @@ pub fn stored_records_over_the_ceiling(
         }
     }
     found
+}
+
+/// **Which failed reads refuse a write whose size they could not measure.** An
+/// outage and stored damage do: the thing may be over, and nothing says it is not
+/// (rule 130). A read the State does not serve (`StateDeclines`) is not one: it says
+/// this read does not serve this thing, as the port always could, so the thing is one
+/// this cannot measure and the write passes as it did.
+fn refuses_on(error: &MemoryError) -> bool {
+    matches!(
+        error,
+        MemoryError::Store(_) | MemoryError::StoredDamage { .. }
+    )
+}
+
+/// **A read that did not refuse and did not find the thing is logged**, unless the
+/// thing is simply nobody's.
+fn passes_unmeasured(thing: &EntityId, error: &MemoryError) {
+    if !matches!(error, MemoryError::UnknownEntity { .. }) {
+        tracing::warn!(
+            error = %error,
+            %thing,
+            "a size guard could not measure a thing and let the write pass",
+        );
+    }
 }
 
 #[cfg(test)]

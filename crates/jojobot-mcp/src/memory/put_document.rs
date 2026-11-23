@@ -282,7 +282,10 @@ impl Jojobot {
             }
         };
 
-        let room = self.room_for_records(&subject).await;
+        let room = match self.room_for_records(&subject).await {
+            Ok(room) => room,
+            Err(failed) => return memory_declined("put_document", failed),
+        };
         let ordinal = held.len() + markdown.len().min(99_999);
         let widest = "z".repeat(WIDEST_ORDER_KEY);
         let record_of = |section: &Section, order: &str| {
