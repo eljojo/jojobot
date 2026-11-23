@@ -129,6 +129,9 @@ pub(crate) const POSSIBLE_SUBJECT_NOTE: &str = "possible_subject_note";
 /// **The note that a key did not reach a thing the claim names**: not made, since
 /// the listing or the fields of a named thing could not be read.
 pub(crate) const KEYS_MISSED_NOTE: &str = "keys_missed_note";
+/// **The note that the claim a capture was derived from is archived**: not made,
+/// since the claims of the thing that holds the source could not be read.
+pub(crate) const SOURCE_ARCHIVED_NOTE: &str = "source_archived_note";
 /// **The question about a creation that resembles a thing the session was shown**:
 /// not asked, since the listing of that kind could not be read.
 pub(crate) const NEAR_NAME_QUESTION: &str = "near_name_question";

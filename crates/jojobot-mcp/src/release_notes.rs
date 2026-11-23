@@ -78,6 +78,12 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
         ),
     ),
     (
+        "a-failed-read-is-named-on-the-receipt-of-a-write-that-landed",
+        include_str!(
+            "../release-notes/deploy-9.3.5/a-failed-read-is-named-on-the-receipt-of-a-write-that-landed.md"
+        ),
+    ),
+    (
         "a-role-claim-keeps-the-runs-boot-agent",
         include_str!("../release-notes/deploy-9.3.3.1/a-role-claim-keeps-the-runs-boot-agent.md"),
     ),

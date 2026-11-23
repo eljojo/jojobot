@@ -55,6 +55,57 @@ async fn a_rule_starred_over_an_unreadable_seat_count_lands() {
     assert!(told.get("address").is_some(), "the star lands: {told}");
 }
 
+/// **A failed read of the claim a capture was derived from is said on the receipt,
+/// never a receipt that reads as a citation of a claim that stands** (rule 130). The
+/// write has landed; the note that the source is archived is advisory. Each read the
+/// call makes fails once in turn: where the note is absent, the receipt names it.
+#[tokio::test]
+async fn a_failed_read_of_the_source_is_said_where_the_archived_note_would_have_been() {
+    let mut said = false;
+    for failing in 0..40 {
+        let (healthy, blind, _) = healthy_and_failing_reads(move |read| read == failing);
+        writing_as(&healthy);
+        writing_as(&blind);
+        ensure(&healthy, "person:alpha").await;
+        let source = capture_ok(
+            &healthy,
+            capture_args("person:alpha", "the ferry leaves at six"),
+        )
+        .await["address"]
+            .as_str()
+            .expect("an address")
+            .to_string();
+        healthy
+            .update_fact(Parameters(UpdateFactArgs {
+                status: Some("archived".into()),
+                ..update_args(&source)
+            }))
+            .await
+            .expect("the source is archived");
+        let Ok(answered) = blind
+            .capture(Parameters(CaptureArgs {
+                derived_from: Some(source.clone()),
+                ..capture_args("person:alpha", "so the ferry is early")
+            }))
+            .await
+        else {
+            continue;
+        };
+        let receipt = json_of(&answered);
+        if receipt["status"] == "blocked" {
+            continue;
+        }
+        let noted = receipt.to_string().contains("is archived");
+        let left = left_unworked(&receipt).contains(&"source_archived_note".to_string());
+        assert!(
+            noted || left,
+            "read {failing} failed and the receipt neither notes the archive nor says it did not check: {receipt}"
+        );
+        said |= left;
+    }
+    assert!(said, "no failed read reached the source");
+}
+
 /// A bot with a room of one and a thought in it, in a store whose State stops
 /// answering from the `from`th read of the second handler on. Returns the handler
 /// that holds the failure and the one that does not, and the borrowing thought.

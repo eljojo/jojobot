@@ -266,20 +266,25 @@ impl Jojobot {
         // would be the refusal this slice removed, arriving anyway as an
         // omission.
         let source_note = match &fact.derived_from {
-            Some(source) => self
-                .reads
-                .recall(&source.home)
-                .await
-                .ok()
-                .and_then(|facts| facts.into_iter().find(|f| f.id == source.local))
-                .filter(|f| f.status == FactStatus::Archived)
-                .map(|_| {
-                    format!(
-                        " The claim this was derived from, {source}, is archived — read it to \
-                         judge whether the citation still holds."
-                    )
-                })
-                .unwrap_or_default(),
+            Some(source) => match self.reads.recall(&source.home).await {
+                Ok(facts) => facts
+                    .into_iter()
+                    .find(|f| f.id == source.local)
+                    .filter(|f| f.status == FactStatus::Archived)
+                    .map(|_| {
+                        format!(
+                            " The claim this was derived from, {source}, is archived — read it \
+                             to judge whether the citation still holds."
+                        )
+                    })
+                    .unwrap_or_default(),
+                // The write has landed: the note is not made, and the receipt says so
+                // rather than read as a citation of a claim that stands.
+                Err(e) => {
+                    reads.left(super::reads_left::SOURCE_ARCHIVED_NOTE, &source.home, &e);
+                    String::new()
+                }
+            },
             None => String::new(),
         };
         if crate::write_receipts::single_write() && !source_note.is_empty() {

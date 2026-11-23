@@ -27,6 +27,10 @@ use crate::memory::{
 /// What a read asks first: whether the rail the State follows can be read now.
 pub type ReadGate = Arc<dyn Fn() -> Result<(), MemoryError> + Send + Sync>;
 
+/// What a case injects by the name of a read, asked before that read runs.
+#[cfg(feature = "testing")]
+type ReadFault = Arc<dyn Fn(&'static str) -> Result<(), MemoryError> + Send + Sync>;
+
 /// **What a read of a role asks beside the gate**: whether the State still lacks the
 /// renewals the heartbeat home holds, and the load that lays them over it. Only a
 /// read of a role, or of roles by kind, asks it; every other read ignores it.
@@ -55,6 +59,12 @@ pub struct Reads {
     lender: Arc<dyn ClaimsLender>,
     gate: ReadGate,
     leases: Option<LeaseGate>,
+    /// **A fault a case injects by the name of the read**, asked before the read of
+    /// that name: the only way to fail the listing and leave the fields reads, or the
+    /// reverse. Compiled with the `testing` feature alone, so a served build has
+    /// neither the field nor the check.
+    #[cfg(feature = "testing")]
+    fault: Option<ReadFault>,
 }
 
 impl Reads {
@@ -63,7 +73,30 @@ impl Reads {
             lender,
             gate,
             leases: None,
+            #[cfg(feature = "testing")]
+            fault: None,
         }
+    }
+
+    /// **Fail or count a read by its name**: `fault` is asked the name of the read
+    /// (`fields`, `list_entities`) before it runs, and its error is the read's.
+    #[cfg(feature = "testing")]
+    pub fn with_read_fault(
+        mut self,
+        fault: impl Fn(&'static str) -> Result<(), MemoryError> + Send + Sync + 'static,
+    ) -> Reads {
+        self.fault = Some(Arc::new(fault));
+        self
+    }
+
+    /// The injected fault of a read of this name, when a case set one.
+    #[inline]
+    fn named(&self, _read: &'static str) -> Result<(), MemoryError> {
+        #[cfg(feature = "testing")]
+        if let Some(fault) = &self.fault {
+            fault(_read)?;
+        }
+        Ok(())
     }
 
     /// **The lease gate a read of a role asks**, for a State that is filled
@@ -458,6 +491,7 @@ impl Reads {
         &self,
         entity: &EntityId,
     ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
+        self.named("fields")?;
         self.leased(entity).await?;
         self.served(entity, |state, object, declared| {
             fields_in(state, object, declared)
@@ -585,6 +619,7 @@ impl Reads {
         &self,
         kind: Option<crate::memory::EntityKind>,
     ) -> Result<Vec<Entity>, MemoryError> {
+        self.named("list_entities")?;
         self.leased_kind(kind).await?;
         self.at(|state| {
             let mut listed: Vec<Entity> = state

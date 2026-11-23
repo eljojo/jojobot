@@ -659,30 +659,29 @@ pub(crate) fn healthy_and_failing_reads(
     (healthy, blind, reads)
 }
 
-/// **Two handlers over one store, the second reading through a handle whose gate
-/// fails every read of ONE kind**, named by the `Reads` method that asks the gate
-/// (`list_entities`, `fields`, ...). The gate cannot be told which read asks it, so
-/// it reads the call stack: the method's own frame is on it, because the gate runs
-/// inside the method. This fails the listing and leaves the fields reads, or the
-/// reverse, which a count of reads cannot say without knowing a verb's order.
+/// **Two handlers over one store, the second reading through a handle that fails
+/// every read of ONE name**: the `Reads` method that asks (`list_entities`,
+/// `fields`), told to the handle by the method itself, so nothing depends on the
+/// call stack or on what the compiler inlines. This fails the listing and leaves the
+/// fields reads, or the reverse, which a count of reads cannot say without knowing
+/// a verb's order.
 pub(crate) fn healthy_and_failing_read_of(read: &'static str) -> (Jojobot, Jojobot) {
     let (healthy, blind) = healthy_and_down(Down::Nothing);
-    let frame = format!("Reads::{read}");
-    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
-        healthy
-            .reads
-            .claims_lender()
-            .expect("the fake lends a State"),
-        Arc::new(move || {
-            let stack = std::backtrace::Backtrace::force_capture().to_string();
-            match stack.contains(&frame) {
-                true => Err(jojobot_domain::memory::MemoryError::Store(
-                    "a read fails".into(),
-                )),
-                false => Ok(()),
-            }
+    let blind = blind.with_reads(
+        jojobot_domain::log::claims::Reads::new(
+            healthy
+                .reads
+                .claims_lender()
+                .expect("the fake lends a State"),
+            Arc::new(|| Ok(())),
+        )
+        .with_read_fault(move |asked| match asked == read {
+            true => Err(jojobot_domain::memory::MemoryError::Store(
+                "a read fails".into(),
+            )),
+            false => Ok(()),
         }),
-    ));
+    );
     (healthy, blind)
 }
 

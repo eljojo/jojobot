@@ -78,30 +78,28 @@ async fn a_batch_of_ticks_through_a_lists_former_handle_ticks_the_entries() {
 /// State lists them once for the possible-subject note after the write; reading the
 /// kind for the gates must add no listing of its own, because the kind of an
 /// ordinary subject is its handle's own and a listing costs the size of the store.
-/// The handle counts the reads that ask for a listing, by the method on the stack.
+/// The handle counts the reads that ask for a listing, by the name the read tells it.
 #[tokio::test]
 async fn a_capture_reads_no_listing_for_the_kind_of_its_subject() {
     let store = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
     let jojobot = handler_over(store.clone());
     let listings = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = listings.clone();
-    let jojobot = jojobot
-        .clone()
-        .with_reads(jojobot_domain::log::claims::Reads::new(
+    let jojobot = jojobot.clone().with_reads(
+        jojobot_domain::log::claims::Reads::new(
             jojobot
                 .reads
                 .claims_lender()
                 .expect("the fake lends a State"),
-            std::sync::Arc::new(move || {
-                if std::backtrace::Backtrace::force_capture()
-                    .to_string()
-                    .contains("Reads::list_entities")
-                {
-                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                }
-                Ok(())
-            }),
-        ));
+            std::sync::Arc::new(|| Ok(())),
+        )
+        .with_read_fault(move |read| {
+            if read == "list_entities" {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            Ok(())
+        }),
+    );
     for handle in ["person:alpha", "person:beta", "person:delta"] {
         ensure(&jojobot, handle).await;
     }

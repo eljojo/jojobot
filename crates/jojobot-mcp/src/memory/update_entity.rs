@@ -1845,6 +1845,44 @@ mod tests {
         }
     }
 
+    /// **A failed read while a repeated set looks for its own record appends, and the
+    /// value is still the one set.** The borrow of this bot's own "Set ... on" record
+    /// is an economy (rule 396), so a read that fails answers "no record to rewrite"
+    /// and the write appends a record of its own: the thing reads the same either
+    /// way, and no receipt claim depends on the choice, so nothing is named
+    /// unchecked. Each read fails once in turn; the new value stands after every one.
+    #[tokio::test]
+    async fn a_failed_read_while_a_repeated_set_looks_for_its_record_still_sets_the_value() {
+        for failing in 0..40 {
+            let (healthy, blind, _) =
+                crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
+            let sid = writing_as(&healthy);
+            ensure(&healthy, "person:alpha").await;
+            let set = |value: &str| UpdateEntityArgs {
+                handle: "person:alpha".into(),
+                sets: Some([("mood".to_string(), value.to_string())].into()),
+                sid: Some(sid.clone()),
+                ..serde_json::from_value(serde_json::json!({"handle": "person:alpha"}))
+                    .expect("arguments")
+            };
+            healthy
+                .update_entity(Parameters(set("calm")))
+                .await
+                .expect("the first set lands");
+            if blind
+                .update_entity(Parameters(set("restless")))
+                .await
+                .is_ok()
+            {
+                assert_eq!(
+                    fields_of(&healthy, "person:alpha").await["mood"],
+                    "restless",
+                    "read {failing} failed and the value was not set"
+                );
+            }
+        }
+    }
+
     /// 🚨 **An override whose held reason cannot be read writes nothing.** The new
     /// reason is added beside the reasons the thing holds; a read of them that
     /// fails and is taken as "none held" writes the new reason alone over them. So
