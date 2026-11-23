@@ -57,7 +57,7 @@ async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Arc<Counted>, Folded
 async fn a_renewals_ages_match_the_native_store_after_fill() {
     let pool = shared_database("renewalages").await.expect("a database");
     migrate::run(&pool).await.expect("the schema");
-    let (store, counted, folded) = loaded(pool).await;
+    let (_store, counted, folded) = loaded(pool).await;
     let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
         "jojobot".into(),
     ));
@@ -69,19 +69,22 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
     ))
     .await;
     let role = EntityId("role:contract-renew-whole".into());
-    let native = store.field_ages(&role).await.expect("the stored ages");
-    assert!(
-        native.newest.expect("the signal") > native.keys[jojobot_domain::session::ROLE_CLAIMED_AT],
-        "the store's signal follows its heartbeat: {native:?}"
-    );
     counted.reset();
-    assert_eq!(folded.field_ages(&role).await.unwrap(), native, "live");
+    let live = folded
+        .reads()
+        .field_ages(&role)
+        .await
+        .expect("the live ages");
+    assert!(
+        live.newest.expect("the signal") > live.keys[jojobot_domain::session::ROLE_CLAIMED_AT],
+        "the signal follows the heartbeat: {live:?}"
+    );
     assert_eq!(counted.calls(), 0, "the live age read uses the image");
     folded.rebuild().await.expect("the image fills");
     counted.reset();
     assert_eq!(
-        folded.field_ages(&role).await.unwrap(),
-        native,
+        folded.reads().field_ages(&role).await.unwrap(),
+        live,
         "after fill"
     );
     assert_eq!(counted.calls(), 0, "the filled age read uses the image");

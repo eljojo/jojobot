@@ -104,8 +104,8 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
         roster.iter().all(|entity| entity.id != thing),
         "a companion refused inside the batch left {thing} on the roster: {roster:?}"
     );
-    // **The claim rows are read from the tables.** The roster check above
-    // passes once the thing is gone, whatever happened to its claims.
+    // **The rows are read from the tables, the log's included.** The roster check
+    // above passes once the thing is gone, whatever happened to its claims.
     assert_eq!(
         row_counts(&pool).await,
         before,
@@ -128,25 +128,10 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
         .written()
         .expect("nothing collides with it");
     // The same reading sees the rows a creation makes, so the zero above is
-    // an absence and not a table this reading cannot see.
-    // Claims are keyed by the thing's badge, not its handle.
-    let badge: String = sqlx::query_scalar("SELECT badge FROM entity WHERE id = ?")
-        .bind(roomy.as_str())
-        .fetch_one(&pool)
-        .await
-        .expect("the thing has a badge");
-    for table in ["fact", "fact_write"] {
-        let (n,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT COUNT(*) FROM `{table}` WHERE entity = ?"
-        )))
-        .bind(&badge)
-        .fetch_one(&pool)
-        .await
-        .expect("the rows count");
-        assert_eq!(n, 2, "{table} holds the first claim and the companion");
-    }
+    // an absence and not a table this reading cannot see. The claims are events
+    // of the log and no row of a claim table.
     let after = row_counts(&pool).await;
-    for table in ["entity", "fact", "fact_write"] {
+    for table in ["entity", "event_log"] {
         let count = |counts: &[(String, i64)]| {
             counts
                 .iter()

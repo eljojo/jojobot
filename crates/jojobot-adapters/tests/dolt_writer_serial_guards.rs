@@ -10,7 +10,6 @@
 //! Sending one of the two writes around the writer, to the store directly,
 //! lets the two transactions overlap, and the cases go red.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::civil::date;
@@ -30,10 +29,7 @@ use tokio::time::timeout;
 /// overlaps its writes; a handful of fresh runs cannot all do so.
 const ROUNDS: usize = 8;
 
-async fn store_and_writer(
-    name: &str,
-    database: &str,
-) -> (Scratch, Dolt, Arc<DoltMemory>, Folded, Writer) {
+async fn store_and_writer(name: &str, database: &str) -> (Scratch, Dolt, Folded, Writer) {
     let scratch = Scratch::new(name);
     let store = Dolt::start(&scratch.0, free_port())
         .await
@@ -49,9 +45,9 @@ async fn store_and_writer(
         .await
         .store;
     let writer = Writer::default();
-    let served = Folded::new(direct.clone()).with_writer(writer.clone());
+    let served = Folded::new(direct).with_writer(writer.clone());
     served.rebuild().await.expect("the image fills");
-    (scratch, store, direct, served, writer)
+    (scratch, store, served, writer)
 }
 
 async fn make(memory: &impl Memory, handle: &str) -> EntityId {
@@ -85,7 +81,7 @@ async fn a_stale_revision_is_counted_inside_the_write() {
 }
 
 async fn stale_revision() {
-    let (_scratch, mut store, direct, served, writer) =
+    let (_scratch, mut store, served, writer) =
         store_and_writer("stale-revision-writer", "stale_revision_writer").await;
     let thing = make(&served, "work:lambda").await;
     let caller = make(&served, "bot:sigma").await;
@@ -133,7 +129,7 @@ async fn stale_revision() {
         );
         // Read last, so a write sent around the writer fails on the outcome first.
         assert_eq!(jobs, 2, "both edits were accepted by the writer's queue");
-        let held = direct.recall(&thing).await.expect("recall ok");
+        let held = served.reads().recall(&thing).await.expect("recall ok");
         let claim = held
             .iter()
             .find(|fact| fact.id == captured.id)
@@ -158,7 +154,7 @@ async fn a_chain_change_during_the_write_is_seen_by_the_guard() {
 }
 
 async fn chain_change() {
-    let (_scratch, mut store, direct, served, writer) =
+    let (_scratch, mut store, served, writer) =
         store_and_writer("chain-change-writer", "chain_change_writer").await;
     let otto = make(&served, "bot:otto").await;
     let sigma = make(&served, "bot:sigma").await;
@@ -240,7 +236,7 @@ async fn chain_change() {
             matches!(retracted, Err(MemoryError::KeyNotYours { .. })),
             "round {round}: the retraction is judged against the new chain: {retracted:?}"
         );
-        let fields = direct.fields(&bot).await.expect("the fields read");
+        let fields = served.reads().fields(&bot).await.expect("the fields read");
         assert_eq!(
             fields.get("reports_to").map(String::as_str),
             Some(otto.as_str()),

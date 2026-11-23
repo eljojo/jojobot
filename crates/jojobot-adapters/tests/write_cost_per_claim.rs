@@ -292,8 +292,8 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
     store.stop().await;
 }
 
-/// **The fold's list of who points at a name equals a full ask of the store after
-/// each kind of claim write on a subject that names it.** The writes: a capture,
+/// **The fold's list of who points at a name equals a full ask of the claims State
+/// after each kind of claim write on a subject that names it.** The writes: a capture,
 /// an edit that moves the claim off the name, an edit that puts it back, an archive,
 /// and a retraction. The two lists are compared as they come, unsorted: the order
 /// is the domain's (`referring_holder_order`), and both obey it.
@@ -303,7 +303,7 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     let mut store = Dolt::start(&scratch.0, free_port())
         .await
         .expect("the store comes up");
-    let (bare, counter) = store_of(&store, "writecostdiff").await;
+    let (bare, _pool) = store_of(&store, "writecostdiff").await;
     let owner = EntityId("bot:assistant".into());
     let other = EntityId("bot:delta".into());
     let subject = EntityId("work:write-cost-subject".into());
@@ -321,23 +321,17 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     put(&bare, claim(&sibling, &owner, 0, None)).await;
     let first = put(&bare, claim(&subject, &owner, 1, None)).await;
 
-    drop(bare);
-    let supplied = Provisions::new(Vec::new());
-    let provisioned: Arc<dyn Memory> = Arc::new(
-        DoltMemory::open(counter.clone())
-            .journaled()
-            .knowing(supplied),
-    );
-    let folded = Arc::new(Folded::new(provisioned.clone()));
+    let folded = Arc::new(bare);
     folded.rebuild().await.expect("the image fills");
 
     let held = async |when: &str| {
         for name in [&owner, &other] {
             let patched = folded.referring_to(name).await.expect("the fold answers");
-            let asked = provisioned
+            let asked = folded
+                .reads()
                 .referring_to(name)
                 .await
-                .expect("the store answers");
+                .expect("the State answers");
             assert_eq!(
                 format!("{patched:?}"),
                 format!("{asked:?}"),
@@ -346,6 +340,18 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
         }
     };
     held("after the fill").await;
+    // **The comparison is not between two empty lists**: both claims of the fixture
+    // name the owner, so a list that is empty after the fill is a lost write.
+    assert_eq!(
+        folded
+            .reads()
+            .referring_to(&owner)
+            .await
+            .expect("the State answers")
+            .len(),
+        2,
+        "the two claims that name the owner are listed after the fill"
+    );
 
     // **A capture the server serves carries a job from the verb layer**, and a
     // capture with none is a row write that emits no claims event, which the State

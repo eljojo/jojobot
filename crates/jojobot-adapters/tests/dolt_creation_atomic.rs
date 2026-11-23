@@ -2,9 +2,9 @@
 //!
 //! The shared contract case refuses before the batch opens, so it passes on a
 //! store that creates the thing in one commit and the claim in a second. This
-//! case fails the claim's write from inside the batch, after the thing's row and
-//! the claim's row are in it, and asserts the thing is not there afterwards and
-//! that no table holds a row it did not hold before the call.
+//! case fails the append of the claim's events from inside the batch, after the
+//! thing's row is in it, and asserts the thing is not there afterwards and that
+//! no table holds a row it did not hold before the call.
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
@@ -60,30 +60,29 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
         fact
     };
 
-    // **The table of a claim's references is out of reach while the call runs.**
-    // The write of the claim's row (`write_fact`) puts the claim in the batch
-    // first and then clears that claim's rows in this table, so the failure comes
-    // after the thing's row AND the claim's row are in the batch, and every read
-    // the call makes before that has passed. Nothing the call is asked is wrong;
-    // the store fails it.
+    // **The log's table is out of reach while the call runs.** The creation is
+    // decided over the claims State, and its events are appended to the log in the
+    // transaction that holds the thing's row, so the failure comes after the
+    // thing's row is in the batch and every decision the call makes before that has
+    // passed. Nothing the call is asked is wrong; the store fails it.
     let before = row_counts(&pool).await;
-    sqlx::query("RENAME TABLE fact_event_ref TO fact_event_ref_away")
+    sqlx::query("RENAME TABLE event_log TO event_log_away")
         .execute(&pool)
         .await
-        .expect("the references table is moved aside");
+        .expect("the log's table is moved aside");
     let failed = memory
         .add_entity_with_first_claim(
             NewEntity::new(eta.clone(), "Eta", "contract-fixture"),
             claim(&eta),
         )
         .await;
-    sqlx::query("RENAME TABLE fact_event_ref_away TO fact_event_ref")
+    sqlx::query("RENAME TABLE event_log_away TO event_log")
         .execute(&pool)
         .await
-        .expect("the references table is put back");
+        .expect("the log's table is put back");
     assert!(
         failed.is_err(),
-        "the store failed the claim's write, so the call fails: {failed:?}"
+        "the store failed the append of the claim's events, so the call fails: {failed:?}"
     );
 
     // **Every table holds the rows it held before the call**, counted from the
