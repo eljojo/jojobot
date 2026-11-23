@@ -177,6 +177,12 @@ impl IndexedMemory {
     /// hand back what the read saw. The one whole read: the boot fill, and the
     /// retry of a fill that failed. Nothing else scans the corpus.
     async fn fill(&self) -> Result<Vec<DocScan>, MemoryError> {
+        // **A process that loaded no kinds reads no thing, so its scan is empty by
+        // that fault and not by the corpus.** Ingesting it would empty an intact
+        // index; the refusal names the fault and the index stays as it was.
+        if jojobot_domain::memory::kinds::all().is_empty() {
+            return Err(MemoryError::KindsNeverLoaded { attempted: None });
+        }
         // **Before the read, never after.** What this scan is entitled to clear
         // is what was already marked when it looked; a write that fails its
         // re-read while the scan is in flight is not covered by it.
