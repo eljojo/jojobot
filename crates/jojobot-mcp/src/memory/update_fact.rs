@@ -533,14 +533,16 @@ impl Jojobot {
         let mut edited_words = None;
         let mut revision_read = None;
         if let Some(edit) = &text_edit {
+            let chain = match self.reads.claim_history(&address).await {
+                Ok(chain) => chain,
+                Err(refused) => return memory_declined("update_fact", refused),
+            };
             match jojobot_domain::memory::text_edit::read_text_edit(
-                self.memory.as_ref(),
+                &chain,
                 &address,
                 edit,
                 args.expected_revision.map(|revision| revision as usize),
-            )
-            .await
-            {
+            ) {
                 Ok(read) => {
                     revision_read = Some(read.revision);
                     edited_words = Some(read.edited);

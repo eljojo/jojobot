@@ -4481,7 +4481,16 @@ pub async fn a_text_edit_lands_on_the_text_it_read_and_is_refused_when_the_claim
 >(
     store: &M,
 ) {
-    use super::super::super::text_edit::{TextEdit, TextField, read_text_edit};
+    use super::super::super::text_edit::{TextEdit, TextField};
+    async fn read_text_edit<M: Memory>(
+        store: &M,
+        address: &FactAddress,
+        edit: &TextEdit,
+        expected: Option<usize>,
+    ) -> Result<super::super::super::text_edit::TextRead, MemoryError> {
+        let chain = store.claim_history(address).await?;
+        super::super::super::text_edit::read_text_edit(&chain, address, edit, expected)
+    }
     let subject = EntityId::person("person:contract-partial-edit");
     let mut new = NewFact::about(subject.clone(), "a claim", date(2026, 7, 1));
     new.details = Some("one fish\n\ntwo fish\n\nred fish, blue fish".to_string());

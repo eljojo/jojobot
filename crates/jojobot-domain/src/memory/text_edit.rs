@@ -130,7 +130,8 @@ pub struct TextRead {
     pub revision: usize,
 }
 
-/// Read the claim's newest text from `store` and apply `edit` to it.
+/// Read the claim's newest text from its written `chain`, oldest first, and apply
+/// `edit` to it.
 ///
 /// **The edit is applied to a read, so the write that follows has to carry the
 /// revision of that read** ([`TextRead::revision`]): the store's own check then
@@ -141,13 +142,12 @@ pub struct TextRead {
 /// revision it read ([`FactPatch::expected_revision`]) is answered: a claim at
 /// another revision is a stale edit whatever the words say, and "no occurrence"
 /// would send the caller to the wrong place.
-pub async fn read_text_edit<M: super::Memory + ?Sized>(
-    store: &M,
+pub fn read_text_edit(
+    chain: &[super::ClaimWrite],
     address: &FactAddress,
     edit: &TextEdit,
     expected_revision: Option<usize>,
 ) -> Result<TextRead, MemoryError> {
-    let chain = store.claim_history(address).await?;
     let newest = chain.last().ok_or_else(|| MemoryError::UnknownFact {
         attempted: address.to_string(),
         nearest: Vec::new(),
