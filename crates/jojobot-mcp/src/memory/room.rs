@@ -71,10 +71,18 @@ impl Jojobot {
         }
         let mut touched = std::collections::HashMap::new();
         for fact in &nominal {
-            if let Ok(chain) = self.reads.claim_history(&fact.address()).await
-                && let Some(at) = chain.last().and_then(|w| w.written_at)
-            {
-                touched.insert(fact.id.clone(), at);
+            match self.reads.claim_history(&fact.address()).await {
+                Ok(chain) => {
+                    if let Some(at) = chain.last().and_then(|w| w.written_at) {
+                        touched.insert(fact.id.clone(), at);
+                    }
+                }
+                // A thought whose history cannot be read counts as untouched, so it may age out.
+                Err(error) => tracing::warn!(
+                    %error,
+                    thought = %fact.address(),
+                    "a thought's history could not be read, so the room counts it untouched"
+                ),
             }
         }
         let runs = self.sessions.run_starts(Some(bot)).await.ok();

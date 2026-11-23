@@ -567,6 +567,18 @@ pub(crate) fn reads_failing_read(
     jojobot: &Jojobot,
     reads: usize,
 ) -> jojobot_domain::log::claims::Reads {
+    reads_failing_read_with(jojobot, reads, || {
+        MemoryError::Store("the rail turned uncertain".into())
+    })
+}
+
+/// [`reads_failing_read`] with the fault of the failed read chosen: an outage, or a
+/// read the State does not serve.
+pub(crate) fn reads_failing_read_with(
+    jojobot: &Jojobot,
+    reads: usize,
+    fault: fn() -> MemoryError,
+) -> jojobot_domain::log::claims::Reads {
     let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     jojobot_domain::log::claims::Reads::new(
         jojobot
@@ -575,7 +587,7 @@ pub(crate) fn reads_failing_read(
             .expect("the fake lends a State"),
         std::sync::Arc::new(move || {
             if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == reads {
-                Err(MemoryError::Store("the rail turned uncertain".into()))
+                Err(fault())
             } else {
                 Ok(())
             }
@@ -588,6 +600,17 @@ pub(crate) fn reads_failing_read(
 pub(crate) fn healthy_and_blind_at(reads: usize) -> (Jojobot, Jojobot) {
     let (healthy, blind) = healthy_and_down(Down::Nothing);
     let gated = reads_failing_read(&healthy, reads);
+    (healthy, blind.with_reads(gated))
+}
+
+/// [`healthy_and_blind_at`] with the fault of the failed read chosen: an outage, or a
+/// read the State does not serve.
+pub(crate) fn healthy_and_failing_at(
+    reads: usize,
+    fault: fn() -> MemoryError,
+) -> (Jojobot, Jojobot) {
+    let (healthy, blind) = healthy_and_down(Down::Nothing);
+    let gated = reads_failing_read_with(&healthy, reads, fault);
     (healthy, blind.with_reads(gated))
 }
 

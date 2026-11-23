@@ -260,105 +260,122 @@ async fn a_boot_over_a_state_that_cannot_answer_names_the_role_it_could_not_clai
     );
 }
 
-/// **A write is not refused on a boot floor measured at an assumed seat count.**
-/// The bot holds five long starred rules and has then been cut to one seat, as a
-/// store written before the seat refusal can be. Over a State that cannot be read
-/// the seats are not measured at the default of five: the star is refused with the
-/// read's own error and nothing is written (rule 130). Paired with the healthy
-/// write, which the seats refuse by name.
-#[tokio::test]
-async fn a_star_is_refused_when_the_seats_cannot_be_read() {
-    let (healthy, blind) = healthy_and_down(Down::Nothing);
-    // The State cannot answer for the second handler: the seats of the bot are unreadable.
-    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
-        healthy
-            .reads
-            .claims_lender()
-            .expect("the fake lends a State"),
-        std::sync::Arc::new(|| {
-            Err(jojobot_domain::memory::MemoryError::Store(
-                "the rail is uncertain".into(),
-            ))
-        }),
-    ));
+/// **A read the star check cannot make refuses the star only when it failed.** The bot
+/// holds five long starred rules and has been cut to one seat, so only the seat check
+/// stops one more star. The State fails ONE read, counted from the first the second
+/// handler makes, with `fault`; every other read answers. Answers whether the star
+/// landed, and what the call said. `by_edit` stars an unstarred rule; otherwise a new
+/// starred rule is captured.
+async fn an_over_seat_star_lands(
+    at: usize,
+    fault: fn() -> MemoryError,
+    by_edit: bool,
+) -> (bool, String) {
+    let (healthy, blind) = healthy_and_failing_at(at, fault);
     make_bot(&healthy, "gamma").await;
     let seats = |n: &str| CaptureArgs {
         sets: Some([("rule_seats".to_string(), n.to_string())].into()),
         ..capture_args("bot:gamma", &format!("{n} seats"))
     };
     capture_ok(&healthy, seats("20")).await;
-    let rule = |n: usize, repeats: usize| CaptureArgs {
-        fields: Some([("starred".to_string(), "true".to_string())].into()),
-        ..capture_args(
-            "bot:gamma",
-            &format!("{n} {}", "a long rule. ".repeat(repeats)),
+    for n in 0..5 {
+        capture_ok(
+            &healthy,
+            a_starred_rule(&format!("{n} {}", "a long rule. ".repeat(150))),
+        )
+        .await;
+    }
+    let plain = capture_ok(&healthy, capture_args("bot:gamma", "a plain rule")).await;
+    capture_ok(&healthy, seats("1")).await;
+    let said = if by_edit {
+        let star = UpdateFactArgs {
+            fields: Some([("starred".to_string(), "true".to_string())].into()),
+            ..update_args(&address_of(&plain))
+        };
+        format!(
+            "{:?}",
+            blind
+                .update_fact(rmcp::handler::server::wrapper::Parameters(star))
+                .await
+        )
+    } else {
+        let star = a_starred_rule(&format!("8 {}", "a long rule. ".repeat(400)));
+        format!(
+            "{:?}",
+            blind
+                .capture(rmcp::handler::server::wrapper::Parameters(star))
+                .await
         )
     };
-    for n in 0..5 {
-        let landed = capture_ok(&healthy, rule(n, 150)).await;
-        assert!(
-            landed.get("address").is_some(),
-            "twenty seats hold it: {landed}"
-        );
-    }
-    capture_ok(&healthy, seats("1")).await;
-    let refused = json_of(
-        &healthy
-            .capture(rmcp::handler::server::wrapper::Parameters(rule(7, 400)))
-            .await
-            .expect("the write answers"),
-    );
-    assert!(
-        refused.get("seated").is_some(),
-        "the seats refuse it, naming the seated rules: {refused}"
-    );
-    let told = blind
-        .capture(rmcp::handler::server::wrapper::Parameters(rule(8, 400)))
-        .await;
-    assert!(
-        told.is_err(),
-        "a star whose seats cannot be read is refused: {told:?}"
-    );
     let held = healthy
         .reads
         .recall(&jojobot_domain::memory::EntityId("bot:gamma".into()))
         .await
         .expect("the State reads");
+    let starred = |fact: &&jojobot_domain::memory::Fact| {
+        fact.fields.get("starred").is_some_and(|v| v == "true")
+    };
+    let landed = match by_edit {
+        true => held
+            .iter()
+            .filter(starred)
+            .any(|fact| fact.content == "a plain rule"),
+        false => held
+            .iter()
+            .filter(starred)
+            .any(|fact| fact.content.starts_with("8 ")),
+    };
+    (landed, said)
+}
+
+/// **The star check refuses a star when a read it made failed, and lets it pass when
+/// the State does not serve the read.** Whichever of its reads fails, a star over full
+/// seats never lands over an outage; and a read the State does not serve, as of a merged
+/// or supplied thing, leaves the star as the port left it. At the read where the two
+/// differ, the outage refuses as a Store error, the read's own kind. (A refusal carries
+/// its code and not the text of the error, so the code is what can be asserted.)
+async fn a_star_over_full_seats_meets_an_outage_and_a_declined_read(by_edit: bool) {
+    fn outage() -> MemoryError {
+        MemoryError::Store("the rail turned uncertain".into())
+    }
+    fn declined() -> MemoryError {
+        MemoryError::StateDeclines("a merged thing".into())
+    }
+    // The positive these depart from: with no read failing the seats refuse the star.
+    let (landed, said) = an_over_seat_star_lands(usize::MAX, outage, by_edit).await;
+    assert!(!landed, "the seats let a star over full seats land: {said}");
+    let mut differ = false;
+    for at in 0..40 {
+        let (landed, said) = an_over_seat_star_lands(at, outage, by_edit).await;
+        assert!(
+            !landed,
+            "a star over full seats landed over an outage at read {at}: {said}"
+        );
+        let (passed, _) = an_over_seat_star_lands(at, declined, by_edit).await;
+        if passed {
+            differ = true;
+            assert!(
+                said.contains("refusal_code") && said.contains("Store"),
+                "the outage at read {at} did not refuse as the read's own Store error: {said}"
+            );
+        }
+    }
     assert!(
-        !held.iter().any(|fact| fact.content.starts_with("8 ")),
-        "the refused star was written"
+        differ,
+        "no read of the star check lets a star pass when the State does not serve it"
     );
 }
 
-/// **A star put on a rule by an edit is refused when the seats cannot be read**, as
-/// the capture of a star is: a star let through unchecked can breach the cap (rule 130).
+/// **A captured star** meets an outage and a declined read as above.
 #[tokio::test]
-async fn an_edit_that_stars_a_rule_is_refused_when_the_seats_cannot_be_read() {
-    let (healthy, blind) = healthy_and_down(Down::Nothing);
-    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
-        healthy
-            .reads
-            .claims_lender()
-            .expect("the fake lends a State"),
-        std::sync::Arc::new(|| {
-            Err(jojobot_domain::memory::MemoryError::Store(
-                "the rail is uncertain".into(),
-            ))
-        }),
-    ));
-    make_bot(&healthy, "gamma").await;
-    let said = capture_ok(&healthy, capture_args("bot:gamma", "a rule")).await;
-    let star = UpdateFactArgs {
-        fields: Some([("starred".to_string(), "true".to_string())].into()),
-        ..update_args(&address_of(&said))
-    };
-    let told = blind
-        .update_fact(rmcp::handler::server::wrapper::Parameters(star))
-        .await;
-    assert!(
-        told.is_err(),
-        "an edit that stars a rule whose seats cannot be read is refused: {told:?}"
-    );
+async fn a_captured_star_is_refused_over_an_outage_and_passes_a_declined_read() {
+    a_star_over_full_seats_meets_an_outage_and_a_declined_read(false).await;
+}
+
+/// **A star put on a rule by an edit** meets an outage and a declined read as above.
+#[tokio::test]
+async fn an_edit_that_stars_a_rule_is_refused_over_an_outage_and_passes_a_declined_read() {
+    a_star_over_full_seats_meets_an_outage_and_a_declined_read(true).await;
 }
 
 /// **Two collectors that name one pair put it on a receipt once.** `left_for` holds

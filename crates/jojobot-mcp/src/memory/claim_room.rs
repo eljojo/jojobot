@@ -644,7 +644,7 @@ pub fn stored_records_over_the_ceiling(
 /// (rule 130). A read the State does not serve (`StateDeclines`) is not one: it says
 /// this read does not serve this thing, as the port always could, so the thing is one
 /// this cannot measure and the write passes as it did.
-fn refuses_on(error: &MemoryError) -> bool {
+pub(crate) fn refuses_on(error: &MemoryError) -> bool {
     matches!(
         error,
         MemoryError::Store(_) | MemoryError::StoredDamage { .. }

@@ -315,25 +315,33 @@ pub(crate) struct HeldMessages(
     /// **Who stands under whom, read once for the answer**: the held pass asks it
     /// of every held parent, and the default `children` lists the whole inventory
     /// on each call.
-    tokio::sync::OnceCell<std::collections::HashMap<EntityId, Vec<EntityId>>>,
+    tokio::sync::OnceCell<Option<std::collections::HashMap<EntityId, Vec<EntityId>>>>,
 );
 
 impl HeldMessages {
     /// The children of every parent, archived ones too, a thing folded into
-    /// another being a child of nothing. A listing that cannot be read is an
-    /// empty index: nothing is counted under anything.
+    /// another being a child of nothing. A listing the State does not serve is an
+    /// empty index; a listing that failed is `None`, which is not "nothing is counted
+    /// under anything" (rule 130).
     async fn parents(
         &self,
         reads: &jojobot_domain::log::claims::Reads,
-    ) -> &std::collections::HashMap<EntityId, Vec<EntityId>> {
+    ) -> Option<&std::collections::HashMap<EntityId, Vec<EntityId>>> {
         self.1
             .get_or_init(|| async {
                 match reads.list_entities(None).await {
-                    Ok(all) => jojobot_domain::memory::children_index(&all),
-                    Err(_) => Default::default(),
+                    Ok(all) => Some(jojobot_domain::memory::children_index(&all)),
+                    Err(unserved) if !crate::memory::claim_room::refuses_on(&unserved) => {
+                        Some(Default::default())
+                    }
+                    Err(failed) => {
+                        tracing::warn!(error = %failed, "the held pass could not list what stands under what");
+                        None
+                    }
                 }
             })
             .await
+            .as_ref()
     }
 }
 
@@ -551,9 +559,14 @@ impl Jojobot {
     /// directly under it, and all of them at any depth. The counts a read of a
     /// parent carries move when any of them is added, archived or taken away, with
     /// no write to the parent, so they are both counted in its version and read
-    /// as sources of it. Read from the index of the answer, which is built once.
-    async fn below(&self, handle: &str, messages: &HeldMessages) -> (Vec<EntityId>, Vec<EntityId>) {
-        let index = messages.parents(&self.reads).await;
+    /// as sources of it. Read from the index of the answer, which is built once;
+    /// `None` when the listing failed, so the version of the parent is not read.
+    async fn below(
+        &self,
+        handle: &str,
+        messages: &HeldMessages,
+    ) -> Option<(Vec<EntityId>, Vec<EntityId>)> {
+        let index = messages.parents(&self.reads).await?;
         let direct = index
             .get(&EntityId(handle.to_string()))
             .cloned()
@@ -569,7 +582,7 @@ impl Jojobot {
                 queue.extend(index.get(next).into_iter().flatten());
             }
         }
-        (direct, all.into_iter().collect())
+        Some((direct, all.into_iter().collect()))
     }
 
     /// **How a held thing stands now**, or `None` when it cannot be read (a
@@ -584,7 +597,7 @@ impl Jojobot {
                     .await
                     .inspect_err(|e| unread(what, e))
                     .ok()?;
-                let (direct, below) = self.below(handle, messages).await;
+                let (direct, below) = self.below(handle, messages).await?;
                 Some(Version::Entity {
                     own: ages.newest,
                     around: self.around(handle, &below, &direct).await,
@@ -1280,6 +1293,64 @@ mod tests {
         assert!(
             newest(&jojobot, "person:homer").await > before,
             "a write to the page moves the version"
+        );
+    }
+
+    /// **A failed listing of what stands under what is no version; a listing the State
+    /// does not serve counts nothing under anything.** A parent with one child reads
+    /// as (1, 1) children. Whichever read fails with an outage, the version is either
+    /// unread (`None`) or still (1, 1), never (0, 0); and at the read of the listing a
+    /// declined read gives (0, 0) where the outage gives `None` (rule 130).
+    #[tokio::test]
+    async fn a_failed_listing_of_children_is_no_version_and_a_declined_one_counts_none() {
+        fn outage() -> MemoryError {
+            MemoryError::Store("the rail turned uncertain".into())
+        }
+        fn declined() -> MemoryError {
+            MemoryError::StateDeclines("a merged thing".into())
+        }
+        async fn children_at(at: usize, fault: fn() -> MemoryError) -> Option<(usize, usize)> {
+            let (healthy, blind) = healthy_and_failing_at(at, fault);
+            ensure(&healthy, "work:alpha").await;
+            healthy
+                .memory
+                .add_entity(NewEntity {
+                    parent: Some(EntityId::person("work:alpha")),
+                    ..NewEntity::new(EntityId::person("work:omega"), "omega", "fixture")
+                })
+                .await
+                .expect("the entity is created")
+                .written()
+                .expect("nothing blocks it");
+            match blind
+                .version_of(&Held::Entity("work:alpha".into()), &HeldMessages::default())
+                .await
+            {
+                Some(Version::Entity { children, .. }) => Some(children),
+                Some(other) => panic!("an entity has an entity version: {other:?}"),
+                None => None,
+            }
+        }
+        assert_eq!(
+            children_at(usize::MAX, outage).await,
+            Some((1, 1)),
+            "the positive these depart from"
+        );
+        let mut differ = false;
+        for at in 0..12 {
+            let failed = children_at(at, outage).await;
+            assert_ne!(
+                failed,
+                Some((0, 0)),
+                "a failed listing read as nothing under anything at read {at}"
+            );
+            if failed.is_none() && children_at(at, declined).await == Some((0, 0)) {
+                differ = true;
+            }
+        }
+        assert!(
+            differ,
+            "no read of the listing differs between an outage and a declined read"
         );
     }
 

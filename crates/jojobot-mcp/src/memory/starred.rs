@@ -81,9 +81,9 @@ impl Jojobot {
         if address.home.kind() != Some(EntityKind::BOT) {
             return None;
         }
-        let held = match self.reads.recall(&address.home).await {
+        let held = match read_for_a_star(&address.home, self.reads.recall(&address.home).await) {
             Ok(held) => held,
-            Err(unread) => return Some(unread),
+            Err(answer) => return answer,
         };
         let mut edited = held.iter().find(|fact| fact.id == address.local)?.clone();
         jojobot_domain::memory::apply_fact_patch(&mut edited, patch).ok()?;
@@ -102,9 +102,9 @@ impl Jojobot {
         bot: &EntityId,
         written: Option<&FactAddress>,
     ) -> Option<MemoryError> {
-        let held = match self.reads.recall(bot).await {
+        let held = match read_for_a_star(bot, self.reads.recall(bot).await) {
             Ok(held) => held,
-            Err(unread) => return Some(unread),
+            Err(answer) => return answer,
         };
         self.refuses_a_star_over(bot, held, written).await
     }
@@ -116,13 +116,37 @@ impl Jojobot {
         written: Option<&FactAddress>,
     ) -> Option<MemoryError> {
         let in_force = jojobot_domain::memory::rules_in_force(&held);
-        // A count that cannot be read refuses the star with the read's own error: a star
-        // let through unchecked can breach the cap (rule 130), and the default count
-        // would refuse a star the bot has seats for.
-        let seats = match self.reads.fields(bot).await {
+        // A count that cannot be read is never measured at the default count, which would
+        // refuse a star the bot has seats for.
+        let seats = match read_for_a_star(bot, self.reads.fields(bot).await) {
             Ok(fields) => jojobot_domain::memory::rule_seats_of(&fields),
-            Err(unread) => return Some(unread),
+            Err(answer) => return answer,
         };
         jojobot_domain::memory::seats::refuses_a_star(bot, &in_force, written, seats)
+    }
+}
+
+/// **A read the star check made.** A read that failed (an outage, stored damage) refuses
+/// the star with its own error: a star let through unchecked can breach the seat cap
+/// (rule 130). A read the State does not serve, or of a thing nobody holds, is not a
+/// failed read: the port never refused those, so the star passes unchecked and the pass
+/// is logged. `Err(None)` is that pass.
+fn read_for_a_star<T>(
+    bot: &EntityId,
+    read: Result<T, MemoryError>,
+) -> Result<T, Option<MemoryError>> {
+    match read {
+        Ok(read) => Ok(read),
+        Err(failed) if super::claim_room::refuses_on(&failed) => Err(Some(failed)),
+        Err(unserved) => {
+            if !matches!(unserved, MemoryError::UnknownEntity { .. }) {
+                tracing::warn!(
+                    error = %unserved,
+                    %bot,
+                    "a star check could not read the seats and let the star pass"
+                );
+            }
+            Err(None)
+        }
     }
 }
