@@ -34,6 +34,7 @@
 use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::claims::Reads;
 use jojobot_domain::mailbox::{MailboxName, Mailboxes};
 use jojobot_domain::memory::kinds;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
@@ -229,10 +230,8 @@ pub async fn ensure_shipped_types(memory: &Arc<dyn Memory>) -> Result<usize, Mem
 /// **The types a store holds a `must` for.** A type's rule is switched off in this
 /// release (rules 634 and 636): no write is refused by one. A store written before
 /// that, or an upgraded one, can still hold some, and the boot says so once.
-pub async fn types_holding_a_switched_off_rule(
-    memory: &Arc<dyn Memory>,
-) -> Result<Vec<String>, MemoryError> {
-    Ok(memory
+pub async fn types_holding_a_switched_off_rule(reads: &Reads) -> Result<Vec<String>, MemoryError> {
+    Ok(reads
         .declared_types()
         .await?
         .into_iter()
@@ -260,6 +259,7 @@ pub enum Seeded {
 /// in the order of [`SHIPPED_BOTS`].
 pub async fn ensure_shipped_identities(
     memory: &Arc<dyn Memory>,
+    reads: &Reads,
     mailboxes: &Arc<dyn Mailboxes>,
     clock: &Clock,
 ) -> Vec<(&'static str, Seeded)> {
@@ -267,7 +267,7 @@ pub async fn ensure_shipped_identities(
     for (handle, name) in SHIPPED_BOTS {
         seeded.push((
             handle,
-            ensure_identity(memory, mailboxes, clock, handle, name).await,
+            ensure_identity(memory, reads, mailboxes, clock, handle, name).await,
         ));
     }
     seeded
@@ -276,10 +276,12 @@ pub async fn ensure_shipped_identities(
 /// Make sure the default identity exists, with its mailbox.
 pub async fn ensure_default_identity(
     memory: &Arc<dyn Memory>,
+    reads: &Reads,
     mailboxes: &Arc<dyn Mailboxes>,
 ) -> Seeded {
     ensure_identity(
         memory,
+        reads,
         mailboxes,
         &Clock::default(),
         DEFAULT_BOT,
@@ -300,6 +302,7 @@ pub async fn ensure_default_identity(
 /// the bot as `told_apart_by`.
 async fn ensure_identity(
     memory: &Arc<dyn Memory>,
+    reads: &Reads,
     mailboxes: &Arc<dyn Mailboxes>,
     clock: &Clock,
     handle: &str,
@@ -308,7 +311,10 @@ async fn ensure_identity(
     let id = EntityId(handle.to_string());
     let box_name = MailboxName(id.slug().to_string());
 
-    match memory.list_entities(Some(EntityKind::BOT)).await {
+    // **Read through the State, written through the port.** A read that fails is
+    // `Unreachable`, never a bot that is not there: seeding on it would write over a
+    // thing the State could not show.
+    match reads.list_entities(Some(EntityKind::BOT)).await {
         // A bot folded into another is no identity (rule 466): it keeps its
         // handle, so nothing is created, and no box is opened for it.
         Ok(bots) if bots.iter().any(|b| b.id == id && b.merged_into.is_some()) => {
@@ -406,10 +412,10 @@ async fn open_box(
 /// A stored row rather than a supplied one: a supplied record is refused at
 /// boot over a stored row at its address, and every instance that has one
 /// would stop booting.
-pub async fn ensure_instance_record(memory: &Arc<dyn Memory>) -> Seeded {
+pub async fn ensure_instance_record(memory: &Arc<dyn Memory>, reads: &Reads) -> Seeded {
     let id = EntityId(INSTANCE_RECORD.to_string());
 
-    match memory.list_entities(Some(EntityKind::TOPIC)).await {
+    match reads.list_entities(Some(EntityKind::TOPIC)).await {
         Ok(topics) if topics.iter().any(|t| t.id == id) => return Seeded::AlreadyThere,
         Ok(_) => {}
         Err(e) => return Seeded::Unreachable(e.to_string()),
@@ -437,6 +443,11 @@ mod tests {
     use jojobot_domain::mailbox::testing::InMemoryMailboxes;
     use jojobot_domain::memory::testing::InMemoryMemory;
     use jojobot_domain::memory::types::Origin;
+
+    /// The reads a seed makes, over the State the store lends.
+    fn reads_for(memory: &Arc<dyn Memory>) -> Reads {
+        jojobot_domain::memory::testing::reads_of(memory.as_ref())
+    }
 
     fn ports() -> (Arc<dyn Memory>, Arc<dyn Mailboxes>) {
         (
@@ -633,7 +644,7 @@ mod tests {
     async fn a_fresh_instance_arrives_with_the_default_identity() {
         let (memory, mailboxes) = ports();
         assert_eq!(
-            ensure_default_identity(&memory, &mailboxes).await,
+            ensure_default_identity(&memory, &reads_for(&memory), &mailboxes).await,
             Seeded::Created
         );
 
@@ -692,7 +703,7 @@ mod tests {
         );
 
         assert_eq!(
-            ensure_default_identity(&memory, &mailboxes).await,
+            ensure_default_identity(&memory, &reads_for(&memory), &mailboxes).await,
             Seeded::Created
         );
         let boxes = mailboxes.list_mailboxes().await.expect("list ok");
@@ -731,7 +742,9 @@ mod tests {
             "a plain create of the shipped handle is refused by the name screen"
         );
 
-        let seeded = ensure_shipped_identities(&memory, &mailboxes, &Clock::default()).await;
+        let seeded =
+            ensure_shipped_identities(&memory, &reads_for(&memory), &mailboxes, &Clock::default())
+                .await;
         assert_eq!(
             seeded
                 .iter()
@@ -788,7 +801,9 @@ mod tests {
             .written()
             .expect("an empty store blocks nothing");
 
-        let seeded = ensure_shipped_identities(&memory, &mailboxes, &Clock::default()).await;
+        let seeded =
+            ensure_shipped_identities(&memory, &reads_for(&memory), &mailboxes, &Clock::default())
+                .await;
         let Some((_, Seeded::Unreachable(why))) =
             seeded.iter().find(|(handle, _)| *handle == DEFRAG_BOT)
         else {
@@ -814,7 +829,7 @@ mod tests {
     async fn a_failed_box_listing_leaves_a_bot_without_a_box_and_a_healthy_one_opens_it() {
         let (memory, mailboxes) = ports();
         assert_eq!(
-            ensure_default_identity(&memory, &mailboxes).await,
+            ensure_default_identity(&memory, &reads_for(&memory), &mailboxes).await,
             Seeded::Created
         );
         // **One store whose listing fails and whose create lands**, so a box
@@ -823,7 +838,9 @@ mod tests {
         let port: Arc<dyn Mailboxes> = boxes.clone();
         boxes.listing_down(true);
 
-        let Seeded::Unreachable(why) = ensure_default_identity(&memory, &port).await else {
+        let Seeded::Unreachable(why) =
+            ensure_default_identity(&memory, &reads_for(&memory), &port).await
+        else {
             panic!("a listing that fails is not an answer about the box");
         };
         assert!(!why.is_empty(), "the failure is named");
@@ -834,7 +851,7 @@ mod tests {
         );
 
         assert_eq!(
-            ensure_default_identity(&memory, &port).await,
+            ensure_default_identity(&memory, &reads_for(&memory), &port).await,
             Seeded::BoxOpened,
             "over a healthy listing the missing box opens"
         );
@@ -861,7 +878,9 @@ mod tests {
             "the bot starts without a box"
         );
 
-        let first = ensure_shipped_identities(&memory, &mailboxes, &Clock::default()).await;
+        let first =
+            ensure_shipped_identities(&memory, &reads_for(&memory), &mailboxes, &Clock::default())
+                .await;
         assert_eq!(
             first
                 .iter()
@@ -876,7 +895,9 @@ mod tests {
             "the box is there: {boxes:?}"
         );
 
-        let again = ensure_shipped_identities(&memory, &mailboxes, &Clock::default()).await;
+        let again =
+            ensure_shipped_identities(&memory, &reads_for(&memory), &mailboxes, &Clock::default())
+                .await;
         assert!(
             again
                 .iter()
@@ -916,7 +937,9 @@ mod tests {
             .await
             .expect("merge ok");
 
-        let seeded = ensure_shipped_identities(&memory, &mailboxes, &Clock::default()).await;
+        let seeded =
+            ensure_shipped_identities(&memory, &reads_for(&memory), &mailboxes, &Clock::default())
+                .await;
         let answer = |handle: &str| {
             seeded
                 .iter()
@@ -947,7 +970,7 @@ mod tests {
     #[tokio::test]
     async fn seeding_never_touches_an_assistant_that_already_exists() {
         let (memory, mailboxes) = ports();
-        ensure_default_identity(&memory, &mailboxes).await;
+        ensure_default_identity(&memory, &reads_for(&memory), &mailboxes).await;
 
         // Somebody's real instance: the identity has been renamed and carries
         // a rule. Both must survive.
@@ -962,7 +985,7 @@ mod tests {
             .expect("capture ok");
 
         assert_eq!(
-            ensure_default_identity(&memory, &mailboxes).await,
+            ensure_default_identity(&memory, &reads_for(&memory), &mailboxes).await,
             Seeded::AlreadyThere,
             "a second seed recognises the identity rather than remaking it"
         );
@@ -990,7 +1013,10 @@ mod tests {
     #[tokio::test]
     async fn a_fresh_instance_gets_its_record_holding_no_key() {
         let (memory, _) = ports();
-        assert_eq!(ensure_instance_record(&memory).await, Seeded::Created);
+        assert_eq!(
+            ensure_instance_record(&memory, &reads_for(&memory)).await,
+            Seeded::Created
+        );
 
         let id = EntityId(INSTANCE_RECORD.to_string());
         let held = memory
@@ -1032,7 +1058,7 @@ mod tests {
         );
 
         assert_eq!(
-            ensure_instance_record(&memory).await,
+            ensure_instance_record(&memory, &reads_for(&memory)).await,
             Seeded::AlreadyThere,
             "a seed recognises the record rather than remaking it"
         );
@@ -1066,7 +1092,8 @@ mod tests {
             .written()
             .expect("an empty board blocks nothing");
 
-        let Seeded::Unreachable(why) = ensure_instance_record(&memory).await else {
+        let Seeded::Unreachable(why) = ensure_instance_record(&memory, &reads_for(&memory)).await
+        else {
             panic!("the screen refuses a record one letter from another topic");
         };
         assert!(why.contains("topic:instance-2"), "{why}");
@@ -1087,7 +1114,7 @@ mod tests {
     async fn the_types_that_hold_a_switched_off_rule_are_named() {
         let (memory, _) = ports();
         assert!(
-            types_holding_a_switched_off_rule(&memory)
+            types_holding_a_switched_off_rule(&reads_for(&memory))
                 .await
                 .expect("read")
                 .is_empty()
@@ -1108,10 +1135,53 @@ mod tests {
             .await
             .expect("declared");
         assert_eq!(
-            types_holding_a_switched_off_rule(&memory)
+            types_holding_a_switched_off_rule(&reads_for(&memory))
                 .await
                 .expect("read"),
             ["pledge"]
         );
+    }
+
+    /// **A seed whose reads cannot be answered says so and writes nothing** (rule 130).
+    /// The State is the reader here: when its rail cannot answer, a bot or the instance
+    /// record that exists is not "missing", so seeding on it would write over what the
+    /// State could not show. Each is told as unreachable, and the store holds nothing
+    /// the seed made.
+    #[tokio::test]
+    async fn a_seed_over_reads_that_cannot_answer_is_unreachable_and_writes_nothing() {
+        let (memory, mailboxes) = ports();
+        let closed = Reads::new(
+            memory.claims_lender().expect("the fake lends a State"),
+            Arc::new(|| Err(MemoryError::Store("the rail is uncertain".into()))),
+        );
+
+        assert!(
+            matches!(
+                ensure_default_identity(&memory, &closed, &mailboxes).await,
+                Seeded::Unreachable(_)
+            ),
+            "a bot the State could not show is not a bot that is missing"
+        );
+        assert!(
+            matches!(
+                ensure_instance_record(&memory, &closed).await,
+                Seeded::Unreachable(_)
+            ),
+            "an instance record the State could not show is not a record that is missing"
+        );
+        assert!(
+            types_holding_a_switched_off_rule(&closed).await.is_err(),
+            "types the State could not show are not types with no rule"
+        );
+        for kind in [EntityKind::BOT, EntityKind::TOPIC] {
+            assert!(
+                memory
+                    .list_entities(Some(kind))
+                    .await
+                    .expect("list ok")
+                    .is_empty(),
+                "the seed wrote a {kind:?} over reads that could not answer"
+            );
+        }
     }
 }

@@ -83,7 +83,7 @@ async fn serve_counting(apps: Vec<AppPrincipal>, auth_on: bool, counting: bool) 
         apps: Apps::new(apps),
         metrics: counting.then(|| Arc::new(jojobot::metrics::Metrics::new())),
     };
-    jojobot_mcp::seed::ensure_default_identity(&state.memory, &state.mailboxes).await;
+    jojobot_mcp::seed::ensure_default_identity(&state.memory, &state.reads, &state.mailboxes).await;
     let _ = jojobot_mcp::seed::ensure_shipped_types(&state.memory).await;
     let _ = jojobot_mcp::seed::ensure_kinds(&state.memory).await;
     memory

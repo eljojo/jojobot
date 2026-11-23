@@ -48,9 +48,6 @@ impl Memory for DownMemory {
     async fn list_entities(&self, kind: Option<EntityKind>) -> Result<Vec<Entity>, MemoryError> {
         match self.0 {
             Down::EntityIndex => Err(MemoryError::Store("the entity index cannot be read".into())),
-            Down::ListingKind(token) if kind.is_some_and(|named| named.as_token() == token) => Err(
-                MemoryError::Store(format!("the {token} listing cannot be read")),
-            ),
             Down::TypeRoster
             | Down::Recall
             | Down::RecallNeverLoaded
@@ -63,7 +60,6 @@ impl Memory for DownMemory {
             | Down::FieldsOf(_)
             | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
-            | Down::ListingKind(_)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
             | Down::RoleReleaseOnly(_)
@@ -141,7 +137,6 @@ impl Memory for DownMemory {
             | Down::FieldsOf(_)
             | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
-            | Down::ListingKind(_)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
             | Down::RoleReleaseOnly(_)
@@ -173,7 +168,6 @@ impl Memory for DownMemory {
             | Down::FieldsOf(_)
             | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
-            | Down::ListingKind(_)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
             | Down::RoleReleaseOnly(_)
@@ -205,7 +199,6 @@ impl Memory for DownMemory {
             | Down::FieldsOf(_)
             | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
-            | Down::ListingKind(_)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
             | Down::RoleReleaseOnly(_)
@@ -270,7 +263,6 @@ impl Memory for DownMemory {
             | Down::FieldsOf(_)
             | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
-            | Down::ListingKind(_)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
             | Down::RoleReleaseOnly(_)

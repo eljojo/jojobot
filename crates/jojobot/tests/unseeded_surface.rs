@@ -44,7 +44,7 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
     // loaded, a session is opened by the door, and the set is emptied after that,
     // which is the half that failed: the State reads its things by kind, so the
     // door cannot hand out a session once the set is gone.
-    jojobot_mcp::seed::ensure_default_identity(&state.memory, &state.mailboxes).await;
+    jojobot_mcp::seed::ensure_default_identity(&state.memory, &state.reads, &state.mailboxes).await;
 
     let ct = CancellationToken::new();
     let app = build_app(state, ct.child_token());

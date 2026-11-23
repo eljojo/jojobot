@@ -35,7 +35,7 @@ async fn a_search_on_an_unloaded_process_is_an_answer_rather_than_a_broken_store
     let state = app_state::app_state(addr, &indexed);
     // Records written and indexed while the set was loaded, which is where the
     // index gets documents in the first place.
-    jojobot_mcp::seed::ensure_default_identity(&state.memory, &state.mailboxes).await;
+    jojobot_mcp::seed::ensure_default_identity(&state.memory, &state.reads, &state.mailboxes).await;
 
     let ct = CancellationToken::new();
     let app = build_app(state, ct.child_token());

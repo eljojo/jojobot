@@ -471,10 +471,6 @@ pub(crate) enum Down {
     /// read answers. A batch cut partway through is this. The third part is
     /// the cause of the failure.
     WritesAfter(usize, Arc<std::sync::atomic::AtomicUsize>, Cause),
-    /// **The listing of ONE kind cannot be read**: a listing that names this kind
-    /// token fails with a store error, and a listing of any other kind or of all
-    /// of them answers.
-    ListingKind(&'static str),
     /// **A role cannot be released**: an edit that carries a release move fails
     /// with a store error, and every other read and write answers.
     RoleRelease,

@@ -933,7 +933,13 @@ pub async fn boot_store_observed(
 
     let registry = timed(
         "startup-passes",
-        run_startup_passes(&sessions, &indexed.memory(), &mailboxes, &clock),
+        run_startup_passes(
+            &sessions,
+            &indexed.memory(),
+            &folded.reads(),
+            &mailboxes,
+            &clock,
+        ),
     )
     .await;
     // **A later boot binds the records a new build supplies**, after the startup
@@ -1022,6 +1028,7 @@ pub fn require_journaled(store: &DoltMemory) -> anyhow::Result<()> {
 pub async fn run_startup_passes(
     sessions: &Arc<dyn Sessions>,
     memory: &Arc<dyn Memory>,
+    reads: &jojobot_domain::log::claims::Reads,
     mailboxes: &Arc<dyn Mailboxes>,
     clock: &Clock,
 ) -> Arc<jojobot_mcp::sid::SessionRegistry> {
@@ -1101,7 +1108,7 @@ pub async fn run_startup_passes(
     // write gate shippable at all: an identity IS a bot, so a server with none
     // could never create the first one through its own surface.
     for (bot, seeded) in
-        jojobot_mcp::seed::ensure_shipped_identities(&seed_memory, mailboxes, clock).await
+        jojobot_mcp::seed::ensure_shipped_identities(&seed_memory, reads, mailboxes, clock).await
     {
         match seeded {
             jojobot_mcp::seed::Seeded::Created => {
@@ -1126,7 +1133,7 @@ pub async fn run_startup_passes(
     // the zone and every setting the instance holds are keys on it, so a first
     // write onto it must not need a step that only makes it. Created only when
     // no row exists: an instance that already holds one is left as it is.
-    match jojobot_mcp::seed::ensure_instance_record(&seed_memory).await {
+    match jojobot_mcp::seed::ensure_instance_record(&seed_memory, reads).await {
         jojobot_mcp::seed::Seeded::Created => {
             tracing::info!(
                 record = jojobot_domain::memory::INSTANCE_RECORD,
@@ -1158,7 +1165,7 @@ pub async fn run_startup_passes(
 
     // **A rule a type holds is switched off in this release** (rules 634 and 636):
     // said once, so a store that holds some is not read as one that applies them.
-    match jojobot_mcp::seed::types_holding_a_switched_off_rule(&seed_memory).await {
+    match jojobot_mcp::seed::types_holding_a_switched_off_rule(reads).await {
         Ok(held) if !held.is_empty() => tracing::warn!(
             types = ?held,
             "TYPE RULES SWITCHED OFF — these types hold a `must`, and this release refuses no \

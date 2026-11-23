@@ -23,7 +23,7 @@ async fn room() -> Jojobot {
         Arc::new(InMemoryTeachings::new()),
         Arc::new(sid::SessionRegistry::new()),
     );
-    crate::seed::ensure_default_identity(&handler.memory, &handler.mailboxes).await;
+    crate::seed::ensure_default_identity(&handler.memory, &handler.reads, &handler.mailboxes).await;
     assert!(
         handler
             .memory

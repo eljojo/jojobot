@@ -192,6 +192,7 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
     jojobot::wiring::run_startup_passes(
         &state.sessions,
         &state.memory,
+        &state.reads,
         &state.mailboxes,
         &state.clock,
     )

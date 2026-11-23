@@ -1081,6 +1081,7 @@ impl Story {
         let registry = jojobot::wiring::run_startup_passes(
             &sessions_mentioned,
             &seed_memory,
+            &jojobot_domain::memory::testing::reads_of(seed_memory.as_ref()),
             &boxes_for_seed,
             &clock,
         )
@@ -1089,7 +1090,13 @@ impl Story {
         // task of its own.** A story is deterministic, so it sends them here and
         // waits, which leaves every box as a started binary leaves it a moment
         // later.
-        jojobot_mcp::release_notes::send_unsent_notes(&seed_memory, &boxes_for_seed, &clock).await;
+        jojobot_mcp::release_notes::send_unsent_notes(
+            &seed_memory,
+            &jojobot_domain::memory::testing::reads_of(seed_memory.as_ref()),
+            &boxes_for_seed,
+            &clock,
+        )
+        .await;
         // **The operator's own window is served too, over the same state.**
         // A story that could not open a page could not tell whether what it
         // wrote is visible to the one reader who does not speak MCP — and every

@@ -39,21 +39,33 @@ async fn a_real_store() -> (Dolt, sqlx::MySqlPool, std::path::PathBuf) {
 }
 
 /// What a start wires over the store: the memory and the mailboxes, opened anew.
-fn a_start(pool: &sqlx::MySqlPool) -> (Arc<dyn Memory>, Arc<dyn Mailboxes>) {
+async fn a_start(
+    pool: &sqlx::MySqlPool,
+) -> (
+    Arc<dyn Memory>,
+    jojobot_domain::log::claims::Reads,
+    Arc<dyn Mailboxes>,
+) {
     // **As a start wires it**: the store takes part in the log, and every rail
     // shares the one writer that serves it, so its writes run in that writer's job
     // and the mail ledger reaches the same log.
     let writer = jojobot_adapters::writer::Writer::default();
-    let memory: Arc<dyn Memory> = Arc::new(
+    let folded = Arc::new(
         jojobot_adapters::fold::Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()))
             .with_writer(writer.clone()),
     );
+    // **The ledgers open over the begun log and the fold fills, as the boot does before
+    // anything serves**, so the reads come from the claims State.
+    jojobot_adapters::testing::open_seam(&writer, pool).await;
+    folded.rebuild().await.expect("the image fills");
+    let reads = folded.reads();
+    let memory: Arc<dyn Memory> = folded;
     let owners = Arc::new(MemoryOwners::new(memory.clone()));
     let bare_mail: Arc<dyn Mailboxes> =
         Arc::new(DoltMailboxes::open(pool.clone(), owners).with_writer(writer.clone()));
     let mailboxes: Arc<dyn Mailboxes> =
         Arc::new(jojobot_adapters::fold::mail::FoldedMailboxes::new(bare_mail).with_writer(writer));
-    (memory, mailboxes)
+    (memory, reads, mailboxes)
 }
 
 /// The messages the system sender left in one box, oldest first.
@@ -99,7 +111,7 @@ fn ledger_line(body: &str) -> &str {
 #[tokio::test]
 async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_nothing() {
     let (mut store, pool, dir) = a_real_store().await;
-    let (memory, mailboxes) = a_start(&pool);
+    let (memory, reads, mailboxes) = a_start(&pool).await;
     for slug in ["homer", "marge", "lisa"] {
         let id = EntityId(format!("bot:{slug}"));
         memory
@@ -118,7 +130,7 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
     // The notes together are more than one message holds, so a start sends as
     // many messages as it takes; each names its notes on its last line and the
     // ledger is every one of those lines together.
-    send_unsent_notes(&memory, &mailboxes, &Clock::default()).await;
+    send_unsent_notes(&memory, &reads, &mailboxes, &Clock::default()).await;
     let first = from_the_system(&mailboxes, "homer").await;
     assert!(
         first.len() > 1,
@@ -196,9 +208,9 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
 
     // ── a second start, over stores opened anew, sends nothing ──────────────
     // A restart ends the old writer before opening its successor.
-    drop((memory, mailboxes));
-    let (memory, mailboxes) = a_start(&pool);
-    send_unsent_notes(&memory, &mailboxes, &Clock::default()).await;
+    drop((memory, reads, mailboxes));
+    let (memory, reads, mailboxes) = a_start(&pool).await;
+    send_unsent_notes(&memory, &reads, &mailboxes, &Clock::default()).await;
     for slug in ["homer", "marge", "lisa"] {
         assert_eq!(
             from_the_system(&mailboxes, slug).await.len(),
@@ -239,7 +251,7 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
         stored[0].body,
         "the real store hands a body back without the whitespace at its end"
     );
-    send_unsent_notes(&memory, &mailboxes, &Clock::default()).await;
+    send_unsent_notes(&memory, &reads, &mailboxes, &Clock::default()).await;
     assert_eq!(
         from_the_system(&mailboxes, "bart").await.len(),
         1,
@@ -285,9 +297,9 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
         })
         .await
         .expect("the record is written");
-    drop((memory, mailboxes));
-    let (memory, mailboxes) = a_start(&pool);
-    send_unsent_notes(&memory, &mailboxes, &Clock::default()).await;
+    drop((memory, reads, mailboxes));
+    let (memory, reads, mailboxes) = a_start(&pool).await;
+    send_unsent_notes(&memory, &reads, &mailboxes, &Clock::default()).await;
     assert_eq!(
         from_the_system(&mailboxes, "milhouse").await.len(),
         0,

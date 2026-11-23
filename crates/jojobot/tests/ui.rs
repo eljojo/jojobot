@@ -5832,8 +5832,13 @@ async fn a_bots_page_leaves_out_the_record_of_the_release_notes_it_was_told() {
         .await
         .expect("the claim is written");
     let mailboxes: Arc<dyn jojobot_domain::mailbox::Mailboxes> = board.mailboxes.clone();
-    jojobot_mcp::release_notes::send_unsent_notes(&board.memory, &mailboxes, &Default::default())
-        .await;
+    jojobot_mcp::release_notes::send_unsent_notes(
+        &board.memory,
+        &jojobot_domain::memory::testing::reads_of(board.memory.as_ref()),
+        &mailboxes,
+        &Default::default(),
+    )
+    .await;
     let recorded = board
         .memory
         .fields(&otto)

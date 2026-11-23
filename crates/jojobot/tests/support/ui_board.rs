@@ -573,6 +573,7 @@ pub async fn spawn_jojobot_clocked(
         jojobot::wiring::run_startup_passes(
             &(board.sessions.clone() as Arc<dyn Sessions>),
             &indexed.memory(),
+            &jojobot_domain::memory::testing::reads_of(indexed.memory().as_ref()),
             &(board.mailboxes.clone() as Arc<dyn Mailboxes>),
             &clock,
         )

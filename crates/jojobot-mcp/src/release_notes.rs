@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::claims::Reads;
 use jojobot_domain::mailbox::{Guarded, Mailboxes, NewMessage};
 use jojobot_domain::memory::capacity::{ENGINE_RECORD, RELEASE_NOTES_RECORD};
 use jojobot_domain::memory::review;
@@ -488,12 +489,13 @@ fn told(ledger: Option<&BTreeSet<String>>, mailed: Option<&BTreeSet<String>>) ->
 /// nothing.
 pub(crate) async fn record_told(
     memory: &Arc<dyn Memory>,
+    reads: &Reads,
     bot: &EntityId,
     told: &BTreeSet<String>,
     day: jiff::civil::Date,
 ) -> Result<(), MemoryError> {
     let value = ledger_text(told);
-    let standing = memory.recall(bot).await?.into_iter().find(|fact| {
+    let standing = reads.recall(bot).await?.into_iter().find(|fact| {
         fact.status == FactStatus::Active && review::is_release_notes_record(&fact.fields)
     });
     match standing {
@@ -550,10 +552,11 @@ pub(crate) fn ledger_record(
 /// when it serves.
 pub async fn send_unsent_notes(
     memory: &Arc<dyn Memory>,
+    reads: &Reads,
     mailboxes: &Arc<dyn Mailboxes>,
     clock: &Clock,
 ) {
-    send_from(SHIPPED, memory, mailboxes, clock).await;
+    send_from(SHIPPED, memory, reads, mailboxes, clock).await;
     // **The pass ends with a line of its own**, so a caller that reads the log can
     // tell the notes are in the boxes and the ledgers are written.
     tracing::info!("release notes pass finished");
@@ -566,12 +569,13 @@ pub async fn send_unsent_notes(
 pub(crate) async fn send_from(
     source: &[(&str, &str)],
     memory: &Arc<dyn Memory>,
+    reads: &Reads,
     mailboxes: &Arc<dyn Mailboxes>,
     clock: &Clock,
 ) {
     jojobot_domain::log::claims::job::within(
         crate::memory::capture_job::engine_capture_job(clock),
-        send_each(source, memory, mailboxes, clock),
+        send_each(source, memory, reads, mailboxes, clock),
     )
     .await;
 }
@@ -579,6 +583,7 @@ pub(crate) async fn send_from(
 async fn send_each(
     source: &[(&str, &str)],
     memory: &Arc<dyn Memory>,
+    reads: &Reads,
     mailboxes: &Arc<dyn Mailboxes>,
     clock: &Clock,
 ) {
@@ -588,7 +593,7 @@ async fn send_each(
     }
     // Every read is made once, and a failed one ends the pass: sending on a ledger
     // that could not be read would send twice.
-    let bots = match memory.list_entities(Some(EntityKind::BOT)).await {
+    let bots = match reads.list_entities(Some(EntityKind::BOT)).await {
         Ok(bots) => bots,
         Err(e) => {
             tracing::warn!(error = %e, "RELEASE NOTES NOT SENT — the bots could not be listed");
@@ -624,7 +629,7 @@ async fn send_each(
             tracing::warn!(bot = %bot.id, "no release notes sent — the bot has no box yet");
             continue;
         };
-        let fields = match memory.fields(&bot.id).await {
+        let fields = match reads.fields(&bot.id).await {
             Ok(fields) => fields,
             Err(e) => {
                 tracing::warn!(bot = %bot.id, error = %e, "no release notes sent — the bot could not be read");
@@ -640,7 +645,7 @@ async fn send_each(
             .collect();
         unsent.sort_by_key(|note| !note.narrows);
         if unsent.is_empty() {
-            keep_ledger(memory, &bot.id, ledger.as_ref(), &told, day).await;
+            keep_ledger(memory, reads, &bot.id, ledger.as_ref(), &told, day).await;
             continue;
         }
         let manager = fields.get(REPORTS_TO).cloned();
@@ -707,7 +712,7 @@ async fn send_each(
                 }
             }
         }
-        keep_ledger(memory, &bot.id, ledger.as_ref(), &told, day).await;
+        keep_ledger(memory, reads, &bot.id, ledger.as_ref(), &told, day).await;
     }
 }
 
@@ -716,6 +721,7 @@ async fn send_each(
 /// from them again.
 async fn keep_ledger(
     memory: &Arc<dyn Memory>,
+    reads: &Reads,
     bot: &EntityId,
     held: Option<&BTreeSet<String>>,
     told: &BTreeSet<String>,
@@ -725,7 +731,7 @@ async fn keep_ledger(
     if held == Some(told) || (held.is_none() && told.is_empty()) {
         return;
     }
-    if let Err(e) = record_told(memory, bot, told, day).await {
+    if let Err(e) = record_told(memory, reads, bot, told, day).await {
         tracing::warn!(bot = %bot, error = %e, "the release notes a bot was told were not recorded");
     }
 }
@@ -741,6 +747,11 @@ mod tests {
     const ONE: &str = "title: Homer's list can be ticked\nfor: roles whose steps live in prose\nreach_for_it_when: you keep ordered steps as prose\nmiss: Ticks stay unmarked.\n\n## What you can now do\n\nTick an entry.\n\n## Example\n\nHomer ticks the tent.\n\n## What to do\n\nUpdate your process.";
     const TWO: &str = "title: Marge reads her own history\nfor: roles that want their own past\nreach_for_it_when: you cannot find the runs you made\nmiss: History goes unread.\n\n## What you can now do\n\nRead a run.\n\n## Example\n\nMarge reads run one.\n\n## What to do\n\nAsk your manager.";
     const THREE: &str = "title: Bart sends a note\nfor: every bot\nreach_for_it_when: you send a note nobody reads\nmiss: Notes go unsent.\n\n## What you can now do\n\nSend it.\n\n## Example\n\nBart sends it.\n\n## What to do\n\nRead it.";
+
+    /// The reads a pass makes, over the State the store lends.
+    fn reads_for(memory: &Arc<dyn Memory>) -> Reads {
+        jojobot_domain::memory::testing::reads_of(memory.as_ref())
+    }
 
     fn ports() -> (Arc<dyn Memory>, Arc<InMemoryMailboxes>) {
         (
@@ -785,7 +796,14 @@ mod tests {
         memory: &Arc<dyn Memory>,
         mailboxes: &Arc<dyn Mailboxes>,
     ) {
-        send_from(notes, memory, mailboxes, &Clock::default()).await;
+        send_from(
+            notes,
+            memory,
+            &reads_for(memory),
+            mailboxes,
+            &Clock::default(),
+        )
+        .await;
     }
 
     /// The messages the system sender left in one box, oldest first.
@@ -808,9 +826,15 @@ mod tests {
         let mailboxes: Arc<dyn Mailboxes> = concrete;
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let told: BTreeSet<String> = ["tick".to_string()].into();
-        record_told(&memory, &homer, &told, jiff::civil::date(2026, 10, 1))
-            .await
-            .expect("the ledger is written");
+        record_told(
+            &memory,
+            &reads_for(&memory),
+            &homer,
+            &told,
+            jiff::civil::date(2026, 10, 1),
+        )
+        .await
+        .expect("the ledger is written");
 
         pass(&[("tick", ONE), ("history", TWO)], &memory, &mailboxes).await;
         let homers = from_the_system(&mailboxes, "homer").await;
@@ -839,9 +863,15 @@ mod tests {
         let mailboxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let told: BTreeSet<String> = ["tick".to_string()].into();
-        record_told(&memory, &homer, &told, jiff::civil::date(2026, 10, 1))
-            .await
-            .expect("the ledger is written");
+        record_told(
+            &memory,
+            &reads_for(&memory),
+            &homer,
+            &told,
+            jiff::civil::date(2026, 10, 1),
+        )
+        .await
+        .expect("the ledger is written");
         let failing: Arc<dyn Memory> = Arc::new(DownMemory(Down::Writes, store));
 
         pass(&[("tick", ONE), ("history", TWO)], &failing, &mailboxes).await;
@@ -1307,14 +1337,29 @@ mod tests {
         assert_eq!(from_the_system(&unfailing, "homer").await.len(), 1);
     }
 
-    /// A pass over these two stores, with the first one failing in the way named.
-    async fn a_down_memory(
-        down: crate::memory::testing::Down,
-    ) -> (Arc<InMemoryMemory>, Arc<dyn Memory>) {
-        let inner = Arc::new(InMemoryMemory::booted());
-        let memory: Arc<dyn Memory> =
-            Arc::new(crate::memory::testing::DownMemory(down, inner.clone()));
-        (inner, memory)
+    /// **A pass whose reads go through these `reads`**, the writes still through `memory`.
+    async fn pass_over(
+        notes: &[(&str, &str)],
+        memory: &Arc<dyn Memory>,
+        reads: &Reads,
+        mailboxes: &Arc<dyn Mailboxes>,
+    ) {
+        send_from(notes, memory, reads, mailboxes, &Clock::default()).await;
+    }
+
+    /// **Reads that fail the one read numbered `failing`**, the closed gate of one read (counting from the first the
+    /// pass makes) and answer every other, so one bot's read can fail and the rest read.
+    fn reads_failing_one(memory: &Arc<dyn Memory>, failing: usize) -> Reads {
+        let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        Reads::new(
+            memory.claims_lender().expect("the fake lends a State"),
+            Arc::new(move || {
+                match seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == failing {
+                    true => Err(MemoryError::Store("that one read failed".into())),
+                    false => Ok(()),
+                }
+            }),
+        )
     }
 
     /// **The line that names the notes survives what a store does to the end of a
@@ -1358,21 +1403,33 @@ mod tests {
     }
 
     /// **A pass that cannot list the bots sends nothing**, and the next start
-    /// sends to every bot.
+    /// sends to every bot. The first read of the pass is the listing, and it is the
+    /// one that fails; two bots stand, so a pass that listed them some other way would
+    /// send to the one whose own read still answers.
     #[tokio::test]
     async fn a_pass_that_cannot_list_the_bots_sends_nothing() {
-        let (inner, down) = a_down_memory(crate::memory::testing::Down::ListingKind("bot")).await;
-        let memory: Arc<dyn Memory> = inner;
+        let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
         let mailboxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
         a_bot(&memory, &mailboxes, "homer").await;
+        a_bot(&memory, &mailboxes, "marge").await;
 
-        pass(&[("tick", ONE)], &down, &mailboxes).await;
-        assert!(
-            from_the_system(&mailboxes, "homer").await.is_empty(),
-            "nothing was sent on a bot list that could not be read"
-        );
+        pass_over(
+            &[("tick", ONE)],
+            &memory,
+            &reads_failing_one(&memory, 0),
+            &mailboxes,
+        )
+        .await;
+        for bot in ["homer", "marge"] {
+            assert!(
+                from_the_system(&mailboxes, bot).await.is_empty(),
+                "nothing was sent to {bot} on a bot list that could not be read"
+            );
+        }
         pass(&[("tick", ONE)], &memory, &mailboxes).await;
-        assert_eq!(from_the_system(&mailboxes, "homer").await.len(), 1);
+        for bot in ["homer", "marge"] {
+            assert_eq!(from_the_system(&mailboxes, bot).await.len(), 1, "{bot}");
+        }
     }
 
     /// **A pass that cannot list the boxes sends nothing**, and the next start
@@ -1403,14 +1460,14 @@ mod tests {
     /// again to no one else.
     #[tokio::test]
     async fn a_bot_whose_fields_cannot_be_read_is_skipped_and_the_rest_are_sent() {
-        let (inner, down) =
-            a_down_memory(crate::memory::testing::Down::FieldsOf("bot:gamma")).await;
-        let memory: Arc<dyn Memory> = inner;
+        let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
         let mailboxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
         a_bot(&memory, &mailboxes, "gamma").await;
         a_bot(&memory, &mailboxes, "marge").await;
 
-        pass(&[("tick", ONE)], &down, &mailboxes).await;
+        // The first read of the pass lists the bots; the second is the first bot's fields.
+        let failing = reads_failing_one(&memory, 1);
+        pass_over(&[("tick", ONE)], &memory, &failing, &mailboxes).await;
         assert!(
             from_the_system(&mailboxes, "gamma").await.is_empty(),
             "the bot that could not be read was sent nothing"

@@ -98,7 +98,7 @@ async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
         apps: Apps::new(apps),
         metrics: None,
     };
-    jojobot_mcp::seed::ensure_default_identity(&state.memory, &state.mailboxes).await;
+    jojobot_mcp::seed::ensure_default_identity(&state.memory, &state.reads, &state.mailboxes).await;
     let _ = jojobot_mcp::seed::ensure_shipped_types(&state.memory).await;
     let _ = jojobot_mcp::seed::ensure_kinds(&state.memory).await;
     for (handle, name) in [
