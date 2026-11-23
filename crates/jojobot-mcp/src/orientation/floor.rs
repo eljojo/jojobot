@@ -847,7 +847,7 @@ mod tests {
         let budget = jojobot_domain::text::BOOT_ANSWER.budget;
         let mut predicted = None;
         for _ in 0..4 {
-            let held = jojobot.memory.recall(&from).await.unwrap();
+            let held = jojobot.reads.recall(&from).await.unwrap();
             let mut rehomed = held.clone();
             for claim in &mut rehomed {
                 claim.home = to.clone();

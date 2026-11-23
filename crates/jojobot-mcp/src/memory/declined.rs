@@ -117,7 +117,7 @@ impl Jojobot {
             })
         {
             let held = match self
-                .memory
+                .reads
                 .keys_holding(
                     "card",
                     &filter::Test::Equals(number.to_string()),
@@ -129,7 +129,7 @@ impl Jojobot {
                 Err(error) => return memory_declined("recall", error),
             };
             if !held.is_empty() {
-                let known = match self.memory.list_entities(Some(EntityKind::WORK)).await {
+                let known = match self.reads.list_entities(Some(EntityKind::WORK)).await {
                     Ok(known) => known,
                     Err(error) => return memory_declined("recall", error),
                 };
@@ -161,7 +161,7 @@ impl Jojobot {
         let mut told = Vec::with_capacity(candidates.len());
         for mut candidate in candidates {
             candidate.told_apart_by = self
-                .memory
+                .reads
                 .fields(&candidate.handle)
                 .await
                 .ok()

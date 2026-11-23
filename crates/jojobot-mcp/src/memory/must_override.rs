@@ -14,6 +14,7 @@
 //! only checks what a caller sent and asks the store again with the written
 //! reason, so a call that carries no override is one store call as before.
 
+use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::{
     EntityId, Fact, FactAddress, FactPatch, Guarded, Memory, MemoryError, NewFact, must,
 };
@@ -32,7 +33,7 @@ pub(crate) const MUST_OVERRIDDEN: &str = "must_overridden";
 /// types here only to name the type; **the store matches it again against the
 /// rules the claim fails**, so a token for a rule the claim meets lifts nothing.
 async fn lifting(
-    memory: &dyn Memory,
+    reads: &Reads,
     token: Option<&str>,
     reason: Option<&str>,
     refused: &MemoryError,
@@ -42,7 +43,7 @@ async fn lifting(
     };
     let reason = jojobot_domain::memory::guard::kept_override_reason(token, reason)?;
     let token = token?;
-    let declared = memory.declared_types().await.ok()?;
+    let declared = reads.declared_types().await.ok()?;
     let name = declared.iter().find_map(|declaration| {
         let rule = declaration.must.as_deref()?;
         (must::override_token(subject, &declaration.name, rule) == token)
@@ -61,6 +62,7 @@ async fn lifting(
 /// answer is a `must` refusal the call's token answers for.**
 pub(crate) async fn capture_lifting(
     memory: &dyn Memory,
+    reads: &Reads,
     new: NewFact,
     token: Option<&str>,
     reason: Option<&str>,
@@ -69,7 +71,7 @@ pub(crate) async fn capture_lifting(
     let Err(refused) = &first else {
         return first;
     };
-    let Some((insisting, label)) = lifting(memory, token, reason, refused).await else {
+    let Some((insisting, label)) = lifting(reads, token, reason, refused).await else {
         return first;
     };
     let mut again = new;
@@ -89,6 +91,7 @@ pub(crate) async fn capture_lifting(
 /// an override only when it lifted something.
 pub(crate) async fn capture_many_lifting(
     memory: &dyn Memory,
+    reads: &Reads,
     facts: Vec<NewFact>,
     continuation_of: std::collections::BTreeMap<usize, usize>,
     token: Option<&str>,
@@ -100,10 +103,10 @@ pub(crate) async fn capture_many_lifting(
     let Err(refused) = &first else {
         return first;
     };
-    let Some((insisting, label)) = lifting(memory, token, reason, refused).await else {
+    let Some((insisting, label)) = lifting(reads, token, reason, refused).await else {
         return first;
     };
-    let declared = memory.declared_types().await.unwrap_or_default();
+    let declared = reads.declared_types().await.unwrap_or_default();
     let again = facts
         .into_iter()
         .map(|mut fact| {
@@ -146,6 +149,7 @@ fn lifted(
 ///
 pub(crate) async fn update_fact_lifting(
     memory: &dyn Memory,
+    reads: &Reads,
     address: &FactAddress,
     patch: FactPatch,
     caller: &EntityId,
@@ -157,7 +161,7 @@ pub(crate) async fn update_fact_lifting(
     let Err(refused) = &first else {
         return first;
     };
-    let Some((insisting, label)) = lifting(memory, token, reason, refused).await else {
+    let Some((insisting, label)) = lifting(reads, token, reason, refused).await else {
         return first;
     };
     let mut again = patch;

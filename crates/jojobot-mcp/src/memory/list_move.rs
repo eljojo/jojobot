@@ -36,8 +36,8 @@ impl Jojobot {
             Ok(other) => other,
             Err(e) => return Err(refused(&entry.home, e)),
         };
-        let facts = self.memory.recall(&entry.home).await?;
-        let setting = entries::Setting::of(&self.memory.fields(&entry.home).await?);
+        let facts = self.reads.recall(&entry.home).await?;
+        let setting = entries::Setting::of(&self.reads.fields(&entry.home).await?);
         let moved = entries::move_entry(&facts, setting, &entry, &placement)
             .map_err(|e| refused(&entry.home, e))?;
         Ok([

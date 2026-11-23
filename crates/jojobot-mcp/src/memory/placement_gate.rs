@@ -108,7 +108,7 @@ impl Jojobot {
         let served = self
             .served_address(&FactAddress::new(thing.clone(), local.clone()))
             .await?;
-        let carried = match self.memory.recall(&served.home).await {
+        let carried = match self.reads.recall(&served.home).await {
             Ok(carried) => carried,
             Err(MemoryError::UnknownEntity { .. }) => Vec::new(),
             Err(e) => return Err(e),

@@ -209,13 +209,13 @@ pub(crate) fn visible_fact(fact: &jojobot_domain::memory::Fact, review: bool, no
 }
 
 pub(crate) async fn backing_of(
-    memory: &Reads,
+    reads: &Reads,
     objects: &[graph::Object],
     masked: &BTreeMap<EntityId, Vec<String>>,
 ) -> BTreeMap<EntityId, Result<jojobot_query_api::Backing, MemoryError>> {
     let mut all = BTreeMap::new();
     for object in objects {
-        let backing = memory.backing(&object.entity.id).await.map(|mut backing| {
+        let backing = reads.backing(&object.entity.id).await.map(|mut backing| {
             for key in masked.get(&object.entity.id).into_iter().flatten() {
                 backing.remove(key);
             }
@@ -321,20 +321,20 @@ pub fn cut_to_window<T>(
 /// **Answer a question** as the page of a view does: the whole selection, no
 /// window, no runs joined.
 pub async fn answer(
-    memory: &Reads,
+    reads: &Reads,
     question: &Question,
     context: &Context<'_>,
 ) -> Result<Answered, Failed> {
-    let mut selected = select(memory, &[], &question.query, None)
+    let mut selected = select(reads, &[], &question.query, None)
         .await
         .map_err(Failed::Selection)?;
-    let narrowed = narrow(memory, &mut selected.objects, &question.asks, context)
+    let narrowed = narrow(reads, &mut selected.objects, &question.asks, context)
         .await
         .map_err(Failed::Readiness)?;
     let mut ticks = Vec::with_capacity(selected.objects.len());
     for object in &selected.objects {
         let read = match object.entity.id.kind() == Some(EntityKind::LIST) {
-            true => match memory.recall(&object.entity.id).await {
+            true => match reads.recall(&object.entity.id).await {
                 Ok(held) => {
                     TickCell::Read(TickRead::of(&held, entries::Setting::of(&object.fields)))
                 }
@@ -348,7 +348,7 @@ pub async fn answer(
         ticks.push(read);
     }
     let backing = if question.asks.backing {
-        backing_of(memory, &selected.objects, &question.query.masked).await
+        backing_of(reads, &selected.objects, &question.query.masked).await
     } else {
         BTreeMap::new()
     };

@@ -1055,6 +1055,7 @@ impl Jojobot {
             ),
             super::must_override::update_fact_lifting(
                 &*self.memory,
+                &self.reads,
                 &address,
                 patch,
                 &caller.bot,

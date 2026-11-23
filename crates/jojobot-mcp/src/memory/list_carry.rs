@@ -49,9 +49,9 @@ impl Jojobot {
         let unread = |error: &MemoryError| {
             tracing::warn!(%error, %list, "a tick receipt could not read its plan");
         };
-        let fields = self.memory.fields(list).await.inspect_err(unread).ok()?;
+        let fields = self.reads.fields(list).await.inspect_err(unread).ok()?;
         jojobot_domain::memory::types::period_span(fields.get("covers")?.trim())?;
-        let held = self.memory.recall(list).await.inspect_err(unread).ok()?;
+        let held = self.reads.recall(list).await.inspect_err(unread).ok()?;
         let seen = entries::view(&held, Setting::of(&fields));
         seen.states
             .values()

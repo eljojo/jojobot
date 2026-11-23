@@ -2,12 +2,9 @@ use super::*;
 use jojobot_domain::memory::{Entity, FormerHandle, kinds, types::DeclaredType, view_inputs};
 use jojobot_query_api::{Board, ViewAnswer, ViewOutcome, ViewRequest};
 
-pub(crate) async fn read_view(
-    memory: &Reads,
-    view: &EntityId,
-) -> Result<graph::Asked, MemoryError> {
-    let held = memory.fields(view).await?;
-    let facts = memory.recall(view).await?;
+pub(crate) async fn read_view(reads: &Reads, view: &EntityId) -> Result<graph::Asked, MemoryError> {
+    let held = reads.fields(view).await?;
+    let facts = reads.recall(view).await?;
     Ok(graph::asked_by_view(&held, &facts))
 }
 
@@ -17,13 +14,13 @@ pub(crate) struct Binding {
 }
 
 impl Binding {
-    pub(crate) async fn read(memory: &Reads) -> Result<Self, (&'static str, MemoryError)> {
+    pub(crate) async fn read(reads: &Reads) -> Result<Self, (&'static str, MemoryError)> {
         Ok(Self {
-            known: memory
+            known: reads
                 .list_entities(None)
                 .await
                 .map_err(|e| ("the things it names", e))?,
-            former: memory
+            former: reads
                 .former_handles()
                 .await
                 .map_err(|e| ("the former handles", e))?,
@@ -42,16 +39,16 @@ pub(crate) fn bind_view(
 }
 
 pub(super) async fn prepare(
-    memory: &Reads,
+    reads: &Reads,
     request: ViewRequest,
 ) -> Result<(Question, ViewAnswer), Failed> {
     let view = request.view;
-    let asked = read_view(memory, &view).await.map_err(Failed::Selection)?;
-    let binding = Binding::read(memory)
+    let asked = read_view(reads, &view).await.map_err(Failed::Selection)?;
+    let binding = Binding::read(reads)
         .await
         .map_err(|(part, error)| Failed::Preparation(part, error))?;
     // The instance owns the frame for every read whose caller states no zone.
-    let frame = crate::orientation::instance_zone::unzoned_frame(memory).await;
+    let frame = crate::orientation::instance_zone::unzoned_frame(reads).await;
     let today = request.clock.today_in(&frame);
     let declared = view_inputs::parse(asked.inputs.as_deref().unwrap_or(""));
     let mut meta = ViewAnswer {
@@ -101,7 +98,7 @@ pub(super) async fn prepare(
         let answers_type = match asked.answers_type.as_deref() {
             None => None,
             Some(name) => Some(
-                DeclaredType::named(&memory.declared_types().await?, name)
+                DeclaredType::named(&reads.declared_types().await?, name)
                     .cloned()
                     .ok_or_else(|| {
                         MemoryError::InvalidQuery(format!("no declared type is called '{name}'"))
@@ -146,14 +143,14 @@ pub(super) fn is_board(question: &Question) -> bool {
 }
 
 pub(crate) async fn board_of(
-    memory: &Reads,
+    reads: &Reads,
     parent: Option<&EntityId>,
     objects: &[graph::Object],
 ) -> Result<Board, MemoryError> {
     // An unreadable instance is not an instance that mapped no status words (rule 130).
-    let instance = crate::orientation::instance_zone::instance_fields_of(memory).await?;
+    let instance = crate::orientation::instance_zone::instance_fields_of(reads).await?;
     let project = match parent {
-        Some(id) => Some(memory.fields(id).await?),
+        Some(id) => Some(reads.fields(id).await?),
         None => None,
     };
     let mut status_words = kinds::accepted_words(&instance, project.as_ref());

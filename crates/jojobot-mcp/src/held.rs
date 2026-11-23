@@ -324,11 +324,11 @@ impl HeldMessages {
     /// empty index: nothing is counted under anything.
     async fn parents(
         &self,
-        memory: &jojobot_domain::log::claims::Reads,
+        reads: &jojobot_domain::log::claims::Reads,
     ) -> &std::collections::HashMap<EntityId, Vec<EntityId>> {
         self.1
             .get_or_init(|| async {
-                match memory.list_entities(None).await {
+                match reads.list_entities(None).await {
                     Ok(all) => jojobot_domain::memory::children_index(&all),
                     Err(_) => Default::default(),
                 }

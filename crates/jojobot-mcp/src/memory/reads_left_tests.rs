@@ -268,7 +268,19 @@ async fn a_boot_over_a_state_that_cannot_answer_names_the_role_it_could_not_clai
 /// write, which the seats refuse and the floor does not.
 #[tokio::test]
 async fn a_write_is_not_refused_on_a_floor_measured_at_an_assumed_seat_count() {
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("bot:gamma"));
+    let (healthy, blind) = healthy_and_down(Down::Nothing);
+    // The State cannot answer for the second handler: the seats of the bot are unreadable.
+    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
+        healthy
+            .reads
+            .claims_lender()
+            .expect("the fake lends a State"),
+        std::sync::Arc::new(|| {
+            Err(jojobot_domain::memory::MemoryError::Store(
+                "the rail is uncertain".into(),
+            ))
+        }),
+    ));
     make_bot(&healthy, "gamma").await;
     let seats = |n: &str| CaptureArgs {
         sets: Some([("rule_seats".to_string(), n.to_string())].into()),

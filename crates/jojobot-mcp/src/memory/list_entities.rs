@@ -82,12 +82,12 @@ impl Jojobot {
             // candidates — never an empty list, which would read as "nothing
             // is under it" rather than "that handle names nothing".
             Some(parent) => {
-                let child_ids = match self.memory.children(&EntityId::person(parent)).await {
+                let child_ids = match self.reads.children(&EntityId::person(parent)).await {
                     Ok(ids) => ids,
                     Err(e) => return memory_declined("list_entities", e),
                 };
                 let child_ids: std::collections::HashSet<_> = child_ids.into_iter().collect();
-                self.memory
+                self.reads
                     .list_entities(kind)
                     .await
                     .map_err(memory_error)?

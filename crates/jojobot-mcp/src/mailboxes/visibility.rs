@@ -41,11 +41,11 @@ impl Jojobot {
 /// **The current folded `reports_to` of every bot**, which the one visibility
 /// rule reads on every call. No cached permission decides mail visibility.
 pub(crate) async fn reports_to_chart(
-    memory: &jojobot_domain::log::claims::Reads,
+    reads: &jojobot_domain::log::claims::Reads,
 ) -> Result<BTreeMap<EntityId, String>, MemoryError> {
     let mut chart = BTreeMap::new();
-    for bot in memory.list_entities(Some(EntityKind::BOT)).await? {
-        if let Some(manager) = memory.fields(&bot.id).await?.get(REPORTS_TO) {
+    for bot in reads.list_entities(Some(EntityKind::BOT)).await? {
+        if let Some(manager) = reads.fields(&bot.id).await?.get(REPORTS_TO) {
             chart.insert(bot.id, manager.clone());
         }
     }

@@ -81,7 +81,7 @@ impl Jojobot {
         if address.home.kind() != Some(EntityKind::BOT) {
             return None;
         }
-        let held = self.memory.recall(&address.home).await.ok()?;
+        let held = self.reads.recall(&address.home).await.ok()?;
         let mut edited = held.iter().find(|fact| fact.id == address.local)?.clone();
         jojobot_domain::memory::apply_fact_patch(&mut edited, patch).ok()?;
         if edited.fields.get("starred").is_none_or(|v| v != "true")
@@ -99,7 +99,7 @@ impl Jojobot {
         bot: &EntityId,
         written: Option<&FactAddress>,
     ) -> Option<MemoryError> {
-        let held = self.memory.recall(bot).await.ok()?;
+        let held = self.reads.recall(bot).await.ok()?;
         self.refuses_a_star_over(bot, held, written).await
     }
 
@@ -112,7 +112,7 @@ impl Jojobot {
         let in_force = jojobot_domain::memory::rules_in_force(&held);
         // A count that cannot be read is no reason to refuse: the default would
         // refuse a star the bot has seats for.
-        let seats = jojobot_domain::memory::rule_seats_of(&self.memory.fields(bot).await.ok()?);
+        let seats = jojobot_domain::memory::rule_seats_of(&self.reads.fields(bot).await.ok()?);
         jojobot_domain::memory::seats::refuses_a_star(bot, &in_force, written, seats)
     }
 }

@@ -418,7 +418,7 @@ async fn capture(call: Call) -> Answer {
         recipient: None,
         // **Read for a request only**: the status keys are the bound app's.
         // A read that fails binds nobody, so a status write is refused.
-        bound_app: handler.memory.fields(&subject).await.ok().and_then(|held| {
+        bound_app: handler.reads.fields(&subject).await.ok().and_then(|held| {
             held.get(jojobot_domain::memory::bot_request::BOUND_APP)
                 .cloned()
         }),

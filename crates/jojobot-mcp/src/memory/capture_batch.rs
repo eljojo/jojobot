@@ -547,6 +547,7 @@ impl Jojobot {
                     job,
                     super::must_override::capture_many_lifting(
                         &*self.memory,
+                        &self.reads,
                         facts,
                         Default::default(),
                         args.override_token.as_deref(),
@@ -756,6 +757,7 @@ mod tests {
         let healthy = handler_over(inner.clone());
         ensure(&healthy, "list:alpha").await;
         let store = Arc::new(MustRefusing::new(inner.clone()));
+        store.declare_in_state().await;
         let server = Jojobot::new(
             store,
             Arc::new(SpySearch::default()),
@@ -815,6 +817,7 @@ mod tests {
         let healthy = handler_over(inner.clone());
         ensure(&healthy, "list:alpha").await;
         let store = MustRefusing::new(inner.clone());
+        store.declare_in_state().await;
         let token = jojobot_domain::memory::must::override_token(
             "list:alpha",
             crate::memory::testing::must_refusing::TYPE,
@@ -836,6 +839,7 @@ mod tests {
 
         let refused = super::super::must_override::capture_many_lifting(
             &store,
+            &healthy.reads,
             vec![breaking.clone(), meeting.clone()],
             Default::default(),
             None,
@@ -849,6 +853,7 @@ mod tests {
 
         let landed = super::super::must_override::capture_many_lifting(
             &store,
+            &healthy.reads,
             vec![breaking, meeting],
             Default::default(),
             Some(&token),
@@ -881,6 +886,7 @@ mod tests {
         let healthy = handler_over(inner.clone());
         ensure(&healthy, "list:alpha").await;
         let store = MustRefusing::with_two_rules(inner.clone());
+        store.declare_in_state().await;
         let token = jojobot_domain::memory::must::override_token(
             "list:alpha",
             crate::memory::testing::must_refusing::SECOND_TYPE,
@@ -902,6 +908,7 @@ mod tests {
 
         let landed = super::super::must_override::capture_many_lifting(
             &store,
+            &healthy.reads,
             vec![fails_both, fails_the_second],
             Default::default(),
             Some(&token),

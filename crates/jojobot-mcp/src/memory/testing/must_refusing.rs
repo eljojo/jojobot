@@ -12,7 +12,9 @@ use super::*;
 pub(crate) const TYPE: &str = "tally";
 pub(crate) const RULE: &str = "a";
 /// The second type, declared after the first when the double is built with two rules.
-pub(crate) const SECOND_TYPE: &str = "ledger";
+/// It sorts after the first: the State lists declared types by name, and a token for the
+/// second rule lifts the first only when the State lists the first first.
+pub(crate) const SECOND_TYPE: &str = "vault";
 pub(crate) const SECOND_RULE: &str = "b";
 
 pub(crate) struct MustRefusing {
@@ -54,6 +56,18 @@ impl MustRefusing {
             types.push(carrying(SECOND_TYPE, "b", SECOND_RULE));
         }
         types
+    }
+
+    /// **Declare the rules in the store's own State**, where the Reads handle that a verb
+    /// lifts a refusal through reads them. The double still judges every claim itself:
+    /// the store's switch for a type's rule stays off.
+    pub(crate) async fn declare_in_state(&self) {
+        for declared in self.types() {
+            self.inner
+                .declare_type(declared, None)
+                .await
+                .expect("the type is declared");
+        }
     }
 
     /// **The refusal a claim meets**, by the judge the stores use, with the override it

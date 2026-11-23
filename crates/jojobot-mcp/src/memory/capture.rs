@@ -1830,6 +1830,7 @@ impl Jojobot {
                 clears_due_on && !checked_in,
                 super::must_override::capture_lifting(
                     &*self.memory,
+                    &self.reads,
                     new,
                     override_token.as_deref(),
                     override_reason.as_deref(),
