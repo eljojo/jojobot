@@ -416,6 +416,58 @@ async fn a_capture_with_no_job_is_refused_when_the_bot_of_its_run_cannot_be_read
     server.stop().await;
 }
 
+/// **A served capture whose run cannot be read is refused.** The job the verbs
+/// carry asks the sessions which bot a run belongs to; a failed read is no run
+/// with no bot, so the claim is not decided as the thing's own (rule 130).
+#[tokio::test]
+async fn a_capture_with_a_job_is_refused_when_the_sessions_cannot_name_its_run() {
+    use jojobot_domain::session::Sessions;
+
+    let (_scratch, mut server, store, _pool, writer) = world("capture-job-sessions-down").await;
+    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
+        store.clone(),
+    )))
+    .await;
+    // The sessions are the real ones over a store whose session table is gone, so
+    // the read of a run fails as a store's read does.
+    let sessions: Arc<dyn Sessions> =
+        Arc::new(crate::dolt::sessions::DoltSessions::open(store.clone()));
+    sqlx::query("DROP TABLE session")
+        .execute(&store)
+        .await
+        .expect("the session table is gone");
+    let job = CaptureJob::new(
+        &Actor::Bot(EntityId("person:homer".into())),
+        Some(sessions),
+        Arc::new(|_, _| {
+            Some(jojobot_domain::log::claims::ClaimSize {
+                size: 1,
+                room: usize::MAX,
+                row: None,
+            })
+        }),
+        None,
+    );
+    let mut fact = NewFact::about(
+        EntityId("person:homer".into()),
+        "written in a run",
+        date(2026, 4, 19),
+    );
+    fact.session = Some("sb01".into());
+    // A claim on a connection edge could be a thought, so the run is asked about.
+    fact.edge = Some(jojobot_domain::memory::Edge::new(
+        jojobot_domain::memory::EdgeShape::Connection,
+        EntityId("person:homer".into()),
+    ));
+    let answer = within(job, writer.run(async move { memory.capture(fact).await })).await;
+    assert!(
+        matches!(&answer, Err(jojobot_domain::memory::MemoryError::Store(why)) if why.contains("sb01")),
+        "the failed read names the run: {answer:?}"
+    );
+    writer.drain().await;
+    server.stop().await;
+}
+
 /// **A bot's write is filed under the id the bot is filed under**, never under the
 /// handle it wore at the write, so a rename of the bot does not change whose write
 /// it was (rule 268).

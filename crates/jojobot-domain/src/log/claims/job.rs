@@ -135,11 +135,20 @@ impl CaptureJob {
                         return Ok(bots);
                     };
                     for run in runs {
-                        // A run no card answers to names nobody, and a read that
-                        // fails leaves the run unknown: "not known to be another
-                        // bot's".
-                        if let Ok(Some(summary)) = sessions.run_named(&run.0).await {
-                            bots.insert(run, summary.bot);
+                        // A run no card answers to names nobody. A read that fails
+                        // refuses the write: a run whose bot was never read is not
+                        // a run with no bot (rule 130).
+                        match sessions.run_named(&run.0).await {
+                            Ok(Some(summary)) => {
+                                bots.insert(run, summary.bot);
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                return Err(crate::memory::MemoryError::Store(format!(
+                                    "the bot of the run {} could not be read: {error}",
+                                    run.0
+                                )));
+                            }
                         }
                     }
                     Ok(bots)
