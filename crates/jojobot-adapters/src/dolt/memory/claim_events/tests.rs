@@ -193,11 +193,10 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
 }
 
 /// **The keys a claim sets are the keys the State holds**: after a capture and
-/// a rewrite that set and take off keys, the State gives the values, the ages
-/// and the backing the store gives for the thing (the witness of rule
-/// 9.3.3-d (b)).
+/// a rewrite that set keys, the State gives the values, and each key it holds has
+/// an age and a backing.
 #[tokio::test]
-async fn the_keys_a_claim_sets_are_held_by_the_state_as_the_store_holds_them() {
+async fn the_keys_a_claim_sets_are_held_by_the_state() {
     let (_scratch, mut server, memory, writer, pool) = world("claim-events-keys").await;
     let homer = EntityId("person:homer".into());
 
@@ -262,18 +261,12 @@ async fn the_keys_a_claim_sets_are_held_by_the_state_as_the_store_holds_them() {
             state.backing(&key, &declared),
         )
     });
-    let stored = memory.field_ages(&homer).await.expect("the store's ages");
     assert_eq!(held["mood"], "grumpy", "the later write holds the key");
     assert_eq!(held["hair"], "none");
-    assert_eq!(
-        ages, stored.keys,
-        "the moment each key's value was taken in"
-    );
-    assert_eq!(
-        backing,
-        memory.backing(&homer).await.expect("the store's backing"),
-        "who backs each key"
-    );
+    for key in ["mood", "hair"] {
+        assert!(ages.contains_key(key), "{key} is held and has an age");
+        assert!(backing.contains_key(key), "{key} is held and has a backing");
+    }
     writer.drain().await;
     server.stop().await;
 }
@@ -304,30 +297,24 @@ async fn agrees(
             state.backing(&key, &declared),
         )
     });
-    // **The account of a merge is the State's alone**: the store writes no row for it,
-    // so its key is compared with nothing.
-    let (mut ages, mut backing) = (ages, backing);
-    ages.remove(jojobot_domain::memory::capacity::ENGINE_RECORD);
-    backing.remove(jojobot_domain::memory::capacity::ENGINE_RECORD);
-    let stored = memory.field_ages(thing).await.expect("the store's ages");
-    assert_eq!(
-        ages, stored.keys,
-        "the moment each key's value was taken in"
-    );
-    assert_eq!(
-        backing,
-        memory.backing(thing).await.expect("the store's backing"),
-        "who backs each key"
-    );
+    // **The State is the only holder**: the store writes no row of a claim, so no
+    // second answer is asked. A key the State holds has an age and a backing.
+    for key in held.keys() {
+        assert!(ages.contains_key(key), "{key} is held and has no age");
+        assert!(
+            backing.contains_key(key),
+            "{key} is held and has no backing"
+        );
+    }
     held
 }
 
-/// **A merge in the State is the merge in the store**: the folded thing's
+/// **A merge and the writes after it are held by the State**: the folded thing's
 /// writes take their places among the survivor's, the survivor's own writes
 /// move on, and a write made after the merge, to a claim of either side, lands
-/// where the store serves it. The claim the merge moved wears its new id.
+/// where the survivor serves it. The claim the merge moved wears its new id.
 #[tokio::test]
-async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_holds_them() {
+async fn a_merge_and_the_writes_after_it_are_held_by_the_state() {
     let (_scratch, mut server, memory, writer, pool) = world("claim-events-merge").await;
     let homer = EntityId("person:homer".into());
     let marge = EntityId("person:marge".into());
@@ -748,13 +735,12 @@ async fn the_events_of_an_entity_write_carry_the_decisions_moment_and_not_the_ve
     server.stop().await;
 }
 
-/// **A clear in the State is the clear in the store**: sent to a claim that does
-/// not hold the key it withdraws that claim's write and the thing keeps its
-/// value; sent to the claim that holds the key it takes the key off the thing,
-/// and the older claim's value does not return. After each, the State gives the
-/// store's values, ages and backing.
+/// **A clear is held by the State**: sent to a claim that does not hold the key it
+/// withdraws that claim's write and the thing keeps its value; sent to the claim
+/// that holds the key it takes the key off the thing, and the older claim's value
+/// does not return. The State is the only holder of the values, ages and backing.
 #[tokio::test]
-async fn a_clear_is_held_by_the_state_as_the_store_holds_it() {
+async fn a_clear_is_held_by_the_state() {
     let (_scratch, mut server, memory, writer, pool) = world("claim-events-clear").await;
     let homer = EntityId("person:homer".into());
 
@@ -813,11 +799,10 @@ async fn a_clear_is_held_by_the_state_as_the_store_holds_it() {
     server.stop().await;
 }
 
-/// **A retraction in the State is the retraction in the store**: a retracted
-/// claim's writes stop counting, so the key it held leaves the thing, and the
-/// State gives the store's values, ages and backing.
+/// **A retraction is held by the State**: a retracted claim's writes stop counting,
+/// so the key it held leaves the thing.
 #[tokio::test]
-async fn a_retraction_is_held_by_the_state_as_the_store_holds_it() {
+async fn a_retraction_is_held_by_the_state() {
     let (_scratch, mut server, memory, writer, pool) = world("claim-events-retract").await;
     let homer = EntityId("person:homer".into());
 

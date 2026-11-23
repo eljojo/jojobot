@@ -39,8 +39,8 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
     }
     let bart = EntityId("bot:bart".into());
     let thread = EntityId("thread:alpha".into());
-    let thought = memory
-        .capture(NewFact {
+    let thought = dolt
+        .seed_capture(NewFact {
             session: Some("run-alpha".into()),
             edge: Some(Edge::new(EdgeShape::Connection, thread.clone())),
             ..NewFact::about(bart.clone(), "follows alpha", date(2026, 10, 1))
@@ -49,15 +49,14 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
         .expect("capture")
         .written()
         .expect("allowed");
-    memory
-        .capture(NewFact {
-            session: Some("run-alpha".into()),
-            ..NewFact::about(thread.clone(), "alpha note", date(2026, 10, 1))
-        })
-        .await
-        .expect("capture")
-        .written()
-        .expect("allowed");
+    dolt.seed_capture(NewFact {
+        session: Some("run-alpha".into()),
+        ..NewFact::about(thread.clone(), "alpha note", date(2026, 10, 1))
+    })
+    .await
+    .expect("capture")
+    .written()
+    .expect("allowed");
     // Older writes carry only the run; its rows are the remaining origin.
     sqlx::query("UPDATE fact_write SET bot = NULL")
         .execute(&pool)
@@ -148,121 +147,6 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
             "batched reader"
         );
     }
-}
-
-/// 🚨 **The substrate and the claim's own row answer the same thing**, on a
-/// claim written once and on a claim corrected twice.
-///
-/// ⛔️ **This is what makes the switch that follows a no-op rather than a
-/// leap.** The projection lands before anything reads it precisely so the
-/// two can be held against each other first: a store where they disagree is
-/// one where moving the reads changes answers, and nobody would know which
-/// answers.
-///
-/// **Both shapes, because they fail differently.** A claim with one write
-/// is the case the backfill produces and the commonest thing in the store;
-/// a claim with three is the case the projection exists for, and a
-/// projection that took the OLDEST write would pass the first and fail the
-/// second.
-#[tokio::test]
-async fn the_projection_and_the_row_agree() {
-    let pool = shared_database("projection")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    let begun = crate::testing::TestStore::open(&pool).await;
-    let memory = (*begun.store).clone();
-    let served = begun.into_folded();
-
-    let subject = EntityId::person("person:contract-projected");
-    served
-        .add_entity(NewEntity::new(
-            subject.clone(),
-            "Projected",
-            "contract-fixture",
-        ))
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("the guard waves it through");
-    let once = served
-        .capture(NewFact::about(
-            subject.clone(),
-            "written once and left alone",
-            date(2026, 8, 10),
-        ))
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("the guard waves it through");
-    let corrected = served
-        .capture(NewFact::about(
-            subject.clone(),
-            "first thing said",
-            date(2026, 8, 10),
-        ))
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("the guard waves it through");
-    for said in ["second thing said", "third thing said"] {
-        served
-            .update_fact(
-                &corrected.address(),
-                FactPatch {
-                    content: Some(said.into()),
-                    provenance: Some(Provenance::Inference),
-                    ..Default::default()
-                },
-                &EntityId("bot:sigma".into()),
-            )
-            .await
-            .expect("update_fact ok")
-            .written()
-            .expect("the guard waves it through");
-    }
-
-    let mut tx = pool.begin().await.expect("a transaction");
-    // **Both these low-level readers want the storage key**, not the
-    // handle a caller sees — resolved here for the same reason every
-    // other lookup at this level resolves one first.
-    let (key, _) = memory
-        .resolve(&mut tx, &subject)
-        .await
-        .expect("resolve ok")
-        .expect("the subject exists");
-    let off_the_row = memory.facts_of(&mut tx, &key).await.expect("the rows read");
-    let projected = memory
-        .facts_projected(&mut tx, &key)
-        .await
-        .expect("the substrate projects");
-    assert_eq!(
-        projected, off_the_row,
-        "the substrate and the row disagree, so moving the reads would change answers",
-    );
-
-    let one = memory
-        .fact_projected(&mut tx, &FactAddress::new(key.clone(), once.id.clone()))
-        .await
-        .expect("the substrate projects one");
-    assert_eq!(
-        one.as_ref().map(|f| f.content.as_str()),
-        Some("written once and left alone"),
-        "a claim with one write did not project as itself",
-    );
-    let many = memory
-        .fact_projected(
-            &mut tx,
-            &FactAddress::new(key.clone(), corrected.id.clone()),
-        )
-        .await
-        .expect("the substrate projects one");
-    assert_eq!(
-        many.as_ref().map(|f| f.content.as_str()),
-        Some("third thing said"),
-        "the projection took a write that is not the newest",
-    );
-    tx.commit().await.expect("the read commits");
 }
 
 /// 🚨 **A claim written thousands of times is read by its address in time

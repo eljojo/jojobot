@@ -586,3 +586,53 @@ fn an_edit_of_a_claim_of_a_thing_in_a_merge_loop_is_refused() {
         "the same edit without the loop lands: {outside:?}"
     );
 }
+
+/// **An edit of a claim a merge moved, addressed where the survivor serves it,
+/// revises the claim's own record.** The record stays the one it was made as, so the
+/// write lands in that claim's history and no second claim stands at the served
+/// address.
+#[test]
+fn an_edit_of_a_moved_claim_at_the_survivors_address_revises_its_own_record() {
+    let mut state = world();
+    for event in thing("thing:beta") {
+        super::super::tests::apply(&mut state, &event);
+    }
+    super::super::tests::apply(
+        &mut state,
+        &ClaimEvent::ObjectsMerged {
+            folded: object("thing:alpha"),
+            survivor: object("thing:beta"),
+            records: vec![super::super::MovedRecord {
+                record: super::super::tests::record("r3"),
+                label: "f1".into(),
+            }],
+            writes: Vec::new(),
+        },
+    );
+    let edited = prepare_patch(
+        &state,
+        &[],
+        &request(
+            "thing:beta#f1",
+            FactPatch {
+                content: Some("edited after the merge".into()),
+                ..FactPatch::default()
+            },
+        ),
+    )
+    .expect("the moved claim is edited where the survivor serves it");
+    let revised: Vec<_> = edited
+        .iter()
+        .filter_map(|event| match event {
+            ClaimEvent::RecordRevised { record, claim } => {
+                Some((record.clone(), claim.label.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        revised,
+        vec![(super::super::tests::record("r3"), "f1".to_string())],
+        "the edit revises the record the claim was made as, under the id the survivor serves"
+    );
+}
