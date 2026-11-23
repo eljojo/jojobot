@@ -12,7 +12,7 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_boot_over_memory_rows_with_no_claims_import_stops_and_names_the_rows() {
@@ -36,7 +36,7 @@ async fn a_boot_over_memory_rows_with_no_claims_import_stops_and_names_the_rows(
     .await
     .expect("the legacy entity row is seeded");
     memory
-        .capture(NewFact::about(homer, "likes donuts", date(2026, 9, 2)))
+        .seed_capture(NewFact::about(homer, "likes donuts", date(2026, 9, 2)))
         .await
         .expect("capture")
         .written()
