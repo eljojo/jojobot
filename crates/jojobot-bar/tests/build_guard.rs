@@ -48,6 +48,11 @@ fn guard_as(
 
 /// The guard's command line, not yet started, for a case that signals it.
 fn guard_command(root: &Path, reported: &Path, checkout: &str, command: &str) -> Command {
+    guard_argv(root, reported, checkout, &["sh", "-c", command])
+}
+
+/// As `guard_command`, over a command line of the case's own.
+fn guard_argv(root: &Path, reported: &Path, checkout: &str, argv: &[&str]) -> Command {
     let script = root
         .join("checkouts")
         .join(checkout)
@@ -68,7 +73,7 @@ fn guard_command(root: &Path, reported: &Path, checkout: &str, command: &str) ->
     );
     let mut run = Command::new("python3");
     run.arg(&script)
-        .args(["sh", "-c", command])
+        .args(argv)
         .env("CARGO", &cargo)
         .env("BUILD_GUARD_SLOT_DIR", root.join("slots"))
         .env_remove("GITHUB_ACTIONS");
@@ -632,5 +637,157 @@ fn a_daemon_left_by_the_command_does_not_hold_the_slot() {
     waiter.wait().unwrap();
     assert!(alive, "the daemon ended before the waiter ran");
     assert!(got, "a daemon of the command held the slot");
+    let _ = fs::remove_dir_all(root);
+}
+
+/// What drives the zombie case. It adopts every orphan and never waits for one, as a
+/// container's PID 1 that does not reap does, so a process that dies under it stays a
+/// zombie. It starts the guard, kills the guard, then kills the command's leader and
+/// writes `zombie` when the leader's state reads Z.
+const NEVER_REAPS: &str = r#"
+import ctypes, os, signal, subprocess, sys, time
+root, leader_file, *guard = sys.argv[1:]
+ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
+running = subprocess.Popen(guard)
+def wait_for(name, seconds=30):
+    end = time.time() + seconds
+    while not os.path.exists(os.path.join(root, name)):
+        if time.time() > end:
+            sys.exit(3)
+        time.sleep(0.05)
+wait_for("in-a")
+wait_for("kill-it")
+os.kill(running.pid, signal.SIGKILL)
+running.wait()
+leader = int(open(leader_file).read())
+os.kill(leader, signal.SIGKILL)
+end = time.time() + 10
+while time.time() < end:
+    try:
+        state = open(f"/proc/{leader}/stat").read().rsplit(")", 1)[1].split()[0]
+    except OSError:
+        sys.exit(4)
+    if state == "Z":
+        open(os.path.join(root, "zombie"), "w").close()
+        break
+    time.sleep(0.05)
+time.sleep(60)
+"#;
+
+/// **A leader that is a zombie holds no slot.** The guard is killed with SIGKILL and its
+/// command's leader is reparented to a parent that never waits for it, then dies: the
+/// leader stays a zombie, which still has a `/proc` entry. The slot is held only while the
+/// leader runs, so a waiter gets it. Read without the state, the holder takes the zombie
+/// for a live leader and holds the slot for ever.
+#[test]
+fn a_slot_is_freed_when_the_leader_of_a_killed_guard_is_a_zombie_nobody_reaps() {
+    let root = scratch("slotzombie");
+    let own_root = root.join("a");
+    let leader = root.join("leader.pid");
+    let command = format!(
+        "echo $$ > {leader}; touch {r}/in-a; while [ ! -e {r}/release-a ]; do sleep 0.05; done",
+        leader = leader.display(),
+        r = root.display()
+    );
+    let mut guard = guard_command(&own_root, &own_root.join("own"), "own", &command);
+    guard
+        .env("BUILD_GUARD_SLOTS", "1")
+        .env("BUILD_GUARD_SLOT_DIR", root.join("slots"));
+    let mut driver = Command::new("python3");
+    driver
+        .args(["-c", NEVER_REAPS])
+        .arg(&root)
+        .arg(&leader)
+        .arg(guard.get_program())
+        .args(guard.get_args())
+        .stdin(std::process::Stdio::null());
+    for (key, value) in guard.get_envs() {
+        match value {
+            Some(value) => driver.env(key, value),
+            None => driver.env_remove(key),
+        };
+    }
+    let mut driver = support::fenced_spawn(&mut driver).expect("the driver starts");
+    assert!(appears(&root.join("in-a")), "the first command never ran");
+    let mut waiter = slot_guard(&root, "b", "1");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(
+        !root.join("in-b").exists(),
+        "the waiter ran while the first command still ran"
+    );
+    fs::write(root.join("kill-it"), "").unwrap();
+    // The precondition, before anything is measured: a leader that is not a zombie proves nothing.
+    assert!(
+        appears(&root.join("zombie")),
+        "the leader did not become a zombie"
+    );
+    let got = appears(&root.join("in-b"));
+    let _ = driver.kill();
+    let _ = driver.wait();
+    fs::write(root.join("release-b"), "").unwrap();
+    if got {
+        waiter.wait().unwrap();
+    } else {
+        let _ = waiter.kill();
+        let _ = waiter.wait();
+    }
+    assert!(got, "a zombie leader held the slot");
+    let _ = fs::remove_dir_all(root);
+}
+
+/// **A command that cannot be started is a refusal, not a traceback.** The guard starts its
+/// command through `sh`, and here no `sh` is on the path: the guard says so in its own words
+/// and exits 2, as it does for every other refusal.
+#[test]
+fn a_command_that_cannot_be_started_is_refused_in_the_guards_words() {
+    let root = scratch("nostart");
+    let own = root.join("own");
+    let python = std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+        .map(|dir| dir.join("python3"))
+        .find(|candidate| candidate.is_file())
+        .expect("python3 is on the path");
+    let guard = guard_command(&root, &own, "own", "true");
+    let mut run = Command::new(python);
+    run.args(guard.get_args())
+        .env("CARGO", root.join("cargo"))
+        .env("BUILD_GUARD_SLOT_DIR", root.join("slots"))
+        .env("PATH", "")
+        .env_remove("GITHUB_ACTIONS");
+    let out = support::output_fenced(&mut run).expect("the guard runs");
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    assert!(said(&out).contains("build guard:"), "{}", said(&out));
+    assert!(!said(&out).contains("Traceback"), "{}", said(&out));
+    let _ = fs::remove_dir_all(root);
+}
+
+/// **A slot holder that cannot be started is a refusal, and the command never runs.** The
+/// holder is started from the guard's own interpreter; here that path names nothing. The
+/// guard answers in its own words with exit 2, and the command it had made ready is let go
+/// without being released.
+#[test]
+fn a_slot_holder_that_cannot_be_started_is_refused_and_the_command_does_not_run() {
+    let root = scratch("noholder");
+    let own = root.join("own");
+    let started = root.join("started");
+    let command = format!("touch {}", started.display());
+    let guard = guard_command(&root, &own, "own", &command);
+    let mut run = Command::new("python3");
+    run.args([
+        "-c",
+        "import runpy, sys; sys.executable = '/no/such/python'; sys.argv = sys.argv[1:]; \
+         runpy.run_path(sys.argv[0], run_name='__main__')",
+    ])
+    .args(guard.get_args())
+    .env("CARGO", root.join("cargo"))
+    .env("BUILD_GUARD_SLOT_DIR", root.join("slots"))
+    .env_remove("GITHUB_ACTIONS");
+    let out = support::output_fenced(&mut run).expect("the guard runs");
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    assert!(said(&out).contains("build guard:"), "{}", said(&out));
+    assert!(!said(&out).contains("Traceback"), "{}", said(&out));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(!started.exists(), "the command ran without a slot holder");
     let _ = fs::remove_dir_all(root);
 }
