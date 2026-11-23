@@ -315,7 +315,7 @@ impl Jojobot {
         object: &EntityId,
         role: &str,
     ) -> Result<(), MemoryError> {
-        ensure_role_object(&*self.memory, bot, object, role).await
+        ensure_role_object(&self.writes, bot, object, role).await
     }
 
     /// **The roles this session's claimant holds**, each with the moment its

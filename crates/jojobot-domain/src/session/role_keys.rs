@@ -5,7 +5,8 @@
 //! those keys as a lease: the role object answers for every lease. This is the
 //! only module that names the old keys.
 
-use crate::memory::{EntityId, Guarded, Memory, MemoryError, NewEntity, guard};
+use crate::log::claims::Writes;
+use crate::memory::{EntityId, Guarded, MemoryError, NewEntity, guard};
 
 /// **The field key a bot once held a role's claimant under**, on the bot
 /// entity's own fields. Only the old shape names it.
@@ -30,8 +31,8 @@ pub fn role_claim_content(role: &str) -> String {
 /// written.** The creation is jojobot's own, so a near miss against another
 /// seat, such as `dev` beside `dev2`, is not a question for a caller: the token
 /// the guard minted for it is the answer.
-pub async fn ensure_role_object<M: Memory + ?Sized>(
-    store: &M,
+pub async fn ensure_role_object(
+    writes: &Writes,
     bot: &EntityId,
     object: &EntityId,
     role: &str,
@@ -40,14 +41,14 @@ pub async fn ensure_role_object<M: Memory + ?Sized>(
         parent: Some(bot.clone()),
         ..NewEntity::new(object.clone(), role, "jojobot")
     };
-    match store.add_entity(new.clone()).await? {
+    match writes.add_entity(new.clone()).await? {
         Guarded::Written(_) => Ok(()),
         Guarded::Blocked {
             attempted,
             candidates,
         } => {
             let token = guard::override_token(&attempted, &candidates);
-            match store
+            match writes
                 .add_entity(NewEntity {
                     override_token: Some(token),
                     // A resemblance of the name alone takes a reason (rule 498):
