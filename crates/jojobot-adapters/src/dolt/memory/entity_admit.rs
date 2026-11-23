@@ -133,7 +133,9 @@ impl DoltMemory {
         let actor = match (&fact.written_by_bot, app) {
             (_, Some(app)) => jojobot_domain::actor::Actor::App(app),
             (Some(bot), None) => jojobot_domain::actor::Actor::Bot(bot.clone()),
-            (None, None) => jojobot_domain::actor::Actor::System("jojobot".into()),
+            (None, None) => {
+                jojobot_domain::actor::Actor::System(crate::claims_capture::BOTLESS_ACTOR.into())
+            }
         };
         let mut job = Self::jobless_job(&actor);
         let pool = self.pool.clone();

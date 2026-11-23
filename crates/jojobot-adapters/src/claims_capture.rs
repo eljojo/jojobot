@@ -82,6 +82,10 @@ pub(crate) async fn admit(
     decide(seam, request, at)
 }
 
+/// **The actor of a write that names no bot**: the store's capture with no job and no
+/// writer bot is decided under it, and a run that belongs to a bot then names the bot.
+pub(crate) const BOTLESS_ACTOR: &str = "jojobot";
+
 /// **Decide a request filled by [`request_of`]** and stage what it admits.
 pub(crate) fn decide(
     seam: &Arc<Seam>,
@@ -109,13 +113,18 @@ pub(crate) fn decide(
                 filed(bot).unwrap_or_else(|| request.door.actor.clone())
             }
             jojobot_domain::actor::Actor::App(_) => request.door.actor.clone(),
-            other => request
+            // **Only the actor of a verb that names no bot takes the bot of its run.**
+            // An engine record written inside a bot's run (a first claim, a
+            // companion claim) stays the engine's own: filing it under the bot
+            // would make that bot its first writer for good.
+            jojobot_domain::actor::Actor::System(who) if who == BOTLESS_ACTOR => request
                 .door
                 .run
                 .as_ref()
                 .and_then(|run| request.door.runs.get(run))
                 .and_then(filed)
-                .unwrap_or_else(|| other.clone()),
+                .unwrap_or_else(|| request.door.actor.clone()),
+            other => other.clone(),
         }
     });
     let staged = match stage(

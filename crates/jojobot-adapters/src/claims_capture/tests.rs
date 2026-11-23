@@ -475,8 +475,54 @@ async fn a_write_made_in_a_bots_run_is_filed_under_the_bot() {
         jojobot_domain::memory::EdgeShape::Connection,
         EntityId("person:homer".into()),
     ));
+    let filed = filed_in_a_run_of_homer(
+        &writer,
+        memory,
+        fact,
+        Actor::System(super::BOTLESS_ACTOR.into()),
+    )
+    .await;
+    assert_eq!(
+        filed,
+        Some(Actor::Bot(EntityId(homer().0))),
+        "the claim is filed under the bot of its run"
+    );
+    writer.drain().await;
+    server.stop().await;
+}
+
+/// **An engine record written inside a bot's run stays the engine's own**: the run
+/// names a bot, and the first writer of the claim is still the engine actor.
+#[tokio::test]
+async fn an_engine_record_made_in_a_bots_run_stays_the_engines() {
+    let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-engine").await;
+    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
+        store.clone(),
+    )))
+    .await;
+    let mut fact = NewFact::about(
+        EntityId("person:homer".into()),
+        "written by the engine in a run",
+        date(2026, 4, 19),
+    );
+    fact.session = Some("sb01".into());
+    let engine = Actor::System("first_claim".into());
+    let filed = filed_in_a_run_of_homer(&writer, memory, fact, engine.clone()).await;
+    assert_eq!(filed, Some(engine), "the first writer is the engine");
+    writer.drain().await;
+    server.stop().await;
+}
+
+/// The first writer of a capture made under `actor` in a run that belongs to
+/// `person:homer`.
+async fn filed_in_a_run_of_homer(
+    writer: &Writer,
+    memory: Arc<crate::dolt::memory::DoltMemory>,
+    fact: NewFact,
+    actor: Actor,
+) -> Option<Actor> {
     let mut job = CaptureJob::new(
-        &Actor::Operator,
+        &actor,
         None,
         Arc::new(|_, _| {
             Some(jojobot_domain::log::claims::ClaimSize {
@@ -495,7 +541,7 @@ async fn a_write_made_in_a_bots_run_is_filed_under_the_bot() {
                 .collect())
         })
     });
-    let filed = within(
+    within(
         job,
         writer.run(async move {
             let Ok(Guarded::Written(fact)) = memory.capture(fact).await else {
@@ -510,14 +556,7 @@ async fn a_write_made_in_a_bots_run_is_filed_under_the_bot() {
             })
         }),
     )
-    .await;
-    assert_eq!(
-        filed,
-        Some(Actor::Bot(EntityId(homer().0))),
-        "the claim is filed under the bot of its run"
-    );
-    writer.drain().await;
-    server.stop().await;
+    .await
 }
 
 /// **A refused capture leaves nothing**: no event in the log, no record held.
