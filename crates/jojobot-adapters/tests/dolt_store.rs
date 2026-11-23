@@ -3129,7 +3129,7 @@ async fn the_backfill_is_what_makes_a_claim_older_than_the_substrate_readable() 
     // the backfill copies and a bare content would be satisfied by a fill that
     // dropped the rest.
     let claim = memory
-        .capture(NewFact {
+        .seed_capture(NewFact {
             details: Some("and stayed for the whole afternoon".into()),
             provenance: jojobot_domain::memory::Provenance::Testimony,
             stale_after: Some(date(2027, 1, 1)),
@@ -3140,7 +3140,7 @@ async fn the_backfill_is_what_makes_a_claim_older_than_the_substrate_readable() 
         .written()
         .expect("the guard waves it through");
     let neighbour = memory
-        .capture(NewFact::about(
+        .seed_capture(NewFact::about(
             subject.clone(),
             "walked home afterwards",
             date(2026, 8, 10),
@@ -6125,7 +6125,7 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
     .await
     .expect("the row is seeded");
     let claim = memory
-        .capture(NewFact {
+        .seed_capture(NewFact {
             fields: [("plain".to_string(), "p".to_string())]
                 .into_iter()
                 .collect(),
@@ -7388,9 +7388,9 @@ async fn a_capture_reads_the_claims_of_its_home_only_where_a_ceiling_applies() {
     );
 
     let on_a_thread = reads_of_one_capture(&thread, "boils water".into()).await;
-    assert!(
-        on_a_thread > 0,
-        "a thread has a ceiling, so a capture onto one reads the claims it counts"
+    assert_eq!(
+        on_a_thread, 0,
+        "a thread has a ceiling, and the capture counts its claims in the State and reads no row"
     );
 }
 

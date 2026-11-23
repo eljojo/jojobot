@@ -219,7 +219,7 @@ impl DoltMemory {
             let (name, held) = seam.read_claims(|state| {
                 let declared = state.declared_types();
                 (
-                    state.entity(&from).map(|entity| entity.name),
+                    state.entity(to).map(|entity| entity.name),
                     state
                         .fields_served(&object, &declared)
                         .get(jojobot_domain::memory::guard::TOLD_APART_BY)
@@ -237,7 +237,7 @@ impl DoltMemory {
                 date,
                 session,
             );
-            if let Guarded::Blocked { .. } = self.capture_in(&mut tx, claim).await? {
+            if let Guarded::Blocked { .. } = self.capture_in_state(&mut tx, seam, claim).await? {
                 return Err(MemoryError::InvalidFact(
                     "the claim that keeps the reason was blocked".into(),
                 ));

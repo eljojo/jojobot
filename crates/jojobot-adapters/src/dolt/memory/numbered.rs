@@ -11,9 +11,8 @@ use std::collections::BTreeSet;
 
 use jojobot_domain::memory::guard::EntityMatch;
 use jojobot_domain::memory::numbered::{
-    Change, Founding, KeyChange, Member, NUMBERED_DAY, NUMBERS_BY, Numbered, ParentVersion, Reach,
-    Retired, TakenBack, founded_at, issued_here, numbered_handle, numbering_change,
-    parent_run_start, retired_numbers,
+    Change, Member, NUMBERED_DAY, NUMBERS_BY, Numbered, ParentVersion, Reach, Retired, TakenBack,
+    founded_at, issued_here, numbered_handle, parent_run_start, retired_numbers,
 };
 
 use super::*;
@@ -445,139 +444,6 @@ impl DoltMemory {
             return Ok(Some(found));
         }
         self.resolve_by_id(tx, &EntityId(stored.to_string())).await
-    }
-
-    /// **Every numbered collection a thing sits under**, nearest first. A thing
-    /// with no parent costs one row.
-    pub(super) async fn numbering_scopes(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        subject: &EntityId,
-    ) -> Result<Vec<Numbered>, MemoryError> {
-        let mut scopes = Vec::new();
-        let mut seen: BTreeSet<EntityId> = BTreeSet::from([subject.clone()]);
-        let mut at = subject.clone();
-        loop {
-            let parent: Option<Option<String>> =
-                sqlx::query_scalar("SELECT parent FROM entity WHERE id = ?")
-                    .bind(at.as_str())
-                    .fetch_optional(&mut **tx)
-                    .await
-                    .map_err(store)?;
-            let Some(parent) = parent.flatten() else {
-                break;
-            };
-            // A merge moves no row, so a child of a folded thing still holds the
-            // folded thing's key; the reads serve it under the survivor.
-            let parent = self.forward_key(tx, &EntityId(parent)).await?;
-            let Some((key, handle)) = self.resolve_stored_key(tx, parent.as_str()).await? else {
-                break;
-            };
-            if !seen.insert(handle.clone()) {
-                break;
-            }
-            if let Some(scope) = self.collection_at(tx, &handle, &key).await? {
-                scopes.push(scope);
-            }
-            at = handle;
-        }
-        Ok(scopes)
-    }
-
-    /// **The numbered collections a write reaches, as they stand before it**:
-    /// those above any thing it touches, and for a move those at or above the new
-    /// parent. Read in the transaction of the write, so the answer and the write
-    /// commit together.
-    pub(super) async fn numbering_reach(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        change: &Change,
-        under: Option<&EntityId>,
-    ) -> Result<Reach, MemoryError> {
-        let mut reach = Reach::default();
-        let push = |scope: Numbered, reach: &mut Reach| {
-            if !reach
-                .scopes
-                .iter()
-                .any(|s| s.collection == scope.collection)
-            {
-                reach.scopes.push(scope);
-            }
-        };
-        for handle in change.touched() {
-            for scope in self.numbering_scopes(tx, handle).await? {
-                push(scope, &mut reach);
-            }
-        }
-        // **A write that gives a thing `numbers_by`, another one or none makes it
-        // a collection over the descendants it already has, or ends it as one**,
-        // which the scopes above cannot see: the thing is never its own scope.
-        // Asked of a change whose thing holds the key after the write, or has
-        // written it before; any other write pays one indexed lookup.
-        for (handle, after) in change.founds() {
-            let Some((key, handle)) = self.resolve(tx, handle).await? else {
-                continue;
-            };
-            if !after.contains_key(NUMBERS_BY) {
-                let wrote: Option<i64> = sqlx::query_scalar(
-                    "SELECT 1 FROM field_write WHERE entity = ? AND `key` = ? LIMIT 1",
-                )
-                .bind(key.as_str())
-                .bind(NUMBERS_BY)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(store)?;
-                if wrote.is_none() {
-                    continue;
-                }
-            }
-            let now = self.held_by(tx, &key).await?;
-            let new = match numbering_change(Some(&now), after) {
-                Some(KeyChange::By(by)) => {
-                    Some(self.collection_numbering(tx, &handle, &key, by).await?)
-                }
-                Some(KeyChange::Off) => None,
-                None => continue,
-            };
-            reach.founded.push(Founding {
-                old: self.collection_at(tx, &handle, &key).await?,
-                new,
-            });
-        }
-        if let Some(parent) = under
-            && let Some((key, handle)) = self.resolve(tx, parent).await?
-        {
-            let mut above = Vec::new();
-            if let Some(own) = self.collection_at(tx, &handle, &key).await? {
-                above.push(own);
-            }
-            above.extend(self.numbering_scopes(tx, &handle).await?);
-            for scope in above {
-                reach.chain.insert(scope.collection.clone());
-                push(scope, &mut reach);
-            }
-        }
-        Ok(reach)
-    }
-
-    /// **Refuse a write that would give a numbered member a bad number, one
-    /// another member holds, or leave a number nobody holds**, in the transaction
-    /// the write is made in. The one function a write whose result is known
-    /// before it lands asks (a capture, an edit, a retraction, a move).
-    pub(super) async fn guard_numbering(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        change: &Change,
-        under: Option<&EntityId>,
-    ) -> Result<(), MemoryError> {
-        match self
-            .numbering_reach(tx, change, under)
-            .await?
-            .refuses(change)
-        {
-            Some(refusal) => Err(refusal),
-            None => Ok(()),
-        }
     }
 
     /// **The numbered collections whose numbers a declaration of these keys can

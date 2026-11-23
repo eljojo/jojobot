@@ -118,6 +118,81 @@ impl DoltMemory {
         )
     }
 
+    /// **The job of a claim written with no job**: the bot the claim names as its
+    /// writer is the actor, else the engine is, and the bot a run belongs to is
+    /// read off the session table, so authorship (a thought is another bot's or the
+    /// thing's own) is decided as the rows always decided it.
+    pub(super) fn jobless_for(
+        &self,
+        fact: &NewFact,
+    ) -> jojobot_domain::log::claims::job::CaptureJob {
+        let app = fact
+            .app_stamp
+            .as_ref()
+            .and_then(|stamp| jojobot_domain::app::AppId::parse(&stamp.app).ok());
+        let actor = match (&fact.written_by_bot, app) {
+            (_, Some(app)) => jojobot_domain::actor::Actor::App(app),
+            (Some(bot), None) => jojobot_domain::actor::Actor::Bot(bot.clone()),
+            (None, None) => jojobot_domain::actor::Actor::System("jojobot".into()),
+        };
+        let mut job = Self::jobless_job(&actor);
+        let pool = self.pool.clone();
+        job.run_bots = Arc::new(move |runs| {
+            let pool = pool.clone();
+            Box::pin(async move {
+                let mut bots = std::collections::BTreeMap::new();
+                for run in runs {
+                    let bot: Option<String> =
+                        sqlx::query_scalar("SELECT bot FROM session WHERE sid = ? LIMIT 1")
+                            .bind(&run.0)
+                            .fetch_optional(&pool)
+                            .await
+                            .ok()
+                            .flatten();
+                    if let Some(bot) = bot {
+                        bots.insert(run, EntityId(bot));
+                    }
+                }
+                bots
+            })
+        });
+        job
+    }
+
+    /// **A claim decided over the State inside a transaction its caller owns**, the
+    /// engine's own record beside a write. The caller runs it inside
+    /// [`crate::writer::sql::preparing`], so the claim is decided over the events
+    /// the transaction has already staged, and commits only when this answers
+    /// `Written`.
+    pub(super) async fn capture_in_state(
+        &self,
+        tx: &mut Transaction<'_, MySql>,
+        seam: &Arc<Seam>,
+        fact: NewFact,
+    ) -> Result<Guarded<Fact>, MemoryError> {
+        use jojobot_domain::log::claims::Declined;
+        let job = self.jobless_for(&fact);
+        let admitted =
+            match crate::claims_capture::admit_fact(seam, &fact, &job, self.clock.now()).await? {
+                Ok(admitted) => admitted,
+                Err(Declined::Blocked {
+                    attempted,
+                    candidates,
+                }) => {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+                Err(Declined::Refused(error)) => return Err(error),
+            };
+        self.write_admitted(tx, seam, &admitted.events, &admitted.places)
+            .await?;
+        seam.read_claims(|state| state.fact(&admitted.record))
+            .map(Guarded::Written)
+            .ok_or_else(|| MemoryError::Store("an admitted claim is not held".to_string()))
+    }
+
     /// **Create a thing and decide its first claim, and the engine's own records
     /// beside it, over the State** (rule 498: the one place that does).
     ///
@@ -150,14 +225,6 @@ impl DoltMemory {
             };
             let mut landed = None;
             for (at, record) in std::iter::once(first).chain(also).enumerate() {
-                // **Stored as every claim is**: edge whitespace in the content
-                // dropped and blank details gone, whether or not the call carries a
-                // job (the one function `capture_in` normalizes with).
-                let record = &NewFact {
-                    content: jojobot_domain::memory::normalize_content(&record.content),
-                    details: jojobot_domain::memory::normalize_details(record.details.as_deref()),
-                    ..record.clone()
-                };
                 let under = if at == 0 { job } else { &engine };
                 let admitted =
                     match crate::claims_capture::admit_fact(seam, record, under, self.clock.now())
@@ -456,7 +523,7 @@ impl DoltMemory {
             .await?;
         let fact = match claim {
             None => None,
-            Some(claim) => match self.capture_in(&mut tx, claim).await? {
+            Some(claim) => match self.capture_in_state(&mut tx, &seam, claim).await? {
                 jojobot_domain::memory::Guarded::Written(fact) => Some(fact),
                 jojobot_domain::memory::Guarded::Blocked { attempted, .. } => {
                     return Err(MemoryError::InvalidFact(format!(

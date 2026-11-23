@@ -2,7 +2,6 @@
 //! the seam holds answers what the store answers for the claim it touched.
 
 use jiff::civil::date;
-use jojobot_domain::log::claims::import::record_id;
 use jojobot_domain::log::{ObjectId, Position};
 use jojobot_domain::memory::{EntityId, FactPatch, Memory, NewEntity, NewFact, Provenance};
 use jojobot_domain::request::{self, Request, RequestId, Scope};
@@ -169,18 +168,14 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
         .await;
     }
 
-    let key = ObjectId(
-        sqlx::query_scalar::<_, Option<String>>("SELECT badge FROM entity WHERE id = ?")
-            .bind(homer.as_str())
-            .fetch_one(&pool)
-            .await
-            .expect("the entity row")
-            .unwrap_or_else(|| homer.to_string()),
-    );
-    let record = record_id(&key, made.local.as_str());
     let seam = writer.seam().expect("the seam opened with the first begin");
     let (content, revisions) = seam.read_claims(|state| {
-        let held = state.record(&record).expect("the State holds the record");
+        let located = state
+            .claim_at(&made.to_string())
+            .expect("the State holds the claim at its address");
+        let held = state
+            .record(&located.record)
+            .expect("the State holds the record");
         (held.claim.content.clone(), held.revisions)
     });
     assert_eq!(content, "eats donuts daily");
@@ -489,7 +484,7 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
 /// identity, so a pointer to the served id would name a record that is not there.
 #[tokio::test]
 async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
-    let (_scratch, mut server, memory, writer, pool) = world("claim-events-pointer").await;
+    let (_scratch, mut server, memory, writer, _pool) = world("claim-events-pointer").await;
     let homer = EntityId("person:homer".into());
     let marge = EntityId("person:marge".into());
     let (adding, new) = (
@@ -583,25 +578,17 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
         .await;
     }
 
-    let key_of = |thing: EntityId| {
-        let pool = pool.clone();
-        async move {
-            ObjectId(
-                sqlx::query_scalar::<_, Option<String>>("SELECT badge FROM entity WHERE id = ?")
-                    .bind(thing.as_str())
-                    .fetch_one(&pool)
-                    .await
-                    .expect("the entity row")
-                    .unwrap_or_else(|| thing.to_string()),
-            )
-        }
-    };
-    let (homer_key, marge_key) = (key_of(homer).await, key_of(marge).await);
-    let stored = record_id(&marge_key, source.local.as_str());
     let seam = writer.seam().expect("the seam opened with the first begin");
+    let stored = seam
+        .read_claims(|state| state.claim_at(&source.to_string()))
+        .expect("the State holds the source at its address")
+        .record;
     let (derived, stands, source_held) = seam.read_claims(|state| {
+        let located = state
+            .claim_at(&citing.to_string())
+            .expect("the citing claim is held");
         let citing = state
-            .record(&record_id(&homer_key, citing.local.as_str()))
+            .record(&located.record)
             .expect("the citing claim is held");
         (
             citing.claim.derived_from.clone(),
@@ -1090,93 +1077,6 @@ async fn a_journaled_store_refuses_a_claim_write_with_no_writer_job() {
         .await
         .expect("the count reads");
     assert_eq!(rows, 0, "the refused write left a claim row");
-    writer.drain().await;
-    server.stop().await;
-}
-
-/// **Inside a writer job, a bare store still emits nothing and a journaled store
-/// emits its claim write**: the mode is the store's, not the job's.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn inside_a_job_a_bare_store_emits_nothing_and_a_journaled_store_emits() {
-    let (_scratch, mut server, journaled, writer, pool) = world("claim-events-in-a-job").await;
-    let homer = EntityId("person:homer".into());
-    let claims_in_the_log = || async {
-        writer
-            .shared_log(&pool)
-            .read_from(Position(0), 100)
-            .await
-            .expect("the log reads")
-            .iter()
-            .flat_map(|batch| batch.members().to_vec())
-            .filter(|member| {
-                crate::claims_log::codec::decode_own(member)
-                    .ok()
-                    .flatten()
-                    .is_some()
-            })
-            .count()
-    };
-    let before = claims_in_the_log().await;
-    let (bare, fact) = (
-        DoltMemory::open(pool.clone()),
-        NewFact::about(homer.clone(), "a bare claim", date(2026, 9, 1)),
-    );
-    writer
-        .run(async move { bare.capture(fact).await })
-        .await
-        .expect("a bare store writes in a job");
-    assert_eq!(
-        claims_in_the_log().await,
-        before,
-        "a bare store emits nothing, in a job too"
-    );
-    let fact = NewFact::about(homer, "a journaled claim", date(2026, 9, 1));
-    writer
-        .run(async move { journaled.capture(fact).await })
-        .await
-        .expect("a journaled store writes in a job");
-    assert!(
-        claims_in_the_log().await > before,
-        "a journaled store emits its claim write"
-    );
-    writer.drain().await;
-    server.stop().await;
-}
-
-/// **A bare store writes the same claim and emits nothing**: it is what the boot
-/// passes, the seeds and the direct-store cases use, and the log stays as it was.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_bare_store_commits_a_claim_write_and_emits_nothing() {
-    let (_scratch, mut server, _journaled, writer, pool) = world("claim-events-bare-commits").await;
-    let homer = EntityId("person:homer".into());
-    let members_in_the_log = || async {
-        writer
-            .shared_log(&pool)
-            .read_from(Position(0), 100)
-            .await
-            .expect("the log reads")
-            .iter()
-            .map(|batch| batch.members().len())
-            .sum::<usize>()
-    };
-    // The world opened with an import; the bare write adds nothing to it.
-    let before = members_in_the_log().await;
-    DoltMemory::open(pool.clone())
-        .capture(NewFact::about(homer, "likes donuts", date(2026, 9, 1)))
-        .await
-        .expect("a bare store takes the write")
-        .written()
-        .expect("not blocked");
-    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM fact")
-        .fetch_one(&pool)
-        .await
-        .expect("the count reads");
-    assert_eq!(rows, 1, "the bare store did not commit");
-    assert_eq!(
-        members_in_the_log().await,
-        before,
-        "the bare store put something in the log"
-    );
     writer.drain().await;
     server.stop().await;
 }

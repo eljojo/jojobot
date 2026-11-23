@@ -132,7 +132,7 @@ async fn unmarked_person_alpha_links_nowhere_before_and_after_a_store_restart() 
         .expect("the legacy entity row is seeded");
     }
     memory
-        .capture(memory::state(NewFact {
+        .seed_capture(memory::state(NewFact {
             fields: [
                 ("owner_of".into(), plain.to_string()),
                 ("labels".into(), format!("kitchen, {marked}")),
@@ -146,7 +146,7 @@ async fn unmarked_person_alpha_links_nowhere_before_and_after_a_store_restart() 
         .written()
         .unwrap();
     memory
-        .capture(NewFact {
+        .seed_capture(NewFact {
             fields: [("legacy".into(), format!("pantry, {marked}"))]
                 .into_iter()
                 .collect(),

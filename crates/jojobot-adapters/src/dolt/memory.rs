@@ -42,9 +42,7 @@ use jojobot_domain::memory::{
     KeyWrite, Memory, MemoryError, Merge, NewEntity, NewFact, Provenance, Receipt, Retraction,
     Standing, WriteSummary, folded_ages, folded_fields, guard,
     kinds::{self, KindSet, NotAKind},
-    merge_account,
-    must::judge,
-    normalize_content, normalize_details, referenced_by, search, standing_of, stood_after_capture,
+    merge_account, search, standing_of,
     types::{
         DeclaredType, Displaced, Field, Fold, HeldKindKey, Origin, ValueType, guard_replacement,
         plan_kind_keys, validate_type,
@@ -202,6 +200,7 @@ impl DoltMemory {
     /// transaction sees the rows as they stood when it began, so one that began
     /// before a kind was declared reads the kinds without it; published, that
     /// view would stand for the store until the next kind write.
+    #[cfg(any(test, feature = "testing"))]
     async fn own_kinds_in(&self, tx: &mut Transaction<'_, MySql>) -> Result<KindSet, MemoryError> {
         match self.kinds.get() {
             Ok(held) => Ok(held),
@@ -211,6 +210,7 @@ impl DoltMemory {
 
     /// **The kinds this store declares, read in the caller's transaction**, for a
     /// pass that holds a connection and must not ask the pool for a second.
+    #[cfg(any(test, feature = "testing"))]
     async fn kinds_in(tx: &mut Transaction<'_, MySql>) -> Result<KindSet, MemoryError> {
         let rows: Vec<(String, String)> =
             sqlx::query_as("SELECT token, origin FROM kind ORDER BY token")
@@ -919,6 +919,7 @@ impl DoltMemory {
     /// already checked to exist by the caller of this function, so
     /// `resolve` cannot miss on one; the fallback only covers a value that
     /// never looked like a handle in the first place.
+    #[cfg(any(test, feature = "testing"))]
     async fn lower_reference_fields(
         &self,
         tx: &mut Transaction<'_, MySql>,
@@ -945,6 +946,7 @@ impl DoltMemory {
     /// same treatment [`Self::lower_reference_fields`] gives a whole fields
     /// map, applied to the delta a patch produces instead of the thing's
     /// whole state. A clear carries no value to lower.
+    #[cfg(any(test, feature = "testing"))]
     async fn lower_writes(
         &self,
         tx: &mut Transaction<'_, MySql>,
@@ -1659,7 +1661,8 @@ impl DoltMemory {
             let companion = jojobot_domain::memory::bot_request::generation_companion(
                 survivor, number, date, session,
             );
-            if let Guarded::Blocked { .. } = self.capture_in(tx, companion).await? {
+            let seam = self.entity_seam().await?;
+            if let Guarded::Blocked { .. } = self.capture_in_state(tx, &seam, companion).await? {
                 return Err(MemoryError::InvalidFact(
                     "the claim that carries the generation was blocked".into(),
                 ));
@@ -2144,468 +2147,6 @@ impl DoltMemory {
             })
     }
 
-    async fn capture_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        fact: NewFact,
-    ) -> Result<Guarded<Fact>, MemoryError> {
-        let standing = standing_of(&fact);
-        let receipt = fact.receipt.clone().map(Receipt::validated).transpose()?;
-        jojobot_domain::memory::receipt::rides_only_settled(receipt.as_ref(), standing)?;
-
-        // **What EXISTS**, which is the rows plus what the build supplies —
-        // the same set the creation screen reads (rule 234).
-        let index = self.known(tx).await?;
-        // **A stale-but-renamed subject exists too.** The direct check is
-        // what the guard already asks; a miss on it is checked again through
-        // the thing's own rename history before it is called unknown. Kept,
-        // rather than re-resolved, for its storage key below.
-        let subject_resolved = self.resolve(tx, &fact.subject).await?;
-        if subject_resolved.is_none()
-            && let guard::Decision::Block(candidates) =
-                guard::decide_existing(&fact.subject, &index)
-        {
-            return Ok(Guarded::Blocked {
-                attempted: fact.subject,
-                candidates,
-            });
-        }
-        if let Some(edge) = &fact.edge
-            && let guard::Decision::Block(candidates) = self.decide_edge(tx, edge, &index).await?
-        {
-            return Ok(Guarded::Blocked {
-                attempted: edge.object.clone(),
-                candidates,
-            });
-        }
-        for object in &fact.refs {
-            validate_write_subject_in(&self.own_kinds_in(tx).await?, object)?;
-            if let guard::Decision::Block(candidates) = guard::decide_named(
-                object,
-                self.resolve(tx, object).await?.as_ref().map(|(_, h)| h),
-                &index,
-            ) {
-                return Ok(Guarded::Blocked {
-                    attempted: object.clone(),
-                    candidates,
-                });
-            }
-        }
-        // **A reference key names an entity, so it faces the same rule the
-        // edge's object faces.** A walkable link into a node nobody recorded is
-        // the hole rule 3 exists to close, and arriving through a key rather
-        // than through an edge does not make it a different hole.
-        for object in self.references_checked(tx, &fact.fields).await? {
-            if let guard::Decision::Block(candidates) = guard::decide_named(
-                &object,
-                self.resolve(tx, &object).await?.as_ref().map(|(_, h)| h),
-                &index,
-            ) {
-                return Ok(Guarded::Blocked {
-                    attempted: object,
-                    candidates,
-                });
-            }
-        }
-        // A claim this one is derived from is named, so it must already exist —
-        // an unknown home is an entity miss and a home holding no such row is a
-        // fact miss, which are the two shapes this rail already has.
-        let derived_from = if let Some(source) = &fact.derived_from {
-            let Some((source_key, _)) = self.resolve(tx, &source.home).await? else {
-                return Err(MemoryError::UnknownEntity {
-                    attempted: source.home.to_string(),
-                    nearest: self.nearest(tx, &source.home, &index).await?,
-                });
-            };
-            let resolved_source = FactAddress::new(source_key, source.local.clone());
-            // **Archive is a visibility switch, not a validity gate** — a
-            // source that is archived may still be cited. The claim must
-            // exist; whether it still stands is the reader's judgment, and
-            // the MCP layer names an archived source in the write's own
-            // receipt so the judgment has something to work from.
-            if self.read_fact(tx, &resolved_source).await?.is_none() {
-                return Err(MemoryError::UnknownFact {
-                    attempted: source.to_string(),
-                    nearest: self.addresses_in(tx, &resolved_source.home).await?,
-                });
-            }
-            Some(resolved_source)
-        } else {
-            None
-        };
-
-        // **What the subject is stored as** — the badge it wears, or its own
-        // handle when it wears none. Already resolved above, direct or
-        // through its rename history.
-        let (home, subject_handle) = subject_resolved.expect("checked to exist just above");
-        // **An edge's object and a ref are stored as the badge they wear,
-        // never the handle they were named with** (rule 268). The existence
-        // check above already found each one in `index`, so `resolve` cannot
-        // miss here. Storing the badge is what makes a later handle
-        // collision harmless: there is nothing left in the row for a
-        // newcomer to inherit.
-        let edge = match &fact.edge {
-            Some(edge) => Some(Edge {
-                shape: edge.shape,
-                object: self
-                    .resolve(tx, &edge.object)
-                    .await?
-                    .map(|(key, _)| key)
-                    .unwrap_or_else(|| edge.object.clone()),
-            }),
-            None => None,
-        };
-        let mut refs = Vec::with_capacity(fact.refs.len());
-        for object in &fact.refs {
-            refs.push(
-                self.resolve(tx, object)
-                    .await?
-                    .map(|(key, _)| key)
-                    .unwrap_or_else(|| object.clone()),
-            );
-        }
-        // **Off the subject's own kind, never off `home`** — that is a badge
-        // now, and a badge carries no kind token to parse. Computed once,
-        // ahead of the cap check that needs it and the fit guard further
-        // down that already did.
-        let subject_kind = index
-            .iter()
-            .find(|e| e.id == subject_handle)
-            .expect("resolved above")
-            .kind;
-        // **A role's own claim is decided atomically with the write it
-        // gates, against the state this same transaction reads**, in both
-        // shapes. Only a write whose subject is a role object reads anything:
-        // every other write costs nothing here.
-        let role_of_capture = self.role_state_of(tx, &subject_handle, &home).await?;
-        if let Some((role, state)) = &role_of_capture
-            && let Some(refused) =
-                jojobot_domain::memory::refuses_role_write(role, None, &fact.fields, state)
-        {
-            return Err(refused);
-        }
-        // A capture on a role object that writes the moment is a claim.
-        if let Some(moment) = fact.fields.get(jojobot_domain::session::ROLE_CLAIMED_AT) {
-            Self::note_lease_write(tx, &home, None, moment, &self.clock).await?;
-        }
-        // **A ceiling's cardinality is enforced here, atomically with the
-        // write it gates** — never as a separate call, because a drop with
-        // nothing yet written in its place is a state the room must never
-        // reach. **Structural, never a kind question**: a room's member is
-        // an ordinary claim on the bound thing's own handle drawing a
-        // `connection` edge, and capacity is an ordinary field on that
-        // thing, folded like any other. A thing carrying none is uncapped —
-        // this reaches every kind identically, the same rule the interface
-        // above it already runs on.
-        // **A claim another bot writes on this thing is no thought of the thing's**,
-        // so it faces neither the body cap nor the room: it lands as an ordinary
-        // claim ([`Fact::written_by_another`]). Asked of the writing run, and only
-        // for a claim that draws a `connection` edge.
-        let writer = match &fact.written_by_bot {
-            Some(bot) => Some(self.stored_writer(tx, bot).await?),
-            None => None,
-        };
-        let connection = jojobot_domain::memory::authorship::is_connection(edge.as_ref());
-        let written_by_another = match (connection, &writer, fact.session.as_deref()) {
-            (true, Some(bot), _) => self.bot_is_another(tx, bot.as_str(), &home).await?,
-            (true, None, Some(run)) => self.run_is_another_bots(tx, run, &home).await?,
-            _ => false,
-        };
-        // TEMPORARY(9.3.4) `q-934-jobless-writes-decided-by-old-route`: this
-        // store's capture witness goes when jobless admission moves into prepare.
-        if jojobot_domain::memory::authorship::is_thought_of(edge.as_ref(), written_by_another) {
-            let held = self.held_by(tx, &home).await?;
-            // **The body cap, checked before the room has anything to say.**
-            // A thought over its container's cap is refused whether or not
-            // the room has space — see `refuses_thought_over_cap`.
-            let cap = held
-                .get(jojobot_domain::memory::THOUGHT_BODY_CAP)
-                .and_then(|v| v.trim().parse::<usize>().ok());
-            let capacity = held
-                .get(jojobot_domain::memory::THOUGHT_CAPACITY)
-                .and_then(|v| v.trim().parse::<usize>().ok());
-            if let Some(err) = jojobot_domain::memory::refuses_thought_over_cap(
-                &subject_handle,
-                &jojobot_domain::memory::normalize_content(&fact.content),
-                jojobot_domain::memory::normalize_details(fact.details.as_deref()).as_deref(),
-                cap,
-                capacity,
-            ) {
-                return Err(err);
-            }
-            if let Some(capacity) = capacity {
-                let existing = self.facts_of(tx, &home).await?;
-                let nominal_room = jojobot_domain::memory::thought_room(&existing);
-                // **Ageing's own cost is paid only when the room might
-                // actually be full** — a bot nowhere near capacity never
-                // pays for a touch-moment lookup on every write.
-                if nominal_room.len() >= capacity {
-                    let ids: Vec<FactId> = nominal_room.iter().map(|f| f.id.clone()).collect();
-                    let touched = self.touched_moments(tx, &home, &ids).await?;
-                    let counted = jojobot_domain::memory::count_room(
-                        nominal_room,
-                        &touched,
-                        fact.aged_before,
-                        capacity,
-                    );
-                    if counted.full() {
-                        let aged_out = counted.aged_out.len();
-                        let refuse = |room: Vec<Fact>| MemoryError::RoomFull {
-                            // **The handle the caller reached this thing
-                            // by, never `home`** — `home` is the badge every
-                            // entity wears from creation, and a refusal
-                            // naming it hands back a token the caller
-                            // cannot address anything by.
-                            subject: subject_handle.to_string(),
-                            live: room.len(),
-                            capacity,
-                            room,
-                            aged_out,
-                        };
-                        let over = counted.over();
-                        let room = counted.live;
-                        match (&fact.drop, &fact.drop_because) {
-                            (Some(victim), Some(reason)) => {
-                                // **The victim must resolve to a live thought IN
-                                // THIS ROOM** — not merely to a fact that exists,
-                                // and not to one aged out of the count. Anything
-                                // else is answered exactly as an empty drop is:
-                                // refused, with the room shown, because a caller
-                                // that named the wrong thing still needs to see
-                                // what it could have named.
-                                let in_room = self
-                                    .resolve(tx, &victim.home)
-                                    .await?
-                                    .filter(|(key, _)| *key == home)
-                                    .and_then(|_| {
-                                        room.iter().find(|f| f.id == victim.local).cloned()
-                                    });
-                                let Some(mut victim_fact) = in_room else {
-                                    return Err(refuse(room));
-                                };
-                                // **A thought that carries a key only its own
-                                // relation may change is not droppable.** A
-                                // capture carries no caller to ask who may change
-                                // that key, and archiving the thought takes the
-                                // key off the fold. Retracting it asks.
-                                if jojobot_domain::memory::names_a_ceiling_key(&victim_fact.fields)
-                                {
-                                    return Err(refuse(room));
-                                }
-                                // The served fact holds current handles; `lower_pointers` puts every pointer back to its storage key.
-                                self.lower_pointers(tx, &mut victim_fact, &home).await?;
-                                // **Archived, through the one writer every
-                                // archive goes through** — `write_fact` is what
-                                // appends the claim's own write history; a
-                                // status flip that skipped it would read back
-                                // changed with nothing behind it saying when.
-                                victim_fact.status = FactStatus::Archived;
-                                victim_fact.details = Some(reason.clone());
-                                let on_disk = self.as_stored(tx, &victim_fact).await?;
-                                // The archive is the capture's own act: it carries the capture's run and bot.
-                                self.write_fact(
-                                    tx,
-                                    &on_disk,
-                                    &self.clock,
-                                    fact.session.as_deref(),
-                                    writer.as_ref(),
-                                )
-                                .await?;
-                            }
-                            // **The emergency reserve, spent — never twice
-                            // in a row.** Only honoured at the exact
-                            // threshold: a room already OVER capacity means
-                            // a borrow already landed and was not repaid,
-                            // and the ceiling's answer to that is steering
-                            // back, not borrowing again.
-                            _ if fact.borrow && !over => {}
-                            _ => return Err(refuse(room)),
-                        }
-                    }
-                }
-            }
-        }
-        // **The thing's record ceiling is decided here, inside the transaction
-        // that writes the record**, by the one entry point every store calls.
-        {
-            let held = self.held_by(tx, &home).await?;
-            // **The claims are read only for a thing that has a ceiling**, from its
-            // kind and the fields it holds, so a write onto a thing with none pays
-            // for no read of its claims however many it holds.
-            if jojobot_domain::memory::capacity::ceiling_of(Some(subject_kind), &held).is_some() {
-                let filed = self.facts_of(tx, &home).await?;
-                let live = jojobot_domain::memory::capacity::live_records(&filed);
-                if let jojobot_domain::memory::capacity::Admission::Refused(refused) =
-                    jojobot_domain::memory::capacity::admit_capture(
-                        jojobot_domain::memory::capacity::Container {
-                            handle: &subject_handle,
-                            kind: Some(subject_kind),
-                            held: &held,
-                        },
-                        &live,
-                        &fact.fields,
-                        fact.borrow,
-                    )
-                {
-                    return Err(refused);
-                }
-            }
-        }
-        let id = Self::mint(tx, &home).await?;
-        let stored = Fact {
-            app_stamp: fact.app_stamp,
-            written_by_another,
-            sets: Default::default(),
-            reaching: Default::default(),
-            field_links: Default::default(),
-            id,
-            home: home.clone(),
-            // One column, stored into both fields — read back into both the
-            // same way on every fact this store serves.
-            subject: home,
-            content: normalize_content(&fact.content),
-            details: normalize_details(fact.details.as_deref()),
-            provenance: fact.provenance,
-            standing,
-            status: fact.status,
-            recorded_at: fact.recorded_at,
-            happened_at: fact.happened_at,
-            happened_through: fact.happened_through,
-            edge,
-            fields: fact.fields,
-            refs,
-            derived_from,
-            // A capture never carries a mark — see [`NewFact`]; the mark is
-            // an edit's to make, once the record it names already exists.
-            stands_for: Vec::new(),
-            // **The store stamps it, so nothing above can.** The moment a
-            // record is taken in is this one, and a caller that could name it
-            // could claim jojobot knew something before it did.
-            inserted_at: Some(self.clock.now()),
-            stale_after: fact.stale_after,
-            receipt,
-        };
-        // **A new record's keys land on the thing too**, so the same guard the
-        // edit path runs applies here: a write may not drop a thing below a
-        // type it already fits, by taking a key away or by putting a value in
-        // one that the key does not hold. One function, called from both verbs
-        // in both stores.
-        let held = self.writes_on(tx, &stored.home).await?;
-        let declared = Self::types_in(tx).await?;
-        // **The fold reads both halves and the guard reads one.** How a key
-        // folds is declared by whoever declared it; what governs a thing is
-        // its own kind, and nothing else — `subject_kind`, computed once
-        // above, ahead of the cap check that also needs it.
-        let governs = Self::kind_keys_in(tx, subject_kind.as_token()).await?;
-        let after = stood_after_capture(&held, &stored, &declared);
-        self.guard_fit_resolved(
-            tx,
-            &stored.home,
-            subject_kind.as_token(),
-            &folded_fields(&held, &declared),
-            &after,
-            &governs,
-        )
-        .await?;
-        // **A rule a type declares for its claims**, judged on the record's own
-        // fields as they will stand. The engine's own records are exempt.
-        if stored.app_stamp.is_none() {
-            crate::claims_patch::report_must(judge(
-                &declared,
-                subject_handle.as_str(),
-                None,
-                &stored.fields,
-                &[],
-                fact.must_override.as_ref(),
-                fact.must_day.unwrap_or(fact.recorded_at),
-            )?);
-        }
-        self.guard_numbering(
-            tx,
-            &jojobot_domain::memory::numbered::Change::capture(&subject_handle, &after, &stored),
-            None,
-        )
-        .await?;
-        let claim_write = self
-            .write_fact(
-                tx,
-                &stored,
-                &self.clock,
-                fact.session.as_deref(),
-                writer.as_ref(),
-            )
-            .await?;
-        // Every key this record carries is a write of its own, appended to the
-        // history of that key on this thing. **A reference-typed value is
-        // lowered to the permanent id it names first** (rule 268), guarded
-        // above against the handle-form value the caller actually sent —
-        // the guard has already run, so what lands here is free to be the
-        // storage shape rather than the served one.
-        // **Which bag each key is written under**, decided before the rows land.
-        let classes = jojobot_domain::memory::classes_for_write(
-            &Default::default(),
-            &stored.fields,
-            &fact.sets,
-            &fact.derived,
-            &[],
-            &declared,
-            true,
-        )?;
-        let lowered_writes = self.lower_writes(tx, written_keys(&stored)).await?;
-        let served = self.serve_written_fields(tx, &lowered_writes).await?;
-        self.append_writes(
-            tx,
-            &stored.home,
-            &stored.id,
-            lowered_writes,
-            &classes,
-            claim_write,
-        )
-        .await?;
-        // **Served under the handle, stored under the key** — resolved
-        // before the commit closes the transaction this needs to do it in.
-        let served_derived_from = match &stored.derived_from {
-            Some(source) => Some(FactAddress::new(
-                self.current_handle(tx, &source.home).await?,
-                source.local.clone(),
-            )),
-            None => None,
-        };
-        let served_edge = match &stored.edge {
-            Some(edge) => Some(Edge {
-                shape: edge.shape,
-                object: self.current_handle(tx, &edge.object).await?,
-            }),
-            None => None,
-        };
-        let mut served_refs = Vec::with_capacity(stored.refs.len());
-        for object in &stored.refs {
-            served_refs.push(self.current_handle(tx, object).await?);
-        }
-        Ok(Guarded::Written(Fact {
-            home: subject_handle.clone(),
-            subject: subject_handle,
-            derived_from: served_derived_from,
-            edge: served_edge,
-            refs: served_refs,
-            fields: served.values,
-            field_links: served.links,
-            // **The keys this record set on its thing**, as the bags were decided
-            // above and as a read of it will answer.
-            sets: classes
-                .iter()
-                .filter(|(_, class)| **class == jojobot_domain::memory::WriteClass::Sets)
-                .map(|(key, _)| key.clone())
-                .collect(),
-            reaching: classes
-                .iter()
-                .filter(|(_, class)| jojobot_domain::memory::reaches_the_thing(**class))
-                .map(|(key, _)| key.clone())
-                .collect(),
-            ..stored
-        }))
-    }
-
     /// One addressed fact, or nothing. **`address.home` must already be a
     /// storage key.**
     async fn read_fact(
@@ -2659,26 +2200,6 @@ impl DoltMemory {
         };
         let bot = bot.as_str().to_string();
         self.bot_is_another(tx, &bot, against).await
-    }
-
-    /// **Whether the run named `run` belongs to a bot other than `against`.** The
-    /// same test as [`Self::another_bots_claim`], for a write that has not landed.
-    async fn run_is_another_bots(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        run: &str,
-        against: &EntityId,
-    ) -> Result<bool, MemoryError> {
-        let bot: Option<String> =
-            sqlx::query_scalar("SELECT bot FROM session WHERE sid = ? LIMIT 1")
-                .bind(run)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(store)?;
-        match bot {
-            Some(bot) => self.bot_is_another(tx, &bot, against).await,
-            None => Ok(false),
-        }
     }
 
     /// Whether a bot, as a session row stores it, is another bot's than the
@@ -3620,85 +3141,6 @@ impl DoltMemory {
         Ok(())
     }
 
-    /// **Each named claim's own last write moment, inside the ongoing
-    /// transaction.**
-    ///
-    /// A minimal cousin of [`Self::claim_history`]: that reads the whole
-    /// chain through the shared assembler, for a caller showing one claim's
-    /// past. This reads one column, for as many claims as the cap check is
-    /// weighing, and never opens a transaction of its own — the room's own
-    /// count and each thought's own touch must agree on the instant they
-    /// were read as of, and a second transaction cannot promise that.
-    /// A claim with no write behind it, or one written before this column
-    /// existed, is simply absent from the answer.
-    async fn touched_moments(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        home: &EntityId,
-        ids: &[FactId],
-    ) -> Result<std::collections::HashMap<FactId, jiff::Timestamp>, MemoryError> {
-        let mut touched = std::collections::HashMap::with_capacity(ids.len());
-        if ids.is_empty() {
-            return Ok(touched);
-        }
-        let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        // **The newest write per claim comes from a grouped join, the shape
-        // `facts_projected` uses, and not from a correlated `MAX`**, which is
-        // evaluated once per write a claim has and so grows with the square of
-        // that count.
-        let sql = format!(
-            "SELECT w.fact_id, w.written_at FROM fact_write w
-             JOIN (SELECT entity, fact_id, MAX(ordinal) AS newest FROM fact_write
-                   WHERE entity = ? AND fact_id IN ({placeholders})
-                   GROUP BY entity, fact_id) n
-               ON n.entity = w.entity AND n.fact_id = w.fact_id AND n.newest = w.ordinal"
-        );
-        let mut query = sqlx::query(AssertSqlSafe(sql.as_str())).bind(home.as_str());
-        for id in ids {
-            query = query.bind(id.as_str());
-        }
-        let rows = query.fetch_all(&mut **tx).await.map_err(store)?;
-        let mut found = std::collections::HashSet::new();
-        for row in rows {
-            let fact_id: String = row.try_get("fact_id").map_err(store)?;
-            let written_at = row
-                .try_get::<Option<String>, _>("written_at")
-                .map_err(store)?
-                .and_then(|at| at.parse::<jiff::Timestamp>().ok());
-            found.insert(fact_id.clone());
-            if let Some(at) = written_at {
-                touched.insert(FactId(fact_id), at);
-            }
-        }
-        // **A claim a merge left under the key it was made under is touched
-        // when its writes were**, wherever they are stored.
-        for id in ids.iter().filter(|id| !found.contains(id.as_str())) {
-            let served = FactAddress::new(home.clone(), id.clone());
-            let Some(stored) = self.stored_address_of(tx, &served).await? else {
-                continue;
-            };
-            if stored == served {
-                continue;
-            }
-            let newest: Option<Option<String>> = sqlx::query_scalar(
-                "SELECT written_at FROM fact_write WHERE entity = ? AND fact_id = ?
-                 ORDER BY ordinal DESC LIMIT 1",
-            )
-            .bind(stored.home.as_str())
-            .bind(stored.local.as_str())
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(store)?;
-            if let Some(at) = newest
-                .flatten()
-                .and_then(|at| at.parse::<jiff::Timestamp>().ok())
-            {
-                touched.insert(id.clone(), at);
-            }
-        }
-        Ok(touched)
-    }
-
     /// The next local id on this page: `f` and the highest number already
     /// there, plus one.
     ///
@@ -3712,6 +3154,7 @@ impl DoltMemory {
     /// **Free within its home**, which is the whole of this table's key: an
     /// address is the pair, so two pages may hold the same local id without
     /// either being reachable through the other.
+    #[cfg(any(test, feature = "testing"))]
     async fn mint(tx: &mut Transaction<'_, MySql>, home: &EntityId) -> Result<FactId, MemoryError> {
         Ok(Self::mint_many(tx, home, 1).await?.remove(0))
     }
@@ -3747,33 +3190,6 @@ impl DoltMemory {
             "SELECT type_name, key_name, holds, folds, origin, required, one_of, must FROM type_field
              ORDER BY type_name, ordinal",
         )
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(store)?;
-        gather_types(&rows)
-    }
-
-    /// **The keys a KIND names, read as the kind's own.**
-    ///
-    /// The two halves share one table and are told apart by an owner column.
-    /// [`Self::types_in`] reads both, which is right for the fold — how a key
-    /// folds is declared by whoever declared it — and wrong for the fit guard,
-    /// which selects a declaration whose NAME matches the thing's kind. Handed
-    /// the mixed list, that guard read a caller's type named `place` as the
-    /// kind `place`'s schema and gated every write to every place with it.
-    ///
-    /// **So the kind's keys arrive as the kind's**, rather than being found by
-    /// name in a list holding both halves.
-    async fn kind_keys_in(
-        tx: &mut Transaction<'_, MySql>,
-        kind: &str,
-    ) -> Result<Vec<DeclaredType>, MemoryError> {
-        let rows = sqlx::query(
-            "SELECT type_name, key_name, holds, folds, origin, required, one_of, must FROM type_field
-             WHERE type_name = ? AND owner = ? ORDER BY ordinal",
-        )
-        .bind(kind)
-        .bind(KEYS_OF_A_KIND)
         .fetch_all(&mut **tx)
         .await
         .map_err(store)?;
@@ -4169,57 +3585,9 @@ impl Memory for DoltMemory {
         // returns before the commit, so the entity is never stored without it.
         let mut tx = self.pool.begin().await.map_err(store)?;
         let seam = self.entity_seam().await?;
-        // A call that carries a job is decided over the State; one with none names
-        // no writer for its claim and keeps the route it always had, as `capture`
-        // does until 9.3.8.
-        let Some(job) = jojobot_domain::log::claims::job::current() else {
-            let entity = match self.create_decided_in(&mut tx, &seam, new).await? {
-                Guarded::Written(entity) => entity,
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
-            };
-            let fact = match self.capture_in(&mut tx, first).await? {
-                Guarded::Written(fact) => fact,
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
-            };
-            for record in also {
-                if let Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } = self.capture_in(&mut tx, record).await?
-                {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
-            }
-            super::requests::commit(tx, &self.clock, || {
-                serde_json::json!({
-                    "handle": entity.id.to_string(),
-                    "address": fact.address().to_string(),
-                })
-                .to_string()
-            })
-            .await
-            .map_err(store)?;
-            return Ok(Guarded::Written((entity, fact)));
-        };
+        // A call that carries no job is decided under the job its claim names.
+        let job =
+            jojobot_domain::log::claims::job::current().unwrap_or_else(|| self.jobless_for(&first));
         match self
             .create_with_first_claim_in(&mut tx, &seam, new, &first, &also, &job)
             .await?
@@ -4347,41 +3715,45 @@ impl Memory for DoltMemory {
         // returns before the commit, so the edit is never stored without it.
         let mut tx = self.pool.begin().await.map_err(store)?;
         let seam = self.entity_seam().await?;
-        let entity = if patch == EntityPatch::default() {
-            // A call that names no change to the entity writes no row of its own:
-            // the claim is the whole of it.
-            Self::entity_unchanged(&seam, handle)?
-        } else {
-            match self.edit_in(&mut tx, &seam, handle, &patch).await? {
-                Guarded::Written(entity) => entity,
+        // The claim is decided over the State the edit has already staged.
+        crate::writer::sql::preparing(seam.read_claims(Clone::clone), async {
+            let entity = if patch == EntityPatch::default() {
+                // A call that names no change to the entity writes no row of its own:
+                // the claim is the whole of it.
+                Self::entity_unchanged(&seam, handle)?
+            } else {
+                match self.edit_in(&mut tx, &seam, handle, &patch).await? {
+                    Guarded::Written(entity) => entity,
+                    Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    } => {
+                        return Ok(Guarded::Blocked {
+                            attempted,
+                            candidates,
+                        });
+                    }
+                }
+            };
+            match self.capture_in_state(&mut tx, &seam, claim).await? {
+                Guarded::Written(fact) => {
+                    super::requests::commit(tx, &self.clock, || {
+                        jojobot_domain::request::entity_claim_landed(&entity, &fact)
+                    })
+                    .await
+                    .map_err(store)?;
+                    Ok(Guarded::Written((entity, fact)))
+                }
                 Guarded::Blocked {
                     attempted,
                     candidates,
-                } => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
+                } => Ok(Guarded::Blocked {
+                    attempted,
+                    candidates,
+                }),
             }
-        };
-        match self.capture_in(&mut tx, claim).await? {
-            Guarded::Written(fact) => {
-                super::requests::commit(tx, &self.clock, || {
-                    jojobot_domain::request::entity_claim_landed(&entity, &fact)
-                })
-                .await
-                .map_err(store)?;
-                Ok(Guarded::Written((entity, fact)))
-            }
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } => Ok(Guarded::Blocked {
-                attempted,
-                candidates,
-            }),
-        }
+        })
+        .await
     }
 
     // TEMPORARY(9.3.4): goes with `capture_in`, when the edit and its claim become
@@ -4390,16 +3762,8 @@ impl Memory for DoltMemory {
         let kinds = self.own_kinds().await?;
         validate_write_subject_in(&kinds, &claim.subject)?;
         validate_new_fact_in(&kinds, &claim)?;
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let written = self.capture_in(&mut tx, claim).await?;
-        if let Guarded::Written(fact) = &written {
-            super::requests::commit(tx, &self.clock, || {
-                serde_json::json!({ "address": fact.address().to_string() }).to_string()
-            })
-            .await
-            .map_err(store)?;
-        }
-        Ok(written)
+        let job = self.jobless_for(&claim);
+        self.capture_on_the_log(claim, job).await
     }
 
     async fn archive_entity(
@@ -4417,7 +3781,13 @@ impl Memory for DoltMemory {
         history: Option<&jojobot_domain::memory::restore_history::RestoreHistory>,
         session: Option<&str>,
     ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
-        self.restore_on_the_log(id, history, session).await
+        let seam = self.open_claims_seam().await?;
+        // The claim that records a restore is decided over the State the restore staged.
+        crate::writer::sql::preparing(
+            seam.read_claims(Clone::clone),
+            Box::pin(self.restore_on_the_log(id, history, session)),
+        )
+        .await
     }
 
     async fn rename_entity(
@@ -4430,27 +3800,21 @@ impl Memory for DoltMemory {
         session: Option<&str>,
     ) -> Result<Guarded<Entity>, MemoryError> {
         let seam = self.open_claims_seam().await?;
-        self.rename_on_the_log(&seam, from, to, parent, date, resemblance, session)
-            .await
+        // The reason claim of a rename is decided over the State the rename staged.
+        crate::writer::sql::preparing(
+            seam.read_claims(Clone::clone),
+            self.rename_on_the_log(&seam, from, to, parent, date, resemblance, session),
+        )
+        .await
     }
 
     async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
         jojobot_domain::memory::owned::refuse_overlay_keys(fact.fields.keys())?;
         validate_new_fact_in(&self.own_kinds().await?, &fact)?;
-        // A call that carries a capture job is decided over the claims State.
-        if let Some(job) = jojobot_domain::log::claims::job::current() {
-            return self.capture_on_the_log(fact, job).await;
-        }
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let written = self.capture_in(&mut tx, fact).await?;
-        if let Guarded::Written(stored) = &written {
-            super::requests::commit(tx, &self.clock, || {
-                serde_json::json!({ "address": stored.address().to_string() }).to_string()
-            })
-            .await
-            .map_err(store)?;
-        }
-        Ok(written)
+        // A call that carries no job is decided under the job its claim names.
+        let job =
+            jojobot_domain::log::claims::job::current().unwrap_or_else(|| self.jobless_for(&fact));
+        self.capture_on_the_log(fact, job).await
     }
 
     async fn capture_many(
@@ -5256,8 +4620,11 @@ impl Memory for DoltMemory {
             .admit_merge(folded, survivor, reason, date, caller)
             .await?;
         let mut tx = self.pool.begin().await.map_err(store)?;
-        let merged = self
-            .merge_in(
+        let seam = self.entity_seam().await?;
+        // The claim a merge carries is decided over the State the merge staged.
+        let merged = crate::writer::sql::preparing(
+            seam.read_claims(Clone::clone),
+            Box::pin(self.merge_in(
                 &mut tx,
                 folded,
                 survivor,
@@ -5266,8 +4633,9 @@ impl Memory for DoltMemory {
                 caller,
                 session,
                 plan.as_ref(),
-            )
-            .await?;
+            )),
+        )
+        .await?;
         super::requests::commit(tx, &self.clock, || {
             serde_json::json!({
                 "folded": folded.to_string(),
@@ -6664,7 +6032,8 @@ mod numbered;
 mod rename_rows;
 mod row_writer;
 mod scans;
-mod typed_guard;
+#[cfg(any(test, feature = "testing"))]
+mod seed_rows;
 use numbered::field_write_of;
 pub(super) use walks::Moment;
 
@@ -6676,7 +6045,6 @@ use origin::read_origin;
 mod tests;
 mod walks;
 mod write_origin;
-mod write_result;
 mod writer;
 
 impl DoltMemory {

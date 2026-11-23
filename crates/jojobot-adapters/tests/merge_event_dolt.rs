@@ -31,11 +31,11 @@ async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     id
 }
 
-async fn say(memory: &dyn Memory, about: &EntityId, what: &str) -> FactAddress {
+async fn say(memory: &DoltMemory, about: &EntityId, what: &str) -> FactAddress {
     let mut fact = NewFact::about(about.clone(), what, date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     memory
-        .capture(fact)
+        .seed_capture(fact)
         .await
         .expect("capture")
         .written()

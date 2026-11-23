@@ -7,15 +7,12 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database, shared_database};
-use jojobot_domain::memory::Guarded;
 use jojobot_domain::memory::testing::contract;
 
-/// **The real store still names a missing subject before it judges the write.**
-/// The decided order refuses a setting with no value first; this pins what the
-/// real store does today. The admission that moves in 9.3.3-c2 makes it follow the
-/// decided order; that change replaces this case with a run of the shared one.
+/// **The real store refuses a setting with no value before it names a missing
+/// subject**, the decided order the claims State holds.
 #[tokio::test]
-async fn dolt_still_names_a_missing_subject_before_it_judges_a_malformed_write() {
+async fn dolt_judges_a_malformed_write_before_it_names_a_missing_subject() {
     let scratch = Scratch::new("refusal-order-malformed");
     let mut store = Dolt::start(&scratch.0, free_port())
         .await
@@ -33,10 +30,13 @@ async fn dolt_still_names_a_missing_subject_before_it_judges_a_malformed_write()
     let answer = contract::a_setting_with_no_value_on_a_missing_subject(&memory).await;
     store.stop().await;
     match answer {
-        Ok(Guarded::Blocked { attempted, .. }) => {
-            assert_eq!(attempted.as_str(), contract::MALFORMED_SUBJECT);
+        Err(jojobot_domain::memory::MemoryError::InvalidFact(said)) => {
+            assert!(
+                said.contains("setting"),
+                "the refusal names the fault: {said}"
+            );
         }
-        other => panic!("the real store names the missing subject, got {other:?}"),
+        other => panic!("the real store refuses the malformed write first, got {other:?}"),
     }
 }
 

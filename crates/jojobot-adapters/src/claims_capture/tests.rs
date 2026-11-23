@@ -427,6 +427,69 @@ async fn a_bots_write_is_filed_under_its_id_and_not_its_handle() {
     server.stop().await;
 }
 
+/// **A write whose bot only a run names is filed under that bot**, so a reader that
+/// holds no sessions still tells whose claim it was.
+#[tokio::test]
+async fn a_write_made_in_a_bots_run_is_filed_under_the_bot() {
+    let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-bot").await;
+    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
+        store.clone(),
+    )))
+    .await;
+    let mut fact = NewFact::about(
+        EntityId("person:homer".into()),
+        "written in a run",
+        date(2026, 4, 19),
+    );
+    fact.session = Some("sb01".into());
+    fact.edge = Some(jojobot_domain::memory::Edge::new(
+        jojobot_domain::memory::EdgeShape::Connection,
+        EntityId("person:homer".into()),
+    ));
+    let mut job = CaptureJob::new(
+        &Actor::Operator,
+        None,
+        Arc::new(|_, _| {
+            Some(jojobot_domain::log::claims::ClaimSize {
+                size: 1,
+                room: usize::MAX,
+                row: None,
+            })
+        }),
+        None,
+    );
+    job.run_bots = Arc::new(|runs| {
+        Box::pin(async move {
+            runs.into_iter()
+                .map(|run| (run, EntityId("person:homer".into())))
+                .collect()
+        })
+    });
+    let filed = within(
+        job,
+        writer.run(async move {
+            let Ok(Guarded::Written(fact)) = memory.capture(fact).await else {
+                panic!("the capture is admitted");
+            };
+            let seam = crate::writer::Writer::current()
+                .and_then(|writer| writer.seam())
+                .expect("the writer holds its seam");
+            seam.read_claims(|state| {
+                let located = state.claim_at(&fact.address().to_string())?;
+                state.record(&located.record)?.first_writer.clone()
+            })
+        }),
+    )
+    .await;
+    assert_eq!(
+        filed,
+        Some(Actor::Bot(EntityId(homer().0))),
+        "the claim is filed under the bot of its run"
+    );
+    writer.drain().await;
+    server.stop().await;
+}
+
 /// **A refused capture leaves nothing**: no event in the log, no record held.
 #[tokio::test]
 async fn a_refused_capture_leaves_nothing() {

@@ -106,7 +106,7 @@ async fn claims_import_takes_ten_merges_of_the_shape_production_holds() {
             fact.fields = [(key.clone(), "kept".to_string())].into_iter().collect();
             fact.sets = fact.fields.keys().cloned().collect();
             memory
-                .capture(fact)
+                .seed_capture(fact)
                 .await
                 .expect("capture")
                 .written()
@@ -213,7 +213,7 @@ async fn badge_of(pool: &sqlx::MySqlPool, handle: &str) -> String {
 }
 
 /// One claim that carries one key, as a caller writes it.
-async fn say_with_key(memory: &dyn Memory, about: &EntityId, what: &str, key: &str) {
+async fn say_with_key(memory: &DoltMemory, about: &EntityId, what: &str, key: &str) {
     let mut fact = NewFact::about(about.clone(), what, date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     fact.fields = [(key.to_string(), "kept".to_string())]
@@ -221,7 +221,7 @@ async fn say_with_key(memory: &dyn Memory, about: &EntityId, what: &str, key: &s
         .collect();
     fact.sets = fact.fields.keys().cloned().collect();
     memory
-        .capture(fact)
+        .seed_capture(fact)
         .await
         .expect("capture")
         .written()
@@ -373,7 +373,7 @@ async fn claims_import_takes_a_claim_older_than_its_key_writes_and_one_with_no_f
     say_with_key(&memory, &homer, "dated early, key unstamped", "mood_b").await;
     say_with_key(&memory, &homer, "undated, key unstamped", "mood_c").await;
     memory
-        .capture({
+        .seed_capture({
             let mut fact = NewFact::about(homer.clone(), "undated, no key", date(2026, 9, 1));
             fact.provenance = Provenance::Testimony;
             fact
@@ -528,7 +528,7 @@ async fn homer_with_a_claim(
             let mut fact = NewFact::about(homer.clone(), what, date(2026, 9, 1));
             fact.provenance = Provenance::Testimony;
             memory
-                .capture(fact)
+                .seed_capture(fact)
                 .await
                 .expect("capture")
                 .written()

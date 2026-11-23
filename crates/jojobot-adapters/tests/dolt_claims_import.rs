@@ -33,11 +33,11 @@ async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     id
 }
 
-async fn say(memory: &dyn Memory, about: &EntityId, what: &str) {
+async fn say(memory: &DoltMemory, about: &EntityId, what: &str) {
     let mut fact = NewFact::about(about.clone(), what, date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     memory
-        .capture(fact)
+        .seed_capture(fact)
         .await
         .expect("capture")
         .written()
@@ -424,7 +424,7 @@ async fn claims_import_keeps_a_folded_things_claim_under_the_survivor() {
         .collect();
     own.sets = own.fields.keys().cloned().collect();
     memory
-        .capture(own)
+        .seed_capture(own)
         .await
         .expect("capture")
         .written()
@@ -436,7 +436,7 @@ async fn claims_import_keeps_a_folded_things_claim_under_the_survivor() {
         .collect();
     fact.sets = fact.fields.keys().cloned().collect();
     memory
-        .capture(fact)
+        .seed_capture(fact)
         .await
         .expect("capture")
         .written()
@@ -508,7 +508,7 @@ async fn claims_import_points_a_citation_at_the_record_a_merged_claim_was_create
         jojobot_domain::memory::FactId("f2".to_string()),
     ));
     memory
-        .capture(citing)
+        .seed_capture(citing)
         .await
         .expect("capture")
         .written()
@@ -604,7 +604,7 @@ async fn claims_import_places_an_edge_and_a_reference_on_a_supplied_record() {
     ));
     fact.refs = vec![loops.clone()];
     memory
-        .capture(fact)
+        .seed_capture(fact)
         .await
         .expect("capture")
         .written()
@@ -936,7 +936,7 @@ async fn claims_import_carries_a_pointer_at_a_name_nothing_holds_as_written() {
         homer.clone(),
     ));
     memory
-        .capture(friend)
+        .seed_capture(friend)
         .await
         .expect("capture")
         .written()
@@ -949,7 +949,7 @@ async fn claims_import_carries_a_pointer_at_a_name_nothing_holds_as_written() {
         .insert("spouse".to_string(), "person:marge".to_string());
     spouse.sets.insert("spouse".to_string());
     memory
-        .capture(spouse)
+        .seed_capture(spouse)
         .await
         .expect("capture")
         .written()
@@ -1084,7 +1084,7 @@ async fn claims_import_still_refuses_a_pointer_at_a_name_two_things_wore() {
         homer.clone(),
     ));
     memory
-        .capture(friend)
+        .seed_capture(friend)
         .await
         .expect("capture")
         .written()
@@ -1451,7 +1451,7 @@ async fn a_hand_removed_thing_is_skipped(label: &str, removed_beside: &[&str]) {
     mood.fields.insert("mood".to_string(), "calm".to_string());
     mood.sets.insert("mood".to_string());
     memory
-        .capture(mood)
+        .seed_capture(mood)
         .await
         .expect("capture")
         .written()
@@ -1518,7 +1518,7 @@ async fn claims_import_skips_a_home_that_only_key_writes_name() {
     mood.fields.insert("mood".to_string(), "calm".to_string());
     mood.sets.insert("mood".to_string());
     memory
-        .capture(mood)
+        .seed_capture(mood)
         .await
         .expect("capture")
         .written()
@@ -1574,7 +1574,7 @@ async fn claims_import_skips_a_home_that_one_table_alone_names() {
         mood.fields.insert("mood".to_string(), "calm".to_string());
         mood.sets.insert("mood".to_string());
         memory
-            .capture(mood)
+            .seed_capture(mood)
             .await
             .expect("capture")
             .written()
@@ -1847,7 +1847,7 @@ async fn claims_import_carries_a_reference_and_a_mark_at_names_nothing_holds() {
     let marge = thing(&pool, "person:marge", "Marge").await;
     let homer = thing(&pool, "person:homer", "Homer").await;
     let source = memory
-        .capture(NewFact::about(marge.clone(), "a note", date(2026, 9, 1)))
+        .seed_capture(NewFact::about(marge.clone(), "a note", date(2026, 9, 1)))
         .await
         .expect("capture")
         .written()
@@ -1857,7 +1857,7 @@ async fn claims_import_carries_a_reference_and_a_mark_at_names_nothing_holds() {
     summary.provenance = Provenance::Testimony;
     summary.refs = vec![homer];
     let summary = memory
-        .capture(summary)
+        .seed_capture(summary)
         .await
         .expect("capture")
         .written()
@@ -1926,7 +1926,7 @@ async fn claims_import_carries_a_reference_and_a_mark_at_names_nothing_holds() {
 /// shows); the other is on `hair`, a key no held write names. Returns the badge the
 /// thing is filed under.
 async fn homer_with_two_orphan_writes(
-    memory: &dyn Memory,
+    memory: &DoltMemory,
     pool: &sqlx::MySqlPool,
 ) -> (EntityId, String) {
     let homer = thing(pool, "person:homer", "Homer").await;
@@ -1937,7 +1937,7 @@ async fn homer_with_two_orphan_writes(
         .collect();
     fact.sets = fact.fields.keys().cloned().collect();
     memory
-        .capture(fact)
+        .seed_capture(fact)
         .await
         .expect("capture")
         .written()
@@ -2153,7 +2153,7 @@ async fn claims_import_places_a_write_of_a_claim_a_merge_moved_on_the_row_it_was
     let mut own = NewFact::about(bart.clone(), "skates", date(2026, 9, 1));
     own.provenance = Provenance::Testimony;
     memory
-        .capture(own)
+        .seed_capture(own)
         .await
         .expect("capture")
         .written()
@@ -2165,7 +2165,7 @@ async fn claims_import_places_a_write_of_a_claim_a_merge_moved_on_the_row_it_was
         .collect();
     moved.sets = moved.fields.keys().cloned().collect();
     memory
-        .capture(moved)
+        .seed_capture(moved)
         .await
         .expect("capture")
         .written()

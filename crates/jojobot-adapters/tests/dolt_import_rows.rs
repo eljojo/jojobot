@@ -61,13 +61,7 @@ async fn current_thing(memory: &dyn Memory, handle: &str, name: &str) -> EntityI
     id
 }
 
-async fn say(
-    memory: &dyn Memory,
-    about: &EntityId,
-    what: &str,
-    fields: &[(&str, &str)],
-    day: i8,
-) -> FactAddress {
+fn claim(about: &EntityId, what: &str, fields: &[(&str, &str)], day: i8) -> NewFact {
     let mut fact = NewFact::about(about.clone(), what, date(2026, 9, day));
     fact.provenance = Provenance::Inference;
     fact.fields = fields
@@ -75,10 +69,37 @@ async fn say(
         .map(|(key, value)| (key.to_string(), value.to_string()))
         .collect();
     fact.sets = fact.fields.keys().cloned().collect();
+    fact
+}
+
+async fn say(
+    memory: &dyn Memory,
+    about: &EntityId,
+    what: &str,
+    fields: &[(&str, &str)],
+    day: i8,
+) -> FactAddress {
     memory
-        .capture(fact)
+        .capture(claim(about, what, fields, day))
         .await
         .expect("capture")
+        .written()
+        .expect("not blocked")
+        .address()
+}
+
+/// The same claim, planted as rows on a store no writer has opened.
+async fn say_rows(
+    memory: &DoltMemory,
+    about: &EntityId,
+    what: &str,
+    fields: &[(&str, &str)],
+    day: i8,
+) -> FactAddress {
+    memory
+        .seed_capture(claim(about, what, fields, day))
+        .await
+        .expect("seeded")
         .written()
         .expect("not blocked")
         .address()
@@ -106,7 +127,7 @@ async fn a_metadata_row_is_read_with_its_claim_and_the_import_refuses_it_by_name
         .await
         .expect("the kinds are seeded");
     let homer = thing(&pool, "person:homer", "Homer").await;
-    say(&memory, &homer, "eats donuts", &[("mood", "happy")], 1).await;
+    say_rows(&memory, &homer, "eats donuts", &[("mood", "happy")], 1).await;
     sqlx::query(
         "INSERT INTO fact_event_metadata (fact_home, fact_id, `key`, value) \
          SELECT entity, id, 'kind', 'note' FROM fact WHERE content = 'eats donuts'",
@@ -795,7 +816,7 @@ async fn a_key_write_whose_claim_no_row_holds_is_skipped_and_named() {
         .await
         .expect("the kinds are seeded");
     let homer = thing(&pool, "person:homer", "Homer").await;
-    say(&memory, &homer, "eats donuts", &[("mood", "happy")], 1).await;
+    say_rows(&memory, &homer, "eats donuts", &[("mood", "happy")], 1).await;
     let badge: String = sqlx::query_scalar("SELECT badge FROM entity WHERE id = ?")
         .bind(homer.as_str())
         .fetch_one(&pool)
@@ -879,7 +900,7 @@ async fn an_imported_write_keeps_the_bot_behind_its_public_run_name() {
     ];
     let mut addresses = Vec::new();
     for (key, run, bot, _) in cases {
-        let address = say(&memory, &homer, key, &[(key, "kept")], 1).await;
+        let address = say_rows(&memory, &homer, key, &[(key, "kept")], 1).await;
         sqlx::query(
             "UPDATE fact_write w JOIN entity e ON e.badge = w.entity \
              SET w.session = ?, w.bot = ? WHERE e.id = ? AND w.fact_id = ?",

@@ -87,7 +87,7 @@ async fn seeded(pool: &sqlx::MySqlPool) -> (DoltMemory, [EntityId; 3]) {
 async fn a_mixed_list_is_stored_marked_and_a_later_declaration_moves_no_row() {
     let (pool, memory, [holder, alpha, _]) = shared_world("links-by-mark-write").await;
     let held = memory
-        .capture(memory::state(NewFact {
+        .seed_capture(memory::state(NewFact {
             fields: [
                 ("labels".to_string(), format!("kitchen, {alpha}")),
                 ("note".to_string(), "only words".to_string()),
@@ -155,7 +155,7 @@ async fn a_bare_id_under_a_declared_key_is_marked_at_the_write() {
         .expect("declare_type ok");
     let alpha_badge = badge_of(&pool, alpha.as_str()).await;
     memory
-        .capture(memory::state(NewFact {
+        .seed_capture(memory::state(NewFact {
             fields: [("friends".to_string(), alpha_badge.clone())]
                 .into_iter()
                 .collect(),
@@ -185,7 +185,7 @@ async fn a_bare_id_under_a_declared_key_is_marked_at_the_write() {
 async fn unmarked_handle_text_is_served_as_written_and_follows_no_rename() {
     let (pool, memory, [holder, alpha, _]) = shared_world("links-by-mark-r2").await;
     memory
-        .capture(memory::state(NewFact {
+        .seed_capture(memory::state(NewFact {
             fields: [("owner_of".to_string(), alpha.to_string())]
                 .into_iter()
                 .collect(),
@@ -259,7 +259,7 @@ async fn the_link_contract_runs_on_the_real_store() {
 async fn the_record_and_the_fold_link_by_the_marks_and_not_by_the_words() {
     let (pool, store_memory, [holder, alpha, beta]) = shared_world("links-by-mark-readers").await;
     store_memory
-        .capture(memory::state(NewFact {
+        .seed_capture(memory::state(NewFact {
             fields: [
                 ("owner_of".to_string(), alpha.to_string()),
                 ("labels".to_string(), format!("kitchen, {beta}")),
@@ -273,7 +273,7 @@ async fn the_record_and_the_fold_link_by_the_marks_and_not_by_the_words() {
         .written()
         .expect("the claim lands");
     let own = store_memory
-        .capture(NewFact {
+        .seed_capture(NewFact {
             fields: [("legacy".into(), format!("pantry, {beta}"))]
                 .into_iter()
                 .collect(),

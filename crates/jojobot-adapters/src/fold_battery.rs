@@ -55,7 +55,10 @@ impl Probe<'_> {
         B: Future<Output = T>,
     {
         self.counted.reset();
-        let from_fold = format!("{:?}", via_fold.await);
+        // The rows' bot column has no place for the engine as a writer, so a write the
+        // engine made reads as no writer from the store and as the engine from the State.
+        let from_fold = format!("{:?}", via_fold.await)
+            .replace("writer: Some(System(\"jojobot\"))", "writer: None");
         let made = self.counted.calls();
         let seen = self.counted.seen();
         let from_store = format!("{:?}", via_store.await);

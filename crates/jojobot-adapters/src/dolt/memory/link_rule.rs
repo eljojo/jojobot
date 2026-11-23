@@ -4,26 +4,13 @@
 use super::*;
 
 impl DoltMemory {
-    pub(super) async fn references_checked(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        fields: &std::collections::BTreeMap<String, String>,
-    ) -> Result<Vec<EntityId>, MemoryError> {
-        let declared = Self::types_in(tx).await?;
-        for (name, refusal) in jojobot_domain::memory::lone_reference_names(fields, &declared) {
-            if self.resolve_by_badge(tx, name).await?.is_none() {
-                return Err(refusal);
-            }
-        }
-        Ok(referenced_by(fields))
-    }
-
     /// **Every handle a field value names, lowered from whatever the caller
     /// wrote to the permanent id the store keeps**, behind the mark that tells a
     /// stored id from a word. The mark is the decision that the item is a link,
     /// taken here once and whatever the key (rule 646). Each item was already
     /// checked to exist by the caller of this function, so `resolve` cannot miss
     /// on one; loose items beside them are kept as written.
+    #[cfg(any(test, feature = "testing"))]
     pub(super) async fn lower_marked_fields(
         &self,
         tx: &mut Transaction<'_, MySql>,

@@ -90,16 +90,33 @@ pub(crate) fn decide(
 ) -> Result<Result<Admission, Declined>, MemoryError> {
     // **A bot's write is filed under the id the bot is filed under**, which a
     // rename never changes (rule 268), and never under the handle it wore.
-    let actor = seam.read_claims(|state| match &request.door.actor {
-        jojobot_domain::actor::Actor::Bot(bot) => state
-            .resolve(bot.as_str())
-            .map(|object| {
-                jojobot_domain::actor::Actor::Bot(jojobot_domain::memory::EntityId(
-                    object.0.clone(),
-                ))
+    // **A write that names no bot is the bot's of its run**, when the run belongs
+    // to one: a reader that holds no sessions then tells whose claim it was.
+    let actor = seam.read_claims(|state| {
+        // A bot is named by the id it is filed under or by a handle.
+        let filed = |bot: &jojobot_domain::memory::EntityId| {
+            let id = jojobot_domain::log::ObjectId(bot.0.clone());
+            let object = match state.object(&id) {
+                Some(_) => Some(state.survivor(&id).clone()),
+                None => state.resolve(bot.as_str()).cloned(),
+            };
+            object.map(|object| {
+                jojobot_domain::actor::Actor::Bot(jojobot_domain::memory::EntityId(object.0))
             })
-            .unwrap_or_else(|| request.door.actor.clone()),
-        other => other.clone(),
+        };
+        match &request.door.actor {
+            jojobot_domain::actor::Actor::Bot(bot) => {
+                filed(bot).unwrap_or_else(|| request.door.actor.clone())
+            }
+            jojobot_domain::actor::Actor::App(_) => request.door.actor.clone(),
+            other => request
+                .door
+                .run
+                .as_ref()
+                .and_then(|run| request.door.runs.get(run))
+                .and_then(filed)
+                .unwrap_or_else(|| other.clone()),
+        }
     });
     let staged = match stage(
         seam,
@@ -154,10 +171,16 @@ pub(crate) async fn request_of(
     {
         request.door.measures.boot_floor = boot_floor(&request).await;
     }
-    // **Which bot each run belongs to is asked only of a write that could be a
-    // thought**, for the runs that first wrote the claims on its subject and the
-    // run it is written in. TEMPORARY(9.3.7): sessions reach the log then.
-    if request.could_be_a_thought()
+    // **Which bot each run belongs to is asked of a write that could be a thought,
+    // and of a write made in a run that names no bot**, for the runs that first
+    // wrote the claims on its subject and the run it is written in.
+    // TEMPORARY(9.3.7): sessions reach the log then.
+    let names_no_bot = request.door.run.is_some()
+        && !matches!(
+            request.door.actor,
+            jojobot_domain::actor::Actor::Bot(_) | jojobot_domain::actor::Actor::App(_)
+        );
+    if (request.could_be_a_thought() || names_no_bot)
         && let Some(run_bots) = &run_bots
     {
         let mut runs = seam.read_claims(|state| state.first_runs_on(&request.subject));

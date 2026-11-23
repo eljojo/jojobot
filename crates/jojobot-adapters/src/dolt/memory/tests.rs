@@ -365,21 +365,6 @@ async fn a_claim_written_thousands_of_times_is_read_by_its_address_in_linear_tim
         "reading one claim written {WRITES} times took {one_read:?}",
     );
 
-    let started = std::time::Instant::now();
-    let touched = dolt
-        .touched_moments(&mut tx, &key, std::slice::from_ref(&claim.id))
-        .await
-        .expect("the moments read");
-    let touch_read = started.elapsed();
-    assert_eq!(
-        touched.get(&claim.id).map(ToString::to_string).as_deref(),
-        Some("2026-10-07T12:00:00Z"),
-        "the moment is not the newest write's",
-    );
-    assert!(
-        touch_read < std::time::Duration::from_secs(2),
-        "reading the moment of one claim written {WRITES} times took {touch_read:?}",
-    );
     tx.commit().await.expect("the read commits");
 }
 
