@@ -460,3 +460,37 @@ async fn coverage_stops_claiming_loaded_when_a_fill_cannot_reach_the_state() {
         "the search that could reach the State made the fill, so the hedge is gone"
     );
 }
+
+/// **A search that owes the reader a reload re-reads the State, and says so when
+/// it cannot.** A reload that failed leaves the reader on an older commit. The
+/// next search makes the fill that puts it right; a fill that cannot read the
+/// State marks the memory half stale, so the answer does not vouch for itself.
+/// The debt is made through the mail half, so no memory mark is on record before
+/// the search: only the refresh of the owing search can put one there.
+#[tokio::test]
+async fn a_search_that_owes_a_reload_marks_the_index_stale_when_its_fill_cannot_read_the_state() {
+    let (_fake, store) = an_index_over_one_page().await;
+    let index = store.index();
+    index.fail_next_reload();
+    index
+        .ingest_mail(&[message("1", "pm", "dev", None, "body", MessageState::New)])
+        .expect_err("the reload failed, so the ingest says so");
+    assert!(index.owes_a_reload(), "the reader owes a reload");
+    assert_eq!(
+        store.memory_coverage_via_port(),
+        Coverage::Loaded,
+        "no memory mark is on record before the search"
+    );
+
+    store.blind_reads(true);
+    store
+        .search_via_port(&SearchQuery::text("person:alpha"))
+        .await
+        .expect("degrade, don't error");
+
+    assert_eq!(
+        store.memory_coverage_via_port(),
+        Coverage::Partial(Behind::Stale),
+        "the fill the debt called for could not read the State"
+    );
+}
