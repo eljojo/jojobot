@@ -63,7 +63,7 @@ pub(super) fn refuses_a_kind_change(
 ) -> Option<MemoryError> {
     let kind = state.object(home)?.kind.0.clone();
     let keys = memory::kinds::keys_of(&kind);
-    let mut governs: Vec<DeclaredType> = if keys.is_empty() {
+    let governs: Vec<DeclaredType> = if keys.is_empty() {
         Vec::new()
     } else {
         vec![DeclaredType {
@@ -73,8 +73,6 @@ pub(super) fn refuses_a_kind_change(
             must: None,
         }]
     };
-    // A type declared under the kind's own name belongs to the kind.
-    governs.extend(state.declared(&ObjectId(kind.clone())).cloned());
     // A reference to a numbered handle is judged by the kind of the thing it
     // names, so the handle it resolves to is handed to the guard.
     let mut resolved: BTreeMap<EntityId, EntityId> = BTreeMap::new();

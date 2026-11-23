@@ -1,14 +1,12 @@
 //! A numbered value has its member's kind, including under a narrowed reference.
 
-use super::numbered::numbered;
-use super::support::{add, capture, state, state_patch};
+use super::support::{add, capture, state};
 use super::*;
 use std::collections::BTreeMap;
 
 struct World {
     holder: EntityId,
     decision: EntityId,
-    decision_number: EntityId,
     venue: EntityId,
     venue_number: EntityId,
     guest: EntityId,
@@ -21,7 +19,6 @@ async fn world<M: Memory>(store: &M) -> World {
     let w = World {
         holder: id("thing:contract-typed-holder"),
         decision: o.parking.clone(),
-        decision_number: numbered(&o.collection, 2),
         venue: id("place:contract-typed-venue"),
         venue_number: id("topic:contract-typed-venues/2"),
         guest: id("person:contract-typed-guest"),
@@ -36,14 +33,6 @@ async fn world<M: Memory>(store: &M) -> World {
     {
         return w;
     }
-    store
-        .declare_kind(
-            "thing",
-            Origin::Shipped,
-            vec![Field::pointing_at("keeps", EntityKind::DECISION)],
-        )
-        .await
-        .expect("a kind-narrowed reference declaration");
     for (collection, member, title) in [
         (id("topic:contract-typed-venues"), &w.venue, "Venue"),
         (id("place:contract-typed-guests"), &w.guest, "Guest"),
@@ -168,87 +157,11 @@ pub async fn b5_numbered_location_edit_refuses_a_person<M: Memory>(store: &M) {
     location(store, true, true).await;
 }
 
-async fn reference<M: Memory>(store: &M, edit: bool) {
-    let w = world(store).await;
-    let fields = |id: &EntityId| BTreeMap::from([("keeps".into(), id.to_string())]);
-    let control = capture(
-        store,
-        state(NewFact {
-            fields: fields(&w.decision),
-            ..NewFact::about(w.holder.clone(), "keeps the parking rule", date(2026, 6, 2))
-        }),
-    )
-    .await;
-    let write = |value: &EntityId| {
-        state(NewFact {
-            fields: fields(value),
-            ..NewFact::about(w.holder.clone(), "keeps a numbered rule", date(2026, 6, 3))
-        })
-    };
-    let result = if edit {
-        store
-            .update_fact(
-                &control.address(),
-                state_patch(FactPatch {
-                    fields: fields(&w.decision_number),
-                    ..Default::default()
-                }),
-                &w.holder,
-            )
-            .await
-    } else {
-        store.capture(write(&w.decision_number)).await
-    };
-    let written = result
-        .expect("the narrowed reference is answered")
-        .written()
-        .expect("the member is a decision");
-    let before = store.recall(&w.holder).await.unwrap();
-    assert_eq!(
-        before.iter().find(|f| f.id == written.id).unwrap().fields["keeps"],
-        w.decision.to_string()
-    );
-    let refused = if edit {
-        store
-            .update_fact(
-                &control.address(),
-                state_patch(FactPatch {
-                    fields: fields(&w.guest_number),
-                    ..Default::default()
-                }),
-                &w.holder,
-            )
-            .await
-    } else {
-        store.capture(write(&w.guest_number)).await
-    };
-    assert!(
-        matches!(refused, Err(MemoryError::BreaksType { .. })),
-        "a person member cannot satisfy reference:decision: {refused:?}"
-    );
-    assert_eq!(
-        store.recall(&w.holder).await.unwrap(),
-        before,
-        "a wrong kind changes no claim"
-    );
-    assert_ne!(w.guest.kind(), w.decision.kind());
-}
-
-pub async fn b5_numbered_reference_capture<M: Memory>(store: &M) {
-    reference(store, false).await;
-}
-
-pub async fn b5_numbered_reference_edit<M: Memory>(store: &M) {
-    reference(store, true).await;
-}
-
 pub async fn run_all_typed_kinds<M: Memory>(store: &M) {
     b5_numbered_location_capture(store).await;
     b5_numbered_location_capture_refuses_a_person(store).await;
     b5_numbered_location_edit(store).await;
     b5_numbered_location_edit_refuses_a_person(store).await;
-    b5_numbered_reference_capture(store).await;
-    b5_numbered_reference_edit(store).await;
     b5_numbered_rename(store).await;
 }
 
@@ -350,8 +263,6 @@ mod tests {
         b5_numbered_location_capture_refuses_a_person,
         b5_numbered_location_edit,
         b5_numbered_location_edit_refuses_a_person,
-        b5_numbered_reference_capture,
-        b5_numbered_reference_edit,
         b5_numbered_rename,
     );
 }

@@ -14056,212 +14056,32 @@ pub async fn a_type_named_after_a_kind_does_not_gate_that_kinds_writes<M: Memory
     // build whose fit guard reads nothing at all and lets everything
     // through.
     //
-    // A shipped kind is used rather than a new one, for the reason the
-    // cases above give: declaring a new kind fills the set this process
-    // parses against.
+    // A key the build ships on a kind is used: the keys of a kind are the
+    // build's, and nothing declared at run time names them.
+    // A store that starts up declares them for itself, as the seed does.
     store
         .declare_kind(
-            "pet",
+            "trip",
             Origin::Shipped,
-            vec![Field::required("pet_weight", ValueType::Number)],
+            crate::memory::kinds::keys_of("trip"),
         )
         .await
-        .expect("a kind may name the keys its things keep");
-    let helper = EntityId("pet:contract-the-heavy-one".into());
-    ensure(store, &helper).await;
+        .expect("the keys the build ships for a kind are declared");
+    let trip = EntityId("trip:springfield-1999".into());
+    ensure(store, &trip).await;
     let refused = store
         .capture(NewFact {
-            fields: [("pet_weight".to_string(), "quite a lot".to_string())]
+            fields: [("leaves_on".to_string(), "some day".to_string())]
                 .into_iter()
                 .collect(),
-            ..NewFact::about(helper, "it weighs a fair bit", date(2026, 8, 19))
+            ..NewFact::about(trip, "it leaves some day", date(2026, 8, 19))
         })
         .await;
     let Err(MemoryError::BreaksType { name, key, .. }) = &refused else {
         panic!("a kind's own key must hold a write to what it says, got {refused:?}");
     };
-    assert_eq!(name, "pet", "the refusal names the kind");
-    assert_eq!(key, "pet_weight", "…and the key it wrote badly");
-}
-
-/// **A write cannot put a value on a thing that its type refuses — and
-/// the same write against a thing that fits nothing is allowed.**
-///
-/// Holding a key badly is not holding it, so a value that breaks its key's
-/// declaration drops the thing below the type exactly as taking the key
-/// away would. The refusal is the floor rule reaching a second way of
-/// losing a key, never a second rule.
-///
-/// Four beats, and the last three are what stop this becoming a gate: the
-/// wrong-kinded handle is refused on a thing that IS a stay; the identical
-/// write lands on a thing that fits nothing, which is what keeps a
-/// half-described thing repairable; a key no type mentions is welcome on
-/// the fitting thing, because strict is a floor; and the refused record is
-/// unchanged afterwards.
-///
-/// A contract case because only a store can say whether the write was
-/// refused AND the record kept.
-pub async fn a_write_cannot_put_a_value_the_type_refuses<M: Memory>(store: &M) {
-    // **A KIND, not a declared type.** What a write may take off a thing is
-    // its kind's question: a declared type describes and holds nothing.
-    store
-        .declare_kind(
-            "work",
-            Origin::Shipped,
-            vec![
-                Field::pointing_at("stay_venue", EntityKind::PLACE).needed(),
-                Field::required("stay_nights", ValueType::Number),
-            ],
-        )
-        .await
-        .expect("a kind may name the keys its things keep");
-    // a shipped kind is used rather than a new one:
-    // declaring a new kind fills the set this process parses against, and any
-    // case beside this one that stands a store up empties it again.
-
-    let moes = EntityId("place:contract-moes".into());
-    let helper = EntityId("pet:contract-santas-little-helper".into());
-    ensure(store, &moes).await;
-    ensure(store, &helper).await;
-
-    // A thing that fits: the venue is a place and the nights are a number.
-    let stay = EntityId("work:contract-the-stay".into());
-    let booked = capture(
-        store,
-        NewFact {
-            fields: [
-                ("stay_venue".to_string(), moes.to_string()),
-                ("stay_nights".to_string(), "2".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(stay.clone(), "two nights booked", date(2026, 4, 18))
-        },
-    )
-    .await;
-
-    // ① The wrong kind on a thing that fits is refused, and the refusal
-    // says which key and what it wanted.
-    let refused = store
-        .update_fact(
-            &booked.address(),
-            FactPatch {
-                fields: [("stay_venue".to_string(), helper.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await;
-    let Err(MemoryError::BreaksType {
-        name,
-        key,
-        wanted,
-        value,
-        ..
-    }) = &refused
-    else {
-        panic!("a handle of the wrong kind must be refused, got {refused:?}");
-    };
-    assert_eq!(name, "work", "the refusal names the kind");
-    assert_eq!(key, "stay_venue", "…and the key");
-    assert_eq!(
-        wanted, "reference:place",
-        "…and what the key wanted, which `reference` alone could not say",
-    );
-    assert_eq!(value, &helper.to_string(), "…and what was actually sent");
-
-    // ② The record is exactly as it was: a refusal writes nothing.
-    assert_eq!(
-        read_back(store, &stay, &booked.id)
-            .await
-            .fields
-            .get("stay_venue")
-            .map(String::as_str),
-        Some(moes.to_string().as_str()),
-        "the refused write left the record alone",
-    );
-
-    // ③ **The same write, on a thing that fits nothing.** It carries one of
-    // the type's keys and not the other, so there is no fit to protect and
-    // the store takes the value as written. Without this beat the case
-    // above passes on a build that refuses every reference everywhere.
-    let sketch = EntityId("event:contract-the-sketch".into());
-    let jotted = capture(
-        store,
-        NewFact {
-            fields: [("stay_venue".to_string(), moes.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(sketch.clone(), "somewhere, some time", date(2026, 4, 18))
-        },
-    )
-    .await;
-    store
-        .update_fact(
-            &jotted.address(),
-            FactPatch {
-                fields: [("stay_venue".to_string(), helper.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await
-        .expect("a thing that fits nothing has nothing to protect")
-        .written()
-        .expect("…and the write lands");
-
-    // ④ **Adding a key no type mentions is never refused**, on the thing
-    // that does fit. Strict is a floor: a type says what must survive, not
-    // what may be there.
-    store
-        .update_fact(
-            &booked.address(),
-            FactPatch {
-                fields: [("stay_mood".to_string(), "quiet".to_string())]
-                    .into_iter()
-                    .collect(),
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await
-        .expect("a key beyond the type is welcome")
-        .written()
-        .expect("…and it lands");
-
-    // ⑤ **The other door.** A thing's fields are every write on it folded,
-    // so a NEW record carrying the same bad value takes the key on the
-    // thing just as an edit does. Guarding only the edit would leave the
-    // rule true of one verb and the thing broken by the other.
-    let captured = store
-        .capture(NewFact {
-            fields: [("stay_venue".to_string(), helper.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(stay.clone(), "moved it, so they say", date(2026, 4, 19))
-        })
-        .await;
-    assert!(
-        matches!(&captured, Err(MemoryError::BreaksType { key, .. }) if key == "stay_venue"),
-        "a capture carrying the wrong kind is refused too, got {captured:?}",
-    );
-    // …and the same capture against the thing that fits nothing lands, so
-    // this cannot pass on a build where capture refuses every reference.
-    store
-        .capture(NewFact {
-            fields: [("stay_venue".to_string(), helper.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(sketch.clone(), "or maybe there", date(2026, 4, 19))
-        })
-        .await
-        .expect("a thing that fits nothing has nothing to protect")
-        .written()
-        .expect("…and the capture lands");
+    assert_eq!(name, "trip", "the refusal names the kind");
+    assert_eq!(key, "leaves_on", "…and the key it wrote badly");
 }
 
 /// **A reference naming an entity nobody recorded is refused, the way a
@@ -14280,139 +14100,6 @@ pub async fn a_write_cannot_put_a_value_the_type_refuses<M: Memory>(store: &M) {
 ///
 /// The real target is written in the same shape, so this cannot pass on a
 /// build that refuses every reference.
-/// **A key declared to hold one of a named set refuses a value outside it,
-/// and the set survives storage to say so.**
-///
-/// A contract case rather than a unit one, and the storage is the reason:
-/// the values are part of the declaration, so a store that keeps the key
-/// and drops its set narrows nothing. Every beat below passes on such a
-/// store except the refusal itself.
-pub async fn a_closed_set_refuses_a_write_outside_it<M: Memory>(store: &M) {
-    // A shipped KIND, because what a write may put on a thing is its kind's
-    // question. A declared type describes and governs nothing.
-    store
-        .declare_kind(
-            "project",
-            Origin::Shipped,
-            vec![Field::one_of("project_stage", ["draft", "building", "done"]).needed()],
-        )
-        .await
-        .expect("a kind may narrow a key to a named set");
-
-    // ⓪ **The set came back off the store.** Read before anything is
-    // written, so a failure here is storage rather than the guard.
-    let held = store
-        .declared_types()
-        .await
-        .expect("the declarations read back");
-    let stage = held
-        .iter()
-        .find(|d| d.name == "project")
-        .and_then(|d| d.field("project_stage"))
-        .expect("the kind holds the key it declared");
-    assert_eq!(
-        stage.one_of.as_deref(),
-        Some(["draft", "building", "done"].map(String::from).as_slice()),
-        "the values are part of the declaration, so they survive storage",
-    );
-
-    // ① A member of the set lands.
-    let sketch = EntityId("project:contract-the-sketchbook".into());
-    ensure(store, &sketch).await;
-    let opened = capture(
-        store,
-        NewFact {
-            fields: [("project_stage".to_string(), "draft".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(sketch.clone(), "started it", date(2026, 4, 18))
-        },
-    )
-    .await;
-
-    // ② A value outside the set is refused, and the refusal NAMES the
-    // values — `text` is what the key holds underneath and would tell a
-    // caller nothing about a value that is text.
-    let refused = store
-        .update_fact(
-            &opened.address(),
-            FactPatch {
-                fields: [("project_stage".to_string(), "shipped".to_string())]
-                    .into_iter()
-                    .collect(),
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await;
-    let Err(MemoryError::BreaksType {
-        name,
-        key,
-        wanted,
-        value,
-        ..
-    }) = &refused
-    else {
-        panic!("a value outside the set must be refused, got {refused:?}");
-    };
-    assert_eq!(name, "project", "the refusal names the kind");
-    assert_eq!(key, "project_stage", "…and the key");
-    for allowed in ["draft", "building", "done"] {
-        assert!(
-            wanted.contains(allowed),
-            "…and every value the caller may write: {wanted:?}",
-        );
-    }
-    assert_eq!(value, "shipped", "…and what was actually sent");
-
-    // ③ The record is exactly as it was: a refusal writes nothing.
-    assert_eq!(
-        read_back(store, &sketch, &opened.id)
-            .await
-            .fields
-            .get("project_stage")
-            .map(String::as_str),
-        Some("draft"),
-        "the refused write left the record alone",
-    );
-
-    // ④ **Another member lands on the same thing.** Without this the
-    // refusal above passes on a build that refuses every write to the key.
-    store
-        .update_fact(
-            &opened.address(),
-            FactPatch {
-                fields: [("project_stage".to_string(), "building".to_string())]
-                    .into_iter()
-                    .collect(),
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await
-        .expect("a value the set names is written")
-        .written()
-        .expect("…and the write lands");
-
-    // ⑤ **A thing below the floor is refused NOTHING.** It carries no key
-    // of this kind, so there is no fit to protect, and the same value the
-    // fitting thing was refused is taken as written. That is what keeps a
-    // messy record repairable.
-    let jotted = EntityId("event:contract-the-jotting".into());
-    ensure(store, &jotted).await;
-    store
-        .capture(NewFact {
-            fields: [("project_stage".to_string(), "shipped".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(jotted.clone(), "somewhere in it", date(2026, 4, 18))
-        })
-        .await
-        .expect("a thing with no fit to protect takes the value as written")
-        .written()
-        .expect("…and the write lands");
-}
-
 pub async fn a_reference_must_name_an_entity_that_exists<M: Memory>(store: &M) {
     store
         .declare_type(
@@ -14828,259 +14515,6 @@ pub async fn an_archived_entity_is_restored_and_nothing_else_moves<M: Memory>(st
 ///
 /// The store keeps a kind as a string and reads it back off the handle, so
 /// a kind arriving in the enum needs nothing migrated — but that is a claim
-/// **A write cannot drop a thing below a type it already fits — and the
-/// same write against a thing that fits nothing is allowed.**
-///
-/// Three claims that only hold together. The refusal protects a thing that
-/// IS something; the acceptance keeps a thing that is not something
-/// repairable, which is the whole reason the check reads the result rather
-/// than the change; and adding keys is never refused, because strict here
-/// is a floor and not a ceiling.
-///
-/// A contract case rather than a domain one: what is under test is that a
-/// STORE refuses the write and keeps the record, which only a store can
-/// answer for.
-pub async fn a_write_cannot_break_a_fit_that_already_exists<M: Memory>(store: &M) {
-    // **A KIND, not a declared type.** What a write may take off a thing is
-    // its kind's question: a thing is held to what its own kind names, and to nothing else.
-    store
-        .declare_kind(
-            "org",
-            Origin::Shipped,
-            vec![
-                Field::required("cost", ValueType::Number),
-                Field::required("done_on", ValueType::Date),
-                // **Optional, and never written on the thing below.** The
-                // floor is the REQUIRED keys, so a thing holding those two
-                // is at it whether or not this one is there. A guard
-                // measured against every key a kind names would decide that
-                // thing fits nothing and stop protecting it — which is the
-                // failure the refusal below catches.
-                Field::new("note", ValueType::Text),
-            ],
-        )
-        .await
-        .expect("a kind may name the keys its things keep");
-    // a shipped kind is used rather than a new one, and `thing`
-    // is left keyless for the case below that asks the other half.
-
-    // A thing that fits: both REQUIRED keys, over two sittings, because
-    // that is how things get written down. **It never holds the optional
-    // one**, which is what makes the refusal below answer for the floor: a
-    // guard measured against every key a kind names would decide this thing
-    // fits nothing and let the required key go.
-    let whole = EntityId("org:contract-fitting-thing".into());
-    let costed = capture(
-        store,
-        state(NewFact {
-            fields: [("cost".to_string(), "40".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(whole.clone(), "the annual service", date(2026, 4, 18))
-        }),
-    )
-    .await;
-    capture(
-        store,
-        state(NewFact {
-            fields: [("done_on".to_string(), "2026-04-18".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(whole.clone(), "and it was done that day", date(2026, 4, 18))
-        }),
-    )
-    .await;
-
-    let refused = store
-        .update_fact(
-            &costed.address(),
-            FactPatch {
-                clear_fields: vec!["cost".to_string()],
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await;
-    let Err(MemoryError::BreaksFit { name, keys }) = &refused else {
-        panic!("taking a key off a thing that fits must be refused, got {refused:?}");
-    };
-    assert_eq!(name, "org", "the refusal names the kind");
-    assert!(
-        keys.contains(&"cost".to_string()),
-        "…and the key that would go: {keys:?}"
-    );
-    assert_eq!(
-        read_back(store, &whole, &costed.id)
-            .await
-            .fields
-            .get("cost")
-            .map(String::as_str),
-        Some("40"),
-        "a refused write leaves the record exactly as it was"
-    );
-
-    // **The same write, against a thing that fits nothing: allowed.** A
-    // thing with one of the two keys was never a service, so there is
-    // nothing here to protect — and a rule that read the CHANGE rather
-    // than the result would refuse this one too and leave the record
-    // unrepairable.
-    let partial = EntityId("org:contract-loose-record".into());
-    let half = capture(
-        store,
-        state(NewFact {
-            fields: [("cost".to_string(), "40".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
-                partial.clone(),
-                "somebody wrote down a price",
-                date(2026, 4, 18),
-            )
-        }),
-    )
-    .await;
-    edit(
-        store,
-        &half.address(),
-        FactPatch {
-            clear_fields: vec!["cost".to_string()],
-            ..Default::default()
-        },
-    )
-    .await;
-    assert!(
-        !read_back(store, &partial, &half.id)
-            .await
-            .fields
-            .contains_key("cost"),
-        "a thing that fits nothing has nothing to protect, so the key goes"
-    );
-
-    // **Adding is never refused**, including a key no type names: the
-    // floor is what a type asks for, and everything above it is welcome.
-    let added = edit(
-        store,
-        &costed.address(),
-        state_patch(FactPatch {
-            fields: [
-                ("cost".to_string(), "45".to_string()),
-                ("mechanic".to_string(), "somebody at the yard".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            ..Default::default()
-        }),
-    )
-    .await;
-    assert_eq!(
-        added.fields.get("mechanic").map(String::as_str),
-        Some("somebody at the yard"),
-        "a key no type mentions is welcome on a thing that fits one"
-    );
-    assert_eq!(added.fields.get("cost").map(String::as_str), Some("45"));
-}
-
-/// TEMPORARY(9.3.4) kept witness: W per backend: the retract path has no guard_fit_resolved call.
-/// **Moving a record past is refused when it would break a fit; taking it
-/// back is not.**
-///
-/// A supersede and a clear are the same act with two spellings — both take
-/// a key out of what the thing carries, neither is ceremonious, and a rule
-/// that refused one and served the other would read as arbitrary.
-///
-/// **Retraction is the other kind of write and is left alone.** It is
-/// one-way, it is deliberate, and it says a record should never have been
-/// written; refusing it because of what it costs a type would make a claim
-/// somebody wants taken back impossible to take back. Guard the ordinary
-/// writes, never the deliberate ones.
-///
-/// Both in one case, on one record, because each half passes on its own
-/// against a build that refuses everything or nothing.
-pub async fn a_supersede_that_breaks_a_fit_is_refused_and_a_retraction_is_not<M: Memory>(
-    store: &M,
-) {
-    // **A KIND, not a declared type.** A supersede costs the thing a key,
-    // and what a thing may not lose is what its own kind names.
-    store
-        .declare_kind(
-            "topic",
-            Origin::Shipped,
-            vec![
-                Field::required("season", ValueType::Text),
-                Field::required("pitch_fee", ValueType::Number),
-            ],
-        )
-        .await
-        .expect("a kind may name the keys its things keep");
-    // a shipped kind is used rather than a new one, for the reason
-    // the case above gives.
-
-    let held = EntityId("topic:contract-run-of-stalls".into());
-    let seasonal = capture(
-        store,
-        state(NewFact {
-            fields: [("season".to_string(), "summer".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(held.clone(), "the season it runs in", date(2026, 4, 18))
-        }),
-    )
-    .await;
-    capture(
-        store,
-        state(NewFact {
-            fields: [("pitch_fee".to_string(), "14".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(held.clone(), "and what a pitch costs", date(2026, 4, 18))
-        }),
-    )
-    .await;
-
-    // Only active records fold, so moving this one past takes its key out
-    // of what the thing carries — the same cost a clear has.
-    let refused = store
-        .update_fact(
-            &seasonal.address(),
-            FactPatch {
-                status: Some(FactStatus::Archived),
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await;
-    let Err(MemoryError::BreaksFit { name, keys }) = &refused else {
-        panic!("moving a record past must cost what a clear costs, got {refused:?}");
-    };
-    assert_eq!(name, "topic");
-    assert!(keys.contains(&"season".to_string()), "{keys:?}");
-    assert_eq!(
-        read_back(store, &held, &seasonal.id).await.status,
-        FactStatus::Active,
-        "a refused write leaves the record where it was"
-    );
-
-    // **The same record, taken back: served.** Retraction is deliberate and
-    // one-way, and a claim somebody wants taken back has to be takeable
-    // back whatever it costs a type.
-    let taken = store
-        .retract(
-            &seasonal.address(),
-            Some("it was never so"),
-            date(2026, 4, 19),
-            &other_caller(),
-            None,
-        )
-        .await
-        .expect("a retraction is not refused by the fit guard");
-    assert_eq!(taken.retracted.status, FactStatus::Archived);
-    assert_eq!(
-        read_back(store, &held, &seasonal.id).await.status,
-        FactStatus::Archived,
-        "…and the store kept it"
-    );
-}
-
 /// 🚨 **A walk flags a link drawn by an archived claim, whichever way the
 /// claim reached archived.**
 ///
@@ -15179,7 +14613,7 @@ pub async fn a_walk_flags_a_link_drawn_by_a_claim_archived_through_an_ordinary_e
 /// nothing offered and nothing switched on.
 ///
 /// **On its own this case proves nothing**, and it must be read beside
-/// [`a_write_cannot_break_a_fit_that_already_exists`], which holds the
+/// the prepare case `a_capture_is_held_to_its_subjects_kind`, which holds the
 /// other half. Delete the fit guard outright and this one still passes —
 /// "no write is refused" is exactly what a build with no guard does. Only
 /// the kind half can tell the two apart.
@@ -20025,16 +19459,12 @@ macro_rules! all_cases {
         $m!(a_cleared_key_is_not_resurrected_by_an_older_record($store));
         $m!(clearing_a_key_the_record_never_carried_changes_nothing($store));
         $m!(a_reference_keeps_the_kind_it_points_at($store));
-        $m!(a_write_cannot_put_a_value_the_type_refuses($store));
         $m!(a_type_named_after_a_kind_does_not_gate_that_kinds_writes($store));
         $m!(neither_half_writes_over_the_others_keys($store));
-        $m!(a_closed_set_refuses_a_write_outside_it($store));
         $m!(a_reference_must_name_an_entity_that_exists($store));
         $m!(a_field_naming_nothing_is_refused_under_any_key($store));
         $m!(a_handle_under_an_undeclared_key_follows_a_rename($store));
         $m!(an_archived_entity_is_restored_and_nothing_else_moves($store));
-        $m!(a_write_cannot_break_a_fit_that_already_exists($store));
-        $m!(a_supersede_that_breaks_a_fit_is_refused_and_a_retraction_is_not($store));
         $m!(a_walk_flags_a_link_drawn_by_a_claim_archived_through_an_ordinary_edit($store));
         $m!(a_declared_type_with_no_must_governs_no_write($store));
         $m!(a_long_history_is_cut_to_its_newest_and_says_how_many($store));

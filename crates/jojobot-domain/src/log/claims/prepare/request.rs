@@ -34,8 +34,9 @@ impl CaptureRequest {
             door,
             subject: fact.subject.0.clone(),
             draft: Draft {
-                content: fact.content.clone(),
-                details: fact.details.clone(),
+                // Stored as every claim is: edge whitespace dropped, blank details gone.
+                content: crate::memory::normalize_content(&fact.content),
+                details: crate::memory::normalize_details(fact.details.as_deref()),
                 provenance: fact.provenance,
                 standing: fact
                     .standing

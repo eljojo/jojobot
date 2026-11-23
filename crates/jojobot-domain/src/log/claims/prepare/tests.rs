@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::tests::{
-    apply, archived, body, claim, created, day, object, record, replay, under, write,
+    apply, archived, body, claim, clear, created, day, object, record, replay, under, write,
 };
 use super::super::{ClaimBody, ClaimEvent, ObjectBody, State};
 use super::{
@@ -495,6 +495,65 @@ fn a_member_cannot_take_a_number_another_member_holds() {
     );
 }
 
+/// **A key a kind narrows to a named set refuses a value outside it**, and the
+/// refusal names the set; a member of the set lands.
+#[test]
+fn a_value_outside_a_closed_set_of_a_kind_is_refused() {
+    crate::memory::kinds::load_shipped();
+    let state = replay(&held("rhythm", "rhythm:alpha", &[]));
+    let sent = |value: &str| setting("rhythm:alpha", "outcome", value);
+    let inside = crate::attention::Outcome::ALL[0].as_token();
+    assert!(
+        prepare(&state, &[], &sent(inside)).is_ok(),
+        "a member of the set lands"
+    );
+    assert!(matches!(
+        prepare(&state, &[], &sent("shipped")),
+        Err(Refusal::BreaksKind(MemoryError::BreaksType { name, key, wanted, .. }))
+            if name == "rhythm" && key == "outcome" && wanted.contains(inside)
+    ));
+}
+
+/// **A name that is a number under a collection names that collection's member**,
+/// as the subject, an edge's object or a ref of a capture.
+#[test]
+fn a_number_under_a_collection_names_its_member_in_a_capture() {
+    crate::memory::kinds::load_shipped();
+    let state = replay(
+        &[
+            held("topic", "topic:alpha", &[("r1", "f1", NUMBERS_BY, "num")]),
+            vec![
+                ClaimEvent::ObjectCreated {
+                    object: object("thing:beta"),
+                    body: ObjectBody {
+                        parent: Some(object("topic:alpha")),
+                        ..body("thing", "thing:beta")
+                    },
+                },
+                ClaimEvent::AddressBound {
+                    object: object("thing:beta"),
+                    address: "thing:beta".into(),
+                },
+                created("n1", claim("f1", "thing:beta", "c", 1)),
+                write("n1", "thing:beta", "num", 1, "1"),
+            ],
+            held("thing", "thing:epsilon", &[]),
+        ]
+        .concat(),
+    );
+    let mut sent = request("thing:epsilon");
+    sent.refs = vec!["topic:alpha/1".into()];
+    let events = prepare(&state, &[], &sent).expect("a numbered ref names its member");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ClaimEvent::RecordCreated { claim, .. } if claim.refs == vec![object("thing:beta")]
+    )));
+    assert!(
+        prepare(&state, &[], &request("topic:alpha/1")).is_ok(),
+        "a numbered subject names its member"
+    );
+}
+
 /// **A number held under a counter key is the total of its writes**, so a member
 /// that holds 1 and writes 0 still holds 1 and is not refused for a bad number.
 #[test]
@@ -758,6 +817,34 @@ fn a_capture_is_held_to_its_subjects_kind_through_a_numbered_reference() {
         Err(Refusal::BreaksKind(MemoryError::BreaksType { name, key, value, .. }))
             if name == "bot" && key == "reports_to" && value == "work:alpha-queue/2"
     ));
+}
+
+/// **A type a caller declares under a kind's name governs nothing of that kind**:
+/// the kind's own keys come from the build's shipped set and nothing else.
+#[test]
+fn a_type_named_after_a_kind_does_not_gate_that_kinds_writes() {
+    crate::memory::kinds::load_shipped();
+    let (mut state, _) = promise_world(Some("2026-07-01"));
+    let shadow = vec![DeclaredType::new(
+        "promise",
+        vec![Field::required("shadow_postcode", ValueType::Number)],
+    )];
+    apply(
+        &mut state,
+        &ClaimEvent::TypeDeclared {
+            kind: object("promise"),
+            declaration: shadow[0].clone(),
+        },
+    );
+    assert!(
+        prepare(
+            &state,
+            &shadow,
+            &setting("promise:alpha", "shadow_postcode", "SW1A")
+        )
+        .is_ok(),
+        "a caller's schema named after a kind gates no write"
+    );
 }
 
 /// **A role's lease fields belong to the boot door.** The verb is refused them
@@ -2622,6 +2709,99 @@ fn a_thought_holding_a_requests_word_can_be_dropped_to_make_room() {
             if record == &super::super::tests::record("t0")
                 && claim.status == FactStatus::Archived
     ));
+}
+
+/// **A thought is droppable by the keys it holds now**: one that wrote a ceiling key
+/// and then cleared it holds none, so a full room may drop it.
+#[test]
+fn a_thought_that_cleared_its_ceiling_key_can_be_dropped() {
+    crate::memory::kinds::load_shipped();
+    let own = Actor::Bot(crate::memory::EntityId("bot:alpha".into()));
+    let now: jiff::Timestamp = "2026-04-03T10:00:00Z".parse().unwrap();
+    let mut room = roomy(2, own, now);
+    apply(
+        &mut room,
+        &write("t0", "bot:alpha", "thought_capacity", 1, "5"),
+    );
+    apply(&mut room, &clear("t0", "bot:alpha", "thought_capacity", 2));
+    let dropping = CaptureRequest {
+        drop: Some(("bot:alpha#f2".into(), "no longer earns it".into())),
+        ..thinking()
+    };
+    assert!(
+        prepare(&room, &[], &dropping).is_ok(),
+        "a cleared ceiling key no longer keeps the thought"
+    );
+}
+
+/// **A claim that is not active counts no value of its own** when the numbering is
+/// judged: the fold of the thing leaves it out, and so does the judgement.
+#[test]
+fn an_archived_draft_counts_no_number_of_its_own() {
+    let (state, declared) = numbered_world();
+    let mut sent = numbering("m3", "1");
+    sent.draft.status = FactStatus::Archived;
+    assert!(
+        prepare(&state, &declared, &sent).is_ok(),
+        "an archived claim takes no number from the member that holds it"
+    );
+}
+
+/// **A thing that numbers by a key the build supplies keeps numbering** when a
+/// capture writes some other key: the thing as the write leaves it still holds the
+/// build's default, so the numbering is not read as taken off.
+#[test]
+fn a_capture_leaves_the_numbering_the_build_supplies() {
+    crate::memory::kinds::load_shipped();
+    let events = [
+        thing("thing:delta"),
+        vec![ClaimEvent::ObjectCreated {
+            object: object("supplied/thing:delta"),
+            body: ObjectBody {
+                source: "supplied".into(),
+                ..body("thing", "thing:delta")
+            },
+        }],
+        vec![
+            created(
+                "supplied/thing:delta/defaults",
+                claim("f0", "supplied/thing:delta", "d", 1),
+            ),
+            write(
+                "supplied/thing:delta/defaults",
+                "supplied/thing:delta",
+                NUMBERS_BY,
+                1,
+                "num",
+            ),
+        ],
+        vec![
+            ClaimEvent::ObjectCreated {
+                object: object("sm"),
+                body: ObjectBody {
+                    parent: Some(object("thing:delta")),
+                    ..body("thing", "sm")
+                },
+            },
+            ClaimEvent::AddressBound {
+                object: object("sm"),
+                address: "sm".into(),
+            },
+            created("n1", claim("f1", "sm", "c", 1)),
+            write("n1", "sm", "num", 1, "1"),
+        ],
+    ]
+    .concat();
+    let state = replay(&events);
+    assert_eq!(
+        state.fields(&object("thing:delta"), &[]).get(NUMBERS_BY),
+        Some(&"num".to_string()),
+        "the build's default is what the thing holds"
+    );
+    assert!(
+        prepare(&state, &[], &setting("thing:delta", "note", "x")).is_ok(),
+        "an unrelated key leaves the supplied numbering where it was"
+    );
 }
 
 /// **A cap set on a thing that is no bot binds a bot's claim there**: no claim on

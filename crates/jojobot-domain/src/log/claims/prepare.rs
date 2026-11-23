@@ -278,6 +278,19 @@ fn object_named(state: &State, name: &str) -> Option<ObjectId> {
         .and_then(|found| state.resolve(found.id.as_str()).cloned())
 }
 
+/// **The object a spelling names in a capture**: the handle it wears, one it wore,
+/// or `<collection>/<N>` read through the collection.
+fn spelled(state: &State, name: &str) -> Option<ObjectId> {
+    if let Some(object) = state.resolve(name) {
+        return Some(object.clone());
+    }
+    let spelling = EntityId(name.to_string());
+    memory::numbered::numbered_handle(&spelling)?;
+    state
+        .resolved_entity(&spelling)
+        .and_then(|found| state.resolve(found.id.as_str()).cloned())
+}
+
 /// The reference keys of a write's fields, and the objects each key points at.
 type FieldLinks = (BTreeSet<String>, BTreeMap<String, Vec<ObjectId>>);
 
@@ -421,15 +434,12 @@ pub fn prepare(
         other => Refusal::Malformed(other.to_string()),
     })?;
 
-    let home = state
-        .resolve(&request.subject)
-        .ok_or_else(|| {
-            Refusal::UnknownSubject(
-                request.subject.clone(),
-                candidates::of(state, &request.subject),
-            )
-        })?
-        .clone();
+    let home = spelled(state, &request.subject).ok_or_else(|| {
+        Refusal::UnknownSubject(
+            request.subject.clone(),
+            candidates::of(state, &request.subject),
+        )
+    })?;
     // Who may write a key: only the app the subject is bound to, and only while
     // its grant stands. A key the kind does not mark, or a subject bound to no
     // app, is open.
@@ -486,7 +496,7 @@ pub fn prepare(
     }
     let edge = match &request.edge {
         Some((shape, object)) => {
-            let object = state.resolve(object).ok_or_else(|| {
+            let object = &spelled(state, object).ok_or_else(|| {
                 Refusal::UnknownEdgeObject(object.clone(), candidates::of(state, object))
             })?;
             if let Some(handle) = state.handle_of(object) {
@@ -505,10 +515,9 @@ pub fn prepare(
     };
     let mut refs = Vec::new();
     for name in &request.refs {
-        let object = state
-            .resolve(name)
+        let object = spelled(state, name)
             .ok_or_else(|| Refusal::UnknownRef(name.clone(), candidates::of(state, name)))?;
-        refs.push(object.clone());
+        refs.push(object);
     }
     let (reference_keys, targets) = field_links(state, declared, &request.fields)?;
     let derived_from = match &request.derived_from {
