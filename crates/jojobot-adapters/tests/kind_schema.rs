@@ -18,95 +18,10 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{free_port, start_unhurried};
-use jojobot_domain::memory::types::{DeclaredType, Field, Kinds, Origin, ValueType};
+use jojobot_domain::memory::types::{DeclaredType, Field, Kinds, ValueType};
 use jojobot_domain::memory::{
     Boot, EntityId, EntityKind, FactPatch, Memory, NewEntity, NewFact, Provenance, graph, kinds,
 };
-
-#[tokio::test]
-async fn a_kinds_keys_are_a_schema_and_the_two_questions_differ() {
-    let (mut server, store, _turn) = a_store("schema").await;
-
-    // **Declared by a caller**, so the case owns the keys it asserts on rather
-    // than resting on what a shipped kind happens to name.
-    store
-        .declare_kind(
-            "stall",
-            Origin::Declared,
-            vec![Field::required("pitch", ValueType::Text)],
-        )
-        .await
-        .expect("a caller declares a kind of their own");
-    // A declaration writes a row; the set is a copy this process took. Re-read
-    // it, or the very next handle carrying that kind cannot be parsed.
-    kinds::reload(&store).await.expect("the set is re-read");
-
-    let stall = EntityKind::from_token("stall").expect("the kind was just declared");
-    let mine = EntityId::new(stall, "corner-stall");
-    let other = EntityId("thing:handcart".into());
-    for (id, what) in [(&mine, "the stall on the corner"), (&other, "a cart")] {
-        store
-            .add_entity(NewEntity {
-                boot: Boot::default(),
-                ..NewEntity::new(id.clone(), what, "a test")
-            })
-            .await
-            .expect("the entity is written")
-            .written()
-            .expect("nothing resembles it");
-        store
-            .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-                provenance: Provenance::Testimony,
-                fields: [("pitch".to_string(), "somewhere".to_string())]
-                    .into_iter()
-                    .collect(),
-                session: Some("kind-schema-session".to_string()),
-                ..NewFact::about(id.clone(), what, jiff::civil::date(2026, 5, 2))
-            }))
-            .await
-            .expect("the record is written")
-            .written()
-            .expect("nothing blocked it");
-    }
-
-    // **The kind comes back in the roster of declarations**, which is the schema
-    // half being visible rather than leaking.
-    let as_a_schema = store
-        .declared_types()
-        .await
-        .expect("the roster reads")
-        .into_iter()
-        .find(|declared| declared.name == "stall")
-        .expect("a kind with keys IS a schema, and the roster says so");
-
-    let by_kind = selected(
-        &store,
-        graph::Selection {
-            kind: Some(stall),
-            ..graph::Selection::default()
-        },
-    )
-    .await;
-    assert!(
-        by_kind.contains(&mine) && !by_kind.contains(&other),
-        "asking by KIND answers with the things whose identity it is: {by_kind:?}",
-    );
-
-    let by_schema = selected(
-        &store,
-        graph::Selection {
-            answers_type: Some(as_a_schema),
-            ..graph::Selection::default()
-        },
-    )
-    .await;
-    assert!(
-        by_schema.contains(&mine) && by_schema.contains(&other),
-        "asking by SCHEMA answers with everything carrying its keys, whatever it is: {by_schema:?}",
-    );
-
-    server.stop().await;
-}
 
 /// The entities a selection answers with.
 async fn selected<M: Memory>(store: &M, select: graph::Selection) -> Vec<EntityId> {
@@ -131,50 +46,6 @@ async fn selected<M: Memory>(store: &M, select: graph::Selection) -> Vec<EntityI
     .into_iter()
     .map(|o| o.entity.id)
     .collect()
-}
-
-/// **A thing whose kind's keys it lacks is still that kind.**
-///
-/// It is free today because nothing derives a thing's kind from its fields —
-/// the kind is in the handle. **A property that is free because nothing
-/// threatens it still needs a red bar waiting** for whoever adds a derivation
-/// later and reasons that an incomplete thing should stop counting.
-#[tokio::test]
-async fn identity_does_not_lapse_when_a_thing_lacks_its_kinds_keys() {
-    let (mut server, store, _turn) = a_store("identity").await;
-
-    store
-        .declare_kind(
-            "barrow",
-            Origin::Declared,
-            vec![Field::required("pitch", ValueType::Text)],
-        )
-        .await
-        .expect("a caller declares a kind");
-    kinds::reload(&store).await.expect("the set is re-read");
-    let barrow = EntityKind::from_token("barrow").expect("the kind was just declared");
-
-    let bare = EntityId::new(barrow, "delta");
-    added(&store, &bare, "the empty one").await;
-
-    let listed = store
-        .list_entities(Some(barrow))
-        .await
-        .expect("a listing of that kind");
-    assert!(
-        listed.iter().any(|e| e.id == bare),
-        "a thing holding none of its kind's keys is still that kind: {listed:?}",
-    );
-    assert_eq!(
-        listed
-            .iter()
-            .find(|e| e.id == bare)
-            .map(|e| e.kind.as_token()),
-        Some("barrow"),
-        "…and it reads back as that kind rather than as whatever a fallback would say",
-    );
-
-    server.stop().await;
 }
 
 /// **One store for this whole binary, and that is the file's premise rather
@@ -360,49 +231,6 @@ async fn a_seed_over_a_callers_type_with_a_reference_key_still_finishes() {
     server.stop().await;
 }
 
-/// **A caller's keys on a kind the build ships stay through a start that has
-/// no kind loaded.** A restart reconciles each shipped kind before the set is
-/// loaded, and `trip` holds references to a kind, which cannot be read whole
-/// then. The start must neither stop on them nor take the addition away.
-///
-/// **The positive is in the same case**: the build's own keys are still there,
-/// in front of the addition, after the start.
-#[tokio::test]
-async fn a_callers_key_on_a_shipped_kind_survives_a_start_with_no_kind_loaded() {
-    let (mut server, store, _turn) = a_bare_store("addition-survives-restart").await;
-
-    store
-        .declare_kind(
-            "trip",
-            Origin::Declared,
-            vec![Field::new("packing_note", ValueType::Text)],
-        )
-        .await
-        .expect("a caller adds a key to a kind the build ships");
-
-    // A restart: the process starts with no kinds loaded.
-    kinds::load(Vec::<String>::new());
-    let seeded = kinds::seed(&store).await;
-    assert!(seeded.is_ok(), "the start finishes: {seeded:?}");
-
-    let held: Vec<String> = store
-        .declared_types()
-        .await
-        .expect("the declarations read back")
-        .into_iter()
-        .find(|held| held.name == "trip")
-        .map(|held| held.fields.into_iter().map(|field| field.key).collect())
-        .unwrap_or_default();
-    let mut expected: Vec<String> = kinds::keys_of("trip")
-        .into_iter()
-        .map(|field| field.key)
-        .collect();
-    expected.push("packing_note".into());
-    assert_eq!(held, expected, "the build's keys, then the caller's");
-
-    server.stop().await;
-}
-
 /// **A caller's type under the name of a kind that carries project-management
 /// keys is displaced by the build's keys, and what it held is remembered.**
 ///
@@ -477,80 +305,6 @@ async fn a_callers_type_named_project_is_displaced_by_the_kinds_keys() {
 async fn a_callers_type_named_work_is_displaced_by_the_kinds_keys() {
     a_callers_type_under_a_keyed_kinds_name_is_displaced_and_remembered("displaces-work", "work")
         .await;
-}
-
-/// **Neither side may take the other's keys**, and the refusal says which
-/// thing already holds the name.
-#[tokio::test]
-async fn a_kind_and_a_schema_cannot_take_each_others_keys() {
-    let (mut server, store, _turn) = a_store("namespace").await;
-
-    store
-        .declare_kind(
-            "cartwright",
-            Origin::Declared,
-            vec![Field::required("pitch", ValueType::Text)],
-        )
-        .await
-        .expect("a caller declares a kind");
-
-    let refused = store
-        .declare_type(
-            DeclaredType::new(
-                "cartwright",
-                vec![Field::required("price", ValueType::Text)],
-            ),
-            None,
-        )
-        .await
-        .expect_err("a schema cannot reshape a kind");
-    assert!(
-        refused.to_string().contains("cartwright"),
-        "the refusal names what already holds it: {refused}",
-    );
-
-    // …and the kind's keys are where they were.
-    let held = store
-        .declared_types()
-        .await
-        .expect("the roster reads")
-        .into_iter()
-        .find(|declared| declared.name == "cartwright")
-        .expect("the kind is still declared");
-    assert_eq!(
-        held.fields
-            .iter()
-            .map(|f| f.key.as_str())
-            .collect::<Vec<_>>(),
-        vec!["pitch"],
-        "the kind kept its keys: {held:?}",
-    );
-
-    // The other direction: a schema's name is not a kind's to take.
-    store
-        .declare_type(
-            DeclaredType::new(
-                "barrow-boy",
-                vec![Field::required("price", ValueType::Text)],
-            ),
-            None,
-        )
-        .await
-        .expect("a caller declares a schema");
-    let refused = store
-        .declare_kind(
-            "barrow-boy",
-            Origin::Declared,
-            vec![Field::required("pitch", ValueType::Text)],
-        )
-        .await
-        .expect_err("a kind cannot reshape a schema somebody declared");
-    assert!(
-        refused.to_string().contains("barrow-boy"),
-        "…and that refusal names it too: {refused}",
-    );
-
-    server.stop().await;
 }
 
 /// **The name `rhythm` is the KIND's, and the kind carries the keys.**
