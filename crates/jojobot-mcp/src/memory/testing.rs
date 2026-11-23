@@ -455,11 +455,6 @@ pub(crate) enum Down {
     /// **The fields of ONE handle cannot be read**: that handle's read fails with
     /// a store error, and the fields of every other handle answer.
     FieldsOf(&'static str),
-    /// **The claims of ONE handle stop being readable after a number of reads**:
-    /// the first `allowed` reads of that handle answer and every later one fails
-    /// with a store error, which is what a store that goes down between two reads
-    /// of one call does. Every other handle answers.
-    RecallOfAfter(&'static str, usize, Arc<std::sync::atomic::AtomicUsize>),
     /// **Claim writes stop landing after a number of them**: the first `allowed`
     /// captures answer and every later one fails with a store error, while every
     /// read answers. A batch cut partway through is this. The third part is
@@ -633,6 +628,75 @@ pub(crate) fn healthy_and_blind() -> (Jojobot, Jojobot) {
         }),
     ));
     (healthy, blind)
+}
+
+/// **Two handlers over one store, the second reading through a handle whose gate
+/// fails the reads `fails` names**, counted from zero across every read that handle
+/// makes. A fault in `Reads` is a State that cannot answer, which fails a whole
+/// call at its first read; this one fails the Nth read alone, or every read from
+/// the Nth on, so a read a verb makes AFTER its write landed can be the one that
+/// fails. The counter is the number of reads the handle has made.
+pub(crate) fn healthy_and_failing_reads(
+    fails: impl Fn(usize) -> bool + Send + Sync + 'static,
+) -> (Jojobot, Jojobot, Arc<std::sync::atomic::AtomicUsize>) {
+    let (healthy, blind) = healthy_and_down(Down::Nothing);
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = reads.clone();
+    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
+        healthy
+            .reads
+            .claims_lender()
+            .expect("the fake lends a State"),
+        Arc::new(
+            move || match fails(counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) {
+                true => Err(jojobot_domain::memory::MemoryError::Store(
+                    "a read fails".into(),
+                )),
+                false => Ok(()),
+            },
+        ),
+    ));
+    (healthy, blind, reads)
+}
+
+/// **Two handlers over one store, the second reading through a handle whose gate
+/// fails every read of ONE kind**, named by the `Reads` method that asks the gate
+/// (`list_entities`, `fields`, ...). The gate cannot be told which read asks it, so
+/// it reads the call stack: the method's own frame is on it, because the gate runs
+/// inside the method. This fails the listing and leaves the fields reads, or the
+/// reverse, which a count of reads cannot say without knowing a verb's order.
+pub(crate) fn healthy_and_failing_read_of(read: &'static str) -> (Jojobot, Jojobot) {
+    let (healthy, blind) = healthy_and_down(Down::Nothing);
+    let frame = format!("Reads::{read}");
+    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
+        healthy
+            .reads
+            .claims_lender()
+            .expect("the fake lends a State"),
+        Arc::new(move || {
+            let stack = std::backtrace::Backtrace::force_capture().to_string();
+            match stack.contains(&frame) {
+                true => Err(jojobot_domain::memory::MemoryError::Store(
+                    "a read fails".into(),
+                )),
+                false => Ok(()),
+            }
+        }),
+    ));
+    (healthy, blind)
+}
+
+/// **The names a receipt's `reads_left` block says it could not work out**, or none
+/// when the receipt carries no such block.
+pub(crate) fn left_unworked(receipt: &serde_json::Value) -> Vec<String> {
+    receipt["reads_left"]["not_worked_out"]
+        .as_array()
+        .map(|left| {
+            left.iter()
+                .filter_map(|entry| entry["what"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// [`healthy_and_down`] over the records the build supplies, its views among

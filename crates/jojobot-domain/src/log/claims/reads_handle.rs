@@ -199,14 +199,15 @@ impl Reads {
     }
 
     /// **The keys of a write whose value is the build's default**, which a receipt
-    /// names. A State that cannot answer names none: the write has landed.
+    /// names. The build's defaults are in the State and nowhere else, so a State that
+    /// cannot answer is an error and never an empty list: a receipt that names none
+    /// would say that nothing matched.
     pub async fn echoed_defaults(
         &self,
         entity: &EntityId,
         fields: &std::collections::BTreeMap<String, String>,
-    ) -> Vec<String> {
+    ) -> Result<Vec<String>, MemoryError> {
         self.at(|state| state.echoed_defaults(entity.as_str(), fields))
-            .unwrap_or_default()
     }
 
     pub fn image_field(&self, entity: &EntityId, key: &str) -> Option<Option<String>> {

@@ -337,3 +337,40 @@ async fn the_parent_named_in_the_words_is_not_reported() {
     );
     assert!(child.get(SENTENCE_KEY).is_none(), "{child}");
 }
+
+/// **A failed read of the listing or of a named thing's fields is said on the
+/// receipt, never a receipt with no sentence** (rule 130). The write has landed
+/// either way. Each read the call makes fails once in turn: where the sentence is
+/// absent, the receipt says the check was not made.
+#[tokio::test]
+async fn a_failed_read_is_said_where_the_sentence_would_have_been() {
+    let mut said = false;
+    for failing in 0..40 {
+        let (healthy, blind, _) =
+            crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
+        writing_as(&healthy);
+        writing_as(&blind);
+        known(&healthy).await;
+        let Ok(answered) = blind
+            .capture(Parameters(CaptureArgs {
+                refs: Some(vec!["thing:the-furnace".into()]),
+                sets: sets_runs_out(),
+                ..capture_args("org:mr-plow", "the plan lapses in March")
+            }))
+            .await
+        else {
+            continue;
+        };
+        let receipt = json_of(&answered);
+        if receipt["status"] == "blocked" {
+            continue;
+        }
+        let left = left_unworked(&receipt).contains(&"keys_missed_note".to_string());
+        assert!(
+            receipt.get(SENTENCE_KEY).is_some() || left,
+            "read {failing} failed and the receipt neither says it nor that it did not check: {receipt}"
+        );
+        said |= left;
+    }
+    assert!(said, "no failed read reached the check");
+}

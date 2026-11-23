@@ -32,9 +32,21 @@ impl Jojobot {
         if landed.is_empty() {
             return;
         }
-        let Ok(known) = self.reads.list_entities(None).await else {
-            return;
+        // **A read that fails says the check was not made** (rule 130), so a receipt
+        // with no note is never one whose check found nothing.
+        let known = match self.reads.list_entities(None).await {
+            Ok(known) => known,
+            Err(e) => {
+                super::reads_left::unchecked(
+                    body,
+                    super::reads_left::KEYS_MISSED_NOTE,
+                    "list_entities",
+                    &e,
+                );
+                return;
+            }
         };
+        let unread = super::reads_left::ReadsLeft::default();
         let parent = known
             .iter()
             .find(|entity| entity.id == fact.subject)
@@ -53,8 +65,12 @@ impl Jojobot {
             if id == &fact.subject || missed.iter().any(|(seen, _)| *seen == id) {
                 continue;
             }
-            let Ok(held) = self.reads.fields(id).await else {
-                continue;
+            let held = match self.reads.fields(id).await {
+                Ok(held) => held,
+                Err(e) => {
+                    unread.left(super::reads_left::KEYS_MISSED_NOTE, "fields", &e);
+                    continue;
+                }
             };
             if landed.iter().any(|key| held.contains_key(*key)) {
                 continue;
@@ -64,6 +80,7 @@ impl Jojobot {
                 break;
             }
         }
+        unread.note(body);
         if missed.is_empty() {
             return;
         }

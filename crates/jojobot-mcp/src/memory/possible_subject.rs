@@ -139,8 +139,18 @@ impl Jojobot {
         caller: &Caller,
         body: &mut serde_json::Value,
     ) {
-        let Some(possible) = self.possible_subject_candidate(fact, caller).await else {
-            return;
+        let possible = match self.possible_subject_candidate(fact, caller).await {
+            Ok(Some(possible)) => possible,
+            Ok(None) => return,
+            Err(e) => {
+                super::reads_left::unchecked(
+                    body,
+                    super::reads_left::POSSIBLE_SUBJECT_NOTE,
+                    "list_entities",
+                    &e,
+                );
+                return;
+            }
         };
         // The write that decides the note is the write that tells it, so the rows
         // are spent here, and a row another receipt spent first takes its thing
@@ -173,10 +183,8 @@ impl Jojobot {
         &self,
         fact: &Fact,
         caller: &Caller,
-    ) -> Option<PossibleSubject> {
-        let Ok(known) = self.reads.list_entities(None).await else {
-            return None;
-        };
+    ) -> Result<Option<PossibleSubject>, jojobot_domain::memory::MemoryError> {
+        let known = self.reads.list_entities(None).await?;
         let text = claim_text(fact);
         // **The subject's parent is where a claim on its child belongs**: a
         // check-in on a rhythm says what was done to the thing the rhythm keeps
@@ -210,13 +218,13 @@ impl Jojobot {
             }
         }
         if named.is_empty() {
-            return None;
+            return Ok(None);
         }
-        Some(PossibleSubject {
+        Ok(Some(PossibleSubject {
             subject: fact.subject.as_str().to_string(),
             address: fact.address().to_string(),
             things: named,
-        })
+        }))
     }
 }
 
@@ -568,5 +576,85 @@ mod tests {
         let note =
             noted(&on_the_parent).unwrap_or_else(|| panic!("the child is named: {on_the_parent}"));
         assert!(note.contains("rhythm:call-randy"), "{note}");
+    }
+
+    /// **A failed read of the listing is said on the receipt, never a receipt with
+    /// no note** (rule 130). The write has landed either way; the note is advisory.
+    /// Each read the call makes fails once in turn: where the note is absent, the
+    /// receipt says the check was not made.
+    #[tokio::test]
+    async fn a_failed_listing_is_said_on_the_receipt_of_a_claim_that_would_be_noted() {
+        let mut said = false;
+        for failing in 0..40 {
+            let (healthy, blind, _) =
+                crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
+            known(&healthy).await;
+            make_bot(&healthy, "gamma").await;
+            let sid = booted_taught(&healthy, "gamma").await;
+            let Ok(answered) = blind
+                .capture(Parameters(CaptureArgs {
+                    sid: Some(sid),
+                    ..capture_args("org:mr-plow", WORDS)
+                }))
+                .await
+            else {
+                continue;
+            };
+            let filed = json_of(&answered);
+            if filed["status"] == "blocked" {
+                continue;
+            }
+            let left = left_unworked(&filed).contains(&"possible_subject_note".to_string());
+            assert!(
+                noted(&filed).is_some() || left,
+                "read {failing} failed and the receipt neither notes nor says it did not check: {filed}"
+            );
+            said |= left;
+        }
+        assert!(said, "no failed read reached the listing");
+    }
+
+    /// **The same for an edit that sends words**: a failed listing is said on its
+    /// receipt, never a receipt with no note.
+    #[tokio::test]
+    async fn a_failed_listing_is_said_on_the_receipt_of_an_edit_that_would_be_noted() {
+        let mut said = false;
+        for failing in 0..40 {
+            let (healthy, blind, _) =
+                crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
+            known(&healthy).await;
+            make_bot(&healthy, "gamma").await;
+            let sid = booted_taught(&healthy, "gamma").await;
+            let filed = capture_on(
+                &healthy,
+                CaptureArgs {
+                    sid: Some(sid.clone()),
+                    ..capture_args("org:mr-plow", "Invoices are paid on the first of the month")
+                },
+            )
+            .await;
+            let address = filed["address"].as_str().expect("an address").to_string();
+            let Ok(answered) = blind
+                .update_fact(Parameters(super::super::update_fact::UpdateFactArgs {
+                    content: Some(WORDS.into()),
+                    sid: Some(sid),
+                    ..crate::memory::testing::update_args(&address)
+                }))
+                .await
+            else {
+                continue;
+            };
+            let edited = json_of(&answered);
+            if edited["status"] == "blocked" {
+                continue;
+            }
+            let left = left_unworked(&edited).contains(&"possible_subject_note".to_string());
+            assert!(
+                noted(&edited).is_some() || left,
+                "read {failing} failed and the receipt neither notes nor says it did not check: {edited}"
+            );
+            said |= left;
+        }
+        assert!(said, "no failed read reached the listing");
     }
 }

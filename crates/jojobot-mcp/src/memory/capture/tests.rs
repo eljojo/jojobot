@@ -3942,6 +3942,69 @@ async fn a_captured_field_equal_to_todays_default_is_named_in_the_receipt() {
     );
 }
 
+/// **A failed read of the build's defaults is said on the receipt, never an echo
+/// list that names nothing** (rule 130). The defaults are in the State and nowhere
+/// else, so a State that cannot answer cannot say which keys echo one. Each read the
+/// capture makes fails once in turn: where the echo is absent, the receipt says the
+/// echo was not worked out.
+#[tokio::test]
+async fn a_failed_read_of_the_defaults_is_said_where_the_echo_would_have_been() {
+    let mut said = false;
+    for failing in 0..40 {
+        let healthy = handler_field_provisioned(
+            EntityId::person("person:milhouse"),
+            "one_liner",
+            "The disposable implementer.",
+        );
+        let reads_made = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = reads_made.clone();
+        let blind = healthy
+            .clone()
+            .with_reads(jojobot_domain::log::claims::Reads::new(
+                healthy
+                    .reads
+                    .claims_lender()
+                    .expect("the fake lends a State"),
+                Arc::new(move || {
+                    let read = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    match read == failing {
+                        true => Err(MemoryError::Store("a read fails".into())),
+                        false => Ok(()),
+                    }
+                }),
+            ));
+        writing_as(&healthy);
+        ensure(&healthy, "person:milhouse").await;
+        let Ok(answered) = blind
+            .capture(Parameters(CaptureArgs {
+                sets: Some(
+                    [(
+                        "one_liner".to_string(),
+                        "The disposable implementer.".to_string(),
+                    )]
+                    .into_iter()
+                    .collect(),
+                ),
+                ..capture_args("person:milhouse", "milhouse's own one-liner")
+            }))
+            .await
+        else {
+            continue;
+        };
+        let receipt = json_of(&answered);
+        if receipt["status"] == "blocked" {
+            continue;
+        }
+        let left = left_unworked(&receipt).contains(&"echoed_defaults".to_string());
+        assert!(
+            receipt.get("echoes_defaults").is_some() || left,
+            "read {failing} failed and the receipt neither echoes nor says it did not look: {receipt}"
+        );
+        said |= left;
+    }
+    assert!(said, "no failed read reached the defaults");
+}
+
 /// A promise under somebody, ready to take a day.
 async fn a_promise(jojobot: &Jojobot, handle: &str) {
     ensure(jojobot, "person:ned-flanders").await;

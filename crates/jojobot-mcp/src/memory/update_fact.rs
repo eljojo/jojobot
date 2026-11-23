@@ -938,7 +938,9 @@ impl Jojobot {
         // **The keys this call moves from the record's own fields to its settings**:
         // named in `sets` and held off the thing until now. Read before the write,
         // because after it they reach the thing and nothing tells them apart. A
-        // store that cannot answer leaves the note out; the write is not held up.
+        // store that cannot answer leaves the note out and says so on the receipt; the
+        // write is not held up.
+        let reads = std::sync::Arc::new(super::reads_left::ReadsLeft::default());
         let moved_to_sets: Vec<String> = if patch.sets.is_empty() {
             Vec::new()
         } else {
@@ -949,13 +951,19 @@ impl Jojobot {
                     .filter(|key| kept.contains(*key))
                     .cloned()
                     .collect(),
-                Err(_) => Vec::new(),
+                Err(e) => {
+                    reads.left(
+                        super::reads_left::MOVED_TO_SETS,
+                        "keys_kept_off_the_thing",
+                        &e,
+                    );
+                    Vec::new()
+                }
             }
         };
         // **A star or a seat count that would take the bot's boot over its
         // ceiling is refused here**, before anything lands — see
         // `refuses_a_boot_floor_over`.
-        let reads = std::sync::Arc::new(super::reads_left::ReadsLeft::default());
         if let Some(refused) = self
             .refuses_a_boot_floor_for_edit(&address, &patch, &caller.bot, &reads)
             .await
@@ -1028,7 +1036,12 @@ impl Jojobot {
                     .iter()
                     .find(|fact| fact.id == address.local)
                     .is_some_and(|fact| fact.fields.get("starred").is_some_and(|v| v == "true")),
-                Err(_) => false,
+                // A teaching, not a guard: the write is not held up, and the receipt
+                // says the check was not made.
+                Err(e) => {
+                    reads.left(super::reads_left::STAR_TEACHING, "recall", &e);
+                    false
+                }
             };
         // **The thing as it stands before the write**, for the receipt's account
         // of what the write changed.
@@ -1200,10 +1213,17 @@ impl Jojobot {
                 if let Some(behind) = fold_behind {
                     crate::answer::note_fold_behind(&mut body, behind);
                 }
-                let echoed_defaults = self
+                let echoed_defaults = match self
                     .reads
                     .echoed_defaults(&fact.subject, &patch_fields)
-                    .await;
+                    .await
+                {
+                    Ok(echoed) => echoed,
+                    Err(e) => {
+                        reads.left(super::reads_left::ECHOED_DEFAULTS, "echoed_defaults", &e);
+                        Vec::new()
+                    }
+                };
                 crate::answer::note_echoes_defaults(&mut body, &echoed_defaults);
                 // **Only when the caller named a day AND their run has one of
                 // its own AND the two disagree.** Reparsed rather than

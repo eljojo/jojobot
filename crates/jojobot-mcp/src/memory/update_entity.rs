@@ -252,14 +252,21 @@ impl Jojobot {
         let marks_only = args.reviewed == Some(true)
             && !edits_the_row
             && args.sets.as_ref().is_none_or(|sets| sets.is_empty());
-        if marks_only
-            && let Some(standing) = self.reads.recall(&handle).await.ok().and_then(|facts| {
-                facts.into_iter().find(|fact| {
+        // **A read of the thing that failed refuses the mark** (rule 130): taken as
+        // "no standing record", it would write a second one beside it.
+        let standing = if marks_only {
+            match self.reads.recall(&handle).await {
+                Ok(facts) => facts.into_iter().find(|fact| {
                     fact.status == FactStatus::Active
                         && jojobot_domain::memory::review::is_review_mark(&fact.fields)
-                })
-            })
-        {
+                }),
+                Err(MemoryError::UnknownEntity { .. }) => None,
+                Err(e) => return memory_declined("update_entity", e),
+            }
+        } else {
+            None
+        };
+        if let Some(standing) = standing {
             return self
                 .update_fact(Parameters(super::update_fact::UpdateFactArgs {
                     address: standing.address().to_string(),
@@ -1836,5 +1843,114 @@ mod tests {
                  (store listing in text order: {text_order})"
             );
         }
+    }
+
+    /// 🚨 **An override whose held reason cannot be read writes nothing.** The new
+    /// reason is added beside the reasons the thing holds; a read of them that
+    /// fails and is taken as "none held" writes the new reason alone over them. So
+    /// the read's failure is the verb's refusal, and the name does not move either.
+    /// Each read the call makes fails once in turn: the held reason stands after
+    /// every one of them, and some read's failure refused the override with the name
+    /// unmoved.
+    #[tokio::test]
+    async fn an_override_whose_held_reason_cannot_be_read_writes_nothing() {
+        let mut refused_whole = false;
+        for failing in 0..40 {
+            let (healthy, blind, _) =
+                crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
+            zenith_told_apart_by(&healthy, "the first one").await;
+            let Ok(guarded) = blind
+                .update_entity(Parameters(forced_onto_alpha(None, None)))
+                .await
+            else {
+                continue;
+            };
+            let guarded = json_of(&guarded);
+            let Some(how) = guarded["how_to_proceed"].as_str() else {
+                continue;
+            };
+            let token = token_in(how);
+            let answer = blind
+                .update_entity(Parameters(forced_onto_alpha(
+                    Some(token),
+                    Some("the second one"),
+                )))
+                .await;
+            let held = fields_of(&healthy, "person:zenith").await;
+            let held = held[guard::TOLD_APART_BY].as_str().unwrap_or_default();
+            assert!(
+                held.starts_with("the first one"),
+                "read {failing} failed and the held reason was written over: {held}"
+            );
+            if answer.is_err() {
+                assert_eq!(held, "the first one", "a refusal writes nothing: {held}");
+                let listed = json_of(
+                    &healthy
+                        .recall(Parameters(recall_args("person:zenith")))
+                        .await
+                        .expect("recall ok"),
+                );
+                assert_eq!(listed["objects"][0]["name"], "Zenith", "{listed}");
+                refused_whole = true;
+            }
+        }
+        assert!(refused_whole, "no failed read refused the override");
+    }
+
+    /// **A mark whose read of the thing fails never writes a second standing
+    /// record** (rule 130). The mark is rewritten in place, so a read taken as "no
+    /// standing record" would write a second one beside the first. Each read the call
+    /// makes fails once in turn; the thing holds one mark after every one of them, and
+    /// some read's failure refused the mark.
+    #[tokio::test]
+    async fn a_mark_whose_read_of_the_thing_fails_never_writes_a_second_standing_record() {
+        let mut refused_somewhere = false;
+        for failing in 0..30 {
+            let (healthy, blind, _) =
+                crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
+            make_bot(&healthy, "defrag").await;
+            ensure(&healthy, "thread:alpha").await;
+            let sid = writing_as_bot(&healthy, "bot:defrag");
+            let mark = || UpdateEntityArgs {
+                handle: "thread:alpha".into(),
+                reviewed: Some(true),
+                sid: Some(sid.clone()),
+                request_id: None,
+                name: None,
+                aliases: None,
+                source: None,
+                crm: None,
+                sets: None,
+                override_token: None,
+                override_reason: None,
+            };
+            healthy
+                .update_entity(Parameters(mark()))
+                .await
+                .expect("the first mark answers");
+            let marks = || async {
+                healthy
+                    .memory
+                    .recall(&EntityId("thread:alpha".into()))
+                    .await
+                    .expect("recall ok")
+                    .into_iter()
+                    .filter(|fact| {
+                        fact.status == FactStatus::Active
+                            && jojobot_domain::memory::review::is_review_mark(&fact.fields)
+                    })
+                    .count()
+            };
+            assert_eq!(marks().await, 1, "the thing holds a standing mark");
+            let answered = blind.update_entity(Parameters(mark())).await;
+            refused_somewhere |=
+                answered.is_err() || answered.as_ref().is_ok_and(|ok| ok.is_error == Some(true));
+            assert_eq!(
+                marks().await,
+                1,
+                "read {failing} failed and a second standing record was written"
+            );
+        }
+        assert!(refused_somewhere, "no failed read refused the mark");
     }
 }

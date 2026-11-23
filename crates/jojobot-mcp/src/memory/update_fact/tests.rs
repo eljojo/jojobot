@@ -5028,3 +5028,113 @@ async fn a_clear_says_whether_it_took_the_key_off_the_thing_or_off_one_claim() {
         "a clear that took the key off does not say it was already off: {from_holder}"
     );
 }
+
+/// **A failed read of the keys kept off the thing is said on the receipt, never
+/// left as a write that moved none** (rule 130). The edit is not held up; the note
+/// of which keys moved to the thing's settings is an advisory one. Each read the call
+/// makes fails once in turn: where the note is absent, the receipt names it.
+#[tokio::test]
+async fn a_failed_read_of_the_keys_kept_off_the_thing_is_said_on_the_receipt() {
+    let mut said = false;
+    for failing in 0..40 {
+        let (healthy, blind, _) =
+            crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
+        writing_as(&healthy);
+        writing_as(&blind);
+        ensure(&healthy, "person:alpha").await;
+        capture_ok(
+            &healthy,
+            CaptureArgs {
+                fields: Some(
+                    [("mood".to_string(), "delighted".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+                ..capture_args("person:alpha", "the kiln was lit")
+            },
+        )
+        .await;
+        let Ok(answered) = blind
+            .update_fact(Parameters(UpdateFactArgs {
+                sets: Some(
+                    [("mood".to_string(), "delighted".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+                ..update_args("person:alpha#f1")
+            }))
+            .await
+        else {
+            continue;
+        };
+        let body = json_of(&answered);
+        if body["status"] == "blocked" {
+            continue;
+        }
+        let left = left_unworked(&body).contains(&"moved_to_sets".to_string());
+        assert!(
+            body.get("moved_to_sets").is_some() || left,
+            "read {failing} failed and the receipt neither names the move nor says it was not read: {body}"
+        );
+        said |= left;
+    }
+    assert!(said, "no failed read reached the keys-kept-off read");
+}
+
+/// **A failed read of whether a rule was starred is said on the receipt** (rule 130):
+/// the teaching for taking a star off a rule is skipped, and the receipt names it.
+/// Each read fails once in turn; the unstar is counted for the session or the
+/// receipt says the check was not made.
+#[tokio::test]
+async fn a_failed_read_of_whether_a_rule_was_starred_is_said_on_the_receipt() {
+    let mut said = false;
+    for failing in 0..40 {
+        let (healthy, blind, _) =
+            crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
+        make_bot(&healthy, "gamma").await;
+        let sid = writing_as_bot(&healthy, "bot:gamma");
+        let rule = capture_ok(
+            &healthy,
+            CaptureArgs {
+                fields: Some(
+                    [("starred".to_string(), "true".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+                sid: Some(sid.clone()),
+                ..capture_args("bot:gamma", "a starred rule")
+            },
+        )
+        .await;
+        let address = rule["address"].as_str().expect("an address").to_string();
+        let run = blind
+            .caller(Some(&sid))
+            .expect("a caller")
+            .expect("a session")
+            .sid
+            .as_str()
+            .to_string();
+        let Ok(answered) = blind
+            .update_fact(Parameters(UpdateFactArgs {
+                clear_fields: Some(vec!["starred".to_string()]),
+                sid: Some(sid.clone()),
+                ..update_args(&address)
+            }))
+            .await
+        else {
+            continue;
+        };
+        let body = json_of(&answered);
+        if body["status"] == "blocked" {
+            continue;
+        }
+        let counted = blind.registry.unstarred_by(&run, "bot:gamma") == 1;
+        let left = left_unworked(&body).contains(&"star_teaching".to_string());
+        assert!(
+            counted || left,
+            "read {failing} failed and the unstar was neither counted nor said unchecked: {body}"
+        );
+        said |= left;
+    }
+    assert!(said, "no failed read reached the was-starred read");
+}

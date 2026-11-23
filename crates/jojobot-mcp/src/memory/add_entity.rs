@@ -675,18 +675,27 @@ impl Jojobot {
         if let Ok(Some(asking)) = self.caller(args.sid.as_deref()) {
             let kind = entity.id.kind().map_or("", |kind| kind.as_token());
             let rarity = match entity.id.kind() {
-                Some(of_kind) => self
-                    .reads
-                    .list_entities(Some(of_kind))
-                    .await
-                    .map(|held| {
+                Some(of_kind) => match self.reads.list_entities(Some(of_kind)).await {
+                    Ok(held) => {
                         let others: Vec<_> = held
                             .into_iter()
                             .filter(|other| other.id != entity.id)
                             .collect();
                         jojobot_domain::memory::words::Rarity::of(&others)
-                    })
-                    .unwrap_or_default(),
+                    }
+                    // The creation has landed: the question is not asked, and the
+                    // receipt says so rather than read as a creation that
+                    // resembles nothing.
+                    Err(e) => {
+                        super::reads_left::unchecked(
+                            &mut body,
+                            super::reads_left::NEAR_NAME_QUESTION,
+                            "list_entities",
+                            &e,
+                        );
+                        Default::default()
+                    }
+                },
                 None => Default::default(),
             };
             let created = crate::seen::Creation {
@@ -1447,6 +1456,42 @@ mod tests {
             !teaches(&again, "place:wonder-wharf"),
             "the same thing was asked about twice: {again}",
         );
+    }
+
+    /// **A failed read of the kind's listing is said on the receipt, never a
+    /// creation that was asked nothing** (rule 130). The creation has landed either
+    /// way. Each read the call makes fails once in turn: where the question is
+    /// absent, the receipt says it was not asked.
+    #[tokio::test]
+    async fn a_failed_listing_is_said_where_the_question_would_have_been_asked() {
+        let mut said = false;
+        for failing in 0..40 {
+            let (healthy, blind, _) =
+                crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
+            let sid = writing_as(&healthy);
+            created(&healthy, &sid, "place", "wonder-wharf", "Wonder Wharf").await;
+            browsed(&healthy, &sid, "place").await;
+            let Ok(answered) = blind
+                .add_entity(Parameters(AddEntityArgs {
+                    sid: Some(sid.clone()),
+                    ..add_args("place", "wonder-road", "Wharf Road")
+                }))
+                .await
+            else {
+                continue;
+            };
+            let asked = json_of(&answered);
+            if asked["status"] == "blocked" {
+                continue;
+            }
+            let left = left_unworked(&asked).contains(&"near_name_question".to_string());
+            assert!(
+                teaches(&asked, "place:wonder-wharf") || left,
+                "read {failing} failed and the creation was neither asked nor said unchecked: {asked}"
+            );
+            said |= left;
+        }
+        assert!(said, "no failed read reached the listing of the kind");
     }
 
     /// **A word many things of the kind carry is not evidence that a creation

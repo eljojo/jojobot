@@ -56,7 +56,6 @@ impl Memory for DownMemory {
             | Down::ResemblerBeforeFirstClaim { .. }
             | Down::TypeRosterAfterDeclare(_)
             | Down::FieldsOf(_)
-            | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
@@ -131,7 +130,6 @@ impl Memory for DownMemory {
             | Down::ResemblerBeforeFirstClaim { .. }
             | Down::TypeRosterAfterDeclare(_)
             | Down::FieldsOf(_)
-            | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
@@ -160,7 +158,6 @@ impl Memory for DownMemory {
             | Down::RecallNeverLoaded
             | Down::InstanceRecord
             | Down::FieldsOf(_)
-            | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
@@ -177,19 +174,12 @@ impl Memory for DownMemory {
     async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         match self.0 {
             Down::Recall => Err(MemoryError::Store("a claim cannot be read".into())),
-            Down::RecallOfAfter(handle, allowed, ref reads)
-                if handle == subject.as_str()
-                    && reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= allowed =>
-            {
-                Err(MemoryError::Store("a claim cannot be read".into()))
-            }
             Down::RecallNeverLoaded => Err(MemoryError::KindsNeverLoaded {
                 attempted: Some(subject.to_string()),
             }),
             Down::Writes
             | Down::InstanceRecord
             | Down::FieldsOf(_)
-            | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)
@@ -251,7 +241,6 @@ impl Memory for DownMemory {
             | Down::RecallNeverLoaded
             | Down::InstanceRecord
             | Down::FieldsOf(_)
-            | Down::RecallOfAfter(..)
             | Down::WritesAfter(..)
             | Down::RoleRelease
             | Down::RoleReleaseExcept(_)

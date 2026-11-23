@@ -55,20 +55,11 @@ async fn a_rule_starred_over_an_unreadable_seat_count_lands() {
     assert!(told.get("address").is_some(), "the star lands: {told}");
 }
 
-/// A bot with a room of one and a thought in it, in a store whose claims of the bot
-/// can be made to stop reading after `reads` reads. Returns the handler that
-/// holds the failure and the one that does not, and the borrowing thought.
-async fn a_full_room(
-    reads: usize,
-) -> (
-    Jojobot,
-    Jojobot,
-    CaptureArgs,
-    std::sync::Arc<std::sync::atomic::AtomicUsize>,
-) {
-    let counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (healthy, blind) =
-        healthy_and_down(Down::RecallOfAfter("bot:gamma", reads, counter.clone()));
+/// A bot with a room of one and a thought in it, in a store whose State stops
+/// answering from the `from`th read of the second handler on. Returns the handler
+/// that holds the failure and the one that does not, and the borrowing thought.
+async fn a_full_room(from: usize) -> (Jojobot, Jojobot, CaptureArgs) {
+    let (healthy, blind, _) = healthy_and_failing_reads(move |read| read >= from);
     make_bot(&healthy, "gamma").await;
     capture_ok(
         &healthy,
@@ -88,7 +79,6 @@ async fn a_full_room(
         borrow: Some(borrow),
         ..capture_args("bot:gamma", content)
     };
-    // Counting begins now, so the reads of the setup above are not counted.
     capture_ok(
         &healthy,
         thought(
@@ -99,48 +89,43 @@ async fn a_full_room(
         ),
     )
     .await;
-    counter.store(0, std::sync::atomic::Ordering::SeqCst);
     let borrowing = thought(
         "thing:battery",
         "the battery needs replacing",
-        writing_as_bot(&blind, "bot:gamma"),
+        writing_as_bot(&healthy, "bot:gamma"),
         true,
     );
-    (healthy, blind, borrowing, counter)
+    (healthy, blind, borrowing)
 }
 
 /// **A borrowed thought whose claims cannot be read for the receipt is not
-/// receipted as one that used nothing.** The claims read for the write itself
-/// answer, and the read that builds the receipt does not. The write landed, so
-/// it is not refused (rule 130); the receipt names the account count and the
-/// reserve note it could not work out. Paired with the same write over a store
-/// that reads, which carries the reserve note and no such block.
+/// receipted as one that used nothing.** The write lands, and a read after it
+/// fails: the write is not refused (rule 130), and the receipt names the account
+/// count and the reserve note it could not work out. The State fails every read
+/// from the Nth on, and the first N at which the write lands is the one where only
+/// the receipt's own reads fail. Paired with the same write over a State that
+/// reads, which carries the reserve note and no such block.
 #[tokio::test]
 async fn a_borrow_whose_receipt_cannot_read_the_claims_names_what_it_left_off() {
-    // The first count of reads at which the write lands is the one where only the
-    // receipt's own read fails.
     let mut landed = None;
-    for reads in 0..16 {
-        let (_, blind, borrowing, _) = a_full_room(reads).await;
+    for from in 0..40 {
+        let (_, blind, borrowing) = a_full_room(from).await;
         if let Ok(answered) = blind
             .capture(rmcp::handler::server::wrapper::Parameters(borrowing))
             .await
         {
-            landed = Some((reads, json_of(&answered)));
+            landed = Some((from, json_of(&answered)));
             break;
         }
     }
-    let (reads, told) = landed.expect("a count of reads at which only the receipt fails");
-    assert_eq!(
-        told["reads_left"]["not_worked_out"]
-            .as_array()
-            .map(|left| left
-                .iter()
-                .filter_map(|l| l["what"].as_str())
-                .collect::<Vec<_>>()),
-        Some(vec!["account_count", "reserve_note", "record_reserve_note"]),
-        "{told}"
-    );
+    let (from, told) = landed.expect("a count of reads at which only the receipt fails");
+    let left = left_unworked(&told);
+    for what in ["account_count", "reserve_note"] {
+        assert!(
+            left.contains(&what.to_string()),
+            "reads from {from} failed and {what} is not named: {told}"
+        );
+    }
     assert!(
         !told["postcondition"]
             .as_str()
@@ -150,16 +135,10 @@ async fn a_borrow_whose_receipt_cannot_read_the_claims_names_what_it_left_off() 
     );
 
     // Paired: the healthy handler, over the same world, says the reserve.
-    let (healthy, _, borrowing, _) = a_full_room(reads).await;
+    let (healthy, _, borrowing) = a_full_room(from).await;
     let said = json_of(
         &healthy
-            .capture(rmcp::handler::server::wrapper::Parameters(CaptureArgs {
-                sid: borrowing
-                    .sid
-                    .clone()
-                    .map(|_| writing_as_bot(&healthy, "bot:gamma")),
-                ..borrowing
-            }))
+            .capture(rmcp::handler::server::wrapper::Parameters(borrowing))
             .await
             .expect("the write lands"),
     );

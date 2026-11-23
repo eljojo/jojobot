@@ -1063,7 +1063,18 @@ impl Jojobot {
         self.note_depends_on_read(&fact, &caller, &mut body).await;
         // **Decided here, spent by the owner**: the note is on the receipt, and the
         // ledger rows it would spend are spent only if it ships.
-        let possible = self.possible_subject_candidate(&fact, &caller).await;
+        let possible = match self.possible_subject_candidate(&fact, &caller).await {
+            Ok(possible) => possible,
+            Err(e) => {
+                super::reads_left::unchecked(
+                    &mut body,
+                    super::reads_left::POSSIBLE_SUBJECT_NOTE,
+                    "list_entities",
+                    &e,
+                );
+                None
+            }
+        };
         if let Some(possible) = &possible
             && let Some(object) = body.as_object_mut()
         {
@@ -1765,7 +1776,13 @@ impl Jojobot {
         // naming on the receipt (see `Memory::echoed_defaults`'s own doc for
         // why nothing here can tell a deliberate match from an accidental
         // echo, and does not try to).
-        let echoed_defaults = self.reads.echoed_defaults(&new.subject, &new.fields).await;
+        let echoed_defaults = match self.reads.echoed_defaults(&new.subject, &new.fields).await {
+            Ok(echoed) => echoed,
+            Err(e) => {
+                reads.left(super::reads_left::ECHOED_DEFAULTS, "echoed_defaults", &e);
+                Vec::new()
+            }
+        };
         // Routed through the declined path rather than straight to the mapper:
         // a fact the validators refuse is a caller mistake, and it comes back
         // as an answer with a way forward (rule 68).

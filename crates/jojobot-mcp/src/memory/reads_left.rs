@@ -114,3 +114,35 @@ pub(crate) const BOOT_FLOOR: &str = "boot_floor";
 /// **What rests on a claim that was just taken back**: not listed, since the read
 /// of the claims worked out from it failed after the retraction landed.
 pub(crate) const BUILT_ON_THIS: &str = "built_on_this";
+/// **The keys of a write that equal the build's defaults**: not named, since the
+/// State that holds the defaults could not answer.
+pub(crate) const ECHOED_DEFAULTS: &str = "echoed_defaults";
+/// **The keys an edit moved from a record's own fields to its settings**: not
+/// named, since the read of which keys the record held off the thing failed.
+pub(crate) const MOVED_TO_SETS: &str = "moved_to_sets";
+/// **The teaching for taking the star off a rule**: not given, since the read of
+/// whether the record was starred failed.
+pub(crate) const STAR_TEACHING: &str = "star_teaching";
+/// **The note that a claim may belong on a thing it names**: not made, since the
+/// listing of things could not be read.
+pub(crate) const POSSIBLE_SUBJECT_NOTE: &str = "possible_subject_note";
+/// **The note that a key did not reach a thing the claim names**: not made, since
+/// the listing or the fields of a named thing could not be read.
+pub(crate) const KEYS_MISSED_NOTE: &str = "keys_missed_note";
+/// **The question about a creation that resembles a thing the session was shown**:
+/// not asked, since the listing of that kind could not be read.
+pub(crate) const NEAR_NAME_QUESTION: &str = "near_name_question";
+
+/// **Say on a receipt that a check was not made**, after logging the failure. A
+/// receipt that carries no such note must never read as one whose check found
+/// nothing (rule 130).
+pub(crate) fn unchecked(
+    body: &mut serde_json::Value,
+    what: &'static str,
+    read: impl std::fmt::Display,
+    error: &jojobot_domain::memory::MemoryError,
+) {
+    let left = ReadsLeft::default();
+    left.left(what, read, error);
+    left.note(body);
+}
