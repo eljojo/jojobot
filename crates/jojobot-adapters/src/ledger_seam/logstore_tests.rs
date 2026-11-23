@@ -18,9 +18,9 @@ use super::fixtures::{at, event};
 use crate::ledger_log::{LedgerError, REPRESENTATION_VERSION};
 use crate::ledger_seam::Seam;
 
-/// A seam over a log that already holds the completed claims import, as a booted store
-/// does: a write that carries claims is refused until the log says so.
-async fn booted(log: &InMemoryLog) -> Arc<Seam> {
+/// Put the completed claims import in `log`, as a booted store holds it: a write that
+/// carries claims is refused until the log says so.
+async fn with_import(log: &InMemoryLog) {
     let import = SealedBatch::seal(
         BatchId("claims-import:0:0".into()),
         Position(0),
@@ -34,6 +34,11 @@ async fn booted(log: &InMemoryLog) -> Arc<Seam> {
     log.append(Position(0), &import)
         .await
         .expect("the import appends");
+}
+
+/// A seam over a log that already holds the completed claims import.
+async fn booted(log: &InMemoryLog) -> Arc<Seam> {
+    with_import(log).await;
     Seam::over(Arc::new(log.clone()), &[])
         .await
         .expect("the seam opens over the log")
@@ -352,4 +357,149 @@ async fn a_write_the_log_does_not_commit_changes_nothing_and_the_next_write_comm
             .any(|entity| entity.id.as_str() == "person:marge"),
         "the write is held once the log commits it"
     );
+}
+
+/// **A claims member the seam cannot read still moved the head, so the write is a conflict.**
+/// A second claims writer appended a member of a kind this build does not know. The seam
+/// reads up to it, but its claims State did not apply the batch: sealing again would append
+/// over a State that is behind the log. The caller gets the conflict, the claims are marked
+/// behind and nothing of the write is appended.
+#[tokio::test]
+async fn a_head_moved_by_an_unreadable_claims_member_is_a_conflict() {
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+
+    let future = br#"{"event_kind":"ClaimsSomethingNew","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"shape":"SomethingNew"}}"#;
+    let other = SealedBatch::seal(
+        BatchId("a-newer-claims-writer".into()),
+        Position(1),
+        at(1),
+        REPRESENTATION_VERSION,
+        vec![future.to_vec()],
+    )
+    .expect("a batch");
+    log.append(Position(1), &other)
+        .await
+        .expect("the other writer commits");
+
+    let refused = seam
+        .submit(vec![], creating(&seam, "person:lisa", "badge-2"), at(2))
+        .await;
+    assert!(matches!(refused, Err(LedgerError::Conflict)), "{refused:?}");
+    assert!(
+        seam.claims_behind(),
+        "the claims State stopped at the member it could not read"
+    );
+    assert_eq!(
+        log.read_from(Position(0), 10)
+            .await
+            .expect("the log reads")
+            .len(),
+        2,
+        "the import and the unreadable batch: the refused write appended nothing"
+    );
+}
+
+/// A log that lets another family append first at each of its next `moves` appends, so
+/// the seam's own append meets a conflict that many times.
+struct MovesTheHead {
+    inner: InMemoryLog,
+    moves: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl LogStore for MovesTheHead {
+    async fn validity(
+        &self,
+    ) -> Result<jojobot_domain::log::Validity, jojobot_domain::log::LogError> {
+        self.inner.validity().await
+    }
+
+    async fn append(
+        &self,
+        expected_head: Position,
+        batch: &SealedBatch,
+    ) -> Result<jojobot_domain::log::Append, jojobot_domain::log::LogError> {
+        use jojobot_domain::teaching::events::{RunId as TeachingRun, TeachingEvent};
+        use std::sync::atomic::Ordering;
+        if self
+            .moves
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+        {
+            let other = SealedBatch::seal(
+                BatchId(format!("teaching-{}", expected_head.0)),
+                expected_head,
+                at(1),
+                REPRESENTATION_VERSION,
+                vec![crate::teaching_log::codec::encode(
+                    &TeachingEvent::Cleared {
+                        run: TeachingRun("marge".into()),
+                    },
+                )],
+            )
+            .expect("a batch");
+            self.inner
+                .append(expected_head, &other)
+                .await
+                .expect("the other family commits");
+        }
+        self.inner.append(expected_head, batch).await
+    }
+
+    async fn read_from(
+        &self,
+        position: Position,
+        bound: usize,
+    ) -> Result<Vec<SealedBatch>, jojobot_domain::log::LogError> {
+        self.inner.read_from(position, bound).await
+    }
+
+    async fn load_snapshot(
+        &self,
+    ) -> Result<Option<jojobot_domain::log::ValidatedSnapshot>, jojobot_domain::log::LogError> {
+        self.inner.load_snapshot().await
+    }
+
+    async fn store_snapshot(
+        &self,
+        snapshot: &jojobot_domain::log::ValidatedSnapshot,
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        self.inner.store_snapshot(snapshot).await
+    }
+}
+
+/// **A head that moves under the write twice in a row is the store's "send it again"**,
+/// not a conflict the caller decides again: the State the write was decided over is
+/// still the State, only the log is busy. Nothing of the write is appended.
+#[tokio::test]
+async fn a_head_that_moves_under_the_write_twice_is_a_store_error_to_send_again() {
+    kinds::load_shipped();
+    let inner = InMemoryLog::default();
+    with_import(&inner).await;
+    let log = Arc::new(MovesTheHead {
+        inner: inner.clone(),
+        moves: std::sync::atomic::AtomicUsize::new(2),
+    });
+    let seam = Seam::over(log, &[]).await.expect("the seam opens");
+
+    let refused = seam
+        .submit(vec![], creating(&seam, "person:lisa", "badge-2"), at(2))
+        .await;
+    assert!(matches!(refused, Err(LedgerError::Store(_))), "{refused:?}");
+    assert_eq!(
+        inner
+            .read_from(Position(0), 10)
+            .await
+            .expect("the log reads")
+            .len(),
+        3,
+        "the import and the two teaching batches: the write appended nothing"
+    );
+    seam.submit(vec![], creating(&seam, "person:lisa", "badge-3"), at(3))
+        .await
+        .expect("sent again over a quiet log, the write commits");
 }

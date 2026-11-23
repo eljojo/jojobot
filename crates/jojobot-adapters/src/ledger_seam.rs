@@ -332,6 +332,12 @@ impl Seam {
     /// whose outcome is not known leaves the seam behind, so the next write settles from
     /// the log before it builds on the State; a head that has moved (another family
     /// appended) is read up to and the batch sealed again, once.
+    ///
+    /// **The caller serializes writes on one seam.** `submit` is called inside the
+    /// writer's job, so no second write is decided or committed between this write's
+    /// decision and its append. The conflict check below sees a head that a catch-up
+    /// moved; a batch this seam committed itself (`applied_commit`) does not count as
+    /// one, because under that serialization it cannot happen between decide and append.
     // TEMPORARY(9.3.5): the cases call this until the write bodies commit through it.
     #[allow(dead_code)]
     pub(crate) async fn submit(
@@ -365,7 +371,12 @@ impl Seam {
                     self.lock().behind = true;
                     return Err(LedgerError::Indeterminate);
                 }
-                Err(jojobot_domain::log::LogError::Conflict) if attempt == 0 => {
+                Err(jojobot_domain::log::LogError::Conflict) => {
+                    // The second conflict is the log busy, not a State that moved: the
+                    // write was not committed and sending it again is safe.
+                    if attempt == 1 {
+                        break;
+                    }
                     let before = self.lock().caught_up_members;
                     self.catch_up().await?;
                     // **Another family's batch moved the head, and sealing again is safe**:
@@ -549,6 +560,12 @@ impl Seam {
                     held.caught_up_members += 1;
                 }
                 held.caught_up_members += claims.len() as u64;
+                // A claims member that could not be read moved the head with no
+                // change to the claims State, which is as much a move past what a
+                // write was decided over as one that applied.
+                if unreadable_claim.is_some() {
+                    held.caught_up_members += 1;
+                }
                 held.take_claims(
                     batch.range().last,
                     match unreadable_claim {
