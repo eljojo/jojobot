@@ -210,7 +210,11 @@ pub async fn a_folded_row_takes_neither_prose_nor_an_edit<M: Memory>(store: &M) 
     // is judged, is the whole proof.
     // The row is as the fold left it.
     assert!(
-        !store.has_prose(&spare).await.expect("has_prose reads"),
+        store
+            .scan_entity(&spare)
+            .await
+            .expect("the page reads")
+            .is_none_or(|doc| doc.prose.trim().is_empty()),
         "the refused page was not written"
     );
     let held = store.list_entities(None).await.expect("lists");
@@ -225,7 +229,13 @@ pub async fn a_folded_row_takes_neither_prose_nor_an_edit<M: Memory>(store: &M) 
         .set_prose(&kept, "A page for the survivor.", None)
         .await
         .expect("the survivor takes a page");
-    assert!(store.has_prose(&kept).await.expect("has_prose reads"));
+    assert!(
+        store
+            .scan_entity(&kept)
+            .await
+            .expect("the page reads")
+            .is_some_and(|doc| !doc.prose.trim().is_empty())
+    );
     store
         .update_entity(&kept, renamed)
         .await

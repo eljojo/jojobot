@@ -6,7 +6,7 @@ use jiff::civil::Date;
 use jojobot_domain::memory::{
     Archived, ClaimWrite, Entity, EntityId, EntityKind, EntityPatch, Fact, FactAddress, FactId,
     FactPatch, FieldAges, FieldBacking, FieldWrite, FormerHandle, Guarded, Memory, MemoryError,
-    Merge, NewEntity, NewFact, Retraction, WriteSummary, filter, guard,
+    Merge, NewEntity, NewFact, Retraction, WriteSummary, filter,
     holders::OrderedHead,
     numbered,
     search::DocScan,
@@ -439,20 +439,6 @@ impl Memory for Observed<dyn Memory> {
         )
         .await
     }
-    async fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
-        self.result(
-            Operation::Memory(MemoryOperation::HasProse),
-            self.inner.has_prose(entity),
-        )
-        .await
-    }
-    async fn composed_prose(&self, entity: &EntityId, own: &str) -> Result<String, MemoryError> {
-        self.result(
-            Operation::Memory(MemoryOperation::ComposedProse),
-            self.inner.composed_prose(entity, own),
-        )
-        .await
-    }
     async fn write_summary(&self) -> Result<Option<WriteSummary>, MemoryError> {
         self.result(
             Operation::Memory(MemoryOperation::WriteSummary),
@@ -527,13 +513,6 @@ impl Memory for Observed<dyn Memory> {
         self.result(
             Operation::Memory(MemoryOperation::NumberingOf),
             self.inner.numbering_of(entity),
-        )
-        .await
-    }
-    async fn numbers_held(&self, asked: &EntityId) -> Result<Vec<guard::EntityMatch>, MemoryError> {
-        self.result(
-            Operation::Memory(MemoryOperation::NumbersHeld),
-            self.inner.numbers_held(asked),
         )
         .await
     }

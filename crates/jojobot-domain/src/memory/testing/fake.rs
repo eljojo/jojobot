@@ -4336,22 +4336,6 @@ impl Memory for InMemoryMemory {
         self.read_claims(|state| state.echoed_defaults(entity.as_str(), fields))
     }
 
-    async fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
-        Ok(self
-            .scan_entity(entity)
-            .await?
-            .is_some_and(|doc| !doc.prose.trim().is_empty()))
-    }
-
-    async fn composed_prose(&self, entity: &EntityId, own: &str) -> Result<String, MemoryError> {
-        let (_, shipped) = self.supplied_beneath(entity);
-        Ok(if shipped.trim().is_empty() {
-            own.trim().to_string()
-        } else {
-            crate::memory::owned::extended(&shipped, own)
-        })
-    }
-
     async fn field_ages(&self, entity: &EntityId) -> Result<super::super::FieldAges, MemoryError> {
         self.age_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);

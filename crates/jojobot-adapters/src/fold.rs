@@ -1635,36 +1635,6 @@ impl Memory for Folded {
         }
     }
 
-    async fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
-        self.readable()?;
-        let stated = self.stated(entity, |state, found, _declared| {
-            if found.id != *entity {
-                return Some(false);
-            }
-            let object = state.stored_object_named(&found.id)?;
-            Some(state.has_prose(object))
-        });
-        match stated {
-            Some(has) => Ok(has),
-            None if self.missed(entity).is_some() => Ok(false),
-            None => {
-                self.unheld()?;
-                self.inner.has_prose(entity).await
-            }
-        }
-    }
-
-    /// **Forwarded, and no read of a stored row.** The layer beneath joins the
-    /// prose the build ships to `own`, and a handle the build ships nothing for
-    /// gets the store's default, `own` trimmed. There is no stored row for the
-    /// image to hold.
-    async fn composed_prose(&self, entity: &EntityId, own: &str) -> Result<String, MemoryError> {
-        match self.claims(|state| state.composed_prose(entity.as_str(), own)) {
-            Ok(composed) => Ok(composed),
-            Err(_) => self.inner.composed_prose(entity, own).await,
-        }
-    }
-
     /// **The change signal, answered from memory.** The number of times the
     /// image has changed stands in for the counts and the hashes of the tables:
     /// jojobot is the only writer, so every change to what a read answers goes

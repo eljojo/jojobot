@@ -1185,42 +1185,6 @@ pub async fn numbering_of<M: Memory + ?Sized>(
         .map(Numbering::from))
 }
 
-/// **The numbers a collection holds, as handles, for a miss on
-/// `<collection>/<N>`**: one match for each number held, each with the member's
-/// name. Empty when the handle is no numbered handle or its collection numbers
-/// nothing, so the ordinary near-miss screen answers.
-pub async fn numbers_held<M: Memory + ?Sized>(
-    store: &M,
-    asked: &EntityId,
-) -> Result<Vec<EntityMatch>, MemoryError> {
-    let Some((collection, number)) = numbered_handle(asked) else {
-        return Ok(Vec::new());
-    };
-    let all = store.list_entities(None).await?;
-    let former = store.former_handles().await?;
-    let Some(resolved) = resolve_handle(&collection, &all, &former) else {
-        return Ok(Vec::new());
-    };
-    let Some(scope) = store.numbered_scope(&resolved.id, &all).await? else {
-        return Ok(Vec::new());
-    };
-    let mut fields: BTreeMap<EntityId, BTreeMap<String, String>> = BTreeMap::new();
-    fields.insert(
-        resolved.id.clone(),
-        BTreeMap::from([(NUMBERS_BY.to_string(), scope.key.clone())]),
-    );
-    for member in &scope.members {
-        if let Some(value) = &member.value {
-            fields.insert(
-                member.handle.clone(),
-                BTreeMap::from([(scope.key.clone(), value.clone())]),
-            );
-        }
-    }
-    let asked = EntityId(format!("{}/{number}", resolved.id));
-    Ok(nearest_numbers(&asked, &all, &fields).unwrap_or_default())
-}
-
 /// The day every derived former handle carries. **No rename happened**: the
 /// entry exists because a member holds a number, and moves when the number does.
 pub const NUMBERED_DAY: jiff::civil::Date = jiff::civil::date(1970, 1, 1);

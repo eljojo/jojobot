@@ -129,16 +129,6 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
             "field_ages of {thing} holds no moment: {by_reads:?}"
         );
 
-        let by_port = port
-            .has_prose(thing)
-            .await
-            .expect("the port asks for prose");
-        let by_reads = reads
-            .has_prose(thing)
-            .await
-            .expect("the handle asks for prose");
-        assert_eq!(by_reads, by_port, "has_prose of {thing}");
-
         let by_port = port.key_trails(thing).await.expect("the port reads trails");
         let by_reads = reads
             .key_trails(thing)
@@ -549,13 +539,6 @@ async fn reads_numbering_matches_the_port_with_a_taken_back_number() {
         reads.numbered_scope(root, &all).await.expect("Reads scope"),
         expected
     );
-    let asked = EntityId(format!("{root}/99"));
-    let expected = port.numbers_held(&asked).await.expect("port numbers");
-    assert_eq!(expected.len(), 1);
-    assert_eq!(
-        reads.numbers_held(&asked).await.expect("Reads numbers"),
-        expected
-    );
     let expected = port.former_handles().await.expect("port formers");
     assert!(
         expected
@@ -658,7 +641,7 @@ async fn reads_merge_metadata_and_moved_dependencies_match_the_port() {
 }
 
 #[tokio::test]
-async fn reads_missing_pages_and_composed_prose_match_the_port() {
+async fn reads_missing_pages_match_the_port() {
     let (port, reads, things, _) = a_graph_with_mentions().await;
     let missing = EntityId("person:nelson".into());
     assert_eq!(
@@ -667,23 +650,6 @@ async fn reads_missing_pages_and_composed_prose_match_the_port() {
             .await
             .expect("Reads missing scan"),
         port.scan_entity(&missing).await.expect("port missing scan")
-    );
-    assert_eq!(
-        reads
-            .has_prose(&missing)
-            .await
-            .expect("Reads missing prose"),
-        port.has_prose(&missing).await.expect("port missing prose")
-    );
-    let own = "  a replacement page  ";
-    assert_eq!(
-        reads
-            .composed_prose(&things[0], own)
-            .await
-            .expect("Reads composed prose"),
-        port.composed_prose(&things[0], own)
-            .await
-            .expect("port composed prose")
     );
     assert_eq!(
         reads.image_field(&things[0], "name"),

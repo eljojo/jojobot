@@ -236,14 +236,6 @@ impl Probe<'_> {
                 d.entity_history(h),
             )
             .await;
-            self.check(
-                when,
-                "composed_prose",
-                s,
-                f.composed_prose(h, "own words"),
-                d.composed_prose(h, "own words"),
-            )
-            .await;
 
             let held = d.fields(h).await.unwrap_or_default();
             self.check(

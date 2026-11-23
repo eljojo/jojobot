@@ -614,42 +614,6 @@ async fn a_reader_that_read_before_a_write_does_not_cache_the_pre_write_ages() {
     );
 }
 
-/// **A held image says whether a page holds prose, and the store is not
-/// asked.** One person has a page and one has none; both are answered from
-/// the image after the boot fills it.
-#[tokio::test]
-async fn has_prose_is_answered_from_the_image() {
-    let counted = Arc::new(crate::counted::Counted::new(Arc::new(
-        InMemoryMemory::booted(),
-    )));
-    let folded = Folded::new(counted.clone());
-    let milhouse = EntityId::person("person:milhouse");
-    let nelson = EntityId::person("person:nelson");
-    for (id, name) in [(&milhouse, "Milhouse"), (&nelson, "Nelson")] {
-        counted
-            .add_entity(NewEntity::new(id.clone(), name, "user-named"))
-            .await
-            .expect("add ok")
-            .written()
-            .expect("not blocked");
-    }
-    counted
-        .set_prose(&milhouse, "Milhouse lives next door.", None)
-        .await
-        .expect("the page is set");
-    folded.rebuild().await.expect("the image fills");
-    counted.reset();
-
-    assert!(folded.has_prose(&milhouse).await.expect("has_prose ok"));
-    assert!(!folded.has_prose(&nelson).await.expect("has_prose ok"));
-    assert_eq!(
-        counted.calls(),
-        0,
-        "the store is not asked: {:?}",
-        counted.seen()
-    );
-}
-
 /// 🚨 **One write's own store work must not grow with how much is
 /// already stored.** Before `Folded::scan_entity` forwarded, it fell to
 /// [`Memory::scan_entity`]'s own default: read every entity's every fact

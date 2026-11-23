@@ -282,16 +282,10 @@ pub trait StoredMemory: Send + Sync {
         entity: &EntityId,
         fields: &std::collections::BTreeMap<String, String>,
     ) -> Vec<String>;
-    async fn composed_prose(
-        &self,
-        entity: &EntityId,
-        own: &str,
-    ) -> Result<String, super::MemoryError>;
     async fn scan_entity(
         &self,
         entity: &EntityId,
     ) -> Result<Stored<Option<super::search::DocScan>>, super::MemoryError>;
-    async fn has_prose(&self, entity: &EntityId) -> Result<bool, super::MemoryError>;
     async fn built_on(
         &self,
         source: &super::FactAddress,
@@ -612,21 +606,11 @@ impl StoredMemory for Unrendered {
     ) -> Vec<String> {
         self.0.echoed_defaults(entity, fields).await
     }
-    async fn composed_prose(
-        &self,
-        entity: &EntityId,
-        own: &str,
-    ) -> Result<String, super::MemoryError> {
-        self.0.composed_prose(entity, own).await
-    }
     async fn scan_entity(
         &self,
         entity: &EntityId,
     ) -> Result<Stored<Option<super::search::DocScan>>, super::MemoryError> {
         self.0.scan_entity(entity).await.map(Stored::new)
-    }
-    async fn has_prose(&self, entity: &EntityId) -> Result<bool, super::MemoryError> {
-        self.0.has_prose(entity).await
     }
     async fn built_on(
         &self,

@@ -560,23 +560,6 @@ impl Memory for Counted {
         }
         self.inner.scan_entity(entity).await
     }
-    async fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
-        self.hit("has_prose");
-        if self
-            .prose_down_for
-            .lock()
-            .expect("count lock")
-            .as_deref()
-            .is_some_and(|down| down == entity.as_str())
-        {
-            return Err(MemoryError::Store("the page cannot be read".into()));
-        }
-        self.inner.has_prose(entity).await
-    }
-    async fn composed_prose(&self, entity: &EntityId, own: &str) -> Result<String, MemoryError> {
-        self.hit("composed_prose");
-        self.inner.composed_prose(entity, own).await
-    }
     async fn write_summary(&self) -> Result<Option<WriteSummary>, MemoryError> {
         self.hit("write_summary");
         self.inner.write_summary().await

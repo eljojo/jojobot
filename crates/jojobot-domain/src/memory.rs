@@ -7196,15 +7196,6 @@ pub trait Memory: Send + Sync {
         numbered::numbering_of(self, entity).await
     }
 
-    /// **The numbers a collection holds, as handles, for a miss on
-    /// `<collection>/<N>`**: one match for each number held, each with the
-    /// member's name. Empty when the handle is no numbered handle or its
-    /// collection numbers nothing, so the ordinary near-miss screen answers.
-    /// Defaulted off the same reads as [`numbering_of`](Memory::numbering_of).
-    async fn numbers_held(&self, asked: &EntityId) -> Result<Vec<guard::EntityMatch>, MemoryError> {
-        numbered::numbers_held(self, asked).await
-    }
-
     /// **The numbered collection a thing is**, read through the trait: the key
     /// it carries and every descendant's value under that key. The one read
     /// both defaults above stand on.
@@ -8015,33 +8006,6 @@ pub trait Memory: Send + Sync {
             .await?
             .into_iter()
             .find(|d| d.entity.as_ref().is_some_and(|e| &e.id == entity)))
-    }
-
-    /// **Whether `entity`'s page holds prose**, which a read that left the page
-    /// out says it left out.
-    ///
-    /// The default reads the whole document with
-    /// [`scan_entity`](Memory::scan_entity). The fold answers from the image
-    /// without copying the document, and **every wrapper forwards it**, because
-    /// one that does not falls back to the default and copies a whole document
-    /// for one bit.
-    async fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
-        Ok(self
-            .scan_entity(entity)
-            .await?
-            .is_some_and(|doc| !doc.prose.trim().is_empty()))
-    }
-
-    /// **The prose a read of `entity` would answer with, were `own` the half
-    /// the instance wrote.** A store that supplies a layer of its own for an
-    /// entity joins that layer to `own` exactly as its reads do, so a writer
-    /// can measure what a boot WILL serve before it writes.
-    ///
-    /// The default is `own`, which is right for a store that supplies nothing.
-    /// **Every wrapper forwards it**, because one that does not answers with
-    /// the default and the layer underneath goes uncounted.
-    async fn composed_prose(&self, _entity: &EntityId, own: &str) -> Result<String, MemoryError> {
-        Ok(own.trim().to_string())
     }
 
     /// A cheap signal for whether anything has been written since a caller

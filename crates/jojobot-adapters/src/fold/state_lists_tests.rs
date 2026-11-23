@@ -258,22 +258,6 @@ async fn the_fold_joins_the_builds_page_and_names_its_defaults_from_the_state() 
     )));
     let folded = Folded::new(counted.clone());
     folded.rebuild().await.expect("the fold fills");
-    let joined = folded
-        .composed_prose(&handle, "Mine.")
-        .await
-        .expect("the page composes");
-    assert!(
-        joined.starts_with("Cadence.") && joined.ends_with("Mine."),
-        "the build's page above the caller's: {joined:?}"
-    );
-    assert_eq!(
-        folded
-            .composed_prose(&person("milhouse"), "  Mine.  ")
-            .await
-            .expect("the page composes"),
-        "Mine.",
-        "a handle nothing supplies answers the caller's page"
-    );
     let write = |value: &str| BTreeMap::from([("description".to_string(), value.to_string())]);
     assert_eq!(
         folded.echoed_defaults(&handle, &write("cadence")).await,
@@ -299,8 +283,8 @@ async fn the_fold_joins_the_builds_page_and_names_its_defaults_from_the_state() 
     );
     let seen = counted.seen();
     assert_eq!(
-        (seen.get("composed_prose"), seen.get("echoed_defaults")),
-        (None, None),
+        seen.get("echoed_defaults"),
+        None,
         "the layer beneath was asked: {seen:?}"
     );
 }

@@ -61,8 +61,6 @@ operations!(MemoryOperation {
     SetProse => "set_prose",
     Scan => "scan",
     ScanEntity => "scan_entity",
-    HasProse => "has_prose",
-    ComposedProse => "composed_prose",
     WriteSummary => "write_summary",
     DeclareType => "declare_type",
     DeclaredTypes => "declared_types",
@@ -72,7 +70,6 @@ operations!(MemoryOperation {
     ReclaimKind => "reclaim_kind",
     DeclaredKinds => "declared_kinds",
     NumberingOf => "numbering_of",
-    NumbersHeld => "numbers_held",
     NumberedScope => "numbered_scope",
 });
 
