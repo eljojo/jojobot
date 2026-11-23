@@ -236,10 +236,13 @@ pub async fn open_seam(writer: &crate::writer::Writer, pool: &sqlx::MySqlPool) {
         .expect("the ledgers open over the imported log");
 }
 
-/// **A rendering with its moments taken out.** The State dates an entity write by
-/// the moment its decision was made and the store's version row by a later read of
-/// the clock, so a case that holds the two to one answer compares them without the
-/// moments. A moment is a day, a `T`, a time of day and a `Z`.
+/// **A rendering with the moments of entity writes taken out.** The State dates an
+/// entity write by the moment its decision was made and the store's version row by a
+/// later read of the clock, so a case that holds the two to one answer compares them
+/// without those moments: the `written_at` of a version and the `newest` change of a
+/// thing. **Every other moment stays**, the per-key moments of a field among them, so
+/// a wrong age of a key or a wrong order of versions still shows. A moment is a day,
+/// a `T`, a time of day and a `Z`.
 pub fn without_stamps(rendered: &str) -> String {
     let bytes = rendered.as_bytes();
     let digits = |from: usize, count: usize| {
@@ -255,7 +258,9 @@ pub fn without_stamps(rendered: &str) -> String {
             && digits(at + 5, 2)
             && bytes.get(at + 7) == Some(&b'-')
             && digits(at + 8, 2)
-            && bytes.get(at + 10) == Some(&b'T');
+            && bytes.get(at + 10) == Some(&b'T')
+            && (rendered[..at].ends_with("written_at: Some(")
+                || rendered[..at].ends_with("newest: Some("));
         if moment {
             let mut end = at + 11;
             while end < bytes.len() && (bytes[end].is_ascii_digit() || b":.".contains(&bytes[end]))
@@ -282,13 +287,23 @@ mod stamps {
     use super::without_stamps;
 
     #[test]
-    fn a_moment_is_taken_out_and_a_day_or_a_word_is_not() {
+    fn the_moment_of_a_version_or_a_newest_change_is_taken_out_and_no_other_is() {
         assert_eq!(
-            without_stamps("Some(2026-11-23T09:17:48.095596178Z), day 2026-11-23, T, Z"),
-            "Some(<moment>), day 2026-11-23, T, Z"
+            without_stamps(
+                "EntityVersion { written_at: Some(2026-11-23T09:17:48.095596178Z), day 2026-11-23 } \
+                 FieldAges { newest: Some(2026-11-23T09:17:49Z), keys: {\"mood\": 2026-11-23T09:17:50Z} }"
+            ),
+            "EntityVersion { written_at: Some(<moment>), day 2026-11-23 } \
+             FieldAges { newest: Some(<moment>), keys: {\"mood\": 2026-11-23T09:17:50Z} }"
         );
-        assert_eq!(without_stamps("é2026-11-23T09:17Zé"), "é<moment>é");
-        assert_eq!(without_stamps("2026-11-23T09:17"), "2026-11-23T09:17");
+        assert_eq!(
+            without_stamps("é written_at: Some(2026-11-23T09:17Z)é"),
+            "é written_at: Some(<moment>)é"
+        );
+        assert_eq!(
+            without_stamps("written_at: Some(2026-11-23T09:17"),
+            "written_at: Some(2026-11-23T09:17"
+        );
     }
 }
 

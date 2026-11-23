@@ -602,6 +602,147 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
     server.stop().await;
 }
 
+/// **Every write that can carry a claim of a seat clears the heartbeat home.** A
+/// batch of captures, a patch of a claim and a patch with a companion claim each
+/// hand the admitted events to the note, so a role holding a heartbeat holds none
+/// after any of them. Each write is made on a role of its own, so a call that is
+/// dropped from one path leaves that role's heartbeat standing.
+#[tokio::test]
+async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and_an_act() {
+    use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
+
+    let (_scratch, mut server, memory, writer, pool) = world("claim-events-lease-paths").await;
+    let seat = |at: &str| -> std::collections::BTreeMap<String, String> {
+        [
+            (ROLE_HOLDER.to_string(), "delta".to_string()),
+            (ROLE_CLAIMED_AT.to_string(), at.to_string()),
+        ]
+        .into()
+    };
+    for (path, handle) in [
+        ("a batch of captures", "role:sigma"),
+        ("a patch of a claim", "role:kappa"),
+        ("a patch with a companion claim", "role:omega"),
+    ] {
+        let role = EntityId(handle.into());
+        let note = {
+            let (memory, role) = (memory.clone(), role.clone());
+            writer
+                .run(async move {
+                    memory
+                        .add_entity(NewEntity::new(
+                            role.clone(),
+                            role.as_str().trim_start_matches("role:"),
+                            "fixture",
+                        ))
+                        .await
+                        .expect("add")
+                        .written()
+                        .expect("written");
+                    memory
+                        .capture(NewFact::about(role, "a note", date(2026, 4, 20)))
+                        .await
+                        .expect("capture")
+                        .written()
+                        .expect("not blocked")
+                        .address()
+                })
+                .await
+        };
+        let filed: String =
+            sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
+                .bind(role.as_str())
+                .fetch_one(&pool)
+                .await
+                .expect("the role is filed");
+        sqlx::query("INSERT INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)")
+            .bind(&filed)
+            .bind("2026-04-21T10:00:00Z")
+            .bind("2026-04-21T10:00:00Z")
+            .execute(&pool)
+            .await
+            .expect("a heartbeat is held");
+        let held = || async {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM role_lease_heartbeat WHERE role = ?")
+                .bind(&filed)
+                .fetch_one(&pool)
+                .await
+                .expect("the heartbeat rows count")
+        };
+        assert_eq!(held().await, 1, "{path}: the control, a heartbeat is held");
+
+        let job = jojobot_domain::log::claims::job::test_job(
+            &jojobot_domain::actor::Actor::System("jojobot".into()),
+        );
+        let (memory, role, claimed) = (memory.clone(), role.clone(), seat("2026-04-22T10:00:00Z"));
+        writer
+            .run(async move {
+                Box::pin(jojobot_domain::log::claims::job::within(job, async move {
+                    let sets: std::collections::BTreeSet<String> =
+                        claimed.keys().cloned().collect();
+                    match path {
+                        "a batch of captures" => {
+                            let mut fact =
+                                NewFact::about(role, "claims the seat", date(2026, 4, 22));
+                            fact.fields = claimed;
+                            fact.sets = sets.clone();
+                            fact.derived = sets;
+                            memory
+                                .capture_many(vec![fact], Default::default())
+                                .await
+                                .expect("the batch")
+                                .written()
+                                .expect("not blocked");
+                        }
+                        "a patch of a claim" => {
+                            memory
+                                .update_fact(
+                                    &note,
+                                    FactPatch {
+                                        fields: claimed,
+                                        sets,
+                                        provenance: Some(Provenance::Inference),
+                                        ..Default::default()
+                                    },
+                                    &EntityId("bot:sigma".into()),
+                                )
+                                .await
+                                .expect("the patch")
+                                .written()
+                                .expect("not blocked");
+                        }
+                        _ => {
+                            let mut claim =
+                                NewFact::about(role, "claims the seat", date(2026, 4, 22));
+                            claim.fields = claimed;
+                            claim.sets = sets.clone();
+                            claim.derived = sets;
+                            memory
+                                .update_fact_with_claim(
+                                    &note,
+                                    FactPatch {
+                                        content: Some("a note, edited".into()),
+                                        ..Default::default()
+                                    },
+                                    &EntityId("bot:sigma".into()),
+                                    claim,
+                                )
+                                .await
+                                .expect("the act")
+                                .written()
+                                .expect("not blocked");
+                        }
+                    }
+                }))
+                .await;
+            })
+            .await;
+        assert_eq!(held().await, 0, "{path}: the heartbeat home is cleared");
+    }
+    writer.drain().await;
+    server.stop().await;
+}
+
 /// **A role that claims its seat through the capture job clears its heartbeat home.**
 /// The claim writes `claimed_at` and the heartbeat row must not keep the moment of a
 /// previous claimant. The note is made from the events the decision admitted.
@@ -727,6 +868,10 @@ async fn the_events_of_an_entity_write_carry_the_decisions_moment_and_not_the_ve
         .filter_map(|event| event.written_at)
         .collect();
     assert_eq!(decided.len(), 1, "one creation event: {decided:?}");
+    // **Strictly earlier needs no injected clock.** The decision's moment is read
+    // before the entity row is written and the version row's moment after it, a
+    // database round trip later: milliseconds against a clock that counts
+    // nanoseconds, so the two cannot be equal and the order cannot flip.
     assert!(
         decided[0] < row,
         "the event's moment {} is the decision's, taken before the version row's {row}",
