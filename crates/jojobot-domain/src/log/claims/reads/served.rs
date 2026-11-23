@@ -79,6 +79,16 @@ impl State {
                     holders.insert(handle);
                 }
             }
+            // A claim that mentions it in its words or its details stores the badge
+            // too, and no index of the records names it.
+            for (record, held) in &self.records {
+                let says = |text: &str| marks.iter().any(|mark| text.contains(mark.as_str()));
+                if (says(&held.claim.content) || held.claim.details.as_deref().is_some_and(says))
+                    && let Some(fact) = self.fact(record)
+                {
+                    holders.insert(fact.address().home);
+                }
+            }
             // A claim that stands for one of the thing's claims names it in its mark,
             // which no index holds: one pass over the records, paid by a merge or a
             // rename and never by a read.
