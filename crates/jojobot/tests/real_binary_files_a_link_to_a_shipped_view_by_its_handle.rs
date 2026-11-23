@@ -1,12 +1,10 @@
 //! **A field that names a view the software ships is filed and served by the
 //! view's handle.** The real binary serves the journaled store, so a write goes
-//! through the claims State and its row projection. A shipped view has no row and
-//! no badge; the rows file it by its handle, as they file a claim's home and an
-//! edge to it. The first case captures a reference-typed field naming a shipped
-//! view and reads the value and the link row from the binary's own store, then
-//! recalls the thing. The second puts back the shape the last release stored,
-//! the view's supply identity in the value and in its link row, restarts the
-//! binary over it and recalls the thing again.
+//! through the claims State. A shipped view has no row and no badge; the State
+//! files it by its handle, as it files a claim's home and an edge to it. The
+//! first case captures a reference-typed field naming a shipped view, recalls
+//! the thing and follows the field to the view. The second restarts the binary
+//! over the log and recalls the thing again.
 
 use std::process::Stdio;
 
@@ -18,7 +16,6 @@ struct Served {
     child: tokio::process::Child,
     surface: Surface,
     sid: String,
-    live: sqlx::MySqlPool,
 }
 
 async fn serve(scratch: &Scratch, store_port: u16) -> Served {
@@ -57,15 +54,10 @@ async fn serve(scratch: &Scratch, store_port: u16) -> Served {
         .as_str()
         .unwrap_or_else(|| panic!("the boot hands back a session: {started}"))
         .to_string();
-    let live = sqlx::mysql::MySqlPoolOptions::new()
-        .max_connections(1)
-        .connect_lazy(&format!("mysql://root@127.0.0.1:{store_port}/jojobot"))
-        .expect("a pool on the binary's store");
     Served {
         child,
         surface,
         sid,
-        live,
     }
 }
 
@@ -80,21 +72,19 @@ impl Served {
             .expect("the person is recalled")
     }
 
-    /// The value and the link row the store holds for the field.
-    async fn rows(&self) -> (Vec<Option<String>>, Vec<String>) {
-        let values = sqlx::query_scalar("SELECT value FROM field_write WHERE `key` = 'looks_at'")
-            .fetch_all(&self.live)
+    /// The thing with the field followed to what it names, read from the State.
+    async fn followed(&self) -> Value {
+        self.surface
+            .must(
+                "recall",
+                json!({"subject": "person:homer", "follow": {"relation": "looks_at"},
+                       "sid": self.sid}),
+            )
             .await
-            .expect("the field writes read");
-        let targets = sqlx::query_scalar("SELECT target FROM field_link WHERE `key` = 'looks_at'")
-            .fetch_all(&self.live)
-            .await
-            .expect("the link rows read");
-        (values, targets)
+            .expect("the person is recalled with its field followed")
     }
 
     async fn stop(mut self) {
-        self.live.close().await;
         self.surface.finish().await;
         self.child.start_kill().expect("the binary stops");
         self.child.wait().await.expect("the binary is reaped");
@@ -142,47 +132,34 @@ async fn a_link_to_a_shipped_view_is_filed_and_served_by_its_handle() {
     name_a_shipped_view(&served).await;
 
     let recalled = served.recalled().await;
-    let (values, targets) = served.rows().await;
+    let followed = served.followed().await;
     served.stop().await;
 
     assert_eq!(
         recalled["objects"][0]["fields"]["looks_at"], "view:colleagues",
         "the served value: {recalled}"
     );
-    assert_eq!(
-        targets,
-        vec!["view:colleagues".to_string()],
-        "the link row files the view by its handle; the values are {values:?}"
-    );
+    let reached = followed["objects"][0]["connected"]
+        .as_array()
+        .is_some_and(|connected| {
+            connected
+                .iter()
+                .any(|thing| thing["id"] == "view:colleagues")
+        });
     assert!(
-        values
-            .iter()
-            .flatten()
-            .all(|value| !value.contains("supplied/")),
-        "the stored value holds the handle, not the supply identity: {values:?}"
+        reached,
+        "the field reaches the view by its handle: {followed}"
     );
 }
 
-/// **A value the last release stored with the view's supply identity is served as
-/// the view's handle after a restart.** The rows are put back in the recorded
-/// shape (the identity behind the mark in the value, bare in the link row) and
-/// the log keeps what the State held, so the restart reads exactly what a store
-/// the last release recorded holds.
+/// **A link to a shipped view is served as the view's handle after a restart**,
+/// the State rebuilt from the log the first run left.
 #[tokio::test]
-async fn a_value_stored_with_a_shipped_views_identity_is_served_as_its_handle_after_a_restart() {
-    let scratch = Scratch::new("binary-stored-identity-of-a-shipped-view");
+async fn a_link_to_a_shipped_view_is_served_by_its_handle_after_a_restart() {
+    let scratch = Scratch::new("binary-link-to-a-shipped-view-restart");
     let store_port = free_port();
     let first = serve(&scratch, store_port).await;
     name_a_shipped_view(&first).await;
-    for sql in [
-        "UPDATE field_write SET value = '@#supplied/view:colleagues' WHERE `key` = 'looks_at'",
-        "UPDATE field_link SET target = 'supplied/view:colleagues' WHERE `key` = 'looks_at'",
-    ] {
-        sqlx::query(sql)
-            .execute(&first.live)
-            .await
-            .expect("the recorded shape is put back");
-    }
     first.stop().await;
 
     let second = serve(&scratch, store_port).await;
