@@ -518,6 +518,33 @@ pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
     )
 }
 
+/// **Two handlers over one store, the second unable to read a role**: the heartbeat
+/// home that lays the renewals over the State cannot be loaded, so every read of a
+/// role answers an error and every other read answers as usual. The one read fault a
+/// `Reads` handle holds for a kind (the lease gate), as the boot's handle does while
+/// the home is down.
+pub(crate) fn healthy_and_blind_to_roles() -> (Jojobot, Jojobot) {
+    let (healthy, blind) = healthy_and_down(Down::Nothing);
+    let gated = jojobot_domain::log::claims::Reads::new(
+        healthy
+            .reads
+            .claims_lender()
+            .expect("the fake lends a State"),
+        Arc::new(|| Ok(())),
+    )
+    .with_leases(jojobot_domain::log::claims::LeaseGate::new(
+        Arc::new(|| true),
+        Arc::new(|| {
+            Box::pin(async {
+                Err(MemoryError::Store(
+                    "the heartbeat home cannot be read".into(),
+                ))
+            })
+        }),
+    ));
+    (healthy, blind.with_reads(gated))
+}
+
 /// [`healthy_and_down`] over the records the build supplies, its views among
 /// them, as [`crate::harness::handler_shipped`] reads them.
 pub(crate) fn healthy_and_down_shipped(down: Down) -> (Jojobot, Jojobot) {
@@ -631,11 +658,9 @@ mod down_memory;
 pub(crate) use down_memory::DownMemory;
 
 mod fold_behind;
-pub(crate) use fold_behind::{FoldBehindMemory, FoldBehindWithoutInstance};
+pub(crate) use fold_behind::FoldBehindMemory;
 pub(crate) mod must_refusing;
-mod unstamped;
 pub(crate) use must_refusing::MustRefusing;
-pub(crate) use unstamped::UnstampedWrites;
 
 /// **A store whose `racer` gains a ceiling in the instant before a merge
 /// runs** — a second session of the same bot writing between whatever a caller
@@ -935,21 +960,6 @@ impl Memory for FailsOnCapture {
         self.inner
             .update_entity_with_claim(handle, patch, claim)
             .await
-    }
-}
-
-/// **A store that cannot say which claim holds a key**: every read of the backing
-/// fails with a store error, while every other read and every write answers.
-pub(crate) struct BackingDown(pub(crate) Arc<dyn Memory>);
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = 0)]
-impl Memory for BackingDown {
-    async fn backing(
-        &self,
-        _entity: &EntityId,
-    ) -> Result<std::collections::BTreeMap<String, jojobot_domain::memory::FieldBacking>, MemoryError>
-    {
-        Err(MemoryError::Store("the backing could not be read".into()))
     }
 }
 

@@ -146,7 +146,7 @@ impl Jojobot {
         }
         let object = EntityId::new(EntityKind::ROLE, role);
         let parent = self
-            .memory
+            .reads
             .list_entities(Some(EntityKind::ROLE))
             .await?
             .into_iter()
@@ -166,7 +166,7 @@ impl Jojobot {
     ) -> Result<Option<Option<EntityId>>, MemoryError> {
         let object = EntityId::new(EntityKind::ROLE, role);
         Ok(self
-            .memory
+            .reads
             .list_entities(Some(EntityKind::ROLE))
             .await?
             .into_iter()
@@ -224,7 +224,7 @@ impl Jojobot {
         }
         let read = async {
             let parent = self
-                .memory
+                .reads
                 .list_entities(Some(EntityKind::ROLE))
                 .await?
                 .into_iter()
@@ -498,7 +498,7 @@ mod tests {
             assert_eq!(claim["role"], "gamma", "{spelling:?}: {by_handle}");
             let sid = sid_of(&by_handle).expect("a handle");
             let fields = jojobot
-                .memory
+                .reads
                 .fields(&EntityId("role:gamma".into()))
                 .await
                 .expect("fields ok");
@@ -573,12 +573,12 @@ mod tests {
 
         let role = EntityId("role:dev-dispatch".into());
         let children = jojobot
-            .memory
+            .reads
             .children(&EntityId("bot:gamma".into()))
             .await
             .expect("children ok");
         assert!(children.contains(&role), "{children:?}");
-        let fields = jojobot.memory.fields(&role).await.expect("fields ok");
+        let fields = jojobot.reads.fields(&role).await.expect("fields ok");
         assert_eq!(
             fields.get("holder"),
             Some(&run_name(&jojobot, &sid)),
@@ -650,7 +650,7 @@ mod tests {
             );
         }
         let children = jojobot
-            .memory
+            .reads
             .children(&EntityId("bot:gamma".into()))
             .await
             .expect("children ok");
@@ -700,7 +700,7 @@ mod tests {
         let role = EntityId("role:dev-dispatch".into());
         assert!(
             matches!(
-                jojobot.memory.recall(&role).await,
+                jojobot.reads.recall(&role).await,
                 Err(MemoryError::UnknownEntity { .. })
             ),
             "the role is not an object yet",
@@ -708,7 +708,7 @@ mod tests {
 
         the_boot_moves_the_old_claims(&jojobot).await;
 
-        let moved = jojobot.memory.fields(&role).await.expect("fields ok");
+        let moved = jojobot.reads.fields(&role).await.expect("fields ok");
         assert_eq!(
             moved.get("holder"),
             Some(&run_name(&jojobot, &sid)),
@@ -716,7 +716,7 @@ mod tests {
         );
         assert!(moved.contains_key("claimed_at"), "{moved:?}");
         let bot = EntityId("bot:gamma".into());
-        let old = jojobot.memory.fields(&bot).await.expect("fields ok");
+        let old = jojobot.reads.fields(&bot).await.expect("fields ok");
         for key in [
             jojobot_domain::session::role_keys::role_holder_key("dev-dispatch"),
             jojobot_domain::session::role_keys::role_claimed_at_key("dev-dispatch"),
@@ -727,7 +727,7 @@ mod tests {
             );
         }
         let claim = jojobot
-            .memory
+            .reads
             .recall(&bot)
             .await
             .expect("recall ok")
@@ -748,7 +748,7 @@ mod tests {
         );
 
         crate::session::testing::journal_entry(&jojobot, &sid, "did some of the work").await;
-        let renewed = jojobot.memory.fields(&role).await.expect("fields ok");
+        let renewed = jojobot.reads.fields(&role).await.expect("fields ok");
         assert_eq!(
             renewed.get("holder"),
             Some(&run_name(&jojobot, &sid)),
@@ -789,7 +789,7 @@ mod tests {
         let after = booted(&jojobot, "gamma", Some("dev-dispatch")).await;
         assert_eq!(after["session"]["claim"]["status"], "taken", "{after}");
         let role = jojobot
-            .memory
+            .reads
             .fields(&EntityId("role:dev-dispatch".into()))
             .await
             .expect("fields ok");
@@ -840,7 +840,7 @@ mod tests {
 
         // And the claim record itself cannot be edited, set or cleared.
         let record = jojobot
-            .memory
+            .reads
             .recall(&EntityId("role:dev-dispatch".into()))
             .await
             .expect("recall ok")
@@ -867,7 +867,7 @@ mod tests {
             assert_eq!(refused["wrote"], false, "{refused}");
         }
         let fields = jojobot
-            .memory
+            .reads
             .fields(&EntityId("role:dev-dispatch".into()))
             .await
             .expect("fields ok");
@@ -1007,8 +1007,8 @@ mod tests {
     /// the refusal of a stranger, which is the caller's to change.
     #[tokio::test]
     async fn a_read_that_fails_while_judging_a_role_object_says_to_retry() {
-        use crate::memory::testing::{Down, healthy_and_down};
-        let (healthy, blind) = healthy_and_down(Down::EntityIndex);
+        use crate::memory::testing::healthy_and_blind_to_roles;
+        let (healthy, blind) = healthy_and_blind_to_roles();
         make_bot(&healthy, "alpha").await;
         make_bot(&healthy, "beta").await;
         let alpha = EntityId("bot:alpha".into());
@@ -1062,7 +1062,7 @@ mod tests {
         let sid = sid_of(&first).expect("a handle");
         assert!(
             !jojobot
-                .memory
+                .reads
                 .children(&alpha)
                 .await
                 .expect("children")
@@ -1080,12 +1080,12 @@ mod tests {
             vec!["kappa"],
             "the carrier holds the role over the stray object"
         );
-        let before = jojobot.memory.fields(&object).await.expect("fields");
+        let before = jojobot.reads.fields(&object).await.expect("fields");
         let later = jiff::Timestamp::now() + jiff::SignedDuration::from_mins(10);
         jojobot
             .renew_role_claims(&alpha, &run_name(&jojobot, &sid), later)
             .await;
-        let after = jojobot.memory.fields(&object).await.expect("fields");
+        let after = jojobot.reads.fields(&object).await.expect("fields");
         assert_ne!(
             after.get("claimed_at"),
             before.get("claimed_at"),
@@ -1097,7 +1097,7 @@ mod tests {
         jojobot
             .release_role_claims(&alpha, &run_name(&jojobot, &sid))
             .await;
-        let released = jojobot.memory.fields(&object).await.expect("fields");
+        let released = jojobot.reads.fields(&object).await.expect("fields");
         assert_eq!(released.get("holder"), None, "{released:?}");
     }
 

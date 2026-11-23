@@ -693,7 +693,7 @@ mod tests {
         // fresh claim do not multiply it, and a released one is still lease
         // bookkeeping rather than a rule the bot is held to.
         let held = jojobot
-            .memory
+            .reads
             .recall(&EntityId("role:dev-dispatch".into()))
             .await
             .expect("recall ok")
@@ -709,7 +709,7 @@ mod tests {
         assert_eq!(held, 1, "a claim record was written again");
         assert!(
             jojobot_domain::memory::rules_in_force(
-                &jojobot.memory.recall(&bot).await.expect("recall ok")
+                &jojobot.reads.recall(&bot).await.expect("recall ok")
             )
             .is_empty(),
             "lease bookkeeping read as a rule"

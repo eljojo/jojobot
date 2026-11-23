@@ -3005,10 +3005,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_store_that_cannot_list_types_is_a_failure_rather_than_the_callers_mistake() {
         let jojobot = Jojobot::new(
-            Arc::new(DownMemory(
-                Down::TypeRoster,
-                Arc::new(InMemoryMemory::booted()),
-            )),
+            Arc::new(InMemoryMemory::booted()),
             Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
@@ -3016,6 +3013,16 @@ pub(crate) mod tests {
             seeded_registry(),
         );
         let sid = writing_as(&jojobot);
+        // The State cannot answer: its rail is uncertain, so no read of it, the type
+        // roster included, can be made.
+        let closed = jojobot_domain::log::claims::Reads::new(
+            jojobot
+                .reads
+                .claims_lender()
+                .expect("the fake lends a State"),
+            Arc::new(|| Err(MemoryError::Store("the type roster cannot be read".into()))),
+        );
+        let jojobot = jojobot.with_reads(closed);
 
         let recalled = jojobot
             .recall(Parameters(RecallArgs {

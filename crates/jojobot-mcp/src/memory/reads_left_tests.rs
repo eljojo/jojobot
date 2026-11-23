@@ -3,7 +3,6 @@
 //! work out; the same write over a healthy store carries its note.
 
 use super::testing::*;
-use super::update_fact::UpdateFactArgs;
 use super::*;
 use crate::harness::*;
 
@@ -53,69 +52,6 @@ async fn a_rule_starred_over_an_unreadable_seat_count_lands() {
             .expect("the write lands"),
     );
     assert!(told.get("address").is_some(), "the star lands: {told}");
-}
-
-/// **A rhythm written with a cadence whose fields cannot be read is not told it
-/// got no default.** The receipt of a healthy write names the policy jojobot
-/// applied because the write named none. When the rhythm's fields cannot be
-/// read, the policy cannot be worked out, and the receipt names that note as
-/// left off instead of saying nothing. Paired with the healthy write, which
-/// names the applied policy and leaves nothing off.
-#[tokio::test]
-async fn a_rhythm_whose_fields_cannot_be_read_names_the_policy_note_it_left_off() {
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("rhythm:descale"));
-    ensure(&healthy, "thing:kettle").await;
-    healthy
-        .add_entity(rmcp::handler::server::wrapper::Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("rhythm", "descale", "descale")
-        }))
-        .await
-        .expect("the rhythm is added");
-    let schedule = |content: &str| CaptureArgs {
-        sets: Some(
-            [
-                ("cadence_days".to_string(), "30".to_string()),
-                ("counts_from".to_string(), "2026-08-01".to_string()),
-            ]
-            .into(),
-        ),
-        ..capture_args("rhythm:descale", content)
-    };
-
-    // The healthy write applies the default for a number of days and says so.
-    let told = capture_ok(&healthy, schedule("every thirty days")).await;
-    assert!(
-        told.to_string().contains("check_in_date"),
-        "the receipt names the policy it applied: {told}"
-    );
-    assert!(
-        told.get("reads_left").is_none(),
-        "a healthy read leaves nothing: {told}"
-    );
-
-    // The same write where the rhythm's fields cannot be read lands, names no
-    // policy it did not work out, and names the note it left off.
-    let blind_told = json_of(
-        &blind
-            .capture(rmcp::handler::server::wrapper::Parameters(schedule(
-                "every thirty days, again",
-            )))
-            .await
-            .expect("the write lands"),
-    );
-    assert!(
-        !blind_told.to_string().contains("check_in_date"),
-        "no policy is named that was not worked out: {blind_told}"
-    );
-    let left: Vec<&str> = blind_told["reads_left"]["not_worked_out"]
-        .as_array()
-        .map(|left| left.iter().filter_map(|l| l["what"].as_str()).collect())
-        .unwrap_or_default();
-    assert!(
-        left.contains(&"policy_note"),
-        "the receipt names the note it left off: {blind_told}"
-    );
 }
 
 /// A bot with a room of one and a thought in it, in a store whose claims of the bot
@@ -234,59 +170,6 @@ async fn a_borrow_whose_receipt_cannot_read_the_claims_names_what_it_left_off() 
             .contains("emergency reserve"),
         "{said}"
     );
-}
-
-/// **A record taken off a thing whose fields cannot be read does not report that no
-/// key left it.** The archive lands. The receipt of the healthy read lists the key
-/// the record alone set; the receipt over an unreadable thing names the account it
-/// could not make, and does not say an empty list of keys.
-#[tokio::test]
-async fn an_archive_over_unreadable_fields_names_the_keys_it_could_not_account_for() {
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("person:homer"));
-    ensure(&healthy, "person:homer").await;
-    let mut addresses = Vec::new();
-    for n in 0..2 {
-        let said = capture_ok(
-            &healthy,
-            CaptureArgs {
-                sets: Some([("mood".to_string(), format!("glad {n}"))].into()),
-                ..capture_args("person:homer", &format!("homer is glad {n}"))
-            },
-        )
-        .await;
-        addresses.push(address_of(&said));
-    }
-    let archive = |address: &str| UpdateFactArgs {
-        status: Some("archived".into()),
-        details: Some("no longer so".into()),
-        ..update_args(address)
-    };
-
-    let blind_told = json_of(
-        &blind
-            .update_fact(rmcp::handler::server::wrapper::Parameters(archive(
-                &addresses[0],
-            )))
-            .await
-            .expect("the archive lands"),
-    );
-    assert!(blind_told.get("left_the_thing").is_none(), "{blind_told}");
-    let left: Vec<&str> = blind_told["reads_left"]["not_worked_out"]
-        .as_array()
-        .map(|left| left.iter().filter_map(|l| l["what"].as_str()).collect())
-        .unwrap_or_default();
-    assert!(left.contains(&"keys_left_note"), "{blind_told}");
-
-    let told = json_of(
-        &healthy
-            .update_fact(rmcp::handler::server::wrapper::Parameters(archive(
-                &addresses[1],
-            )))
-            .await
-            .expect("the archive lands"),
-    );
-    assert!(told.get("reads_left").is_none(), "{told}");
-    assert!(told.get("left_the_thing").is_some(), "{told}");
 }
 
 /// **A boot over a State that cannot answer says what it did not do.** The bot

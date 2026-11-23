@@ -1656,7 +1656,7 @@ mod tests {
         );
         assert!(
             !jojobot
-                .memory
+                .reads
                 .scan()
                 .await
                 .expect("scan ok")
@@ -1735,7 +1735,7 @@ mod tests {
         age_role_lease(&memory, "dev-dispatch", 10);
 
         let before = jojobot
-            .memory
+            .reads
             .fields(&EntityId("role:dev-dispatch".into()))
             .await
             .expect("fields ok");
@@ -1751,7 +1751,7 @@ mod tests {
         journal_entry(&jojobot, &sid, "did some of the work").await;
 
         let after = jojobot
-            .memory
+            .reads
             .fields(&EntityId("role:dev-dispatch".into()))
             .await
             .expect("fields ok");
@@ -1778,11 +1778,7 @@ mod tests {
         let (jojobot, _memory, sid) = holding_dev_dispatch().await;
         let role = EntityId("role:dev-dispatch".into());
         let key = "claimed_at";
-        let written_by_the_claim = jojobot
-            .memory
-            .history(&role, key)
-            .await
-            .expect("history ok");
+        let written_by_the_claim = jojobot.reads.history(&role, key).await.expect("history ok");
         assert_eq!(
             written_by_the_claim.len(),
             1,
@@ -1801,17 +1797,13 @@ mod tests {
             .await;
         }
 
-        let writes = jojobot
-            .memory
-            .history(&role, key)
-            .await
-            .expect("history ok");
+        let writes = jojobot.reads.history(&role, key).await.expect("history ok");
         assert_eq!(
             writes.len(),
             1,
             "forty writes inside the renewal age rewrote the lease moment: {writes:?}"
         );
-        let fields = jojobot.memory.fields(&role).await.expect("fields ok");
+        let fields = jojobot.reads.fields(&role).await.expect("fields ok");
         assert_eq!(
             fields.get("holder"),
             Some(&run_name(&jojobot, &sid)),
@@ -1832,7 +1824,7 @@ mod tests {
         for n in 0..5 {
             age_role_lease(&memory, "dev-dispatch", 10);
             journal_entry(&jojobot, &sid, &format!("aged beat number {n}")).await;
-            let fields = jojobot.memory.fields(&role).await.expect("fields ok");
+            let fields = jojobot.reads.fields(&role).await.expect("fields ok");
             seen.push(fields.get("claimed_at").cloned().expect("a moment"));
         }
         let moved: std::collections::BTreeSet<_> = seen.iter().collect();
@@ -1842,7 +1834,7 @@ mod tests {
             "every aged beat renewed, so every moment is new: {seen:?}"
         );
         let holder = jojobot
-            .memory
+            .reads
             .history(&role, "holder")
             .await
             .expect("history ok");

@@ -578,7 +578,7 @@ impl Jojobot {
             RevocationFailed { step, voided }
         };
         let listed = self
-            .memory
+            .reads
             .list_entities(Some(EntityKind::VOUCHER))
             .await
             .map_err(|e| failed("list", 0, &e))?;
@@ -829,7 +829,7 @@ mod tests {
             .await
             .expect("voided");
         assert_eq!(
-            jojobot.memory.recall(&id).await.expect("claims")[0].fields[challenge::STATE],
+            jojobot.reads.recall(&id).await.expect("claims")[0].fields[challenge::STATE],
             "void"
         );
     }
@@ -896,7 +896,7 @@ mod tests {
             right.is_err(),
             "the right code was accepted for a challenge the third wrong code voided"
         );
-        let facts = jojobot.memory.recall(&handle).await.expect("recall ok");
+        let facts = jojobot.reads.recall(&handle).await.expect("recall ok");
         let claim = facts
             .iter()
             .find(|fact| fact.fields.contains_key("code_hash"))
@@ -963,12 +963,12 @@ mod tests {
         let spent = jojobot.redeem_code(&verified, "abcd", day()).await;
         assert!(spent.is_err(), "a replaced challenge was spent: {spent:?}");
         let vouchers = jojobot
-            .memory
+            .reads
             .list_entities(Some(EntityKind::VOUCHER))
             .await
             .expect("list ok");
         assert!(vouchers.is_empty(), "{vouchers:?}");
-        let fields = jojobot.memory.fields(&handle).await.expect("fields ok");
+        let fields = jojobot.reads.fields(&handle).await.expect("fields ok");
         assert_eq!(fields["state"], "replaced", "{fields:?}");
     }
 
@@ -1024,7 +1024,7 @@ mod tests {
                     .is_some_and(|sid| sid.as_str() == holder_run)),
             "the holder was displaced by a code that was not spent: {runs:?}"
         );
-        let fields = jojobot.memory.fields(&handle).await.expect("fields ok");
+        let fields = jojobot.reads.fields(&handle).await.expect("fields ok");
         assert_eq!(fields["state"], "issued", "{fields:?}");
     }
 
@@ -1047,7 +1047,7 @@ mod tests {
         );
         scripted.script(|s| s.recall_fails_for = None);
         let standing = jojobot
-            .memory
+            .reads
             .list_entities(Some(EntityKind::CHALLENGE))
             .await
             .expect("list ok");
@@ -1056,7 +1056,7 @@ mod tests {
             1,
             "a second challenge was made: {standing:?}"
         );
-        let fields = jojobot.memory.fields(&first).await.expect("fields ok");
+        let fields = jojobot.reads.fields(&first).await.expect("fields ok");
         assert_eq!(fields["state"], "issued", "{fields:?}");
     }
 
@@ -1076,7 +1076,7 @@ mod tests {
             .expect("a voucher that landed is a voucher written");
         let id = granted["voucher"].as_str().expect("the voucher is named");
         let fields = jojobot
-            .memory
+            .reads
             .fields(&EntityId(id.into()))
             .await
             .expect("the voucher is there");
@@ -1141,7 +1141,7 @@ mod tests {
         let wrapped = wrap(&jojobot, &sid).await;
         let mut states = Vec::new();
         for id in &ids {
-            states.push(jojobot.memory.fields(id).await.expect("fields")["state"].clone());
+            states.push(jojobot.reads.fields(id).await.expect("fields")["state"].clone());
         }
         assert_eq!(
             states,
@@ -1179,7 +1179,7 @@ mod tests {
         let wrapped = wrap(&jojobot, &sid).await;
         let mut states = Vec::new();
         for id in &ids {
-            states.push(jojobot.memory.fields(id).await.expect("fields")["state"].clone());
+            states.push(jojobot.reads.fields(id).await.expect("fields")["state"].clone());
         }
         assert_eq!(states, ["escrow", "void"], "{states:?}");
         assert_eq!(wrapped["trust"]["vouchers_voided"], 1, "{wrapped}");
@@ -1220,7 +1220,7 @@ mod tests {
         let (jojobot, _) = scripted_instance().await;
         make_bot(&jojobot, "delta").await;
         let (first, code) = asked(&jojobot).await;
-        let issued_at = jojobot.memory.fields(&first).await.expect("fields")["issued_at"].clone();
+        let issued_at = jojobot.reads.fields(&first).await.expect("fields")["issued_at"].clone();
 
         let refused = jojobot
             .ask_for_code(&gamma(), day())
@@ -1236,7 +1236,7 @@ mod tests {
         let began: jiff::Timestamp = issued_at.parse().expect("a moment");
         assert_eq!(until, began + WINDOW, "{body}");
         let standing = jojobot
-            .memory
+            .reads
             .list_entities(Some(EntityKind::CHALLENGE))
             .await
             .expect("list ok");
@@ -1268,7 +1268,7 @@ mod tests {
             .await
             .expect("ask answers");
         assert!(json_of(&renewed)["challenge"]["handle"].is_string());
-        let fields = jojobot.memory.fields(&first).await.expect("fields ok");
+        let fields = jojobot.reads.fields(&first).await.expect("fields ok");
         assert_eq!(fields["state"], "replaced", "{fields:?}");
     }
 
@@ -1305,7 +1305,7 @@ mod tests {
             booted["session"]["trust"]["code"]["because"], "session_store_unavailable",
             "{booted}"
         );
-        let fields = jojobot.memory.fields(&handle).await.expect("fields ok");
+        let fields = jojobot.reads.fields(&handle).await.expect("fields ok");
         assert_eq!(fields["state"], "issued", "nothing was spent: {fields:?}");
     }
 }

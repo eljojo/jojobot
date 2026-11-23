@@ -48,7 +48,7 @@ impl Hold {
         self.freed.add_permits(1);
     }
 
-    async fn pass(&self) {
+    pub(crate) async fn pass(&self) {
         if !self.taken.swap(true, std::sync::atomic::Ordering::SeqCst) {
             self.arrived.add_permits(1);
             self.freed
@@ -83,8 +83,6 @@ pub(crate) struct Script {
     pub(crate) recall_fails_for: Option<EntityId>,
     /// An `add_entity_with_first_claim` that lands is reported as `FoldBehind`.
     pub(crate) creation_reports_fold_behind: bool,
-    /// The first `list_entities` of this kind parks until the hold is released.
-    pub(crate) hold_listing_of: Option<(EntityKind, Arc<Hold>)>,
 }
 
 pub(crate) struct Scripted {
@@ -136,19 +134,6 @@ impl Memory for Scripted {
     async fn list_entities(&self, kind: Option<EntityKind>) -> Result<Vec<Entity>, MemoryError> {
         if kind.is_some() && self.script.lock().unwrap().listing_fails_for == kind {
             return Err(MemoryError::Store("the listing cannot be read".into()));
-        }
-        // Taken out of the script before the wait, so a parked caller does not
-        // hold the script against the case that wants to release it.
-        let hold = self
-            .script
-            .lock()
-            .unwrap()
-            .hold_listing_of
-            .as_ref()
-            .filter(|(held, _)| Some(*held) == kind)
-            .map(|(_, hold)| hold.clone());
-        if let Some(hold) = hold {
-            hold.pass().await;
         }
         self.inner.list_entities(kind).await
     }

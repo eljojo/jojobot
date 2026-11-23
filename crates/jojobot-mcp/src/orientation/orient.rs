@@ -1629,7 +1629,7 @@ mod tests {
     /// claim gives.
     #[tokio::test]
     async fn a_claim_whose_owner_cannot_be_read_says_to_retry_and_names_a_read() {
-        let (healthy, blind) = healthy_and_down(Down::EntityIndex);
+        let (healthy, blind) = healthy_and_blind_to_roles();
         make_bot(&healthy, "gamma").await;
 
         let claim = claim_outcome(&blind, "gamma", "dev-dispatch").await;

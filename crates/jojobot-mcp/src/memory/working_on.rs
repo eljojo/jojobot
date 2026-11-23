@@ -48,17 +48,17 @@ pub enum WorkingOn {
 /// holds it. The web page asks this too, so no surface serves the stored value
 /// on its own.
 pub async fn working_on_of(
-    memory: &Reads,
+    reads: &Reads,
     sessions: &dyn Sessions,
     bot: &EntityId,
 ) -> Result<WorkingOn, MemoryError> {
-    let Some(value) = memory.fields(bot).await?.remove(WORKING_ON) else {
+    let Some(value) = reads.fields(bot).await?.remove(WORKING_ON) else {
         return Ok(WorkingOn::Unset);
     };
-    let Some(held) = memory.backing(bot).await?.remove(WORKING_ON) else {
+    let Some(held) = reads.backing(bot).await?.remove(WORKING_ON) else {
         return Ok(WorkingOn::Stale);
     };
-    let chain = memory
+    let chain = reads
         .claim_history(&FactAddress::new(bot.clone(), held.fact))
         .await?;
     let Some(run) = chain.last().and_then(|write| write.session.clone()) else {
@@ -227,10 +227,10 @@ impl Jojobot {
 
 /// The bot's one working-on record, if it has one.
 async fn working_on_record_of(
-    memory: &Reads,
+    reads: &Reads,
     bot: &EntityId,
 ) -> Result<Option<FactAddress>, MemoryError> {
-    let facts = match memory.recall(bot).await {
+    let facts = match reads.recall(bot).await {
         Ok(facts) => facts,
         Err(MemoryError::UnknownEntity { .. }) => return Ok(None),
         Err(e) => return Err(e),
@@ -245,9 +245,9 @@ pub use jojobot_query_api::{BotWrites, Declaration, declarations_from};
 
 /// **The bots whose stored `working_on` is not shown**, for any surface that
 /// holds the two ports.
-pub async fn stale_working_on_bots(memory: &Reads, sessions: &dyn Sessions) -> BTreeSet<EntityId> {
+pub async fn stale_working_on_bots(reads: &Reads, sessions: &dyn Sessions) -> BTreeSet<EntityId> {
     let mut stale = BTreeSet::new();
-    let bots = match memory.list_entities(Some(EntityKind::BOT)).await {
+    let bots = match reads.list_entities(Some(EntityKind::BOT)).await {
         Ok(bots) => bots,
         Err(e) => {
             tracing::warn!(error = %e, "could not list the bots to decide working_on");
@@ -255,11 +255,11 @@ pub async fn stale_working_on_bots(memory: &Reads, sessions: &dyn Sessions) -> B
         }
     };
     for bot in bots {
-        match memory.fields(&bot.id).await {
+        match reads.fields(&bot.id).await {
             Ok(held) if held.contains_key(WORKING_ON) => {}
             _ => continue,
         }
-        match working_on_of(memory, sessions, &bot.id).await {
+        match working_on_of(reads, sessions, &bot.id).await {
             Ok(WorkingOn::Live(_)) => {}
             Ok(WorkingOn::Unset) => {}
             Ok(WorkingOn::Stale) => {
@@ -329,7 +329,8 @@ mod tests {
     /// fresh store and their origin is taken off, as an older row reads.
     #[tokio::test]
     async fn a_declaration_with_no_stored_origin_takes_its_run_from_its_claim_chain() {
-        let memory = InMemoryMemory::booted();
+        let memory = std::sync::Arc::new(InMemoryMemory::booted());
+        let reads = crate::lent_reads(memory.clone());
         let sessions = InMemorySessions::default();
         let bot = EntityId("bot:otto".to_string());
         let work = EntityId("work:sigma".to_string());
@@ -366,7 +367,7 @@ mod tests {
             .capture(declared)
             .await
             .expect("the declaration is written");
-        let mut writes = memory
+        let mut writes = reads
             .history(&bot, WORKING_ON)
             .await
             .expect("the history reads");
@@ -375,11 +376,11 @@ mod tests {
             write.run = None;
             write.writer = None;
         }
-        let chain = memory
+        let chain = reads
             .claim_history(&writes[0].fact)
             .await
             .expect("the claim chain reads");
-        let known = memory.list_entities(None).await.expect("the index reads");
+        let known = reads.list_entities(None).await.expect("the index reads");
         let runs = sessions.summaries_of(&bot).await.expect("the runs read");
         let of = BTreeSet::from([work.clone()]);
         let run_of = |writes: &[FieldWrite], record: &[ClaimWrite]| {
@@ -421,7 +422,8 @@ mod tests {
     /// finds no card and the run cell was empty.
     #[tokio::test]
     async fn a_declaration_by_a_run_whose_id_is_not_its_name_lists_that_run() {
-        let memory = InMemoryMemory::booted();
+        let memory = std::sync::Arc::new(InMemoryMemory::booted());
+        let reads = crate::lent_reads(memory.clone());
         let sessions = InMemorySessions::default();
         let bot = EntityId("bot:otto".to_string());
         let work = EntityId("work:sigma".to_string());
@@ -460,11 +462,11 @@ mod tests {
             .await
             .expect("the declaration is written");
 
-        let writes = memory
+        let writes = reads
             .history(&bot, WORKING_ON)
             .await
             .expect("the history reads");
-        let known = memory.list_entities(None).await.expect("the index reads");
+        let known = reads.list_entities(None).await.expect("the index reads");
 
         let runs = sessions.summaries_of(&bot).await.expect("the runs read");
         let found = declarations_from(
@@ -489,7 +491,8 @@ mod tests {
     /// string in its place.
     #[tokio::test]
     async fn a_declaration_whose_run_has_no_card_is_listed_with_no_run() {
-        let memory = InMemoryMemory::booted();
+        let memory = std::sync::Arc::new(InMemoryMemory::booted());
+        let reads = crate::lent_reads(memory.clone());
         let bot = EntityId("bot:otto".to_string());
         let work = EntityId("work:sigma".to_string());
         for (handle, name) in [("bot:otto", "Otto"), ("work:sigma", "Sigma")] {
@@ -512,11 +515,11 @@ mod tests {
             .capture(declared)
             .await
             .expect("the declaration is written");
-        let writes = memory
+        let writes = reads
             .history(&bot, WORKING_ON)
             .await
             .expect("the history reads");
-        let known = memory.list_entities(None).await.expect("the index reads");
+        let known = reads.list_entities(None).await.expect("the index reads");
 
         let runs = InMemorySessions::default()
             .summaries_of(&bot)

@@ -116,7 +116,7 @@ impl Jojobot {
     ) -> Option<MemoryError> {
         let held = match creating {
             Some(_) => 0,
-            None => self.memory.recall(&new.subject).await.ok()?.len(),
+            None => self.reads.recall(&new.subject).await.ok()?.len(),
         };
         let fact = prospective_fact(new, held + 1, Some(widest_stamp(self.clock().now())));
         self.refuses_a_claim_too_big_to_read(&fact, creating, None)
@@ -189,7 +189,7 @@ impl Jojobot {
         address: &FactAddress,
         patch: &FactPatch,
     ) -> Option<MemoryError> {
-        let held = self.memory.recall(&address.home).await.ok()?;
+        let held = self.reads.recall(&address.home).await.ok()?;
         let was = held.iter().find(|fact| fact.id == address.local)?;
         let mut edited = was.clone();
         jojobot_domain::memory::apply_fact_patch(&mut edited, patch).ok()?;
@@ -230,11 +230,11 @@ impl Jojobot {
         // A member's number is measured as the member, never as a thing nobody
         // holds, which no measure would refuse.
         let id = self.row_handle(id).await.ok()?;
-        let scanned = match self.memory.scan_entity(&id).await.ok()? {
+        let scanned = match self.reads.scan_entity(&id).await.ok()? {
             Some(scanned) => scanned,
             None => {
                 let current = self.current_handle(&id).await.ok()?;
-                self.memory.scan_entity(&current).await.ok()??
+                self.reads.scan_entity(&current).await.ok()??
             }
         };
         Some((scanned.entity?, scanned.fields))
@@ -315,7 +315,7 @@ impl Jojobot {
         if let Some(aliases) = &patch.aliases {
             after.aliases = aliases.clone();
         }
-        let held = self.memory.recall(&new.subject).await.ok()?.len();
+        let held = self.reads.recall(&new.subject).await.ok()?.len();
         let fact = prospective_fact(new, held + 1, Some(widest_stamp(self.clock().now())));
         let measured = self.measured_beside(&fact, &after, fold);
         self.refusal_for(&fact, None, None, measured).await
@@ -348,7 +348,7 @@ impl Jojobot {
         // names and keys on it, because that is the thing a read finds once the
         // merge has landed.
         let new = jojobot_domain::memory::merge_account(duplicate, survivor, reason, date).ok()?;
-        let held = self.memory.recall(survivor).await.ok()?.len();
+        let held = self.reads.recall(survivor).await.ok()?.len();
         let account = prospective_fact(&new, held + 1, Some(widest_stamp(self.clock().now())));
         let measured = self.measured_beside(&account, &after, now);
         self.refusal_for(&account, None, None, measured).await

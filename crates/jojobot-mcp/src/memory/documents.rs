@@ -483,7 +483,7 @@ impl Jojobot {
             Ok(then) => then,
             Err(e) => return memory_declined("put_document", e),
         };
-        let now_facts = match self.memory.recall(subject).await {
+        let now_facts = match self.reads.recall(subject).await {
             Ok(facts) => facts,
             Err(e) => return memory_declined("put_document", e),
         };
@@ -690,9 +690,9 @@ impl Jojobot {
         subject: &EntityId,
         moment: jiff::Timestamp,
     ) -> Result<AsOf, MemoryError> {
-        let facts = self.memory.recall(subject).await?;
-        let chains = self.memory.claim_histories(subject).await?;
-        let trails = self.memory.key_trails(subject).await?;
+        let facts = self.reads.recall(subject).await?;
+        let chains = self.reads.claim_histories(subject).await?;
+        let trails = self.reads.key_trails(subject).await?;
         let by_then =
             |written_at: Option<jiff::Timestamp>| written_at.is_none_or(|at| at <= moment);
         // **A claim that came in through a merge made after `moment` was not on
@@ -700,7 +700,7 @@ impl Jojobot {
         // their writes alone would place them here from the day they were made.
         // The merge event names the ids they wear under this document.
         let arrived_later: std::collections::HashSet<FactId> = self
-            .memory
+            .reads
             .merge_events(Some(subject))
             .await?
             .into_iter()
@@ -759,7 +759,7 @@ impl Jojobot {
         address: &FactAddress,
     ) -> Result<FactAddress, MemoryError> {
         let address = self
-            .memory
+            .reads
             .moved_address(address)
             .await?
             .unwrap_or_else(|| address.clone());
@@ -792,7 +792,7 @@ impl Jojobot {
         // are listed under the handle they wear now.
         let address = &self.served_address(address).await?;
         let target = self.served_address(&FactAddress::parse(after)?).await?;
-        let facts = self.memory.recall(&address.home).await?;
+        let facts = self.reads.recall(&address.home).await?;
         let live = live_sections(&facts);
         let is = |held: &Held<'_>, wanted: &FactAddress| {
             held.fact.home == wanted.home && held.fact.id == wanted.local

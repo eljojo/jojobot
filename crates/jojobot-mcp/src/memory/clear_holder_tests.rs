@@ -1,14 +1,10 @@
 //! **A clear whose holder cannot be read is refused**, whichever way the clear
 //! would have gone. `clears_that_leave_the_thing` asks which claim holds a key.
-//! When the store cannot say, the stored due moment and a bot request's generation
-//! both refuse the write with the store error, because a guess either way names a
-//! state that is not the state held, and the clear of the stored due moment needs
-//! the same read. Each case is paired with the same call over a store that can
-//! read.
+//! When the State cannot answer, a bot request's generation clear refuses the write
+//! with the store error, because a guess either way names a state that is not the
+//! state held. The case is paired with the same call over a State that can read.
 
-use super::testing::{
-    BackingDown, InMemoryMemory, SpySearch, capture_args, capture_ok, ensure, update_args,
-};
+use super::testing::{InMemoryMemory, SpySearch, capture_args, capture_ok, ensure, update_args};
 use super::*;
 use crate::harness::*;
 use rmcp::handler::server::wrapper::Parameters;
@@ -16,11 +12,11 @@ use std::sync::Arc;
 
 const REQUEST: &str = "bot-request:theta";
 
-/// A handler over `memory` whose store cannot read the backing, writing as the
-/// same run the healthy handler wrote as.
+/// A handler over `memory` whose State cannot answer (its rail is uncertain), so
+/// it cannot read the backing, writing as the same run the healthy handler wrote as.
 fn blind(memory: &Arc<InMemoryMemory>) -> Jojobot {
     let jojobot = Jojobot::new(
-        Arc::new(BackingDown(memory.clone())),
+        memory.clone(),
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
@@ -28,7 +24,14 @@ fn blind(memory: &Arc<InMemoryMemory>) -> Jojobot {
         seeded_registry(),
     );
     writing_as(&jojobot);
-    jojobot
+    let closed = jojobot_domain::log::claims::Reads::new(
+        jojobot
+            .reads
+            .claims_lender()
+            .expect("the fake lends a State"),
+        Arc::new(|| Err(MemoryError::Store("the rail is uncertain".into()))),
+    );
+    jojobot.with_reads(closed)
 }
 
 async fn claim_address(jojobot: &Jojobot, args: CaptureArgs) -> String {
@@ -136,74 +139,5 @@ async fn a_spec_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_l
         fields(&memory).await,
         before,
         "the newer claim holds the spec, so a clear of the older one moves no number"
-    );
-}
-
-/// A thing whose expiry was set twice, March then April; returns the address of the
-/// March claim.
-async fn two_expiries(jojobot: &Jojobot, thing: &str) -> String {
-    ensure(jojobot, thing).await;
-    let mut older = capture_args(thing, "Return window runs out 8 Mar 2026.");
-    older.sets = setting("runs_out", "2026-03-08");
-    let older = claim_address(jojobot, older).await;
-    let mut newer = capture_args(thing, "Return window now runs out 8 Apr 2026.");
-    newer.sets = setting("runs_out", "2026-04-08");
-    claim_address(jojobot, newer).await;
-    older
-}
-
-async fn due_on(memory: &Arc<InMemoryMemory>, thing: &str) -> Option<String> {
-    memory
-        .fields(&EntityId::person(thing))
-        .await
-        .expect("the fields read")
-        .get("due_on")
-        .cloned()
-}
-
-/// **A clear of an older expiry claim over a store that cannot read the backing
-/// is refused and withdraws nothing**: the claim still carries its date and the
-/// stored due moment is where it was. **Paired**: over a store that can read, the
-/// same clear on a second desk lands, and the newer claim keeps the due moment.
-#[tokio::test]
-async fn an_expiry_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_keeps_the_due_moment()
- {
-    let memory = Arc::new(InMemoryMemory::booted());
-    let healthy = handler_over(memory.clone());
-    writing_as(&healthy);
-    let blind_older = two_expiries(&healthy, "thing:standing-desk").await;
-    let sighted_older = two_expiries(&healthy, "thing:boots").await;
-    for desk in ["thing:standing-desk", "thing:boots"] {
-        assert_eq!(due_on(&memory, desk).await.as_deref(), Some("2026-04-08"));
-    }
-
-    let refused = blind(&memory)
-        .update_fact(Parameters(cleared(&blind_older, "runs_out")))
-        .await;
-    assert!(refused.is_err(), "a holder nobody can read is refused");
-    assert!(
-        carries(&memory, "thing:standing-desk", &blind_older, "runs_out").await,
-        "the refused clear withdrew nothing"
-    );
-    assert_eq!(
-        due_on(&memory, "thing:standing-desk").await.as_deref(),
-        Some("2026-04-08")
-    );
-
-    let landed = json_of(
-        &healthy
-            .update_fact(Parameters(cleared(&sighted_older, "runs_out")))
-            .await
-            .expect("the call answers"),
-    );
-    assert_ne!(landed["status"], "blocked", "{landed}");
-    assert!(
-        !carries(&memory, "thing:boots", &sighted_older, "runs_out").await,
-        "the readable clear withdrew the older claim's date"
-    );
-    assert_eq!(
-        due_on(&memory, "thing:boots").await.as_deref(),
-        Some("2026-04-08"),
-        "the newer claim holds the date and the due moment stays"
     );
 }

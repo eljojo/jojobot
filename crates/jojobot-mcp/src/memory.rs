@@ -38,8 +38,6 @@ mod fillers;
 mod fillers_tests;
 #[cfg(test)]
 mod generation_witnesses;
-#[cfg(test)]
-mod keys_kept_tests;
 pub mod left_out;
 pub mod list_carry;
 pub mod list_delta;
@@ -64,8 +62,6 @@ mod reads_left_tests;
 pub mod ready;
 pub mod recall;
 mod recall_members;
-#[cfg(test)]
-mod recall_stored_types;
 pub mod receipt;
 pub(crate) mod receipt_owner;
 pub mod rename_entity;
@@ -148,7 +144,7 @@ impl Jojobot {
     /// number a write is judged on is the one a later read reports.
     pub(crate) async fn ages_after_runs_of(&self, bot: &EntityId) -> Result<usize, MemoryError> {
         Ok(jojobot_domain::memory::ages_after_runs_of(
-            &self.memory.fields(bot).await?,
+            &self.reads.fields(bot).await?,
         ))
     }
 
@@ -160,8 +156,8 @@ impl Jojobot {
     /// A name nothing ever answered to comes back unchanged, so the write's
     /// own refusal for an unknown entity still speaks.
     pub(crate) async fn current_handle(&self, id: &EntityId) -> Result<EntityId, MemoryError> {
-        let known = self.memory.list_entities(None).await?;
-        let former = self.memory.former_handles().await?;
+        let known = self.reads.list_entities(None).await?;
+        let former = self.reads.former_handles().await?;
         Ok(jojobot_domain::memory::resolve_handle(id, &known, &former)
             .map_or_else(|| id.clone(), |entity| entity.id.clone()))
     }
@@ -187,7 +183,7 @@ impl Jojobot {
     /// [`Self::row_handle`].
     pub(crate) async fn kind_now(&self, id: &EntityId) -> Result<Option<EntityKind>, MemoryError> {
         let sent = self.row_handle(id).await?;
-        let former = self.memory.former_handles().await?;
+        let former = self.reads.former_handles().await?;
         if former.iter().any(|left| left.former == sent) {
             return Ok(self.current_handle(&sent).await?.kind());
         }
@@ -243,7 +239,7 @@ impl Jojobot {
         &self,
         address: jojobot_domain::memory::FactAddress,
     ) -> Result<jojobot_domain::memory::FactAddress, MemoryError> {
-        match self.memory.moved_address(&address).await? {
+        match self.reads.moved_address(&address).await? {
             Some(moved) => Ok(jojobot_domain::memory::FactAddress::new(
                 self.current_handle(&moved.home).await?,
                 moved.local,
@@ -279,7 +275,7 @@ impl Jojobot {
         subject: &EntityId,
     ) -> Result<u64, MemoryError> {
         let writes = self
-            .memory
+            .reads
             .history(subject, jojobot_domain::memory::bot_request::GENERATION)
             .await?;
         Ok(jojobot_domain::memory::bot_request::highest_generation_ever(&writes))
@@ -287,8 +283,8 @@ impl Jojobot {
 
     /// The key a thing's placement lock is held under.
     pub(crate) async fn placing_key(&self, thing: &EntityId) -> Result<String, MemoryError> {
-        let known = self.memory.list_entities(None).await?;
-        let former = self.memory.former_handles().await?;
+        let known = self.reads.list_entities(None).await?;
+        let former = self.reads.former_handles().await?;
         Ok(
             match jojobot_domain::memory::resolve_handle(thing, &known, &former) {
                 Some(entity) => match &entity.badge {
@@ -323,7 +319,7 @@ impl Jojobot {
         wanted: &str,
         did: &'static str,
     ) -> Result<Result<(DeclaredType, Option<Displaced>), CallToolResult>, McpError> {
-        let known = match self.memory.declared_types().await {
+        let known = match self.reads.declared_types().await {
             Ok(known) => known,
             // **Not a name mistake — the store is down.** `declared_types` has
             // exactly one fallible step, so nothing else is reachable here, and

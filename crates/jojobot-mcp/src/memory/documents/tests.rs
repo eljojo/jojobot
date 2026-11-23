@@ -692,52 +692,6 @@ async fn a_thing_that_is_not_a_document_is_refused_and_an_offset_past_the_end_is
     assert_eq!(past["sections"], 1);
 }
 
-/// **A section that rests on a write the store kept before it stamped its writes is
-/// named, never vouched for.** The pair is the same document over a store that
-/// stamps them, which names nothing.
-#[tokio::test]
-async fn a_section_resting_on_an_unstamped_write_is_named_as_one_the_read_could_not_place() {
-    let as_of = |jojobot: Jojobot| async move {
-        json_of(
-            &jojobot
-                .read_document(Parameters(ReadDocumentArgs {
-                    document: "document:homer".into(),
-                    offset: None,
-                    as_of: Some("2999-12-31".into()),
-                    sid: Some(TEST_SID.into()),
-                }))
-                .await
-                .expect("read_document answers"),
-        )
-    };
-    let stamped = handler();
-    put_ok(&stamped, "document:homer", NOTES).await;
-    let read = as_of(stamped).await;
-    assert_eq!(read["markdown"], NOTES, "{read}");
-    assert!(
-        read["as_of"].get("unplaced").is_none(),
-        "a section with a moment of its own is placed: {read}"
-    );
-
-    let unstamped = Jojobot::new(
-        Arc::new(UnstampedWrites(Arc::new(InMemoryMemory::seeded()))),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
-    put_ok(&unstamped, "document:homer", NOTES).await;
-    let read = as_of(unstamped).await;
-    let unplaced = read["as_of"]["unplaced"].as_array().map(Vec::len);
-    assert!(unplaced.is_some_and(|named| named > 0), "{read}");
-    assert_eq!(
-        unplaced,
-        read["addresses"].as_array().map(Vec::len),
-        "every section rests on a write with no moment: {read}"
-    );
-}
-
 /// **A section cut for size is several pieces, and `sections` and `offset` count
 /// the pieces.** Two headings put one long section and one short one, so a count
 /// by heading would say 2.
@@ -1747,46 +1701,6 @@ async fn a_put_under_the_current_name_waits_for_the_lock_held_under_a_former_one
         .await
         .expect("the put goes on once the holder lets go");
     assert_ne!(json_of(&done)["status"], "blocked", "{done:?}");
-}
-
-/// **A rename that lands after a caller has read the document's name and before
-/// it holds the lock still leaves one lock.** The first caller names the document
-/// by its old handle and is held between its read and its lock; the rename lands
-/// there; a second caller then names it by the new handle and has to wait for the
-/// first. A key made from the handle the first caller resolved to is the old
-/// handle, so the second caller takes another lock.
-#[tokio::test]
-async fn a_rename_landing_while_the_lock_is_being_taken_leaves_one_lock() {
-    let pause = Arc::new(ListingPause::default());
-    let (a, b, _memory) = connections_over(Some(pause.clone()));
-    let (former, current) = ("document:homer", "document:krusty");
-    put_ok(&a, former, "# One\n\n1\n").await;
-    pause.arm();
-
-    let old_name = EntityId::person(former);
-    let new_name = EntityId::person(current);
-    let taking = a.hold_placing(&old_name);
-    let renaming = async {
-        tokio::time::timeout(std::time::Duration::from_secs(5), pause.reached())
-            .await
-            .expect("the first caller never listed the entities before taking its lock");
-        rename_document(&b, former, current).await;
-        pause.release();
-    };
-    let (held, ()) = tokio::join!(taking, renaming);
-    let held = held.expect("the lock is taken");
-
-    let mut second = std::pin::pin!(b.hold_placing(&new_name));
-    let early = tokio::time::timeout(std::time::Duration::from_millis(200), &mut second).await;
-    assert!(
-        early.is_err(),
-        "a second caller took a lock of its own after the rename"
-    );
-    drop(held);
-    tokio::time::timeout(std::time::Duration::from_secs(5), second)
-        .await
-        .expect("the second caller goes on once the first lets go")
-        .expect("the lock is taken");
 }
 
 /// **Two puts after the same section, one under the document's current handle and

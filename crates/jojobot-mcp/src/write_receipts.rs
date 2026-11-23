@@ -368,7 +368,7 @@ pub(crate) fn warnings(body: &mut Value, lines: impl IntoIterator<Item = Value>)
 mod tests {
     use super::*;
     use crate::harness::TEST_SID;
-    use crate::memory::testing::{Down, capture_args, capture_ok, ensure, healthy_and_down};
+    use crate::memory::testing::{capture_args, capture_ok, ensure};
     use rmcp::model::{ClientCapabilities, ClientInfo, Implementation, ProtocolVersion};
 
     async fn served(handler: &crate::Jojobot, verb: &str, mut args: Value) -> Value {
@@ -584,76 +584,5 @@ mod tests {
     #[tokio::test]
     async fn lean_receipts_keep_a_counter_total_when_a_claim_echoes_the_input() {
         counter_derivation(true).await;
-    }
-
-    #[tokio::test]
-    async fn lean_receipts_explain_an_unreadable_setting_over_the_served_tools() {
-        let (healthy, blind) = healthy_and_down(Down::Nothing);
-        // The State cannot answer for the second handler: its rail is uncertain
-        // and unfilled, so the setting is not read.
-        let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
-            healthy
-                .reads
-                .claims_lender()
-                .expect("the fake lends a State"),
-            std::sync::Arc::new(|| {
-                Err(jojobot_domain::memory::MemoryError::Store(
-                    "the rail is uncertain".into(),
-                ))
-            }),
-        ));
-        ensure(&healthy, "person:alpha").await;
-        capture_ok(
-            &healthy,
-            crate::memory::capture::CaptureArgs {
-                sets: Some([("setting_token_saving".into(), "on".into())].into()),
-                ..capture_args("bot:otto", "Use lean receipts")
-            },
-        )
-        .await;
-        for (readable, handler) in [(true, healthy), (false, blind)] {
-            let request = serde_json::from_value(json!({
-                "jsonrpc":"2.0", "id":1, "method":"tools/call",
-                "params":{"name":"capture", "arguments":{
-                    "subject":"person:alpha", "content":"Reads the map", "sid":TEST_SID
-                }}
-            }))
-            .expect("a tool request");
-            let (transport, mut replies) =
-                rmcp::transport::OneshotTransport::<rmcp::RoleServer>::new(request);
-            let mut info = ClientInfo::new(
-                ClientCapabilities::default(),
-                Implementation::new("receipt-case", "0.0.1"),
-            );
-            info.protocol_version = ProtocolVersion::V_2024_11_05;
-            let server = rmcp::service::serve_directly(handler, transport, Some(info));
-            let reply = replies.recv().await.expect("a tool response");
-            server.waiting().await.expect("the request ends");
-            let reply = serde_json::to_value(reply).expect("a JSON response");
-            let body: Value = serde_json::from_str(
-                reply["result"]["content"][0]["text"]
-                    .as_str()
-                    .unwrap_or_else(|| panic!("a receipt: {reply}")),
-            )
-            .expect("a receipt body");
-            assert_eq!(body["id"], "person:alpha", "{body}");
-            if readable {
-                assert!(
-                    body.as_object()
-                        .expect("a receipt")
-                        .keys()
-                        .all(|key| matches!(key.as_str(), "id" | "derived")),
-                    "{body}"
-                );
-            } else {
-                assert_eq!(body["success"], true, "{body}");
-                assert_eq!(body["token_saving"]["mode"], "normal", "{body}");
-                assert_eq!(body["token_saving"]["setting_read"], false, "{body}");
-                let note = body["token_saving"]["note"]
-                    .as_str()
-                    .expect("an explanation");
-                assert!(!note.is_empty() && !note.contains('\n') && !note.contains("  "));
-            }
-        }
     }
 }

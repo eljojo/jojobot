@@ -4146,7 +4146,8 @@ mod tests {
 
     /// **Two pick-ups of one quiet run, started together, hand a key to one.**
     /// The first is parked in the gap between the quiet check and the new key —
-    /// the voucher listing that comes between them waits on a hold — and the
+    /// the forgetting of what the run was taught, which comes between them, waits
+    /// on a hold — and the
     /// second is started while it is there. Without the bot's lock the second
     /// meets a run that still reads as quiet and is handed a key too; with it
     /// the second waits, and when the first is let go it meets a run that was
@@ -4158,14 +4159,28 @@ mod tests {
     /// second has had every turn it can use.
     #[tokio::test]
     async fn two_pick_ups_of_one_quiet_run_are_not_both_handed_a_key() {
-        use crate::session::scripted::{Hold, Scripted};
-        let scripted = Arc::new(Scripted::over(Arc::new(InMemoryMemory::seeded())));
+        use crate::session::scripted::Hold;
+        let hold = Hold::new();
+        struct HoldsForget(
+            jojobot_domain::teaching::testing::InMemoryTeachings,
+            Arc<Hold>,
+        );
+        #[jojobot_domain::forward(jojobot_domain::forward_teachings, via = 0)]
+        impl Teachings for HoldsForget {
+            async fn forget(&self, sid: &Sid) -> Result<(), TeachingError> {
+                self.1.pass().await;
+                self.0.forget(sid).await
+            }
+        }
         let jojobot = Jojobot::new(
-            scripted.clone(),
+            Arc::new(InMemoryMemory::seeded()),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+            Arc::new(HoldsForget(
+                jojobot_domain::teaching::testing::InMemoryTeachings::new(),
+                hold.clone(),
+            )),
             seeded_registry(),
         )
         .quiet_after(jiff::SignedDuration::from_millis(200));
@@ -4177,8 +4192,6 @@ mod tests {
         // The run goes quiet by the clock the quiet rule reads.
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
-        let hold = Hold::new();
-        scripted.script(|s| s.hold_listing_of = Some((EntityKind::VOUCHER, hold.clone())));
         let second_is_over = std::sync::atomic::AtomicBool::new(false);
         let first = boot_answering(&jojobot, "gamma", &name);
         let second = async {
