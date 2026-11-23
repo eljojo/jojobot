@@ -22,7 +22,7 @@ impl Jojobot {
             return filter::expression::parse(text, today);
         }
         let texts: Vec<&str> = mentions.iter().map(String::as_str).collect();
-        let known = jojobot_domain::memory::mention::roster_for(&*self.memory, &texts).await?;
+        let known = jojobot_domain::memory::mention::roster_for_reads(&self.reads, &texts).await?;
         filter::expression::parse(&members_named(text, &known), today)
     }
 }

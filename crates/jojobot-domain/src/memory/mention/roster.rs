@@ -169,7 +169,24 @@ pub async fn roster_for_wanted(
     if wanted.is_empty() {
         return Ok(Roster::default());
     }
-    let names = memory.names(&wanted).await?.ok_or_else(|| {
+    roster_of(memory.names(&wanted).await?)
+}
+
+/// **[`roster_for`] over the claims State**, for a verb that reads through the handle.
+pub async fn roster_for_reads(
+    reads: &crate::log::claims::Reads,
+    texts: &[&str],
+) -> Result<Roster, crate::memory::MemoryError> {
+    let wanted = wanted_by(texts);
+    if wanted.is_empty() {
+        return Ok(Roster::default());
+    }
+    roster_of(reads.names(&wanted).await?)
+}
+
+/// The one place a read of names becomes a roster.
+fn roster_of(names: Option<crate::memory::Names>) -> Result<Roster, crate::memory::MemoryError> {
+    let names = names.ok_or_else(|| {
         crate::memory::MemoryError::Store("the State cannot resolve these mentions".into())
     })?;
     let mut known = names.known;
