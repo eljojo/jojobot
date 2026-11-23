@@ -52,7 +52,6 @@ impl Memory for DownMemory {
                 MemoryError::Store(format!("the {token} listing cannot be read")),
             ),
             Down::TypeRoster
-            | Down::Vocabulary
             | Down::Recall
             | Down::RecallNeverLoaded
             | Down::InstanceRecord
@@ -117,31 +116,7 @@ impl Memory for DownMemory {
     async fn declared_kinds(
         &self,
     ) -> Result<Vec<(String, jojobot_domain::memory::types::Origin)>, MemoryError> {
-        match self.0 {
-            Down::Vocabulary => Err(MemoryError::Store(
-                "the kind vocabulary cannot be read".into(),
-            )),
-            Down::EntityIndex
-            | Down::TypeRoster
-            | Down::Recall
-            | Down::RecallNeverLoaded
-            | Down::InstanceRecord
-            | Down::ThingFields
-            | Down::WorkFields
-            | Down::AppEvent
-            | Down::ResemblerBeforeFirstClaim { .. }
-            | Down::TypeRosterAfterDeclare(_)
-            | Down::FieldsOf(_)
-            | Down::RecallOfAfter(..)
-            | Down::WritesAfter(..)
-            | Down::ListingKind(_)
-            | Down::RoleRelease
-            | Down::RoleReleaseExcept(_)
-            | Down::RoleReleaseOnly(_)
-            | Down::Nothing
-            | Down::BuiltOn
-            | Down::Writes => self.1.declared_kinds().await,
-        }
+        self.1.declared_kinds().await
     }
 
     async fn declared_types(
@@ -154,8 +129,7 @@ impl Memory for DownMemory {
             {
                 Err(MemoryError::Store("the type roster cannot be read".into()))
             }
-            Down::Vocabulary
-            | Down::EntityIndex
+            Down::EntityIndex
             | Down::Recall
             | Down::RecallNeverLoaded
             | Down::InstanceRecord
@@ -193,7 +167,6 @@ impl Memory for DownMemory {
             }
             Down::EntityIndex
             | Down::TypeRoster
-            | Down::Vocabulary
             | Down::Recall
             | Down::RecallNeverLoaded
             | Down::InstanceRecord
@@ -227,7 +200,6 @@ impl Memory for DownMemory {
             }),
             Down::EntityIndex
             | Down::TypeRoster
-            | Down::Vocabulary
             | Down::Writes
             | Down::InstanceRecord
             | Down::FieldsOf(_)
@@ -292,7 +264,6 @@ impl Memory for DownMemory {
             }
             Down::EntityIndex
             | Down::TypeRoster
-            | Down::Vocabulary
             | Down::Recall
             | Down::RecallNeverLoaded
             | Down::InstanceRecord

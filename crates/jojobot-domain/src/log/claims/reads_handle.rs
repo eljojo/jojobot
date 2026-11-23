@@ -507,6 +507,14 @@ impl Reads {
         self.at(|state| state.declared_types_shared().as_ref().clone())
     }
 
+    /// **The kinds declared**, each with its origin. An empty list is a State that no
+    /// reconcile has filled with kinds, which a caller must not read as "no kinds".
+    pub async fn declared_kinds(
+        &self,
+    ) -> Result<Vec<(String, crate::memory::types::Origin)>, MemoryError> {
+        self.at(|state| state.declared_kinds())
+    }
+
     /// **The declarations in force, as the State's one shared list.**
     pub async fn declared_types_shared(&self) -> Result<Arc<Vec<DeclaredType>>, MemoryError> {
         self.at(|state| state.declared_types_shared())

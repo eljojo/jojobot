@@ -2542,6 +2542,31 @@ fn replay_events(events: &[Event<ClaimEvent>]) -> State {
     State::replay(events)
 }
 
+/// **Reads serves the kinds the State holds, and refuses through a closed gate.**
+#[tokio::test]
+async fn reads_serves_the_declared_kinds_of_the_state_and_refuses_when_the_gate_is_closed() {
+    use std::sync::{Arc, Mutex};
+    let table: Vec<(String, Origin)> = Vec::new();
+    let held = Arc::new(Mutex::new(replay_events(&reconcile_kinds(
+        &State::default(),
+        &["person", "thing"],
+        &table,
+    ))));
+    let open = crate::log::claims::Reads::new(held.clone(), Arc::new(|| Ok(())));
+    assert_eq!(
+        open.declared_kinds().await.expect("the kinds read"),
+        vec![
+            ("person".to_string(), Origin::Shipped),
+            ("thing".to_string(), Origin::Shipped),
+        ]
+    );
+    let closed = crate::log::claims::Reads::new(
+        held,
+        Arc::new(|| Err(crate::memory::MemoryError::Store("down".into()))),
+    );
+    assert!(closed.declared_kinds().await.is_err());
+}
+
 /// **The kinds a build ships become unbound objects, and a list the State holds
 /// again appends nothing.** The first reconcile also takes the kind table's caller
 /// kinds; a later one never reads the table.

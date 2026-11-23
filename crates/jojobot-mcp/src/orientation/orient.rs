@@ -1105,8 +1105,9 @@ impl Jojobot {
         let mut vocabulary = serde_json::json!({
             "kinds_listed_in": "the `kind` argument of add_entity lists the kinds you can create",
         });
-        match self.memory.declared_kinds().await {
-            Ok(kinds) => {
+        match self.reads.declared_kinds().await {
+            // An empty list is a State whose kinds were never loaded: it is not "no kinds".
+            Ok(kinds) if !kinds.is_empty() => {
                 vocabulary["available"] = serde_json::json!(true);
                 vocabulary["kinds"] = serde_json::json!(kinds.len());
             }
@@ -1114,7 +1115,7 @@ impl Jojobot {
             // could not read the vocabulary says so rather than counting none:
             // "there are no kinds" and "jojobot could not look" are different
             // claims and a caller acts on both.
-            Err(_) => {
+            _ => {
                 vocabulary["available"] = serde_json::json!(false);
                 vocabulary["note"] = serde_json::json!(
                     "the vocabulary is not readable right now, so this is not a claim that \
@@ -2508,14 +2509,26 @@ mod tests {
             "a store that answers counted no kinds, so the case below proves nothing: {read}"
         );
 
+        // The State cannot answer for the second handler: its gate is closed.
         let blind = Jojobot::new(
-            Arc::new(DownMemory(Down::Vocabulary, memory)),
+            Arc::new(DownMemory(Down::Nothing, memory)),
             Arc::new(SpySearch::default()),
             boxes,
             Arc::new(InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
-        );
+        )
+        .with_reads(jojobot_domain::log::claims::Reads::new(
+            reading
+                .reads
+                .claims_lender()
+                .expect("the fake lends a State"),
+            Arc::new(|| {
+                Err(MemoryError::Store(
+                    "the kind vocabulary cannot be read".into(),
+                ))
+            }),
+        ));
         let unread = boot(&blind, "dev").await;
         assert_eq!(
             unread["snapshot"]["vocabulary"]["available"], false,
@@ -2533,6 +2546,39 @@ mod tests {
                 .is_some_and(|note| !note.trim().is_empty()),
             "an unreadable vocabulary came back as a bare marker, so nothing tells a caller \
              this is not a build that ships none: {unread}"
+        );
+    }
+
+    /// **A State whose kinds were never loaded is not a vocabulary of none**: the
+    /// State lists no kinds then, and the boot says it could not read them.
+    #[tokio::test]
+    async fn a_state_that_never_loaded_its_kinds_says_the_vocabulary_is_unreadable() {
+        let unloaded = Jojobot::new(
+            Arc::new(InMemoryMemory::booted()),
+            Arc::new(SpySearch::default()),
+            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            Arc::new(InMemorySessions::new()),
+            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+            crate::harness::seeded_registry(),
+        )
+        .with_reads(jojobot_domain::log::claims::Reads::new(
+            Arc::new(std::sync::Mutex::new(
+                jojobot_domain::log::claims::State::default(),
+            )),
+            Arc::new(|| Ok(())),
+        ));
+        // Anonymous: an empty State knows no bot to boot as.
+        let anonymous: crate::orientation::start_here::OrientArgs =
+            serde_json::from_value(serde_json::json!({})).expect("the arguments of a bare boot");
+        let read = crate::harness::json_of(
+            &unloaded
+                .start_here(rmcp::handler::server::wrapper::Parameters(anonymous))
+                .await
+                .expect("the boot answers"),
+        );
+        assert_eq!(
+            read["snapshot"]["vocabulary"]["available"], false,
+            "a State with no kinds counted a vocabulary of none: {read}"
         );
     }
 

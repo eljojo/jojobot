@@ -428,9 +428,6 @@ pub(crate) enum Down {
     /// The type roster — the one fallible step behind every `answers_type`
     /// argument.
     TypeRoster,
-    /// The kind vocabulary — the read the boot door names the shipped kinds
-    /// from, and the one whose failure must not read as a build shipping none.
-    Vocabulary,
     /// A claim read, the one a guard on the record's own fields depends on
     /// before it lets a retraction or an archive through.
     Recall,
