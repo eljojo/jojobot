@@ -2621,11 +2621,6 @@ impl DoltMemory {
         // such a write and reads as reviewed only if it is not earlier than the
         // keys beside it.
         let moment = self.clock.now().to_string();
-        let emitting = if wrote.is_empty() {
-            None
-        } else {
-            Some(Self::emitting(tx, entity, fact, claim_write, self.journal()).await?)
-        };
         for (key, value) in wrote {
             let ordinal = ordinal::next(
                 tx,
@@ -2652,9 +2647,6 @@ impl DoltMemory {
                 value.is_none(),
             )
             .await?;
-            if let Some(emitting) = &emitting {
-                Self::emit_key_write(tx, emitting, &moment, &key, ordinal, class, &value).await?;
-            }
         }
         Ok(())
     }
@@ -2741,9 +2733,7 @@ impl DoltMemory {
         bot: Option<&EntityId>,
     ) -> Result<i64, MemoryError> {
         Self::write_fact_row(tx, fact).await?;
-        let ordinal = Self::append_fact_write(tx, fact, clock, session, bot).await?;
-        Self::emit_claim_write(tx, fact, ordinal, self.journal()).await?;
-        Ok(ordinal)
+        Self::append_fact_write(tx, fact, clock, session, bot).await
     }
 
     /// **The rows of a claim as it now stands**: the claim, the refs under it and
@@ -3006,6 +2996,7 @@ impl DoltMemory {
 /// **The writes a new record makes: every key it carries.** A capture and a
 /// retraction both land a record whose keys have never been written before, so
 /// each one is the first write of its key on that thing.
+#[cfg(any(test, feature = "testing"))]
 fn written_keys(fact: &Fact) -> Vec<(String, Option<String>)> {
     fact.fields
         .iter()
