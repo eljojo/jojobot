@@ -45,12 +45,17 @@ fn refuse_forged(text: &[&str]) -> Result<(), SessionError> {
 /// since reads back as the new one: the words come back different from the words
 /// sent. A caller that must recognise an entry it wrote compares with this, made
 /// of the two steps [`Mentioning`] takes on a write and on a read.
-pub async fn as_read(memory: &dyn Memory, text: &str) -> Result<String, SessionError> {
+pub async fn as_read(
+    reads: &crate::log::claims::Reads,
+    text: &str,
+) -> Result<String, SessionError> {
     let store = |e: crate::memory::MemoryError| SessionError::Store(e.to_string());
-    let for_write = mention::roster_for(memory, &[text]).await.map_err(store)?;
+    let for_write = mention::roster_for_reads(reads, &[text])
+        .await
+        .map_err(store)?;
     let stored =
         mention::resolved(text, &for_write.known).map_err(|_| SessionError::KindsNeverLoaded)?;
-    let for_read = mention::known_among(memory, &[stored.as_str()])
+    let for_read = mention::known_among_reads(reads, &[stored.as_str()])
         .await
         .map_err(store)?;
     Ok(mention::rendered(&stored, &for_read))

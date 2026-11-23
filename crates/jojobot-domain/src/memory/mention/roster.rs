@@ -214,7 +214,25 @@ pub async fn known_wanted(
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
-    match memory.names(&wanted).await? {
+    known_of(memory.names(&wanted).await?)
+}
+
+/// **[`known_among`] over the claims State**, for a caller that reads through the handle.
+pub async fn known_among_reads(
+    reads: &crate::log::claims::Reads,
+    texts: &[&str],
+) -> Result<Vec<Entity>, crate::memory::MemoryError> {
+    let wanted = wanted_by(texts);
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    known_of(reads.names(&wanted).await?)
+}
+
+fn known_of(
+    names: Option<crate::memory::Names>,
+) -> Result<Vec<Entity>, crate::memory::MemoryError> {
+    match names {
         // **No synthetic member rides along**: a render reads a collection's numbering
         // from its marker, which `known` holds, and a typed address in stored text is
         // marked as the whole listing marks it, whether or not a member holds the number.

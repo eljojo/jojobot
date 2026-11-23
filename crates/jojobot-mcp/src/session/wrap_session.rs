@@ -144,7 +144,7 @@ impl Jojobot {
         // spelled. A read that fails (kinds not loaded, a store error) falls back
         // to the story as sent, and the guard below then compares as it did
         // before this existed.
-        let story_as_read = jojobot_domain::session::mention::as_read(&*self.memory, &story)
+        let story_as_read = jojobot_domain::session::mention::as_read(&self.reads, &story)
             .await
             .unwrap_or_else(|_| story.clone());
         let closing_focus = if focus.is_empty() || display_line(&story) == focus {
