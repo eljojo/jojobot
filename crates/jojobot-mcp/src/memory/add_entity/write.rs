@@ -353,6 +353,10 @@ impl Jojobot {
                     // keeps each in that bag.
                     sets: set_keys,
                     derived,
+                    // **The settings label is the verb's own**: it stays on the claim,
+                    // and the decision does not take it for a key a caller sent.
+                    verb_labels: [jojobot_domain::memory::review::SETTINGS_RECORD.to_string()]
+                        .into(),
                     fields: jojobot_domain::memory::review::settings_fields(fields),
                     // **The session that made it, as a capture records it**: a
                     // claim's first write names the run that wrote it, and a

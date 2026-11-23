@@ -128,6 +128,9 @@ pub struct CaptureRequest {
     pub sets: BTreeSet<String>,
     /// The keys of `fields` that jojobot computed.
     pub derived: BTreeSet<String>,
+    /// The labels a verb put on a record it generated: kept on the claim, and not
+    /// keys a caller sent.
+    pub verb_labels: BTreeSet<String>,
     /// The claim this one is derived from: a spelling, a `#`, a label.
     pub derived_from: Option<String>,
     /// Spend the one-record reserve over a full ceiling.
@@ -400,7 +403,13 @@ pub fn prepare(
         }
     }
     if request.route == Route::Verb
-        && let Some(key) = server_written_key(request.fields.keys(), &request.derived)
+        && let Some(key) = server_written_key(
+            request
+                .fields
+                .keys()
+                .filter(|key| !request.verb_labels.contains(*key)),
+            &request.derived,
+        )
     {
         return Err(Refusal::ServerWritten { key });
     }

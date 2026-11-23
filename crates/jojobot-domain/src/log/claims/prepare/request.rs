@@ -58,6 +58,7 @@ impl CaptureRequest {
             fields: fact.fields.clone(),
             sets: fact.sets.clone(),
             derived: fact.derived.clone(),
+            verb_labels: fact.verb_labels.clone(),
             derived_from: fact.derived_from.as_ref().map(ToString::to_string),
             borrow: fact.borrow,
             drop: fact

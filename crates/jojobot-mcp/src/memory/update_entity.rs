@@ -450,6 +450,14 @@ impl Jojobot {
                 let first = jojobot_domain::memory::NewFact {
                     sets: set_keys,
                     derived,
+                    // **The settings label and the review mark are the verb's own**:
+                    // they stay on the claim, and the decision does not take them
+                    // for keys a caller sent.
+                    verb_labels: [
+                        jojobot_domain::memory::review::SETTINGS_RECORD.to_string(),
+                        jojobot_domain::memory::review::REVIEW_MARK.to_string(),
+                    ]
+                    .into(),
                     fields: jojobot_domain::memory::review::settings_fields(fields),
                     session: Some(caller.sid.as_str().to_string()),
                     ..jojobot_domain::memory::NewFact::about(

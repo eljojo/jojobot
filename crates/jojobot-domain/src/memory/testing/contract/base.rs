@@ -632,6 +632,7 @@ pub async fn preserves_all_fields<M: Memory>(store: &M) {
         written_by_bot: None,
         sets: Default::default(),
         derived: Default::default(),
+        verb_labels: Default::default(),
         also_written: Vec::new(),
         must_override: None,
         must_day: None,

@@ -3733,8 +3733,12 @@ impl Memory for InMemoryMemory {
                     return Err(refused);
                 }
                 if !by_the_engine
-                    && let Some(key) =
-                        crate::log::claims::server_written_key(fact.fields.keys(), &fact.derived)
+                    && let Some(key) = crate::log::claims::server_written_key(
+                        fact.fields
+                            .keys()
+                            .filter(|key| !fact.verb_labels.contains(*key)),
+                        &fact.derived,
+                    )
                 {
                     return Err(crate::log::claims::server_written_error(&key));
                 }

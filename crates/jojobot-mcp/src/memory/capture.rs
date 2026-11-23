@@ -1737,6 +1737,8 @@ impl Jojobot {
             written_by_bot: actor.bot().cloned(),
             sets: set_keys,
             derived,
+            // A caller's capture carries no label of the verb's own.
+            verb_labels: Default::default(),
             also_written: Vec::new(),
             must_override: None,
             // **The run's day, not the day the claim is filed under**: a rule's

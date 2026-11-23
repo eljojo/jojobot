@@ -4611,6 +4611,11 @@ pub struct NewFact {
     /// **The keys of [`NewFact::fields`] that jojobot computed** — see
     /// [`FactPatch::derived`].
     pub derived: std::collections::BTreeSet<String>,
+    /// **The keys of [`NewFact::fields`] that are labels a verb put on a record it
+    /// generated itself** (a settings record, a review mark). They stay on the
+    /// claim and never reach the thing, as `derived` keys do, and a decision on
+    /// the verb route does not take them for keys a caller sent.
+    pub verb_labels: std::collections::BTreeSet<String>,
     /// **Records the engine writes in the same act as this one, about the same
     /// thing** — the records of its own that a new thing is born with. Only the
     /// creation that writes a first claim honours it
@@ -4659,6 +4664,7 @@ impl NewFact {
             session: None,
             sets: std::collections::BTreeSet::new(),
             derived: std::collections::BTreeSet::new(),
+            verb_labels: std::collections::BTreeSet::new(),
             also_written: Vec::new(),
             must_override: None,
             must_day: None,

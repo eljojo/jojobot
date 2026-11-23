@@ -163,6 +163,7 @@ pub(super) fn request(subject: &str) -> CaptureRequest {
         fields: BTreeMap::new(),
         sets: BTreeSet::new(),
         derived: BTreeSet::new(),
+        verb_labels: BTreeSet::new(),
         derived_from: None,
         borrow: false,
         drop: None,
