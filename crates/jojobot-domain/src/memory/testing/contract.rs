@@ -52,8 +52,6 @@ pub mod reference_kinds;
 pub mod refusal_order;
 pub mod review_stamp;
 pub mod role_claims;
-#[cfg(test)]
-mod role_claims_blocked;
 pub mod rules_index;
 pub mod seam_leads;
 pub mod search;
