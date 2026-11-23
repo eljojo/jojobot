@@ -550,3 +550,39 @@ fn bookkeeping_patch_keeps_engine_and_ordinary_record_edits() {
         .is_ok()
     );
 }
+
+/// **An edit of a claim of a thing in a merge loop is refused, and an edit outside the
+/// loop lands.** The damage is a person's to repair, as a capture to the thing is told
+/// (rule 130: a refusal that lives in one verb only is a hole).
+#[test]
+fn an_edit_of_a_claim_of_a_thing_in_a_merge_loop_is_refused() {
+    let mut state = world();
+    for event in thing("thing:beta") {
+        super::super::tests::apply(&mut state, &event);
+    }
+    let merge = |folded: &str, survivor: &str| ClaimEvent::ObjectsMerged {
+        folded: object(folded),
+        survivor: object(survivor),
+        records: Vec::new(),
+        writes: Vec::new(),
+    };
+    super::super::tests::apply(&mut state, &merge("thing:alpha", "thing:beta"));
+    super::super::tests::apply(&mut state, &merge("thing:beta", "thing:alpha"));
+    let edit = || FactPatch {
+        content: Some("edited".into()),
+        ..FactPatch::default()
+    };
+    let refused = prepare_patch(&state, &[], &request("thing:alpha#f3", edit()));
+    assert!(
+        matches!(
+            &refused,
+            Err(Refusal::Invalid(MemoryError::StoredDamage { .. }))
+        ),
+        "an edit of a claim in the loop: {refused:?}"
+    );
+    let outside = prepare_patch(&world(), &[], &request("thing:alpha#f3", edit()));
+    assert!(
+        outside.is_ok(),
+        "the same edit without the loop lands: {outside:?}"
+    );
+}

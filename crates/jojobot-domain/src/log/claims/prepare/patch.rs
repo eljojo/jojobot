@@ -244,6 +244,9 @@ pub(super) fn prepare_patch_by(
         .record(&record_id)
         .ok_or_else(|| Refusal::UnknownSourceClaim(request.address.clone()))?;
     let home = state.survivor(&held.claim.home).clone();
+    if let Some(refused) = super::refuses_a_merge_loop(state, &home) {
+        return Err(refused);
+    }
     let handle = state
         .handle_of(&home)
         .ok_or_else(|| Refusal::UnknownSourceHome(request.address.clone()))?;
