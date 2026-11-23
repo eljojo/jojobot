@@ -344,8 +344,9 @@ pub(crate) async fn request_of_fact(
     .await
 }
 
-/// **Decide the capture of `fact` with the job its call carries.** Only called with
-/// a job: `Memory::capture` sends a call with none to the old route until 9.3.8.
+/// **Decide the capture of `fact` with the job its call carries.** A call that
+/// carries none is decided under the job `DoltMemory::jobless_for` builds, so every
+/// capture is decided here and no claim row is written for it.
 pub(crate) async fn admit_fact(
     seam: &Arc<Seam>,
     fact: &NewFact,
