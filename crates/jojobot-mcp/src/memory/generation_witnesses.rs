@@ -54,7 +54,7 @@ async fn a_request_otto_manages(jojobot: &Jojobot) {
 async fn generation_of(jojobot: &Jojobot, request: &str) -> String {
     // A request not yet made has no fields to read, and no generation.
     jojobot
-        .memory
+        .reads
         .fields(&EntityId::person(request))
         .await
         .ok()
@@ -215,7 +215,7 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
     first.expect("the first merge answers");
     second.expect("the second merge answers");
     let written: Vec<String> = jojobot
-        .memory
+        .reads
         .history(&EntityId::person(REQUEST), "generation")
         .await
         .expect("the history reads")
@@ -284,7 +284,7 @@ async fn taking_back_a_claim_through_its_merged_away_address_carries_the_next_ge
         .await
         .expect("the retraction answers");
     let fields = jojobot
-        .memory
+        .reads
         .fields(&EntityId::person(REQUEST))
         .await
         .expect("readable");
@@ -316,7 +316,7 @@ async fn editing_a_claim_through_its_merged_away_address_carries_the_next_genera
         .await
         .expect("the edit answers");
     let fields = jojobot
-        .memory
+        .reads
         .fields(&EntityId::person(REQUEST))
         .await
         .expect("readable");
@@ -351,7 +351,7 @@ async fn taking_back_a_spec_claim_writes_one_generation_claim() {
     let address = claim["address"].as_str().expect("an address").to_string();
     let writes = || async {
         jojobot
-            .memory
+            .reads
             .history(&EntityId::person(REQUEST), "generation")
             .await
             .expect("the history reads")

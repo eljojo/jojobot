@@ -22,7 +22,7 @@ async fn sealed_batch_a_store_error_keeps_the_original_due_moment() {
     let due = |memory: Arc<jojobot_domain::memory::testing::InMemoryMemory>| {
         let list = list.clone();
         async move {
-            memory
+            jojobot_domain::memory::testing::reads_of(&*memory)
                 .fields(&list)
                 .await
                 .expect("the fields read")
@@ -83,7 +83,7 @@ async fn sealed_batch_a_refused_item_keeps_the_original_due_moment() {
     let due = |memory: Arc<jojobot_domain::memory::testing::InMemoryMemory>| {
         let list = list.clone();
         async move {
-            memory
+            jojobot_domain::memory::testing::reads_of(&*memory)
                 .fields(&list)
                 .await
                 .expect("the fields read")

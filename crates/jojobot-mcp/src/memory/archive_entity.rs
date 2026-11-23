@@ -243,7 +243,7 @@ impl Jojobot {
             at: landed.get("archived_at")?.as_str()?.parse().ok()?,
         };
         let entity = self
-            .memory
+            .reads
             .list_entities(None)
             .await
             .ok()?

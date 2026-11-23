@@ -346,7 +346,7 @@ impl Jojobot {
             .and_then(Value::as_str)
             .ok_or(LEGACY_RECEIPT_REPAIR)?;
         let entity = self
-            .memory
+            .reads
             .list_entities(None)
             .await
             .ok()
@@ -367,7 +367,7 @@ impl Jojobot {
         &self,
         id: &jojobot_domain::memory::EntityId,
     ) -> Option<jojobot_domain::memory::Entity> {
-        self.memory
+        self.reads
             .list_entities(None)
             .await
             .ok()?

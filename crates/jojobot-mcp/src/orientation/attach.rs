@@ -2761,7 +2761,7 @@ mod tests {
             "a wrap code sweeps nothing: {opened}"
         );
         let fields = jojobot
-            .memory
+            .reads
             .fields(&EntityId("bot:gamma".into()))
             .await
             .expect("fields ok");

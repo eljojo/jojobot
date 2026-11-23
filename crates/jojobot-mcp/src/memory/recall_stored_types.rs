@@ -13,7 +13,6 @@ use std::sync::Arc;
 use super::RecallArgs;
 use crate::Jojobot;
 use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-use jojobot_domain::memory::Memory;
 use jojobot_domain::memory::search::Hit;
 use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
@@ -56,7 +55,7 @@ async fn a_stored_type_with_a_describing_key_answers_recall_by_type() {
             }))
             .await
             .expect("capture ok");
-        let tau = memory
+        let tau = jojobot_domain::memory::testing::reads_of(&*memory)
             .list_entities(None)
             .await
             .expect("list ok")

@@ -27,7 +27,7 @@ impl Jojobot {
             return None;
         }
         let held = self
-            .memory
+            .reads
             .recall(&written.subject)
             .await
             .inspect_err(|error| {

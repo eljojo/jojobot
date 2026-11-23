@@ -1389,7 +1389,7 @@ mod tests {
         // above is claiming.
         assert!(
             !jojobot
-                .memory
+                .reads
                 .list_entities(None)
                 .await
                 .expect("list ok")
@@ -1399,7 +1399,7 @@ mod tests {
         );
         assert!(
             jojobot
-                .memory
+                .reads
                 .recall(&EntityId("person:alpha".into()))
                 .await
                 .expect("recall ok")

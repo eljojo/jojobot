@@ -205,7 +205,7 @@ impl Jojobot {
             return None;
         }
         let manager = self
-            .memory
+            .reads
             .fields(&asking.bot)
             .await
             .ok()
