@@ -1006,3 +1006,67 @@ fn a_duplicates_thought_written_by_another_bots_run_takes_no_seat_in_the_survivo
         other => panic!("a thought of no known writer counts and fills the room: {other:?}"),
     }
 }
+
+/// An object of any kind, and the address it answers to.
+fn of_kind(kind: &str, slug: &str) -> Vec<ClaimEvent> {
+    let id = format!("{kind}:{slug}");
+    vec![
+        ClaimEvent::ObjectCreated {
+            object: object(&id),
+            body: body(kind, &id),
+        },
+        ClaimEvent::AddressBound {
+            object: object(&id),
+            address: id,
+        },
+    ]
+}
+
+fn folding(state: &State, folded: &str, survivor: &str) -> Result<super::MergePlan, Declined> {
+    prepare_merge(
+        state,
+        &[],
+        &MergeRequest {
+            folded: EntityId(folded.into()),
+            survivor: EntityId(survivor.into()),
+            reason: None,
+            day: date(2026, 10, 4),
+            caller: EntityId("bot:alpha".into()),
+            runs: Default::default(),
+        },
+    )
+}
+
+/// **A merge names a side that does not exist, folds a thing into itself, or folds a
+/// document into a thing: each is refused by the decision, with nothing planned.**
+#[test]
+fn a_merge_is_refused_for_a_missing_side_for_itself_and_for_a_document_against_a_thing() {
+    crate::memory::kinds::load_shipped();
+    let state = replay(
+        &[
+            of_kind("thing", "alpha"),
+            of_kind("thing", "beta"),
+            of_kind("document", "alpha"),
+        ]
+        .concat(),
+    );
+    match refused(folding(&state, "thing:alpha", "thing:gamma")) {
+        MemoryError::UnknownEntity { attempted, .. } => assert_eq!(attempted, "thing:gamma"),
+        other => panic!("a missing side is an unknown entity: {other:?}"),
+    }
+    assert!(
+        matches!(
+            refused(folding(&state, "thing:alpha", "thing:alpha")),
+            MemoryError::NothingToMerge { .. }
+        ),
+        "a thing folded into itself is nothing to merge"
+    );
+    assert!(
+        matches!(
+            refused(folding(&state, "thing:beta", "document:alpha")),
+            MemoryError::DocumentMergedWithAThing { .. }
+        ),
+        "a document is not folded into a thing"
+    );
+    folding(&state, "thing:alpha", "thing:beta").expect("the control: two things merge");
+}
