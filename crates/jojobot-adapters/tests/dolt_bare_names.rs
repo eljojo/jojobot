@@ -1,5 +1,6 @@
 //! **A bare name under a reference key is refused at the write**, on the real
-//! store: no link row is written for it, on a capture or on an edit.
+//! store: no link is made for it, on a capture or on an edit. The links are read
+//! from the claims State.
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
@@ -9,30 +10,18 @@ use jojobot_domain::memory::Memory;
 use jojobot_domain::memory::types::{DeclaredType, Field};
 use jojobot_domain::memory::{FactPatch, MemoryError, NewEntity, NewFact};
 
-async fn badge_of(pool: &sqlx::MySqlPool, handle: &str) -> String {
-    sqlx::query_scalar::<_, Option<String>>("SELECT badge FROM entity WHERE id = ?")
-        .bind(handle)
-        .fetch_one(pool)
-        .await
-        .expect("the entity row is readable")
-        .expect("a created entity is given a badge")
-}
-
-async fn link_rows(pool: &sqlx::MySqlPool) -> Vec<(String, String, i64, String)> {
-    sqlx::query_as("SELECT entity, `key`, ordinal, target FROM field_link ORDER BY 1, 2, 3, 4")
-        .fetch_all(pool)
-        .await
-        .expect("the link table reads")
-}
+#[path = "support/state_links.rs"]
+#[allow(dead_code)]
+mod state_links;
 
 #[tokio::test]
 async fn a_bare_line_name_is_refused_without_a_dangling_link() {
     let pool = shared_database("bare_line_name").await.expect("database");
     migrate::run(&pool).await.expect("schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = begun.reads.clone();
+    let memory = begun.into_folded();
     memory
         .declare_type(
             DeclaredType::new(
@@ -63,10 +52,6 @@ async fn a_bare_line_name_is_refused_without_a_dangling_link() {
         fact
     };
     let result = memory.capture(line("dev7")).await;
-    eprintln!(
-        "bare capture: {result:?}; link rows: {:?}",
-        link_rows(&pool).await
-    );
     let refused = result.expect_err("a bare name needs a full handle");
     assert!(
         matches!(&refused, MemoryError::InvalidFact(_)),
@@ -87,19 +72,14 @@ async fn a_bare_line_name_is_refused_without_a_dangling_link() {
         .expect("capture")
         .written()
         .expect("the handle lands");
-    let badge = badge_of(&pool, work.as_str()).await;
-    let bot_badge = badge_of(&pool, bot.as_str()).await;
-    let values: Vec<String> = sqlx::query_scalar(
-        "SELECT value FROM field_write WHERE entity = ? AND `key` = 'line' ORDER BY ordinal",
-    )
-    .bind(&badge)
-    .fetch_all(&pool)
-    .await
-    .expect("writes");
-    assert_eq!(values, vec![format!("@#{bot_badge}")]);
     assert_eq!(
-        link_rows(&pool).await,
-        vec![(badge, "line".into(), 1, bot_badge)]
+        memory.fields(&work).await.expect("fields")["line"],
+        bot.as_str()
+    );
+    assert_eq!(
+        state_links::links_from(&reads, &work, &[&bot]),
+        vec![bot.clone()],
+        "the handle that landed links its bot"
     );
 }
 
@@ -108,9 +88,9 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
     let pool = shared_database("bare_line_update").await.expect("database");
     migrate::run(&pool).await.expect("schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = begun.reads.clone();
+    let memory = begun.into_folded();
     memory
         .declare_type(
             DeclaredType::new(
@@ -145,7 +125,7 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
         .written()
         .expect("the initial handle lands");
     let before = memory.recall(&work).await.expect("records");
-    let links_before = link_rows(&pool).await;
+    let links_before = state_links::links_from(&reads, &work, &[&first, &next]);
     let patch = |value: &str| FactPatch {
         fields: [("line".into(), value.into())].into_iter().collect(),
         sets: ["line".into()].into_iter().collect(),
@@ -158,10 +138,6 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
             &EntityId("bot:sigma".into()),
         )
         .await;
-    eprintln!(
-        "bare update: {result:?}; link rows: {:?}",
-        link_rows(&pool).await
-    );
     let refused = result.expect_err("an edit needs a full handle too");
     assert!(
         matches!(&refused, MemoryError::InvalidFact(_)),
@@ -176,7 +152,11 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
         "{refused}"
     );
     assert_eq!(memory.recall(&work).await.expect("records"), before);
-    assert_eq!(link_rows(&pool).await, links_before);
+    assert_eq!(
+        state_links::links_from(&reads, &work, &[&first, &next]),
+        links_before,
+        "the refused edit made no link"
+    );
     let edited = memory
         .update_fact(
             &captured.address(),
@@ -192,25 +172,9 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
         memory.fields(&work).await.expect("fields")["line"],
         next.as_str()
     );
-    let badge = badge_of(&pool, work.as_str()).await;
-    let first_badge = badge_of(&pool, first.as_str()).await;
-    let next_badge = badge_of(&pool, next.as_str()).await;
-    let values: Vec<String> = sqlx::query_scalar(
-        "SELECT value FROM field_write WHERE entity = ? AND `key` = 'line' ORDER BY ordinal",
-    )
-    .bind(&badge)
-    .fetch_all(&pool)
-    .await
-    .expect("writes");
     assert_eq!(
-        values,
-        vec![format!("@#{first_badge}"), format!("@#{next_badge}")]
-    );
-    assert_eq!(
-        link_rows(&pool).await,
-        vec![
-            (badge.clone(), "line".into(), 1, first_badge),
-            (badge, "line".into(), 2, next_badge)
-        ]
+        state_links::links_from(&reads, &work, &[&first, &next]),
+        vec![next.clone()],
+        "the corrected handle links its bot and the replaced one no longer does"
     );
 }
