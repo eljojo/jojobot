@@ -217,3 +217,290 @@ impl Writes {
         self.submit.reclaim_kind(token).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! **One case per write verb, through the handle**, over the fake store. Each writes
+    //! through [`Writes`] and reads what it wrote through [`Reads`](super::super::Reads),
+    //! so a verb that did not reach the write path leaves the read empty.
+
+    use super::*;
+    use crate::memory::testing::{InMemoryMemory, reads_of};
+    use crate::memory::{EntityKind, FactStatus};
+
+    fn day() -> Date {
+        jiff::civil::date(2026, 9, 1)
+    }
+
+    fn a_store() -> (Writes, Arc<InMemoryMemory>) {
+        let store = Arc::new(InMemoryMemory::booted());
+        (Writes::over(store.clone()), store)
+    }
+
+    fn id(handle: &str) -> EntityId {
+        EntityId(handle.to_string())
+    }
+
+    async fn with_a_person(writes: &Writes, handle: &str, name: &str) -> EntityId {
+        let person = id(handle);
+        writes
+            .add_entity(NewEntity::new(person.clone(), name, "test"))
+            .await
+            .expect("add")
+            .written()
+            .expect("an empty board blocks nothing");
+        person
+    }
+
+    #[tokio::test]
+    async fn add_entity_lands_a_thing_the_reads_serve() {
+        let (writes, store) = a_store();
+        let homer = with_a_person(&writes, "person:homer", "Homer").await;
+        let listed = reads_of(store.as_ref())
+            .list_entities(Some(EntityKind::PERSON))
+            .await
+            .expect("list");
+        assert!(listed.iter().any(|entity| entity.id == homer), "{listed:?}");
+    }
+
+    #[tokio::test]
+    async fn add_entity_with_first_claim_lands_the_thing_and_its_claim() {
+        let (writes, store) = a_store();
+        let homer = id("person:homer");
+        writes
+            .add_entity_with_first_claim(
+                NewEntity::new(homer.clone(), "Homer", "test"),
+                NewFact::about(homer.clone(), "keeps bees", day()),
+            )
+            .await
+            .expect("add")
+            .written()
+            .expect("an empty board blocks nothing");
+        let held = reads_of(store.as_ref())
+            .recall(&homer)
+            .await
+            .expect("recall");
+        assert!(
+            held.iter().any(|fact| fact.content == "keeps bees"),
+            "{held:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn capture_and_capture_many_land_claims_the_reads_serve() {
+        let (writes, store) = a_store();
+        let homer = with_a_person(&writes, "person:homer", "Homer").await;
+        writes
+            .capture(NewFact::about(homer.clone(), "keeps bees", day()))
+            .await
+            .expect("capture")
+            .written()
+            .expect("not blocked");
+        writes
+            .capture_many(
+                vec![
+                    NewFact::about(homer.clone(), "brews beer", day()),
+                    NewFact::about(homer.clone(), "plays chess", day()),
+                ],
+                Default::default(),
+            )
+            .await
+            .expect("capture_many")
+            .written()
+            .expect("not blocked");
+        let held = reads_of(store.as_ref())
+            .recall(&homer)
+            .await
+            .expect("recall");
+        for what in ["keeps bees", "brews beer", "plays chess"] {
+            assert!(
+                held.iter().any(|fact| fact.content == what),
+                "{what}: {held:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn update_fact_and_retract_change_the_claim_the_reads_serve() {
+        let (writes, store) = a_store();
+        let homer = with_a_person(&writes, "person:homer", "Homer").await;
+        let claim = writes
+            .capture(NewFact::about(homer.clone(), "keeps bees", day()))
+            .await
+            .expect("capture")
+            .written()
+            .expect("not blocked");
+        let edited = writes
+            .update_fact(
+                &claim.address(),
+                FactPatch {
+                    content: Some("keeps goats".into()),
+                    ..Default::default()
+                },
+                &homer,
+            )
+            .await
+            .expect("update")
+            .written()
+            .expect("not blocked");
+        assert_eq!(edited.content, "keeps goats");
+
+        writes
+            .retract(&claim.address(), Some("a mistake"), day(), &homer, None)
+            .await
+            .expect("retract");
+        let held = reads_of(store.as_ref())
+            .recall(&homer)
+            .await
+            .expect("recall");
+        assert!(
+            held.iter()
+                .filter(|fact| fact.address() == claim.address())
+                .all(|fact| fact.status == FactStatus::Archived),
+            "{held:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn update_entity_renames_a_thing_the_reads_serve() {
+        let (writes, store) = a_store();
+        let homer = with_a_person(&writes, "person:homer", "Homer").await;
+        writes
+            .update_entity(
+                &homer,
+                EntityPatch {
+                    name: Some("Homer Jay".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("update")
+            .written()
+            .expect("not blocked");
+        let listed = reads_of(store.as_ref())
+            .list_entities(Some(EntityKind::PERSON))
+            .await
+            .expect("list");
+        assert!(
+            listed
+                .iter()
+                .any(|entity| entity.id == homer && entity.name == "Homer Jay"),
+            "{listed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn archive_entity_and_restore_entity_move_a_thing_out_and_back() {
+        let (writes, store) = a_store();
+        let homer = with_a_person(&writes, "person:homer", "Homer").await;
+        writes
+            .archive_entity(&homer, "no longer here", None)
+            .await
+            .expect("archive");
+        let reads = reads_of(store.as_ref());
+        let listed = reads
+            .list_entities(Some(EntityKind::PERSON))
+            .await
+            .expect("list");
+        assert!(
+            listed
+                .iter()
+                .find(|entity| entity.id == homer)
+                .is_none_or(|e| e.archived.is_some()),
+            "{listed:?}"
+        );
+        writes
+            .restore_entity(&homer, None, None)
+            .await
+            .expect("restore");
+        let listed = reads
+            .list_entities(Some(EntityKind::PERSON))
+            .await
+            .expect("list");
+        assert!(
+            listed
+                .iter()
+                .any(|entity| entity.id == homer && entity.archived.is_none()),
+            "{listed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn rename_entity_moves_a_thing_to_its_new_handle() {
+        let (writes, store) = a_store();
+        let homer = with_a_person(&writes, "person:homer", "Homer").await;
+        let marge = id("person:marge");
+        writes
+            .rename_entity(&homer, &marge, None, day(), Default::default(), None)
+            .await
+            .expect("rename")
+            .written()
+            .expect("not blocked");
+        let listed = reads_of(store.as_ref())
+            .list_entities(Some(EntityKind::PERSON))
+            .await
+            .expect("list");
+        assert!(listed.iter().any(|entity| entity.id == marge), "{listed:?}");
+    }
+
+    #[tokio::test]
+    async fn merge_folds_one_thing_into_another() {
+        let (writes, store) = a_store();
+        let homer = with_a_person(&writes, "person:homer", "Homer").await;
+        let apu = with_a_person(&writes, "person:apu", "Apu").await;
+        let merged = writes
+            .merge(&apu, &homer, Some("filed twice"), day(), &homer, None)
+            .await
+            .expect("merge");
+        assert_eq!(merged.survivor.id, homer);
+        let listed = reads_of(store.as_ref())
+            .list_entities(Some(EntityKind::PERSON))
+            .await
+            .expect("list");
+        assert!(
+            listed
+                .iter()
+                .any(|entity| entity.id == apu && entity.merged_into.is_some()),
+            "{listed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn set_prose_writes_the_page_the_reads_serve() {
+        let (writes, store) = a_store();
+        let homer = with_a_person(&writes, "person:homer", "Homer").await;
+        writes
+            .set_prose(&homer, "Homer keeps bees.", None)
+            .await
+            .expect("set_prose");
+        let page = reads_of(store.as_ref())
+            .scan_entity(&homer)
+            .await
+            .expect("scan")
+            .expect("a document");
+        assert!(page.prose.contains("keeps bees"), "{}", page.prose);
+    }
+
+    #[tokio::test]
+    async fn declare_type_keeps_a_type_the_reads_serve() {
+        let (writes, store) = a_store();
+        let declared = writes
+            .declare_type(
+                types::DeclaredType::new(
+                    "pledge",
+                    vec![types::Field::new("witness", types::ValueType::Text)],
+                ),
+                None,
+            )
+            .await
+            .expect("declare");
+        let held = reads_of(store.as_ref())
+            .declared_types()
+            .await
+            .expect("types");
+        assert!(
+            held.iter().any(|held| held.name == declared.name),
+            "{held:?}"
+        );
+    }
+}
