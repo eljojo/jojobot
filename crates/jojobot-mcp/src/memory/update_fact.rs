@@ -1067,7 +1067,7 @@ impl Jojobot {
                 std::sync::Arc::clone(&reads),
             ),
             super::must_override::update_fact_lifting(
-                &*self.memory,
+                &self.writes,
                 &self.reads,
                 &address,
                 patch,

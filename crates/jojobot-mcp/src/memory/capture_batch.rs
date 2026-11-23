@@ -546,7 +546,7 @@ impl Jojobot {
                 let work = jojobot_domain::log::claims::job::within(
                     job,
                     super::must_override::capture_many_lifting(
-                        &*self.memory,
+                        &self.writes,
                         &self.reads,
                         facts,
                         Default::default(),
@@ -837,8 +837,9 @@ mod tests {
         let breaking = entry("breaks the rule", &[]);
         let meeting = entry("meets the rule", &[("a", "carried")]);
 
+        let writes = jojobot_domain::log::claims::Writes::over(Arc::new(store));
         let refused = super::super::must_override::capture_many_lifting(
-            &store,
+            &writes,
             &healthy.reads,
             vec![breaking.clone(), meeting.clone()],
             Default::default(),
@@ -852,7 +853,7 @@ mod tests {
         );
 
         let landed = super::super::must_override::capture_many_lifting(
-            &store,
+            &writes,
             &healthy.reads,
             vec![breaking, meeting],
             Default::default(),
@@ -906,8 +907,9 @@ mod tests {
         let fails_both = entry("fails both rules", &[]);
         let fails_the_second = entry("fails the second rule", &[("a", "carried")]);
 
+        let writes = jojobot_domain::log::claims::Writes::over(Arc::new(store));
         let landed = super::super::must_override::capture_many_lifting(
-            &store,
+            &writes,
             &healthy.reads,
             vec![fails_both, fails_the_second],
             Default::default(),

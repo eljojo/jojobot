@@ -14,9 +14,9 @@
 //! only checks what a caller sent and asks the store again with the written
 //! reason, so a call that carries no override is one store call as before.
 
-use jojobot_domain::log::claims::Reads;
+use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::memory::{
-    EntityId, Fact, FactAddress, FactPatch, Guarded, Memory, MemoryError, NewFact, must,
+    EntityId, Fact, FactAddress, FactPatch, Guarded, MemoryError, NewFact, must,
 };
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
@@ -61,13 +61,13 @@ async fn lifting(
 /// **`capture`, asking again with the token and the written reason when the first
 /// answer is a `must` refusal the call's token answers for.**
 pub(crate) async fn capture_lifting(
-    memory: &dyn Memory,
+    writes: &Writes,
     reads: &Reads,
     new: NewFact,
     token: Option<&str>,
     reason: Option<&str>,
 ) -> Result<Guarded<Fact>, MemoryError> {
-    let first = memory.capture(new.clone()).await;
+    let first = writes.capture(new.clone()).await;
     let Err(refused) = &first else {
         return first;
     };
@@ -77,7 +77,7 @@ pub(crate) async fn capture_lifting(
     let mut again = new;
     again.must_override = Some(insisting);
     again.fields.insert(MUST_OVERRIDDEN.to_string(), label);
-    memory.capture(again).await
+    writes.capture(again).await
 }
 
 /// **`capture_many`, asking again with the token and the written reason** when the first
@@ -90,14 +90,14 @@ pub(crate) async fn capture_lifting(
 /// that entry fails, and its verdict names what was lifted. A reader of a claim is told of
 /// an override only when it lifted something.
 pub(crate) async fn capture_many_lifting(
-    memory: &dyn Memory,
+    writes: &Writes,
     reads: &Reads,
     facts: Vec<NewFact>,
     continuation_of: std::collections::BTreeMap<usize, usize>,
     token: Option<&str>,
     reason: Option<&str>,
 ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
-    let first = memory
+    let first = writes
         .capture_many(facts.clone(), continuation_of.clone())
         .await;
     let Err(refused) = &first else {
@@ -118,7 +118,7 @@ pub(crate) async fn capture_many_lifting(
             fact
         })
         .collect();
-    memory.capture_many(again, continuation_of).await
+    writes.capture_many(again, continuation_of).await
 }
 
 /// **Whether the override lifted something for a claim**, by the judge the stores use and as
@@ -148,7 +148,7 @@ fn lifted(
 /// [`capture_lifting`].
 ///
 pub(crate) async fn update_fact_lifting(
-    memory: &dyn Memory,
+    writes: &Writes,
     reads: &Reads,
     address: &FactAddress,
     patch: FactPatch,
@@ -156,7 +156,7 @@ pub(crate) async fn update_fact_lifting(
     token: Option<&str>,
     reason: Option<&str>,
 ) -> Result<Guarded<Fact>, MemoryError> {
-    let write = |patch: FactPatch| memory.update_fact(address, patch, caller);
+    let write = |patch: FactPatch| writes.update_fact(address, patch, caller);
     let first = write(patch.clone()).await;
     let Err(refused) = &first else {
         return first;
