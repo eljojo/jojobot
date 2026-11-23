@@ -190,6 +190,12 @@ pub struct Jojobot {
     /// is every case's State; the binary hands in the one its writer keeps, behind
     /// the gate that says when the fold may answer, through [`Jojobot::with_reads`].
     reads: jojobot_domain::log::claims::Reads,
+    /// **The writes of memory, through one handle.** A write verb asks this and not the
+    /// port. [`Jojobot::carrying`] holds the handle over the port, which is every case's write
+    /// path; the binary hands in the one it built, through [`Jojobot::with_writes`].
+    // TEMPORARY(9.3.5): read when the write verbs move onto the handle (step 5b).
+    #[allow(dead_code)]
+    writes: jojobot_domain::log::claims::Writes,
     /// The retrieval port — the search projection over the same store. Injected
     /// separately because it is a different port, not a second store: in
     /// production both are the one indexed adapter.
@@ -424,6 +430,7 @@ impl Jojobot {
             grading: false,
             tool_router: Self::tool_router(),
             reads: lent_reads(memory.clone()),
+            writes: jojobot_domain::log::claims::Writes::over(memory.clone()),
             memory,
             search,
             mailboxes,
@@ -485,6 +492,13 @@ impl Jojobot {
     #[must_use]
     pub fn with_reads(self, reads: jojobot_domain::log::claims::Reads) -> Self {
         Self { reads, ..self }
+    }
+
+    /// **The same handler, writing memory through `writes`.** The binary hands in the
+    /// handle it built where it builds the reads.
+    #[must_use]
+    pub fn with_writes(self, writes: jojobot_domain::log::claims::Writes) -> Self {
+        Self { writes, ..self }
     }
 
     /// **The same handler, keeping request ids in `requests`.** The store that
