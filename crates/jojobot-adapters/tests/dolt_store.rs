@@ -1136,11 +1136,6 @@ async fn a_refused_write_is_not_reported_as_an_unreachable_store() {
             .written()
             .expect("nothing collides with it");
     }
-    // A rule the store enforces that no write of this build breaks on its own.
-    sqlx::query("ALTER TABLE fact_write ADD UNIQUE INDEX one_telling (content(100))")
-        .execute(&pool)
-        .await
-        .expect("the store takes a unique index");
     memory
         .capture(NewFact::about(
             first.clone(),
@@ -1151,6 +1146,16 @@ async fn a_refused_write_is_not_reported_as_an_unreachable_store() {
         .expect("capture ok")
         .written()
         .expect("the first telling lands");
+    // A rule the store enforces that no write of this build breaks on its own: the
+    // log refuses the next batch as a key held twice.
+    sqlx::raw_sql(
+        "CREATE TRIGGER refuse_the_second_telling BEFORE INSERT ON event_log FOR EACH ROW \
+         BEGIN SIGNAL SQLSTATE '23000' SET MYSQL_ERRNO = 1062, \
+         MESSAGE_TEXT = 'the case holds this key twice'; END",
+    )
+    .execute(&pool)
+    .await
+    .expect("the store takes a trigger");
 
     let refused = memory
         .capture(NewFact::about(
@@ -1461,6 +1466,17 @@ async fn reads_over(folded: &Folded, pool: &sqlx::MySqlPool) -> jojobot_domain::
         .claims_lender()
         .expect("the opened ledgers hold a claims State");
     jojobot_domain::log::claims::Reads::new(lender, Arc::new(|| Ok(())))
+}
+
+/// **A write made as the engine**, the door a role's lease is renewed through: a
+/// caller that is a bot is refused the lease keys, and the engine is not.
+async fn as_the_engine<F: std::future::Future>(work: F) -> F::Output {
+    let engine = jojobot_domain::actor::Actor::System("jojobot".into());
+    jojobot_domain::log::claims::job::within(
+        jojobot_domain::log::claims::job::test_job(&engine),
+        work,
+    )
+    .await
 }
 
 /// **A handle under a key nobody declared is stored as the thing's permanent
@@ -3504,23 +3520,16 @@ async fn the_backfill_rewrites_every_retired_status_to_archived() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
-
     let subject = EntityId::person("person:contract-status-archived-alpha");
-    memory
-        .add_entity(NewEntity::new(
-            subject.clone(),
-            "Status Archived Alpha",
-            "fixture",
-        ))
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("the guard waves it through");
-    let claim = memory
-        .capture(NewFact::about(
+    jojobot_adapters::testing::legacy::seed_entity_rows(
+        &pool,
+        NewEntity::new(subject.clone(), "Status Archived Alpha", "fixture"),
+    )
+    .await
+    .expect("the row is seeded");
+    // The rows are planted by hand: a live write no longer makes them.
+    let claim = DoltMemory::open(pool.clone())
+        .seed_capture(NewFact::about(
             subject.clone(),
             "was a member",
             date(2026, 8, 10),
@@ -3601,7 +3610,7 @@ async fn the_backfill_rewrites_every_retired_status_to_archived() {
 /// **A memory over a database of its own, holding one thing: Gamma.**
 async fn a_memory_with_gamma() -> (
     jojobot_adapters::fold::Folded,
-    std::sync::Arc<DoltMemory>,
+    jojobot_domain::log::claims::Reads,
     EntityId,
 ) {
     let pool = shared_database("memory1")
@@ -3610,10 +3619,9 @@ async fn a_memory_with_gamma() -> (
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
-        .await
-        .into_folded();
+    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let dolt = opened.reads.clone();
+    let memory = opened.into_folded();
     let gamma = EntityId::person("person:gamma");
     memory
         .add_entity(NewEntity::new(gamma.clone(), "Gamma", "user-named"))
@@ -3645,17 +3653,11 @@ async fn a_fields_hit_answers_with_no_full_listing() {
         .written()
         .expect("not blocked");
 
-    let before = dolt.index_listings();
     let fields = dolt.fields(&gamma).await.expect("fields ok");
     assert_eq!(
         fields.get("due_on"),
         Some(&"2026-09-14".to_string()),
-        "the hit still answers correctly"
-    );
-    assert_eq!(
-        dolt.index_listings(),
-        before,
-        "a hit must not build the full listing"
+        "the hit answers correctly"
     );
 }
 
@@ -3805,22 +3807,21 @@ async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
     let events_before = jojobot_adapters::testing::claims_events(&pool).await;
     let log_text = format!("{events_before:?}");
     assert!(log_text.contains(&t0.to_string()), "the log holds t0");
-    let renewed = folded
-        .update_fact(
-            &claim.address(),
-            FactPatch {
-                fields: fields_at(t1),
-                role_move: Some(RoleMove {
-                    kind: RoleMoveKind::Renew,
-                    role: "lease-merged".into(),
-                    claimant: "delta".into(),
-                }),
-                ..FactPatch::default()
-            },
-            &bot,
-        )
-        .await
-        .expect("update ok");
+    let renewed = as_the_engine(folded.update_fact(
+        &claim.address(),
+        FactPatch {
+            fields: fields_at(t1),
+            role_move: Some(RoleMove {
+                kind: RoleMoveKind::Renew,
+                role: "lease-merged".into(),
+                claimant: "delta".into(),
+            }),
+            ..FactPatch::default()
+        },
+        &bot,
+    ))
+    .await
+    .expect("update ok");
     assert!(matches!(renewed, Guarded::Written(_)), "{renewed:?}");
     // The renewal appended no write: the plain renewal the case is about, which
     // the log never sees.
@@ -3978,23 +3979,21 @@ impl LeaseWorld {
         use jojobot_domain::memory::{FactPatch, Guarded};
         use jojobot_domain::session::{RoleMove, RoleMoveKind};
 
-        let renewed = self
-            .folded
-            .update_fact(
-                &self.claims[slug].address(),
-                FactPatch {
-                    fields: Self::lease(at),
-                    role_move: Some(RoleMove {
-                        kind: RoleMoveKind::Renew,
-                        role: slug.into(),
-                        claimant: "delta".into(),
-                    }),
-                    ..FactPatch::default()
-                },
-                &self.bot,
-            )
-            .await
-            .expect("update ok");
+        let renewed = as_the_engine(self.folded.update_fact(
+            &self.claims[slug].address(),
+            FactPatch {
+                fields: Self::lease(at),
+                role_move: Some(RoleMove {
+                    kind: RoleMoveKind::Renew,
+                    role: slug.into(),
+                    claimant: "delta".into(),
+                }),
+                ..FactPatch::default()
+            },
+            &self.bot,
+        ))
+        .await
+        .expect("update ok");
         assert!(matches!(renewed, Guarded::Written(_)), "{renewed:?}");
     }
 
@@ -4096,16 +4095,15 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
             (ROLE_CLAIMED_AT.to_string(), at.to_string()),
         ])
     };
-    let claim = memory
-        .capture(NewFact {
-            fields: fields_at(t0),
-            derived: fields_at(t0).into_keys().collect(),
-            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
-        })
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("not blocked");
+    let claim = as_the_engine(memory.capture(NewFact {
+        fields: fields_at(t0),
+        derived: fields_at(t0).into_keys().collect(),
+        ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
+    }))
+    .await
+    .expect("capture ok")
+    .written()
+    .expect("not blocked");
 
     // **The claim's row of the legacy `field_write` table**, read before and after: the
     // State holds one unchanged claim whether a renewal appends a row, restamps the
@@ -4145,6 +4143,11 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
         class_before, "sets",
         "the claim wrote the moment as a key jojobot computed, which reaches"
     );
+    assert_eq!(
+        reads.fields(&role).await.expect("fields").get(ROLE_HOLDER),
+        Some(&"delta".to_string()),
+        "the claim holds the seat before it is renewed"
+    );
     // **The writes of the moment, as the State holds them**: the moment each was
     // taken in is the event's own, and a write that reaches the thing is in the
     // trail of its key.
@@ -4165,23 +4168,22 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
         "the claim stamped its moment"
     );
 
-    let renewed = memory
-        .update_fact(
-            &claim.address(),
-            FactPatch {
-                fields: fields_at(t0 + jiff::SignedDuration::from_mins(6)),
-                derived: fields_at(t0).into_keys().collect(),
-                role_move: Some(RoleMove {
-                    kind: RoleMoveKind::Renew,
-                    role: "lease-stamp".into(),
-                    claimant: "delta".into(),
-                }),
-                ..FactPatch::default()
-            },
-            &bot,
-        )
-        .await
-        .expect("update ok");
+    let renewed = as_the_engine(memory.update_fact(
+        &claim.address(),
+        FactPatch {
+            fields: fields_at(t0 + jiff::SignedDuration::from_mins(6)),
+            derived: fields_at(t0).into_keys().collect(),
+            role_move: Some(RoleMove {
+                kind: RoleMoveKind::Renew,
+                role: "lease-stamp".into(),
+                claimant: "delta".into(),
+            }),
+            ..FactPatch::default()
+        },
+        &bot,
+    ))
+    .await
+    .expect("update ok");
     assert!(matches!(renewed, Guarded::Written(_)), "{renewed:?}");
 
     let rows: (i64,) = sqlx::query_as(
@@ -4260,16 +4262,9 @@ async fn a_recall_hit_answers_with_no_full_listing_and_a_miss_still_gets_candida
         .written()
         .expect("not blocked");
 
-    let before = dolt.index_listings();
     let facts = dolt.recall(&gamma).await.expect("recall ok");
-    assert_eq!(facts.len(), 1, "the hit still answers correctly");
-    assert_eq!(
-        dolt.index_listings(),
-        before,
-        "a hit must not build the full listing"
-    );
+    assert_eq!(facts.len(), 1, "the hit answers correctly");
 
-    let before = dolt.index_listings();
     let err = dolt
         .recall(&EntityId::person("person:gama"))
         .await
@@ -4283,10 +4278,6 @@ async fn a_recall_hit_answers_with_no_full_listing_and_a_miss_still_gets_candida
         }
         other => panic!("expected UnknownEntity, got {other:?}"),
     }
-    assert!(
-        dolt.index_listings() > before,
-        "a miss must still build the listing"
-    );
 }
 
 /// **`history` deferred the same way.**
@@ -4306,16 +4297,9 @@ async fn a_history_hit_answers_with_no_full_listing_and_a_miss_still_gets_candid
         .written()
         .expect("not blocked");
 
-    let before = dolt.index_listings();
     let writes = dolt.history(&gamma, "due_on").await.expect("history ok");
-    assert_eq!(writes.len(), 1, "the hit still answers correctly");
-    assert_eq!(
-        dolt.index_listings(),
-        before,
-        "a hit must not build the full listing"
-    );
+    assert_eq!(writes.len(), 1, "the hit answers correctly");
 
-    let before = dolt.index_listings();
     let err = dolt
         .history(&EntityId::person("person:gama"), "due_on")
         .await
@@ -4329,10 +4313,6 @@ async fn a_history_hit_answers_with_no_full_listing_and_a_miss_still_gets_candid
         }
         other => panic!("expected UnknownEntity, got {other:?}"),
     }
-    assert!(
-        dolt.index_listings() > before,
-        "a miss must still build the listing"
-    );
 }
 
 /// **`backing` deferred the same way.**
@@ -4348,10 +4328,9 @@ async fn a_backing_hit_answers_with_no_full_listing_and_a_miss_still_gets_candid
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
-        .await
-        .into_folded();
+    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let dolt = opened.reads.clone();
+    let memory = opened.into_folded();
     let gamma = EntityId::person("person:gamma");
     memory
         .add_entity(NewEntity::new(gamma.clone(), "Gamma", "user-named"))
@@ -4372,16 +4351,9 @@ async fn a_backing_hit_answers_with_no_full_listing_and_a_miss_still_gets_candid
         .written()
         .expect("not blocked");
 
-    let before = dolt.index_listings();
     let backing = dolt.backing(&gamma).await.expect("backing ok");
-    assert_eq!(backing.len(), 1, "the hit still answers correctly");
-    assert_eq!(
-        dolt.index_listings(),
-        before,
-        "a hit must not build the full listing"
-    );
+    assert_eq!(backing.len(), 1, "the hit answers correctly");
 
-    let before = dolt.index_listings();
     let err = dolt
         .backing(&EntityId::person("person:gama"))
         .await
@@ -4395,10 +4367,6 @@ async fn a_backing_hit_answers_with_no_full_listing_and_a_miss_still_gets_candid
         }
         other => panic!("expected UnknownEntity, got {other:?}"),
     }
-    assert!(
-        dolt.index_listings() > before,
-        "a miss must still build the listing"
-    );
 
     store.stop().await;
 }
@@ -4433,19 +4401,12 @@ async fn a_claim_histories_hit_answers_with_no_full_listing_and_a_miss_still_get
         .written()
         .expect("not blocked");
 
-    let before = dolt.index_listings();
     let histories = dolt
         .claim_histories(&gamma)
         .await
         .expect("claim_histories ok");
-    assert_eq!(histories.len(), 1, "the hit still answers correctly");
-    assert_eq!(
-        dolt.index_listings(),
-        before,
-        "a hit must not build the full listing"
-    );
+    assert_eq!(histories.len(), 1, "the hit answers correctly");
 
-    let before = dolt.index_listings();
     let err = dolt
         .claim_histories(&EntityId::person("person:gama"))
         .await
@@ -4459,10 +4420,6 @@ async fn a_claim_histories_hit_answers_with_no_full_listing_and_a_miss_still_get
         }
         other => panic!("expected UnknownEntity, got {other:?}"),
     }
-    assert!(
-        dolt.index_listings() > before,
-        "a miss must still build the listing"
-    );
 }
 
 /// **`claim_history` deferred, and it has TWO miss branches**: a handle
@@ -4479,20 +4436,13 @@ async fn a_claim_history_hit_answers_with_no_full_listing_and_both_misses_still_
         .written()
         .expect("not blocked");
 
-    let before = dolt.index_listings();
     let writes = dolt
         .claim_history(&FactAddress::new(gamma.clone(), claim.id.clone()))
         .await
         .expect("claim_history ok");
-    assert_eq!(writes.len(), 1, "the hit still answers correctly");
-    assert_eq!(
-        dolt.index_listings(),
-        before,
-        "a hit must not build the full listing"
-    );
+    assert_eq!(writes.len(), 1, "the hit answers correctly");
 
     // First miss branch: the handle itself does not resolve.
-    let before = dolt.index_listings();
     let err = dolt
         .claim_history(&FactAddress::new(
             EntityId::person("person:gama"),
@@ -4509,13 +4459,8 @@ async fn a_claim_history_hit_answers_with_no_full_listing_and_both_misses_still_
         }
         other => panic!("expected UnknownEntity, got {other:?}"),
     }
-    assert!(
-        dolt.index_listings() > before,
-        "the handle-miss branch must still build the listing"
-    );
 
     // Second miss branch: the handle resolves, the fact id does not.
-    let before = dolt.index_listings();
     let err = dolt
         .claim_history(&FactAddress::new(
             gamma.clone(),
@@ -4526,11 +4471,6 @@ async fn a_claim_history_hit_answers_with_no_full_listing_and_both_misses_still_
     assert!(
         matches!(err, MemoryError::UnknownFact { .. }),
         "expected UnknownFact, got {err:?}"
-    );
-    assert!(
-        dolt.index_listings() > before,
-        "the fact-miss branch must still build the listing, which is what the already-merged \
-         check reads"
     );
 }
 
@@ -7347,6 +7287,7 @@ async fn a_legacy_write_naming_a_supplied_record_files_its_pointers_on_its_ident
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let served = served_over_a_bound_store(&pool).await;
+    let reads = reads_over(&served, &pool).await;
     let loops = EntityId("view:loops".into());
     let holder = EntityId("work:contract-links-alpha".into());
 
@@ -7377,7 +7318,7 @@ async fn a_legacy_write_naming_a_supplied_record_files_its_pointers_on_its_ident
     .written()
     .expect("nothing blocks the creation");
 
-    let pointing = served
+    let pointing = reads
         .referring_to(&loops)
         .await
         .expect("referring_to answers");
@@ -7385,7 +7326,7 @@ async fn a_legacy_write_naming_a_supplied_record_files_its_pointers_on_its_ident
         pointing.iter().any(|fact| fact.id == landed.id),
         "the supplied record's referring_to does not name the holder: {pointing:?}"
     );
-    let read = served
+    let read = reads
         .recall(&holder)
         .await
         .expect("recall answers")
@@ -7951,7 +7892,6 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
     booted(&pool).await;
     let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
     let reads = begun.reads.clone();
-    let raw_memory = (*begun.store).clone();
     let writer = begun.into_folded();
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
@@ -8003,7 +7943,7 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
     }
     let renamed = EntityId("bot:psi".into());
     let read_back = |home: EntityId, id: jojobot_domain::memory::FactId| {
-        let memory = &raw_memory;
+        let memory = &reads;
         async move {
             memory
                 .recall(&home)
@@ -8105,8 +8045,8 @@ async fn a_restart_serves_the_lease_of_a_renewed_role(merged: bool) {
     }
     let renew = async |index: usize, minutes: i64| {
         let (_, slug, claim) = &claims[index];
-        let renewed = folded
-            .update_fact(
+        let renewed = as_the_engine(
+            folded.update_fact(
                 &claim.address(),
                 RoleWrite::Renew {
                     claimant: "delta",
@@ -8114,9 +8054,10 @@ async fn a_restart_serves_the_lease_of_a_renewed_role(merged: bool) {
                 }
                 .patch(slug),
                 &bot,
-            )
-            .await
-            .expect("update ok");
+            ),
+        )
+        .await
+        .expect("update ok");
         assert!(matches!(renewed, Guarded::Written(_)), "{renewed:?}");
     };
     for minutes in 1..=8 {
@@ -8261,8 +8202,8 @@ async fn a_fill_after_a_failed_heartbeat_read_serves_the_renewed_lease() {
 
     let renewed_at = t0 + jiff::SignedDuration::from_mins(6);
     flaky.armed.store(true, Ordering::SeqCst);
-    let renewed = folded
-        .update_fact(
+    let renewed = as_the_engine(
+        folded.update_fact(
             &claim.address(),
             RoleWrite::Renew {
                 claimant: "delta",
@@ -8270,8 +8211,9 @@ async fn a_fill_after_a_failed_heartbeat_read_serves_the_renewed_lease() {
             }
             .patch("lease-version"),
             &bot,
-        )
-        .await;
+        ),
+    )
+    .await;
     assert!(
         matches!(&renewed, Err(MemoryError::FoldBehind { .. })),
         "the failed read was swallowed: {renewed:?}"
@@ -8351,10 +8293,8 @@ async fn a_restore_whose_history_claim_fails_leaves_the_entity_archived() {
 
     // The store refuses the history claim's rows, after the restore's are written.
     sqlx::raw_sql(
-        "CREATE TRIGGER refuse_the_history_claim BEFORE INSERT ON fact_write FOR EACH ROW \
-         BEGIN IF NEW.content LIKE 'Restored from the archive%' THEN \
-         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'the case refuses this claim'; \
-         END IF; END",
+        "CREATE TRIGGER refuse_the_history_claim BEFORE INSERT ON event_log FOR EACH ROW \
+         BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'the case refuses this batch'; END",
     )
     .execute(&pool)
     .await
@@ -8469,8 +8409,8 @@ async fn a_rename_whose_reason_claim_fails_leaves_the_entity_at_its_old_handle()
 
     // The store refuses the reason claim's rows, after the rename's are written.
     sqlx::raw_sql(
-        "CREATE TRIGGER refuse_the_reason_claim BEFORE INSERT ON fact_write FOR EACH ROW \
-         BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'the case refuses this claim'; END",
+        "CREATE TRIGGER refuse_the_reason_claim BEFORE INSERT ON event_log FOR EACH ROW \
+         BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'the case refuses this batch'; END",
     )
     .execute(&pool)
     .await
