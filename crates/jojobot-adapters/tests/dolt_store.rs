@@ -12,6 +12,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "support/state_links.rs"]
+mod state_links;
+
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
@@ -1416,25 +1419,65 @@ async fn the_substrate_keeps_what_a_correction_overwrote() {
     assert_eq!(read, vec!["was never at the fair".to_string()]);
 }
 
+/// **The value a write of the newest ordinal of a key carries, as the log holds
+/// it**, for the thing a handle answers to in the State. The log is where the
+/// spelling is stored now.
+async fn logged_value(
+    pool: &sqlx::MySqlPool,
+    reads: &jojobot_domain::log::claims::Reads,
+    holder: &EntityId,
+    key: &str,
+) -> String {
+    use jojobot_domain::log::claims::{ClaimEvent, FieldValue};
+
+    let subject = reads
+        .at(|state| state.resolve(holder.as_str()).cloned())
+        .expect("the State answers")
+        .expect("the State holds the holder");
+    jojobot_adapters::testing::claims_events(pool)
+        .await
+        .iter()
+        .filter_map(|event| match &event.payload {
+            ClaimEvent::FieldWritten {
+                subject: written,
+                key: named,
+                ordinal,
+                write: FieldValue::Set(value),
+                ..
+            } if *written == subject && named.0 == key => Some((*ordinal, value.clone())),
+            _ => None,
+        })
+        .max_by_key(|(ordinal, _)| *ordinal)
+        .map(|(_, value)| value)
+        .expect("the log holds a write of the key")
+}
+
+/// **The claims State of a fold whose writer is open**, read through the same
+/// handle a served read uses, with the publication gate open.
+async fn reads_over(folded: &Folded, pool: &sqlx::MySqlPool) -> jojobot_domain::log::claims::Reads {
+    jojobot_adapters::testing::open_seam(&folded.writer(), pool).await;
+    let lender = folded
+        .writer()
+        .claims_lender()
+        .expect("the opened ledgers hold a claims State");
+    jojobot_domain::log::claims::Reads::new(lender, Arc::new(|| Ok(())))
+}
+
 /// **A handle under a key nobody declared is stored as the thing's permanent
-/// id behind the mark, and a value stored as plain handle text before that is
-/// served as written.**
+/// id behind the mark**, and a rename of the thing is followed.
 ///
-/// The stored spelling is pinned here, off the raw column: nothing outside this
-/// process declares it, so a change to it is one every row already written
-/// disagrees with. A row written before ids were kept holds the handle it was
-/// typed with. It is not migrated. Text that wears no mark was never decided to
-/// be a link, so a read serves it as written and it follows no rename; the next
-/// write to that key stores the id.
+/// The stored spelling is pinned here, off the log: nothing outside this process
+/// declares it, so a change to it is one every record already written disagrees
+/// with. A record cannot fail a test, so one case pins the literal.
 #[tokio::test]
-async fn a_handle_under_an_undeclared_key_is_stored_as_an_id_and_old_text_is_served_as_written() {
+async fn a_handle_under_an_undeclared_key_is_stored_as_an_id_and_follows_a_rename() {
     let pool = shared_database("undeclaredhandlestorage")
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let store = (*begun.store).clone();
+    let reads = begun.reads.clone();
     let memory = begun.into_folded();
 
     let target = EntityId("work:contract-stored-target".into());
@@ -1448,14 +1491,7 @@ async fn a_handle_under_an_undeclared_key_is_stored_as_an_id_and_old_text_is_ser
             .written()
             .expect("nothing collides with it");
     }
-    let badge_of = async |handle: &EntityId| -> String {
-        sqlx::query_scalar("SELECT badge FROM entity WHERE id = ?")
-            .bind(handle.as_str())
-            .fetch_one(&pool)
-            .await
-            .expect("an entity wears a badge")
-    };
-    let held = memory
+    memory
         .capture(memory::state(NewFact {
             fields: [
                 ("blocks".to_string(), target.to_string()),
@@ -1469,28 +1505,28 @@ async fn a_handle_under_an_undeclared_key_is_stored_as_an_id_and_old_text_is_ser
         .expect("capture ok")
         .written()
         .expect("both name real things");
-    let stored = async |key: &str| -> String {
-        sqlx::query_scalar(
-            "SELECT value FROM field_write WHERE entity = ? AND `key` = ? AND fact_id = ? \
-             ORDER BY ordinal DESC LIMIT 1",
-        )
-        .bind(badge_of(&holder).await)
-        .bind(key)
-        .bind(held.id.as_str())
-        .fetch_one(&pool)
-        .await
-        .expect("the stored value reads")
-    };
 
-    // The stored spelling: the id behind the mark, item by item.
-    let (target_badge, other_badge) = (badge_of(&target).await, badge_of(&other).await);
-    assert_eq!(stored("blocks").await, format!("@#{target_badge}"));
+    // The stored spelling: the id behind the mark, item by item. The id of a thing
+    // is the key the State files it under.
+    let key_of = |handle: &EntityId| {
+        reads
+            .at(|state| state.resolve(handle.as_str()).cloned())
+            .expect("the State answers")
+            .expect("the State holds the thing")
+            .0
+    };
+    let (target_key, other_key) = (key_of(&target), key_of(&other));
     assert_eq!(
-        stored("waits_on").await,
-        format!("@#{target_badge}, @#{other_badge}")
+        logged_value(&pool, &reads, &holder, "blocks").await,
+        format!("@#{target_key}")
+    );
+    assert_eq!(
+        logged_value(&pool, &reads, &holder, "waits_on").await,
+        format!("@#{target_key}, @#{other_key}")
     );
 
-    // A row from before: the handle as it was typed.
+    // The value follows the thing it names through a rename, which text typed as a
+    // handle would not.
     let renamed = EntityId("work:contract-stored-renamed".into());
     memory
         .rename_entity(
@@ -1505,27 +1541,63 @@ async fn a_handle_under_an_undeclared_key_is_stored_as_an_id_and_old_text_is_ser
         .expect("the rename lands")
         .written()
         .expect("nothing collides with the new handle");
-    sqlx::query(
-        "UPDATE field_write SET value = ? WHERE entity = ? AND `key` = 'blocks' AND fact_id = ?",
-    )
-    .bind(target.as_str())
-    .bind(badge_of(&holder).await)
-    .bind(held.id.as_str())
-    .execute(&pool)
-    .await
-    .expect("the pre-ids shape is written");
+    let fields = reads.fields(&holder).await.expect("fields reads");
+    assert_eq!(fields["blocks"], renamed.to_string(), "{fields:?}");
+}
+
+/// **A value stored as plain handle text before ids were kept is served as
+/// written, links nothing, and the next write to its key stores the id.**
+///
+/// A row written before ids were kept holds the handle it was typed with, and the
+/// claims import carries it over as it stands. Text that wears no mark was never
+/// decided to be a link, so a read serves it as written and it follows no rename.
+#[tokio::test]
+async fn old_handle_text_under_an_undeclared_key_is_served_as_written_and_the_next_write_stores_the_id()
+ {
+    let pool = shared_database("undeclaredhandleold")
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+
+    let target = EntityId("work:contract-stored-target".into());
+    let other = EntityId("work:contract-stored-other".into());
+    let holder = EntityId("thing:contract-stored-holder".into());
+    for (id, name) in [(&target, "Target"), (&other, "Other"), (&holder, "Holder")] {
+        jojobot_adapters::testing::legacy::seed_entity_rows(
+            &pool,
+            NewEntity::new(id.clone(), name, "contract-fixture"),
+        )
+        .await
+        .expect("the row is seeded");
+    }
+    let bare = DoltMemory::open(pool.clone());
+    let held = bare
+        .seed_capture(memory::state(NewFact {
+            fields: [("blocks".to_string(), target.to_string())]
+                .into_iter()
+                .collect(),
+            ..NewFact::about(holder.clone(), "waits on a thing", date(2026, 8, 1))
+        }))
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("the claim lands");
     // Text that wears no mark has no link row.
-    sqlx::query("DELETE FROM field_link WHERE entity = ? AND `key` = 'blocks'")
-        .bind(badge_of(&holder).await)
+    sqlx::query("DELETE FROM field_link")
         .execute(&pool)
         .await
         .expect("the link row of the old text is dropped");
+    let memory = jojobot_adapters::testing::legacy::writer_over(&pool).await;
+    let reads = reads_over(&memory, &pool).await;
 
-    // Not migrated: the column holds what it held…
-    assert_eq!(stored("blocks").await, target.to_string());
-    // …and it is served as written and links nothing.
-    let fields = store.fields(&holder).await.expect("fields reads");
+    // Served as written, and it links nothing.
+    let fields = reads.fields(&holder).await.expect("fields reads");
     assert_eq!(fields["blocks"], target.to_string(), "{fields:?}");
+    assert!(
+        state_links::links_from(&reads, &holder, &[&target, &other]).is_empty(),
+        "text that wears no mark links nothing"
+    );
 
     // The next write that changes that key stores the id.
     memory
@@ -1543,7 +1615,19 @@ async fn a_handle_under_an_undeclared_key_is_stored_as_an_id_and_old_text_is_ser
         .expect("update ok")
         .written()
         .expect("it names a real thing");
-    assert_eq!(stored("blocks").await, format!("@#{other_badge}"));
+    let other_key = reads
+        .at(|state| state.resolve(other.as_str()).cloned())
+        .expect("the State answers")
+        .expect("the State holds the thing")
+        .0;
+    assert_eq!(
+        logged_value(&pool, &reads, &holder, "blocks").await,
+        format!("@#{other_key}")
+    );
+    assert_eq!(
+        state_links::links_from(&reads, &holder, &[&target, &other]),
+        vec![other.clone()]
+    );
 }
 
 /// **A chain of sixty-five merges loses no claim in the real store.** Alone,
@@ -1692,20 +1776,18 @@ async fn dolt_satisfies_the_receipt_contract_when_folded() {
     memory::run_all_receipt(&folded).await;
 }
 
-/// **The receipt is kept in the spelling a reader of an older row would find,
-/// and a cell that is not that spelling is damage.** Nothing outside this process
-/// declares the two tags or the two keys of the confirmed shape, so the literal
-/// is pinned here. A NULL cell is a claim with no receipt, and the claim reads
-/// back without one; the same claim with a damaged cell names the receipt.
+/// **A receipt a claim settled with is read back from the State, as the check or
+/// the confirmation it was.** The claim reads without one until it settles, and
+/// the replacement of one receipt by another is what a reader then sees.
 #[tokio::test]
-async fn a_receipt_is_kept_in_one_spelling_and_a_damaged_cell_is_named() {
-    let pool = shared_database("receiptcell")
+async fn a_receipt_a_claim_settled_with_is_read_back_from_the_state() {
+    let pool = shared_database("receiptstate")
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let store = (*begun.store).clone();
+    let reads = begun.reads.clone();
     let memory = begun.into_folded();
     let subject = EntityId("thing:contract-receipt-kept".into());
     memory
@@ -1724,18 +1806,15 @@ async fn a_receipt_is_kept_in_one_spelling_and_a_damaged_cell_is_named() {
         .expect("the claim is written")
         .written()
         .expect("nothing blocks it");
-    let cell = |table: &'static str| {
-        let pool = pool.clone();
-        async move {
-            sqlx::query_scalar::<_, Option<String>>(sqlx::AssertSqlSafe(format!(
-                "SELECT receipt FROM {table} ORDER BY 1 DESC LIMIT 1"
-            )))
-            .fetch_one(&pool)
+    let receipt = || async {
+        reads
+            .recall(&subject)
             .await
-            .expect("the cell reads")
-        }
+            .expect("the claim reads")
+            .remove(0)
+            .receipt
     };
-    assert_eq!(cell("fact").await, None, "an open claim keeps no receipt");
+    assert_eq!(receipt().await, None, "an open claim keeps no receipt");
 
     memory
         .update_fact(
@@ -1750,47 +1829,80 @@ async fn a_receipt_is_kept_in_one_spelling_and_a_damaged_cell_is_named() {
         .await
         .expect("the claim settles");
     assert_eq!(
-        cell("fact").await.as_deref(),
-        Some(r#"{"check":"counted the locks"}"#)
-    );
-    assert_eq!(
-        cell("fact_write").await.as_deref(),
-        Some(r#"{"check":"counted the locks"}"#),
-        "the write that settled the claim keeps the same text"
+        receipt().await,
+        Some(Receipt::Check("counted the locks".into()))
     );
 
+    let confirmed = Receipt::Confirmed {
+        on: date(2026, 10, 12),
+        at: "message q7w2ke".into(),
+    };
     memory
         .update_fact(
             &claim.address(),
             FactPatch {
-                receipt: Some(Receipt::Confirmed {
-                    on: date(2026, 10, 12),
-                    at: "message q7w2ke".into(),
-                }),
+                receipt: Some(confirmed.clone()),
                 ..FactPatch::default()
             },
             &EntityId("bot:sigma".into()),
         )
         .await
         .expect("the receipt is replaced");
+    assert_eq!(receipt().await, Some(confirmed));
+}
+
+/// **A receipt cell an older row holds is read by the import in the one
+/// spelling the store kept, and a cell that is not that spelling is damage the
+/// import names (rule 130).** Nothing outside this process declares the two tags
+/// or the two keys of the confirmed shape, so the literal is pinned here, off the
+/// cell a seeded row holds. A NULL cell is a claim with no receipt, and the claim
+/// reads back without one.
+#[tokio::test]
+async fn a_receipt_cell_is_imported_in_one_spelling_and_a_damaged_cell_is_named() {
+    let pool = shared_database("receiptcell")
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let subject = EntityId("thing:contract-receipt-kept".into());
+    jojobot_adapters::testing::legacy::seed_entity_rows(
+        &pool,
+        NewEntity::new(subject.clone(), "The Bike", "the roster"),
+    )
+    .await
+    .expect("the fixture is seeded");
+    let bare = DoltMemory::open(pool.clone());
+    let seeded = |receipt: Receipt| NewFact {
+        receipt: Some(receipt),
+        ..NewFact::about(subject.clone(), "the bike has two locks", date(2026, 10, 1))
+    };
+    bare.seed_capture(seeded(Receipt::Check("counted the locks".into())))
+        .await
+        .expect("the claim is seeded")
+        .written()
+        .expect("nothing blocks it");
+    bare.seed_capture(seeded(Receipt::Confirmed {
+        on: date(2026, 10, 12),
+        at: "message q7w2ke".into(),
+    }))
+    .await
+    .expect("the claim is seeded")
+    .written()
+    .expect("nothing blocks it");
+    let cells: Vec<Option<String>> = sqlx::query_scalar("SELECT receipt FROM fact ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .expect("the cells read");
     assert_eq!(
-        cell("fact").await.as_deref(),
-        Some(r#"{"confirmed":{"on":"2026-10-12","at":"message q7w2ke"}}"#)
+        cells,
+        vec![
+            Some(r#"{"check":"counted the locks"}"#.to_string()),
+            Some(r#"{"confirmed":{"on":"2026-10-12","at":"message q7w2ke"}}"#.to_string()),
+        ]
     );
 
-    // **Both tables hold the cell**: a current read projects the newest write,
-    // so the damage has to reach the write table to be read.
-    for table in ["fact", "fact_write"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "UPDATE {table} SET receipt = NULL"
-        )))
-        .execute(&pool)
-        .await
-        .expect("the cell is cleared");
-    }
-    let older = store.recall(&subject).await.expect("the claim reads");
-    assert_eq!(older[0].receipt, None, "NULL is no receipt");
-
+    // **Both tables hold the cell**: the import reads the head from one and the
+    // writes from the other, so the damage has to reach both.
     for table in ["fact", "fact_write"] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE {table} SET receipt = 'not a receipt'"
@@ -1799,10 +1911,28 @@ async fn a_receipt_is_kept_in_one_spelling_and_a_damaged_cell_is_named() {
         .await
         .expect("the cell is damaged");
     }
-    let damaged = store.recall(&subject).await;
+    let damaged = bare.import_rows().await;
     assert!(
         matches!(&damaged, Err(MemoryError::Store(said)) if said.contains("receipt")),
-        "a cell the store did not write is named, not read as none: {damaged:?}"
+        "a cell the store did not write is named, not read as none: {:?}",
+        damaged.map(|read| read.rows.facts.len()),
+    );
+
+    for table in ["fact", "fact_write"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET receipt = NULL"
+        )))
+        .execute(&pool)
+        .await
+        .expect("the cell is cleared");
+    }
+    let memory = jojobot_adapters::testing::legacy::writer_over(&pool).await;
+    let reads = reads_over(&memory, &pool).await;
+    let older = reads.recall(&subject).await.expect("the claims read");
+    assert_eq!(older.len(), 2, "{older:?}");
+    assert!(
+        older.iter().all(|fact| fact.receipt.is_none()),
+        "NULL is no receipt: {older:?}"
     );
 }
 
@@ -2050,28 +2180,20 @@ async fn two_writes_of_one_number_at_once_land_one_and_refuse_the_other_naming_i
     );
 }
 
-/// **A write kept before the store kept references and marks reads as not
-/// recorded, and a cell that is not what the store wrote is damage.** The same
-/// claim is read three ways: as written, with both cells NULL as an older build
-/// left them, and with a cell that is not JSON. The first is the positive the
-/// other two depend on.
+/// **A write keeps its references and its marks, and the State reads them back.**
+/// The positive the legacy shapes below depend on.
 #[tokio::test]
-async fn a_write_with_no_kept_references_reads_as_not_recorded_and_a_damaged_one_is_named() {
-    let scratch = Scratch::new("kept-marks-null");
-    let mut store = Dolt::start(&scratch.0, free_port())
-        .await
-        .expect("the store comes up");
-    let pool = migrated_database(&store, "keptmarksnull")
+async fn a_write_keeps_its_references_and_marks_in_the_state() {
+    let pool = shared_database("keptmarks")
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
-        .await
-        .into_folded();
-    let subject = EntityId::person("person:contract-kept-null");
-    let pointed = EntityId::person("person:contract-kept-pointee");
+    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = opened.reads.clone();
+    let memory = opened.into_folded();
+    let subject = EntityId::person("person:contract-kept-alpha");
+    let pointed = EntityId::person("person:contract-kept-beta");
     for (handle, name) in [(&subject, "The Subject"), (&pointed, "The Pointed")] {
         memory
             .add_entity(NewEntity::new(handle.clone(), name, "the roster"))
@@ -2089,36 +2211,78 @@ async fn a_write_with_no_kept_references_reads_as_not_recorded_and_a_damaged_one
         .expect("the claim is written")
         .written()
         .expect("nothing blocks it");
-
-    let kept = memory
+    let kept = reads
         .claim_history(&claim.address())
         .await
         .expect("the writes read");
     assert_eq!(kept[0].refs, Some(vec![pointed]));
     assert_eq!(kept[0].stands_for, Some(Vec::new()));
+}
 
-    sqlx::query("UPDATE fact_write SET refs = NULL, stands_for = NULL")
-        .execute(&pool)
+/// **A write an older build left with no cell for references or marks imports as
+/// written, and a cell that is not what the store wrote is damage the import
+/// names (rule 130).** The same claim is seeded with a cell that is not JSON,
+/// which the import refuses, and then with both cells NULL as an older build left
+/// them, which it reads.
+#[tokio::test]
+async fn a_write_with_no_kept_references_imports_and_a_damaged_one_is_named() {
+    let scratch = Scratch::new("kept-marks-null");
+    let mut store = Dolt::start(&scratch.0, free_port())
         .await
-        .expect("the cells are cleared");
-    let older = dolt
-        .claim_history(&claim.address())
+        .expect("the store comes up");
+    let pool = migrated_database(&store, "keptmarksnull")
         .await
-        .expect("the writes read");
-    assert_eq!(
-        (older[0].refs.clone(), older[0].stands_for.clone()),
-        (None, None)
-    );
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let subject = EntityId::person("person:contract-kept-null");
+    let pointed = EntityId::person("person:contract-kept-pointee");
+    for (handle, name) in [(&subject, "The Subject"), (&pointed, "The Pointed")] {
+        jojobot_adapters::testing::legacy::seed_entity_rows(
+            &pool,
+            NewEntity::new(handle.clone(), name, "the roster"),
+        )
+        .await
+        .expect("the fixture is seeded");
+    }
+    let bare = DoltMemory::open(pool.clone());
+    let claim = bare
+        .seed_capture(NewFact {
+            refs: vec![pointed.clone()],
+            ..NewFact::about(subject.clone(), "points at someone", date(2026, 5, 1))
+        })
+        .await
+        .expect("the claim is seeded")
+        .written()
+        .expect("nothing blocks it");
 
+    // A cell that is not what the store wrote is named by the import, which reads
+    // the rows once.
     sqlx::query("UPDATE fact_write SET refs = 'not a list'")
         .execute(&pool)
         .await
         .expect("the cell is damaged");
-    let damaged = dolt.claim_history(&claim.address()).await;
+    let damaged = bare.import_rows().await;
     assert!(
-        matches!(&damaged, Err(MemoryError::Store(said)) if said.contains("refs")),
-        "a cell the store did not write is named, not read as empty: {damaged:?}"
+        matches!(&damaged, Err(MemoryError::Store(said)) if said.contains("references")),
+        "a cell the store did not write is named, not read as empty: {:?}",
+        damaged.map(|read| read.rows.field_writes.len()),
     );
+
+    // The shape an older build left: both cells NULL. The import carries the write
+    // over and the State reads it.
+    sqlx::query("UPDATE fact_write SET refs = NULL, stands_for = NULL")
+        .execute(&pool)
+        .await
+        .expect("the cells are cleared");
+    let memory = jojobot_adapters::testing::legacy::writer_over(&pool).await;
+    let reads = reads_over(&memory, &pool).await;
+    let older = reads
+        .claim_history(&claim.address())
+        .await
+        .expect("the writes read");
+    assert_eq!(older.len(), 1, "{older:?}");
+    assert_eq!(older[0].content, "points at someone");
 
     store.stop().await;
 }
@@ -2933,7 +3097,7 @@ async fn dolt_satisfies_the_teaching_contract() {
 /// cases that copy from that column over old rows stay with their own seeds
 /// (rule 289).
 #[tokio::test]
-async fn an_edit_does_not_re_stamp_the_claims_own_column() {
+async fn an_edit_does_not_re_stamp_the_claims_own_moment() {
     let pool = shared_database("restamp")
         .await
         .expect("a database of this case's own");
@@ -3571,9 +3735,9 @@ async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
-        .await
-        .into_folded();
+    let opened = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone()).await;
+    let reads = opened.reads.clone();
+    let memory = opened.into_folded();
 
     let bot = EntityId("bot:contract-lease-holder".into());
     memory
@@ -3628,14 +3792,11 @@ async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
     jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
 
     let lease_writes = || async {
-        sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM field_write WHERE entity = (SELECT badge FROM entity WHERE id = ?) AND `key` = ?",
-        )
-        .bind(role.as_str())
-        .bind(ROLE_CLAIMED_AT)
-        .fetch_one(&pool)
-        .await
-        .expect("the writes of the lease moment count")
+        reads
+            .history(&role, ROLE_CLAIMED_AT)
+            .await
+            .expect("the writes of the lease moment read")
+            .len()
     };
     let writes_before = lease_writes().await;
     let t1 = t0 + jiff::SignedDuration::from_mins(6);
@@ -3903,9 +4064,9 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
-        .await
-        .into_folded();
+    let opened = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone()).await;
+    let reads = opened.reads.clone();
+    let memory = opened.into_folded();
 
     let bot = EntityId("bot:contract-lease-holder".into());
     memory
@@ -3965,7 +4126,7 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
             .parse::<jiff::Timestamp>()
             .expect("a stamp")
     };
-    let before = stamp_of_the_newest_moment().await;
+    let stamp_before = stamp_of_the_newest_moment().await;
     let class_of_the_newest_moment = || async {
         let row: (String,) = sqlx::query_as(
             "SELECT write_class FROM field_write
@@ -3983,6 +4144,25 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
     assert_eq!(
         class_before, "sets",
         "the claim wrote the moment as a key jojobot computed, which reaches"
+    );
+    // **The writes of the moment, as the State holds them**: the moment each was
+    // taken in is the event's own, and a write that reaches the thing is in the
+    // trail of its key.
+    let writes_of_the_moment = || async {
+        reads
+            .history(&role, ROLE_CLAIMED_AT)
+            .await
+            .expect("the moment's writes read")
+    };
+    let before = writes_of_the_moment().await;
+    assert_eq!(
+        before.len(),
+        1,
+        "the claim wrote the moment once, as a key jojobot computed, which reaches: {before:?}"
+    );
+    assert!(
+        before[0].written_at.is_some(),
+        "the claim stamped its moment"
     );
 
     let renewed = memory
@@ -4015,24 +4195,20 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
     .await
     .expect("a count");
     assert_eq!(rows.0, 1, "the renewal added a row");
-    let value_after: (Option<String>,) = sqlx::query_as(
-        "SELECT value FROM field_write
-         WHERE entity = (SELECT COALESCE(badge, id) FROM entity WHERE id = ?)
-           AND `key` = ? ORDER BY ordinal DESC LIMIT 1",
-    )
-    .bind(role.as_str())
-    .bind(ROLE_CLAIMED_AT)
-    .fetch_one(&pool)
-    .await
-    .expect("the moment has a row");
     assert_eq!(
-        value_after.0,
+        stamp_of_the_newest_moment().await,
+        stamp_before,
+        "the renewal restamped the claim's row"
+    );
+    let after = writes_of_the_moment().await;
+    assert_eq!(after.len(), 1, "the renewal added a write: {after:?}");
+    assert_eq!(
+        after[0].value,
         Some(t0.to_string()),
         "the renewal changed the row's value"
     );
     assert_eq!(
-        stamp_of_the_newest_moment().await,
-        before,
+        after[0].written_at, before[0].written_at,
         "the renewal restamped the claim's own write"
     );
     assert_eq!(
@@ -4939,63 +5115,22 @@ async fn two_captures_racing_for_the_last_slot_of_a_thread_cannot_both_land() {
     assert_eq!(live, 2, "the thread never holds a third record");
 }
 
-/// **Every link row the store holds, as (entity, key, ordinal, target)**, in a
-/// fixed order — what a case compares against the field writes.
-async fn link_rows(pool: &sqlx::MySqlPool) -> Vec<(String, String, i64, String)> {
-    sqlx::query_as("SELECT entity, `key`, ordinal, target FROM field_link ORDER BY 1, 2, 3, 4")
-        .fetch_all(pool)
-        .await
-        .expect("the link table reads")
-}
-
-/// **The links the field writes imply, read from the writes themselves**: every
-/// item of a stored value that wears the mark is a link to the id after it, and
-/// every item of a value under a declared reference key is one too. Derived here
-/// from the raw rows and nothing else, so it can disagree with the table.
-async fn links_the_writes_imply(
-    pool: &sqlx::MySqlPool,
-    reference_keys: &[&str],
-) -> Vec<(String, String, i64, String)> {
-    let writes: Vec<(String, String, i64, Option<String>)> =
-        sqlx::query_as("SELECT entity, `key`, ordinal, value FROM field_write")
-            .fetch_all(pool)
-            .await
-            .expect("the writes read");
-    let mut implied = Vec::new();
-    for (entity, key, ordinal, value) in writes {
-        let Some(value) = value else { continue };
-        for item in value.split(',').map(str::trim) {
-            let target = match item.strip_prefix("@#") {
-                Some(id) => id,
-                None if reference_keys.contains(&key.as_str()) => item,
-                None => continue,
-            };
-            implied.push((entity.clone(), key.clone(), ordinal, target.to_string()));
-        }
-    }
-    implied.sort();
-    implied.dedup();
-    implied
-}
-
-/// **A write puts its links in the table beside it, and "who points here" reads
-/// the table.**
+/// **A write joins its holder to each target, and "who points here" reads the
+/// State.**
 ///
 /// A handle under a key nobody declared, a list of them and a declared reference
-/// each leave a row per target. The question is answered from those rows: taking
-/// the holder's row away makes it stop being found, which a scan of the values
-/// could not do, and the holder is found again once the rows are rebuilt.
+/// each join the holder to a target, and the question is answered from the State
+/// the writes built.
 #[tokio::test]
-async fn a_field_write_leaves_a_link_row_per_target_and_referring_to_reads_them() {
+async fn a_field_write_joins_its_holder_to_each_target_and_referring_to_reads_them() {
     let pool = shared_database("field_link_write")
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
-        .await
-        .into_folded();
+    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = opened.reads.clone();
+    let memory = opened.into_folded();
     memory
         .declare_type(
             DeclaredType::new(
@@ -5044,77 +5179,62 @@ async fn a_field_write_leaves_a_link_row_per_target_and_referring_to_reads_them(
         .written()
         .expect("the claim lands");
 
-    let holder_badge = badge_of(&pool, holder.as_str()).await;
-    let alpha_badge = badge_of(&pool, alpha.as_str()).await;
-    let beta_badge = badge_of(&pool, beta.as_str()).await;
-    let held_rows = link_rows(&pool).await;
+    // **The State joins the holder to each target once**, whichever key named it:
+    // alpha through `blocks` and `waits_on`, beta through `waits_on` and `friends`.
+    // A note under an undeclared key that names no handle joins nothing.
+    let universe = [&holder, &alpha, &beta, &gamma];
     assert_eq!(
-        held_rows.len(),
-        4,
-        "one row per target: blocks, two of waits_on, friends: {held_rows:?}",
+        state_links::links_from(&reads, &holder, &universe),
+        vec![alpha.clone(), beta.clone()],
+        "the holder points at alpha and beta, and at nothing else",
     );
-    for (key, target) in [
-        ("blocks", &alpha_badge),
-        ("waits_on", &alpha_badge),
-        ("waits_on", &beta_badge),
-        ("friends", &beta_badge),
-    ] {
-        assert!(
-            held_rows
-                .iter()
-                .any(|(entity, k, _, t)| entity == &holder_badge && k == key && t == target),
-            "{key} -> {target} is a link row: {held_rows:?}",
-        );
-    }
     assert_eq!(
-        held_rows,
-        links_the_writes_imply(&pool, &["friends"]).await,
-        "the table is what the writes imply",
+        state_links::links_into(&reads, &alpha, &universe),
+        vec![holder.clone()]
+    );
+    assert_eq!(
+        state_links::links_into(&reads, &beta, &universe),
+        vec![holder.clone()]
+    );
+    assert!(
+        state_links::links_into(&reads, &gamma, &universe).is_empty(),
+        "nothing points at gamma, though the holder points at others",
     );
 
     let found = |facts: Vec<jojobot_domain::memory::Fact>| -> Vec<String> {
         facts.iter().map(|f| f.address().to_string()).collect()
     };
     assert!(
-        found(memory.referring_to(&alpha).await.expect("answers"))
+        found(reads.referring_to(&alpha).await.expect("answers"))
             .contains(&held.address().to_string()),
         "the holder is found from alpha",
     );
-
     assert!(
-        found(memory.referring_to(&gamma).await.expect("answers")).is_empty(),
+        found(reads.referring_to(&gamma).await.expect("answers")).is_empty(),
         "nothing points at gamma, though the holder points at others",
     );
-
-    // **The answer comes from the rows.** Take the holder's rows away and it is
-    // no longer found, though every write still holds the value.
-    sqlx::query("DELETE FROM field_link")
-        .execute(&pool)
-        .await
-        .expect("the rows go");
-    assert!(
-        !found(dolt.referring_to(&alpha).await.expect("answers"))
-            .contains(&held.address().to_string()),
-        "without link rows nothing is found: the question reads no value",
-    );
+    // The link rows this case once read, and the one test that took them away to see
+    // that "who points here" reads the table and no value, are gone with the rows
+    // (rule 289). The State holds no row per link: `links_from_by_scan` in the
+    // State's index tests holds the index to what the holding writes imply.
 }
 
-/// **A fold leaves the link rows of the claims it folds where they were written.**
+/// **A fold carries the links of the claims it folds to the survivor.**
 ///
-/// Merging a duplicate into a survivor moves no row, so the rows saying what the
-/// duplicate's field writes point at stay filed under the duplicate: the question
-/// of who points at the target is still answered by the survivor's claim, and the
-/// survivor serves the value the write held.
+/// Merging a duplicate into a survivor makes what the duplicate's field writes
+/// point at the survivor's links: the question of who points at the target is
+/// answered by the survivor's claim, and the survivor serves the value the write
+/// held.
 #[tokio::test]
-async fn a_merge_leaves_the_link_rows_where_the_writes_were_made() {
+async fn a_merge_carries_the_links_of_the_folded_thing_to_the_survivor() {
     let pool = shared_database("field_link_merge")
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = opened.reads.clone();
+    let memory = opened.into_folded();
 
     let duplicate = EntityId("thing:contract-links-duplicate".into());
     let survivor = EntityId("thing:contract-links-survivor".into());
@@ -5155,7 +5275,7 @@ async fn a_merge_leaves_the_link_rows_where_the_writes_were_made() {
         .await
         .expect("the fold lands");
 
-    let pointing = memory.referring_to(&alpha).await.expect("answers");
+    let pointing = reads.referring_to(&alpha).await.expect("answers");
     assert!(
         pointing.iter().any(|fact| fact.home == survivor),
         "the claim now on the survivor is found from alpha: {:?}",
@@ -5164,27 +5284,22 @@ async fn a_merge_leaves_the_link_rows_where_the_writes_were_made() {
             .map(|f| f.address().to_string())
             .collect::<Vec<_>>(),
     );
-    // **Stored where it was written, served as the survivor's.** The merge moves
-    // no row: the link row of the duplicate's write is still filed under the
-    // duplicate, and the survivor has none of its own.
-    let rows = link_rows(&pool).await;
-    let (duplicate_key, survivor_key) = (
-        badge_of(&pool, duplicate.as_str()).await,
-        badge_of(&pool, survivor.as_str()).await,
+    // **Served as the survivor's.** The State answers the duplicate's name as the
+    // survivor, so the link is the survivor's and alpha is pointed at by it alone.
+    // Where the old rows filed the link (rule 289) is not read: the rows stop.
+    let universe = [&survivor, &alpha];
+    assert_eq!(
+        state_links::links_from(&reads, &survivor, &universe),
+        vec![alpha.clone()],
+        "the survivor points at alpha"
     );
     assert_eq!(
-        rows.iter()
-            .map(|row| (row.0.as_str(), row.1.as_str()))
-            .collect::<Vec<_>>(),
-        vec![(duplicate_key.as_str(), "blocks")],
-        "one link row, filed under the duplicate: {rows:?}"
-    );
-    assert!(
-        rows.iter().all(|row| row.0 != survivor_key),
-        "none is filed under the survivor: {rows:?}"
+        state_links::links_into(&reads, &alpha, &universe),
+        vec![survivor.clone()],
+        "and alpha is pointed at by the survivor alone"
     );
     assert_eq!(
-        memory.fields(&survivor).await.expect("the fields read")["blocks"],
+        reads.fields(&survivor).await.expect("the fields read")["blocks"],
         alpha.as_str(),
         "and the survivor serves what the duplicate's write pointed at"
     );
@@ -5465,12 +5580,9 @@ async fn a_merge_places_a_keys_writes_by_the_stamp_the_store_gave_them() {
 /// 🚨 **Two things that link to the same target under the same key can be
 /// folded into one.**
 ///
-/// A link row is the address of the write it was made from (thing, key,
-/// ordinal) and the target. Both things wrote `blocks` once, so both hold ordinal
-/// 1 and a link to the same target: the survivor's row and the duplicate's would
-/// be one row once the duplicate's moves. The links have to follow the writes
-/// to their new ordinals, and what is left has to be exactly what the writes
-/// imply.
+/// Both things wrote `blocks` once, so both hold ordinal 1 and a link to the same
+/// target. The survivor has to keep both writes of the key, and every claim that
+/// wrote one is still found from the target.
 #[tokio::test]
 async fn a_merge_of_two_things_linking_the_same_target_under_one_key_keeps_both_links() {
     let pool = shared_database("field_link_merge_same_key")
@@ -5478,9 +5590,9 @@ async fn a_merge_of_two_things_linking_the_same_target_under_one_key_keeps_both_
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = opened.reads.clone();
+    let memory = opened.into_folded();
 
     let duplicate = EntityId("thing:contract-links-duplicate".into());
     let survivor = EntityId("thing:contract-links-survivor".into());
@@ -5510,11 +5622,12 @@ async fn a_merge_of_two_things_linking_the_same_target_under_one_key_keeps_both_
             .written()
             .expect("the claim lands");
     }
-    let before = link_rows(&pool).await;
+    let before = [&survivor, &duplicate]
+        .map(|id| state_links::links_from(&reads, id, &[&survivor, &duplicate, &alpha]));
     assert_eq!(
-        before.len(),
-        2,
-        "each thing links to alpha before the fold: {before:?}"
+        before,
+        [vec![alpha.clone()], vec![alpha.clone()]],
+        "each thing links to alpha before the fold"
     );
 
     memory
@@ -5529,15 +5642,15 @@ async fn a_merge_of_two_things_linking_the_same_target_under_one_key_keeps_both_
         .await
         .expect("the fold lands");
 
-    // **Each link stays where its write was made**: the merge moves no row, so the
-    // two rows are the two that stood before it, and the survivor serves both
-    // writes.
-    let after = link_rows(&pool).await;
+    // **Both links survive the fold**: the survivor points at alpha, and its two
+    // writes of the key are both served.
+    let universe = [&survivor, &alpha];
     assert_eq!(
-        after, before,
-        "the link rows are exactly the ones that stood before the fold: {after:?}"
+        state_links::links_from(&reads, &survivor, &universe),
+        vec![alpha.clone()],
+        "the survivor points at alpha after the fold"
     );
-    let served = memory
+    let served = reads
         .history(&survivor, "blocks")
         .await
         .expect("the history reads");
@@ -5546,7 +5659,7 @@ async fn a_merge_of_two_things_linking_the_same_target_under_one_key_keeps_both_
         2,
         "the survivor serves both writes of the key: {served:?}"
     );
-    let pointing = memory.referring_to(&alpha).await.expect("answers");
+    let pointing = reads.referring_to(&alpha).await.expect("answers");
     assert_eq!(
         pointing.len(),
         2,
@@ -6124,25 +6237,41 @@ async fn dolt_keeps_own_fields_off_the_thing_when_they_stay() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    memory::own_fields_stay_while_settings_and_computed_keys_reach(&folded_over(&pool).await).await;
+    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = opened.reads.clone();
+    memory::own_fields_stay_while_settings_and_computed_keys_reach(&opened.into_folded()).await;
 
-    let badge = badge_of(&pool, "thing:contract-stays").await;
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT `key`, write_class FROM field_write WHERE entity = ? ORDER BY `key`, ordinal",
-    )
-    .bind(&badge)
-    .fetch_all(&pool)
-    .await
-    .expect("the writes read");
-    let classes = |key: &str| -> Vec<&str> {
-        rows.iter()
-            .filter(|(k, _)| k == key)
-            .map(|(_, class)| class.as_str())
-            .collect()
+    // **A write reaches its thing or stays on its record, and the State keeps the
+    // two apart**: the trail of a key holds the writes that reach, the record
+    // writes hold the ones that stay. The stored spelling of the class is not read
+    // here (rule 289); this reads what the class decides.
+    let trails = reads
+        .key_trails(&EntityId("thing:contract-stays".into()))
+        .await
+        .expect("the trails read");
+    let reached = |key: &str| trails.history.get(key).map_or(0, Vec::len);
+    let stayed = |key: &str| {
+        trails
+            .record_writes
+            .iter()
+            .filter(|write| write.key == key)
+            .count()
     };
-    assert_eq!(classes("own_key"), ["stays", "stays"], "{rows:?}");
-    assert_eq!(classes("set_key"), ["sets"], "{rows:?}");
-    assert_eq!(classes("computed_key"), ["sets", "sets"], "{rows:?}");
+    assert_eq!(
+        (reached("own_key"), stayed("own_key")),
+        (0, 2),
+        "{trails:?}"
+    );
+    assert_eq!(
+        (reached("set_key"), stayed("set_key")),
+        (1, 0),
+        "{trails:?}"
+    );
+    assert_eq!(
+        (reached("computed_key"), stayed("computed_key")),
+        (2, 0),
+        "{trails:?}"
+    );
 
     store.stop().await;
 }
@@ -6160,32 +6289,40 @@ async fn dolt_keeps_the_bag_each_write_was_made_under() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    memory::a_setting_bag_reaches_the_thing_and_a_key_stays_in_its_bag(&folded_over(&pool).await)
-        .await;
+    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = opened.reads.clone();
+    memory::a_setting_bag_reaches_the_thing_and_a_key_stays_in_its_bag(&opened.into_folded()).await;
 
-    let badge = badge_of(&pool, "thing:contract-bags").await;
-    let rows: Vec<(String, i64, String)> = sqlx::query_as(
-        "SELECT `key`, ordinal, write_class FROM field_write WHERE entity = ? ORDER BY `key`, ordinal",
-    )
-    .bind(&badge)
-    .fetch_all(&pool)
-    .await
-    .expect("the writes read");
-    let classes = |key: &str| -> Vec<&str> {
-        rows.iter()
-            .filter(|(k, _, _)| k == key)
-            .map(|(_, _, class)| class.as_str())
+    // **Which writes reached the thing, by the ordinal each key gave them.** The
+    // State keeps the writes that reach in the trail of a key and the ones that
+    // stay on their record apart; the stored spelling of a class is not read here
+    // (rule 289).
+    let trails = reads
+        .key_trails(&EntityId("thing:contract-bags".into()))
+        .await
+        .expect("the trails read");
+    let reached = |key: &str| -> Vec<bool> {
+        let kept = |ordinal: u64| {
+            trails
+                .record_writes
+                .iter()
+                .any(|write| write.key == key && write.ordinal == ordinal)
+        };
+        let reaching = trails.history.get(key).map_or(0, Vec::len);
+        let staying = trails
+            .record_writes
+            .iter()
+            .filter(|write| write.key == key)
+            .count();
+        (1..=(reaching + staying) as u64)
+            .map(|ordinal| !kept(ordinal))
             .collect()
     };
     // **Written as an own field, moved to the settings by a call that named it
     // there, and patched as a setting afterwards.**
-    assert_eq!(classes("own_key"), ["stays", "sets", "sets"], "{rows:?}");
-    assert_eq!(
-        classes("set_key"),
-        ["sets", "sets", "sets", "stays"],
-        "{rows:?}"
-    );
-    assert_eq!(classes("label"), ["stays"], "{rows:?}");
+    assert_eq!(reached("own_key"), [false, true, true], "{trails:?}");
+    assert_eq!(reached("set_key"), [true, true, true, false], "{trails:?}");
+    assert_eq!(reached("label"), [false], "{trails:?}");
 
     store.stop().await;
 }
@@ -6252,15 +6389,16 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
     .await
     .expect("the row reads");
     assert_eq!(default, "legacy", "the column's default is the migration's");
+
+    // The import reads the row as it stands, and the State serves it: the legacy
+    // row is an own field that reached.
+    let written = jojobot_adapters::testing::legacy::writer_over(&pool).await;
+    let reads = reads_over(&written, &pool).await;
     assert_eq!(
-        memory.fields(&thing).await.expect("fields")["plain"],
+        reads.fields(&thing).await.expect("fields")["plain"],
         "p",
         "a legacy row reaches its thing",
     );
-
-    // The patch is decided over the State a writer holds, which reads the rows as they
-    // now stand: the legacy row stays an own field that reached.
-    let written = jojobot_adapters::testing::legacy::writer_over(&pool).await;
     written
         .update_fact(
             &claim.address(),
@@ -6276,34 +6414,31 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
         .expect("an own-field patch of a legacy key lands")
         .written()
         .expect("nothing blocks it");
-    let newest: String = sqlx::query_scalar(
-        "SELECT write_class FROM field_write WHERE entity = ? AND `key` = 'plain' AND ordinal = 2",
-    )
-    .bind(&badge)
-    .fetch_one(&pool)
-    .await
-    .expect("the patch's row reads");
-    assert_eq!(newest, "legacy", "a patch keeps the key's class");
-    assert_eq!(memory.fields(&thing).await.expect("fields")["plain"], "q");
+    // **A patch keeps the key's class**: the key still reaches its thing, which a
+    // key written under a class that stays on its record would not. The stored
+    // spelling of the class is not read (rule 289).
+    assert_eq!(
+        reads.fields(&thing).await.expect("fields")["plain"],
+        "q",
+        "a patch keeps the key's class, so the key still reaches"
+    );
+    let trails = reads.key_trails(&thing).await.expect("the trails read");
+    assert_eq!(trails.history["plain"].len(), 2, "{trails:?}");
+    assert!(trails.record_writes.is_empty(), "{trails:?}");
 
     // **A legacy row is an own field that reached**, so the claim reads it as one,
     // with nothing set on the thing.
-    let read = |memory: &DoltMemory| {
-        let memory = memory.clone();
-        let thing = thing.clone();
-        let id = claim.id.clone();
-        async move {
-            memory
-                .recall(&thing)
-                .await
-                .expect("recall")
-                .into_iter()
-                .find(|fact| fact.id == id)
-                .expect("the claim is there")
-        }
+    let read = || async {
+        reads
+            .recall(&thing)
+            .await
+            .expect("recall")
+            .into_iter()
+            .find(|fact| fact.id == claim.id)
+            .expect("the claim is there")
     };
     assert!(
-        read(&memory).await.sets.is_empty(),
+        read().await.sets.is_empty(),
         "a legacy key is not a setting"
     );
 
@@ -6325,16 +6460,10 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
         .expect("a legacy key named as a setting moves")
         .written()
         .expect("nothing blocks it");
-    let moved: String = sqlx::query_scalar(
-        "SELECT write_class FROM field_write WHERE entity = ? AND `key` = 'plain' AND ordinal = 3",
-    )
-    .bind(&badge)
-    .fetch_one(&pool)
-    .await
-    .expect("the move's row reads");
-    assert_eq!(moved, "sets");
-    assert_eq!(memory.fields(&thing).await.expect("fields")["plain"], "r");
-    assert!(read(&memory).await.sets.contains("plain"));
+    assert_eq!(reads.fields(&thing).await.expect("fields")["plain"], "r");
+    assert!(read().await.sets.contains("plain"));
+    let trails = reads.key_trails(&thing).await.expect("the trails read");
+    assert_eq!(trails.history["plain"].len(), 3, "{trails:?}");
 
     store.stop().await;
 }
