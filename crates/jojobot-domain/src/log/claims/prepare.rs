@@ -48,7 +48,7 @@ use crate::memory::{
 };
 pub use declined::Declined;
 pub use limits::{BootFloor, ClaimSize, Measures};
-pub use merge::{MergePlan, MergeRequest, prepare_merge};
+pub use merge::{MergePlan, MergeRequest, merge_staged_events, prepare_merge};
 pub use patch::{PatchRequest, prepare_after_edit, prepare_patch, prepare_patch_judged};
 pub use rename::{RenameInputs, RenameRequest, prepare_rename};
 pub use withdraw::{prepare_account_after_edit, retraction_account};

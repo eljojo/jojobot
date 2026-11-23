@@ -1947,8 +1947,8 @@ pub use history_entries::{HistoryEntries, KeyWriteEntry};
 pub use indexes::Located;
 pub use prepare::{
     Admitted, BootFloor, CaptureRequest, ClaimSize, Declined, Door, Draft, Measures, MergePlan,
-    MergeRequest, PatchRequest, Refusal, RenameInputs, RenameRequest, Route, prepare,
-    prepare_account_after_edit, prepare_after_edit, prepare_merge, prepare_patch,
+    MergeRequest, PatchRequest, Refusal, RenameInputs, RenameRequest, Route, merge_staged_events,
+    prepare, prepare_account_after_edit, prepare_after_edit, prepare_merge, prepare_patch,
     prepare_patch_judged, prepare_rename, retraction_account, server_written_error,
     server_written_key,
 };

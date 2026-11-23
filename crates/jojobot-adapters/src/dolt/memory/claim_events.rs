@@ -9,10 +9,9 @@
 use jiff::Timestamp;
 use jojobot_domain::log::claims::emit::{self, Origin, Served};
 use jojobot_domain::log::claims::import::record_id;
-use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, MovedRecord, MovedWrite};
+use jojobot_domain::log::claims::{ClaimBody, ClaimEvent};
 use jojobot_domain::log::{Event, ObjectId};
 use jojobot_domain::memory::WriteClass;
-use jojobot_domain::memory::merge::Side;
 use jojobot_domain::memory::write_origin::{WriteOrigin, written_by};
 
 use jojobot_domain::actor::Actor;
@@ -74,20 +73,6 @@ fn emit_one(journal: Journal, event: Event<ClaimEvent>) -> Result<(), MemoryErro
 }
 
 impl DoltMemory {
-    /// **The bot a write names**: the caller, filed under the id the store keeps
-    /// for it, when the caller is a bot. A write with no session still says who
-    /// wrote it.
-    pub(super) async fn writing_bot(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        caller: &EntityId,
-    ) -> Result<Option<EntityId>, MemoryError> {
-        if caller.kind() != Some(jojobot_domain::memory::EntityKind::BOT) {
-            return Ok(None);
-        }
-        Ok(Some(self.stored_writer(tx, caller).await?))
-    }
-
     /// **The object the claims State binds an address to**, when `of_kind` says the
     /// object is the one wanted. The supplied and adopted branches of
     /// [`object_key`](Self::object_key) read this, because a record a build renamed
@@ -490,8 +475,8 @@ impl DoltMemory {
         &self,
         tx: &mut Transaction<'_, MySql>,
         made: MergeMade<'_>,
-        address_map: &[(String, String)],
-        planned: Option<(Vec<MovedRecord>, Vec<MovedWrite>)>,
+        plan: &jojobot_domain::log::claims::MergePlan,
+        staged: Vec<ClaimEvent>,
         date: Date,
     ) -> Result<Option<String>, MemoryError> {
         let MergeMade {
@@ -501,41 +486,6 @@ impl DoltMemory {
             caller,
             session,
         } = made;
-        // **The claims and key writes the merge moves are the decision's** when the
-        // claims State made one; a store with no State reads them off its rows.
-        let (records, writes) = match planned {
-            Some((records, writes)) => (records, writes),
-            None => {
-                let claims: std::collections::HashMap<&str, &str> = address_map
-                    .iter()
-                    .map(|(was, now)| (was.as_str(), now.as_str()))
-                    .collect();
-                let mut records = Vec::with_capacity(address_map.len());
-                for (was, now) in address_map {
-                    records.push(MovedRecord {
-                        record: Self::stored_record(tx, folded, was).await?,
-                        label: now.clone(),
-                    });
-                }
-                let theirs = self.raw_writes_on(tx, folded).await?;
-                let ours = self.raw_writes_on(tx, survivor).await?;
-                let mut writes = Vec::new();
-                for placed in emit::placements(theirs, ours, &claims) {
-                    let home = if placed.side == Side::Folded {
-                        folded
-                    } else {
-                        survivor
-                    };
-                    writes.push(MovedWrite {
-                        record: Self::stored_record(tx, home, &placed.write.fact).await?,
-                        key: jojobot_domain::log::claims::KeyId(placed.write.key.clone()),
-                        from_ordinal: placed.write.ordinal as u64,
-                        ordinal: placed.ordinal as u64,
-                    });
-                }
-                (records, writes)
-            }
-        };
         // **The bot that made the fold is the event's actor**, filed under the id
         // it is stored by, as every claim write names its bot.
         let origin = Origin {
@@ -543,11 +493,22 @@ impl DoltMemory {
             run: session.map(str::to_string),
             written_at: parse_stamp(Some(at.to_string()), folded.as_str()),
         };
+        // **What the merge writes before its own event is the decision's**: the
+        // account and the places of the folded sections and ticks.
+        for payload in staged {
+            let mut event = jojobot_domain::log::claims::import::live(
+                payload,
+                origin.written_at.unwrap_or(Timestamp::UNIX_EPOCH),
+                origin.run.clone(),
+            );
+            event.actor = origin.actor.clone();
+            emit_one(self.journal(), event)?;
+        }
         let event = emit::merge(
             Self::object_key(tx, folded.as_str()).await?,
             Self::object_key(tx, survivor.as_str()).await?,
-            records,
-            writes,
+            plan.records.clone(),
+            plan.writes.clone(),
             &origin,
         );
         // **The number a merge into a bot request makes is the State's**: the batch

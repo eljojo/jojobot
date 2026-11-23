@@ -72,9 +72,7 @@ pub(super) enum Wearer {
 
 /// **What a merge says when the store has no claims State to decide it over.** Every
 /// store production opens holds the writer's seam, so this is a refusal of a store
-/// no one serves from, never an unchecked merge. A cases-only build (`test` or the
-/// `testing` feature) decides such a merge over the State its rows replay to.
-#[cfg_attr(any(test, feature = "testing"), allow(dead_code))]
+/// no one serves from, never an unchecked merge.
 fn merge_needs_the_writer_seam() -> MemoryError {
     MemoryError::Store("a merge needs the writer's claims State, and this store has none".into())
 }
@@ -1344,37 +1342,14 @@ impl DoltMemory {
         reason: Option<&str>,
         date: Date,
         caller: &EntityId,
-    ) -> Result<Option<jojobot_domain::log::claims::MergePlan>, MemoryError> {
-        let request = jojobot_domain::log::claims::MergeRequest {
-            folded: folded.clone(),
-            survivor: survivor.clone(),
-            reason: reason.map(str::to_string),
-            day: date,
-            caller: caller.clone(),
-        };
-        let admit = |state: &jojobot_domain::log::claims::State| {
-            jojobot_domain::log::claims::prepare_merge(state, &state.declared_types(), &request)
-                .map_err(|declined| match declined {
-                    jojobot_domain::log::claims::Declined::Refused(refused) => refused,
-                    blocked => MemoryError::Store(format!(
-                        "a merge was blocked, which no merge is: {blocked:?}"
-                    )),
-                })
-        };
+    ) -> Result<
+        (
+            jojobot_domain::log::claims::MergePlan,
+            Vec<jojobot_domain::log::claims::ClaimEvent>,
+        ),
+        MemoryError,
+    > {
         if self.claims_seam().is_err() {
-            // **A bare store holds no State**, and production has none: every store it
-            // opens has the seam. A cases-only build admits the merge over the State
-            // its rows replay to, so every refusal is the same one; its ids and places
-            // stay the rows', so there is no plan. Any other build refuses.
-            #[cfg(any(test, feature = "testing"))]
-            {
-                let read = self.import_rows().await?;
-                let events = jojobot_domain::log::claims::import::import(&read.rows)
-                    .map_err(|e| MemoryError::Store(e.to_string()))?;
-                admit(&jojobot_domain::log::claims::State::replay(events.iter()))?;
-                return Ok(None);
-            }
-            #[cfg(not(any(test, feature = "testing")))]
             return Err(merge_needs_the_writer_seam());
         }
         let seam = self.open_claims_seam().await?;
@@ -1384,7 +1359,37 @@ impl DoltMemory {
         seam.settle_claims()
             .await
             .map_err(|e| MemoryError::Store(e.to_string()))?;
-        seam.read_claims(admit).map(Some)
+        // The runs behind the duplicate's claims, so a thought another bot's run wrote
+        // takes no seat in the survivor's room.
+        let runs = self
+            .bots_of_the_runs(seam.read_claims(|state| state.first_runs_on(folded.as_str())))
+            .await?;
+        let request = jojobot_domain::log::claims::MergeRequest {
+            folded: folded.clone(),
+            survivor: survivor.clone(),
+            reason: reason.map(str::to_string),
+            day: date,
+            caller: caller.clone(),
+            runs,
+        };
+        let moment = self.clock.now();
+        let admit = |state: &jojobot_domain::log::claims::State| {
+            let plan = jojobot_domain::log::claims::prepare_merge(
+                state,
+                &state.declared_types(),
+                &request,
+            )
+            .map_err(|declined| match declined {
+                jojobot_domain::log::claims::Declined::Refused(refused) => refused,
+                blocked => MemoryError::Store(format!(
+                    "a merge was blocked, which no merge is: {blocked:?}"
+                )),
+            })?;
+            let staged =
+                jojobot_domain::log::claims::merge_staged_events(state, &plan, &request, moment)?;
+            Ok((plan, staged))
+        };
+        seam.read_claims(admit)
     }
 
     /// **A merge in a transaction its caller owns.** The caller commits it only
@@ -1400,7 +1405,8 @@ impl DoltMemory {
         date: Date,
         caller: &EntityId,
         session: Option<&str>,
-        plan: Option<&jojobot_domain::log::claims::MergePlan>,
+        plan: &jojobot_domain::log::claims::MergePlan,
+        staged: Vec<jojobot_domain::log::claims::ClaimEvent>,
     ) -> Result<Merge, MemoryError> {
         let account = merge_account(folded, survivor, reason, date)?;
         let standing = standing_of(&account);
@@ -1421,34 +1427,11 @@ impl DoltMemory {
         // under; every read serves them as the survivor's through the event. A
         // fact id is local to the doc that holds it, so both sides own an `f1`:
         // the event gives each claim the folded thing serves an id that is free
-        // on the survivor, and the survivor serves the claim under it.
-        // **The ids are the decision's** when the claims State made one: the id each
-        // claim of the duplicate takes on the survivor, and the id of the account,
-        // which follows the last claim's. A store with no State numbers them off its
-        // rows.
-        let (moving, minted, account_id): (Vec<FactId>, Vec<FactId>, FactId) = match plan {
-            Some(plan) => (
-                plan.moves.iter().map(|(was, _)| was.clone()).collect(),
-                plan.moves.iter().map(|(_, now)| now.clone()).collect(),
-                plan.account.clone(),
-            ),
-            None => {
-                let moving: Vec<FactId> = {
-                    let mut served = self.facts_projected(tx, &folded_key).await?;
-                    served.sort_by_key(|fact| fact.id.ordinal());
-                    served.into_iter().map(|fact| fact.id).collect()
-                };
-                let mut minted = Self::mint_many(tx, &survivor_key, moving.len() + 1).await?;
-                let account_id = minted.pop().expect("one more id than claims was asked for");
-                (moving, minted, account_id)
-            }
-        };
-        let rehomed = moving.len();
-        let address_map: Vec<(String, String)> = moving
-            .iter()
-            .zip(&minted)
-            .map(|(was, now)| (was.as_str().to_string(), now.as_str().to_string()))
-            .collect();
+        // on the survivor, and the survivor serves the claim under it. The ids are
+        // the decision's: the id each claim of the duplicate takes on the
+        // survivor, and the id of the account, which follows the last claim's.
+        let account_id = plan.account.clone();
+        let rehomed = plan.moves.len();
 
         let record = Fact {
             app_stamp: None,
@@ -1477,129 +1460,6 @@ impl DoltMemory {
             stale_after: None,
             receipt: None,
         };
-        // **The fold is made by the caller's bot**, and so is every claim it writes.
-        let bot = self.writing_bot(tx, caller).await?;
-        let claim_write = self
-            .write_fact(tx, &record, &self.clock, session, bot.as_ref())
-            .await?;
-        self.append_writes(
-            tx,
-            &record.home,
-            &record.id,
-            written_keys(&record),
-            &Default::default(),
-            claim_write,
-        )
-        .await?;
-
-        // **Two documents become one: the folded sections follow the survivor's
-        // last section, and each chunk names its heading's new id.** Written in
-        // this transaction, before the event is appended, while the folded records
-        // are still served at the addresses they were made under. The placement is
-        // the domain's; this writes what it says.
-        if jojobot_domain::memory::entries::places_its_records(folded.kind()) {
-            let claims: Vec<(FactId, FactId)> =
-                moving.iter().cloned().zip(minted.iter().cloned()).collect();
-            let folded_records = self.facts_projected(tx, &folded_key).await?;
-            // **The placement is the decision's** when the claims State made one;
-            // a store with no State places from its rows.
-            let (placed, ticks) = match plan {
-                Some(plan) => (plan.placed.clone(), plan.ticks.clone()),
-                None => {
-                    let survivor_records = self.facts_projected(tx, &survivor_key).await?;
-                    let placed = if folded.kind() == Some(EntityKind::LIST) {
-                        jojobot_domain::memory::entries::append_after(
-                            &survivor_records,
-                            &folded_records,
-                        )
-                    } else {
-                        jojobot_domain::memory::document::append_after(
-                            &survivor_records,
-                            &folded_records,
-                            &claims,
-                        )
-                    }
-                    .map_err(|e| {
-                        MemoryError::InvalidFact(format!(
-                            "the folded sections cannot be placed: {e}"
-                        ))
-                    })?;
-                    let ticks = if folded.kind() == Some(EntityKind::LIST) {
-                        jojobot_domain::memory::entries::ticks_following(&folded_records, &claims)
-                    } else {
-                        Vec::new()
-                    };
-                    (placed, ticks)
-                }
-            };
-            for tick in ticks {
-                let Some(mut record) = folded_records
-                    .iter()
-                    .find(|fact| fact.id == tick.fact)
-                    .cloned()
-                else {
-                    return Err(MemoryError::InvalidFact(format!(
-                        "the merge places the tick {} which the folded list does not hold",
-                        tick.fact.as_str()
-                    )));
-                };
-                record.home = folded_key.clone();
-                record.subject = folded_key.clone();
-                self.lower_pointers(tx, &mut record, &folded_key).await?;
-                let on_disk = self.as_stored(tx, &record).await?;
-                let classes = self.held_classes(tx, &folded_key, &tick.fact).await?;
-                let claim_write = self
-                    .write_fact(tx, &on_disk, &self.clock, session, bot.as_ref())
-                    .await?;
-                self.append_writes(
-                    tx,
-                    &on_disk.home,
-                    &on_disk.id,
-                    vec![(
-                        jojobot_domain::memory::entries::TICK_ENTRY.to_string(),
-                        Some(tick.entry),
-                    )],
-                    &classes,
-                    claim_write,
-                )
-                .await?;
-            }
-            for place in placed {
-                let Some(mut record) = folded_records
-                    .iter()
-                    .find(|fact| fact.id == place.fact)
-                    .cloned()
-                else {
-                    return Err(MemoryError::InvalidFact(format!(
-                        "the merge places the section {} which the folded document does not hold",
-                        place.fact.as_str()
-                    )));
-                };
-                // The record as it is served has its pointers in handle form; it
-                // is written back in the form it is stored in.
-                record.home = folded_key.clone();
-                record.subject = folded_key.clone();
-                self.lower_pointers(tx, &mut record, &folded_key).await?;
-                let on_disk = self.as_stored(tx, &record).await?;
-                let classes = self.held_classes(tx, &folded_key, &place.fact).await?;
-                let mut wrote = vec![(
-                    jojobot_domain::memory::document::ORDER.to_string(),
-                    Some(place.order),
-                )];
-                if let Some(head) = place.continues {
-                    wrote.push((
-                        jojobot_domain::memory::document::CONTINUES.to_string(),
-                        Some(head),
-                    ));
-                }
-                let claim_write = self
-                    .write_fact(tx, &on_disk, &self.clock, session, bot.as_ref())
-                    .await?;
-                self.append_writes(tx, &on_disk.home, &on_disk.id, wrote, &classes, claim_write)
-                    .await?;
-            }
-        }
-
         // **The merge as an appended event**, in the transaction that makes it:
         // who was folded into whom, when, in which run, and where each claim
         // went. Nothing reads it to decide anything about the fold itself.
@@ -1614,13 +1474,18 @@ impl DoltMemory {
                     caller,
                     session,
                 },
-                &address_map,
-                plan.map(|plan| (plan.records.clone(), plan.writes.clone())),
+                plan,
+                staged,
                 date,
             )
             .await?;
         #[cfg(test)]
         self.hold_the_merge_here().await;
+        let address_map: Vec<(String, String)> = plan
+            .moves
+            .iter()
+            .map(|(was, now)| (was.as_str().to_string(), now.as_str().to_string()))
+            .collect();
         append_merge_event(
             tx,
             &folded_key,
@@ -1900,6 +1765,15 @@ impl DoltMemory {
     ) -> Result<std::collections::BTreeMap<jojobot_domain::log::RunId, EntityId>, MemoryError> {
         let mut asked = seam.read_claims(|state| state.first_runs_on(address.home.as_str()));
         asked.extend(patch.session.clone().map(jojobot_domain::log::RunId));
+        self.bots_of_the_runs(asked).await
+    }
+
+    /// **The bot each of these runs belongs to**, read off the session rows. A run
+    /// no row answers to is absent. TEMPORARY(9.3.7), as the read above.
+    async fn bots_of_the_runs(
+        &self,
+        asked: std::collections::BTreeSet<jojobot_domain::log::RunId>,
+    ) -> Result<std::collections::BTreeMap<jojobot_domain::log::RunId, EntityId>, MemoryError> {
         let mut bots = std::collections::BTreeMap::new();
         if asked.is_empty() {
             return Ok(bots);
@@ -4616,7 +4490,7 @@ impl Memory for DoltMemory {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Merge, MemoryError> {
-        let plan = self
+        let (plan, staged) = self
             .admit_merge(folded, survivor, reason, date, caller)
             .await?;
         let mut tx = self.pool.begin().await.map_err(store)?;
@@ -4625,14 +4499,7 @@ impl Memory for DoltMemory {
         let merged = crate::writer::sql::preparing(
             seam.read_claims(Clone::clone),
             Box::pin(self.merge_in(
-                &mut tx,
-                folded,
-                survivor,
-                reason,
-                date,
-                caller,
-                session,
-                plan.as_ref(),
+                &mut tx, folded, survivor, reason, date, caller, session, &plan, staged,
             )),
         )
         .await?;

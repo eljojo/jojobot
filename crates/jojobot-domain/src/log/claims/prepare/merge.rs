@@ -13,14 +13,17 @@ use std::collections::BTreeMap;
 use jiff::civil::Date;
 
 use super::super::entity_write::is_supplied_handle;
-use super::super::{KeyId, MovedRecord, MovedWrite, ObjectId, State, emit};
+use super::super::import::record_id;
+use super::super::{
+    ClaimBody, ClaimEvent, FieldValue, KeyId, MovedRecord, MovedWrite, ObjectId, State, emit,
+};
 use super::chart::Chart;
 use super::{Declined, candidates, limits};
 use crate::log::RecordId;
 use crate::memory::merge::{self, MergeReads, ServedWrite, SideRefusal, SurvivorRoom};
 use crate::memory::numbered::{Change, Reach};
 use crate::memory::types::DeclaredType;
-use crate::memory::{self, EdgeShape, EntityId, Fact, FactId, Lineage, MemoryError};
+use crate::memory::{self, EdgeShape, EntityId, Fact, FactId, Lineage, MemoryError, WriteClass};
 
 #[cfg(test)]
 mod tests;
@@ -39,6 +42,10 @@ pub struct MergeRequest {
     pub day: Date,
     /// Who folds.
     pub caller: EntityId,
+    /// **The bot each run that first wrote a claim of the duplicate belongs to**,
+    /// for the claims that name a run and no bot: a thought the survivor's bot
+    /// did not write takes no seat in its room. A run absent here names nobody.
+    pub runs: BTreeMap<super::super::RunId, EntityId>,
 }
 
 /// **What a merge was admitted as**: the two objects it folds, the id each claim of
@@ -304,7 +311,7 @@ pub fn prepare_merge(
         &mut StateFoldReads {
             state,
             declared,
-            runs: BTreeMap::new(),
+            runs: request.runs.clone(),
             survivor,
             folded_object: &folded_object,
             survivor_object: &survivor_object,
@@ -328,6 +335,144 @@ pub fn prepare_merge(
     );
     (plan.placed, plan.ticks) = (placed, ticks);
     Ok(plan)
+}
+
+/// **The events a merge appends before its own event**, in the order they are
+/// appended: the account of the fold, created on the survivor under the id the
+/// plan gave it; each tick of a folded list, written on the entry it names; each
+/// section or entry placed after the survivor's last, written its new order and
+/// the heading it continues. A claim that is placed is revised as it stands, so
+/// its history says the merge touched it, and each key write takes the place
+/// [`plan_of`] gave it among the duplicate's writes, which is the place the
+/// merge event moves.
+///
+/// Pure, like the rest of the decision. `moment` is the moment the account is
+/// taken in.
+pub fn merge_staged_events(
+    state: &State,
+    plan: &MergePlan,
+    request: &MergeRequest,
+    moment: jiff::Timestamp,
+) -> Result<Vec<ClaimEvent>, MemoryError> {
+    let account = memory::merge_account(
+        &request.folded,
+        &request.survivor,
+        request.reason.as_deref(),
+        request.day,
+    )?;
+    // The account carries no edge and no pointer to another claim or thing: it is
+    // written by the engine and says what the engine did.
+    let record = record_id(&plan.survivor, &plan.account.0);
+    let mut events = vec![ClaimEvent::RecordCreated {
+        record: record.clone(),
+        claim: ClaimBody {
+            label: plan.account.0.clone(),
+            home: plan.survivor.clone(),
+            standing: memory::standing_of(&account),
+            content: account.content.clone(),
+            details: account.details.clone(),
+            provenance: account.provenance,
+            status: account.status,
+            recorded_at: account.recorded_at,
+            happened_at: account.happened_at,
+            happened_through: account.happened_through,
+            stale_after: None,
+            edge: None,
+            derived_from: None,
+            refs: Vec::new(),
+            stands_for: Vec::new(),
+            receipt: None,
+            app: None,
+            inserted_at: Some(moment),
+        },
+    }];
+    for (key, value) in &account.fields {
+        let key = KeyId(key.clone());
+        events.push(ClaimEvent::FieldWritten {
+            record: record.clone(),
+            subject: plan.survivor.clone(),
+            ordinal: state.next_ordinal(&plan.survivor, &key),
+            class: WriteClass::Own,
+            targets: memory::field_link_targets(value)
+                .iter()
+                .filter_map(|target| state.resolve(target).cloned())
+                .collect(),
+            write: FieldValue::Set(value.clone()),
+            key,
+        });
+    }
+    let record_of: std::collections::HashMap<&str, &RecordId> = plan
+        .moves
+        .iter()
+        .zip(&plan.records)
+        .map(|((was, _), moved)| (was.0.as_str(), &moved.record))
+        .collect();
+    // The next place of each key among the duplicate's writes, counted as
+    // `plan_of` counts it.
+    let mut next: BTreeMap<String, u64> = BTreeMap::new();
+    let record_named = |fact: &FactId| {
+        record_of.get(fact.0.as_str()).copied().ok_or_else(|| {
+            MemoryError::InvalidFact(format!(
+                "the merge places {} which the folded thing does not hold",
+                fact.as_str()
+            ))
+        })
+    };
+    // The claim as it stands, written again: the merge touched it.
+    let revise = |events: &mut Vec<ClaimEvent>, record: &RecordId| {
+        let held = state.record(record).ok_or_else(|| {
+            MemoryError::InvalidFact(format!("the merge places {}, no claim", record.0))
+        })?;
+        events.push(ClaimEvent::RecordRevised {
+            record: record.clone(),
+            claim: held.claim.clone(),
+        });
+        Ok::<(), MemoryError>(())
+    };
+    let mut put = |events: &mut Vec<ClaimEvent>, record: &RecordId, key: &str, value: &str| {
+        let ordinal = *next
+            .entry(key.to_string())
+            .or_insert_with(|| state.next_ordinal(&plan.folded, &KeyId(key.to_string())));
+        next.insert(key.to_string(), ordinal + 1);
+        // **The bag the key is held under now**: the class of its newest write on
+        // the claim, unless that write took the key off.
+        let class = state
+            .streams_of(&plan.folded)
+            .filter(|(held_key, _)| held_key.0 == key)
+            .flat_map(|(_, stream)| stream.iter())
+            .filter(|write| &write.record == record)
+            .last()
+            .filter(|write| matches!(write.write, FieldValue::Set(_)))
+            .map_or(WriteClass::Own, |write| write.class);
+        events.push(ClaimEvent::FieldWritten {
+            record: record.clone(),
+            subject: plan.folded.clone(),
+            key: KeyId(key.to_string()),
+            ordinal,
+            class,
+            write: FieldValue::Set(value.to_string()),
+            targets: Vec::new(),
+        });
+    };
+    for tick in &plan.ticks {
+        let record = record_named(&tick.fact)?;
+        revise(&mut events, record)?;
+        put(
+            &mut events,
+            record,
+            memory::entries::TICK_ENTRY,
+            &tick.entry,
+        );
+    }
+    for place in &plan.placed {
+        let record = record_named(&place.fact)?;
+        revise(&mut events, record)?;
+        put(&mut events, record, memory::document::ORDER, &place.order);
+        if let Some(head) = &place.continues {
+            put(&mut events, record, memory::document::CONTINUES, head);
+        }
+    }
+    Ok(events)
 }
 
 /// **What the survivor serves once the merge has landed is judged as a write to it

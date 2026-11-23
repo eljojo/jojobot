@@ -2,6 +2,8 @@
 //! the survivor numbers by the same key and the two never issued one number,
 //! held or taken back.
 
+use std::collections::BTreeMap;
+
 use jiff::civil::date;
 
 use super::super::{CaptureRequest, Declined, Refusal, prepare};
@@ -10,7 +12,7 @@ use crate::actor::Actor;
 use crate::log::claims::tests::{
     apply, archived, body, claim, created, object, replay, under, write,
 };
-use crate::log::claims::{ClaimEvent, ObjectBody, State};
+use crate::log::claims::{ClaimBody, ClaimEvent, ObjectBody, State};
 use crate::memory::numbered::NUMBERS_BY;
 use crate::memory::{EntityId, FactId, MemoryError};
 
@@ -85,6 +87,7 @@ fn merging(state: &State) -> Result<super::MergePlan, Declined> {
             reason: None,
             day: date(2026, 4, 10),
             caller: EntityId("bot:alpha".into()),
+            runs: Default::default(),
         },
     )
 }
@@ -309,6 +312,7 @@ fn a_merge_that_breaks_numbering_and_placement_is_refused_for_the_numbering() {
                 reason: None,
                 day: date(2026, 4, 10),
                 caller: EntityId("bot:alpha".into()),
+                runs: Default::default(),
             },
         )
     };
@@ -437,6 +441,7 @@ fn a_placed_section_is_served_after_the_survivors_last_once_a_stamped_merge_has_
             reason: None,
             day: date(2026, 4, 10),
             caller: EntityId("bot:alpha".into()),
+            runs: Default::default(),
         },
     )
     .expect("the merge lands");
@@ -528,6 +533,7 @@ fn a_placed_tick_names_the_new_id_of_its_entry_once_a_stamped_merge_has_landed()
             reason: None,
             day: date(2026, 4, 10),
             caller: EntityId("bot:alpha".into()),
+            runs: Default::default(),
         },
     )
     .expect("the merge lands");
@@ -615,6 +621,7 @@ fn a_placed_chunk_continues_the_new_id_of_its_heading_once_a_stamped_merge_has_l
             reason: None,
             day: date(2026, 4, 10),
             caller: EntityId("bot:alpha".into()),
+            runs: Default::default(),
         },
     )
     .expect("the merge lands");
@@ -797,6 +804,7 @@ fn a_merge_naming_a_thing_in_a_chain_of_folds_names_the_one_hop() {
         reason: None,
         day: date(2026, 4, 10),
         caller: EntityId("bot:alpha".into()),
+        runs: Default::default(),
     };
     let mut at = 0;
     for (folded, survivor) in [("alpha", "beta"), ("beta", "gamma")] {
@@ -821,5 +829,180 @@ fn a_merge_naming_a_thing_in_a_chain_of_folds_names_the_one_hop() {
             }
             other => panic!("expected AlreadyMerged, got {other:?}"),
         }
+    }
+}
+
+/// **The account of a fold is a claim of the survivor, staged before the merge's
+/// own event.** Applied in that order, the survivor holds a claim under the id the
+/// plan gave the account, and the key writes it made are the survivor's.
+#[test]
+fn the_staged_events_of_a_merge_create_the_account_on_the_survivor() {
+    let events = [
+        thing("alpha", None),
+        thing("beta", None),
+        holds("alpha", "colour", "red", false),
+    ]
+    .concat();
+    let mut state = replay(&events);
+    let request = MergeRequest {
+        folded: handle("alpha"),
+        survivor: handle("beta"),
+        reason: Some("the same thing".into()),
+        day: date(2026, 4, 10),
+        caller: EntityId("bot:alpha".into()),
+        runs: Default::default(),
+    };
+    let plan = prepare_merge(&state, &[], &request).expect("the merge lands");
+    let staged = super::merge_staged_events(
+        &state,
+        &plan,
+        &request,
+        jiff::Timestamp::from_second(1_800_000_000).expect("a moment"),
+    )
+    .expect("the merge stages its events");
+    let Some(ClaimEvent::RecordCreated { record, claim }) = staged.first() else {
+        panic!("the account is created first: {staged:?}");
+    };
+    assert_eq!(claim.label, plan.account.0, "the plan's id for the account");
+    assert_eq!(claim.home, plan.survivor, "the account is the survivor's");
+    assert_eq!(claim.content, "the same thing");
+    for event in &staged {
+        apply(&mut state, event);
+    }
+    apply(
+        &mut state,
+        &ClaimEvent::ObjectsMerged {
+            folded: plan.folded.clone(),
+            survivor: plan.survivor.clone(),
+            records: plan.records.clone(),
+            writes: plan.writes.clone(),
+        },
+    );
+    assert!(
+        state.record(record).is_some(),
+        "the survivor holds the account"
+    );
+    let fields = state.fields(&plan.survivor, &[]);
+    assert_eq!(
+        fields.get("engine_record").map(String::as_str),
+        Some("merge"),
+        "the account's own key is the survivor's: {fields:?}"
+    );
+    assert_eq!(
+        fields.get("colour").map(String::as_str),
+        Some("red"),
+        "what the duplicate held is served by the survivor: {fields:?}"
+    );
+}
+
+/// **A plan that places a section or a tick the duplicate does not hold stops the
+/// merge**: no event is staged for it, so the document is never left half placed.
+#[test]
+fn a_plan_that_places_what_the_duplicate_does_not_hold_stages_nothing() {
+    let state = replay(&[thing("alpha", None), thing("beta", None)].concat());
+    let request = MergeRequest {
+        folded: handle("alpha"),
+        survivor: handle("beta"),
+        reason: None,
+        day: date(2026, 4, 10),
+        caller: EntityId("bot:alpha".into()),
+        runs: Default::default(),
+    };
+    let plan = prepare_merge(&state, &[], &request).expect("the merge lands");
+    let section = crate::memory::document::Relocated {
+        fact: FactId("f9".into()),
+        order: "5".into(),
+        continues: None,
+    };
+    let tick = crate::memory::entries::TickMoved {
+        fact: FactId("f9".into()),
+        entry: "f1".into(),
+    };
+    for (what, placed, ticks) in [
+        ("a section", vec![section], Vec::new()),
+        ("a tick", Vec::new(), vec![tick]),
+    ] {
+        let wrong = super::MergePlan {
+            placed,
+            ticks,
+            ..plan.clone()
+        };
+        let staged = super::merge_staged_events(
+            &state,
+            &wrong,
+            &request,
+            jiff::Timestamp::from_second(1_800_000_000).expect("a moment"),
+        );
+        assert!(
+            matches!(&staged, Err(MemoryError::InvalidFact(_))),
+            "{what}: {staged:?}"
+        );
+    }
+}
+
+/// A bot object, and the address it answers to.
+fn bot(slug: &str) -> Vec<ClaimEvent> {
+    let id = format!("bot:{slug}");
+    vec![
+        ClaimEvent::ObjectCreated {
+            object: object(&id),
+            body: body("bot", &id),
+        },
+        ClaimEvent::AddressBound {
+            object: object(&id),
+            address: id,
+        },
+    ]
+}
+
+/// **A thought another bot's run wrote takes no seat in the survivor's room.** The
+/// duplicate's thought names the run that first wrote it and no bot; the request says
+/// which bot the run belongs to, and only then is the thought read as another's. The
+/// same merge with the run unnamed counts it, and the survivor's room of one is full.
+#[test]
+fn a_duplicates_thought_written_by_another_bots_run_takes_no_seat_in_the_survivors_room() {
+    crate::memory::kinds::load_shipped();
+    let thought = |label: &str, home: &str| ClaimBody {
+        edge: Some(("connection".into(), object("thing:kettle"))),
+        ..claim(label, home, "the kettle needs descaling", 1)
+    };
+    let mut state = replay(&[bot("beta"), bot("eta"), bot("lisa")].concat());
+    let own = EntityId("bot:beta".into());
+    state.apply(&under(
+        Some(Actor::Bot(own.clone())),
+        None,
+        created("r-own", thought("f1", "bot:beta")),
+    ));
+    apply(
+        &mut state,
+        &write("r-own", "bot:beta", "thought_capacity", 1, "1"),
+    );
+    state.apply(&under(
+        None,
+        Some("run-a"),
+        created("r-theirs", thought("f1", "bot:eta")),
+    ));
+    let asking = |runs: BTreeMap<crate::log::RunId, EntityId>| {
+        prepare_merge(
+            &state,
+            &[],
+            &MergeRequest {
+                folded: EntityId("bot:eta".into()),
+                survivor: own.clone(),
+                reason: None,
+                day: date(2026, 4, 10),
+                caller: own.clone(),
+                runs,
+            },
+        )
+    };
+    let named = BTreeMap::from([(
+        crate::log::RunId("run-a".into()),
+        EntityId("bot:lisa".into()),
+    )]);
+    asking(named).expect("another bot's thought takes no seat, so the merge lands");
+    match refused(asking(BTreeMap::new())) {
+        MemoryError::MergeOverfillsRoom { .. } => {}
+        other => panic!("a thought of no known writer counts and fills the room: {other:?}"),
     }
 }
