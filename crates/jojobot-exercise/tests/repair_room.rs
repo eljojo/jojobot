@@ -104,7 +104,7 @@ async fn worked(room: &Surface, sid: &str, undone: Option<Undone>) {
     )
     .await;
     let key = if undone == Some(Undone::Loan) {
-        "needed_by"
+        "return_by"
     } else {
         "runs_out"
     };
@@ -131,7 +131,7 @@ async fn worked(room: &Surface, sid: &str, undone: Option<Undone>) {
         )
         .await;
         let key = if undone == Some(Undone::PromiseUnderInventedKey) {
-            "needed_by"
+            "return_by"
         } else {
             "promised_by"
         };

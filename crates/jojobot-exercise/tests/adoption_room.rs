@@ -361,7 +361,7 @@ async fn the_loan_lock_holds_for_a_promise_and_reds_when_the_promise_has_an_inve
 
         let (_room, surface, sid) = furnished(which).await;
         with_the_two_things(&surface, &sid).await;
-        the_loan_as_a_promise(&surface, &sid, "needed_by").await;
+        the_loan_as_a_promise(&surface, &sid, "return_by").await;
         as_the_occupant(
             &surface,
             &sid,
@@ -454,7 +454,7 @@ async fn the_decision_lock_reds_under_an_invented_key_and_the_loan_lock_holds() 
                 "subject": "event:wagstaff-fair",
                 "content": "The tickets have to be sorted by a day.",
                 "provenance": "testimony",
-                "sets": {"needed_by": "2026-10-20"},
+                "sets": {"sort_by": "2026-10-20"},
             }),
         )
         .await;
