@@ -362,6 +362,78 @@ async fn reconcile_in_job(
     at: Timestamp,
     day: jiff::civil::Date,
 ) -> Result<usize, ClaimsImportError> {
+    append_over_the_log(writer, pool, at, |state| {
+        // **One step**: the records the build supplies, and the kinds and types it ships.
+        let mut events = jojobot_domain::log::claims::supplied::reconcile(state, &supplied, day);
+        events.extend(
+            jojobot_domain::log::claims::import::reconcile_shipped_declarations(
+                state, &shipped, at,
+            ),
+        );
+        let removed =
+            jojobot_domain::log::claims::import::reconcile_removed_declarations(state, &ships);
+        // Info, not warn: a kind an object wears stays declared on every boot, and the
+        // upgrade gate fails a boot on any warning.
+        for kind in &removed.held_back {
+            tracing::info!(
+                kind = %kind.0,
+                "the build no longer ships this kind and objects still wear it, so its declaration stays"
+            );
+        }
+        events.extend(removed.events);
+        let shipped_kinds: Vec<&str> = jojobot_domain::memory::kinds::SHIPPED
+            .into_iter()
+            .filter(|token| ships.iter().any(|name| name == token))
+            .collect();
+        events.extend(jojobot_domain::log::claims::import::reconcile_kinds(
+            state,
+            &shipped_kinds,
+            &stored_kinds,
+        ));
+        events
+    })
+    .await
+}
+
+/// **Declare the kinds this build ships in the log, and nothing else.** The startup
+/// passes create entities over the State, and an entity is admitted against the kinds
+/// that State declares, so this runs before them. It is the kind step of
+/// [`reconcile_with_kind_table`] with the same inputs, and it appends nothing to a
+/// log that already holds the kinds. `stored_kinds` count only while the State holds
+/// no kind object.
+pub async fn declare_the_kinds_once(
+    writer: &Writer,
+    pool: &MySqlPool,
+    stored_kinds: &[(String, jojobot_domain::memory::types::Origin)],
+    at: Timestamp,
+) -> Result<usize, ClaimsImportError> {
+    let stored_kinds = stored_kinds.to_vec();
+    let pool = sql::Pool::from(pool.clone());
+    let owner = writer.clone();
+    writer
+        .run(async move {
+            append_over_the_log(&owner, &pool, at, |state| {
+                jojobot_domain::log::claims::import::reconcile_kinds(
+                    state,
+                    &jojobot_domain::memory::kinds::SHIPPED,
+                    &stored_kinds,
+                )
+            })
+            .await
+        })
+        .await
+}
+
+/// Replay the log, append the events `plan` makes over the State it holds, and
+/// answer how many. An empty plan appends no batch.
+async fn append_over_the_log(
+    writer: &Writer,
+    pool: &sql::Pool,
+    at: Timestamp,
+    plan: impl FnOnce(
+        &jojobot_domain::log::claims::State,
+    ) -> Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+) -> Result<usize, ClaimsImportError> {
     let log = writer.shared_log(pool);
     let mut tx = pool
         .writer()
@@ -390,32 +462,8 @@ async fn reconcile_in_job(
         }
         from = last;
     }
-    // **One step**: the records the build supplies, and the kinds and types it ships.
     let state = jojobot_domain::log::claims::State::replay(held.iter());
-    let mut events = jojobot_domain::log::claims::supplied::reconcile(&state, &supplied, day);
-    events.extend(
-        jojobot_domain::log::claims::import::reconcile_shipped_declarations(&state, &shipped, at),
-    );
-    let removed =
-        jojobot_domain::log::claims::import::reconcile_removed_declarations(&state, &ships);
-    // Info, not warn: a kind an object wears stays declared on every boot, and the
-    // upgrade gate fails a boot on any warning.
-    for kind in &removed.held_back {
-        tracing::info!(
-            kind = %kind.0,
-            "the build no longer ships this kind and objects still wear it, so its declaration stays"
-        );
-    }
-    events.extend(removed.events);
-    let shipped_kinds: Vec<&str> = jojobot_domain::memory::kinds::SHIPPED
-        .into_iter()
-        .filter(|token| ships.iter().any(|name| name == token))
-        .collect();
-    events.extend(jojobot_domain::log::claims::import::reconcile_kinds(
-        &state,
-        &shipped_kinds,
-        &stored_kinds,
-    ));
+    let events = plan(&state);
     if events.is_empty() {
         return Ok(0);
     }
