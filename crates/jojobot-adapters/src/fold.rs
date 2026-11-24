@@ -556,7 +556,12 @@ impl Folded {
     ) -> Option<T> {
         self.held()?;
         self.claims(|state| {
-            let entity = state.stored_entity_named(id)?;
+            // **A number under a collection names its member**: the State holds the
+            // numbering, so no read of a number goes to the store's rows.
+            let entity = state.stored_entity_named(id).or_else(|| {
+                jojobot_domain::memory::numbered::numbered_handle(id)
+                    .and_then(|_| state.resolved_entity(id))
+            })?;
             let object = state.stored_object_named(&entity.id)?;
             if state.reads_from_the_store(object) {
                 return None;

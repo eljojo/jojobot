@@ -1827,6 +1827,87 @@ async fn dolt_satisfies_the_numbered_collection_contract() {
     .await;
 }
 
+/// **A number under a collection is read through the fold**: `<collection>/<N>` names
+/// the member holding N, read from the claims State that holds the numbering. The case
+/// takes away every row the store reads a thing's fields from once the members are
+/// written, so a read that fell to the store for a number would find no collection and
+/// no member.
+#[tokio::test]
+async fn a_member_named_by_its_number_is_read_through_the_fold() {
+    use jojobot_domain::memory::{NewEntity, NewFact};
+    let pool = shared_database("numberedread")
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let folded = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
+
+    let collection = EntityId("topic:contract-ordinances-named".into());
+    folded
+        .add_entity(NewEntity::new(
+            collection.clone(),
+            "Town ordinances",
+            "contract-fixture",
+        ))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    folded
+        .capture(memory::state(NewFact {
+            fields: [("numbers_by".to_string(), "number".to_string())].into(),
+            ..NewFact::about(collection.clone(), "numbers its members", date(2026, 5, 1))
+        }))
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("not blocked");
+    for (id, name, number) in [
+        ("decision:contract-ordinance-named-curfew", "Curfew", "1"),
+        ("decision:contract-ordinance-named-parking", "Parking", "2"),
+    ] {
+        let member = EntityId(id.into());
+        folded
+            .add_entity(NewEntity {
+                parent: Some(collection.clone()),
+                ..NewEntity::new(member.clone(), name, "contract-fixture")
+            })
+            .await
+            .expect("add ok")
+            .written()
+            .expect("not blocked");
+        folded
+            .capture(memory::state(NewFact {
+                fields: [
+                    ("number".to_string(), number.to_string()),
+                    ("title".to_string(), name.to_string()),
+                ]
+                .into(),
+                ..NewFact::about(member, format!("number {number}"), date(2026, 5, 1))
+            }))
+            .await
+            .expect("capture ok")
+            .written()
+            .expect("not blocked");
+    }
+    sqlx::query("DELETE FROM field_write")
+        .execute(&pool)
+        .await
+        .expect("the rows are taken away");
+
+    let read = folded
+        .fields(&EntityId(format!("{collection}/2")))
+        .await
+        .expect("a number a member holds resolves through the fold");
+    assert_eq!(
+        read.get("title").map(String::as_str),
+        Some("Parking"),
+        "/2 is the member holding 2: {read:?}"
+    );
+}
+
 /// **The same specs, through the fold**: the image answers a handle and a
 /// collection's next number from what the store gave it.
 #[tokio::test]
