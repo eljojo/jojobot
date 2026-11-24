@@ -103,8 +103,7 @@ static PROVISIONED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 /// `stored_rows_under_supplied_handles` reads every stored entity, and reading
 /// one means parsing its handle's kind — which a process that has not yet
 /// loaded the kind set cannot do (`kinds::resolve` answers `SetNeverLoaded`).
-/// So the kinds are seeded first, against the bare store, before anything reads
-/// a row. Getting this backwards once took the whole server down at boot: the
+/// So the kinds the build ships are loaded first, before anything reads a row. Getting this backwards once took the whole server down at boot: the
 /// check's `list_entities` hit the first stored row before any kind was
 /// loaded, and every read since the process began refused with "the kind set
 /// was never loaded".
@@ -125,17 +124,15 @@ pub async fn open_provisioned<M: Memory + Clone + 'static>(
              call was refused before touching the store it was handed"
         );
     }
-    match timed("load-kinds", jojobot_domain::memory::kinds::seed(&bare)).await {
-        Ok(kinds) => tracing::info!(kinds, "loaded the kinds this instance holds"),
-        Err(e) => tracing::error!(
-            error = %e,
-            "KINDS NOT LOADED — the store could not be reached at startup, so no handle can be \
-             read. A write or a read that has to resolve one — a subject, a mention written into \
-             free text, a reference-typed field — is refused rather than guessed at; a write that \
-             names no handle at all is not stopped by this alone. A restart once the store is \
-             reachable puts it right."
-        ),
-    }
+    // **The kinds this build ships are the kinds the process knows**, from the build's
+    // own list: no store is asked, so a store that cannot be reached cannot leave the
+    // process with no kinds. The claims State holds a kind object for each, made by the
+    // reconcile, and the kind table is written no more.
+    jojobot_domain::memory::kinds::load_shipped();
+    tracing::info!(
+        kinds = jojobot_domain::memory::kinds::SHIPPED.len(),
+        "loaded the kinds this build ships"
+    );
     // **A stored row at a handle the build now supplies does not stop the boot**
     // (rule 508). The stored row answers there, as `Provisioned` already
     // answers it in every read, and what the build ships stays under the keys

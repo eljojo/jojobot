@@ -35,9 +35,8 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Kept {
 }
 
 /// The steps of `wiring::boot_store`, in the order it runs them.
-const STEPS: [&str; 9] = [
+const STEPS: [&str; 8] = [
     "store-up",
-    "load-kinds",
     "permanent-ids",
     "claims-import",
     "startup-passes",
