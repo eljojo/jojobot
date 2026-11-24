@@ -175,7 +175,9 @@ pub fn handle(
                 query: Some(question.words),
                 ..Default::default()
             };
+            let kinds = self.reads.kind_set().await?;
             let query = super::search::prepared_query(
+                &kinds,
                 &args,
                 asker.bot().cloned(),
                 Default::default(),

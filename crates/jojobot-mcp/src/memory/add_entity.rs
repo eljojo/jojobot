@@ -461,9 +461,13 @@ impl Jojobot {
             Ok(found) => found.is_some(),
             Err(e) => return memory_declined("add_entity", e),
         };
+        let kinds = match self.reads.kind_set().await {
+            Ok(kinds) => kinds,
+            Err(e) => return memory_declined("add_entity", e),
+        };
         let placed = effective_parent(
             &args,
-            entity_id(&args.kind, &args.handle)?.kind(),
+            entity_id(&kinds, &args.kind, &args.handle)?.kind(),
             &caller.bot,
             caller_is_there,
         );

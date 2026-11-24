@@ -35,10 +35,10 @@ pub(crate) type ParsedEdge = Result<Result<Option<Edge>, CallToolResult>, McpErr
 /// says so**, because a caller told "kind must be one of person, …, got
 /// 'person'" has been handed a contradiction and no way forward (rule 68).
 // TEMPORARY(9.3.8): off the composer, add_entity/recall/search/list_entities.
-pub(crate) fn parse_kind(raw: &str) -> Result<EntityKind, McpError> {
+pub(crate) fn parse_kind(set: &kinds::KindSet, raw: &str) -> Result<EntityKind, McpError> {
     let token = kinds::KindToken::parse(raw)
         .map_err(|why| McpError::invalid_params(format!("kind '{raw}': {why}"), None))?;
-    kinds::resolve(token.as_str())
+    set.resolve(token.as_str())
         .map_err(|why| McpError::invalid_params(format!("kind '{raw}': {why}"), None))
 }
 
@@ -46,11 +46,15 @@ pub(crate) fn parse_kind(raw: &str) -> Result<EntityKind, McpError> {
 /// slug or a fully qualified id. A qualified handle that disagrees with `kind`
 /// is a client error rather than a silent winner.
 // TEMPORARY(9.3.8): off the composer, add_entity.
-pub(crate) fn entity_id(kind: &str, handle: &str) -> Result<EntityId, McpError> {
-    let kind = parse_kind(kind)?;
+pub(crate) fn entity_id(
+    set: &kinds::KindSet,
+    kind: &str,
+    handle: &str,
+) -> Result<EntityId, McpError> {
+    let kind = parse_kind(set, kind)?;
     match handle.trim().split_once(':') {
         None => Ok(EntityId::new(kind, handle)),
-        Some((k, slug)) if EntityKind::from_token(k) == Some(kind) => Ok(EntityId::new(kind, slug)),
+        Some((k, slug)) if set.resolve(k).ok() == Some(kind) => Ok(EntityId::new(kind, slug)),
         Some((k, _)) => Err(McpError::invalid_params(
             format!("handle '{handle}' says kind '{k}' but kind is '{kind}'"),
             None,
@@ -405,12 +409,23 @@ mod tests {
     /// among them); the first never consults the set and lists none.
     #[test]
     fn a_malformed_kind_is_refused_by_shape_and_an_undeclared_one_by_the_set() {
-        kinds::load_shipped();
-        let shape = parse_kind("two words").expect_err("a space is not a kind");
+        let store = kinds::KindSet::shipped();
+        let shape = parse_kind(&store, "two words").expect_err("a space is not a kind");
         assert!(!shape.message.contains("person"), "{shape:?}");
-        let set = parse_kind("never-declared-kind").expect_err("nobody declared it");
+        let set = parse_kind(&store, "never-declared-kind").expect_err("nobody declared it");
         assert!(set.message.contains("person"), "{set:?}");
-        assert!(parse_kind(" person ").is_ok(), "padding is trimmed");
+        assert!(parse_kind(&store, " person ").is_ok(), "padding is trimmed");
+        // **The store's own declarations decide**: a kind this store declares
+        // parses though the process set never held it.
+        let declaring = kinds::KindSet::new(vec![(
+            "never-declared-kind".to_string(),
+            jojobot_domain::memory::types::Origin::Declared,
+        )]);
+        assert!(parse_kind(&declaring, "never-declared-kind").is_ok());
+        assert!(
+            parse_kind(&declaring, "person").is_err(),
+            "and a kind it does not declare does not, though the process holds it"
+        );
     }
 
     /// **This build can resolve an IANA zone, and says so when it cannot.**

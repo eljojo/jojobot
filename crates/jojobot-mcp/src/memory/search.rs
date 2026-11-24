@@ -418,7 +418,12 @@ impl Jojobot {
         } else {
             Default::default()
         };
+        let kinds = match self.reads.kind_set().await {
+            Ok(kinds) => kinds,
+            Err(e) => return memory_declined("search", e),
+        };
         let query = prepared_query(
+            &kinds,
             &args,
             asking.as_ref().map(|caller| caller.bot.clone()),
             mail_visibility,
@@ -967,6 +972,7 @@ pub fn unseen_by(query: &search::SearchQuery, index: &dyn search::Search, hits: 
 /// named types). The verb and the query handle's `search` both build it here, so
 /// a bot and the operator's page ask one question the same way.
 pub(crate) fn prepared_query(
+    kinds: &jojobot_domain::memory::kinds::KindSet,
     args: &SearchArgs,
     asked_by: Option<EntityId>,
     mail_visibility: jojobot_domain::mailbox::visibility::VisibleBoxes,
@@ -992,7 +998,11 @@ pub(crate) fn prepared_query(
         holding: Vec::new(),
         asked_by,
         text: args.query.clone(),
-        kind: args.kind.as_deref().map(parse_kind).transpose()?,
+        kind: args
+            .kind
+            .as_deref()
+            .map(|kind| parse_kind(kinds, kind))
+            .transpose()?,
         status: args.status.as_deref().map(parse_status).transpose()?,
         provenance: args
             .provenance

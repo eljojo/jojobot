@@ -72,7 +72,12 @@ impl Jojobot {
         if let Err(refused) = self.attributable(args.sid.as_deref()) {
             return Ok(refused);
         }
-        let kind = args.kind.as_deref().map(parse_kind).transpose()?;
+        let kinds = self.reads.kind_set().await.map_err(memory_error)?;
+        let kind = args
+            .kind
+            .as_deref()
+            .map(|kind| parse_kind(&kinds, kind))
+            .transpose()?;
         let entities = match args.parent.as_deref() {
             None => self.reads.list_entities(kind).await.map_err(memory_error)?,
             // **Direct children only — `Memory::children` already holds that

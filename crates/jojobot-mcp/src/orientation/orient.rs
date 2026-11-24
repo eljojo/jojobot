@@ -538,7 +538,8 @@ impl Jojobot {
                 // client-side branch handles every "jojobot declined" answer —
                 // but with the door's own body, not the generic absence one.
                 Err(candidates) => {
-                    return Ok(booting_unknown(bot, &candidates, index));
+                    let kinds = self.reads.kind_set().await.unwrap_or_default();
+                    return Ok(booting_unknown(&kinds, bot, &candidates, index));
                 }
             },
         };

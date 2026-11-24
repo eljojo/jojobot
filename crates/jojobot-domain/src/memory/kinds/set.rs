@@ -24,6 +24,15 @@ impl KindSet {
         )
     }
 
+    /// **The kind a declared token names**, or which kind of nothing it found: the
+    /// answer [`resolve`](super::resolve) gives from the process set, asked of this
+    /// store's own declarations. A token the store declares is interned for its life,
+    /// as the process set interns one; a token nobody declared never is.
+    pub fn resolve(&self, token: &str) -> Result<crate::memory::EntityKind, NotAKind> {
+        self.standing(token)?;
+        Ok(crate::memory::EntityKind::of(super::intern(token)))
+    }
+
     /// Accepts a declared token; an empty set is a store that was never
     /// seeded, which is not the refusal a typo gets.
     pub fn standing(&self, token: &str) -> Result<(), NotAKind> {

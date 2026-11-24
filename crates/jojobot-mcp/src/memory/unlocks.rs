@@ -132,6 +132,7 @@ pub(crate) fn loop_steps(subject: &EntityId, fields: &BTreeMap<String, String>) 
 /// a line. **A key a step before it already names is left out**, so one key is
 /// named once.
 pub(crate) fn type_steps(
+    set: &kinds::KindSet,
     kind: &str,
     fields: &BTreeMap<String, String>,
     types: &[DeclaredType],
@@ -139,7 +140,7 @@ pub(crate) fn type_steps(
 ) -> Vec<Step> {
     types
         .iter()
-        .filter(|declared| declared.name == kind || !kinds::known(&declared.name))
+        .filter(|declared| declared.name == kind || set.standing(&declared.name).is_err())
         .filter(|declared| {
             !declared
                 .fields
@@ -229,12 +230,14 @@ impl Jojobot {
             return;
         };
         let mut steps = loop_steps(subject, &fields);
-        if let Ok(types) = self.reads.declared_types().await {
+        if let Ok(types) = self.reads.declared_types().await
+            && let Ok(set) = self.reads.kind_set().await
+        {
             // **A key the server computes is never offered**, by a loop step or by a
             // type's: writing it by hand changes nothing.
             let mut named: Vec<String> = steps.iter().flat_map(|step| step.add.clone()).collect();
             named.extend(attention::COMPUTED_KEYS.iter().map(ToString::to_string));
-            for step in type_steps(subject.kind_token(), &fields, &types, &named) {
+            for step in type_steps(&set, subject.kind_token(), &fields, &types, &named) {
                 let pair = crate::teaching::ledger_key(
                     TYPE_UNLOCKS_DOMAIN,
                     &format!(

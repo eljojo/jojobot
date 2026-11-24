@@ -24,6 +24,7 @@ use jojobot_domain::memory::seats::unfiled_rules;
 /// answer for it.
 // TEMPORARY(9.3.8): off the composer, start_here.
 pub(crate) fn booting_unknown(
+    kinds: &jojobot_domain::memory::kinds::KindSet,
     attempted: &EntityId,
     candidates: &[EntityMatch],
     index: &[Entity],
@@ -45,10 +46,9 @@ pub(crate) fn booting_unknown(
     let (roster, left_out) = capped_roster(all, None);
     // **A process that lost the set of kinds reads no bot at all**, because the State
     // files things by kind: saying the server has none would be false, so it says why.
-    let how_to_proceed: WayForward = if !jojobot_domain::memory::kinds::known(EntityKind::BOT.as_token()) {
+    let how_to_proceed: WayForward = if let Err(why) = kinds.standing(EntityKind::BOT.as_token()) {
         format!(
-            "Nothing was written and no session was started. '{attempted}' cannot be looked up: {}.",
-            jojobot_domain::memory::kinds::NotAKind::SetNeverLoaded
+            "Nothing was written and no session was started. '{attempted}' cannot be looked up: {why}."
         )
     } else if roster.is_empty() {
         format!(
@@ -1729,7 +1729,12 @@ mod tests {
             is_a_bot_and_does_not_look_like_one,
         ];
 
-        let refused = booting_unknown(&EntityId("bot:nobody".into()), &[], &index);
+        let refused = booting_unknown(
+            &jojobot_domain::memory::kinds::KindSet::shipped(),
+            &EntityId("bot:nobody".into()),
+            &[],
+            &index,
+        );
         let body = crate::harness::json_of(&refused);
         let roster = body["bots"]
             .as_array()

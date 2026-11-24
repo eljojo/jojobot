@@ -278,6 +278,7 @@ impl Jojobot {
         args: DeclareTypeArgs,
         by_session: Option<&str>,
     ) -> Result<Result<serde_json::Value, CallToolResult>, McpError> {
+        let kinds = self.reads.kind_set().await.map_err(memory_error)?;
         let mut fields = Vec::with_capacity(args.fields.len());
         // **What each closed set was sent as**, taken before the values are
         // trimmed, because trimming is what the receipt below reports.
@@ -300,7 +301,7 @@ impl Jojobot {
                 None | Some("") if folds == Fold::Sum => Field::new(&field.key, ValueType::Number),
                 None | Some("") => Field::new(&field.key, ValueType::Text),
                 Some(token) => {
-                    Field::of_token(&field.key, token).ok_or_else(|| why_no_field(token))?
+                    Field::of_token(&field.key, token).ok_or_else(|| why_no_field(&kinds, token))?
                 }
             };
             fields.push(Field {
@@ -585,14 +586,14 @@ fn refusal_for_fold_moves(
 /// then send a caller to edit a declaration that is correct (rule 68). The
 /// kind's own answer is used where there is one, and it recites nothing this
 /// process does not hold (rule 213).
-fn why_no_field(token: &str) -> McpError {
+fn why_no_field(set: &kinds::KindSet, token: &str) -> McpError {
     // **The list prefix comes off first**, because what is wrong with
     // `list:reference:nonsense` is the kind, and a check reading the outermost
     // half would report the list wrapper as the fault.
     let held = token.trim().strip_prefix("list:").unwrap_or(token.trim());
     if let Some((holds, kind)) = held.split_once(':')
         && holds.trim() == ValueType::Reference.as_token()
-        && let Err(why) = kinds::resolve(kind.trim())
+        && let Err(why) = set.resolve(kind.trim())
     {
         return McpError::invalid_params(format!("'{token}': {why}"), None);
     }

@@ -404,6 +404,10 @@ impl Jojobot {
             )
             .map(Err);
         }
+        let kinds = match self.reads.kind_set().await {
+            Ok(kinds) => kinds,
+            Err(e) => return memory_declined("recall", e).map(Err),
+        };
         let query = view_run::Question::new(
             graph::Selection {
                 subject: args
@@ -411,7 +415,11 @@ impl Jojobot {
                     .as_deref()
                     .map(EntityId::person)
                     .or_else(|| entity_traced.clone()),
-                kind: args.kind.as_deref().map(parse_kind).transpose()?,
+                kind: args
+                    .kind
+                    .as_deref()
+                    .map(|kind| parse_kind(&kinds, kind))
+                    .transpose()?,
                 parent: args.parent.as_deref().map(EntityId::person),
                 answers_type,
                 candidates: None,

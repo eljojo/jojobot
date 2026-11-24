@@ -974,11 +974,14 @@ mod tests {
             assert_eq!(type_name(kind), name);
             // The response name is a name, not a token: input grammar unchanged.
             if name != token {
-                assert!(parse_kind(name).is_err(), "{name} must not parse as a kind");
+                assert!(
+                    parse_kind(&jojobot_domain::memory::kinds::KindSet::shipped(), name).is_err(),
+                    "{name} must not parse as a kind"
+                );
             }
         }
         assert!(
-            parse_kind("Person").is_err(),
+            parse_kind(&jojobot_domain::memory::kinds::KindSet::shipped(), "Person").is_err(),
             "a capitalized kind stays rejected"
         );
     }

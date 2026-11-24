@@ -84,10 +84,11 @@ pub(super) async fn prepare(
         }
         let (asked, parent) = bind_view(asked, &view, &given, &binding, today)
             .map_err(|e| MemoryError::InvalidQuery(e.words))?;
+        let set = reads.kind_set().await?;
         let kind = asked
             .selects
             .as_deref()
-            .map(|token| kinds::resolve(token.trim()))
+            .map(|token| set.resolve(token.trim()))
             .transpose()
             .map_err(|why| MemoryError::InvalidQuery(why.to_string()))?;
         if asked.ready.is_some() && kind.is_some_and(|k| k != EntityKind::WORK) {
