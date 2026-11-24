@@ -1842,7 +1842,7 @@ impl DoltMemory {
         let Some((fact, key)) = seam.read_claims(|state| {
             let located = state.claim_at(&address.to_string())?;
             let fact = state.fact(&located.record)?;
-            Some((fact, lease_note::storage_key_in(state, &located.home)))
+            Some((fact, row_writer::storage_key_in(state, &located.home)))
         }) else {
             return Ok(None);
         };
