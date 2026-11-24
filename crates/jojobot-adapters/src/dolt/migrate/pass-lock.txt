@@ -15,7 +15,7 @@
 # they share a hash.
 #
 # Format: CONSTANT | the name stores record | hash of the driving function
-PASSES | mail mentions | 2171b5815c1f23b6
-PASSES | session mentions | 2171b5815c1f23b6
-PASSES | session bot column | 2171b5815c1f23b6
-PASSES | message sender column | 2171b5815c1f23b6
+PASSES | mail mentions | 73b3930520177dd1
+PASSES | session mentions | 73b3930520177dd1
+PASSES | session bot column | 73b3930520177dd1
+PASSES | message sender column | 73b3930520177dd1
