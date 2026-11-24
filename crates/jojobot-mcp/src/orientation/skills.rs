@@ -572,15 +572,18 @@ the thing. See the `rhythms` skill for what is owed and how to read it.
 
 A question nobody has asked yet is a piece of work of its own. Make it with
 `add_entity`, kind `work`, and file it under its project with `parent`. Write
-`state` on the question as `drafted`, `asked` or `answered`, and `blocks` as
-the handle of what waits on it. Write the same key again on the question when
+`state` on the question as `drafted`, `asked` or `answered`. The work that
+waits on the answer names the question under its own `depends_on`; the question
+points at nothing, and a read of the question carries `needed_by`, the work that
+waits on it. Write the same key again on the question when
 the state changes. A question carries no `status`: one that is drafted and
 deliberately not asked is not next work, so it stays out of the status read.
 Each question folds its own `state`, so a later read for the questions that are
 drafted and never asked is a read of that key, and it finds every one:
 
     add_entity  kind: "work"  handle: "phi"  name: "Payment provider"  parent: "project:visa"  source: "drafted in conversation"
-    capture  subject: "work:phi"  content: "which payment provider do we use?"  sets: {"state": "drafted", "blocks": "work:handcart"}
+    capture  subject: "work:phi"  content: "which payment provider do we use?"  sets: {"state": "drafted"}
+    capture  subject: "work:handcart"  content: "waits on the payment provider"  sets: {"depends_on": "work:phi"}
     recall  fields: [{"key": "state", "value": "drafted"}]  facts: true
 
 A question is a `work` thing because no kind for questions is built in.
@@ -600,7 +603,11 @@ it. `owner` is the handle of the person who does the work.
 `waiting_on` is the handle of the person whose move it is. When that person is
 the operator, their handle is the `operator` the boot names.
 `depends_on` lists
-the handles of the work that must come first, separated by commas. A work item
+the handles of the work that must come first, separated by commas. Write it on
+the work that waits, never on the work it waits for: a read of a piece of work
+carries `needed_by`, the handles of the work whose `depends_on` names it, so
+what a piece unblocks is read from the piece itself. `needed_by` is computed
+and a write of it is refused. A work item
 or a project at `done` is not owed, and its dates stay on it, so do not clear a
 date to quiet finished work.
 
@@ -659,7 +666,8 @@ word, says what one of your own words means.
 
 Each question is then a read of one key. The first read lists what is next. The
 second lists what waits on someone, and on whom. The third lists the work that
-waits on the work named in `subject`, which is what finishing it unblocks.
+waits on the work named in `subject`, which is what finishing it unblocks; a
+plain read of that work says the same under `needed_by`.
 
     recall  kind: "work"  fields: [{"key": "status", "value": "next"}]
     recall  kind: "work"  fields: [{"key": "waiting_on"}]
@@ -1317,7 +1325,6 @@ mod tests {
         "archive_entity",
         "asked",
         "blocked_by",
-        "blocks",
         "columns",
         "decision",
         "depends_on",
@@ -1325,6 +1332,7 @@ mod tests {
         "drafted",
         "entries",
         "list",
+        "needed_by",
         "next",
         "now",
         "operator",
@@ -1484,7 +1492,14 @@ mod tests {
         // A word counts only in backticks, as the identifier it is: `status` is
         // also an everyday word in the sentence that says a question carries
         // none.
-        for word in ["add_entity", "work", "parent", "state", "blocks", "status"] {
+        for word in [
+            "add_entity",
+            "work",
+            "parent",
+            "state",
+            "depends_on",
+            "status",
+        ] {
             assert!(
                 section.contains(&format!("`{word}`")),
                 "the open-question section does not name `{word}`"
@@ -1536,10 +1551,43 @@ mod tests {
     fn the_projects_procedure_says_no_kind_for_questions_is_built_in() {
         let section = projects_section("An open question");
         assert!(
-            names(&section, "built") && names(&section, "blocks"),
+            names(&section, "built") && names(&section, "depends_on"),
             "the open-question section does not say a question is work because no kind for \
              questions is built in: {section}"
         );
+    }
+
+    /// **A need is taught from the work that waits, and no forward pointer is.**
+    /// The question is waited on by work that names it under `depends_on`; a
+    /// question that names what waits on it, under a key of its own, is the
+    /// opposite direction and the one a model then invents more of. Pinned on the
+    /// key a session would write, spelled as it is written.
+    #[test]
+    fn the_projects_procedure_teaches_a_need_from_the_work_that_waits() {
+        let text = body("projects");
+        assert!(
+            !text.contains("\"blocks\""),
+            "the procedure teaches a forward blocks key"
+        );
+        let section = projects_section("An open question");
+        assert!(
+            section.contains("`depends_on`"),
+            "the open-question section does not say the waiting work names the question: {section}"
+        );
+    }
+
+    /// **The standing recipe says a thing reads what needs it.** A read of a piece
+    /// of work carries `needed_by`, computed from the `depends_on` of the work
+    /// that waits, so the recipe names both keys and the walk in.
+    #[test]
+    fn the_standing_recipe_names_the_reverse_read_of_a_need() {
+        let section = projects_section("Where a piece of work stands");
+        for word in ["needed_by", "depends_on"] {
+            assert!(
+                section.contains(&format!("`{word}`")),
+                "the standing recipe does not name `{word}`: {section}"
+            );
+        }
     }
 
     /// **The asking procedure lists the ready view beside the other shipped

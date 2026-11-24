@@ -262,7 +262,9 @@ pub struct CaptureArgs {
     /// `recorded_by`) is never a property of the thing and is refused here by name.
     /// The keys that make a thing fall due act on it only when sent here. A list
     /// key (`depends_on`) changes by its items with `sets_add` and `sets_remove`:
-    /// its whole value sent here replaces what another session added. A blank
+    /// its whole value sent here replaces what another session added. A `depends_on`
+    /// is written on the work that waits and read from both ends: the work it
+    /// names carries `needed_by`. A blank
     /// value takes its key off the thing, except on a key a declared type holds
     /// as a list, which an emptied list leaves holding an empty list, and on a
     /// view's declaration keys (`selects`, `answers_type`, `follow_shape`,

@@ -84,6 +84,12 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
         ),
     ),
     (
+        "a-need-is-written-on-the-work-that-waits-and-read-from-both-ends",
+        include_str!(
+            "../release-notes/deploy-9.3.5/a-need-is-written-on-the-work-that-waits-and-read-from-both-ends.md"
+        ),
+    ),
+    (
         "a-role-claim-keeps-the-runs-boot-agent",
         include_str!("../release-notes/deploy-9.3.3.1/a-role-claim-keeps-the-runs-boot-agent.md"),
     ),

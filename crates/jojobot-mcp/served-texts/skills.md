@@ -486,15 +486,18 @@ the thing. See the `rhythms` skill for what is owed and how to read it.
 
 A question nobody has asked yet is a piece of work of its own. Make it with
 `add_entity`, kind `work`, and file it under its project with `parent`. Write
-`state` on the question as `drafted`, `asked` or `answered`, and `blocks` as
-the handle of what waits on it. Write the same key again on the question when
+`state` on the question as `drafted`, `asked` or `answered`. The work that
+waits on the answer names the question under its own `depends_on`; the question
+points at nothing, and a read of the question carries `needed_by`, the work that
+waits on it. Write the same key again on the question when
 the state changes. A question carries no `status`: one that is drafted and
 deliberately not asked is not next work, so it stays out of the status read.
 Each question folds its own `state`, so a later read for the questions that are
 drafted and never asked is a read of that key, and it finds every one:
 
     add_entity  kind: "work"  handle: "phi"  name: "Payment provider"  parent: "project:visa"  source: "drafted in conversation"
-    capture  subject: "work:phi"  content: "which payment provider do we use?"  sets: {"state": "drafted", "blocks": "work:handcart"}
+    capture  subject: "work:phi"  content: "which payment provider do we use?"  sets: {"state": "drafted"}
+    capture  subject: "work:handcart"  content: "waits on the payment provider"  sets: {"depends_on": "work:phi"}
     recall  fields: [{"key": "state", "value": "drafted"}]  facts: true
 
 A question is a `work` thing because no kind for questions is built in.
@@ -514,7 +517,11 @@ it. `owner` is the handle of the person who does the work.
 `waiting_on` is the handle of the person whose move it is. When that person is
 the operator, their handle is the `operator` the boot names.
 `depends_on` lists
-the handles of the work that must come first, separated by commas. A work item
+the handles of the work that must come first, separated by commas. Write it on
+the work that waits, never on the work it waits for: a read of a piece of work
+carries `needed_by`, the handles of the work whose `depends_on` names it, so
+what a piece unblocks is read from the piece itself. `needed_by` is computed
+and a write of it is refused. A work item
 or a project at `done` is not owed, and its dates stay on it, so do not clear a
 date to quiet finished work.
 
@@ -573,7 +580,8 @@ word, says what one of your own words means.
 
 Each question is then a read of one key. The first read lists what is next. The
 second lists what waits on someone, and on whom. The third lists the work that
-waits on the work named in `subject`, which is what finishing it unblocks.
+waits on the work named in `subject`, which is what finishing it unblocks; a
+plain read of that work says the same under `needed_by`.
 
     recall  kind: "work"  fields: [{"key": "status", "value": "next"}]
     recall  kind: "work"  fields: [{"key": "waiting_on"}]

@@ -132,8 +132,9 @@ says whose job it is to keep.
 
 **A `work` is a piece of a `project`'s work, filed under it**, and it
 carries the keys that say where it stands: `status`, `owner`,
-`waiting_on` and `depends_on`. A `project` may list its own statuses under
-`columns`. The projects skill, fetched through `start_here`, says how
+`waiting_on` and `depends_on`, which is read from both ends: a read of the
+work a thing depends on carries `needed_by`. A `project` may list its own
+statuses under `columns`. The projects skill, fetched through `start_here`, says how
 to write and read them.
 
 **A `bot` is made by this call**, and the mailbox it owns opens in the
@@ -922,7 +923,9 @@ the claim (`read_from`, `read_ref`, `starred`, `subject`, `purpose`,
 `recorded_by`) is never a property of the thing and is refused here by name.
 The keys that make a thing fall due act on it only when sent here. A list
 key (`depends_on`) changes by its items with `sets_add` and `sets_remove`:
-its whole value sent here replaces what another session added. A blank
+its whole value sent here replaces what another session added. A `depends_on`
+is written on the work that waits and read from both ends: the work it
+names carries `needed_by`. A blank
 value takes its key off the thing, except on a key a declared type holds
 as a list, which an emptied list leaves holding an empty list, and on a
 view's declaration keys (`selects`, `answers_type`, `follow_shape`,

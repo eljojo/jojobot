@@ -60,8 +60,9 @@ pub struct AddEntityArgs {
     ///
     /// **A `work` is a piece of a `project`'s work, filed under it**, and it
     /// carries the keys that say where it stands: `status`, `owner`,
-    /// `waiting_on` and `depends_on`. A `project` may list its own statuses under
-    /// `columns`. The projects skill, fetched through `start_here`, says how
+    /// `waiting_on` and `depends_on`, which is read from both ends: a read of the
+    /// work a thing depends on carries `needed_by`. A `project` may list its own
+    /// statuses under `columns`. The projects skill, fetched through `start_here`, says how
     /// to write and read them.
     ///
     /// **A `bot` is made by this call**, and the mailbox it owns opens in the

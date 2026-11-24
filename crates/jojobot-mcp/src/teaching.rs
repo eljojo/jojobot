@@ -193,7 +193,8 @@ pub(crate) const DEPENDS_ON_READ_TEACHING: &str = "This write sets `depends_on`.
     (status = next, say) to list only what has not been started. The same view with \
     `subject` set to one piece of work answers ready: false and `blocked_by`, a list of what \
     stops it. `recall` with `subject` and follow: {\"relation\": \"depends_on\", \"direction\": \
-    \"in\"} lists the work that waits on it. A `waiting_on` handle also keeps work out of ready. \
+    \"in\"} lists the work that waits on it, and a plain read of that work carries the same \
+    under `needed_by`. A `waiting_on` handle also keeps work out of ready. \
     start_here with skill: \"projects\" has the examples.";
 
 /// **Quoting the operator — taught once, on a session's first post into their
