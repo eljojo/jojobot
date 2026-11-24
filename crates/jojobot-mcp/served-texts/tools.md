@@ -3505,7 +3505,12 @@ all finished and that waits on no one. It does not check `status`, so work
 parked at someday comes back too. The blocked work is counted as left out,
 and the answer names the call that says why: send the view with `subject`
 set to one piece of work and it comes back with `ready: false` and
-`blocked_by`. A view's answer can be narrowed with `where`: `view: "ready"`
+`blocked_by`. The same call carries `dependencies`: one picture of everything under
+that work that is not finished, each piece once, with `ready`, what it still `needs`
+and `frees` (how many other pieces in the picture would be ready if it were finished
+now), the `leaves` nothing else holds up, the `cycles`, and, when the picture is cut,
+`unread` naming the handles it did not enter (`frees` is then a lower bound). A view's
+answer can be narrowed with `where`: `view: "ready"`
 with `where` set to your board's not-started status, for example
 `where: "status = next"`, lists the ready work not yet started. On a
 view that holds a `where` of its own, yours replaces it. `view:

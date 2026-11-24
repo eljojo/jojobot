@@ -856,7 +856,12 @@ pub struct RecallArgs {
     /// parked at someday comes back too. The blocked work is counted as left out,
     /// and the answer names the call that says why: send the view with `subject`
     /// set to one piece of work and it comes back with `ready: false` and
-    /// `blocked_by`. A view's answer can be narrowed with `where`: `view: "ready"`
+    /// `blocked_by`. The same call carries `dependencies`: one picture of everything under
+    /// that work that is not finished, each piece once, with `ready`, what it still `needs`
+    /// and `frees` (how many other pieces in the picture would be ready if it were finished
+    /// now), the `leaves` nothing else holds up, the `cycles`, and, when the picture is cut,
+    /// `unread` naming the handles it did not enter (`frees` is then a lower bound). A view's
+    /// answer can be narrowed with `where`: `view: "ready"`
     /// with `where` set to your board's not-started status, for example
     /// `where: "status = next"`, lists the ready work not yet started. On a
     /// view that holds a `where` of its own, yours replaces it. `view:
@@ -4510,6 +4515,15 @@ impl Jojobot {
         }
         if let Some(board) = board {
             body["board"] = serde_json::to_value(board).expect("board metadata serializes");
+        }
+        if readiness_asked.is_some()
+            && let Some(root) = query.select.subject.as_ref()
+        {
+            match crate::memory::needs::block_of(&self.reads, root).await {
+                Ok(Some(block)) => body["dependencies"] = block,
+                Ok(None) => {}
+                Err(e) => return memory_declined("recall", e),
+            }
         }
         if !hidden_working_on.is_empty() && wants_key(narrowing, "working_on") {
             body["working_on_note"] = super::working_on::hidden_note(&hidden_working_on).into();

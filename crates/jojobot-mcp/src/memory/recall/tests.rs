@@ -8325,6 +8325,7 @@ async fn a_thread_with_only_decisions_keeps_room_for_the_block_naming_the_rest()
     }
 }
 
+mod dependencies_picture;
 mod unmapped;
 
 /// **A recall of a merged survivor names the claim it cannot serve, through the
