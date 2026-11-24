@@ -98,6 +98,25 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
         !text.contains("NOT CHECKED"),
         "the check of stored rows under supplied handles ran to the end: {text}"
     );
+    // **The startup passes seed the shipped identities over a log that holds the
+    // caller's kind too**: the kinds reach the State before the passes run.
+    assert!(!text.contains("NOT SEEDED"), "a seed was refused:\n{text}");
+    let held = booted
+        .memory
+        .list_entities(None)
+        .await
+        .expect("the entities can be listed");
+    for handle in [
+        "bot:assistant",
+        "bot:defrag",
+        "topic:instance",
+        "walrus:morsel",
+    ] {
+        assert!(
+            held.iter().any(|entity| entity.id.as_str() == handle),
+            "{handle} is not held after the boot:\n{text}"
+        );
+    }
     assert!(
         kinds::all().iter().any(|held| held == "walrus"),
         "the set the boot left holds the caller's kind: {:?}",
