@@ -96,16 +96,7 @@ impl InMemoryMemory {
         overriding: Option<&crate::memory::must::Override>,
     ) -> Result<(), MemoryError> {
         use crate::memory::done_gate;
-        if !done_gate::finishes(kind, before, after) {
-            return Ok(());
-        }
-        let mut served = after.clone();
-        self.compose_reference_fields(&mut served);
-        let Some(held) = served.get(crate::memory::readiness::DEPENDS_ON) else {
-            return Ok(());
-        };
         let declared = self.declarations();
-        let known = self.known();
         let fields_of = |handle: &EntityId| {
             let (key, _) = self.resolve(handle)?;
             Some(crate::memory::folded_fields(
@@ -113,6 +104,17 @@ impl InMemoryMemory {
                 &declared,
             ))
         };
+        let instance_fields =
+            || fields_of(&EntityId(crate::memory::INSTANCE_RECORD.to_string())).unwrap_or_default();
+        if !done_gate::finishes(kind, before, after, &instance_fields) {
+            return Ok(());
+        }
+        let mut served = after.clone();
+        self.compose_reference_fields(&mut served);
+        let Some(held) = served.get(crate::memory::readiness::DEPENDS_ON) else {
+            return Ok(());
+        };
+        let known = self.known();
         let mut read = done_gate::NeedsRead::default();
         for item in crate::memory::types::list_items(held) {
             let handle = EntityId(item.to_string());
@@ -130,8 +132,7 @@ impl InMemoryMemory {
                 );
             }
         }
-        read.instance =
-            fields_of(&EntityId(crate::memory::INSTANCE_RECORD.to_string())).unwrap_or_default();
+        read.instance = instance_fields();
         match done_gate::refusal_of_unmet_needs(thing.as_str(), held, &read, overriding) {
             Some(refused) => Err(refused),
             None => Ok(()),

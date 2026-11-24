@@ -7,25 +7,42 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::tests::request;
 use super::{CaptureRequest, Refusal, prepare};
 use crate::log::claims::tests::{body, claim, created, key, object, record, replay};
-use crate::log::claims::{ClaimBody, ClaimEvent, FieldValue, State};
+use crate::log::claims::{ClaimBody, ClaimEvent, FieldValue, ObjectBody, State};
 use crate::memory::{MemoryError, Provenance, Standing, WriteClass, must};
 
 /// Three works and a promise, and `needs` pairs of (the one that needs, what it
 /// needs). Each thing holds a status written by `statuses`.
 fn world(needs: &[(&str, &str)], statuses: &[(&str, &str)]) -> State {
+    world_mapping(needs, statuses, &[])
+}
+
+/// [`world`], with the instance's own record mapping each (word, shipped word) pair,
+/// as `status_word/<word>` does. The work called sigma sits under the project.
+fn world_mapping(
+    needs: &[(&str, &str)],
+    statuses: &[(&str, &str)],
+    words: &[(&str, &str)],
+) -> State {
     crate::memory::kinds::load_shipped();
     let mut events = Vec::new();
-    for id in [
+    let mut things = vec![
+        "project:chi",
+        "promise:psi",
         "work:phi",
         "work:sigma",
         "work:tau",
-        "project:chi",
-        "promise:psi",
-    ] {
+    ];
+    if !words.is_empty() {
+        things.push(crate::memory::INSTANCE_RECORD);
+    }
+    for id in things {
         let kind = id.split(':').next().expect("a kind");
         events.push(ClaimEvent::ObjectCreated {
             object: object(id),
-            body: body(kind, id),
+            body: ObjectBody {
+                parent: (id == "work:sigma").then(|| object("project:chi")),
+                ..body(kind, id)
+            },
         });
         events.push(ClaimEvent::AddressBound {
             object: object(id),
@@ -59,6 +76,10 @@ fn world(needs: &[(&str, &str)], statuses: &[(&str, &str)]) -> State {
             },
         });
     };
+    for (word, shipped) in words {
+        let held = format!("{}{word}", crate::memory::kinds::STATUS_WORD);
+        hold(&mut events, crate::memory::INSTANCE_RECORD, &held, shipped);
+    }
     for (on, word) in statuses {
         hold(&mut events, on, "status", word);
     }
@@ -120,6 +141,34 @@ fn the_refusal_names_each_unmet_need_and_not_a_met_one() {
     assert_eq!(needs.len(), 2, "{needs:?}");
     assert!(needs.iter().any(|need| need.starts_with("work:sigma")));
     assert!(needs.iter().any(|need| need.starts_with("project:chi")));
+}
+
+/// **A word the instance maps to done finishes the thing as `done` does**, so it is held
+/// to the same needs. The thing is finished by the predicate the rest of the system
+/// reads, not by the shipped word alone.
+#[test]
+fn a_status_word_the_instance_maps_to_done_is_held_to_the_needs() {
+    let state = world_mapping(
+        &[("work:phi", "work:sigma")],
+        &[("work:sigma", "doing")],
+        &[("complete", "done")],
+    );
+    assert!(
+        matches!(
+            prepare(&state, &[], &setting("work:phi", "status", "complete")),
+            Err(Refusal::BreaksKind(MemoryError::UnmetNeeds { .. }))
+        ),
+        "a mapped word finishes the work"
+    );
+    assert!(
+        prepare(&state, &[], &setting("work:tau", "status", "complete")).is_ok(),
+        "work that needs nothing is finished freely by the mapped word"
+    );
+    let unmapped = world(&[("work:phi", "work:sigma")], &[("work:sigma", "doing")]);
+    assert!(
+        prepare(&unmapped, &[], &setting("work:phi", "status", "complete")).is_ok(),
+        "a word nothing maps finishes nothing, so nothing is held"
+    );
 }
 
 /// **Done lands when every need is met.**
@@ -214,6 +263,13 @@ fn ending_a_promise_is_refused_while_a_need_is_unmet() {
 #[test]
 fn finishing_a_project_does_not_read_the_work_below_it() {
     let state = world(&[], &[("work:sigma", "doing")]);
+    assert_eq!(
+        state
+            .object(&object("work:sigma"))
+            .and_then(|body| body.parent.clone()),
+        Some(object("project:chi")),
+        "the unfinished work really sits under the project"
+    );
     assert!(prepare(&state, &[], &setting("project:chi", "status", "done")).is_ok());
 }
 

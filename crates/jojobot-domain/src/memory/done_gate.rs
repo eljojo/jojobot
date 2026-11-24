@@ -42,16 +42,24 @@ pub fn lifts_unmet_needs(
     })
 }
 
-/// **Whether a write finishes the thing**: a work item or project that says the shipped
-/// done word after the write and did not before, or a promise that holds an ending after
-/// it and held none before.
+/// **Whether a write finishes the thing**, by the predicate the rest of the system reads
+/// ([`super::completion`]): a work item or project whose status means done after the
+/// write and did not before, a word the instance maps to done included, or a promise that
+/// holds an ending after it and held none before. `instance` reads the instance's own
+/// fields, and is asked only when the status changed.
 pub fn finishes(
     kind: &str,
     before: &BTreeMap<String, String>,
     after: &BTreeMap<String, String>,
+    instance: &dyn Fn() -> BTreeMap<String, String>,
 ) -> bool {
     if kinds::holds_columns(kind) {
-        return moves_to_done(kind, before, after);
+        if after.get(kinds::STATUS) == before.get(kinds::STATUS) {
+            return false;
+        }
+        let instance = instance();
+        return super::completion::status_met(kind, after, &instance)
+            && !super::completion::status_met(kind, before, &instance);
     }
     let instance = BTreeMap::new();
     kind == "promise"

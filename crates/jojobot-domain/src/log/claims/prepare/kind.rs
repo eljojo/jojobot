@@ -126,11 +126,20 @@ pub(super) fn refuses_a_kind_change(
     // Only a reaching status finishes work; a promise ends by the key it holds, and the
     // fold after the write already counts only what reaches.
     if (status_reaches || !memory::kinds::holds_columns(&kind))
-        && memory::done_gate::finishes(&kind, before, after)
+        && memory::done_gate::finishes(&kind, before, after, &|| instance_of(state, declared))
     {
         return refuses_unmet_needs(state, declared, home, after, overriding);
     }
     None
+}
+
+/// **The instance's own fields**: what its status words mean. Empty when the State holds
+/// no instance record.
+fn instance_of(state: &State, declared: &[DeclaredType]) -> BTreeMap<String, String> {
+    state
+        .resolve(memory::INSTANCE_RECORD)
+        .map(|object| state.fields_served(object, declared))
+        .unwrap_or_default()
 }
 
 /// **The refusal of a write that finishes a thing while a need it holds is not met**,
@@ -160,10 +169,7 @@ fn refuses_unmet_needs(
             );
         }
     }
-    read.instance = state
-        .resolve(memory::INSTANCE_RECORD)
-        .map(|object| state.fields_served(object, declared))
-        .unwrap_or_default();
+    read.instance = instance_of(state, declared);
     let subject = state.handle_of(home)?.to_string();
     memory::done_gate::refusal_of_unmet_needs(&subject, &held, &read, overriding)
 }
