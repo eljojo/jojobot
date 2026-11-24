@@ -1,9 +1,10 @@
-//! **Whether a field value links is decided when it is written and stored as the
-//! mark on the permanent id, over the real store** (rules 355 and 646). A comma
-//! item that is a handle is marked under any key and gets a link row; loose text
-//! beside it is kept; a type declared afterwards moves no row. Values written
-//! before this (plain handle text, a bare id under a declared reference key) are
-//! marked once by the boot pass.
+//! **Whether a field value links is decided when it is written, over the real
+//! store** (rules 355 and 646). A comma item that is a handle links under any
+//! key; loose text beside it is kept; a type declared afterwards moves no link.
+//! The first two cases write through a real writer and read the links from the
+//! claims State. The cases below them read the row readers of the bare store over
+//! rows they plant by hand: they are the old store's readers and go with the
+//! trait (step 6).
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
@@ -80,14 +81,49 @@ async fn seeded(pool: &sqlx::MySqlPool) -> (DoltMemory, [EntityId; 3]) {
     (memory, things)
 }
 
-/// **A list with a loose item among its handles is stored with the handle
-/// marked and the loose item as it was, and has one link row; declaring the key
-/// a list of references afterwards moves no row.**
+/// **A world written through a real writer**, so the claims State holds the
+/// things and the links its writes make: the case reads those, and not rows.
+async fn written_world(
+    name: &str,
+) -> (
+    sqlx::MySqlPool,
+    jojobot_adapters::fold::Folded,
+    jojobot_domain::log::claims::Reads,
+    [EntityId; 3],
+) {
+    let pool = shared_database(name).await.expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
+        .await
+        .expect("the kinds are seeded");
+    let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = begun.reads.clone();
+    let writes = begun.into_folded();
+    let things = [
+        "thing:contract-links-holder",
+        "work:contract-links-alpha",
+        "work:contract-links-beta",
+    ]
+    .map(|handle| EntityId(handle.into()));
+    for (id, label) in things.iter().zip(["Holder", "Alpha", "Beta"]) {
+        writes
+            .add_entity(NewEntity::new(id.clone(), label, "contract-fixture"))
+            .await
+            .expect("add")
+            .written()
+            .expect("created");
+    }
+    (pool, writes, reads, things)
+}
+
+/// **A list with a loose item among its handles keeps the handle as a link and
+/// the loose item as it was; declaring the key a list of references afterwards
+/// moves no link.** The claims that point at a thing are read from the State.
 #[tokio::test]
-async fn a_mixed_list_is_stored_marked_and_a_later_declaration_moves_no_row() {
-    let (pool, memory, [holder, alpha, _]) = shared_world("links-by-mark-write").await;
-    let held = memory
-        .seed_capture(memory::state(NewFact {
+async fn a_mixed_list_links_its_handle_and_a_later_declaration_moves_no_link() {
+    let (_pool, writes, reads, [holder, alpha, beta]) = written_world("links-by-mark-write").await;
+    let held = writes
+        .capture(NewFact {
             fields: [
                 ("labels".to_string(), format!("kitchen, {alpha}")),
                 ("note".to_string(), "only words".to_string()),
@@ -95,28 +131,36 @@ async fn a_mixed_list_is_stored_marked_and_a_later_declaration_moves_no_row() {
             .into_iter()
             .collect(),
             ..NewFact::about(holder.clone(), "worded loosely", date(2026, 8, 1))
-        }))
+        })
         .await
         .expect("capture ok")
         .written()
         .expect("the claim lands");
-    let (holder_badge, alpha_badge) = (
-        badge_of(&pool, holder.as_str()).await,
-        badge_of(&pool, alpha.as_str()).await,
-    );
     assert_eq!(
-        stored(&pool, &holder_badge, "labels").await,
-        format!("kitchen, {MARK}{alpha_badge}"),
-        "the handle wears the mark and the loose item is as written"
+        held.fields["labels"],
+        format!("kitchen, {alpha}"),
+        "the handle and the loose item are served as written"
     );
-    let rows = link_rows(&pool).await;
+    let pointing = |target: &EntityId| {
+        let (reads, target) = (reads.clone(), target.clone());
+        async move {
+            reads
+                .referring_to(&target)
+                .await
+                .expect("answers")
+                .iter()
+                .map(|fact| fact.address().to_string())
+                .collect::<Vec<_>>()
+        }
+    };
     assert_eq!(
-        rows,
-        vec![(holder_badge.clone(), "labels".into(), 1, alpha_badge)],
-        "one link row, for the one item that is a link"
+        pointing(&alpha).await,
+        vec![held.address().to_string()],
+        "the one handle links"
     );
+    assert!(pointing(&beta).await.is_empty(), "nothing else links");
 
-    memory
+    writes
         .declare_type(
             DeclaredType::new(
                 "contract-links-labelled",
@@ -126,24 +170,20 @@ async fn a_mixed_list_is_stored_marked_and_a_later_declaration_moves_no_row() {
         )
         .await
         .expect("declare_type ok");
-    assert_eq!(link_rows(&pool).await, rows, "a declaration moves no row");
-    let pointing: Vec<String> = memory
-        .referring_to(&alpha)
-        .await
-        .expect("answers")
-        .iter()
-        .map(|fact| fact.address().to_string())
-        .collect();
-    assert_eq!(pointing, vec![held.address().to_string()]);
+    assert_eq!(
+        pointing(&alpha).await,
+        vec![held.address().to_string()],
+        "a declaration moves no link"
+    );
+    assert!(pointing(&beta).await.is_empty());
 }
 
-/// **R3: a bare id written under a declared reference key is marked at the write.**
-/// The id of an existing thing is a link when the key is declared a reference, and
-/// the write stores the mark and draws the row.
+/// **A bare id written under a declared reference key links at the write.** The id
+/// of an existing thing is a link when the key is declared a reference.
 #[tokio::test]
-async fn a_bare_id_under_a_declared_key_is_marked_at_the_write() {
-    let (pool, memory, [holder, alpha, _]) = shared_world("links-by-mark-r3").await;
-    memory
+async fn a_bare_id_under_a_declared_key_links_at_the_write() {
+    let (pool, writes, reads, [holder, alpha, _]) = written_world("links-by-mark-r3").await;
+    writes
         .declare_type(
             DeclaredType::new(
                 "contract-links-friended",
@@ -154,28 +194,28 @@ async fn a_bare_id_under_a_declared_key_is_marked_at_the_write() {
         .await
         .expect("declare_type ok");
     let alpha_badge = badge_of(&pool, alpha.as_str()).await;
-    memory
-        .seed_capture(memory::state(NewFact {
-            fields: [("friends".to_string(), alpha_badge.clone())]
-                .into_iter()
-                .collect(),
+    let held = writes
+        .capture(NewFact {
+            fields: [("friends".to_string(), alpha_badge)].into_iter().collect(),
             ..NewFact::about(holder.clone(), "names a thing by its id", date(2026, 8, 1))
-        }))
+        })
         .await
         .expect("capture ok")
         .written()
         .expect("the claim lands");
-    let holder_badge = badge_of(&pool, holder.as_str()).await;
     assert_eq!(
-        stored(&pool, &holder_badge, "friends").await,
-        format!("{MARK}{alpha_badge}"),
-        "the id wears the mark"
+        held.fields["friends"],
+        alpha.as_str(),
+        "the id is served as the handle"
     );
-    assert_eq!(
-        link_rows(&pool).await,
-        vec![(holder_badge, "friends".into(), 1, alpha_badge)],
-        "and draws its row"
-    );
+    let pointing: Vec<String> = reads
+        .referring_to(&alpha)
+        .await
+        .expect("answers")
+        .iter()
+        .map(|fact| fact.address().to_string())
+        .collect();
+    assert_eq!(pointing, vec![held.address().to_string()], "and it links");
 }
 
 /// **R2: text that wears no mark is served as written, never resolved into a
