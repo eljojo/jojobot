@@ -182,6 +182,17 @@ impl DoltMemory {
     /// them. Not for a caller that holds a transaction: a cold read here asks
     /// the pool for a second connection ([`own_kinds_in`](Self::own_kinds_in)).
     async fn own_kinds(&self) -> Result<KindSet, MemoryError> {
+        // **The claims State answers when the job holds one that has the kinds**:
+        // it holds a kind object for every shipped kind, and a read of it asks the
+        // store nothing. A job with no State, and a State no reconcile has filled
+        // with kinds, read the table as before.
+        if let Some(held) = crate::writer::Writer::current()
+            .and_then(|writer| writer.seam())
+            .map(|seam| seam.read_claims(|state| state.declared_kinds()))
+            .filter(|kinds| !kinds.is_empty())
+        {
+            return Ok(KindSet::new(held));
+        }
         let generation = match self.kinds.get() {
             Ok(held) => return Ok(held),
             Err(generation) => generation,
