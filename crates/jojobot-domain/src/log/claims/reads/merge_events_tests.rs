@@ -333,6 +333,59 @@ fn a_claim_given_an_address_by_two_events_is_served_where_the_newest_put_it() {
     );
 }
 
+/// **The place the events say a claim went is the place the State serves it.** A
+/// claim is moved by two merges, and the walk of its old address over the merge
+/// events names the survivor of the last merge and the label it gave. The State
+/// serves the claim there, under that label and that thing, and neither the first
+/// survivor nor the first label still serves it.
+#[test]
+fn the_walk_of_an_address_ends_where_the_state_serves_the_claim() {
+    use crate::memory::claim_walk::{MergeLoop, follow_claim, moves_in};
+    let state = state_of(
+        made("k1", "person:alpha")
+            .into_iter()
+            .chain(made("k2", "person:beta"))
+            .chain(made("k3", "person:gamma"))
+            .map(plain)
+            .chain([
+                claim_made("k2/f1", "f1", "k2"),
+                merged("k2", "k1", &[("k2/f1", "f4")]),
+                merged("k1", "k3", &[("k2/f1", "f7")]),
+            ]),
+    );
+    let events = state.merge_events(None);
+    let (home, local) = follow_claim::<_, MergeLoop>(
+        handle("person:beta"),
+        FactId("f1".into()),
+        moves_in(&events),
+    )
+    .expect("the walk ends")
+    .expect("the claim moved");
+    assert_eq!(
+        (home.0.as_str(), local.0.as_str()),
+        ("person:gamma", "f7"),
+        "the walk follows both merges"
+    );
+    let served = |object_key: &str| {
+        state
+            .document_scan(&object(object_key), &[])
+            .expect("the thing is served")
+            .facts
+            .iter()
+            .map(|fact| (fact.id.0.clone(), fact.content.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        served("k3"),
+        vec![("f7".to_string(), "f1 of k2".to_string())],
+        "the last survivor serves the claim under the label the last merge gave"
+    );
+    assert!(
+        !served("k3").iter().any(|(label, _)| label == "f4"),
+        "the label the first merge gave is no longer the claim's"
+    );
+}
+
 /// **A claim stored under the folded thing that no merge lists is named, not
 /// dropped.** The survivor serves the claims the merge moved, names the one it
 /// did not move with the merge that left it, and the address named reads it.
@@ -363,11 +416,17 @@ fn a_claim_under_the_folded_thing_that_no_merge_lists_is_named() {
         format!("unmapped by merge event {}", named[0].merge_no)
     );
     assert!(named[0].merge_no > 0, "the merge that left it is named");
-    assert!(
-        state
-            .unmapped_chains_of(&object("k1"))
-            .contains_key(&named[0].address),
-        "the address named reads the claim"
+    let chains = state.unmapped_chains_of(&object("k1"));
+    let history = chains
+        .get(&named[0].address)
+        .expect("the address named is one the survivor reads");
+    assert_eq!(
+        history
+            .iter()
+            .map(|write| write.content.as_str())
+            .collect::<Vec<_>>(),
+        ["f9 of k2"],
+        "the address named reads the claim, as one write holding its words"
     );
     assert!(
         state.unmapped_claims_of(&object("k3")).is_empty(),
@@ -393,6 +452,7 @@ fn a_history_names_the_label_a_chain_of_merges_gave_the_claim() {
                     record: record("k4/f1"),
                     claim: ClaimBody {
                         stands_for: vec![record("k2/f1")],
+                        refs: vec![object("k2")],
                         ..claim("f1", "k4", "points at the source", 2)
                     },
                 }),
@@ -409,5 +469,10 @@ fn a_history_names_the_label_a_chain_of_merges_gave_the_claim() {
             FactId("f3".into())
         )]),
         "the stand-in names the claim where the last merge put it"
+    );
+    assert_eq!(
+        write.refs,
+        Some(vec![handle("person:gamma")]),
+        "the reference to the folded thing names the survivor of the last merge, as the stand-in does"
     );
 }
