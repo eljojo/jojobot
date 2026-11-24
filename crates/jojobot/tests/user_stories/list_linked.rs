@@ -216,11 +216,14 @@ async fn ticking_a_linked_entry_says_whether_the_work_is_still_open_and_leaves_i
     let work = s.recall("work:frame-the-walls").await;
     work.says("\"status\":\"now\"");
 
-    s.call(
-        "update_entity",
-        json!({"handle": "work:frame-the-walls", "sets": {"status": "done"}}),
-    )
-    .await;
+    // Done is strict over needs: the walls wait on the slab, so the slab is finished first.
+    for handle in ["work:pour-the-slab", "work:frame-the-walls"] {
+        s.call(
+            "update_entity",
+            json!({"handle": handle, "sets": {"status": "done"}}),
+        )
+        .await;
+    }
     let undone = s
         .call(
             "capture",

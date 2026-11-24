@@ -456,6 +456,8 @@ The receipt's `changed` lists changes, or is `nothing` or `not_read`.
 {"/inputSchema/properties/happened_at":{"default":null,"type":["string","null"]}}
 {"/inputSchema/properties/happened_through":{"default":null,"type":["string","null"]}}
 {"/inputSchema/properties/object":{"default":null,"type":["string","null"]}}
+{"/inputSchema/properties/override_reason":{"default":null,"type":["string","null"]}}
+{"/inputSchema/properties/override_token":{"default":null,"type":["string","null"]}}
 {"/inputSchema/properties/provenance":{"default":null,"type":["string","null"]}}
 {"/inputSchema/properties/receipt":{"anyOf":[{"$ref":"#/$defs/ReceiptArg"},{"type":"null"}]}}
 {"/inputSchema/properties/recorded_at":{"default":null,"type":["string","null"]}}
@@ -820,6 +822,21 @@ exactly as `subject` must — an edge into a node nobody else references is
 how a cross-entity question quietly starts coming back empty. **A list
 entry whose `content` mentions exactly one thing links it without
 `object`; send `object` when it mentions several.**
+```
+
+#### `capture` — argument `/inputSchema.override_reason`
+
+```text
+**Why the write should land anyway**, sent beside `override_token`. The reason is
+kept on the claim.
+```
+
+#### `capture` — argument `/inputSchema.override_token`
+
+```text
+**The token a refusal of this write carried**, sent again to land the write anyway.
+A write that finishes work while what it needs is unfinished is refused with one
+(rule 769); a rule a type declares carries one too while the rule is on.
 ```
 
 #### `capture` — argument `/inputSchema.provenance`
@@ -4682,6 +4699,8 @@ The receipt is read back from the store; `changed` lists what moved.
 {"/inputSchema/properties/happened_through":{"default":null,"type":["string","null"]}}
 {"/inputSchema/properties/keep":{"default":null,"type":["boolean","null"]}}
 {"/inputSchema/properties/object":{"default":null,"type":["string","null"]}}
+{"/inputSchema/properties/override_reason":{"default":null,"type":["string","null"]}}
+{"/inputSchema/properties/override_token":{"default":null,"type":["string","null"]}}
 {"/inputSchema/properties/provenance":{"default":null,"type":["string","null"]}}
 {"/inputSchema/properties/receipt":{"anyOf":[{"$ref":"#/$defs/ReceiptArg"},{"type":"null"}]}}
 {"/inputSchema/properties/recorded_at":{"default":null,"type":["string","null"]}}
@@ -5006,6 +5025,21 @@ it is this alone, or an ordinary edit naming what changes.
 ```text
 The entity the edge points at, as `kind:slug`. **It must already exist** —
 `add_entity` first if it is genuinely new.
+```
+
+#### `update_fact` — argument `/inputSchema.override_reason`
+
+```text
+**Why the edit should land anyway**, sent beside `override_token`. The reason is
+kept on the claim.
+```
+
+#### `update_fact` — argument `/inputSchema.override_token`
+
+```text
+**The token a refusal of this edit carried**, sent again to land the edit anyway.
+An edit that finishes work while what it needs is unfinished is refused with one
+(rule 769); a rule a type declares carries one too while the rule is on.
 ```
 
 #### `update_fact` — argument `/inputSchema.provenance`

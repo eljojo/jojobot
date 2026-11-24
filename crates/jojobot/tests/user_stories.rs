@@ -555,6 +555,9 @@ mod writer_identity;
 
 #[path = "user_stories/a_claim_naming_another_thing.rs"]
 mod a_claim_naming_another_thing;
+/// Done is always strict: refused over an open need, landed by a token and a reason.
+#[path = "user_stories/done_strict_over_needs.rs"]
+mod done_strict_over_needs;
 #[path = "user_stories/leftovers.rs"]
 mod leftovers;
 /// What a run cost, the days it was served on, and what it called and was refused.

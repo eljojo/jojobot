@@ -380,13 +380,14 @@ pub struct UpdateFactArgs {
     #[allow(dead_code)]
     #[serde(default)]
     pub(crate) request_id: Option<String>,
-    // **Not published**: no refusal of this verb carries a token while a type's
-    // rule is off (rule 636), so the arguments would do nothing. The override
-    // path below stays for the rule's return, and a call that sends them is
-    // refused as one sending an argument the verb does not take.
-    #[serde(skip)]
+    /// **The token a refusal of this edit carried**, sent again to land the edit anyway.
+    /// An edit that finishes work while what it needs is unfinished is refused with one
+    /// (rule 769); a rule a type declares carries one too while the rule is on.
+    #[serde(default)]
     pub(crate) override_token: Option<String>,
-    #[serde(skip)]
+    /// **Why the edit should land anyway**, sent beside `override_token`. The reason is
+    /// kept on the claim.
+    #[serde(default)]
     pub(crate) override_reason: Option<String>,
 }
 

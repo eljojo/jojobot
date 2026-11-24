@@ -47,11 +47,13 @@ async fn leftovers_subject_lists_are_not_taught_as_a_scalar_subject() {
     assert!(jojobot.unimplemented_arguments(&accepted).is_none());
 }
 
-/// **A call that sends an override argument to a verb that no longer publishes
-/// it is refused as an unknown argument**, naming the argument. Each argument is
-/// sent alone, so the refusal is for that one and a verb that still published
-/// the other could not carry the case. Paired with the verbs that still publish
-/// both, which take them.
+/// **A call that sends an override argument to a verb that does not publish it
+/// is refused as an unknown argument**, naming the argument. Each argument is
+/// sent alone, so the refusal is for that one and a verb that published only
+/// the other could not carry the case. Paired with the verbs that publish both,
+/// which take them: every verb whose refusal carries a token, `capture` and
+/// `update_fact` among them (a write that finishes work over an unmet need is
+/// refused with one, rule 769).
 #[tokio::test]
 async fn leftovers_an_override_argument_is_refused_where_it_is_not_published() {
     let jojobot = handler();
@@ -59,7 +61,7 @@ async fn leftovers_an_override_argument_is_refused_where_it_is_not_published() {
         CallToolRequestParams::new(verb.to_string())
             .with_arguments(json!({ argument: "x" }).as_object().unwrap().clone())
     };
-    for verb in ["capture", "update_fact"] {
+    for verb in ["recall", "search"] {
         for argument in ["override_token", "override_reason"] {
             let body = json_of(
                 &jojobot
@@ -81,13 +83,15 @@ async fn leftovers_an_override_argument_is_refused_where_it_is_not_published() {
         "update_entity",
         "rename_entity",
         "declare_type",
+        "capture",
+        "update_fact",
     ] {
         for argument in ["override_token", "override_reason"] {
             assert!(
                 jojobot
                     .unimplemented_arguments(&sent(verb, argument))
                     .is_none(),
-                "{verb} no longer publishes {argument}"
+                "{verb} publishes {argument}"
             );
         }
     }

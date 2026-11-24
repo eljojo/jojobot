@@ -34,23 +34,19 @@ async fn the_description_of_a_verb_names_the_keys_its_answer_can_carry() {
     }
 }
 
-/// **An argument that does nothing is not published.** No refusal of `capture` or
-/// `update_fact` carries a token while a type's rule is off (rule 636), so the
-/// override arguments are not in their schemas, and a call that still sends one
-/// is refused for it. **Paired**: the verbs whose refusals do carry a token still
-/// publish it.
+/// **An override argument is published by the verbs whose refusal carries a token.**
+/// `capture` and `update_fact` are among them: a write that finishes work while what
+/// it needs is unfinished is refused with one (rule 769). A verb that no refusal of
+/// carries one for does not publish it, and a call that sends one there is refused
+/// for it. A write that needs no override and sends one lands, unchanged by it.
 #[tokio::test]
-async fn capture_and_update_fact_publish_no_override_while_no_refusal_of_theirs_carries_one() {
+async fn the_verbs_whose_refusal_carries_a_token_publish_the_override_arguments() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
     for argument in ["override_token", "override_reason"] {
         let publishing = s.verbs_publishing(argument).await;
-        for verb in ["capture", "update_fact"] {
-            assert!(
-                !publishing.iter().any(|name| name == verb),
-                "{verb} publishes {argument}: {publishing:?}"
-            );
-        }
         for verb in [
+            "capture",
+            "update_fact",
             "add_entity",
             "update_entity",
             "rename_entity",
@@ -58,17 +54,20 @@ async fn capture_and_update_fact_publish_no_override_while_no_refusal_of_theirs_
         ] {
             assert!(
                 publishing.iter().any(|name| name == verb),
-                "{verb} still publishes {argument}: {publishing:?}"
+                "{verb} publishes {argument}: {publishing:?}"
             );
         }
+        assert!(
+            !publishing.iter().any(|name| name == "recall"),
+            "recall publishes {argument}: {publishing:?}"
+        );
     }
-    let call = json!({"subject": "bot:gamma", "content": "a note", "provenance": "inference"});
-    let mut with_override = call.clone();
-    with_override["override_token"] = json!("t");
-    with_override["override_reason"] = json!("r");
-    let refused = s.refused("capture", with_override).await;
-    // Refused for the argument, and for nothing else: the same call without it
-    // lands and reads back.
+    let refused = s
+        .refused(
+            "recall",
+            json!({"subject": "bot:gamma", "override_token": "t"}),
+        )
+        .await;
     assert_eq!(
         refused.json()["refusal_code"],
         "UnknownArgument",
@@ -76,6 +75,9 @@ async fn capture_and_update_fact_publish_no_override_while_no_refusal_of_theirs_
         refused.raw()
     );
     refused.says("override_token");
+    let mut call = json!({"subject": "bot:gamma", "content": "a note", "provenance": "inference"});
+    call["override_token"] = json!("t");
+    call["override_reason"] = json!("r");
     s.call("capture", call).await;
     s.recall("bot:gamma").await.says("a note");
 }
