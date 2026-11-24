@@ -142,12 +142,6 @@ pub struct DoltMemory {
     /// clone**, so the boot serves one store and turns the journal on for all of
     /// its clones in one step, after the passes that rewrite rows.
     journaled: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// **The kinds this store declares, held in memory** and asked at every
-    /// admission. Empty until the first admission reads the store; a write of a
-    /// kind clears it, and the next admission reads it again. This process is
-    /// the store's only writer, so a held set is never stale. Shared across a
-    /// clone, like the pool.
-    kinds: std::sync::Arc<held_kinds::HeldKinds>,
 }
 
 impl DoltMemory {
@@ -174,7 +168,6 @@ impl DoltMemory {
             clock: Clock::default(),
             warned: Default::default(),
             journaled: Default::default(),
-            kinds: Default::default(),
         }
     }
 
@@ -185,7 +178,8 @@ impl DoltMemory {
         // **The claims State answers when the job holds one that has the kinds**:
         // it holds a kind object for every shipped kind, and a read of it asks the
         // store nothing. A job with no State, and a State no reconcile has filled
-        // with kinds, read the table as before.
+        // with kinds, answer with the kinds this process loaded: an empty set is a
+        // process that loaded none, which a write refuses as a boot not finished.
         if let Some(held) = crate::writer::Writer::current()
             .and_then(|writer| writer.seam())
             .map(|seam| seam.read_claims(|state| state.declared_kinds()))
@@ -193,40 +187,26 @@ impl DoltMemory {
         {
             return Ok(KindSet::new(held));
         }
-        let generation = match self.kinds.get() {
-            Ok(held) => return Ok(held),
-            Err(generation) => generation,
-        };
-        let read = KindSet::new(self.declared_kinds().await?);
-        self.kinds.publish(generation, &read);
-        Ok(read)
+        Ok(KindSet::new(
+            kinds::all()
+                .into_iter()
+                .map(|token| {
+                    let origin = if kinds::SHIPPED.contains(&token.as_str()) {
+                        jojobot_domain::memory::types::Origin::Shipped
+                    } else {
+                        jojobot_domain::memory::types::Origin::Declared
+                    };
+                    (token, origin)
+                })
+                .collect(),
+        ))
     }
 
-    /// **The same, for a caller that holds a transaction.** A cold set is read
-    /// on that connection, never on a second one from the pool.
-    ///
-    /// **What the transaction reads is for this call and is never kept.** A
-    /// transaction sees the rows as they stood when it began, so one that began
-    /// before a kind was declared reads the kinds without it; published, that
-    /// view would stand for the store until the next kind write.
+    /// **The same, for a caller that holds a transaction.** It asks the store
+    /// nothing, so it takes no second connection from the pool.
     #[cfg(any(test, feature = "testing"))]
-    async fn own_kinds_in(&self, tx: &mut Transaction<'_, MySql>) -> Result<KindSet, MemoryError> {
-        match self.kinds.get() {
-            Ok(held) => Ok(held),
-            Err(_) => Self::kinds_in(tx).await,
-        }
-    }
-
-    /// **The kinds this store declares, read in the caller's transaction**, for a
-    /// pass that holds a connection and must not ask the pool for a second.
-    #[cfg(any(test, feature = "testing"))]
-    async fn kinds_in(tx: &mut Transaction<'_, MySql>) -> Result<KindSet, MemoryError> {
-        let rows: Vec<(String, String)> =
-            sqlx::query_as("SELECT token, origin FROM kind ORDER BY token")
-                .fetch_all(&mut **tx)
-                .await
-                .map_err(store)?;
-        Ok(KindSet::new(rows.into_iter().map(kind_row).collect()))
+    async fn own_kinds_in(&self, _tx: &mut Transaction<'_, MySql>) -> Result<KindSet, MemoryError> {
+        self.own_kinds().await
     }
 
     /// **How many times the full listing has been built, this instance's
@@ -366,7 +346,6 @@ impl DoltMemory {
             clock: Clock::default(),
             warned: Default::default(),
             journaled: Default::default(),
-            kinds: Default::default(),
         }
     }
 
@@ -4858,7 +4837,6 @@ impl Memory for DoltMemory {
         fields: Vec<Field>,
     ) -> Result<bool, MemoryError> {
         validate_kind_declaration(token)?;
-        let _forget = held_kinds::ForgetKinds(&self.kinds);
         // The keys are screened exactly as a schema's are — one declaration
         // shape, one validator, so a kind cannot name a key twice where a type
         // could not.
@@ -5101,7 +5079,6 @@ impl Memory for DoltMemory {
     }
 
     async fn reclaim_kind(&self, token: &str) -> Result<(), MemoryError> {
-        let _forget = held_kinds::ForgetKinds(&self.kinds);
         // **One transaction**, for the reason declaring one is: a kind whose
         // row went and whose keys stayed would leave key rows describing a
         // kind nothing can be.
@@ -5766,7 +5743,6 @@ mod rename_rows_tests;
 #[cfg(test)]
 mod row_writer_tests;
 use key_trails::trails_from;
-mod held_kinds;
 mod lease_note;
 mod link_rule;
 mod numbered;
