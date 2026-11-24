@@ -1,9 +1,11 @@
-//! **Every path that follows a merge follows the same ones** (card 2428).
+//! **The children a fold serves under the survivor** (card 2428).
 //!
-//! A merge made before events were kept leaves only a forwarding row, and
-//! `index()` reads that row as the merge. These cases take the same shape from
-//! the other paths, each paired with a merge that kept its events in the same
-//! store.
+//! A numbered collection counts the number a child holds under a folded parent
+//! as one of its own, so the next number and the refusal of a taken one are the
+//! questions that tell. A merge made before events were kept left only a
+//! forwarding row; how that shape reads is held where the rows are imported
+//! (`claims_import_reads_a_merge_with_no_event_as_a_redirect`), because a merge
+//! made now writes events and no row.
 
 use jiff::civil::date;
 
@@ -13,10 +15,9 @@ use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::{
     EntityId, FactAddress, Memory, MemoryError, NewEntity, NewFact, Provenance,
 };
-use sqlx::MySqlPool;
 
-/// A database of its own on the shared store: its pool and the memory over it.
-async fn store_of(name: &str) -> (MySqlPool, jojobot_adapters::fold::Folded) {
+/// A database of its own on the shared store, and the memory over it.
+async fn store_of(name: &str) -> jojobot_adapters::fold::Folded {
     let pool = shared_database(name).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
@@ -25,7 +26,7 @@ async fn store_of(name: &str) -> (MySqlPool, jojobot_adapters::fold::Folded) {
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
-    (pool, memory)
+    memory
 }
 
 async fn thing(
@@ -83,89 +84,48 @@ async fn merge(memory: &dyn Memory, folded: &EntityId, survivor: &EntityId) {
         .expect("the fold lands");
 }
 
-/// The merge made "before events were kept": its event rows are taken out,
-/// the forwarding row stays.
-async fn forget_the_events_of(pool: &MySqlPool, folded: &str) {
-    sqlx::query("DELETE FROM merge_event WHERE folded = (SELECT badge FROM entity WHERE id = ?)")
-        .bind(folded)
-        .execute(pool)
-        .await
-        .expect("the event is taken out");
-}
-
-/// **The children a fold serves under the survivor are the same whether the
-/// merge kept an event or left a forwarding row.** A numbered collection counts
-/// the number a child holds under a folded parent as one of its own, so the next
-/// number and the refusal of a taken one are the questions that tell.
+/// **The children a fold serves under the survivor count as its members**: the
+/// next number follows the number a child holds under the folded parent, and a
+/// number held there stays held.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_children_of_a_fold_without_an_event_are_served_under_its_survivor() {
-    let (pool, memory) = store_of("forwarded-children").await;
+async fn the_children_of_a_fold_are_served_under_its_survivor() {
+    let memory = store_of("forwarded-children").await;
 
-    // The merge made before events were kept.
-    let old_survivor = thing(&memory, "person:krusty", "Krusty", None).await;
+    let survivor = thing(&memory, "person:burns", "Burns", None).await;
     say(
         &memory,
-        &old_survivor,
+        &survivor,
         "numbers its members",
         &[("numbers_by", "number")],
     )
     .await;
-    let old_folded = thing(&memory, "person:skinner", "Skinner", None).await;
-    let old_child = thing(&memory, "person:bart", "Bart", Some(&old_folded)).await;
-    say(&memory, &old_child, "holds three", &[("number", "3")]).await;
-    merge(&memory, &old_folded, &old_survivor).await;
-    forget_the_events_of(&pool, "person:skinner").await;
+    let folded = thing(&memory, "person:homer", "Homer", None).await;
+    let child = thing(&memory, "person:lisa", "Lisa", Some(&folded)).await;
+    say(&memory, &child, "holds seven", &[("number", "7")]).await;
+    merge(&memory, &folded, &survivor).await;
 
-    // The merge made with its event kept.
-    let new_survivor = thing(&memory, "person:burns", "Burns", None).await;
-    say(
-        &memory,
-        &new_survivor,
-        "numbers its members",
-        &[("numbers_by", "number")],
-    )
-    .await;
-    let new_folded = thing(&memory, "person:homer", "Homer", None).await;
-    let new_child = thing(&memory, "person:lisa", "Lisa", Some(&new_folded)).await;
-    say(&memory, &new_child, "holds seven", &[("number", "7")]).await;
-    merge(&memory, &new_folded, &new_survivor).await;
-
-    let next = |survivor: EntityId| {
-        let memory = &memory;
-        async move {
-            jojobot_domain::memory::testing::reads_of(memory)
-                .numbering_of(&survivor)
-                .await
-                .expect("reads")
-                .expect("numbered")
-                .next_number
-        }
-    };
-    assert_eq!(
-        next(new_survivor.clone()).await,
-        8,
-        "the control: a child of a fold with an event is a member"
-    );
-    assert_eq!(
-        next(old_survivor.clone()).await,
-        4,
-        "a child of a fold with only a forwarding row is a member too"
-    );
+    let next = jojobot_domain::memory::testing::reads_of(&memory)
+        .numbering_of(&survivor)
+        .await
+        .expect("reads")
+        .expect("numbered")
+        .next_number;
+    assert_eq!(next, 8, "a child of a fold is a member of its survivor");
 
     let taken = memory
         .capture({
             let mut fact = NewFact::about(
-                thing(&memory, "person:apu", "Apu", Some(&old_survivor)).await,
-                "asks for three",
+                thing(&memory, "person:apu", "Apu", Some(&survivor)).await,
+                "asks for seven",
                 date(2026, 9, 3),
             );
-            fact.fields = [("number".to_string(), "3".to_string())].into();
+            fact.fields = [("number".to_string(), "7".to_string())].into();
             fact.sets = fact.fields.keys().cloned().collect();
             fact
         })
         .await;
     assert!(
-        matches!(&taken, Err(MemoryError::NumberTaken { holder, .. }) if holder == "person:bart"),
+        matches!(&taken, Err(MemoryError::NumberTaken { holder, .. }) if holder == "person:lisa"),
         "a number held under a folded parent stays held: {taken:?}"
     );
 }
