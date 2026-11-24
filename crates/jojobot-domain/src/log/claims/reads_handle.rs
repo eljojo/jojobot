@@ -588,6 +588,12 @@ impl Reads {
         self.at(|state| state.declared_kinds())
     }
 
+    /// **The kinds declared, as the set a handle is judged against** (see
+    /// [`State::kind_set`]).
+    pub async fn kind_set(&self) -> Result<memory::kinds::KindSet, MemoryError> {
+        self.at(|state| state.kind_set())
+    }
+
     /// **The declarations in force, as the State's one shared list.**
     pub async fn declared_types_shared(&self) -> Result<Arc<Vec<DeclaredType>>, MemoryError> {
         self.at(|state| state.declared_types_shared())

@@ -421,8 +421,9 @@ impl Jojobot {
         let id = EntityId(handle.to_string());
         let mut sources: std::collections::BTreeSet<EntityId> = below.iter().cloned().collect();
         let fields = self.reads.fields(&id).await.ok()?;
+        let kinds = self.reads.kind_set().await.ok()?;
         for value in fields.values() {
-            sources.extend(jojobot_domain::memory::handles_in_value(value));
+            sources.extend(jojobot_domain::memory::handles_in_value(&kinds, value));
         }
         if let Ok(facts) = self.reads.referring_to(&id).await {
             sources.extend(facts.into_iter().map(|fact| fact.home));
@@ -458,7 +459,7 @@ impl Jojobot {
             for work in &linked {
                 if let Ok(theirs) = self.reads.fields(work).await {
                     for value in theirs.values() {
-                        sources.extend(jojobot_domain::memory::handles_in_value(value));
+                        sources.extend(jojobot_domain::memory::handles_in_value(&kinds, value));
                     }
                 }
             }
@@ -511,8 +512,9 @@ impl Jojobot {
         let fact = facts.into_iter().find(|fact| fact.address() == address)?;
         let mut sources: std::collections::BTreeSet<EntityId> =
             fact.field_links.values().flatten().cloned().collect();
+        let kinds = self.reads.kind_set().await.ok()?;
         for value in fact.fields.values() {
-            sources.extend(jojobot_domain::memory::handles_in_value(value));
+            sources.extend(jojobot_domain::memory::handles_in_value(&kinds, value));
         }
         sources.extend(fact.refs.iter().cloned());
         sources.extend(fact.edge.iter().map(|edge| edge.object.clone()));

@@ -21,7 +21,7 @@ impl InMemoryMemory {
                 }
             }
         }
-        Ok(crate::memory::referenced_by(fields))
+        Ok(crate::memory::referenced_by(&self.own_kinds(), fields))
     }
 
     /// **Every handle a field value names, lowered from whatever the caller
@@ -45,7 +45,7 @@ impl InMemoryMemory {
                 .iter()
                 .filter_map(|d| d.field(&key))
                 .any(|f| f.holds == crate::memory::types::ValueType::Reference);
-            if !reference && crate::memory::at_write::handles_in_value(&value).is_empty() {
+            if !reference && crate::memory::at_write::handles_in_value(&kinds, &value).is_empty() {
                 continue;
             }
             let lowered: Vec<String> = value

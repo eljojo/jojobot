@@ -15,15 +15,15 @@ use super::*;
 /// field-link metadata, never this parser on served text: an unmarked handle
 /// spelling may be an older decision to leave text unlinked. A type declared
 /// afterwards neither makes nor removes a link.
-pub fn handles_in_value(value: &str) -> Vec<EntityId> {
+pub fn handles_in_value(kinds: &kinds::KindSet, value: &str) -> Vec<EntityId> {
     let whole = EntityId(value.trim().to_string());
-    if validate_subject(&whole).is_ok() {
+    if validate_subject_in(kinds, &whole).is_ok() {
         return vec![whole];
     }
     value
         .split(',')
         .map(|item| EntityId(item.trim().to_string()))
-        .filter(|id| validate_subject(id).is_ok())
+        .filter(|id| validate_subject_in(kinds, id).is_ok())
         .collect()
 }
 
@@ -43,21 +43,24 @@ pub fn handles_in_value(value: &str) -> Vec<EntityId> {
 /// holding a phrase points at nothing and claims to point at nothing; asking
 /// whether it exists would refuse loose prose over a link nobody drew. That the
 /// phrase does not hold the key is the floor's question ([`guard_fit`]).
-pub fn referenced_by(fields: &BTreeMap<String, String>) -> Vec<EntityId> {
+pub fn referenced_by(kinds: &kinds::KindSet, fields: &BTreeMap<String, String>) -> Vec<EntityId> {
     fields
         .values()
-        .flat_map(|value| handles_in_value(value))
+        .flat_map(|value| handles_in_value(kinds, value))
         .collect()
 }
 
 /// **The handles each field value names**, kept apart by key — what a store
 /// lowers to permanent ids on a write (see [`handles_in_value`]), whatever the
 /// key and whether or not any type declares it.
-pub fn handle_field_values(fields: &BTreeMap<String, String>) -> Vec<(String, Vec<String>)> {
+pub fn handle_field_values(
+    kinds: &kinds::KindSet,
+    fields: &BTreeMap<String, String>,
+) -> Vec<(String, Vec<String>)> {
     fields
         .iter()
         .filter_map(|(key, value)| {
-            let handles = handles_in_value(value);
+            let handles = handles_in_value(kinds, value);
             (!handles.is_empty()).then(|| {
                 (
                     key.clone(),
@@ -172,8 +175,12 @@ pub fn forward_field_value<E: From<claim_walk::MergeLoop>>(
 /// [`Memory::referring_to`] asks of every record: whether one of the handles
 /// [`handles_in_value`] reads out of a field is it, which is what keeps a handle
 /// inside a longer string from counting as more than it is.
-pub fn fields_name_target(fields: &BTreeMap<String, String>, target: &EntityId) -> bool {
-    names_in_fields(fields)
+pub fn fields_name_target(
+    kinds: &kinds::KindSet,
+    fields: &BTreeMap<String, String>,
+    target: &EntityId,
+) -> bool {
+    names_in_fields(kinds, fields)
         .iter()
         .any(|named| named == target.as_str())
 }
@@ -182,10 +189,10 @@ pub fn fields_name_target(fields: &BTreeMap<String, String>, target: &EntityId) 
 /// them: the handles [`handles_in_value`] reads out of each value. The one
 /// definition of what a field names, so a reader that holds the records by what
 /// they name and a reader that asks one record cannot come to disagree.
-pub fn names_in_fields(fields: &BTreeMap<String, String>) -> Vec<String> {
+pub fn names_in_fields(kinds: &kinds::KindSet, fields: &BTreeMap<String, String>) -> Vec<String> {
     fields
         .values()
-        .flat_map(|value| handles_in_value(value))
+        .flat_map(|value| handles_in_value(kinds, value))
         .map(|named| named.0)
         .collect()
 }

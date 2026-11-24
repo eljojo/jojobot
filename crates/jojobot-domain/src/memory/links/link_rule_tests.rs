@@ -7,7 +7,7 @@ use super::*;
 
 fn handles(value: &str) -> Vec<String> {
     kinds::load_shipped();
-    at_write::handles_in_value(value)
+    at_write::handles_in_value(&kinds::KindSet::shipped(), value)
         .into_iter()
         .map(|id| id.to_string())
         .collect()
@@ -66,21 +66,46 @@ fn a_repoint_changes_the_links_and_leaves_loose_text_and_repeats_of_it() {
     assert_eq!(at_write::repoint_field_value(&stored, "other", "new"), None);
 }
 
+/// **A value links by the kinds of the store it is written to.** The process has
+/// loaded the shipped kinds; a store that declares `person` alone reads a topic
+/// handle as prose, and a store that declares both reads it as a link.
+#[test]
+fn a_value_naming_a_kind_the_store_lacks_is_prose() {
+    kinds::load_shipped();
+    let only_people = kinds::KindSet::new(vec![("person".to_string(), types::Origin::Shipped)]);
+    let both = kinds::KindSet::new(vec![
+        ("person".to_string(), types::Origin::Shipped),
+        ("topic".to_string(), types::Origin::Shipped),
+    ]);
+    assert!(at_write::handles_in_value(&only_people, "topic:widgets").is_empty());
+    assert_eq!(
+        at_write::handles_in_value(&only_people, "topic:widgets, person:homer"),
+        [EntityId("person:homer".into())]
+    );
+    assert_eq!(
+        at_write::handles_in_value(&both, "topic:widgets"),
+        [EntityId("topic:widgets".into())]
+    );
+}
+
 #[test]
 fn what_a_record_names_does_not_depend_on_what_any_type_declares() {
     kinds::load_shipped();
     let fields = BTreeMap::from([("tags".to_string(), "kitchen, topic:widgets".to_string())]);
-    assert_eq!(at_write::names_in_fields(&fields), ["topic:widgets"]);
+    let set = kinds::KindSet::shipped();
+    assert_eq!(at_write::names_in_fields(&set, &fields), ["topic:widgets"]);
     assert!(at_write::fields_name_target(
+        &set,
         &fields,
         &EntityId("topic:widgets".into())
     ));
     assert!(!at_write::fields_name_target(
+        &set,
         &fields,
         &EntityId("topic:all-rules".into())
     ));
     assert_eq!(
-        at_write::referenced_by(&fields),
+        at_write::referenced_by(&set, &fields),
         [EntityId("topic:widgets".into())],
         "the write guard asks of the same handles"
     );

@@ -248,7 +248,7 @@ pub type Admitted = Vec<ClaimEvent>;
 /// handle. A declared reference key also takes the badge of a thing. Words that
 /// name nothing are kept as written.
 fn marked_value(state: &State, value: &str, reference: bool) -> String {
-    if !reference && memory::handles_in_value(value).is_empty() {
+    if !reference && memory::handles_in_value(&state.kind_set(), value).is_empty() {
         return value.to_string();
     }
     value
@@ -323,7 +323,7 @@ fn field_links(
         .collect();
     let mut targets: BTreeMap<String, Vec<ObjectId>> = BTreeMap::new();
     for (key, value) in fields {
-        let mut named: Vec<String> = memory::handles_in_value(value)
+        let mut named: Vec<String> = memory::handles_in_value(&state.kind_set(), value)
             .into_iter()
             .map(|handle| handle.to_string())
             .collect();

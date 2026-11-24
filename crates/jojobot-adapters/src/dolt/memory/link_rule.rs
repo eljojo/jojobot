@@ -26,7 +26,9 @@ impl DoltMemory {
                 .iter()
                 .filter_map(|d| d.field(&key))
                 .any(|f| f.holds == jojobot_domain::memory::types::ValueType::Reference);
-            if !reference && jojobot_domain::memory::at_write::handles_in_value(&value).is_empty() {
+            if !reference
+                && jojobot_domain::memory::at_write::handles_in_value(&kinds, &value).is_empty()
+            {
                 continue;
             }
             let mut lowered = Vec::new();

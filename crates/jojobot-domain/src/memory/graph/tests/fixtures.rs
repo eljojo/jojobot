@@ -51,7 +51,8 @@ fn links_of(fields: &BTreeMap<String, String>) -> BTreeMap<String, Vec<EntityId>
     fields
         .iter()
         .filter_map(|(key, value)| {
-            let named = crate::memory::handles_in_value(value);
+            let named =
+                crate::memory::handles_in_value(&crate::memory::kinds::KindSet::shipped(), value);
             (!named.is_empty()).then(|| (key.clone(), named))
         })
         .collect()

@@ -81,8 +81,8 @@ pub fn lone_reference_names<'a>(
 /// index read links through this, and the write guard asks of every value it is
 /// handed whether what it names exists. Two copies would drift, and a link the
 /// walk draws would be one the guard never asked about.
-pub fn handles_in_value(value: &str) -> Vec<EntityId> {
-    at_write::handles_in_value(value)
+pub fn handles_in_value(kinds: &kinds::KindSet, value: &str) -> Vec<EntityId> {
+    at_write::handles_in_value(kinds, value)
 }
 
 /// **The entities a write names through its field values**, which must already
@@ -106,8 +106,8 @@ pub fn handles_in_value(value: &str) -> Vec<EntityId> {
 ///
 /// **Whatever the key**: no declaration is read, so a key any type calls a
 /// reference and a key nobody declared name their handles the same way.
-pub fn referenced_by(fields: &BTreeMap<String, String>) -> Vec<EntityId> {
-    at_write::referenced_by(fields)
+pub fn referenced_by(kinds: &kinds::KindSet, fields: &BTreeMap<String, String>) -> Vec<EntityId> {
+    at_write::referenced_by(kinds, fields)
 }
 
 /// **Every reference-typed key on a fields map, with the items its value
@@ -151,6 +151,7 @@ pub fn reference_field_values(
 /// declared ones. A key a declaration calls a reference is left to that, so the
 /// two never touch one key.
 pub fn handle_field_values(
+    kinds: &kinds::KindSet,
     fields: &BTreeMap<String, String>,
     declared: &[types::DeclaredType],
 ) -> Vec<(String, Vec<String>)> {
@@ -162,7 +163,7 @@ pub fn handle_field_values(
         .iter()
         .filter(|(key, _)| !referenced.contains(key))
         .filter_map(|(key, value)| {
-            let handles = handles_in_value(value);
+            let handles = handles_in_value(kinds, value);
             (!handles.is_empty()).then(|| {
                 (
                     key.clone(),
@@ -274,16 +275,20 @@ pub fn referring_holders(mut holders: Vec<EntityId>) -> Vec<EntityId> {
 /// the handles [`handles_in_value`] reads out of it, which is what keeps a
 /// handle inside a longer string, or in a list with an item that is no handle,
 /// from counting as more than it is.
-pub fn fields_name_target(fields: &BTreeMap<String, String>, target: &EntityId) -> bool {
-    at_write::fields_name_target(fields, target)
+pub fn fields_name_target(
+    kinds: &kinds::KindSet,
+    fields: &BTreeMap<String, String>,
+    target: &EntityId,
+) -> bool {
+    at_write::fields_name_target(kinds, fields, target)
 }
 
 /// **Every name a record's fields point at**, as [`fields_name_target`] reads
 /// them: the handles [`handles_in_value`] reads out of any key's value. The one
 /// definition of what a field names, so a reader that holds the records by what
 /// they name and a reader that asks one record cannot come to disagree.
-pub fn names_in_fields(fields: &BTreeMap<String, String>) -> Vec<String> {
-    at_write::names_in_fields(fields)
+pub fn names_in_fields(kinds: &kinds::KindSet, fields: &BTreeMap<String, String>) -> Vec<String> {
+    at_write::names_in_fields(kinds, fields)
 }
 
 /// **Whether a record's fields link to `target`**: whether the marks the record
