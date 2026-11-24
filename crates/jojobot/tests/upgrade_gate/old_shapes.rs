@@ -578,11 +578,27 @@ async fn a_role_live_at_the_upgrade_keeps_its_lease_and_gets_its_heartbeat_row_a
         .to_string();
     let role_key = holder_key.expect("the recording is of a build that keys its runs");
 
+    // **The lease is aged in the rows before the head boots**, because the head's first
+    // boot imports the rows into the log and the claims State serves the lease from the
+    // log from then on: a row aged after that boot is a row nothing reads. The moment is
+    // ten minutes old, which is live, and the tail of renewals an appending build left
+    // is planted with it.
+    let mut store = open_the_store(&state_dir, store_port).await;
+    let role = badge(store.pool(), "role:upgrade-fixture-holder").await;
+    let aged = (jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10)).to_string();
+    sqlx::query("UPDATE field_write SET value = ? WHERE `key` = 'claimed_at' AND entity = ?")
+        .bind(&aged)
+        .bind(&role)
+        .execute(store.pool())
+        .await
+        .expect("the lease moment is aged");
+    let tail_before = plant_an_appended_lease_tail(store.pool(), &role, &aged).await;
+    store.stop().await;
+
     // The head's first boot makes no call as the holder, so nothing renews the lease.
     let first = boot_current(&state_dir, store_port, &git_ref).await;
     first.stop().await;
     let mut store = open_the_store(&state_dir, store_port).await;
-    let role = badge(store.pool(), "role:upgrade-fixture-holder").await;
     let waiting: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM role_lease_heartbeat WHERE role = ?")
             .bind(&role)
@@ -593,14 +609,6 @@ async fn a_role_live_at_the_upgrade_keeps_its_lease_and_gets_its_heartbeat_row_a
         waiting, 0,
         "recorded at {git_ref}: the head made a heartbeat row for a role nobody renewed"
     );
-    let aged = (jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10)).to_string();
-    sqlx::query("UPDATE field_write SET value = ? WHERE `key` = 'claimed_at' AND entity = ?")
-        .bind(&aged)
-        .bind(&role)
-        .execute(store.pool())
-        .await
-        .expect("the lease moment is aged");
-    let tail_before = plant_an_appended_lease_tail(store.pool(), &role, &aged).await;
     store.stop().await;
 
     let second = boot_current_expecting(&state_dir, store_port, &git_ref, Some(0), &[]).await;

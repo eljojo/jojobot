@@ -129,3 +129,166 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         "the rival took a role whose holder renewed minutes ago: {rival:?}"
     );
 }
+
+/// **A role whose lease is live at a restart keeps it with no heartbeat row.** The
+/// claim was made ten minutes ago and nobody renewed it, so the heartbeat home holds
+/// nothing of it. A fold started over the same store builds its State from the log,
+/// and the claim's own moment is the lease: a rival's claim is refused.
+#[tokio::test]
+async fn a_role_live_at_a_restart_with_no_heartbeat_row_refuses_a_rival() {
+    let pool = shared_database("leaserestart")
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let before = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
+    let bot = EntityId("bot:contract-lease-holder".into());
+    before
+        .add_entity(NewEntity::new(
+            bot.clone(),
+            "Contract Lease Holder",
+            "user-named",
+        ))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let role = EntityId("role:contract-lease-stamp".into());
+    before
+        .add_entity(NewEntity {
+            parent: Some(bot.clone()),
+            ..NewEntity::new(role.clone(), "lease-stamp", "contract-fixture")
+        })
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let now = jiff::Timestamp::now();
+    let claimed = now - jiff::SignedDuration::from_mins(10);
+    before
+        .capture(NewFact {
+            fields: fields_at("delta", claimed),
+            derived: fields_at("delta", claimed).into_keys().collect(),
+            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
+        })
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("not blocked");
+    let heartbeat_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM role_lease_heartbeat")
+        .fetch_one(&pool)
+        .await
+        .expect("the heartbeat rows");
+    assert_eq!(heartbeat_rows, 0, "nothing renewed the lease");
+
+    // **The restart, as the boot does it**: the first fold is gone, the new writer's
+    // ledgers are opened so the fold holds a State built from the log, and the fold is
+    // filled.
+    drop(before);
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let after = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
+    jojobot_adapters::testing::open_seam(&after.writer(), &pool).await;
+    after.rebuild().await.expect("the fold fills");
+    let rival = after
+        .capture(NewFact {
+            fields: fields_at("gamma", now),
+            derived: fields_at("gamma", now).into_keys().collect(),
+            ..NewFact::about(role.clone(), "gamma claims the role", date(2026, 9, 1))
+        })
+        .await;
+    assert!(
+        matches!(rival, Err(MemoryError::RoleTaken { .. })),
+        "a rival took a role whose lease was live at the restart: {rival:?}"
+    );
+}
+
+/// **A role renewed under the old shape keeps its lease through a restart.** The claim
+/// is hours old and the heartbeat home holds a renewal from minutes ago, as a renewal
+/// of that shape left it. A fold started over the store builds its State from the log,
+/// which holds the claim's moment only, and the boot lays the home over it: a rival's
+/// claim is refused.
+#[tokio::test]
+async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_restart() {
+    let pool = shared_database("leaserowrestart")
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let before = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
+    let bot = EntityId("bot:contract-lease-holder".into());
+    before
+        .add_entity(NewEntity::new(
+            bot.clone(),
+            "Contract Lease Holder",
+            "user-named",
+        ))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let role = EntityId("role:contract-lease-stamp".into());
+    before
+        .add_entity(NewEntity {
+            parent: Some(bot.clone()),
+            ..NewEntity::new(role.clone(), "lease-stamp", "contract-fixture")
+        })
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let now = jiff::Timestamp::now();
+    let claimed = now - jiff::SignedDuration::from_hours(3);
+    let renewed = now - jiff::SignedDuration::from_mins(5);
+    before
+        .capture(NewFact {
+            fields: fields_at("delta", claimed),
+            derived: fields_at("delta", claimed).into_keys().collect(),
+            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
+        })
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("not blocked");
+    // The renewal an older build left in the heartbeat home, filed under the role's key.
+    let key: String = sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
+        .bind(role.as_str())
+        .fetch_one(&pool)
+        .await
+        .expect("the role is stored");
+    // Stamped now, after the claim was written: the State serves a renewal only when it
+    // was kept after the write of the claim's moment.
+    sqlx::query("REPLACE INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)")
+        .bind(&key)
+        .bind(renewed.to_string())
+        .bind(jiff::Timestamp::now().to_string())
+        .execute(&pool)
+        .await
+        .expect("the renewal is on the home");
+
+    // **The restart, as the boot does it**, then the boot's load of the home over the
+    // State.
+    drop(before);
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let after = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
+    jojobot_adapters::testing::open_seam(&after.writer(), &pool).await;
+    after.rebuild().await.expect("the fold fills");
+    after
+        .load_leases()
+        .await
+        .expect("the home is laid over the State");
+    let rival = after
+        .capture(NewFact {
+            fields: fields_at("gamma", now),
+            derived: fields_at("gamma", now).into_keys().collect(),
+            ..NewFact::about(role.clone(), "gamma claims the role", date(2026, 9, 1))
+        })
+        .await;
+    assert!(
+        matches!(rival, Err(MemoryError::RoleTaken { .. })),
+        "a rival took a role whose renewal the home holds: {rival:?}"
+    );
+}
