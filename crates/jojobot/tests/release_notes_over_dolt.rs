@@ -35,6 +35,7 @@ async fn a_real_store() -> (Dolt, sqlx::MySqlPool, std::path::PathBuf) {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
         .await
         .expect("the kinds are seeded");
+    jojobot_adapters::testing::declare_shipped_kinds_in_the_log(&pool).await;
     (store, pool, dir)
 }
 

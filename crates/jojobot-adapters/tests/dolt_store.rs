@@ -7024,6 +7024,7 @@ async fn served_over_a_bound_store(pool: &sqlx::MySqlPool) -> Folded {
         .expect("the claims import runs");
         importing.drain().await;
     }
+    jojobot_adapters::testing::declare_shipped_kinds_in_the_log_supplying(pool, &provisions).await;
     let served = Folded::new(Arc::new(
         DoltMemory::open(pool.clone())
             .journaled()

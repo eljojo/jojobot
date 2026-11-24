@@ -2264,6 +2264,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         assert!(matches!(imported, Imported::Done { .. }), "{imported:?}");
         writer.drain().await;
     }
+    jojobot_adapters::testing::declare_shipped_kinds_in_the_log_supplying(&pool, &supplied).await;
 
     // The stack the server serves through: the journaled store that knows what the
     // build supplies, the fold over it, and the index over it, so a search by the

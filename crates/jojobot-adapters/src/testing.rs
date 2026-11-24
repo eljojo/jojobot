@@ -332,8 +332,21 @@ pub async fn begin_fresh_log(pool: &sqlx::MySqlPool) {
 /// against the kinds the State holds. The kind tables are seeded first. A case that
 /// writes a thing through the port over [`begin_fresh_log`] calls this after it.
 pub async fn declare_shipped_kinds_in_the_log(pool: &sqlx::MySqlPool) {
+    declare_shipped_kinds_in_the_log_supplying(
+        pool,
+        &jojobot_domain::memory::owned::Provisions::default(),
+    )
+    .await;
+}
+
+/// [`declare_shipped_kinds_in_the_log`] for a log whose import holds the records
+/// `supplied` names: the reconcile keeps them, where an empty list would retire them.
+pub async fn declare_shipped_kinds_in_the_log_supplying(
+    pool: &sqlx::MySqlPool,
+    supplied: &jojobot_domain::memory::owned::Provisions,
+) {
     assert!(
-        settle_supply(pool, &jojobot_domain::memory::owned::Provisions::default()).await > 0,
+        settle_supply(pool, supplied).await > 0,
         "the State holds no shipped kind: the kind tables were never seeded"
     );
 }

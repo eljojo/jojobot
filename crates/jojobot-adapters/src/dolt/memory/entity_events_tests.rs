@@ -728,6 +728,18 @@ async fn a_journaled_store_refuses_an_entity_write_with_no_writer_job() {
 async fn legacy_entity_rows_are_written_without_claims_events() {
     let mut world = world("entity-events-bare-commits").await;
     let handle = id("person:homer");
+    let held = || async {
+        world
+            .writer
+            .shared_log(&world.store)
+            .read_from(jojobot_domain::log::Position(1), 1000)
+            .await
+            .expect("the log reads")
+            .iter()
+            .map(|batch| batch.members().len())
+            .sum::<usize>()
+    };
+    let before = held().await;
     crate::testing::legacy::seed_entity_rows(
         &world.store,
         NewEntity::new(handle.clone(), "Homer", "fixture"),
@@ -740,16 +752,11 @@ async fn legacy_entity_rows_are_written_without_claims_events() {
         .await
         .expect("the count reads");
     assert_eq!(rows, 1, "the legacy fixture did not commit");
-    let members: usize = world
-        .writer
-        .shared_log(&world.store)
-        .read_from(jojobot_domain::log::Position(1), 100)
-        .await
-        .expect("the log reads")
-        .iter()
-        .map(|batch| batch.members().len())
-        .sum();
-    assert_eq!(members, 0, "the legacy fixture put something in the log");
+    assert_eq!(
+        held().await,
+        before,
+        "the legacy fixture put something in the log"
+    );
     world.writer.drain().await;
     world.server.stop().await;
 }

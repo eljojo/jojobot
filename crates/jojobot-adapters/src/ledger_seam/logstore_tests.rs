@@ -21,10 +21,16 @@ use crate::ledger_seam::Seam;
 /// Put the completed claims import in `log`, as a booted store holds it: a write that
 /// carries claims is refused until the log says so.
 async fn with_import(log: &InMemoryLog) {
+    with_import_declaring(log, &jojobot_domain::memory::kinds::SHIPPED).await;
+}
+
+/// [`with_import`], with the kinds the boot declares named: none leaves a State no
+/// reconcile has filled.
+async fn with_import_declaring(log: &InMemoryLog, shipped: &[&str]) {
     // The shipped kinds the boot declares, so a handle is judged against the State's kinds.
     let mut members: Vec<_> = jojobot_domain::log::claims::import::reconcile_kinds(
         &jojobot_domain::log::claims::State::default(),
-        &jojobot_domain::memory::kinds::SHIPPED,
+        shipped,
         &[],
     )
     .iter()
@@ -44,6 +50,16 @@ async fn with_import(log: &InMemoryLog) {
     log.append(Position(0), &import)
         .await
         .expect("the import appends");
+}
+
+/// Where the next batch goes: past the shipped kind events and the import's end.
+fn after_the_import() -> Position {
+    let kinds = jojobot_domain::log::claims::import::reconcile_kinds(
+        &jojobot_domain::log::claims::State::default(),
+        &jojobot_domain::memory::kinds::SHIPPED,
+        &[],
+    );
+    Position(kinds.len() as u64 + 1)
 }
 
 /// A seam over a log that already holds the completed claims import.
@@ -185,7 +201,10 @@ async fn an_indeterminate_append_leaves_the_seam_behind_and_the_next_write_settl
 async fn a_write_is_validated_over_the_kind_set_the_state_holds() {
     kinds::load_shipped();
     let log = InMemoryLog::default();
-    let seam = booted(&log).await;
+    with_import_declaring(&log, &[]).await;
+    let seam = Seam::over(Arc::new(log.clone()), &[])
+        .await
+        .expect("the seam opens over the log");
     let fact = |subject: &str| {
         NewFact::about(
             EntityId(subject.into()),
@@ -225,7 +244,7 @@ async fn a_head_that_another_family_moved_is_read_up_to_and_the_write_commits() 
 
     let other = SealedBatch::seal(
         BatchId("teaching".into()),
-        Position(1),
+        after_the_import(),
         at(1),
         REPRESENTATION_VERSION,
         vec![crate::teaching_log::codec::encode(
@@ -235,7 +254,7 @@ async fn a_head_that_another_family_moved_is_read_up_to_and_the_write_commits() 
         )],
     )
     .expect("a batch");
-    log.append(Position(1), &other)
+    log.append(after_the_import(), &other)
         .await
         .expect("the other family commits");
 
@@ -274,7 +293,7 @@ async fn a_head_that_a_claims_batch_moved_is_a_conflict_the_caller_decides_again
 
     let other = SealedBatch::seal(
         BatchId("another-claims-writer".into()),
-        Position(1),
+        after_the_import(),
         at(1),
         REPRESENTATION_VERSION,
         creating(&seam, "person:bart", "badge-9")
@@ -283,7 +302,7 @@ async fn a_head_that_a_claims_batch_moved_is_a_conflict_the_caller_decides_again
             .collect(),
     )
     .expect("a batch");
-    log.append(Position(1), &other)
+    log.append(after_the_import(), &other)
         .await
         .expect("the other writer commits");
 
@@ -383,13 +402,13 @@ async fn a_head_moved_by_an_unreadable_claims_member_is_a_conflict() {
     let future = br#"{"event_kind":"ClaimsSomethingNew","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"shape":"SomethingNew"}}"#;
     let other = SealedBatch::seal(
         BatchId("a-newer-claims-writer".into()),
-        Position(1),
+        after_the_import(),
         at(1),
         REPRESENTATION_VERSION,
         vec![future.to_vec()],
     )
     .expect("a batch");
-    log.append(Position(1), &other)
+    log.append(after_the_import(), &other)
         .await
         .expect("the other writer commits");
 

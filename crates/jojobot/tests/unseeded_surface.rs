@@ -36,7 +36,7 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
     // about is a process that LOST the set, not one that never had it while
     // its store was being filled.
     let store = Arc::new(InMemoryMemory::booted());
-    let indexed = Arc::new(IndexedMemory::new(store).expect("the search index opens"));
+    let indexed = Arc::new(IndexedMemory::new(store.clone()).expect("the search index opens"));
     let state = app_state::app_state(addr, &indexed);
     // **A store with its records, and a process that loses the set.** That is the
     // state `main` tolerates and logs: the kinds could not be reached, and it serves
@@ -56,7 +56,7 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
             .unwrap();
     });
 
-    let (listed, declared, door_again) = verbs_that_name_a_kind(addr).await;
+    let (listed, declared, door_again) = verbs_that_name_a_kind(addr, &store).await;
     // **Both verbs, because they are two resolutions.** One takes the kind as
     // its own argument; the other takes a token with a kind inside it, and
     // that one can fail as though the caller's value type were wrong.
@@ -131,7 +131,10 @@ async fn ask(http: &reqwest::Client, url: &str, session: &Option<String>, body: 
 /// makes and it needs no session of its own: a write is refused for having no
 /// `sid` before it ever reaches a kind, so the door is where an unseeded
 /// process actually meets a caller.
-async fn verbs_that_name_a_kind(addr: SocketAddr) -> (String, String, String) {
+async fn verbs_that_name_a_kind(
+    addr: SocketAddr,
+    store: &InMemoryMemory,
+) -> (String, String, String) {
     let http = reqwest::Client::new();
     let url = format!("http://{addr}/mcp");
     let opened = http
@@ -166,7 +169,10 @@ async fn verbs_that_name_a_kind(addr: SocketAddr) -> (String, String, String) {
         .unwrap_or_else(|| panic!("the door hands back a sid: {booted}"))
         .to_string();
 
-    // The set is lost after the door has opened a session.
+    // The store's kinds are lost after the door has opened a session. The process
+    // set goes too: the kind a value type names (`reference:place`) is still parsed
+    // against it.
+    store.set_kinds(Vec::new());
     jojobot_domain::memory::kinds::load::<[&str; 0], &str>([]);
     let listed = ask(
         &http,
