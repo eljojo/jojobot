@@ -61,6 +61,22 @@ async fn a_held_log(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, Writer) {
         .await
         .expect("the kinds are seeded");
 
+    // The boot declares the shipped kinds in the State once the log begins, and the
+    // writer that does it lets the lock go.
+    {
+        let beginning = Writer::default();
+        import_claims_once(
+            &beginning,
+            &pool,
+            &Provisions::default(),
+            Timestamp::from_second(1_800_000_000).expect("a moment"),
+        )
+        .await
+        .expect("the import");
+        beginning.drain().await;
+    }
+    jojobot_adapters::testing::declare_shipped_kinds_in_the_log(&pool).await;
+
     // The first writer imports and is kept: it holds the log's lock.
     let first = Writer::default();
     import_claims_once(

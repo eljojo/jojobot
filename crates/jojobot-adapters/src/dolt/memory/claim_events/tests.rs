@@ -31,6 +31,7 @@ async fn world(name: &str) -> (Scratch, Dolt, DoltMemory, Writer, sqlx::MySqlPoo
     jojobot_domain::memory::kinds::seed(&memory)
         .await
         .expect("the kinds are seeded");
+    crate::testing::declare_shipped_kinds_in_the_log(&pool).await;
     // The thing is added by the writer, so the State holds it: an edit is decided
     // over the State and finds nothing a bare add left behind.
     let memory = memory.journaled();

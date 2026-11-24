@@ -43,6 +43,9 @@ async fn world_over(name: &str, imported: bool) -> World {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(store.clone()))
         .await
         .expect("the kinds are seeded");
+    if imported {
+        crate::testing::declare_shipped_kinds_in_the_log(&store).await;
+    }
     World {
         _scratch: scratch,
         server,

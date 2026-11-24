@@ -327,6 +327,17 @@ pub async fn begin_fresh_log(pool: &sqlx::MySqlPool) {
     begin_the_log(pool, &jojobot_domain::memory::owned::Provisions::default()).await;
 }
 
+/// **What the boot does after a fresh log begins and before it serves**: the State
+/// holds the declarations of the kinds the build ships, because a handle is judged
+/// against the kinds the State holds. The kind tables are seeded first. A case that
+/// writes a thing through the port over [`begin_fresh_log`] calls this after it.
+pub async fn declare_shipped_kinds_in_the_log(pool: &sqlx::MySqlPool) {
+    assert!(
+        settle_supply(pool, &jojobot_domain::memory::owned::Provisions::default()).await > 0,
+        "the State holds no shipped kind: the kind tables were never seeded"
+    );
+}
+
 async fn begin_the_log(
     pool: &sqlx::MySqlPool,
     supplied: &jojobot_domain::memory::owned::Provisions,
@@ -1056,6 +1067,9 @@ pub mod legacy {
         supplied: &jojobot_domain::memory::owned::Provisions,
     ) {
         super::import_claims(pool, supplied).await;
+        // The boot then declares the shipped kinds in the State, so a handle is
+        // judged against the kinds the State holds.
+        super::settle_supply(pool, supplied).await;
     }
 
     /// A writer over a database that holds rows: the claims are imported now, and the

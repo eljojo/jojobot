@@ -2946,8 +2946,7 @@ pub(crate) mod tests {
         .expect("legacy entity rows");
         memory.badge_the_unbadged().await.expect("badges are drawn");
 
-        let owners =
-            std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::default());
+        let owners = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::seeded());
         owners
             .add_entity(NewEntity::new(
                 jojobot_domain::memory::EntityId("bot:gamma".into()),

@@ -50,7 +50,20 @@ fn homer() -> ObjectId {
     ObjectId("k1".into())
 }
 
+/// **The log a boot leaves before it serves**: the things below, then the shipped
+/// kinds the State declares, because a handle is judged against the kinds the State
+/// holds.
 fn seeded() -> Vec<Event<ClaimEvent>> {
+    let mut events = seeded_things();
+    events.extend(jojobot_domain::log::claims::import::reconcile_kinds(
+        &jojobot_domain::log::claims::State::default(),
+        &jojobot_domain::memory::kinds::SHIPPED,
+        &[],
+    ));
+    events
+}
+
+fn seeded_things() -> Vec<Event<ClaimEvent>> {
     vec![
         envelope(ClaimEvent::ObjectCreated {
             object: homer(),

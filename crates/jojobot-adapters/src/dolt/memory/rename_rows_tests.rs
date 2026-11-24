@@ -60,6 +60,7 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
     jojobot_domain::memory::kinds::seed(&DoltMemory::open(store.clone()))
         .await
         .expect("the kinds are seeded");
+    crate::testing::declare_shipped_kinds_in_the_log(&store).await;
     let memory = DoltMemory::open(store.clone())
         .on_clock(Clock::stating(date(2026, 4, 22)))
         .journaled();

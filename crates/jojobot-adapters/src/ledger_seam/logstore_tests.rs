@@ -21,14 +21,24 @@ use crate::ledger_seam::Seam;
 /// Put the completed claims import in `log`, as a booted store holds it: a write that
 /// carries claims is refused until the log says so.
 async fn with_import(log: &InMemoryLog) {
+    // The shipped kinds the boot declares, so a handle is judged against the State's kinds.
+    let mut members: Vec<_> = jojobot_domain::log::claims::import::reconcile_kinds(
+        &jojobot_domain::log::claims::State::default(),
+        &jojobot_domain::memory::kinds::SHIPPED,
+        &[],
+    )
+    .iter()
+    .map(crate::claims_log::codec::encode)
+    .collect();
+    members.push(crate::claims_log::codec::encode(&event(
+        ClaimEvent::ImportCompleted { events: 0 },
+    )));
     let import = SealedBatch::seal(
         BatchId("claims-import:0:0".into()),
         Position(0),
         at(0),
         REPRESENTATION_VERSION,
-        vec![crate::claims_log::codec::encode(&event(
-            ClaimEvent::ImportCompleted { events: 0 },
-        ))],
+        members,
     )
     .expect("a batch");
     log.append(Position(0), &import)
