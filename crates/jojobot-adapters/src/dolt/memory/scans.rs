@@ -88,7 +88,8 @@ impl DoltMemory {
                 .fetch_all(&mut *tx)
                 .await
                 .map_err(store)?;
-        let mut resolved = entity_from(&row, aliases)?;
+        let kinds = self.own_kinds().await?;
+        let mut resolved = entity_from(&kinds, &row, aliases)?;
         if let Some(parent) = &resolved.parent {
             let parent = self.forward_key(&mut tx, parent).await?;
             let wearing: Option<String> =

@@ -929,6 +929,7 @@ impl DoltMemory {
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(store)?;
+        let kinds = self.own_kinds().await?;
         let mut entities = Vec::with_capacity(rows.len());
         for row in &rows {
             let id = EntityId(row.try_get::<String, _>("id").map_err(store)?);
@@ -947,7 +948,7 @@ impl DoltMemory {
                 .filter(|a| a.get::<String, _>("entity") == key)
                 .map(|a| a.get::<String, _>("alias"))
                 .collect();
-            entities.push(entity_from(row, mine)?);
+            entities.push(entity_from(&kinds, row, mine)?);
         }
         // **A parent pointer is badge-keyed exactly as `home` is** (rule
         // 268), resolved here on the way out. It names a DIFFERENT row, not
@@ -3040,8 +3041,8 @@ fn unreadable(what: &str) -> MemoryError {
 /// reader after damage that is not there — and names a repair only a person
 /// can perform, while the repair is a boot. So the never-loaded answer is
 /// the same refusal the write half of this rail gives, in the same words.
-fn kind_of_handle(id: &EntityId) -> Result<EntityKind, MemoryError> {
-    kinds::resolve(id.kind_token()).map_err(|why| match why {
+fn kind_of_handle(kinds: &KindSet, id: &EntityId) -> Result<EntityKind, MemoryError> {
+    kinds.resolve(id.kind_token()).map_err(|why| match why {
         NotAKind::SetNeverLoaded => MemoryError::KindsNeverLoaded {
             attempted: Some(id.to_string()),
         },
@@ -3052,9 +3053,13 @@ fn kind_of_handle(id: &EntityId) -> Result<EntityKind, MemoryError> {
     })
 }
 
-fn entity_from(row: &sqlx::mysql::MySqlRow, aliases: Vec<String>) -> Result<Entity, MemoryError> {
+fn entity_from(
+    kinds: &KindSet,
+    row: &sqlx::mysql::MySqlRow,
+    aliases: Vec<String>,
+) -> Result<Entity, MemoryError> {
     let id = EntityId(row.try_get::<String, _>("id").map_err(store)?);
-    let kind = kind_of_handle(&id)?;
+    let kind = kind_of_handle(kinds, &id)?;
     Ok(Entity {
         folded_names: Vec::new(),
         kind,
