@@ -40,9 +40,9 @@ pub fn scratch_path(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(jojobot_ports::scratch::name(name))
 }
 
-/// **The two steps a boot takes after the schema**, in the order it takes them:
-/// write the kinds this build ships, then parse handles against what the store
-/// answered with.
+/// **The step a boot takes after the schema**: load the kinds this build ships, from
+/// the build's own list, so handles can be parsed. No store is asked and no kind row
+/// is written.
 ///
 /// A suite that stands a rail up is standing up a process, and a process that
 /// never seeded cannot read a handle at all — which is the refusal a caller
@@ -50,10 +50,8 @@ pub fn scratch_path(name: &str) -> std::path::PathBuf {
 /// not do this, deliberately: a load hidden inside `open` would make a suite
 /// that touches memory look seeded while one that touches only the mail rail
 /// does not. A [`TestStore`] seeds the kinds itself.
-pub async fn booted(pool: &sqlx::MySqlPool) {
-    jojobot_domain::memory::kinds::seed(&crate::dolt::memory::DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
+pub async fn booted(_pool: &sqlx::MySqlPool) {
+    jojobot_domain::memory::kinds::load_shipped();
 }
 
 /// A directory of this run's own, removed when it is done. Named for the case
@@ -431,18 +429,16 @@ async fn settle_supply(
     supplied: &jojobot_domain::memory::owned::Provisions,
 ) -> usize {
     // The boot then makes the State hold the declarations of the kinds it ships.
-    let names: Vec<String> = jojobot_domain::memory::kinds::shipped_declarations()
-        .into_iter()
-        .map(|declaration| declaration.name)
+    // The declarations come from the build's own list, as the boot's reconcile takes
+    // them: a kind that names no keys declares nothing but its object.
+    let all = jojobot_domain::memory::kinds::shipped_declarations();
+    let names: Vec<String> = all
+        .iter()
+        .map(|declaration| declaration.name.clone())
         .collect();
-    let held = jojobot_domain::memory::Memory::declared_types(
-        &crate::dolt::memory::DoltMemory::open(pool.clone()),
-    )
-    .await
-    .expect("the declarations read");
-    let shipped: Vec<_> = held
+    let shipped: Vec<_> = all
         .into_iter()
-        .filter(|declaration| names.contains(&declaration.name))
+        .filter(|declaration| !declaration.fields.is_empty())
         .collect();
     let now = jiff::Timestamp::now();
     let stored_kinds = jojobot_domain::memory::Memory::declared_kinds(
