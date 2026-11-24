@@ -762,7 +762,7 @@ impl Memory for Folded {
             [],
             this.add_entity_with_first_claim(new, first).await
         );
-        self.scoped(async {
+        self.scoped(Box::pin(async {
             match self.inner.add_entity_with_first_claim(new, first).await? {
                 Guarded::Written((entity, fact)) => match self.refresh(&fact.home).await {
                     Ok(()) => Ok(Guarded::Written((entity, fact))),
@@ -773,7 +773,7 @@ impl Memory for Folded {
                 },
                 blocked => Ok(blocked),
             }
-        })
+        }))
         .await
     }
 
@@ -820,7 +820,7 @@ impl Memory for Folded {
             [handle = handle.clone()],
             this.update_entity_with_claim(&handle, patch, claim).await
         );
-        self.scoped(async {
+        self.scoped(Box::pin(async {
             match self
                 .inner
                 .update_entity_with_claim(handle, patch, claim)
@@ -835,7 +835,7 @@ impl Memory for Folded {
                 },
                 blocked => Ok(blocked),
             }
-        })
+        }))
         .await
     }
 
