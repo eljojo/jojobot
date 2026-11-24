@@ -84,6 +84,60 @@ impl InMemoryMemory {
         self.guard_fit_with_open(kind, before, after, declared, &open)
     }
 
+    /// **A write that finishes a thing is refused while a need it holds is not met**,
+    /// read off the claims given, as the claims State reads it.
+    pub(super) fn refuses_unmet_needs(
+        &self,
+        thing: &EntityId,
+        facts: &[Fact],
+        kind: &str,
+        before: &std::collections::BTreeMap<String, String>,
+        after: &std::collections::BTreeMap<String, String>,
+        overriding: Option<&crate::memory::must::Override>,
+    ) -> Result<(), MemoryError> {
+        use crate::memory::done_gate;
+        if !done_gate::finishes(kind, before, after) {
+            return Ok(());
+        }
+        let mut served = after.clone();
+        self.compose_reference_fields(&mut served);
+        let Some(held) = served.get(crate::memory::readiness::DEPENDS_ON) else {
+            return Ok(());
+        };
+        let declared = self.declarations();
+        let known = self.known();
+        let fields_of = |handle: &EntityId| {
+            let (key, _) = self.resolve(handle)?;
+            Some(crate::memory::folded_fields(
+                &self.writes_on(&key, facts),
+                &declared,
+            ))
+        };
+        let mut read = done_gate::NeedsRead::default();
+        for item in crate::memory::types::list_items(held) {
+            let handle = EntityId(item.to_string());
+            if let Some((_, current)) = self.resolve(&handle)
+                && let Some(entity) = known.iter().find(|entity| entity.id == current)
+                && let Some(fields) = fields_of(&handle)
+            {
+                read.named.insert(
+                    item.to_string(),
+                    (
+                        entity.kind.as_token().to_string(),
+                        fields,
+                        entity.archived.is_some(),
+                    ),
+                );
+            }
+        }
+        read.instance =
+            fields_of(&EntityId(crate::memory::INSTANCE_RECORD.to_string())).unwrap_or_default();
+        match done_gate::refusal_of_unmet_needs(thing.as_str(), held, &read, overriding) {
+            Some(refused) => Err(refused),
+            None => Ok(()),
+        }
+    }
+
     /// **The guard with the open entries already gathered**, for a write that
     /// asks them of a state it has not stored yet (a merge).
     pub(super) fn guard_fit_with_open(

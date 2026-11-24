@@ -38,6 +38,20 @@ async fn lifting(
     reason: Option<&str>,
     refused: &MemoryError,
 ) -> Option<(must::Override, String)> {
+    if let MemoryError::UnmetNeeds { subject, needs } = refused {
+        let reason = jojobot_domain::memory::guard::kept_override_reason(token, reason)?;
+        let token = token?;
+        return (jojobot_domain::memory::done_gate::unmet_needs_token(subject, needs) == token)
+            .then(|| {
+                (
+                    must::Override {
+                        token: token.to_string(),
+                        reason: reason.to_string(),
+                    },
+                    format!("needs: {reason}"),
+                )
+            });
+    }
     let MemoryError::BreaksMust { subject, .. } = refused else {
         return None;
     };
@@ -180,6 +194,33 @@ pub(crate) fn declined_or_lifted(
     refused: MemoryError,
     slot: &TokenSlot,
 ) -> Result<CallToolResult, McpError> {
+    if let MemoryError::UnmetNeeds {
+        ref subject,
+        ref needs,
+    } = refused
+    {
+        let token = jojobot_domain::memory::done_gate::unmet_needs_token(subject, needs);
+        let how_to = if slot.reason_owed() {
+            format!(
+                "Nothing was written. The override_token was not enough: finishing this takes a \
+                 reason. Re-call {verb} with override_token: \"{token}\" and override_reason: \
+                 \"<why it is done with these needs open>\"."
+            )
+        } else {
+            format!(
+                "Nothing was written: {refused}. To finish it anyway, re-call {verb} with \
+                 override_token: \"{token}\" and override_reason: \"<why it is done with these \
+                 needs open>\"; the claim then keeps the reason under `{MUST_OVERRIDDEN}`. That \
+                 token belongs to THIS thing and THESE needs: it lifts no other refusal."
+            )
+        };
+        return Ok(blocked_body(
+            super::declined::memory_refusal_code(&refused),
+            &EntityId(String::new()),
+            &[],
+            how_to,
+        ));
+    }
     let MemoryError::BreaksMust {
         ref subject,
         ref name,

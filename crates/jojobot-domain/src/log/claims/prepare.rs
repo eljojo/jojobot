@@ -138,6 +138,8 @@ pub struct CaptureRequest {
     pub borrow: bool,
     /// The thought to give up when the room is full, and why.
     pub drop: Option<(String, String)>,
+    /// The token a refusal minted and the reason, sent again by a caller who insists.
+    pub must_override: Option<crate::memory::must::Override>,
 }
 
 /// **The one answer a refused request gets.** Each variant names the first
@@ -678,6 +680,8 @@ pub fn prepare(
 
 #[cfg(test)]
 mod differential;
+#[cfg(test)]
+mod done_needs_tests;
 #[cfg(test)]
 mod patch_tests;
 #[cfg(test)]

@@ -516,6 +516,7 @@ fn refuses_what_the_merge_leaves(
         &state.fields_served(survivor, declared),
         &after.fields_served(survivor, declared),
         true,
+        None,
     ) {
         return Err(refused);
     }

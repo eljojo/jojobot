@@ -47,6 +47,7 @@ pub(super) fn refuses_a_kind_misfit(
         classes
             .get(memory::kinds::STATUS)
             .is_some_and(|class| memory::reaches_the_thing(*class)),
+        request.must_override.as_ref(),
     )
 }
 
@@ -60,6 +61,7 @@ pub(super) fn refuses_a_kind_change(
     before: &BTreeMap<String, String>,
     after: &BTreeMap<String, String>,
     status_reaches: bool,
+    overriding: Option<&memory::must::Override>,
 ) -> Option<MemoryError> {
     let kind = state.object(home)?.kind.0.clone();
     let keys = memory::kinds::keys_of(&kind);
@@ -116,5 +118,52 @@ pub(super) fn refuses_a_kind_change(
         .map(|(fields, facts)| memory::done_gate::HungList { fields, facts })
         .collect();
     let open = memory::done_gate::open_entries_of(&lists);
-    memory::guard_fit_resolved(&kind, before, after, &governs, &resolved, &open).err()
+    if let Some(refused) =
+        memory::guard_fit_resolved(&kind, before, after, &governs, &resolved, &open).err()
+    {
+        return Some(refused);
+    }
+    // Only a reaching status finishes work; a promise ends by the key it holds, and the
+    // fold after the write already counts only what reaches.
+    if (status_reaches || !memory::kinds::holds_columns(&kind))
+        && memory::done_gate::finishes(&kind, before, after)
+    {
+        return refuses_unmet_needs(state, declared, home, after, overriding);
+    }
+    None
+}
+
+/// **The refusal of a write that finishes a thing while a need it holds is not met**,
+/// naming each such need, read from the State. The write lands when the override carries
+/// the token this refusal mints and a reason.
+fn refuses_unmet_needs(
+    state: &State,
+    declared: &[DeclaredType],
+    home: &ObjectId,
+    after: &BTreeMap<String, String>,
+    overriding: Option<&memory::must::Override>,
+) -> Option<MemoryError> {
+    let held = after.get(memory::readiness::DEPENDS_ON)?;
+    let held = state.serve_handles(held).unwrap_or_else(|| held.clone());
+    let mut read = memory::done_gate::NeedsRead::default();
+    for handle in memory::types::list_items(&held) {
+        if let Some(object) = state.resolve(handle)
+            && let Some(body) = state.object(object)
+        {
+            read.named.insert(
+                handle.to_string(),
+                (
+                    body.kind.0.clone(),
+                    state.fields_served(object, declared),
+                    body.archived,
+                ),
+            );
+        }
+    }
+    read.instance = state
+        .resolve(memory::INSTANCE_RECORD)
+        .map(|object| state.fields_served(object, declared))
+        .unwrap_or_default();
+    let subject = state.handle_of(home)?.to_string();
+    memory::done_gate::refusal_of_unmet_needs(&subject, &held, &read, overriding)
 }

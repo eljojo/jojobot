@@ -480,6 +480,22 @@ answer: {
 }
 ```
 
+### Memory refusal `UnmetNeeds`
+
+```text
+reads: this cannot be finished while what it needs is unmet: work:sigma (not finished).
+Finish each need, or send the same write again with the override_token this refusal carries and an override_reason
+answer: {
+  "attempted": "",
+  "candidates": [],
+  "fix_by": "change",
+  "how_to_proceed": "Nothing was written: this cannot be finished while what it needs is unmet: work:sigma (not finished). Finish each need, or send the same write again with the override_token this refusal carries and an override_reason. Finish each need, then set the thing done again. To finish it anyway, write it with `capture`, or edit it with `update_fact`: the refusal there carries an override_token that a written override_reason lifts.",
+  "refusal_code": "UnmetNeeds",
+  "status": "blocked",
+  "wrote": false
+}
+```
+
 ### Memory refusal `BreaksSchedule`
 
 ```text

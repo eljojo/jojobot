@@ -4144,6 +4144,14 @@ impl Memory for InMemoryMemory {
             &after,
             &governs,
         )?;
+        self.refuses_unmet_needs(
+            &subject_entity.id,
+            &facts,
+            subject_entity.kind.as_token(),
+            &super::super::folded_fields(&writes, &declared),
+            &after,
+            fact.must_override.as_ref(),
+        )?;
         // **A rule a type declares for its claims**, judged on the record's own
         // fields as they will stand, beside the real store's copy. The engine's
         // own records are exempt.
@@ -5062,6 +5070,14 @@ impl Memory for InMemoryMemory {
         // badge now, and a badge carries no kind token to parse.
         let governs = self.kind_keys_of(kind.as_token());
         self.guard_fit_resolved(&handle, &facts, kind.as_token(), &before, &after, &governs)?;
+        self.refuses_unmet_needs(
+            &handle,
+            &facts,
+            kind.as_token(),
+            &before,
+            &after,
+            patch.must_override.as_ref(),
+        )?;
         // **A rule a type declares for its claims**, judged on the record's own
         // fields before the edit and as it leaves them, beside the real store's
         // copy. The engine's own records are exempt.

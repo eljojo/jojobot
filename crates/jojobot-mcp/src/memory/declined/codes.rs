@@ -20,6 +20,7 @@ memory_refusal_code, MEMORY_REFUSAL_CODES, MemoryError;
     ShippedType { .. },
     RepeatsShipped,
     BreaksFit { .. },
+    UnmetNeeds { .. },
     BreaksMust { .. },
     BreaksSchedule { .. },
     ViewNarrowsNothing { .. },

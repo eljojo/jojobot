@@ -564,6 +564,7 @@ pub(crate) fn memory_fix_by(e: &MemoryError) -> Option<FixBy> {
         | MemoryError::ShippedType { .. }
         | MemoryError::RepeatsShipped
         | MemoryError::BreaksFit { .. }
+        | MemoryError::UnmetNeeds { .. }
         | MemoryError::BreaksMust { .. }
         | MemoryError::BreaksSchedule { .. }
         | MemoryError::ViewNarrowsNothing { .. }
@@ -1076,6 +1077,18 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                  where it is, or write what you meant under a key of your own — adding keys is \
                  never refused, and a thing may carry anything beyond what a type asks for.",
                 keys.join(", ")
+            ),
+        )),
+        // **The write would finish a thing while what it needs is unmet.** The thing
+        // stays as it is. A verb that takes no override names the verbs that do.
+        MemoryError::UnmetNeeds { .. } => Ok(blocked_body(
+            "MemoryDeclinedArms",
+            &EntityId(String::new()),
+            &[],
+            format!(
+                "Nothing was written: {e}. Finish each need, then set the thing done again. To \
+                 finish it anyway, write it with `capture`, or edit it with `update_fact`: the \
+                 refusal there carries an override_token that a written override_reason lifts."
             ),
         )),
         // **The write is well formed and the type's own rule turns it away.** The
@@ -2347,6 +2360,7 @@ fn memory_error_arms(e: MemoryError) -> McpError {
         | MemoryError::ShippedType { .. }
         | MemoryError::RepeatsShipped
         | MemoryError::BreaksFit { .. }
+        | MemoryError::UnmetNeeds { .. }
         | MemoryError::BreaksMust { .. }
         | MemoryError::BreaksType { .. }
         | MemoryError::RemapsShippedWord { .. }
@@ -3409,6 +3423,14 @@ pub(crate) mod tests {
                 MemoryError::BreaksFit {
                     name: s("pet"),
                     keys: vec![s("owner")],
+                },
+                Some("change"),
+            ),
+            (
+                "UnmetNeeds",
+                MemoryError::UnmetNeeds {
+                    subject: s("work:phi"),
+                    needs: Box::new([s("work:sigma (not finished)")]),
                 },
                 Some("change"),
             ),

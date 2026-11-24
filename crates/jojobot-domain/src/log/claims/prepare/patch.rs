@@ -396,6 +396,7 @@ pub(super) fn prepare_patch_by(
             classes
                 .get(memory::kinds::STATUS)
                 .is_some_and(|class| memory::reaches_the_thing(*class)),
+            patch.must_override.as_ref(),
         )
     {
         return Err(Refusal::BreaksKind(refused));

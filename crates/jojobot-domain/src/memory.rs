@@ -5984,6 +5984,24 @@ pub enum MemoryError {
         /// The keys it names that the thing would no longer carry.
         keys: Vec<String>,
     },
+    /// **The write would finish a thing while something it needs is not met.**
+    ///
+    /// The write is well formed, and the thing stays as it is. A caller who
+    /// finishes it anyway sends the same write again with the token this refusal
+    /// minted and a reason, and the reason is kept (rule 769).
+    #[error(
+        "this cannot be finished while what it needs is unmet: {}. Finish each need, or send \
+         the same write again with the override_token this refusal carries and an \
+         override_reason",
+        needs.join(", ")
+    )]
+    UnmetNeeds {
+        /// The thing the write finishes, as its handle.
+        subject: String,
+        /// Each need that is not met, as `handle (why)`. A boxed slice, so the error
+        /// stays under the size clippy holds an error to.
+        needs: Box<[String]>,
+    },
     /// **The claim's resulting fields do not meet a rule a type declared.**
     ///
     /// The write is well formed. A type carries a `must`, one saved expression

@@ -1,0 +1,250 @@
+//! **Done is strict over needs.** A write that finishes a thing is refused
+//! while anything the thing needs is unfinished; the refusal names each unmet
+//! need and mints the token that lets the same write land with a reason.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::tests::request;
+use super::{CaptureRequest, Refusal, prepare};
+use crate::log::claims::tests::{body, claim, created, key, object, record, replay};
+use crate::log::claims::{ClaimBody, ClaimEvent, FieldValue, State};
+use crate::memory::{MemoryError, Provenance, Standing, WriteClass, must};
+
+/// Three works and a promise, and `needs` pairs of (the one that needs, what it
+/// needs). Each thing holds a status written by `statuses`.
+fn world(needs: &[(&str, &str)], statuses: &[(&str, &str)]) -> State {
+    crate::memory::kinds::load_shipped();
+    let mut events = Vec::new();
+    for id in [
+        "work:phi",
+        "work:sigma",
+        "work:tau",
+        "project:chi",
+        "promise:psi",
+    ] {
+        let kind = id.split(':').next().expect("a kind");
+        events.push(ClaimEvent::ObjectCreated {
+            object: object(id),
+            body: body(kind, id),
+        });
+        events.push(ClaimEvent::AddressBound {
+            object: object(id),
+            address: id.to_string(),
+        });
+    }
+    let mut number = 0;
+    let mut hold = |events: &mut Vec<ClaimEvent>, on: &str, held: &str, value: &str| {
+        number += 1;
+        let id = format!("w{number}");
+        // An inference, which an edit may rewrite; a testimony it may not.
+        events.push(created(
+            &id,
+            ClaimBody {
+                provenance: Provenance::Inference,
+                standing: Standing::Open,
+                ..claim("f1", on, "holds", 1)
+            },
+        ));
+        events.push(ClaimEvent::FieldWritten {
+            record: record(&id),
+            subject: object(on),
+            key: key(held),
+            ordinal: 1,
+            class: WriteClass::Sets,
+            write: FieldValue::Set(value.to_string()),
+            targets: if held == "depends_on" {
+                vec![object(value)]
+            } else {
+                Vec::new()
+            },
+        });
+    };
+    for (on, word) in statuses {
+        hold(&mut events, on, "status", word);
+    }
+    for (on, needed) in needs {
+        hold(&mut events, on, "depends_on", needed);
+    }
+    replay(&events)
+}
+
+fn setting(subject: &str, key: &str, value: &str) -> CaptureRequest {
+    CaptureRequest {
+        fields: BTreeMap::from([(key.into(), value.into())]),
+        sets: BTreeSet::from([key.to_string()]),
+        ..request(subject)
+    }
+}
+
+/// **Done on work whose need is unfinished is refused**, and the same write on
+/// work that needs nothing lands.
+#[test]
+fn done_is_refused_while_a_need_is_unfinished() {
+    let state = world(&[("work:phi", "work:sigma")], &[("work:sigma", "doing")]);
+    let refused = prepare(&state, &[], &setting("work:phi", "status", "done"));
+    assert!(
+        matches!(refused, Err(Refusal::BreaksKind(_))),
+        "done over an unfinished need: {refused:?}"
+    );
+    assert!(
+        prepare(&state, &[], &setting("work:tau", "status", "done")).is_ok(),
+        "work that needs nothing is finished freely"
+    );
+}
+
+/// The unmet needs a refusal names, and the subject it names them under.
+fn refused_needs(refused: Result<impl std::fmt::Debug, Refusal>) -> (String, Vec<String>) {
+    match refused {
+        Err(Refusal::BreaksKind(MemoryError::UnmetNeeds { subject, needs })) => {
+            (subject, needs.into_vec())
+        }
+        other => panic!("expected the refusal of unmet needs, got {other:?}"),
+    }
+}
+
+/// **The refusal names every unmet need, each by its handle**, and leaves out the
+/// need that is met.
+#[test]
+fn the_refusal_names_each_unmet_need_and_not_a_met_one() {
+    let state = world(
+        &[("work:phi", "work:sigma, work:tau, project:chi")],
+        &[
+            ("work:sigma", "doing"),
+            ("work:tau", "done"),
+            ("project:chi", "planned"),
+        ],
+    );
+    let (subject, needs) =
+        refused_needs(prepare(&state, &[], &setting("work:phi", "status", "done")));
+    assert_eq!(subject, "work:phi");
+    assert_eq!(needs.len(), 2, "{needs:?}");
+    assert!(needs.iter().any(|need| need.starts_with("work:sigma")));
+    assert!(needs.iter().any(|need| need.starts_with("project:chi")));
+}
+
+/// **Done lands when every need is met.**
+#[test]
+fn done_lands_when_every_need_is_met() {
+    let state = world(&[("work:phi", "work:sigma")], &[("work:sigma", "done")]);
+    assert!(prepare(&state, &[], &setting("work:phi", "status", "done")).is_ok());
+}
+
+/// **The same write with the refusal's token and a reason lands**; a token for
+/// other needs, a blank reason and a missing token each leave it refused.
+#[test]
+fn the_token_and_a_reason_lift_the_refusal_and_nothing_else_does() {
+    let state = world(&[("work:phi", "work:sigma")], &[("work:sigma", "doing")]);
+    let (subject, needs) =
+        refused_needs(prepare(&state, &[], &setting("work:phi", "status", "done")));
+    let token = crate::memory::done_gate::unmet_needs_token(&subject, &needs);
+    let with = |token: &str, reason: &str| CaptureRequest {
+        must_override: Some(must::Override {
+            token: token.to_string(),
+            reason: reason.to_string(),
+        }),
+        ..setting("work:phi", "status", "done")
+    };
+    assert!(prepare(&state, &[], &with(&token, "shipped without it")).is_ok());
+    for (name, sent) in [
+        ("a blank reason", with(&token, "   ")),
+        ("a token for other needs", {
+            let other = crate::memory::done_gate::unmet_needs_token(&subject, &["x".into()]);
+            with(&other, "shipped without it")
+        }),
+        ("a token for another thing", {
+            let other = crate::memory::done_gate::unmet_needs_token("work:tau", &needs);
+            with(&other, "shipped without it")
+        }),
+    ] {
+        assert!(
+            matches!(
+                prepare(&state, &[], &sent),
+                Err(Refusal::BreaksKind(MemoryError::UnmetNeeds { .. }))
+            ),
+            "{name} lifts nothing"
+        );
+    }
+}
+
+/// **A project is finished like work**, and a write that does not finish the thing
+/// is not held to its needs.
+#[test]
+fn a_project_is_held_and_a_write_that_does_not_finish_is_not() {
+    let state = world(&[("project:chi", "work:sigma")], &[("work:sigma", "doing")]);
+    assert!(matches!(
+        prepare(&state, &[], &setting("project:chi", "status", "done")),
+        Err(Refusal::BreaksKind(MemoryError::UnmetNeeds { .. }))
+    ));
+    assert!(
+        prepare(&state, &[], &setting("project:chi", "status", "doing")).is_ok(),
+        "a move that is not done is not held"
+    );
+}
+
+/// **A promise is held when it ends**, and an open promise is not.
+#[test]
+fn ending_a_promise_is_refused_while_a_need_is_unmet() {
+    let state = world(&[("promise:psi", "work:sigma")], &[("work:sigma", "doing")]);
+    // A promise answers to a carrier once it holds its day, so the write gives both.
+    let ends = CaptureRequest {
+        fields: BTreeMap::from([
+            ("promised_by".to_string(), "2026-12-01".to_string()),
+            ("ended".to_string(), "delivered".to_string()),
+        ]),
+        sets: BTreeSet::from(["promised_by".to_string(), "ended".to_string()]),
+        ..request("promise:psi")
+    };
+    assert!(matches!(
+        prepare(&state, &[], &ends),
+        Err(Refusal::BreaksKind(MemoryError::UnmetNeeds { .. }))
+    ));
+    let opens = CaptureRequest {
+        fields: BTreeMap::from([("promised_by".to_string(), "2026-12-01".to_string())]),
+        sets: BTreeSet::from(["promised_by".to_string()]),
+        ..request("promise:psi")
+    };
+    assert!(
+        prepare(&state, &[], &opens).is_ok(),
+        "an open promise is not held"
+    );
+}
+
+/// **A parent's done gates nothing below it** (rule 768): finishing a project does
+/// not look at the work filed under it.
+#[test]
+fn finishing_a_project_does_not_read_the_work_below_it() {
+    let state = world(&[], &[("work:sigma", "doing")]);
+    assert!(prepare(&state, &[], &setting("project:chi", "status", "done")).is_ok());
+}
+
+/// **An edit that finishes the thing is held the same way**, and lands with the token
+/// and a reason in the patch's own override.
+#[test]
+fn an_edit_that_finishes_a_thing_is_held_and_lifted_by_the_patch_override() {
+    use super::patch::{PatchRequest, prepare_patch};
+    use crate::memory::FactPatch;
+    let state = world(&[("work:phi", "work:sigma")], &[("work:sigma", "doing")]);
+    let edit = |must_override| PatchRequest {
+        address: "work:phi#f1".to_string(),
+        patch: FactPatch {
+            fields: BTreeMap::from([("status".to_string(), "done".to_string())]),
+            sets: BTreeSet::from(["status".to_string()]),
+            must_override,
+            ..FactPatch::default()
+        },
+        door: request("work:phi").door,
+        lease: None,
+        today: jiff::civil::date(2026, 11, 18),
+        retraction: false,
+    };
+    let first = prepare_patch(&state, &[], &edit(None));
+    let Err(Refusal::BreaksKind(MemoryError::UnmetNeeds { subject, needs })) = first else {
+        panic!("the edit that finishes the thing is refused, got {first:?}");
+    };
+    let token = crate::memory::done_gate::unmet_needs_token(&subject, &needs);
+    let lifted = edit(Some(must::Override {
+        token,
+        reason: "shipped without it".to_string(),
+    }));
+    assert!(prepare_patch(&state, &[], &lifted).is_ok());
+}
