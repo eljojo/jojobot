@@ -9,7 +9,7 @@ The projects skill no longer teaches `blocks`. The work that waits names the thi
 
 ## Example
 
-Marge asks which payment provider to use. She makes work:phi as a question and writes `state: drafted` on it. Work:handcart waits on the answer, so she writes `depends_on: work:phi` on work:handcart. A read of work:phi now carries `needed_by: work:handcart`.
+Marge asks which payment provider to use. Marge makes work:phi as a question and writes `state: drafted` on it. Work:handcart waits on the answer, so Marge writes `depends_on: work:phi` on work:handcart. A read of work:phi now carries `needed_by: work:handcart`.
 
 ## What to do
 
