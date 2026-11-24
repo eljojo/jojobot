@@ -23,7 +23,7 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 mod validation;
-pub use validation::{validate_new_handle, validate_shape};
+pub use validation::{validate_form, validate_new_handle, validate_shape};
 mod typed_guard;
 pub use typed_guard::{guard_fit, validate_edge, validate_resolved_edge};
 
@@ -2830,7 +2830,7 @@ impl ChainWalk {
 /// **The manager a `reports_to` value names**, when it names one.
 pub fn manager_in(value: &str) -> Option<EntityId> {
     let named = EntityId(value.trim().to_string());
-    validate_subject(&named).is_ok().then_some(named)
+    validate_form(&named).is_ok().then_some(named)
 }
 
 /// **Whether a write touches a key whose relation needs the chart read**, and

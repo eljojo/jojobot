@@ -16,6 +16,17 @@ pub fn validate_shape(subject: &EntityId) -> Result<(), MemoryError> {
     Ok(())
 }
 
+/// **Whether a spelling is a handle in form**: the slug grammar and a kind token
+/// that parsing accepts, with no store asked whether that kind is declared. A
+/// caller with no store to ask (a wire parse, a walk up a chart) takes this; the
+/// store judges the kind where the handle is admitted or read.
+pub fn validate_form(subject: &EntityId) -> Result<(), MemoryError> {
+    validate_shape(subject)?;
+    kinds::KindToken::parse(subject.kind_token())
+        .map_err(|why| MemoryError::InvalidSubject(format!("'{subject}' is no handle: {why}")))?;
+    Ok(())
+}
+
 /// **A handle a new thing may be given**: the plain grammar, with no slash. A
 /// `<collection>/<N>` handle names a member that already holds a number; a
 /// thing made or renamed to one would be found before the member (a direct

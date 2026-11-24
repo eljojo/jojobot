@@ -380,6 +380,27 @@ fn a_new_entity_is_judged_against_the_kinds_of_its_own_store() {
     assert!(make(&both, "person:homer", Some("thing:alpha")).is_ok());
 }
 
+/// **A manager is named by a handle in form, and no store is asked its kind.** A
+/// walk up a chart has no store to ask: a value of a well-formed handle names the
+/// manager whatever kind it wears, and what is no handle in form names none. The
+/// process loaded only the shipped kinds, so `zebra` is declared nowhere here.
+#[test]
+fn a_manager_is_named_by_a_handle_in_form() {
+    kinds::load_shipped();
+    assert_eq!(manager_in("bot:homer"), Some(who("bot:homer")));
+    assert_eq!(manager_in(" zebra:keeper "), Some(who("zebra:keeper")));
+    for not_a_handle in [
+        "homer",
+        "bot:",
+        "a manager",
+        "zebra:Keeper",
+        "two words:x",
+        "",
+    ] {
+        assert_eq!(manager_in(not_a_handle), None, "{not_a_handle:?}");
+    }
+}
+
 /// An entity judged against a store that declares the shipped kinds.
 fn validate_entity(
     id: &EntityId,
