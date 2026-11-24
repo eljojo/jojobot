@@ -197,6 +197,17 @@ pub(crate) const DEPENDS_ON_READ_TEACHING: &str = "This write sets `depends_on`.
     under `needed_by`. A `waiting_on` handle also keeps work out of ready. \
     start_here with skill: \"projects\" has the examples.";
 
+/// **The ledger domain of the teaching that joins new work to the tree**, spent
+/// the first time a session makes work that needs nothing.
+pub(crate) const NEEDS_JOIN_DOMAIN: &str = "needs-join";
+
+/// **Ships in the binary, one line, exactly as the other teachings do.** Work
+/// joins the tree through `depends_on`, written on whichever piece waits.
+pub(crate) const NEEDS_JOIN_TEACHING: &str = "This work needs nothing, and nothing needs it. \
+    Work joins the tree through `depends_on`: write it on this work for what must finish first, \
+    or on the work that waits for this one, naming this one. A read of this work then carries \
+    `needed_by`.";
+
 /// **Quoting the operator — taught once, on a session's first post into their
 /// box.** The one moment a bot is about to say what the operator said.
 pub(crate) const OPERATOR_QUOTE_DOMAIN: &str = "operator-quote";
@@ -579,6 +590,28 @@ impl Jojobot {
         }
     }
 
+    /// **Tell new work that needs nothing, and that nothing needs, how to join
+    /// the tree**, once a session. Gated on the work and on its needs: a write
+    /// that names a need says it already, and a project is not a piece of work to
+    /// finish. A read that fails says nothing (the teaching is a courtesy).
+    pub(crate) async fn note_needs_join(
+        &self,
+        entity: &EntityId,
+        names_a_need: bool,
+        caller: &Caller,
+        body: &mut serde_json::Value,
+    ) {
+        if names_a_need || entity.kind() != Some(EntityKind::WORK) {
+            return;
+        }
+        if !matches!(self.reads.needed_by(entity).await, Ok(needing) if needing.is_empty()) {
+            return;
+        }
+        if self.first_contact(NEEDS_JOIN_DOMAIN, Some(caller)).await {
+            crate::answer::note_teaching(body, NEEDS_JOIN_TEACHING);
+        }
+    }
+
     /// **Name each dependency this write holds that can never finish.** The
     /// stored value is kept: the work lands and stays blocked.
     async fn note_dependencies_that_cannot_finish(
@@ -872,6 +905,58 @@ mod tests {
         assert!(
             second.get("teaching").is_none(),
             "the same session touching claims again is not taught twice: {second}"
+        );
+    }
+
+    /// **New work that needs nothing and that nothing needs is told once how to
+    /// join the tree.** The first such work a session makes carries the teaching;
+    /// a second does not; work made with a `depends_on` is not told, and neither
+    /// is a project, which is not a piece of work to finish. Asserted against the
+    /// constant `add_entity` sent.
+    #[tokio::test]
+    async fn new_work_that_needs_nothing_is_told_once_how_to_join_the_tree() {
+        let jojobot = handler();
+        make_bot(&jojobot, "gamma").await;
+        let sid = booted(&jojobot, "gamma").await;
+        let told = |answer: &serde_json::Value| {
+            answer["teaching"]
+                .as_array()
+                .is_some_and(|lines| lines.contains(&serde_json::json!(NEEDS_JOIN_TEACHING)))
+        };
+        let made = |kind: &'static str, slug: &'static str, sets: &[(&str, &str)]| {
+            let jojobot = jojobot.clone();
+            let sid = sid.clone();
+            let sets: std::collections::BTreeMap<String, String> = sets
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect();
+            async move {
+                json_of(
+                    &jojobot
+                        .add_entity(Parameters(AddEntityArgs {
+                            sid: Some(sid),
+                            sets: (!sets.is_empty()).then_some(sets),
+                            ..add_args(kind, slug, slug)
+                        }))
+                        .await
+                        .expect("add ok"),
+                )
+            }
+        };
+
+        let project = made("project", "atlas", &[]).await;
+        assert!(!told(&project), "a project is not told: {project}");
+        let needing = made("work", "sigma", &[("depends_on", "project:atlas")]).await;
+        assert!(
+            !told(&needing),
+            "work that names a need is not told: {needing}"
+        );
+        let first = made("work", "tau", &[]).await;
+        assert!(told(&first), "work that needs nothing is told: {first}");
+        let second = made("work", "phi", &[]).await;
+        assert!(
+            !told(&second),
+            "the same session is not told twice: {second}"
         );
     }
 

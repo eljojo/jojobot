@@ -112,6 +112,14 @@ A `waiting_on` handle also keeps work out of ready.
 start_here with skill: "projects" has the examples.
 ```
 
+### Teaching `NEEDS_JOIN_TEACHING`
+
+```text
+This work needs nothing, and nothing needs it.
+Work joins the tree through `depends_on`: write it on this work for what must finish first, or on the work that waits for this one, naming this one.
+A read of this work then carries `needed_by`.
+```
+
 ### Teaching `SPAN_IN_WORDS_TEACHING`
 
 ```text

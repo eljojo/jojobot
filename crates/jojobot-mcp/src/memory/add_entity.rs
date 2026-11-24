@@ -526,6 +526,16 @@ impl Jojobot {
             self.note_depends_on_read(fact, &caller, &mut body).await;
             self.note_unlocks(&entity.id, &caller, &mut body).await;
         }
+        let names_a_need = first_claim.as_ref().is_some_and(|fact| {
+            let key = jojobot_domain::memory::readiness::DEPENDS_ON;
+            fact.sets.contains(key)
+                && fact
+                    .fields
+                    .get(key)
+                    .is_some_and(|held| !held.trim().is_empty())
+        });
+        self.note_needs_join(&entity.id, names_a_need, &caller, &mut body)
+            .await;
         let changed = match fold_behind {
             Some(_) => crate::changed::Changed::not_read(),
             None => self.changed_on(&before, &entity.id).await,
