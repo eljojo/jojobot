@@ -32,7 +32,7 @@ fn is_handle_byte(b: u8) -> bool {
 /// block is literal (rule 450), and the one definition of where code is belongs
 /// to the mention walk, so a body cannot be literal to a mention and a quote to
 /// this scan.
-pub fn quoted_addresses(body: &str) -> Vec<Quoted> {
+pub fn quoted_addresses(kinds: &crate::memory::kinds::KindSet, body: &str) -> Vec<Quoted> {
     let bytes = body.as_bytes();
     let mut found = Vec::new();
     let mut resume = 0;
@@ -55,6 +55,7 @@ pub fn quoted_addresses(body: &str) -> Vec<Quoted> {
             if k > j + 2
                 && ends_there
                 && let Ok(address) = FactAddress::parse(&body[start + 1..k])
+                && kinds.standing(address.home.kind_token()).is_ok()
             {
                 found.push(Quoted {
                     span: start..k,
@@ -86,12 +87,10 @@ pub fn expanded(body: &str, quoted: &[Quoted], expansions: &[String]) -> String 
 mod tests {
     use super::*;
 
-    /// **The shipped kinds are loaded first**, because finding an address asks
-    /// the process-wide kind set whether its subject names a kind. A case that
-    /// relied on another test having loaded it answers differently alone.
+    /// **The shipped kinds are the store's**, because finding an address asks the
+    /// store's kind set whether its subject names a kind.
     fn quoted(body: &str) -> Vec<Quoted> {
-        crate::memory::kinds::load_shipped();
-        quoted_addresses(body)
+        quoted_addresses(&crate::memory::kinds::KindSet::shipped(), body)
     }
 
     fn addresses(body: &str) -> Vec<String> {

@@ -1523,13 +1523,16 @@ impl FactAddress {
         FactAddress { home, local }
     }
 
-    /// Parse the wire form `kind:slug#local-id`. Both halves are validated —
-    /// an address arrives from a client and is used to select a row to rewrite.
+    /// Parse the wire form `kind:slug#local-id`. Both halves are validated in
+    /// form — an address arrives from a client and is used to select a row to
+    /// rewrite. **The kind is not asked of any store here**: parsing checks form
+    /// (a kind token that parsing accepts), and the read or write that takes the
+    /// address answers for a kind nobody declared.
     pub fn parse(raw: &str) -> Result<Self, MemoryError> {
         let bad = || MemoryError::InvalidAddress(raw.to_string());
         let (home, local) = raw.trim().split_once('#').ok_or_else(bad)?;
         let home = EntityId(home.to_string());
-        validate_subject(&home).map_err(|_| bad())?;
+        validate_form(&home).map_err(|_| bad())?;
         let local = local.trim();
         if local.is_empty() || !local.bytes().all(is_slug_byte) {
             return Err(bad());

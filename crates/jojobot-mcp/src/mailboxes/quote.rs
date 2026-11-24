@@ -44,7 +44,9 @@ impl Jojobot {
     /// first address that cannot be quoted. A body with no address comes back as
     /// it was.
     pub(crate) async fn quotes_expanded(&self, body: &str) -> Result<String, MailboxError> {
-        let quoted = quoted_addresses(body);
+        // A State that cannot answer its kinds reads none, and no address is quoted.
+        let kinds = self.reads.kind_set().await.unwrap_or_default();
+        let quoted = quoted_addresses(&kinds, body);
         if quoted.is_empty() {
             return Ok(body.to_string());
         }

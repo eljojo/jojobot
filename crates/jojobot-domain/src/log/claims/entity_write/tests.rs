@@ -3,7 +3,9 @@
 
 use jiff::Timestamp;
 
-use super::super::tests::{apply, body, claim, created, object, replay, write};
+use super::super::tests::{
+    apply, body, claim, created, declare_shipped_kinds, object, replay, write,
+};
 use super::super::{ClaimEvent, ObjectBody, State};
 use super::{
     ArchiveRequest, EntityRefusal, ProseRequest, entity_named, prepare_add_entity, prepare_archive,
@@ -67,6 +69,7 @@ fn world() -> State {
     ] {
         apply(&mut state, &event);
     }
+    declare_shipped_kinds(&mut state);
     state
 }
 

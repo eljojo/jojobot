@@ -1,5 +1,5 @@
 use super::super::super::tests::{
-    apply, archived, body, claim, created, day, object, replay, write,
+    apply, archived, body, claim, created, day, declare_shipped_kinds, object, replay, write,
 };
 use super::super::super::{ClaimEvent, KindId, State};
 use super::{RenameRequest, prepare_rename};
@@ -223,13 +223,15 @@ fn thing(key: &str, handle: &str, name: &str) -> Vec<ClaimEvent> {
 
 fn world() -> State {
     crate::memory::kinds::load_shipped();
-    replay(
+    let mut state = replay(
         &[
             thing("k-homer", "person:homer", "Homer"),
             thing("k-lisa", "person:lisa", "Lisa"),
         ]
         .concat(),
-    )
+    );
+    declare_shipped_kinds(&mut state);
+    state
 }
 
 fn rename(from: &str, to: &str) -> RenameRequest {

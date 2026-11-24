@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::tests::{
-    apply, archived, body, claim, clear, created, day, object, record, replay, under, write,
+    apply, archived, body, claim, clear, created, day, declare_shipped_kinds, object, record,
+    replay as replay_bare, under, write,
 };
 use super::super::{ClaimBody, ClaimEvent, ObjectBody, State};
 use super::{
@@ -13,6 +14,14 @@ use crate::memory::numbered::NUMBERS_BY;
 use crate::memory::receipt::Receipt;
 use crate::memory::types::{DeclaredType, Field, ValueType};
 use crate::memory::{EdgeShape, FactStatus, MemoryError, Provenance, Standing};
+
+/// A State built by hand from `events`, declaring the shipped kinds as a booted
+/// store's State does, because a handle is judged against the kinds the State holds.
+fn replay<'a>(events: impl IntoIterator<Item = &'a ClaimEvent>) -> State {
+    let mut state = replay_bare(events);
+    declare_shipped_kinds(&mut state);
+    state
+}
 
 fn thing(id: &str) -> Vec<ClaimEvent> {
     vec![
@@ -115,7 +124,9 @@ fn world() -> (State, Vec<DeclaredType>) {
         "thing",
         vec![Field::new("ref-key", ValueType::Reference)],
     )];
-    (replay(&events), declared)
+    let mut state = replay(&events);
+    super::super::tests::declare_shipped_kinds(&mut state);
+    (state, declared)
 }
 
 /// What the door measures for a claim that fits: the size of one answer's room.

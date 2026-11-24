@@ -401,6 +401,37 @@ fn a_manager_is_named_by_a_handle_in_form() {
     }
 }
 
+/// **An address parses by its form, and no store is asked its kind.** A
+/// well-formed address of a kind nobody declared parses and the read or write that
+/// takes it answers for the kind; a spelling that is no address in form is refused
+/// at parse. The process loaded only the shipped kinds, so `zebra` is declared
+/// nowhere here.
+#[test]
+fn an_address_parses_by_its_form_and_the_kind_is_the_stores_to_judge() {
+    kinds::load_shipped();
+    let parsed = FactAddress::parse("zebra:keeper#f12").expect("a well-formed address");
+    assert_eq!(
+        parsed,
+        FactAddress::new(who("zebra:keeper"), FactId("f12".into()))
+    );
+    for refused in [
+        "person:homer",
+        "homer#f1",
+        "person:homer#",
+        "two words:homer#f1",
+        "zebra:Keeper#f1",
+        "person:homer#F1",
+    ] {
+        assert!(
+            matches!(
+                FactAddress::parse(refused),
+                Err(MemoryError::InvalidAddress(_))
+            ),
+            "{refused}"
+        );
+    }
+}
+
 /// An entity judged against a store that declares the shipped kinds.
 fn validate_entity(
     id: &EntityId,

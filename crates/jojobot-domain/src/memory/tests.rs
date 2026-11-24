@@ -2490,7 +2490,6 @@ fn a_fact_address_round_trips_through_its_wire_form() {
         "#f3",
         "person:alpha#",
         "person:alpha#f 3",
-        "nope:x#f1",
         "",
     ] {
         assert!(FactAddress::parse(bad).is_err(), "must reject {bad:?}");

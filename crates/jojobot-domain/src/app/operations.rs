@@ -108,7 +108,7 @@ pub(super) fn grants_from_specs(
         let mut recipients = BTreeSet::new();
         for handle in &spec.recipients {
             let recipient = EntityId(handle.clone());
-            crate::memory::validate_subject(&recipient).map_err(|why| named(why.to_string()))?;
+            crate::memory::validate_form(&recipient).map_err(|why| named(why.to_string()))?;
             if !matches!(recipient.kind(), Some(EntityKind::BOT | EntityKind::PERSON)) {
                 return Err(named(format!(
                     "the recipient {handle:?} must name a bot or the operator"

@@ -2151,6 +2151,7 @@ mod tests {
             &Provisions::default(),
             jiff::civil::date(2026, 4, 2),
         );
+        crate::log::claims::tests::declare_shipped_kinds(&mut state);
         let declared = state.declared_types();
         let request = RenameRequest {
             inputs: RenameInputs::default(),

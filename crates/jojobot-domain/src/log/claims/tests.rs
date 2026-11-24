@@ -31,6 +31,15 @@ pub(super) fn apply(state: &mut State, event: &ClaimEvent) {
     state.apply(&envelope(event.clone()));
 }
 
+/// **The shipped kinds, declared in a State a case built by hand**, as the boot's
+/// reconcile declares them in a real one: a handle is judged against the kinds the
+/// State holds, and a hand-built State holds none until this is applied.
+pub(super) fn declare_shipped_kinds(state: &mut State) {
+    for event in super::import::reconcile_kinds(state, &crate::memory::kinds::SHIPPED, &[]) {
+        state.apply(&event);
+    }
+}
+
 pub(super) fn replay<'a>(events: impl IntoIterator<Item = &'a ClaimEvent>) -> State {
     let mut state = State::default();
     for event in events {
