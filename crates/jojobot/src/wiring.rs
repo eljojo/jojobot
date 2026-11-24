@@ -1244,7 +1244,7 @@ pub async fn reconcile_claims_supply(
         .declared_kinds()
         .await
         .map_err(|e| jojobot_adapters::claims_import::ClaimsImportError::Store(e.to_string()))?;
-    jojobot_adapters::claims_import::reconcile_with_kind_table(
+    let appended = jojobot_adapters::claims_import::reconcile_with_kind_table(
         writer,
         store.pool(),
         supplied,
@@ -1256,7 +1256,22 @@ pub async fn reconcile_claims_supply(
         clock.now(),
         the_day_of_this_boot(reads, clock).await,
     )
-    .await
+    .await?;
+    // **The kinds the process parses a handle against are the build's and the State's.**
+    // The build's list names only the shipped kinds; a kind a caller declared is held by
+    // the State, which the reconcile above has just filled from the kind table and the
+    // log. Without this a handle of such a kind fails with "not declared" after boot.
+    let held = reads
+        .declared_kinds()
+        .await
+        .map_err(|e| jojobot_adapters::claims_import::ClaimsImportError::Store(e.to_string()))?;
+    jojobot_domain::memory::kinds::load(
+        jojobot_domain::memory::kinds::SHIPPED
+            .iter()
+            .map(|token| token.to_string())
+            .chain(held.into_iter().map(|(token, _)| token)),
+    );
+    Ok(appended)
 }
 
 /// **The declarations the store holds under the names this build ships.** The
