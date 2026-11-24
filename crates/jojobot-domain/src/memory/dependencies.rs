@@ -97,6 +97,8 @@ pub fn picture(root: &str, lookup: &dyn Lookup, bound: usize) -> Picture {
 fn frees(nodes: &[Node], handle: &str) -> usize {
     nodes
         .iter()
+        // A node that needs itself is held by itself: finishing it ends it and frees no one.
+        .filter(|dependant| dependant.handle != handle)
         .filter(|dependant| dependant.needs.iter().any(|need| need == handle))
         .filter(|dependant| {
             dependant.blockers.iter().all(|blocker| {
@@ -178,6 +180,83 @@ fn cycles(nodes: &[Node]) -> Vec<Vec<String>> {
     }
     walk.found.sort();
     walk.found
+}
+
+/// **One piece of work that needs the root, directly or through others.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dependant {
+    pub handle: String,
+    /// How many `depends_on` steps lie between it and the root.
+    pub depth: usize,
+    /// Whether it would be ready if the root were finished now.
+    pub freed: bool,
+}
+
+/// **What finishing the root lets start.**
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Unblocks {
+    pub root: String,
+    /// The unfinished things that need the root, breadth first, each once.
+    pub nodes: Vec<Dependant>,
+    /// Handles the walk reached and did not enter because of the bound.
+    pub unread: Vec<String>,
+}
+
+/// **Walk up from `root` over the things that need it**, entering at most `bound` of them.
+/// `needed_by` answers who depends on a handle. A dependant is `freed` when it is one step from
+/// the root and the root is the only thing holding it: its blockers, as [`blocked_by`] answers
+/// them, are exactly that dependency.
+pub fn unblocks(
+    root: &str,
+    lookup: &dyn Lookup,
+    needed_by: &dyn Fn(&str) -> Vec<String>,
+    bound: usize,
+) -> Unblocks {
+    let mut found = Unblocks {
+        root: root.to_string(),
+        ..Unblocks::default()
+    };
+    let Some(top) = lookup.thing(root) else {
+        return found;
+    };
+    if completion(top.kind, top.fields, lookup.instance()) == Completion::Met {
+        return found;
+    }
+    let mut seen: BTreeSet<String> = BTreeSet::from([root.to_string()]);
+    let mut queue: VecDeque<(String, usize)> = VecDeque::from([(root.to_string(), 0)]);
+    while let Some((handle, depth)) = queue.pop_front() {
+        for dependant in needed_by(&handle) {
+            if !seen.insert(dependant.clone()) {
+                continue;
+            }
+            let Some(subject) = lookup.thing(&dependant) else {
+                continue;
+            };
+            if completion(subject.kind, subject.fields, lookup.instance()) == Completion::Met {
+                continue;
+            }
+            if found.nodes.len() >= bound {
+                found.unread.push(dependant);
+                continue;
+            }
+            let freed = depth == 0 && {
+                let blockers = blocked_by(&subject, lookup);
+                !blockers.is_empty() && blockers.iter().all(|blocker| {
+                    matches!(
+                        blocker,
+                        Blocker::Dependency { handle: held, why: Why::Unfinished } if held == root
+                    )
+                })
+            };
+            found.nodes.push(Dependant {
+                handle: dependant.clone(),
+                depth: depth + 1,
+                freed,
+            });
+            queue.push_back((dependant, depth + 1));
+        }
+    }
+    found
 }
 
 #[cfg(test)]

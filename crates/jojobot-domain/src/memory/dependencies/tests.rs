@@ -181,3 +181,119 @@ fn a_bound_names_what_it_did_not_enter() {
     assert_eq!(handles(&picture), ["work:alpha", "work:beta"]);
     assert_eq!(picture.unread, ["work:gamma"]);
 }
+
+/// **A piece of work that needs only itself frees nothing and is named as a loop.** Finishing it
+/// makes it finished, not ready, and no other work waits on it.
+#[test]
+fn a_self_loop_frees_nothing_and_is_named() {
+    let board = Board::new().work("work:alpha", "now", &["work:alpha"]);
+    let picture = picture("work:alpha", &board, 100);
+    assert_eq!(node(&picture, "work:alpha").frees, 0, "{picture:?}");
+    assert_eq!(picture.cycles, [["work:alpha"]]);
+}
+
+/// The things that depend on a handle, in handle order: the reverse of `depends_on` over a board.
+fn needed_by(board: &Board) -> impl Fn(&str) -> Vec<String> + '_ {
+    move |handle| {
+        board
+            .named
+            .iter()
+            .filter(|(_, fields)| {
+                fields
+                    .get("depends_on")
+                    .is_some_and(|held| held.split(',').any(|item| item.trim() == handle))
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+}
+
+fn dependants(unblocks: &Unblocks) -> Vec<(&str, usize, bool)> {
+    unblocks
+        .nodes
+        .iter()
+        .map(|node| (node.handle.as_str(), node.depth, node.freed))
+        .collect()
+}
+
+/// **Finishing the root frees the first dependant only.** Beta needs the root and gamma needs
+/// beta: finishing the root lets beta start, and gamma stays held by beta.
+#[test]
+fn finishing_the_root_frees_the_first_dependant_and_not_the_next() {
+    let board = Board::new()
+        .work("work:alpha", "now", &[])
+        .work("work:beta", "now", &["work:alpha"])
+        .work("work:gamma", "now", &["work:beta"]);
+    let unblocks = unblocks("work:alpha", &board, &needed_by(&board), 100);
+    assert_eq!(
+        dependants(&unblocks),
+        [("work:beta", 1, true), ("work:gamma", 2, false)]
+    );
+    assert!(unblocks.unread.is_empty());
+}
+
+/// **A dependant that waits on a second input is not freed.** Beta needs the root and another
+/// unfinished thing; gamma needs the root and waits on a person; delta needs only the root.
+#[test]
+fn a_dependant_waiting_on_a_second_input_is_not_freed() {
+    let board = Board::new()
+        .work("work:alpha", "now", &[])
+        .work("work:omega", "now", &[])
+        .work("work:beta", "now", &["work:alpha", "work:omega"])
+        .work("work:gamma", "now", &["work:alpha"])
+        .waiting("work:gamma", "person:lisa")
+        .work("work:delta", "now", &["work:alpha"]);
+    let unblocks = unblocks("work:alpha", &board, &needed_by(&board), 100);
+    assert_eq!(
+        dependants(&unblocks),
+        [
+            ("work:beta", 1, false),
+            ("work:delta", 1, true),
+            ("work:gamma", 1, false)
+        ]
+    );
+}
+
+/// **Finished work is not unblocked, and a finished root unblocks nothing.**
+#[test]
+fn finished_work_unblocks_nothing_and_is_not_unblocked() {
+    let board = Board::new()
+        .work("work:alpha", "now", &[])
+        .work("work:beta", "done", &["work:alpha"])
+        .work("work:gamma", "now", &["work:alpha"]);
+    let unblocks = unblocks("work:alpha", &board, &needed_by(&board), 100);
+    assert_eq!(dependants(&unblocks), [("work:gamma", 1, true)]);
+    let finished =
+        Board::new()
+            .work("work:alpha", "done", &[])
+            .work("work:beta", "now", &["work:alpha"]);
+    assert!(
+        super::unblocks("work:alpha", &finished, &needed_by(&finished), 100)
+            .nodes
+            .is_empty()
+    );
+}
+
+/// **A bound names what it did not enter, and a loop does not repeat a node.** Three dependants
+/// in a row with room for two; and two things that need each other and the root.
+#[test]
+fn the_upward_walk_is_bounded_and_does_not_repeat() {
+    let chain = Board::new()
+        .work("work:alpha", "now", &[])
+        .work("work:beta", "now", &["work:alpha"])
+        .work("work:gamma", "now", &["work:beta"])
+        .work("work:delta", "now", &["work:gamma"]);
+    let cut = unblocks("work:alpha", &chain, &needed_by(&chain), 2);
+    assert_eq!(
+        dependants(&cut),
+        [("work:beta", 1, true), ("work:gamma", 2, false)]
+    );
+    assert_eq!(cut.unread, ["work:delta"]);
+
+    let looped = Board::new()
+        .work("work:alpha", "now", &[])
+        .work("work:beta", "now", &["work:alpha", "work:gamma"])
+        .work("work:gamma", "now", &["work:beta"]);
+    let looped = unblocks("work:alpha", &looped, &needed_by(&looped), 100);
+    assert_eq!(looped.nodes.len(), 2, "{looped:?}");
+}
