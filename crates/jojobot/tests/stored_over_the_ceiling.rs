@@ -203,16 +203,16 @@ async fn a_real_store(
 
 #[tokio::test]
 async fn over_the_real_store_the_scan_names_exactly_the_record_over_the_ceiling() {
-    let (mut store, memory, writer, dir) = a_real_store("names").await;
-    the_scan_names_exactly_the_record_over_the_ceiling(&*memory, &writer).await;
+    let (mut store, _rows, writer, dir) = a_real_store("names").await;
+    the_scan_names_exactly_the_record_over_the_ceiling(&writer, &writer).await;
     store.stop().await;
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]
 async fn over_the_real_store_a_store_holding_none_reports_none() {
-    let (mut store, memory, writer, dir) = a_real_store("none").await;
-    a_store_holding_none_reports_none(&*memory, &writer).await;
+    let (mut store, _rows, writer, dir) = a_real_store("none").await;
+    a_store_holding_none_reports_none(&writer, &writer).await;
     store.stop().await;
     let _ = std::fs::remove_dir_all(dir);
 }
