@@ -420,6 +420,7 @@ pub fn prepare_add_entity(
     key: &ObjectId,
 ) -> Result<(Vec<ClaimEvent>, memory::Entity), EntityRefusal> {
     memory::validate_entity(
+        &state.kind_set(),
         &new.id,
         &new.name,
         &new.aliases,

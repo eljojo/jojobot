@@ -2594,6 +2594,7 @@ impl Memory for InMemoryMemory {
         let session = new.session.clone();
         let parent = new.parent.as_ref().map(|p| self.row_handle(p));
         validate_entity(
+            &self.own_kinds(),
             &new.id,
             &new.name,
             &new.aliases,
@@ -3417,6 +3418,7 @@ impl Memory for InMemoryMemory {
                 .map(|badge| self.current_handle(badge)),
         };
         validate_entity(
+            &self.own_kinds(),
             to,
             &entity.name,
             &entity.aliases,

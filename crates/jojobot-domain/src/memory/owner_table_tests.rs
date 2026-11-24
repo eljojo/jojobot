@@ -352,6 +352,54 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
     ));
 }
 
+/// **A new entity is judged by the kinds of the store it is given, not by the
+/// process.** The process has loaded every shipped kind; a store that declares
+/// `person` alone refuses a `thing` handle and a parent of a kind it lacks, and a
+/// store that declares both takes them.
+#[test]
+fn a_new_entity_is_judged_against_the_kinds_of_its_own_store() {
+    kinds::load_shipped();
+    let only_people = kinds::KindSet::new(vec![("person".to_string(), types::Origin::Shipped)]);
+    let both = kinds::KindSet::new(vec![
+        ("person".to_string(), types::Origin::Shipped),
+        ("thing".to_string(), types::Origin::Shipped),
+    ]);
+    let make = |set: &kinds::KindSet, id: &str, parent: Option<&str>| {
+        let parent = parent.map(who);
+        super::validate_entity(set, &who(id), "Name", &[], "src", None, parent.as_ref())
+    };
+    assert!(matches!(
+        make(&only_people, "thing:alpha", None),
+        Err(MemoryError::InvalidSubject(_))
+    ));
+    assert!(matches!(
+        make(&only_people, "person:homer", Some("thing:alpha")),
+        Err(MemoryError::InvalidSubject(_))
+    ));
+    assert!(make(&both, "thing:alpha", None).is_ok());
+    assert!(make(&both, "person:homer", Some("thing:alpha")).is_ok());
+}
+
+/// An entity judged against a store that declares the shipped kinds.
+fn validate_entity(
+    id: &EntityId,
+    name: &str,
+    aliases: &[String],
+    source: &str,
+    crm: Option<&str>,
+    parent: Option<&EntityId>,
+) -> Result<(), MemoryError> {
+    super::validate_entity(
+        &kinds::KindSet::shipped(),
+        id,
+        name,
+        aliases,
+        source,
+        crm,
+        parent,
+    )
+}
+
 /// **The shape of a new entity.** Each clause names the same variant, so the
 /// table walks the inputs one fault at a time, plus the two kinds that must
 /// name a parent and the rule that a parent must be a handle.

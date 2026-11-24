@@ -277,8 +277,8 @@ impl Reads {
         &self,
         entity: &EntityId,
     ) -> Result<Option<memory::numbered::Numbering>, MemoryError> {
-        memory::validate_subject(entity)?;
         self.at(|state| {
+            memory::validate_subject_in(&state.kind_set(), entity)?;
             let found = state
                 .resolved_entity(entity)
                 .ok_or_else(|| state.unknown_entity(entity))?;

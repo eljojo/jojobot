@@ -1180,6 +1180,13 @@ impl State {
         kinds
     }
 
+    /// **The kinds this State declares, as the set a handle is judged against.**
+    /// A State is one store's image, so two stores in one process are judged by
+    /// two sets.
+    pub fn kind_set(&self) -> crate::memory::kinds::KindSet {
+        crate::memory::kinds::KindSet::new(self.declared_kinds())
+    }
+
     /// **Every kind object, archived or not**, with its token.
     pub fn kind_objects(&self) -> impl Iterator<Item = (&str, &ObjectBody)> {
         self.objects

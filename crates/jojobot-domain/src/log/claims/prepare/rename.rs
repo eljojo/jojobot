@@ -245,6 +245,7 @@ pub fn prepare_rename(
     }
     let effective_parent = parent.clone().or_else(|| entity.parent.clone());
     memory::validate_entity(
+        &state.kind_set(),
         to,
         &entity.name,
         &entity.aliases,

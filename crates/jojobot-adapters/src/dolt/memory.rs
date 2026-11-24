@@ -3250,8 +3250,9 @@ fn fact_from(
 }
 
 /// **The checks a new entity faces before any store is asked.**
-fn validate_new_entity(new: &NewEntity) -> Result<(), MemoryError> {
+fn validate_new_entity(kinds: &KindSet, new: &NewEntity) -> Result<(), MemoryError> {
     validate_entity(
+        kinds,
         &new.id,
         &new.name,
         &new.aliases,
@@ -3342,8 +3343,9 @@ impl Memory for DoltMemory {
                 event.first.subject, event.entity.id
             )));
         }
-        validate_new_entity(&event.entity)?;
-        validate_new_fact_in(&self.own_kinds().await?, &event.first)?;
+        let kinds = self.own_kinds().await?;
+        validate_new_entity(&kinds, &event.entity)?;
+        validate_new_fact_in(&kinds, &event.first)?;
         // **A race for one attempt is settled by the key and answered by a
         // second look.** The loser's insert fails as a key held twice, or its
         // commit fails as a conflict; either rolls its whole write back, and the

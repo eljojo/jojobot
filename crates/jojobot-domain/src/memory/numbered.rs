@@ -1192,7 +1192,16 @@ mod tests {
             assert!(validate_subject(&handle(taken)).is_ok(), "{taken}");
             assert!(validate_new_handle(&handle(taken)).is_err(), "{taken}");
             assert!(
-                validate_entity(&handle(taken), "Name", &[], "test", None, None).is_err(),
+                validate_entity(
+                    &crate::memory::kinds::KindSet::shipped(),
+                    &handle(taken),
+                    "Name",
+                    &[],
+                    "test",
+                    None,
+                    None
+                )
+                .is_err(),
                 "{taken} is not a handle to make"
             );
         }
@@ -1210,6 +1219,7 @@ mod tests {
         assert!(validate_new_handle(&handle("topic:contract-ordinances")).is_ok());
         assert!(
             validate_entity(
+                &crate::memory::kinds::KindSet::shipped(),
                 &handle("topic:contract-ordinances"),
                 "Name",
                 &[],

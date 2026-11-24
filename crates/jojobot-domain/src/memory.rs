@@ -1721,6 +1721,7 @@ pub use prose_rules::{RESERVED_PROSE_LINES, normalize_prose, validate_prose};
 /// are the guard's questions ([`guard::decide_parent`]), not this one's: those
 /// come back blocked-with-candidates, and this comes back malformed.
 pub fn validate_entity(
+    kinds: &kinds::KindSet,
     id: &EntityId,
     name: &str,
     aliases: &[String],
@@ -1728,7 +1729,7 @@ pub fn validate_entity(
     crm: Option<&str>,
     parent: Option<&EntityId>,
 ) -> Result<(), MemoryError> {
-    validate_write_subject(id)?;
+    validate_write_subject_in(kinds, id)?;
     validate_new_handle(id)?;
     validate_field("name", name)?;
     validate_aliases(aliases)?;
@@ -1737,7 +1738,7 @@ pub fn validate_entity(
         validate_crm(crm)?;
     }
     if let Some(parent) = parent {
-        validate_subject(parent)?;
+        validate_subject_in(kinds, parent)?;
     }
     // **A rhythm names whose job it is, or it is not written.** The parent is
     // the answer: a maintenance loop sits under the thing maintained, a review

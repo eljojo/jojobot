@@ -13,6 +13,17 @@ impl KindSet {
         KindSet(held)
     }
 
+    /// **The kinds this build ships and nothing else**, for a case that judges a
+    /// handle against a store that was seeded and declared no kind of its own.
+    pub fn shipped() -> Self {
+        KindSet(
+            super::SHIPPED
+                .iter()
+                .map(|token| (token.to_string(), Origin::Shipped))
+                .collect(),
+        )
+    }
+
     /// Accepts a declared token; an empty set is a store that was never
     /// seeded, which is not the refusal a typo gets.
     pub fn standing(&self, token: &str) -> Result<(), NotAKind> {
