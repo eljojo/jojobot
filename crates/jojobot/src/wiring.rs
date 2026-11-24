@@ -133,6 +133,26 @@ pub async fn open_provisioned<M: Memory + Clone + 'static>(
         kinds = jojobot_domain::memory::kinds::SHIPPED.len(),
         "loaded the kinds this build ships"
     );
+    // **The kinds a caller declared are loaded before the first stored row is read.** The
+    // check below parses the handle of every stored row, and a row of a caller's kind
+    // fails to parse while the set holds the shipped kinds alone. The kind table is
+    // where those kinds are until the claims State holds them, so it is read here; the
+    // State's own kinds load after the reconcile. A table that cannot be read leaves the
+    // shipped kinds, which the check then reports as not run.
+    match bare.declared_kinds().await {
+        Ok(held) => jojobot_domain::memory::kinds::load(
+            jojobot_domain::memory::kinds::SHIPPED
+                .iter()
+                .map(|token| token.to_string())
+                .chain(held.into_iter().map(|(token, _)| token)),
+        ),
+        Err(e) => tracing::warn!(
+            error = %e,
+            "CALLER KINDS NOT LOADED BEFORE THE FIRST READ — the kind table could not be read. \
+             A stored row of a kind a caller declared cannot be parsed until the State's kinds \
+             load after the reconcile."
+        ),
+    }
     // **A stored row at a handle the build now supplies does not stop the boot**
     // (rule 508). The stored row answers there, as `Provisioned` already
     // answers it in every read, and what the build ships stays under the keys

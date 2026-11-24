@@ -1,11 +1,14 @@
-//! **A boot over a store whose kind table holds a kind a caller declared reads a
-//! handle of that kind.** The process parses a handle against its kind set, and
-//! the build's list names only the shipped kinds. The kinds a caller declared
-//! come from the claims State the boot's reconcile fills, so the set the boot
-//! leaves holds them.
+//! **A boot over a store that holds a kind a caller declared, and a thing of that
+//! kind, reads the thing and parses its handle.** The process parses a handle
+//! against its kind set, and the build's list names only the shipped kinds. The
+//! kinds a caller declared are in the kind table until the claims State holds
+//! them, so the boot loads them before its first read of a stored row, and again
+//! from the State once the reconcile has filled it.
 //!
 //! **A test binary of its own.** `boot_store` loads the process-wide kind set,
 //! and a case running beside this one would see it already loaded.
+
+use std::sync::{Arc, Mutex};
 
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
@@ -13,10 +16,30 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::types::{Field, Origin, ValueType};
-use jojobot_domain::memory::{EntityId, Memory, kinds};
+use jojobot_domain::memory::{EntityId, Memory, NewEntity, kinds};
+
+#[derive(Clone, Default)]
+struct Kept(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Kept {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("log buffer").extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Kept {
+    type Writer = Kept;
+    fn make_writer(&'a self) -> Kept {
+        self.clone()
+    }
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_boot_loads_a_kind_a_caller_declared_so_its_handle_parses() {
+async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_it() {
     let path = jojobot_adapters::testing::scratch_path("jojobot-boot-caller-kind");
     std::fs::create_dir_all(&path).expect("a scratch directory");
     let scratch = Scratch(path.clone());
@@ -34,15 +57,47 @@ async fn a_boot_loads_a_kind_a_caller_declared_so_its_handle_parses() {
         )
         .await
         .expect("the caller's kind lands in the table");
+    // The seeder parses the handle it writes, so this process knows the kind for now.
+    kinds::reload(&memory).await.expect("the kinds reload");
+    // **A thing of the caller's kind, stored before this process started.** The check
+    // that opens the boot reads every stored row, and reading one parses its handle.
+    jojobot_adapters::testing::legacy::seed_entity_rows(
+        seeding.pool(),
+        NewEntity::new(EntityId("walrus:morsel".into()), "Morsel", "test"),
+    )
+    .await
+    .expect("the stored row is seeded");
+    // The boot refuses a store with memory rows and no claims import, so the store is
+    // one a build that imports has served: the import has run, the rows stay.
+    jojobot_adapters::claims_import::import_claims_once(
+        &jojobot_adapters::writer::Writer::default(),
+        seeding.pool(),
+        &jojobot_mcp::provisions(),
+        jiff::Timestamp::now(),
+    )
+    .await
+    .expect("the rows are imported");
     seeding.stop().await;
     drop(memory);
     // A new process starts with no kinds loaded.
     kinds::load(Vec::<String>::new());
 
+    let kept = Kept::default();
+    let guard = tracing::subscriber::set_default(jojobot::logging::logging(
+        kept.clone(),
+        false,
+        jojobot::logging::filter_for(None),
+    ));
     let booted = jojobot::wiring::boot_store(&path, port, Clock::Real)
         .await
         .expect("the boot stands");
+    drop(guard);
 
+    let text = String::from_utf8(kept.0.lock().expect("log buffer").clone()).expect("utf8");
+    assert!(
+        !text.contains("NOT CHECKED"),
+        "the check of stored rows under supplied handles ran to the end: {text}"
+    );
     assert!(
         kinds::all().iter().any(|held| held == "walrus"),
         "the set the boot left holds the caller's kind: {:?}",
