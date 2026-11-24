@@ -1397,6 +1397,7 @@ fn relation_names(declarations: &[types::DeclaredType]) -> Vec<String> {
 /// holds, while a relation nobody declared can only be judged against the
 /// declarations.
 fn check_declared(
+    kinds: &super::kinds::KindSet,
     query: &GraphQuery,
     declarations: &[types::DeclaredType],
 ) -> Result<(), MemoryError> {
@@ -1422,7 +1423,7 @@ fn check_declared(
         // **The declaration is what licenses the operator**, and the tree judges
         // it: a comparison on a key nobody declared is refused, naming the
         // declaration that would license it.
-        field.as_filter().validate(declarations, kind)?;
+        field.as_filter().validate(kinds, declarations, kind)?;
     }
     if let Some(Along::Relation(name)) = query.follow.as_ref().map(|f| &f.along)
         && relation_key(name, declarations).is_none()
@@ -1976,7 +1977,7 @@ fn resolve_keys(
     standing: Option<&HashSet<EntityId>>,
 ) -> Result<Selected, MemoryError> {
     query.validate()?;
-    check_declared(query, declarations)?;
+    check_declared(kinds, query, declarations)?;
     let ctx = Ctx::of(kinds, scanned, declarations, standing);
     if keys {
         ctx.check_expression_keys(query)?;
@@ -1993,6 +1994,7 @@ fn resolve_keys(
         let ordered = order.sort(
             &mut keyed,
             |(_, held)| *held,
+            kinds,
             declarations,
             query.select.kind.map(|kind| kind.as_token()),
         );
@@ -2655,7 +2657,7 @@ impl<'a> Ctx<'a> {
         select.fields.iter().try_for_each(|field| {
             field
                 .as_filter()
-                .validate(self.declarations, Some(entity.kind.as_token()))
+                .validate(self.kinds, self.declarations, Some(entity.kind.as_token()))
         })
     }
 
@@ -2935,10 +2937,11 @@ impl<'a> Ctx<'a> {
                     // its kind licensed it, as a selection counts its own.
                     let refused_licence = self.entities.get(&reached).and_then(|entity| {
                         follow.keeping.iter().find_map(|field| {
-                            match field
-                                .as_filter()
-                                .validate(self.declarations, Some(entity.kind.as_token()))
-                            {
+                            match field.as_filter().validate(
+                                self.kinds,
+                                self.declarations,
+                                Some(entity.kind.as_token()),
+                            ) {
                                 Err(MemoryError::InvalidQuery(because)) => {
                                     Some((entity.kind.as_token().to_string(), because))
                                 }
@@ -3726,7 +3729,7 @@ pub async fn walk_in_window(
     // expression names are judged here, over all of it, and not by the scan.
     let keys_here = select.candidates.is_none();
     if !keys_here {
-        check_declared(query, &declarations)?;
+        check_declared(kinds, query, &declarations)?;
         key_check::check_whole_selection(store, &entities, sessions, &declarations, query).await?;
     }
 
@@ -3832,7 +3835,7 @@ pub async fn walk_in_window(
                 // **The filters the index decided are still the caller's to have
                 // licensed**: the shells below are asked none of them, so the
                 // declarations an ordering or a `contains` needs are checked here.
-                check_declared(query, &declarations)?;
+                check_declared(kinds, query, &declarations)?;
                 shell_question = {
                     let mut asked = query.clone();
                     asked.select.fields.retain(|f| f.scope == Scope::Record);

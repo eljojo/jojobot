@@ -169,7 +169,12 @@ impl Routed {
     /// the walk decides each thing and counts what it leaves out for want of a
     /// licence. Where every kind is, nothing is left out and the store's answer is
     /// exact.
-    pub fn licensed_for_every(&self, declared: &[DeclaredType], kinds: &[&str]) -> bool {
+    pub fn licensed_for_every(
+        &self,
+        held: &super::kinds::KindSet,
+        declared: &[DeclaredType],
+        kinds: &[&str],
+    ) -> bool {
         self.any_of.iter().flatten().all(|term| {
             let needs = match &term.ask {
                 Some(Test::Contains(_)) => Some(None),
@@ -178,7 +183,7 @@ impl Routed {
             };
             needs.is_none_or(|holds| {
                 kinds.iter().all(|kind| {
-                    declares(declared, Some(kind), &term.key, |field| match holds {
+                    declares(held, declared, Some(kind), &term.key, |field| match holds {
                         Some(holds) => field.holds == holds,
                         None => field.list,
                     })
@@ -526,18 +531,19 @@ impl Filter {
     /// which is why this refuses rather than answers.
     pub fn validate(
         &self,
+        kinds: &super::kinds::KindSet,
         declared: &[DeclaredType],
         kind: Option<&str>,
     ) -> Result<(), MemoryError> {
         match self {
             Filter::All(children) | Filter::Any(children) => children
                 .iter()
-                .try_for_each(|filter| filter.validate(declared, kind)),
-            Filter::Not(inner) => inner.validate(declared, kind),
-            Filter::Leaf(leaf) => leaf.validate(declared, kind),
+                .try_for_each(|filter| filter.validate(kinds, declared, kind)),
+            Filter::Not(inner) => inner.validate(kinds, declared, kind),
+            Filter::Leaf(leaf) => leaf.validate(kinds, declared, kind),
             // The things a list names are not of the selected kind, so that
             // kind's declaration does not govern the question asked of them.
-            Filter::Refs { then, .. } => then.validate(declared, None),
+            Filter::Refs { then, .. } => then.validate(kinds, declared, None),
             Filter::Finished => Ok(()),
         }
     }
@@ -682,6 +688,7 @@ fn ordered(op: Op, holds: ValueType, held: &str, wanted: &str) -> bool {
 /// any name that is no kind is vocabulary and licenses any object carrying the
 /// key.
 fn declares(
+    kinds: &super::kinds::KindSet,
     declared: &[DeclaredType],
     kind: Option<&str>,
     key: &str,
@@ -699,22 +706,32 @@ fn declares(
     }
     declared
         .iter()
-        .filter(|d| !super::kinds::known(&d.name))
+        .filter(|d| kinds.standing(&d.name).is_err())
         .any(|d| d.field(key).is_some_and(&accepts))
 }
 
 /// **Whether a key is declared to hold a list on a thing of this kind**, by the
 /// same reading a `contains` leaf makes: the kind's own declaration first, then a
 /// vocabulary type no kind claims.
-pub fn declares_a_list(declared: &[DeclaredType], kind: Option<&str>, key: &str) -> bool {
-    declares(declared, kind, key, |field| field.list)
+pub fn declares_a_list(
+    kinds: &super::kinds::KindSet,
+    declared: &[DeclaredType],
+    kind: Option<&str>,
+    key: &str,
+) -> bool {
+    declares(kinds, declared, kind, key, |field| field.list)
 }
 
 /// **Whether a key is declared to hold a list of references on a thing of this
 /// kind**, read as [`declares_a_list`] is. The items of such a list are handles,
 /// and a handle a thing used to wear names the thing that wears it now.
-pub fn declares_a_reference_list(declared: &[DeclaredType], kind: Option<&str>, key: &str) -> bool {
-    declares(declared, kind, key, |field| {
+pub fn declares_a_reference_list(
+    kinds: &super::kinds::KindSet,
+    declared: &[DeclaredType],
+    kind: Option<&str>,
+    key: &str,
+) -> bool {
+    declares(kinds, declared, kind, key, |field| {
         field.list && field.holds == ValueType::Reference
     })
 }
@@ -733,7 +750,12 @@ impl Leaf {
         }
     }
 
-    fn validate(&self, declared: &[DeclaredType], kind: Option<&str>) -> Result<(), MemoryError> {
+    fn validate(
+        &self,
+        kinds: &super::kinds::KindSet,
+        declared: &[DeclaredType],
+        kind: Option<&str>,
+    ) -> Result<(), MemoryError> {
         let Some(key) = self.key.as_deref() else {
             return match &self.test {
                 Test::Exists => Err(MemoryError::InvalidQuery(
@@ -764,7 +786,7 @@ impl Leaf {
             ));
         }
         match &self.test {
-            Test::Contains(_) if !declares(declared, kind, key, |field| field.list) => {
+            Test::Contains(_) if !declares(kinds, declared, kind, key, |field| field.list) => {
                 return Err(MemoryError::InvalidQuery(format!(
                     "'contains' needs a type declaring '{key}' to hold a list. {}",
                     declare_it(kind, key, "list:text"),
@@ -785,7 +807,7 @@ impl Leaf {
                         holds.as_token(),
                     )));
                 }
-                if !declares(declared, kind, key, |field| field.holds == *holds) {
+                if !declares(kinds, declared, kind, key, |field| field.holds == *holds) {
                     return Err(MemoryError::InvalidQuery(format!(
                         "{} needs a type declaring '{}' to hold a {}. {}",
                         op.said(*holds),
@@ -921,9 +943,17 @@ impl Order {
     /// cares: a date, a number, or neither (and so text). A key two types declare
     /// as a date and as a number reads as neither: no one reading is the
     /// declared one.
-    fn read_as(&self, declared: &[DeclaredType], kind: Option<&str>) -> ReadAs {
-        let says =
-            |holds: ValueType| declares(declared, kind, &self.key, |field| field.holds == holds);
+    fn read_as(
+        &self,
+        kinds: &super::kinds::KindSet,
+        declared: &[DeclaredType],
+        kind: Option<&str>,
+    ) -> ReadAs {
+        let says = |holds: ValueType| {
+            declares(kinds, declared, kind, &self.key, |field| {
+                field.holds == holds
+            })
+        };
         match (says(ValueType::Date), says(ValueType::Number)) {
             (true, false) => ReadAs::Date,
             (false, true) => ReadAs::Number,
@@ -934,8 +964,13 @@ impl Order {
     /// **The type this ordering reads its key as when it is a date or a number**,
     /// and `None` when it reads it as text. The store's sorted copy of a key
     /// answers an ordering only for these two.
-    pub fn reads_as(&self, declared: &[DeclaredType], kind: Option<&str>) -> Option<ValueType> {
-        match self.read_as(declared, kind) {
+    pub fn reads_as(
+        &self,
+        kinds: &super::kinds::KindSet,
+        declared: &[DeclaredType],
+        kind: Option<&str>,
+    ) -> Option<ValueType> {
+        match self.read_as(kinds, declared, kind) {
             ReadAs::Date => Some(ValueType::Date),
             ReadAs::Number => Some(ValueType::Number),
             ReadAs::Text => None,
@@ -964,11 +999,12 @@ impl Order {
         &self,
         items: &mut [T],
         fields_of: impl Fn(&T) -> Option<&BTreeMap<String, String>>,
+        kinds: &super::kinds::KindSet,
         declared: &[DeclaredType],
         kind: Option<&str>,
     ) -> Ordered {
         use std::cmp::Ordering;
-        let read_as = self.read_as(declared, kind);
+        let read_as = self.read_as(kinds, declared, kind);
         fn held<'a, T>(
             fields_of: &impl Fn(&T) -> Option<&BTreeMap<String, String>>,
             item: &'a T,
@@ -979,7 +1015,7 @@ impl Order {
         let value = |item: &T| {
             held(&fields_of, item, &self.key).and_then(|held| Order::read(held, read_as))
         };
-        let said_text = declares(declared, kind, &self.key, |field| {
+        let said_text = declares(kinds, declared, kind, &self.key, |field| {
             field.holds == ValueType::Text
         });
         let looks_otherwise = read_as == ReadAs::Text

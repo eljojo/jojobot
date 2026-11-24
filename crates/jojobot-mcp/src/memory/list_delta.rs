@@ -47,6 +47,7 @@ impl Jojobot {
             return Ok(());
         }
         let declared = self.reads.declared_types().await?;
+        let kinds = self.reads.kind_set().await?;
         let kind = thing.kind().map(|kind| kind.as_token());
         for key in &keys {
             if sets.contains_key(*key) {
@@ -56,7 +57,7 @@ impl Jojobot {
                      to add and take off, not both"
                 )));
             }
-            if !jojobot_domain::memory::filter::declares_a_list(&declared, kind, key) {
+            if !jojobot_domain::memory::filter::declares_a_list(&kinds, &declared, kind, key) {
                 return Err(MemoryError::InvalidFact(format!(
                     "'{key}' is not declared a list on {thing}, so `sets_add` and \
                      `sets_remove` do not take it. Send its whole value under `sets`, or \
@@ -87,7 +88,9 @@ impl Jojobot {
             // caller may still hold the one it wore. An item that names nothing
             // stays as sent, which is how a reference to a thing that is gone
             // comes off.
-            if jojobot_domain::memory::filter::declares_a_reference_list(&declared, kind, key) {
+            if jojobot_domain::memory::filter::declares_a_reference_list(
+                &kinds, &declared, kind, key,
+            ) {
                 for item in removing.iter_mut() {
                     if let Some(now) = jojobot_domain::memory::resolve_handle(
                         &EntityId(item.trim().to_string()),

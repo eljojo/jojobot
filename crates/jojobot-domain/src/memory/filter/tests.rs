@@ -1,4 +1,5 @@
 use super::*;
+use crate::memory::kinds::KindSet;
 use crate::memory::types::Field;
 
 /// A bag of fields from pairs.
@@ -33,6 +34,35 @@ fn declaring(key: &str, holds: ValueType) -> DeclaredType {
     DeclaredType::new("tracked", vec![Field::new(key, holds)])
 }
 
+/// **A declaration named like a kind the store declares belongs to that kind**, and
+/// the same declaration under a name the store holds no kind for is vocabulary. The
+/// kinds are the store's own, so a kind a caller declared is asked of the set given,
+/// never of the process.
+#[test]
+fn a_declaration_is_a_kinds_when_the_store_declares_the_kind_and_vocabulary_when_it_does_not() {
+    let declared = [DeclaredType::new(
+        "orchard",
+        vec![Field::new("cost", ValueType::Number)],
+    )];
+    let greater = Filter::comparing("cost", Compare::Greater, "10");
+    let holding_it = KindSet::new(vec![(
+        "orchard".to_string(),
+        crate::memory::types::Origin::Declared,
+    )]);
+    assert!(
+        greater
+            .validate(&holding_it, &declared, Some("work"))
+            .is_err(),
+        "the store's kind owns the declaration, so it licenses nothing on a work"
+    );
+    assert!(
+        greater
+            .validate(&KindSet::shipped(), &declared, Some("work"))
+            .is_ok(),
+        "with no such kind the declaration is vocabulary and licenses the key"
+    );
+}
+
 /// A type declaring one key to hold a list of text.
 fn declaring_a_list(key: &str) -> DeclaredType {
     DeclaredType::new("tracked", vec![Field::listing(key, ValueType::Text)])
@@ -51,12 +81,16 @@ fn the_question_inside_a_reference_list_is_validated_too() {
         then: Box::new(Filter::comparing("cost", Compare::Greater, "10")),
     };
     let refused = inside
-        .validate(&[], None)
+        .validate(&KindSet::shipped(), &[], None)
         .expect_err("no type declares cost");
     assert!(refused.to_string().contains("cost"), "{refused}");
     assert!(
         inside
-            .validate(&[declaring("cost", ValueType::Number)], None)
+            .validate(
+                &KindSet::shipped(),
+                &[declaring("cost", ValueType::Number)],
+                None
+            )
             .is_ok()
     );
     // The selected kind says text for its own cost, and a type of no kind says
@@ -65,17 +99,25 @@ fn the_question_inside_a_reference_list_is_validated_too() {
     let loose = declaring("cost", ValueType::Number);
     assert!(
         inside
-            .validate(&[kinds_own.clone(), loose.clone()], Some("work"))
+            .validate(
+                &KindSet::shipped(),
+                &[kinds_own.clone(), loose.clone()],
+                Some("work")
+            )
             .is_ok()
     );
     assert!(
         Filter::comparing("cost", Compare::Greater, "10")
-            .validate(&[kinds_own, loose], Some("work"))
+            .validate(&KindSet::shipped(), &[kinds_own, loose], Some("work"))
             .is_err(),
         "the same leaf outside the list is governed by the selected kind"
     );
     // The finished leaf has nothing to validate, in or out of a list.
-    assert!(Filter::Finished.validate(&[], None).is_ok());
+    assert!(
+        Filter::Finished
+            .validate(&KindSet::shipped(), &[], None)
+            .is_ok()
+    );
 }
 
 /// **Any keeps the work that satisfies one of its branches.** Now or next keeps
@@ -212,7 +254,7 @@ fn a_tree_asked_of_records_is_answered_by_one_record() {
 fn an_ordering_no_declaration_licenses_is_refused_by_name() {
     let greater = Filter::comparing("cost", Compare::Greater, "10");
     let refused = greater
-        .validate(&[], None)
+        .validate(&KindSet::shipped(), &[], None)
         .expect_err("no type declares cost");
     let said = refused.to_string();
     assert!(
@@ -221,21 +263,41 @@ fn an_ordering_no_declaration_licenses_is_refused_by_name() {
     );
     assert!(
         greater
-            .validate(&[declaring("cost", ValueType::Number)], None)
+            .validate(
+                &KindSet::shipped(),
+                &[declaring("cost", ValueType::Number)],
+                None
+            )
             .is_ok()
     );
     assert!(
         greater
-            .validate(&[declaring("cost", ValueType::Text)], None)
+            .validate(
+                &KindSet::shipped(),
+                &[declaring("cost", ValueType::Text)],
+                None
+            )
             .is_err(),
         "a key declared text licenses no ordering"
     );
-    assert!(Filter::equals("cost", "10").validate(&[], None).is_ok());
-    assert!(Filter::is_in("cost", &["10"]).validate(&[], None).is_ok());
-    assert!(Filter::exists("cost").validate(&[], None).is_ok());
+    assert!(
+        Filter::equals("cost", "10")
+            .validate(&KindSet::shipped(), &[], None)
+            .is_ok()
+    );
+    assert!(
+        Filter::is_in("cost", &["10"])
+            .validate(&KindSet::shipped(), &[], None)
+            .is_ok()
+    );
+    assert!(
+        Filter::exists("cost")
+            .validate(&KindSet::shipped(), &[], None)
+            .is_ok()
+    );
     // The licensing reaches a leaf inside a combination.
     let buried = Filter::negated(Filter::Any(vec![Filter::exists("status"), greater]));
-    assert!(buried.validate(&[], None).is_err());
+    assert!(buried.validate(&KindSet::shipped(), &[], None).is_err());
 }
 
 /// **Contains on a key not declared a list is refused, naming the list
@@ -245,7 +307,7 @@ fn an_ordering_no_declaration_licenses_is_refused_by_name() {
 fn contains_on_a_key_not_declared_a_list_is_refused_by_name() {
     let contains = Filter::contains("touches", "skills.rs");
     let said = contains
-        .validate(&[], None)
+        .validate(&KindSet::shipped(), &[], None)
         .expect_err("no type declares touches")
         .to_string();
     assert!(
@@ -254,13 +316,17 @@ fn contains_on_a_key_not_declared_a_list_is_refused_by_name() {
     );
     assert!(
         contains
-            .validate(&[declaring("touches", ValueType::Text)], None)
+            .validate(
+                &KindSet::shipped(),
+                &[declaring("touches", ValueType::Text)],
+                None
+            )
             .is_err(),
         "a key declared a single text is not a list"
     );
     assert!(
         contains
-            .validate(&[declaring_a_list("touches")], None)
+            .validate(&KindSet::shipped(), &[declaring_a_list("touches")], None)
             .is_ok()
     );
 }
@@ -276,28 +342,41 @@ fn a_kind_named_declaration_belongs_to_its_kind() {
     let greater = Filter::comparing("cost", Compare::Greater, "10");
     let tracked = [declaring("cost", ValueType::Number)];
     assert!(
-        greater.validate(&tracked, None).is_ok(),
+        greater
+            .validate(&KindSet::shipped(), &tracked, None)
+            .is_ok(),
         "any type licenses"
     );
     assert!(
-        greater.validate(&tracked, Some("other")).is_ok(),
+        greater
+            .validate(&KindSet::shipped(), &tracked, Some("other"))
+            .is_ok(),
         "a type no kind is named for is vocabulary, and licenses any kind"
     );
     let work = |holds| DeclaredType::new("work", vec![Field::new("cost", holds)]);
     assert!(
         greater
-            .validate(&[work(ValueType::Number)], Some("work"))
+            .validate(
+                &KindSet::shipped(),
+                &[work(ValueType::Number)],
+                Some("work")
+            )
             .is_ok()
     );
     assert!(
         greater
-            .validate(&[work(ValueType::Number)], Some("thing"))
+            .validate(
+                &KindSet::shipped(),
+                &[work(ValueType::Number)],
+                Some("thing")
+            )
             .is_err(),
         "work's declaration of cost is work's"
     );
     assert!(
         greater
             .validate(
+                &KindSet::shipped(),
                 &[work(ValueType::Date), declaring("cost", ValueType::Number)],
                 Some("work")
             )
@@ -307,6 +386,7 @@ fn a_kind_named_declaration_belongs_to_its_kind() {
     assert!(
         greater
             .validate(
+                &KindSet::shipped(),
                 &[work(ValueType::Number), declaring("cost", ValueType::Date)],
                 Some("work")
             )
@@ -321,17 +401,21 @@ fn an_ordering_against_the_wrong_kind_of_value_is_refused() {
     let declared = [declaring("due", ValueType::Date)];
     assert!(
         Filter::comparing("due", Compare::After, "soon")
-            .validate(&declared, None)
+            .validate(&KindSet::shipped(), &declared, None)
             .is_err()
     );
     assert!(
         Filter::comparing("due", Compare::After, "2026-01-01")
-            .validate(&declared, None)
+            .validate(&KindSet::shipped(), &declared, None)
             .is_ok()
     );
     assert!(
         Filter::ordering("due", Op::Less, ValueType::Text, "a")
-            .validate(&[declaring("due", ValueType::Text)], None)
+            .validate(
+                &KindSet::shipped(),
+                &[declaring("due", ValueType::Text)],
+                None
+            )
             .is_err(),
         "only a date and a number are orderable"
     );
@@ -342,21 +426,29 @@ fn an_ordering_against_the_wrong_kind_of_value_is_refused() {
 /// asked under any key is fine.
 #[test]
 fn a_leaf_that_asks_nothing_is_refused() {
-    assert!(Filter::exists("  ").validate(&[], None).is_err());
-    assert!(Filter::anywhere(Test::Exists).validate(&[], None).is_err());
+    assert!(
+        Filter::exists("  ")
+            .validate(&KindSet::shipped(), &[], None)
+            .is_err()
+    );
+    assert!(
+        Filter::anywhere(Test::Exists)
+            .validate(&KindSet::shipped(), &[], None)
+            .is_err()
+    );
     assert!(
         Filter::anywhere(Test::NotEquals("now".into()))
-            .validate(&[], None)
+            .validate(&KindSet::shipped(), &[], None)
             .is_err()
     );
     assert!(
         Filter::anywhere(Test::Contains("a".into()))
-            .validate(&[], None)
+            .validate(&KindSet::shipped(), &[], None)
             .is_err()
     );
     assert!(
         Filter::anywhere(Test::Equals("now".into()))
-            .validate(&[], None)
+            .validate(&KindSet::shipped(), &[], None)
             .is_ok()
     );
 }
@@ -377,7 +469,13 @@ fn ordered(
             (*name, fields)
         })
         .collect();
-    let said = order.sort(&mut items, |(_, fields)| Some(fields), declared, None);
+    let said = order.sort(
+        &mut items,
+        |(_, fields)| Some(fields),
+        &KindSet::shipped(),
+        declared,
+        None,
+    );
     (items.into_iter().map(|(name, _)| name).collect(), said)
 }
 
@@ -524,6 +622,7 @@ fn the_kind_a_selection_names_decides_how_a_key_is_ordered() {
         Order::new("size", Direction::Ascending).sort(
             &mut rows,
             |(_, fields)| Some(fields),
+            &KindSet::shipped(),
             declared,
             kind,
         );
@@ -961,9 +1060,11 @@ fn a_term_is_exact_for_the_kinds_a_declaration_licenses() {
         DeclaredType::new("person", vec![Field::new("due", ValueType::Number)]),
     ];
     let licensed = |text: &str, kinds: &[&str]| {
-        routed(text)
-            .expect("the tree routes")
-            .licensed_for_every(&declared, kinds)
+        routed(text).expect("the tree routes").licensed_for_every(
+            &KindSet::shipped(),
+            &declared,
+            kinds,
+        )
     };
     assert!(licensed("tags contains kitchen", &["thing"]));
     assert!(licensed("due <= 2026-02-01", &["thing", "place"]));

@@ -3116,6 +3116,10 @@ impl Jojobot {
                                 )
                             }) =>
                     {
+                        let held = match self.reads.kind_set().await {
+                            Ok(held) => held,
+                            Err(e) => return memory_declined("recall", e),
+                        };
                         match self.reads.declared_types_shared().await {
                             Ok(declared) => {
                                 let kinds: std::collections::BTreeSet<&str> = candidates
@@ -3124,6 +3128,7 @@ impl Jojobot {
                                     .map(|kind| kind.as_token())
                                     .collect();
                                 routed.licensed_for_every(
+                                    &held,
                                     &declared,
                                     &kinds.into_iter().collect::<Vec<_>>(),
                                 )
@@ -3410,7 +3415,9 @@ impl Jojobot {
             && query.select.takes_an_ordered_head()
             && let Some(order) = query.select.order.clone()
             && let Ok(declared) = self.reads.declared_types_shared().await
-            && let Some(holds) = order.reads_as(&declared, query.select.kind.map(|k| k.as_token()))
+            && let Ok(kinds) = self.reads.kind_set().await
+            && let Some(holds) =
+                order.reads_as(&kinds, &declared, query.select.kind.map(|k| k.as_token()))
         {
             let among = if query.select.candidates_exact {
                 query.select.candidates.clone()
