@@ -40,6 +40,13 @@ pub(super) fn declare_shipped_kinds(state: &mut State) {
     }
 }
 
+/// An empty State that already declares the shipped kinds.
+pub(super) fn shipped_state() -> State {
+    let mut state = State::default();
+    declare_shipped_kinds(&mut state);
+    state
+}
+
 pub(super) fn replay<'a>(events: impl IntoIterator<Item = &'a ClaimEvent>) -> State {
     let mut state = State::default();
     for event in events {

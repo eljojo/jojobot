@@ -2203,7 +2203,7 @@ fn a_merged_survivor_cannot_write_its_own_rule_seats() {
 fn a_thread_filler_known_only_by_its_run_cannot_raise_its_ceiling() {
     crate::memory::kinds::load_shipped();
     let filled = |archived_bot: bool| {
-        let mut state = State::default();
+        let mut state = super::super::tests::shipped_state();
         let mut bot_body = body("bot", "lisa");
         bot_body.archived = archived_bot;
         for event in [
@@ -2502,7 +2502,7 @@ fn a_thing_holds_no_more_live_records_than_its_ceiling() {
 /// A bot `alpha` with room for two thoughts, and `kept` thoughts of its own
 /// written by `by`, each touched at `touched`.
 pub(super) fn roomy(kept: usize, by: Actor, touched: jiff::Timestamp) -> State {
-    let mut state = State::default();
+    let mut state = super::super::tests::shipped_state();
     let at = |actor: Actor, payload: ClaimEvent| {
         let mut event = under(Some(actor), None, payload);
         event.written_at = Some(touched);

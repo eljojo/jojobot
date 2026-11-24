@@ -27,7 +27,7 @@
 
 use super::{
     Edge, EdgeShape, Entity, EntityId, EntityKind, Fact, FactAddress, FactStatus, MemoryError,
-    Provenance, Standing, types, validate_edge, validate_subject,
+    Provenance, Standing, types, validate_edge, validate_form,
 };
 use crate::mailbox::{Message, visibility::VisibleBoxes};
 use crate::session::SessionId;
@@ -376,8 +376,11 @@ impl SearchQuery {
         if self.limit == 0 {
             return Err(MemoryError::InvalidQuery("limit must be at least 1".into()));
         }
+        // **A reference in a filter is judged by form**: a query has no store of its
+        // own to ask, and a handle of a kind nobody declared names nothing the
+        // read then finds.
         if let Some(subject) = &self.subject {
-            validate_subject(subject)?;
+            validate_form(subject)?;
         }
         if self.holding.iter().any(|held| held.key.trim().is_empty()) {
             return Err(MemoryError::InvalidQuery(
@@ -409,7 +412,7 @@ impl SearchQuery {
             Some(EdgeFilter {
                 shape: None,
                 object,
-            }) => validate_subject(object)?,
+            }) => validate_form(object)?,
             None => {}
         }
         Ok(())

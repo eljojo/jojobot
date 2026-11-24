@@ -10,11 +10,20 @@ use super::super::{CaptureRequest, Declined, Refusal, prepare};
 use super::{MergeRequest, prepare_merge};
 use crate::actor::Actor;
 use crate::log::claims::tests::{
-    apply, archived, body, claim, created, object, replay, under, write,
+    apply, archived, body, claim, created, declare_shipped_kinds, object, replay as replay_bare,
+    under, write,
 };
 use crate::log::claims::{ClaimBody, ClaimEvent, ObjectBody, State};
 use crate::memory::numbered::NUMBERS_BY;
 use crate::memory::{EntityId, FactId, MemoryError};
+
+/// A State built by hand from `events`, declaring the shipped kinds as a booted
+/// store's State does, because a handle is judged against the kinds the State holds.
+fn replay<'a>(events: impl IntoIterator<Item = &'a ClaimEvent>) -> State {
+    let mut state = replay_bare(events);
+    declare_shipped_kinds(&mut state);
+    state
+}
 
 fn handle(slug: &str) -> EntityId {
     EntityId(format!("thing:{slug}"))
@@ -365,7 +374,7 @@ fn a_number_taken_back_before_a_stamped_merge_stays_issued_on_the_survivor() {
     events.extend(holds("beta", NUMBERS_BY, "num", false));
     events.extend(holds("gamma", "num", "9", true));
     events.extend(holds("zeta", "num", "1", false));
-    let mut state = State::default();
+    let mut state = crate::log::claims::tests::shipped_state();
     let next = apply_stamped(&mut state, &events, 0);
     let plan = merging(&state).expect("the merge lands");
     apply_stamped(
@@ -430,7 +439,7 @@ fn a_placed_section_is_served_after_the_survivors_last_once_a_stamped_merge_has_
     events.extend(section("r-b1", "f1", "document:beta", "3"));
     events.extend(section("r-b2", "f2", "document:beta", "5"));
     events.extend(section("r-a1", "f1", "document:alpha", "4"));
-    let mut state = State::default();
+    let mut state = crate::log::claims::tests::shipped_state();
     let next = apply_stamped(&mut state, &events, 0);
     let plan = prepare_merge(
         &state,
@@ -522,7 +531,7 @@ fn a_placed_tick_names_the_new_id_of_its_entry_once_a_stamped_merge_has_landed()
     events.extend(tick("r-b2", "f2", "list:beta", "f1"));
     events.extend(entry("r-a1", "f1", "list:alpha", "4"));
     events.extend(tick("r-a2", "f2", "list:alpha", "f1"));
-    let mut state = State::default();
+    let mut state = crate::log::claims::tests::shipped_state();
     let next = apply_stamped(&mut state, &events, 0);
     let plan = prepare_merge(
         &state,
@@ -610,7 +619,7 @@ fn a_placed_chunk_continues_the_new_id_of_its_heading_once_a_stamped_merge_has_l
     events.extend(section("r-b2", "f2", "document:beta", "5", Some("f1")));
     events.extend(section("r-a1", "f1", "document:alpha", "4", None));
     events.extend(section("r-a2", "f2", "document:alpha", "6", Some("f1")));
-    let mut state = State::default();
+    let mut state = crate::log::claims::tests::shipped_state();
     let next = apply_stamped(&mut state, &events, 0);
     let plan = prepare_merge(
         &state,
@@ -741,7 +750,7 @@ fn a_merge_places_a_keys_writes_by_the_stamp_the_state_holds() {
         let mut events = [thing("alpha", None), thing("beta", None)].concat();
         events.extend(holds("alpha", "status", "done", false));
         events.extend(holds("beta", "status", "now", false));
-        let mut state = State::default();
+        let mut state = crate::log::claims::tests::shipped_state();
         for event in &events {
             let mut stamped = under(Some(Actor::Operator), None, event.clone());
             if let ClaimEvent::FieldWritten { subject, .. } = event {

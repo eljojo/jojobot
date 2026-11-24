@@ -140,6 +140,7 @@ async fn prepare_answers_as_the_fake_store_does_for_add_entity_and_capture() {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let fake = InMemoryMemory::seeded();
         let mut state = State::default();
+        crate::log::claims::tests::declare_shipped_kinds(&mut state);
         let mut created: Vec<&str> = Vec::new();
         let mut records = 0;
         for step in 0..30 {
@@ -259,6 +260,7 @@ async fn a_verb_capture_of_a_server_written_key_is_refused_alike_by_the_fake_and
 
     crate::memory::kinds::load_shipped();
     let mut state = State::default();
+    crate::log::claims::tests::declare_shipped_kinds(&mut state);
     for event in made("thing:alpha", "thing", None) {
         apply(&mut state, &event);
     }

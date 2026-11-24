@@ -183,7 +183,7 @@ pub fn prepare_rename(
     request
         .check_context(state, declared)
         .map_err(Declined::Refused)?;
-    memory::validate_write_subject(from).map_err(Declined::Refused)?;
+    memory::validate_write_subject_in(&state.kind_set(), from).map_err(Declined::Refused)?;
     let Some(object) = state.address_object(&from.0).cloned() else {
         // A spelling a thing gave up is told where the thing went; any other is
         // a name nothing holds.

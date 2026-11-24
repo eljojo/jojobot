@@ -382,8 +382,10 @@ impl Reads {
     }
 
     pub async fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        memory::validate_subject(thread)?;
-        self.at(|state| state.thought_writers(thread))
+        self.at(|state| {
+            memory::validate_subject_in(&state.kind_set(), thread)?;
+            Ok(state.thought_writers(thread))
+        })?
     }
 
     pub async fn ordered_first_k(
@@ -400,21 +402,23 @@ impl Reads {
     }
 
     pub async fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
-        memory::validate_subject(&source.home)?;
         self.at(|state| {
+            memory::validate_subject_in(&state.kind_set(), &source.home)?;
             let moved = moved_address_in(state, source)?;
             rendered_facts(state, state.built_on(moved.as_ref().unwrap_or(source)))
         })?
     }
 
     pub async fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        memory::validate_subject(target)?;
-        self.at(|state| rendered_facts(state, state.referring(target)))?
+        self.at(|state| {
+            memory::validate_subject_in(&state.kind_set(), target)?;
+            rendered_facts(state, state.referring(target))
+        })?
     }
 
     pub async fn children(&self, parent: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        memory::validate_subject(parent)?;
         self.at(|state| {
+            memory::validate_subject_in(&state.kind_set(), parent)?;
             let found = state
                 .resolved_entity(parent)
                 .ok_or_else(|| state.unknown_entity(parent))?;

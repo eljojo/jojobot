@@ -256,8 +256,9 @@ pub fn prepare_merge(
     request: &MergeRequest,
 ) -> Result<MergePlan, Declined> {
     let (folded, survivor) = (&request.folded, &request.survivor);
-    memory::validate_write_subject(folded).map_err(Declined::Refused)?;
-    memory::validate_write_subject(survivor).map_err(Declined::Refused)?;
+    let kinds = state.kind_set();
+    memory::validate_write_subject_in(&kinds, folded).map_err(Declined::Refused)?;
+    memory::validate_write_subject_in(&kinds, survivor).map_err(Declined::Refused)?;
     if folded == survivor {
         return Err(Declined::Refused(MemoryError::NothingToMerge {
             attempted: folded.to_string(),

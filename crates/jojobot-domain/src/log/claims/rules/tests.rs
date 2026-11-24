@@ -138,7 +138,9 @@ fn prepared(before: &[ClaimEvent], record: &str, at: &str) -> Vec<ClaimEvent> {
         },
     );
     request.draft.moment = Some(moment(at));
-    prepare(&replay(before), &[], &request).expect("the rule is admitted")
+    let mut state = replay(before);
+    super::super::tests::declare_shipped_kinds(&mut state);
+    prepare(&state, &[], &request).expect("the rule is admitted")
 }
 
 /// **A rule being prepared takes its moment when it is prepared**, so it is the

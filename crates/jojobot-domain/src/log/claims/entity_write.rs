@@ -166,11 +166,12 @@ fn locate<'a>(
 /// write.** A spelling with no known kind is left to the lookup: the store that
 /// declares the kind judged it before the decision, and a kind only the store
 /// holds is not the process's to refuse.
-fn unwritable(spelling: &str) -> Result<(), EntityRefusal> {
+fn unwritable(state: &State, spelling: &str) -> Result<(), EntityRefusal> {
     let id = EntityId(spelling.to_string());
-    match id.kind() {
-        Some(_) => memory::validate_write_subject(&id).map_err(EntityRefusal::Invalid),
-        None => Ok(()),
+    let kinds = state.kind_set();
+    match kinds.standing(id.kind_token()) {
+        Ok(()) => memory::validate_write_subject_in(&kinds, &id).map_err(EntityRefusal::Invalid),
+        Err(_) => Ok(()),
     }
 }
 
@@ -194,7 +195,7 @@ pub fn prepare_archive(
     request: &ArchiveRequest,
     at: Timestamp,
 ) -> Result<Vec<ClaimEvent>, EntityRefusal> {
-    unwritable(&request.handle)?;
+    unwritable(state, &request.handle)?;
     memory::validate_field("reason", &request.reason).map_err(EntityRefusal::Invalid)?;
     let found = locate(state, &request.handle, true)?;
     held_by_another_app(&found, &request.actor)?;
@@ -220,7 +221,7 @@ pub fn prepare_restore(
     handle: &str,
     actor: &Actor,
 ) -> Result<(Vec<ClaimEvent>, Archived), EntityRefusal> {
-    unwritable(handle)?;
+    unwritable(state, handle)?;
     let found = locate(state, handle, true)?;
     held_by_another_app(&found, actor)?;
     if !found.body.archived {
@@ -254,7 +255,7 @@ pub fn prepare_update_entity(
     patch: &memory::EntityPatch,
     actor: &Actor,
 ) -> Result<(Vec<ClaimEvent>, memory::Entity), EntityRefusal> {
-    unwritable(handle)?;
+    unwritable(state, handle)?;
     let found = match locate(state, handle, true) {
         Err(EntityRefusal::Supplied(supplied)) => {
             // A record the build supplies is no stored thing, and it offers no near
@@ -527,7 +528,7 @@ pub fn prepare_set_prose(
     state: &State,
     request: &ProseRequest,
 ) -> Result<(Vec<ClaimEvent>, String), EntityRefusal> {
-    unwritable(&request.handle)?;
+    unwritable(state, &request.handle)?;
     memory::validate_prose(&request.prose).map_err(EntityRefusal::Invalid)?;
     let found = match locate(state, &request.handle, false) {
         // A record the build supplies holds the operator's page on its supply

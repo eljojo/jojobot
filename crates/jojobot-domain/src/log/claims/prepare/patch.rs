@@ -211,7 +211,7 @@ pub(super) fn prepare_patch_by(
     // claim's pointers are.
     let edge = match &patch.edge {
         Some(edge) => {
-            memory::validate_edge(edge).map_err(Refusal::Invalid)?;
+            memory::validate_edge_in(&state.kind_set(), edge).map_err(Refusal::Invalid)?;
             // The object may be named by a number held under a collection.
             let object = state
                 .resolved_entity(&edge.object)

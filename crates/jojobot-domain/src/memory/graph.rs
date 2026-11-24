@@ -25,7 +25,7 @@ use super::filter::{Filter, Order, Ordered, Test};
 
 use super::{
     Edge, EdgeShape, Entity, EntityId, EntityKind, Fact, FactAddress, FactId, FactStatus,
-    FormerHandle, MemoryError, guard, mention, search::DocScan, types, validate_subject,
+    FormerHandle, MemoryError, guard, mention, search::DocScan, types, validate_form,
 };
 use crate::log::claims::Reads;
 
@@ -988,8 +988,9 @@ impl GraphQuery {
                     .into(),
             ));
         }
+        // A subject is judged by form: a query has no store of its own to ask.
         if let Some(subject) = &select.subject {
-            validate_subject(subject)?;
+            validate_form(subject)?;
         }
         // **A type a read carries is never judged here**, for the reason
         // `search` does not: the declaring path judges a declaration, and a type

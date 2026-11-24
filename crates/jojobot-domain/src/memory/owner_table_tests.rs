@@ -432,6 +432,48 @@ fn an_address_parses_by_its_form_and_the_kind_is_the_stores_to_judge() {
     }
 }
 
+/// **A query judges the handles it names by form, and a write judges them by the
+/// kinds of its store.** The process loaded only the shipped kinds, so `zebra` is
+/// declared nowhere here: a search for that subject and an edge object of that
+/// kind pass the form check that a read or a parse takes, and the store's own set
+/// refuses the edge a write would store.
+#[test]
+fn a_query_judges_a_handle_by_form_and_a_write_by_the_kinds_of_its_store() {
+    kinds::load_shipped();
+    let query = search::SearchQuery {
+        subject: Some(who("zebra:keeper")),
+        ..Default::default()
+    };
+    assert!(
+        query.validate().is_ok(),
+        "a well-formed subject of any kind"
+    );
+    let no_form = search::SearchQuery {
+        subject: Some(who("keeper")),
+        ..Default::default()
+    };
+    assert!(matches!(
+        no_form.validate(),
+        Err(MemoryError::InvalidSubject(_))
+    ));
+    let edge = Edge::new(EdgeShape::Connection, who("zebra:keeper"));
+    assert!(validate_edge(&edge).is_ok(), "by form");
+    assert!(
+        matches!(
+            validate_edge_in(&kinds::KindSet::shipped(), &edge),
+            Err(MemoryError::InvalidSubject(_))
+        ),
+        "a store that does not declare zebra refuses the edge a write would store"
+    );
+    let declared = kinds::KindSet::new(vec![("zebra".to_string(), types::Origin::Declared)]);
+    assert!(validate_edge_in(&declared, &edge).is_ok());
+}
+
+/// A claim judged against a store that declares the shipped kinds.
+fn validate_new_fact(fact: &NewFact) -> Result<(), MemoryError> {
+    super::validate_new_fact_in(&kinds::KindSet::shipped(), fact)
+}
+
 /// An entity judged against a store that declares the shipped kinds.
 fn validate_entity(
     id: &EntityId,

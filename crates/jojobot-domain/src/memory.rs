@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 mod validation;
 pub use validation::{validate_form, validate_new_handle, validate_shape};
 mod typed_guard;
-pub use typed_guard::{guard_fit, validate_edge, validate_resolved_edge};
+pub use typed_guard::{guard_fit, validate_edge, validate_edge_in, validate_resolved_edge};
 
 pub mod authorship;
 pub(crate) mod bookkeeping;
@@ -2056,19 +2056,15 @@ pub fn validate_cleared_fields(cleared: &[String]) -> Result<(), MemoryError> {
 /// store's capture, by the creation that writes its own first claim, and by the
 /// check of a batch's items, so an item is refused for the same reasons a single
 /// claim is.
-pub fn validate_new_fact(fact: &NewFact) -> Result<(), MemoryError> {
-    validate_new_fact_with(fact, validate_write_subject)
-}
-
-/// [`validate_new_fact`], with the subject's kind asked of one store's own set.
+///
+/// The kinds of the claim's subject and of its edge's object are asked of one
+/// store's own set.
 pub fn validate_new_fact_in(kinds: &kinds::KindSet, fact: &NewFact) -> Result<(), MemoryError> {
-    validate_new_fact_with(fact, |subject| validate_write_subject_in(kinds, subject))
+    validate_new_fact_with(fact, kinds)
 }
 
-fn validate_new_fact_with(
-    fact: &NewFact,
-    subject_check: impl FnOnce(&EntityId) -> Result<(), MemoryError>,
-) -> Result<(), MemoryError> {
+fn validate_new_fact_with(fact: &NewFact, kinds: &kinds::KindSet) -> Result<(), MemoryError> {
+    let subject_check = |subject: &EntityId| validate_write_subject_in(kinds, subject);
     if !fact.also_written.is_empty() {
         return Err(MemoryError::InvalidFact(
             "records written in the same act belong to the creation of a thing; no other \
@@ -2079,7 +2075,7 @@ fn validate_new_fact_with(
     subject_check(&fact.subject)?;
     validate_content(&fact.content)?;
     if let Some(edge) = &fact.edge {
-        validate_edge(edge)?;
+        validate_edge_in(kinds, edge)?;
     }
     validate_happened_span(fact.happened_at, fact.happened_through)?;
     validate_fields(&fact.fields)?;
@@ -7303,7 +7299,10 @@ pub trait Memory: Send + Sync {
     /// through the thing's rename history, with [`resolve_handle`], before the
     /// pointers are compared.
     async fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
-        validate_subject(&source.home)?;
+        validate_subject_in(
+            &kinds::KindSet::new(self.declared_kinds().await?),
+            &source.home,
+        )?;
         let known = self.list_entities(None).await?;
         let former = self.former_handles().await?;
         let source = resolve_handle(&source.home, &known, &former)
@@ -7329,7 +7328,7 @@ pub trait Memory: Send + Sync {
     /// Defaulted off [`list_entities`](Memory::list_entities) and
     /// [`recall`](Memory::recall), like [`built_on`](Memory::built_on).
     async fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        validate_subject(thread)?;
+        validate_subject_in(&kinds::KindSet::new(self.declared_kinds().await?), thread)?;
         let mut claims = Vec::new();
         for bot in self.list_entities(Some(EntityKind::BOT)).await? {
             claims.extend(self.recall(&bot.id).await?);
@@ -7398,7 +7397,7 @@ pub trait Memory: Send + Sync {
     /// adapter that can find the holders without reading every entity
     /// overrides it, and one that cannot is still correct.
     async fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        validate_subject(target)?;
+        validate_subject_in(&kinds::KindSet::new(self.declared_kinds().await?), target)?;
         let mut pointing = Vec::new();
         for entity in self.list_entities(None).await? {
             for fact in self.recall(&entity.id).await? {
@@ -7436,7 +7435,7 @@ pub trait Memory: Send + Sync {
     /// [`scan_entity`](Memory::scan_entity): an adapter that can do better
     /// overrides it, and one that can't is still correct.
     async fn children(&self, parent: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        validate_subject(parent)?;
+        validate_subject_in(&kinds::KindSet::new(self.declared_kinds().await?), parent)?;
         let all = self.list_entities(None).await?;
         // **Three tiers (decision log 272), the same ones `graph::walk`
         // answers with**: a current handle names the parent directly, a

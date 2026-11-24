@@ -14,8 +14,22 @@ pub fn guard_fit(
 /// Validate an edge before it is written: the object's id grammar, then the
 /// shape's kind rule. Both adapters call this, so neither can store an edge the
 /// other would refuse.
+///
+/// **The object is judged by form**, for a caller with no store to ask: a parse
+/// of a request, a filter of a read. A write asks the kinds of its own store
+/// through [`validate_edge_in`].
 pub fn validate_edge(edge: &Edge) -> Result<(), MemoryError> {
-    validate_subject(&edge.object)?;
+    validate_form(&edge.object)?;
+    edge_kind_rule(edge)
+}
+
+/// [`validate_edge`], with the object's kind asked of one store's own set.
+pub fn validate_edge_in(kinds: &kinds::KindSet, edge: &Edge) -> Result<(), MemoryError> {
+    validate_subject_in(kinds, &edge.object)?;
+    edge_kind_rule(edge)
+}
+
+fn edge_kind_rule(edge: &Edge) -> Result<(), MemoryError> {
     if numbered::numbered_handle(&edge.object).is_some() {
         return Ok(());
     }

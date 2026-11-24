@@ -4757,7 +4757,7 @@ impl Memory for InMemoryMemory {
         // entity-touching write and faces the guard — same check, same order:
         // screened before anything is rewritten.
         if let Some(edge) = &patch.edge {
-            validate_edge(edge)?;
+            validate_edge_in(&self.own_kinds(), edge)?;
             if let Decision::Block(candidates) = self.decide_edge(edge, &self.known())? {
                 return Ok(Guarded::Blocked {
                     attempted: edge.object.clone(),

@@ -1799,7 +1799,11 @@ impl Jojobot {
         // **A check ends here**: every guard above has judged this claim, and
         // nothing has been written.
         if mode.check_only {
-            if let Err(refused) = jojobot_domain::memory::validate_new_fact(&new) {
+            let kinds = match self.reads.kind_set().await {
+                Ok(kinds) => kinds,
+                Err(refused) => return memory_declined("capture", refused).map(Err),
+            };
+            if let Err(refused) = jojobot_domain::memory::validate_new_fact_in(&kinds, &new) {
                 return memory_declined("capture", refused).map(Err);
             }
             if mode.prepared.is_none() {

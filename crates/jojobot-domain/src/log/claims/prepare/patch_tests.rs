@@ -43,7 +43,9 @@ fn world() -> State {
         },
     ));
     events.push(write("r3", "thing:alpha", "size", 1, "small"));
-    replay(&events)
+    let mut state = replay(&events);
+    super::super::tests::declare_shipped_kinds(&mut state);
+    state
 }
 
 fn request(address: &str, patch: FactPatch) -> PatchRequest {

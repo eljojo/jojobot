@@ -248,7 +248,8 @@ pub type Admitted = Vec<ClaimEvent>;
 /// handle. A declared reference key also takes the badge of a thing. Words that
 /// name nothing are kept as written.
 fn marked_value(state: &State, value: &str, reference: bool) -> String {
-    if !reference && memory::handles_in_value(&state.kind_set(), value).is_empty() {
+    let kinds = state.kind_set();
+    if !reference && memory::handles_in_value(&kinds, value).is_empty() {
         return value.to_string();
     }
     value
@@ -256,7 +257,8 @@ fn marked_value(state: &State, value: &str, reference: bool) -> String {
         .map(|item| {
             let item = item.trim();
             let names_a_thing =
-                memory::validate_subject(&memory::EntityId(item.to_string())).is_ok() || reference;
+                memory::validate_subject_in(&kinds, &memory::EntityId(item.to_string())).is_ok()
+                    || reference;
             match object_named(state, item) {
                 Some(object) if names_a_thing => memory::marked_stored_handle(&object.0),
                 _ => item.to_string(),
@@ -447,16 +449,20 @@ pub fn prepare(
     // cannot be written.
     let subject_spelling = EntityId(request.subject.clone());
     if subject_spelling.kind().is_some() {
-        memory::validate_write_subject(&subject_spelling).map_err(Refusal::Invalid)?;
+        memory::validate_write_subject_in(&state.kind_set(), &subject_spelling)
+            .map_err(Refusal::Invalid)?;
     }
     memory::validate_content(&request.draft.content).map_err(Refusal::Invalid)?;
     // The edge's spelling: its grammar and the kind its shape asks for, before
     // anything is looked up, as both stores read a new fact.
     if let Some((shape, object)) = &request.edge {
-        memory::validate_edge(&Edge {
-            shape: *shape,
-            object: EntityId(object.clone()),
-        })
+        memory::validate_edge_in(
+            &state.kind_set(),
+            &Edge {
+                shape: *shape,
+                object: EntityId(object.clone()),
+            },
+        )
         .map_err(Refusal::Invalid)?;
     }
     memory::validate_happened_span(request.draft.happened_at, request.draft.happened_through)
