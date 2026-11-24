@@ -463,7 +463,24 @@ impl Folded {
             self.writer
                 .publish(crate::writer::publish::Change::Began(began));
         }
+        self.load_owed_leases().await?;
         crate::writer::recovery::guarded(&self.writer, "memory", write, || self.fill()).await
+    }
+
+    /// **A write decides over the State, so the renewals it is owed are in it first.**
+    /// A renewal whose read of the home failed left the State at the moment of the
+    /// claim, and a rival's claim decided on that would take a live role. Boxed so the
+    /// load adds no size to the future of every write that calls [`Self::scoped`].
+    fn load_owed_leases(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), MemoryError>> + Send + '_>>
+    {
+        Box::pin(async move {
+            if self.leases_stale.load(Ordering::SeqCst) {
+                self.load_leases_in_the_job().await?;
+            }
+            Ok(())
+        })
     }
 
     /// **Where an address went when its thing was merged away**, followed through a

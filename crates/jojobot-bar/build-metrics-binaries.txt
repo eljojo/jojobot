@@ -72,6 +72,7 @@ test-dolt_id_case
 test-dolt_import_production_shapes
 test-dolt_import_rows
 test-dolt_kinds_per_store
+test-dolt_lease_freshness
 test-dolt_links_by_mark
 test-dolt_lock_wait_names_the_writer
 test-dolt_merge_versions
