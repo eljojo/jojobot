@@ -454,7 +454,11 @@ impl DoltMemory {
         &self,
         keys: &BTreeSet<&str>,
     ) -> Result<Vec<Numbered>, MemoryError> {
-        let seam = self.claims_seam()?;
+        // A bare store runs no writer job and holds no State: no collection is
+        // known to number by anything, and a row it writes emits no event.
+        let Ok(seam) = self.claims_seam() else {
+            return Ok(Vec::new());
+        };
         seam.read_claims(|state| {
             let all = state.listing();
             let mut found = Vec::new();
@@ -480,6 +484,9 @@ impl DoltMemory {
         declaring: &DeclaredType,
         before: Vec<Numbered>,
     ) -> Result<(), MemoryError> {
+        if before.is_empty() {
+            return Ok(());
+        }
         let seam = self.claims_seam()?;
         for scope in before {
             // The collection as it reads under the declaration being made: the type
