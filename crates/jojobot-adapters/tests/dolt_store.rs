@@ -1127,29 +1127,20 @@ async fn a_refused_write_is_not_reported_as_an_unreachable_store() {
         .into_folded();
 
     let first = EntityId("thing:contract-links-duplicate".into());
-    let second = EntityId("thing:contract-links-survivor".into());
-    for (id, name) in [(&first, "First"), (&second, "Second")] {
-        memory
-            .add_entity(NewEntity::new(id.clone(), name, "contract-fixture"))
-            .await
-            .expect("add_entity ok")
-            .written()
-            .expect("nothing collides with it");
-    }
+    let renamed = EntityId("thing:contract-links-survivor".into());
     memory
-        .capture(NewFact::about(
-            first.clone(),
-            "the same words",
-            date(2026, 8, 1),
-        ))
+        .add_entity(NewEntity::new(first.clone(), "First", "contract-fixture"))
         .await
-        .expect("capture ok")
+        .expect("add_entity ok")
         .written()
-        .expect("the first telling lands");
+        .expect("nothing collides with it");
     // A rule the store enforces that no write of this build breaks on its own: the
-    // log refuses the next batch as a key held twice.
+    // entity row a rename rewrites is refused as a key held twice. A rename writes
+    // that row in its own transaction, so the refusal reaches the write as the
+    // database's own answer. (The log commit wraps its failures in the ledger's
+    // words, so a refusal injected there says nothing about this classification.)
     sqlx::raw_sql(
-        "CREATE TRIGGER refuse_the_second_telling BEFORE INSERT ON event_log FOR EACH ROW \
+        "CREATE TRIGGER refuse_the_second_telling BEFORE UPDATE ON entity FOR EACH ROW \
          BEGIN SIGNAL SQLSTATE '23000' SET MYSQL_ERRNO = 1062, \
          MESSAGE_TEXT = 'the case holds this key twice'; END",
     )
@@ -1158,11 +1149,14 @@ async fn a_refused_write_is_not_reported_as_an_unreachable_store() {
     .expect("the store takes a trigger");
 
     let refused = memory
-        .capture(NewFact::about(
-            second.clone(),
-            "the same words",
+        .rename_entity(
+            &first,
+            &renamed,
+            None,
             date(2026, 8, 2),
-        ))
+            jojobot_domain::memory::Override::new(None, None),
+            None,
+        )
         .await;
     match &refused {
         Err(MemoryError::Store(said)) => {
@@ -8291,10 +8285,21 @@ async fn a_restore_whose_history_claim_fails_leaves_the_entity_archived() {
     };
     assert!(archived(&memory).await, "the entity is archived");
 
-    // The store refuses the history claim's rows, after the restore's are written.
+    // The store takes as many log batches as the budget holds and refuses the next. The
+    // budget is nothing, so the restore and its claim fail together.
+    sqlx::raw_sql("CREATE TABLE case_budget (n INT NOT NULL)")
+        .execute(&pool)
+        .await
+        .expect("the budget table is made");
+    sqlx::raw_sql("INSERT INTO case_budget VALUES (0)")
+        .execute(&pool)
+        .await
+        .expect("the budget is set");
     sqlx::raw_sql(
         "CREATE TRIGGER refuse_the_history_claim BEFORE INSERT ON event_log FOR EACH ROW \
-         BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'the case refuses this batch'; END",
+         BEGIN IF (SELECT n FROM case_budget) = 0 THEN \
+         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'the case refuses this batch'; \
+         END IF; UPDATE case_budget SET n = n - 1; END",
     )
     .execute(&pool)
     .await
@@ -8314,10 +8319,13 @@ async fn a_restore_whose_history_claim_fails_leaves_the_entity_archived() {
         "no claim was written"
     );
 
-    sqlx::raw_sql("DROP TRIGGER refuse_the_history_claim")
+    // **Paired**: the budget holds one batch. A restore that commits its events and its
+    // claim as one batch lands; one that commits them as two is refused at the second,
+    // and its first has landed alone.
+    sqlx::raw_sql("UPDATE case_budget SET n = 1")
         .execute(&pool)
         .await
-        .expect("the trigger goes");
+        .expect("the budget is set");
     let (entity, was, claim) = memory
         .restore_entity(&milhouse, Some(&history), None)
         .await
@@ -8407,17 +8415,28 @@ async fn a_rename_whose_reason_claim_fails_leaves_the_entity_at_its_old_handle()
     };
     let token = guard::override_token(&attempted, &candidates);
 
-    // The store refuses the reason claim's rows, after the rename's are written.
+    // The store takes as many log batches as the budget holds and refuses the next. The
+    // budget is nothing, so the rename and its claim fail together.
+    sqlx::raw_sql("CREATE TABLE case_budget (n INT NOT NULL)")
+        .execute(&pool)
+        .await
+        .expect("the budget table is made");
+    sqlx::raw_sql("INSERT INTO case_budget VALUES (0)")
+        .execute(&pool)
+        .await
+        .expect("the budget is set");
     sqlx::raw_sql(
         "CREATE TRIGGER refuse_the_reason_claim BEFORE INSERT ON event_log FOR EACH ROW \
-         BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'the case refuses this batch'; END",
+         BEGIN IF (SELECT n FROM case_budget) = 0 THEN \
+         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'the case refuses this batch'; \
+         END IF; UPDATE case_budget SET n = n - 1; END",
     )
     .execute(&pool)
     .await
     .expect("the trigger is made");
     let failed = rename(&memory, Some(token.clone())).await;
     // The server's own words never cross, so the refusal reads as a store error; the
-    // paired call below, with the trigger gone, shows the trigger was the cause.
+    // paired call below, with a budget of one batch, shows the budget was the cause.
     assert!(
         matches!(&failed, Err(jojobot_domain::memory::MemoryError::Store(_))),
         "the store's refusal failed the rename: {failed:?}"
@@ -8436,10 +8455,13 @@ async fn a_rename_whose_reason_claim_fails_leaves_the_entity_at_its_old_handle()
         "no claim was written"
     );
 
-    sqlx::raw_sql("DROP TRIGGER refuse_the_reason_claim")
+    // **Paired**: the budget holds one batch. A rename that commits its events and its
+    // claim as one batch lands; one that commits them as two is refused at the second,
+    // and its first has landed alone.
+    sqlx::raw_sql("UPDATE case_budget SET n = 1")
         .execute(&pool)
         .await
-        .expect("the trigger goes");
+        .expect("the budget is set");
     rename(&memory, Some(token))
         .await
         .expect("the rename answers")
