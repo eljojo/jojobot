@@ -103,8 +103,8 @@ fn descendants_of(pid: u32) -> Vec<u32> {
 /// process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Projection {
-    /// The fold's full read of memory: every thing, claim and history.
-    MemoryImage,
+    /// Everything the boot does before the fold's fill ends: the start-up, the store coming up and the claims State built from the log.
+    StartUpAndState,
     /// The search index over that memory.
     MemorySearch,
     /// The image of every run.
@@ -126,7 +126,7 @@ enum Projection {
 
 impl Projection {
     const ALL: [Projection; 9] = [
-        Projection::MemoryImage,
+        Projection::StartUpAndState,
         Projection::MemorySearch,
         Projection::RunImage,
         Projection::MailImage,
@@ -142,7 +142,7 @@ impl Projection {
             // The first reading is the process at its spawn, so this step holds all
             // that the boot does before the fold's fill ends: the start-up, the store
             // coming up and the repairs of stored rows, with the fill itself.
-            Projection::MemoryImage => "the start-up and the image of memory",
+            Projection::StartUpAndState => "the start-up and the claims State",
             Projection::MemorySearch => "the search index over memory",
             Projection::RunImage => "the image of runs",
             Projection::MailImage => "the image of mail",
@@ -161,7 +161,7 @@ impl Projection {
 const ENDINGS: [(&str, Projection); 9] = [
     (
         "fold: the claims State answers every memory read",
-        Projection::MemoryImage,
+        Projection::StartUpAndState,
     ),
     (
         "search: index built from a full scan",
@@ -1284,14 +1284,14 @@ fn per_thing_line(steps: &[Growth], claims: i64, counts: &Counts, imported: bool
     let claims = claims as u64;
     format!(
         "memory-report per thing held at the first boot (claims {claims}; things {:?}, runs \
-         {:?}, messages {:?}, import events {:?}): the start-up and the image of memory {} per \
+         {:?}, messages {:?}, import events {:?}): the start-up and the claims State {} per \
          claim; memory search {} per claim; run image {} per run; mail image {} per message; \
          claims import {}",
         counts.things,
         counts.runs,
         counts.messages,
         counts.events,
-        per(held(Projection::MemoryImage), Some(claims)),
+        per(held(Projection::StartUpAndState), Some(claims)),
         per(held(Projection::MemorySearch), Some(claims)),
         per(held(Projection::RunImage), counts.runs),
         per(held(Projection::MailImage), counts.messages),
@@ -1653,7 +1653,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         (
             "2026-11-10T20:00:01.100Z  INFO jojobot::wiring: fold: the claims State answers every \
              memory read things=3208 elapsed_ms=900",
-            Some(Projection::MemoryImage),
+            Some(Projection::StartUpAndState),
         ),
         (
             "2026-11-10T20:00:02.100Z  INFO jojobot::wiring: search: index built from a full \
@@ -1807,7 +1807,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         assert!(boot_imported(&imported));
         assert_eq!(
             missing_projections(&already, &without_import[1..]),
-            [Projection::MemoryImage.label()],
+            [Projection::StartUpAndState.label()],
             "a projection every boot builds is still named when it is missing"
         );
     }
@@ -1879,7 +1879,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
     fn memory_report_tables_the_warm_boot_phases_to_the_first_answer() {
         let steps = [
             Growth {
-                projection: Projection::MemoryImage,
+                projection: Projection::StartUpAndState,
                 kib: 0,
                 resident_after: 0,
                 at: Duration::from_millis(2_000),
@@ -1901,7 +1901,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             lines,
             [
                 "memory-report warm boot phase: the spawn took 300 ms, ended at 300 ms",
-                "memory-report warm boot phase: the start-up and the image of memory took 2000 \
+                "memory-report warm boot phase: the start-up and the claims State took 2000 \
                  ms, ended at 2300 ms",
                 "memory-report warm boot phase: the search index over memory took 600 ms, ended \
                  at 2900 ms",
@@ -2016,7 +2016,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
     #[test]
     fn memory_report_gives_an_import_that_did_not_run_no_bytes_per_claim() {
         let steps = vec![
-            grown(Projection::MemoryImage, 1000),
+            grown(Projection::StartUpAndState, 1000),
             grown(Projection::ClaimsImport, 2500),
         ];
         let counts = Counts {
@@ -2203,7 +2203,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         let readings = [
             at(0, 100, None),
             at(1, 100, None),
-            at(2, 400, Some(Projection::MemoryImage)),
+            at(2, 400, Some(Projection::StartUpAndState)),
             at(3, 380, None),
             // A projection after a step that gave memory back reads as a loss.
             at(4, 350, Some(Projection::MemorySearch)),
@@ -2213,7 +2213,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             growth(&readings),
             [
                 Growth {
-                    projection: Projection::MemoryImage,
+                    projection: Projection::StartUpAndState,
                     kib: 300,
                     resident_after: 400,
                     at: Duration::from_secs(2),
