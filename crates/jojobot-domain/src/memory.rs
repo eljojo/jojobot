@@ -40,6 +40,7 @@ mod field_writes;
 pub mod filter;
 pub use field_writes::{FieldWrite, KeyTrails, RecordFieldWrite};
 pub mod completion;
+pub mod dependencies;
 pub mod graph;
 pub mod guard;
 pub use guard::Override;
