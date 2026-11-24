@@ -296,14 +296,15 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
 /// after each kind of claim write on a subject that names it.** The writes: a capture,
 /// an edit that moves the claim off the name, an edit that puts it back, an archive,
 /// and a retraction. The two lists are compared as they come, unsorted: the order
-/// is the domain's (`referring_holder_order`), and both obey it.
+/// is the domain's (`referring_holder_order`), and both obey it. Each claim is
+/// compared whole, so a stale field fails as a wrong id does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim_write() {
     let scratch = Scratch::new("write-cost-differential");
     let mut store = Dolt::start(&scratch.0, free_port())
         .await
         .expect("the store comes up");
-    let (bare, _pool) = store_of(&store, "writecostdiff").await;
+    let (bare, pool) = store_of(&store, "writecostdiff").await;
     let owner = EntityId("bot:assistant".into());
     let other = EntityId("bot:delta".into());
     let subject = EntityId("work:write-cost-subject".into());
@@ -331,11 +332,7 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     let held = async |when: &str| {
         for name in [&owner, &other] {
             let patched = folded.referring_to(name).await.expect("the fold answers");
-            let mut listed: Vec<(String, String)> = patched
-                .iter()
-                .map(|fact| (fact.home.to_string(), fact.id.to_string()))
-                .collect();
-            let mut asked: Vec<(String, String)> = Vec::new();
+            let mut asked: Vec<jojobot_domain::memory::Fact> = Vec::new();
             for thing in [&owner, &other, &subject, &sibling] {
                 for fact in folded
                     .reads()
@@ -344,14 +341,33 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
                     .expect("the State answers")
                 {
                     if fact.fields.get("owner").map(String::as_str) == Some(name.as_str()) {
-                        asked.push((fact.home.to_string(), fact.id.to_string()));
+                        asked.push(fact);
                     }
                 }
             }
-            listed.sort();
-            asked.sort();
+            // The domain's order: holders ascending by the key their records are filed
+            // under, which is a badge once a thing has one and not its handle, and each
+            // holder's claims as it serves them. The sort is stable, so the order within a
+            // holder is kept.
+            let mut filed_under = std::collections::BTreeMap::new();
+            for fact in &asked {
+                let key: String =
+                    sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
+                        .bind(fact.home.as_str())
+                        .fetch_one(&pool)
+                        .await
+                        .expect("the holder is stored");
+                filed_under.insert(fact.home.to_string(), key);
+            }
+            asked.sort_by(|a, b| {
+                jojobot_domain::memory::referring_holder_order(
+                    &filed_under[a.home.as_str()],
+                    &filed_under[b.home.as_str()],
+                )
+            });
             assert_eq!(
-                listed, asked,
+                format!("{patched:?}"),
+                format!("{asked:?}"),
                 "{when}: who points at {name} differs between the fold and a full ask"
             );
         }
