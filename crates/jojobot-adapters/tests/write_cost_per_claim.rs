@@ -345,10 +345,10 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
                     }
                 }
             }
-            // The domain's order: holders ascending by the key their records are filed
-            // under, which is a badge once a thing has one and not its handle, and each
-            // holder's claims as it serves them. The sort is stable, so the order within a
-            // holder is kept.
+            // The domain's order, written here and not taken from the domain: holders
+            // ascending by the key their records are filed under, which is a badge once a
+            // thing has one and not its handle, and each holder's claims as it serves them.
+            // The sort is stable, so the order within a holder is kept.
             let mut filed_under = std::collections::BTreeMap::new();
             for fact in &asked {
                 let key: String =
@@ -359,12 +359,7 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
                         .expect("the holder is stored");
                 filed_under.insert(fact.home.to_string(), key);
             }
-            asked.sort_by(|a, b| {
-                jojobot_domain::memory::referring_holder_order(
-                    &filed_under[a.home.as_str()],
-                    &filed_under[b.home.as_str()],
-                )
-            });
+            asked.sort_by(|a, b| filed_under[a.home.as_str()].cmp(&filed_under[b.home.as_str()]));
             assert_eq!(
                 format!("{patched:?}"),
                 format!("{asked:?}"),
