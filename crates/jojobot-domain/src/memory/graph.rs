@@ -4147,6 +4147,21 @@ async fn read_doc(
     } else {
         String::new()
     };
+    // **Who needs this thing is read, never stored**: the things whose `depends_on`
+    // holds it now, from the State's links. A thing nothing needs carries no key.
+    if !fields.contains_key(super::readiness::NEEDED_BY) {
+        let needing = store.needed_by(&entity.id).await?;
+        if !needing.is_empty() {
+            fields.insert(
+                super::readiness::NEEDED_BY.to_string(),
+                needing
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+        }
+    }
     for key in masked.get(&entity.id).into_iter().flatten() {
         fields.remove(key);
         field_links.remove(key);

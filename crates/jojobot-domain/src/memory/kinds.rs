@@ -266,7 +266,7 @@ pub fn keys_of(token: &str) -> Vec<super::types::Field> {
             status_key(),
             Field::new("owner", ValueType::Reference),
             Field::pointing_at_any("waiting_on", &[EntityKind::BOT, EntityKind::PERSON]),
-            Field::listing("depends_on", ValueType::Reference),
+            needs_key(),
             Field::new("commit", ValueType::Text),
             Field::new("verified_by", ValueType::Text),
         ],
@@ -280,7 +280,11 @@ pub fn keys_of(token: &str) -> Vec<super::types::Field> {
         // held to that list on every write that sets its status, and the order
         // is the one a reader walks. A project that lists none holds its work to
         // the shipped five in their shipped order.
-        "project" => vec![status_key(), Field::listing(COLUMNS, ValueType::Text)],
+        "project" => vec![
+            status_key(),
+            Field::listing(COLUMNS, ValueType::Text),
+            needs_key(),
+        ],
         // **A thing somebody has to do by a day.** The keys are what the
         // owed-and-late read asks of it and what a question about it needs, and
         // nothing that describes. **One key is required: the day.** A promise
@@ -299,6 +303,7 @@ pub fn keys_of(token: &str) -> Vec<super::types::Field> {
                 crate::attention::ENDED,
                 crate::attention::PromiseEnd::ALL.map(crate::attention::PromiseEnd::as_token),
             ),
+            needs_key(),
         ],
         // **Who a bot reports to**, the handle of its manager. A handle held in
         // a field is a link whatever the key is called; declaring the key is
@@ -490,6 +495,15 @@ pub fn columns_of(fields: &std::collections::BTreeMap<String, String>) -> Option
         .map(str::to_string)
         .collect();
     (!items.is_empty()).then_some(items)
+}
+
+/// **The key a kind that can be finished declares so it can need another thing**
+/// (rule 768): the things it needs finished first, a list of references, never
+/// required. One definition for work, project and promise, the three kinds that
+/// have an end state. A kind that names no key of its own stays keyless: giving
+/// it one would make it a shipped type and refuse a caller's type named after it.
+fn needs_key() -> super::types::Field {
+    super::types::Field::listing("depends_on", super::types::ValueType::Reference)
 }
 
 /// **The `status` key both work-shaped kinds declare**, built once so the two
@@ -1198,12 +1212,40 @@ mod tests {
         let project = keys_of("project");
         assert_eq!(
             project.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(),
-            ["status", "columns"],
-            "a project gets the status and its columns: {project:?}",
+            ["status", "columns", "depends_on"],
+            "a project gets the status, its columns and the need work shares: {project:?}",
         );
         assert!(
             project[1].list,
             "the columns are an ordered list: {project:?}"
+        );
+    }
+
+    /// **Work, project and promise can need another thing, and no other kind
+    /// can.** The key is one definition (a list of references, never required),
+    /// and its spelling is pinned as a literal: it is stored in a fields bag and
+    /// nothing outside this process declares it. A kind that names no key stays
+    /// keyless, because a kind that names keys is held as a shipped type and a
+    /// caller's type named after it is refused.
+    #[test]
+    fn only_the_kinds_with_an_end_state_declare_depends_on() {
+        use super::super::types::ValueType;
+        for kind in SHIPPED {
+            let needs: Vec<_> = keys_of(kind)
+                .into_iter()
+                .filter(|field| field.key == "depends_on")
+                .collect();
+            if ["work", "project", "promise"].contains(&kind) {
+                assert_eq!(needs.len(), 1, "{kind} declares depends_on once");
+                assert_eq!(needs[0].holds, ValueType::Reference, "{kind}: {needs:?}");
+                assert!(needs[0].list && !needs[0].required, "{kind}: {needs:?}");
+            } else {
+                assert!(needs.is_empty(), "{kind} stays without a need: {needs:?}");
+            }
+        }
+        assert!(
+            keys_of("place").is_empty(),
+            "place names no key, so a caller's type named place gates nothing"
         );
     }
 }

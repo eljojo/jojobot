@@ -1390,7 +1390,11 @@ fn links_are_read_under_one_key_both_ways() {
     let mut cleared = events;
     cleared.push(clear("r1", "o0", "needs", 3));
     let cleared = state(&cleared);
-    assert!(cleared.links_from_key(&object("o0"), &key("needs")).is_empty());
+    assert!(
+        cleared
+            .links_from_key(&object("o0"), &key("needs"))
+            .is_empty()
+    );
     assert_eq!(
         cleared.links_from_key(&object("o0"), &key("owner")),
         BTreeSet::from([object("o1")])

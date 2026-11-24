@@ -6267,7 +6267,7 @@ async fn one_update_moves_a_value_from_one_key_to_another() {
         &jojobot,
         CaptureArgs {
             sets: Some(
-                [("needed_by".to_string(), "2026-11-03".to_string())]
+                [("needed_on".to_string(), "2026-11-03".to_string())]
                     .into_iter()
                     .collect(),
             ),
@@ -6284,7 +6284,7 @@ async fn one_update_moves_a_value_from_one_key_to_another() {
                     .into_iter()
                     .collect(),
             ),
-            clear_fields: Some(vec!["needed_by".into()]),
+            clear_fields: Some(vec!["needed_on".into()]),
             ..update_args(&address)
         }))
         .await
@@ -6304,7 +6304,7 @@ async fn one_update_moves_a_value_from_one_key_to_another() {
         "the new key lacks the value: {held}"
     );
     assert!(
-        held.get("needed_by").is_none(),
+        held.get("needed_on").is_none(),
         "the old key still holds the value: {held}",
     );
 }
@@ -10738,6 +10738,68 @@ async fn alpha_drops_beta(jojobot: &Jojobot, later: CaptureArgs) {
         },
     )
     .await;
+}
+
+/// **A thing that others depend on reads who needs it**, from the needs those
+/// others hold and nowhere else. Sigma and tau depend on gamma, so a read of
+/// gamma carries `needed_by` naming both; a thing that points at gamma under
+/// another key is not among them; a thing nothing needs carries none; and a need
+/// taken off drops the name.
+#[tokio::test]
+async fn a_thing_others_depend_on_reads_what_needs_it() {
+    let jojobot = crate::harness::handler_shipped();
+    work_with(&jojobot, "work:gamma", &[("status", "next")]).await;
+    work_with(
+        &jojobot,
+        "work:sigma",
+        &[("status", "next"), ("depends_on", "work:gamma")],
+    )
+    .await;
+    work_with(
+        &jojobot,
+        "work:tau",
+        &[("status", "next"), ("depends_on", "work:gamma, work:sigma")],
+    )
+    .await;
+    work_with(
+        &jojobot,
+        "work:phi",
+        &[("status", "next"), ("owner", "work:gamma")],
+    )
+    .await;
+    let needed_by = |read: serde_json::Value| read["objects"][0]["fields"]["needed_by"].clone();
+
+    assert_eq!(
+        needed_by(recall_subject(&jojobot, "work:gamma").await),
+        "work:sigma, work:tau",
+        "phi, which points at gamma under owner, does not need it"
+    );
+    assert_eq!(
+        needed_by(recall_subject(&jojobot, "work:sigma").await),
+        "work:tau"
+    );
+    assert!(
+        needed_by(recall_subject(&jojobot, "work:tau").await).is_null(),
+        "nothing needs tau"
+    );
+
+    capture_ok(
+        &jojobot,
+        CaptureArgs {
+            sets: Some(
+                [("depends_on".to_string(), "work:sigma".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..capture_args("work:tau", "drops gamma")
+        },
+    )
+    .await;
+    assert_eq!(
+        needed_by(recall_subject(&jojobot, "work:gamma").await),
+        "work:sigma",
+        "tau no longer depends on gamma"
+    );
 }
 
 /// The walk out of `work:iota` and in to beta and gamma, beside what the ready

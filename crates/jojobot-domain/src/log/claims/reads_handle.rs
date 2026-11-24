@@ -494,6 +494,28 @@ impl Reads {
         })
     }
 
+    /// **The things that need this one**: those whose `depends_on` holds it now,
+    /// by handle, in handle order. Read from the State's links, so the cost follows
+    /// the pointers to the thing and not the size of the State. A thing the State
+    /// does not know is needed by none.
+    pub async fn needed_by(&self, entity: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
+        self.at(|state| {
+            let Some(object) = state.resolve(&entity.0) else {
+                return Vec::new();
+            };
+            let mut needing: Vec<EntityId> = state
+                .links_into_key(
+                    object,
+                    &super::KeyId(memory::readiness::DEPENDS_ON.to_string()),
+                )
+                .iter()
+                .filter_map(|subject| state.handle(subject))
+                .collect();
+            needing.sort();
+            needing
+        })
+    }
+
     /// **When each key of a thing was last written.**
     pub async fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {
         self.leased(entity).await?;
