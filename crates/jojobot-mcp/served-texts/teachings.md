@@ -107,7 +107,7 @@ Three reads answer from it.
 `recall` with view: "ready" and `parent` set to the project lists the work not finished, whose dependencies are all finished and that waits on no one.
 It leaves out finished and archived work and keeps work already under way, so narrow it with `where` (status = next, say) to list only what has not been started.
 The same view with `subject` set to one piece of work answers ready: false and `blocked_by`, a list of what stops it.
-`recall` with `subject` and follow: {"relation": "depends_on", "direction": "in"} lists the work that waits on it, and a plain read of that work carries the same under `needed_by`.
+`recall` with `subject` and follow: {"relation": "depends_on", "direction": "in"} lists the work that waits on it, and a plain read of the subject carries the same under `needed_by`.
 A `waiting_on` handle also keeps work out of ready.
 start_here with skill: "projects" has the examples.
 ```
@@ -116,8 +116,9 @@ start_here with skill: "projects" has the examples.
 
 ```text
 This work needs nothing, and nothing needs it.
-Work joins the tree through `depends_on`: write it on this work for what must finish first, or on the work that waits for this one, naming this one.
-A read of this work then carries `needed_by`.
+Work joins the tree through `depends_on`.
+Write it on this work, naming what must finish first: a read of that work then carries `needed_by` naming this one.
+Or write it on the work that waits for this one, naming this one: a read of this work then carries `needed_by` naming that work.
 ```
 
 ### Teaching `SPAN_IN_WORDS_TEACHING`

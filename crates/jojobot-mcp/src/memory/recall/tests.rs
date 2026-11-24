@@ -10803,6 +10803,53 @@ async fn a_thing_others_depend_on_reads_what_needs_it() {
     );
 }
 
+/// **Each way the join teaching offers puts `needed_by` on the work waited on,
+/// and on no other.** Work that needs nothing joins the tree by writing
+/// `depends_on` on itself, naming what must finish first: a read of the named work
+/// then carries `needed_by`, and a read of this work does not. Or by a work that
+/// waits for it naming it: a read of this work then carries `needed_by`.
+#[tokio::test]
+async fn each_way_to_join_the_tree_puts_needed_by_on_the_work_waited_on() {
+    let jojobot = crate::harness::handler_shipped();
+    work_with(&jojobot, "work:gamma", &[("status", "next")]).await;
+    work_with(&jojobot, "work:sigma", &[("status", "next")]).await;
+    let needed_by = |read: serde_json::Value| read["objects"][0]["fields"]["needed_by"].clone();
+
+    capture_ok(
+        &jojobot,
+        CaptureArgs {
+            sets: Some(
+                [("depends_on".to_string(), "work:sigma".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..capture_args("work:gamma", "waits on sigma")
+        },
+    )
+    .await;
+    assert_eq!(
+        needed_by(recall_subject(&jojobot, "work:sigma").await),
+        "work:gamma",
+        "the work named under depends_on carries needed_by"
+    );
+    assert!(
+        needed_by(recall_subject(&jojobot, "work:gamma").await).is_null(),
+        "the work that holds the depends_on does not"
+    );
+
+    work_with(
+        &jojobot,
+        "work:tau",
+        &[("status", "next"), ("depends_on", "work:gamma")],
+    )
+    .await;
+    assert_eq!(
+        needed_by(recall_subject(&jojobot, "work:gamma").await),
+        "work:tau",
+        "the work a later piece waits for carries needed_by"
+    );
+}
+
 /// The walk out of `work:iota` and in to beta and gamma, beside what the ready
 /// view says blocks alpha. The two must name the same dependencies.
 async fn walks_agree_with_ready(jojobot: &Jojobot) {

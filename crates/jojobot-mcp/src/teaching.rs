@@ -193,7 +193,7 @@ pub(crate) const DEPENDS_ON_READ_TEACHING: &str = "This write sets `depends_on`.
     (status = next, say) to list only what has not been started. The same view with \
     `subject` set to one piece of work answers ready: false and `blocked_by`, a list of what \
     stops it. `recall` with `subject` and follow: {\"relation\": \"depends_on\", \"direction\": \
-    \"in\"} lists the work that waits on it, and a plain read of that work carries the same \
+    \"in\"} lists the work that waits on it, and a plain read of the subject carries the same \
     under `needed_by`. A `waiting_on` handle also keeps work out of ready. \
     start_here with skill: \"projects\" has the examples.";
 
@@ -204,9 +204,10 @@ pub(crate) const NEEDS_JOIN_DOMAIN: &str = "needs-join";
 /// **Ships in the binary, one line, exactly as the other teachings do.** Work
 /// joins the tree through `depends_on`, written on whichever piece waits.
 pub(crate) const NEEDS_JOIN_TEACHING: &str = "This work needs nothing, and nothing needs it. \
-    Work joins the tree through `depends_on`: write it on this work for what must finish first, \
-    or on the work that waits for this one, naming this one. A read of this work then carries \
-    `needed_by`.";
+    Work joins the tree through `depends_on`. Write it on this work, naming what must finish \
+    first: a read of that work then carries `needed_by` naming this one. Or write it on the work \
+    that waits for this one, naming this one: a read of this work then carries `needed_by` \
+    naming that work.";
 
 /// **Quoting the operator — taught once, on a session's first post into their
 /// box.** The one moment a bot is about to say what the operator said.
