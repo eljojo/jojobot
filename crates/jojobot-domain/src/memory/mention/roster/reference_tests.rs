@@ -11,9 +11,14 @@ pub async fn roster_for_whole(
 ) -> Result<Roster, crate::memory::MemoryError> {
     let mut known = render_roster(memory).await?;
     let mut offers = Offers::new();
-    let addresses = numbered_addresses(texts);
+    let kinds = crate::memory::kinds::KindSet::new(memory.declared_kinds().await?);
+    let addresses = numbered_addresses(&kinds, texts);
     if addresses.is_empty() {
-        return Ok(Roster { known, offers });
+        return Ok(Roster {
+            known,
+            offers,
+            kinds,
+        });
     }
     let former = memory.former_handles().await?;
     for (collection, number) in addresses {
@@ -98,7 +103,11 @@ pub async fn roster_for_whole(
             }
         }
     }
-    Ok(Roster { known, offers })
+    Ok(Roster {
+        known,
+        offers,
+        kinds,
+    })
 }
 
 /// **The roster a read renders over, and the one every write starts from**: what
@@ -130,7 +139,10 @@ pub async fn render_roster(
 
 /// **The numbered addresses these texts write**, as the collection and the
 /// number, each once. Text inside code is not read.
-pub(super) fn numbered_addresses(texts: &[&str]) -> Vec<(EntityId, u64)> {
+pub(super) fn numbered_addresses(
+    kinds: &crate::memory::kinds::KindSet,
+    texts: &[&str],
+) -> Vec<(EntityId, u64)> {
     let mut found: Vec<(EntityId, u64)> = Vec::new();
     let joined = joined_pairs(texts);
     for text in texts
@@ -138,7 +150,7 @@ pub(super) fn numbered_addresses(texts: &[&str]) -> Vec<(EntityId, u64)> {
         .copied()
         .chain(joined.iter().map(String::as_str))
     {
-        for handle in named(text) {
+        for handle in named(kinds, text) {
             if let Some(address) = crate::memory::numbered::numbered_handle(&handle)
                 && !found.contains(&address)
             {

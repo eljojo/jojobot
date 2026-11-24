@@ -516,7 +516,11 @@ impl Jojobot {
         if let (Some(fact), Some(obj)) = (&first_claim, body.as_object_mut()) {
             obj.insert(
                 "first_claim".into(),
-                fact_receipt_json(fact, self.dated(None, args.sid.as_deref()).await?),
+                fact_receipt_json(
+                    &self.reads.kind_set().await.unwrap_or_default(),
+                    fact,
+                    self.dated(None, args.sid.as_deref()).await?,
+                ),
             );
         }
         // **The line a write ends with, when it gave the thing a day to

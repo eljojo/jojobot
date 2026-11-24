@@ -1123,8 +1123,14 @@ pub async fn migrate_permanent_ids(
     if PASSES.iter().all(|name| !owed(name)) {
         return PASSES.iter().copied().map(settle).collect();
     }
-    let known = match memory.list_entities(None).await {
-        Ok(known) => known,
+    let read = async {
+        let known = memory.list_entities(None).await?;
+        let kinds = jojobot_domain::memory::kinds::KindSet::new(memory.declared_kinds().await?);
+        Ok::<_, jojobot_domain::memory::MemoryError>((known, kinds))
+    }
+    .await;
+    let (known, kinds) = match read {
+        Ok(read) => read,
         Err(e) => {
             let reason = e.to_string();
             return PASSES
@@ -1138,7 +1144,14 @@ pub async fn migrate_permanent_ids(
         }
     };
     let mail_mentions = match owed("mail mentions") {
-        true => settled(pool, "mail mentions", mail.migrate_mentions(&known).await).await,
+        true => {
+            settled(
+                pool,
+                "mail mentions",
+                mail.migrate_mentions(&kinds, &known).await,
+            )
+            .await
+        }
         false => Migrated::Settled,
     };
     let session_mentions = match owed("session mentions") {
@@ -1146,7 +1159,7 @@ pub async fn migrate_permanent_ids(
             settled(
                 pool,
                 "session mentions",
-                sessions.migrate_mentions(&known).await,
+                sessions.migrate_mentions(&kinds, &known).await,
             )
             .await
         }

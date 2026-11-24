@@ -100,14 +100,15 @@ impl Jojobot {
 
     /// A second write failing cannot turn the first into "nothing was written".
     /// Keep its address and leave an id open, so a resend finishes the same plan.
-    pub(super) fn check_in_schedule_not_written(
+    pub(super) async fn check_in_schedule_not_written(
         &self,
         source: &Fact,
         day: Date,
         error: MemoryError,
     ) -> Result<CallToolResult, McpError> {
         let word = super::declined::memory_fix_by(&error);
-        let mut body = fact_receipt_json(source, day);
+        let kinds = self.reads.kind_set().await.unwrap_or_default();
+        let mut body = fact_receipt_json(&kinds, source, day);
         body["schedule_not_written"] = format!(
             "Your claim landed at {}, but the computed schedule was not written: {error}",
             source.address()

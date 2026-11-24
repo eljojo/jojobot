@@ -554,7 +554,11 @@ impl Jojobot {
                 if let (Some(fact), Some(obj)) = (&claim, body.as_object_mut()) {
                     obj.insert(
                         "claim".into(),
-                        fact_receipt_json(fact, self.dated(None, args.sid.as_deref()).await?),
+                        fact_receipt_json(
+                            &self.reads.kind_set().await.unwrap_or_default(),
+                            fact,
+                            self.dated(None, args.sid.as_deref()).await?,
+                        ),
                     );
                 }
                 if let Some(fact) = &claim {
@@ -657,7 +661,11 @@ impl Jojobot {
         if let Some(obj) = body.as_object_mut() {
             obj.insert(
                 "claim".into(),
-                fact_receipt_json(&claim, self.dated(None, args.sid.as_deref()).await?),
+                fact_receipt_json(
+                    &self.reads.kind_set().await.unwrap_or_default(),
+                    &claim,
+                    self.dated(None, args.sid.as_deref()).await?,
+                ),
             );
         }
         crate::request::note_resumed(&mut body);

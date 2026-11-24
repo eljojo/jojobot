@@ -175,15 +175,19 @@ impl DoltSessions {
     ///
     /// Returns how many rows were rewritten, across the focus column and the
     /// chronology together.
-    pub async fn migrate_mentions(&self, known: &[Entity]) -> Result<usize, SessionError> {
+    pub async fn migrate_mentions(
+        &self,
+        kinds: &jojobot_domain::memory::kinds::KindSet,
+        known: &[Entity],
+    ) -> Result<usize, SessionError> {
         let mut rewritten = 0;
         let focuses: Vec<(String, String)> = sqlx::query_as("SELECT id, focus FROM session")
             .fetch_all(&self.pool)
             .await
             .map_err(store)?;
         for (id, focus) in focuses {
-            let updated =
-                mention::resolved(&focus, known).map_err(|_| SessionError::KindsNeverLoaded)?;
+            let updated = mention::resolved(kinds, &focus, known)
+                .map_err(|_| SessionError::KindsNeverLoaded)?;
             if updated == focus {
                 continue;
             }
@@ -201,8 +205,8 @@ impl DoltSessions {
                 .await
                 .map_err(store)?;
         for (session, id, text) in entries {
-            let updated =
-                mention::resolved(&text, known).map_err(|_| SessionError::KindsNeverLoaded)?;
+            let updated = mention::resolved(kinds, &text, known)
+                .map_err(|_| SessionError::KindsNeverLoaded)?;
             if updated == text {
                 continue;
             }
@@ -2716,7 +2720,7 @@ mod tests {
             .expect("append should succeed");
 
         let rewritten = sessions
-            .migrate_mentions(&known)
+            .migrate_mentions(&jojobot_domain::memory::kinds::KindSet::shipped(), &known)
             .await
             .expect("migrate_mentions should succeed");
         assert_eq!(rewritten, 2, "the focus row and the entry row both changed");
@@ -2741,7 +2745,7 @@ mod tests {
         assert!(after.entries[0].text.contains(mention::MARK));
 
         let second_pass = sessions
-            .migrate_mentions(&known)
+            .migrate_mentions(&jojobot_domain::memory::kinds::KindSet::shipped(), &known)
             .await
             .expect("a second run should succeed");
         assert_eq!(second_pass, 0, "nothing left to rewrite touches nothing");

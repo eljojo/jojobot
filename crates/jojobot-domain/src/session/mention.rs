@@ -53,12 +53,12 @@ pub async fn as_read(
     let for_write = mention::roster_for_reads(reads, &[text])
         .await
         .map_err(store)?;
-    let stored =
-        mention::resolved(text, &for_write.known).map_err(|_| SessionError::KindsNeverLoaded)?;
+    let stored = mention::resolved(&for_write.kinds, text, &for_write.known)
+        .map_err(|_| SessionError::KindsNeverLoaded)?;
     let for_read = mention::known_among_reads(reads, &[stored.as_str()])
         .await
         .map_err(store)?;
-    Ok(mention::rendered(&stored, &for_read))
+    Ok(mention::rendered(&for_write.kinds, &stored, &for_read))
 }
 
 /// Wraps any [`Sessions`] so a handle written into a session's focus or its
@@ -83,17 +83,28 @@ impl Mentioning {
     /// **What these texts name and what these bots are**, for a mention to render against
     /// on the way out: see [`mention::known_among_with`]. A text with no mention and no
     /// bot asks the store nothing.
-    async fn known_of(&self, texts: &[&str], bots: &[&str]) -> Result<Vec<Entity>, SessionError> {
-        mention::known_among_with(&*self.memory, texts, bots)
+    async fn known_of(
+        &self,
+        texts: &[&str],
+        bots: &[&str],
+    ) -> Result<mention::Roster, SessionError> {
+        let store = |e: crate::memory::MemoryError| SessionError::Store(e.to_string());
+        let kinds =
+            crate::memory::kinds::KindSet::new(self.memory.declared_kinds().await.map_err(store)?);
+        let known = mention::known_among_with(&*self.memory, texts, bots)
             .await
-            .map_err(|e| SessionError::Store(e.to_string()))
+            .map_err(store)?;
+        Ok(mention::Roster {
+            known,
+            kinds,
+            ..Default::default()
+        })
     }
 
     /// **The roster a write resolves these texts against**, and the bots it resolves.
-    async fn known_for(&self, texts: &[&str]) -> Result<Vec<Entity>, SessionError> {
+    async fn known_for(&self, texts: &[&str]) -> Result<mention::Roster, SessionError> {
         mention::roster_for(&*self.memory, texts)
             .await
-            .map(|roster| roster.known)
             .map_err(|e| SessionError::Store(e.to_string()))
     }
 
@@ -102,10 +113,9 @@ impl Mentioning {
         &self,
         texts: &[&str],
         bot: &EntityId,
-    ) -> Result<Vec<Entity>, SessionError> {
+    ) -> Result<mention::Roster, SessionError> {
         mention::roster_for_with(&*self.memory, texts, &[bot.as_str()])
             .await
-            .map(|roster| roster.known)
             .map_err(|e| SessionError::Store(e.to_string()))
     }
 
@@ -149,18 +159,18 @@ impl Mentioning {
         )
     }
 
-    fn render_entry(entry: &mut JournalEntry, known: &[Entity]) {
-        entry.text = mention::rendered(&entry.text, known);
+    fn render_entry(entry: &mut JournalEntry, known: &mention::Roster) {
+        entry.text = mention::rendered(&known.kinds, &entry.text, known);
     }
 
-    fn render_summary(summary: &mut SessionSummary, known: &[Entity]) {
+    fn render_summary(summary: &mut SessionSummary, known: &mention::Roster) {
         summary.bot = Self::current_handle_for(&summary.bot, known);
-        summary.focus = mention::rendered(&summary.focus, known);
+        summary.focus = mention::rendered(&known.kinds, &summary.focus, known);
     }
 
-    fn render_session(session: &mut Session, known: &[Entity]) {
+    fn render_session(session: &mut Session, known: &mention::Roster) {
         session.bot = Self::current_handle_for(&session.bot, known);
-        session.focus = mention::rendered(&session.focus, known);
+        session.focus = mention::rendered(&known.kinds, &session.focus, known);
         for entry in &mut session.entries {
             Self::render_entry(entry, known);
         }
@@ -383,7 +393,7 @@ impl Sessions for Mentioning {
             .inner
             .begin(NewSession {
                 bot,
-                focus: mention::resolved(&new.focus, &known)
+                focus: mention::resolved(&known.kinds, &new.focus, &known)
                     .map_err(|_| SessionError::KindsNeverLoaded)?,
                 ..new
             })
@@ -400,7 +410,7 @@ impl Sessions for Mentioning {
             .append(
                 id,
                 NewEntry {
-                    text: mention::resolved(&entry.text, &known)
+                    text: mention::resolved(&known.kinds, &entry.text, &known)
                         .map_err(|_| SessionError::KindsNeverLoaded)?,
                     ..entry
                 },
@@ -417,7 +427,8 @@ impl Sessions for Mentioning {
             .inner
             .amend_last(
                 id,
-                &mention::resolved(text, &known).map_err(|_| SessionError::KindsNeverLoaded)?,
+                &mention::resolved(&known.kinds, text, &known)
+                    .map_err(|_| SessionError::KindsNeverLoaded)?,
             )
             .await?;
         Self::render_entry(&mut written, &known);
@@ -438,7 +449,8 @@ impl Sessions for Mentioning {
             .amend_beat(
                 id,
                 entry,
-                &mention::resolved(text, &known).map_err(|_| SessionError::KindsNeverLoaded)?,
+                &mention::resolved(&known.kinds, text, &known)
+                    .map_err(|_| SessionError::KindsNeverLoaded)?,
                 at,
             )
             .await?;
@@ -454,7 +466,8 @@ impl Sessions for Mentioning {
             .inner
             .set_focus(
                 id,
-                &mention::resolved(focus, &known).map_err(|_| SessionError::KindsNeverLoaded)?,
+                &mention::resolved(&known.kinds, focus, &known)
+                    .map_err(|_| SessionError::KindsNeverLoaded)?,
             )
             .await?;
         self.render(&mut session).await?;
@@ -579,7 +592,7 @@ impl Sessions for Mentioning {
                 change.value = change
                     .value
                     .as_deref()
-                    .map(|value| mention::rendered(value, &known));
+                    .map(|value| mention::rendered(&known.kinds, value, &known));
             }
         }
         Ok(changes)
@@ -598,7 +611,7 @@ impl Sessions for Mentioning {
         let texts: Vec<&str> = wordings.iter().map(|w| w.text.as_str()).collect();
         let known = self.known_of(&texts, &[]).await?;
         for wording in &mut wordings {
-            wording.text = mention::rendered(&wording.text, &known);
+            wording.text = mention::rendered(&known.kinds, &wording.text, &known);
         }
         Ok(wordings)
     }

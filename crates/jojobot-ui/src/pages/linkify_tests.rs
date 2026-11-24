@@ -68,7 +68,11 @@ fn a_handle_inside_a_fence_across_content_and_details_is_not_a_link() {
         .collect();
 
     let (content, details) = ("```text", "run @person:milhouse here\n```");
-    let (in_content, in_details) = mention::followable_words(content, Some(details));
+    let (in_content, in_details) = mention::followable_words(
+        &jojobot_domain::memory::kinds::KindSet::shipped(),
+        content,
+        Some(details),
+    );
     let rendered = linkify_spans(details, in_details, &by_id);
     assert!(
         !rendered.contains("<a href") && rendered.contains("run @person:milhouse here"),

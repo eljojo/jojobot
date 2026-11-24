@@ -1861,8 +1861,11 @@ fn facts_table(
     for fact in facts {
         // **Content and details are read as one text for what is code**, so a
         // handle inside a fence that opens on the content line is not a link.
-        let (in_content, in_details) =
-            mention::followable_words(&fact.content, fact.details.as_deref());
+        let (in_content, in_details) = mention::followable_words(
+            &kinds_held_by(by_id),
+            &fact.content,
+            fact.details.as_deref(),
+        );
         let claim = match &fact.details {
             // **The claim leads and its details sit behind a ▸**, collapsed until the
             // reader opens them, so a page of records reads as a list of claims.
@@ -1961,7 +1964,26 @@ fn line_breaks(escaped: &str) -> String {
 /// served, never as a dead link**: `mention::followable` is the one place
 /// that tells them apart, so this never has to.
 pub(crate) fn linkify(text: &str, by_id: &HashMap<&EntityId, &Entity>) -> String {
-    linkify_spans(text, mention::followable(text), by_id)
+    linkify_spans(
+        text,
+        mention::followable(&kinds_held_by(by_id), text),
+        by_id,
+    )
+}
+
+/// **The kinds the things on a page wear**, which is every kind a mention on the
+/// page can follow: a mention only becomes a link when `by_id` holds the thing it
+/// names, so a kind no thing here wears links nothing.
+fn kinds_held_by(by_id: &HashMap<&EntityId, &Entity>) -> jojobot_domain::memory::kinds::KindSet {
+    jojobot_domain::memory::kinds::KindSet::new(
+        by_id
+            .values()
+            .map(|entity| entity.kind.as_token().to_string())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .map(|token| (token, jojobot_domain::memory::types::Origin::Declared))
+            .collect(),
+    )
 }
 
 /// [`linkify`] over spans the caller already found, for text whose code is

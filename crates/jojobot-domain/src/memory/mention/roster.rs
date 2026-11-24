@@ -77,6 +77,7 @@ impl super::Mentioning {
         let mut roster = Roster {
             known: known.to_vec(),
             offers: Offers::new(),
+            kinds: self.kind_set().await?,
         };
         // **The handles a saved expression writes bare**, which no text names: the roster
         // a write started from holds what its words name, so the expressions' own are
@@ -84,7 +85,7 @@ impl super::Mentioning {
         let mut wanted = crate::memory::Wanted::default();
         for (key, value) in fields.iter() {
             if super::holds_an_expression(key, &declared) {
-                wanted.extend(wanted_in_expression(value));
+                wanted.extend(wanted_in_expression(&roster.kinds, value));
             }
         }
         if !wanted.is_empty() {
@@ -164,12 +165,16 @@ pub async fn roster_for_wanted(
     texts: &[&str],
     extra: crate::memory::Wanted,
 ) -> Result<Roster, crate::memory::MemoryError> {
-    let mut wanted = wanted_by(texts);
+    let kinds = crate::memory::kinds::KindSet::new(memory.declared_kinds().await?);
+    let mut wanted = wanted_by(&kinds, texts);
     wanted.extend(extra);
     if wanted.is_empty() {
-        return Ok(Roster::default());
+        return Ok(Roster {
+            kinds,
+            ..Roster::default()
+        });
     }
-    roster_of(memory.names(&wanted).await?)
+    roster_of(kinds, memory.names(&wanted).await?)
 }
 
 /// **[`roster_for`] over the claims State**, for a verb that reads through the handle.
@@ -177,15 +182,22 @@ pub async fn roster_for_reads(
     reads: &crate::log::claims::Reads,
     texts: &[&str],
 ) -> Result<Roster, crate::memory::MemoryError> {
-    let wanted = wanted_by(texts);
+    let kinds = reads.kind_set().await?;
+    let wanted = wanted_by(&kinds, texts);
     if wanted.is_empty() {
-        return Ok(Roster::default());
+        return Ok(Roster {
+            kinds,
+            ..Roster::default()
+        });
     }
-    roster_of(reads.names(&wanted).await?)
+    roster_of(kinds, reads.names(&wanted).await?)
 }
 
 /// The one place a read of names becomes a roster.
-fn roster_of(names: Option<crate::memory::Names>) -> Result<Roster, crate::memory::MemoryError> {
+fn roster_of(
+    kinds: crate::memory::kinds::KindSet,
+    names: Option<crate::memory::Names>,
+) -> Result<Roster, crate::memory::MemoryError> {
     let names = names.ok_or_else(|| {
         crate::memory::MemoryError::Store("the State cannot resolve these mentions".into())
     })?;
@@ -194,6 +206,7 @@ fn roster_of(names: Option<crate::memory::Names>) -> Result<Roster, crate::memor
     Ok(Roster {
         known,
         offers: names.offers,
+        kinds,
     })
 }
 
@@ -203,7 +216,8 @@ pub async fn known_among(
     memory: &dyn crate::memory::Memory,
     texts: &[&str],
 ) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    known_wanted(memory, wanted_by(texts)).await
+    let kinds = crate::memory::kinds::KindSet::new(memory.declared_kinds().await?);
+    known_wanted(memory, wanted_by(&kinds, texts)).await
 }
 
 /// [`known_among`] for what is already gathered.
@@ -222,7 +236,7 @@ pub async fn known_among_reads(
     reads: &crate::log::claims::Reads,
     texts: &[&str],
 ) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    let wanted = wanted_by(texts);
+    let wanted = wanted_by(&reads.kind_set().await?, texts);
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
@@ -263,7 +277,8 @@ pub async fn known_among_with(
     texts: &[&str],
     names: &[&str],
 ) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    let mut wanted = wanted_by(texts);
+    let kinds = crate::memory::kinds::KindSet::new(memory.declared_kinds().await?);
+    let mut wanted = wanted_by(&kinds, texts);
     wanted.extend(wanted_names(names));
     known_wanted(memory, wanted).await
 }
@@ -292,7 +307,7 @@ fn joined_pairs(texts: &[&str]) -> Vec<String> {
 /// **What a set of texts holds**: the badge of every stored mark, read wherever it sits
 /// (the mark is jojobot's own), and every handle written outside code, typed after an
 /// at sign, a numbered address included.
-pub fn wanted_by(texts: &[&str]) -> crate::memory::Wanted {
+pub fn wanted_by(kinds: &crate::memory::kinds::KindSet, texts: &[&str]) -> crate::memory::Wanted {
     let mut wanted = crate::memory::Wanted::default();
     let joined = joined_pairs(texts);
     for text in texts
@@ -308,7 +323,7 @@ pub fn wanted_by(texts: &[&str]) -> crate::memory::Wanted {
                 }
             }
         }
-        for handle in named(text) {
+        for handle in named(kinds, text) {
             // A slash and digits that are no whole number (a leading zero, a number too
             // long to count) end the mention at the slash, so the render reads the
             // collection before it: that is asked for too.
@@ -325,8 +340,11 @@ pub fn wanted_by(texts: &[&str]) -> crate::memory::Wanted {
 
 /// **What a saved expression's value holds**: its stored marks, and each value word a
 /// handle shape, written bare. A write binds the second, and a read unbinds the first.
-pub fn wanted_in_expression(text: &str) -> crate::memory::Wanted {
-    let mut wanted = wanted_by(&[text]);
+pub fn wanted_in_expression(
+    kinds: &crate::memory::kinds::KindSet,
+    text: &str,
+) -> crate::memory::Wanted {
+    let mut wanted = wanted_by(kinds, &[text]);
     if let Ok(values) = crate::memory::filter::expression::saved_value_words(text) {
         for value in values {
             let word = EntityId(value.text.trim().to_string());
@@ -347,6 +365,9 @@ pub type Offers = Vec<(EntityId, Vec<crate::memory::guard::EntityMatch>)>;
 pub struct Roster {
     pub known: Vec<Entity>,
     pub offers: Offers,
+    /// **The kinds of the store the roster was read from**: what an `@kind:slug`
+    /// is read against, so a mention of a kind that store lacks is words.
+    pub kinds: crate::memory::kinds::KindSet,
 }
 
 #[cfg(test)]
@@ -355,6 +376,7 @@ impl<const N: usize> From<[Entity; N]> for Roster {
         Roster {
             known: known.into(),
             offers: Offers::new(),
+            kinds: crate::memory::kinds::KindSet::shipped(),
         }
     }
 }
@@ -395,8 +417,13 @@ fn numbers(address: &EntityId, collection: &EntityId, holds: &dyn Fn(&EntityId) 
 /// number is then an address it links to the collection, and digits that are no
 /// number still end the mention at the slash. Anywhere else the mention ends at the slash and `/N`
 /// stays words, as before numbered addresses existed.
-pub(super) fn mention_among(text: &str, at: usize, holds: &dyn Fn(&EntityId) -> bool) -> Attempt {
-    match handle_at(text, at) {
+pub(super) fn mention_among(
+    kinds: &crate::memory::kinds::KindSet,
+    text: &str,
+    at: usize,
+    holds: &dyn Fn(&EntityId) -> bool,
+) -> Attempt {
+    match handle_at(kinds, text, at) {
         Attempt::Mention(handle, end) => {
             // A slash and digits no whole number (a leading zero, a number too
             // long to count) is no address at all: the mention ends at the slash.
@@ -423,15 +450,24 @@ pub(super) fn mention_among(text: &str, at: usize, holds: &dyn Fn(&EntityId) -> 
 }
 
 /// [`mention_among`] over a roster.
-pub(super) fn mention_at(text: &str, at: usize, known: &[Entity]) -> Attempt {
-    mention_among(text, at, &|id| known.iter().any(|e| e.id == *id))
+pub(super) fn mention_at(
+    kinds: &crate::memory::kinds::KindSet,
+    text: &str,
+    at: usize,
+    known: &[Entity],
+) -> Attempt {
+    mention_among(kinds, text, at, &|id| known.iter().any(|e| e.id == *id))
 }
 
 /// **The entities a claim's served words name**, for a walk over the graph. The
 /// graph holds no numbered address and no marker, so `/N` after a handle is words
 /// there and the mention is the thing.
-pub fn served_names(content: &str, details: Option<&str>) -> Vec<EntityId> {
-    super::named_words(content, details, &|_| false)
+pub fn served_names(
+    kinds: &crate::memory::kinds::KindSet,
+    content: &str,
+    details: Option<&str>,
+) -> Vec<EntityId> {
+    super::named_words(kinds, content, details, &|_| false)
 }
 
 /// **The near-miss candidates of a handle that names nothing.** A missing
@@ -457,10 +493,10 @@ pub(super) fn screened(
 /// A reason a write carries (`drop_because`), resolved as its content is.
 pub(super) fn resolved_reason(
     reason: Option<&str>,
-    known: &[Entity],
+    known: &Roster,
 ) -> Result<Option<String>, crate::memory::MemoryError> {
     reason
-        .map(|reason| super::resolved(reason, known))
+        .map(|reason| super::resolved(&known.kinds, reason, known))
         .transpose()
         .map_err(super::unloaded)
 }
@@ -485,7 +521,7 @@ impl super::Mentioning {
                 .collect();
             let known = self.known_among(&reasons).await?;
             for entity in entities.iter_mut() {
-                super::render_archive_reason(entity, &known);
+                super::render_archive_reason(&known.kinds, entity, &known);
             }
         }
         Ok(())
@@ -529,18 +565,22 @@ mod tests {
             badge: None,
             ..collection
         });
+        let kinds = crate::memory::kinds::KindSet::shipped();
         let typed = "see @topic:contract-ordinances-story/999 now";
         assert_eq!(
-            crate::memory::mention::rendered(typed, &numbering),
+            crate::memory::mention::rendered(&kinds, typed, &numbering),
             "see @topic:contract-ordinances-story/999 (no such handle) now"
         );
-        assert_eq!(crate::memory::mention::rendered(typed, &plain), typed);
+        assert_eq!(
+            crate::memory::mention::rendered(&kinds, typed, &plain),
+            typed
+        );
         // Old stored prose, a badge followed by words that read as a number, serves
         // the same over either roster and is followed to the collection.
         let stored = "see @#k7h2mn/2 now";
         for known in [&plain, &numbering] {
             assert_eq!(
-                crate::memory::mention::rendered(stored, known),
+                crate::memory::mention::rendered(&kinds, stored, known),
                 "see @topic:contract-ordinances-story/2 now"
             );
         }

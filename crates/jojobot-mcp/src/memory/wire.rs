@@ -478,7 +478,11 @@ pub(crate) fn say_details_left_out(body: &mut serde_json::Value, marks: Marks) {
 /// cannot be edited. The subject as it was qualified. The date, the provenance
 /// and the standing — a caller that named none of those learns here what was
 /// recorded, which is not an echo but the only way it finds out.
-pub(crate) fn fact_receipt_json(fact: &Fact, as_of: jiff::civil::Date) -> serde_json::Value {
+pub(crate) fn fact_receipt_json(
+    kinds: &jojobot_domain::memory::kinds::KindSet,
+    fact: &Fact,
+    as_of: jiff::civil::Date,
+) -> serde_json::Value {
     const HOW: &str = "you wrote this claim. recall the subject to read it back, with its \
                        records and their addresses.";
     // **A write does not check its own claim's history.** The count belongs to
@@ -487,8 +491,11 @@ pub(crate) fn fact_receipt_json(fact: &Fact, as_of: jiff::civil::Date) -> serde_
     // signal lives.
     let mut body = fact_json(fact, as_of, None);
     if crate::write_receipts::single_write() {
-        let mentions =
-            jojobot_domain::memory::mention::served_names(&fact.content, fact.details.as_deref());
+        let mentions = jojobot_domain::memory::mention::served_names(
+            kinds,
+            &fact.content,
+            fact.details.as_deref(),
+        );
         if !mentions.is_empty() {
             body["derived"] = serde_json::json!({"mentions": mentions});
         }
@@ -919,12 +926,13 @@ mod tests {
         fact.fields.remove("hat");
         fact.sets.insert("ghost".to_string());
         let day = jiff::civil::date(2026, 10, 11);
-        let receipt = fact_receipt_json(&fact, day);
+        let kinds = jojobot_domain::memory::kinds::KindSet::shipped();
+        let receipt = fact_receipt_json(&kinds, &fact, day);
         assert_eq!(receipt["fields_count"], 1, "{receipt}");
         assert!(receipt.get("sets_count").is_none(), "{receipt}");
         // …and one that does hold a setting counts it.
         fact.fields.insert("hat".to_string(), "red".to_string());
-        let held = fact_receipt_json(&fact, day);
+        let held = fact_receipt_json(&kinds, &fact, day);
         assert_eq!(held["fields_count"], 1, "{held}");
         assert_eq!(held["sets_count"], 1, "{held}");
     }

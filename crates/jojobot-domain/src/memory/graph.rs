@@ -1952,11 +1952,12 @@ pub struct Unlicensed {
 }
 
 pub fn resolve(
+    kinds: &super::kinds::KindSet,
     scanned: &[DocScan],
     declarations: &[types::DeclaredType],
     query: &GraphQuery,
 ) -> Result<Selected, MemoryError> {
-    resolve_keys(scanned, declarations, query, true, None)
+    resolve_keys(kinds, scanned, declarations, query, true, None)
 }
 
 /// [`resolve`], with the check of the keys an expression names left to the
@@ -1967,6 +1968,7 @@ pub fn resolve(
 /// than all of them (candidates, shells), so a roots question can tell a parent
 /// that stands from one that does not even when the parent is not in the scan.
 fn resolve_keys(
+    kinds: &super::kinds::KindSet,
     scanned: &[DocScan],
     declarations: &[types::DeclaredType],
     query: &GraphQuery,
@@ -1975,7 +1977,7 @@ fn resolve_keys(
 ) -> Result<Selected, MemoryError> {
     query.validate()?;
     check_declared(query, declarations)?;
-    let ctx = Ctx::of(scanned, declarations, standing);
+    let ctx = Ctx::of(kinds, scanned, declarations, standing);
     if keys {
         ctx.check_expression_keys(query)?;
     }
@@ -2351,6 +2353,9 @@ impl Ctx<'_> {
 
 /// The store's documents, indexed the three ways a walk reads them.
 struct Ctx<'a> {
+    /// **The kinds of the store the walk reads**, which decide what a claim's words
+    /// mention.
+    kinds: &'a super::kinds::KindSet,
     /// Every entity, by handle.
     entities: BTreeMap<&'a EntityId, &'a Entity>,
     /// **Who each owned object belongs to.** Absent for everything the whole
@@ -2421,6 +2426,7 @@ struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     fn of(
+        kinds: &'a super::kinds::KindSet,
         scanned: &'a [DocScan],
         declarations: &'a [types::DeclaredType],
         standing: Option<&'a HashSet<EntityId>>,
@@ -2463,7 +2469,8 @@ impl<'a> Ctx<'a> {
                     ));
                 }
                 let retracted = fact.status == FactStatus::Archived;
-                let mentioned = mention::served_names(&fact.content, fact.details.as_deref());
+                let mentioned =
+                    mention::served_names(kinds, &fact.content, fact.details.as_deref());
                 for target in mentioned {
                     mentioned_by
                         .entry(target)
@@ -2521,6 +2528,7 @@ impl<'a> Ctx<'a> {
         let mut index: Vec<Entity> = entities.values().map(|e| (*e).clone()).collect();
         index.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
         Ctx {
+            kinds,
             entities,
             owners,
             hops_withheld: Default::default(),
@@ -3185,7 +3193,7 @@ impl<'a> Ctx<'a> {
                 .iter()
                 .flat_map(|f| {
                     let retracted = f.status == FactStatus::Archived;
-                    mention::served_names(&f.content, f.details.as_deref())
+                    mention::served_names(self.kinds, &f.content, f.details.as_deref())
                         .into_iter()
                         .map(move |target| {
                             (
@@ -3613,6 +3621,7 @@ pub async fn walk_in_window(
     window: Option<Window<'_>>,
 ) -> Result<Selected, MemoryError> {
     query.validate()?;
+    let kinds = &store.kind_set().await?;
     // The entity index: what exists, what a kind selects, and what a handle
     // that names nothing is screened against.
     //
@@ -3770,6 +3779,7 @@ pub async fn walk_in_window(
                     let doc = read_doc(store, entity, false, &query.masked, &mut unreadable_scans)
                         .await?;
                     if resolve_keys(
+                        kinds,
                         std::slice::from_ref(&doc),
                         &declarations,
                         query,
@@ -3829,9 +3839,16 @@ pub async fn walk_in_window(
                     asked.select.answers_type = None;
                     asked
                 };
-                resolve_keys(&shells, &declarations, &shell_question, keys_here, standing)?
+                resolve_keys(
+                    kinds,
+                    &shells,
+                    &declarations,
+                    &shell_question,
+                    keys_here,
+                    standing,
+                )?
             } else {
-                resolve_keys(&shells, &declarations, query, keys_here, standing)?
+                resolve_keys(kinds, &shells, &declarations, query, keys_here, standing)?
             };
             // **What the browse left out is counted by reading it.** The candidates
             // are the things the index found, and it finds none that is archived or
@@ -3850,7 +3867,7 @@ pub async fn walk_in_window(
                 }
                 if !left_out.is_empty() {
                     let counted =
-                        resolve_keys(&left_out, &declarations, query, keys_here, standing)?;
+                        resolve_keys(kinds, &left_out, &declarations, query, keys_here, standing)?;
                     selected.archived_excluded = counted.archived_excluded;
                     selected.merged_excluded = counted.merged_excluded;
                 }
@@ -3888,6 +3905,7 @@ pub async fn walk_in_window(
                 )
                 .await?;
                 let Some(mut object) = resolve_keys(
+                    kinds,
                     std::slice::from_ref(&doc),
                     &declarations,
                     query,
@@ -4024,7 +4042,7 @@ pub async fn walk_in_window(
             });
         }
     }
-    let mut found = resolve_keys(&scanned, &declarations, query, keys_here, standing)?;
+    let mut found = resolve_keys(kinds, &scanned, &declarations, query, keys_here, standing)?;
     // **The history is read after the shape is decided**, once per object in
     // the answer: the walk cannot know which objects it will return, and a read
     // of every entity's writes would pay for the ones nobody asked about.

@@ -394,19 +394,24 @@ fn an_unloaded_set_turns_a_mention_into_a_refusal_rather_than_leaving_it_as_word
     let known = [thing("person:milhouse", Some("k7h2mn"))];
 
     assert_eq!(
-        mention::resolved("ask @person:milhouse about it", &known),
+        mention::resolved(
+            &kinds::KindSet::shipped(),
+            "ask @person:milhouse about it",
+            &known
+        ),
         Ok("ask @#k7h2mn about it".to_string()),
-        "on a loaded process the mention resolves — the control",
+        "on a loaded set the mention resolves — the control",
     );
 
-    kinds::load::<[&str; 0], &str>([]);
     assert_eq!(
-        mention::resolved("ask @person:milhouse about it", &known),
+        mention::resolved(
+            &kinds::KindSet::new(Vec::new()),
+            "ask @person:milhouse about it",
+            &known
+        ),
         Err(KindsUnloaded),
-        "on an unloaded one the same text is a refusal, not a silent no-op",
+        "on a set never seeded the same text is a refusal, not a silent no-op",
     );
-
-    kinds::load_shipped();
 }
 
 /// **The same refusal, through a verb a caller actually calls.**
@@ -428,9 +433,8 @@ fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather_than_
         .build()
         .expect("a runtime for this one case");
 
-    kinds::load_shipped();
-    let store: std::sync::Arc<dyn jojobot_domain::memory::Memory> =
-        std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
+    let fake = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
+    let store: std::sync::Arc<dyn jojobot_domain::memory::Memory> = fake.clone();
     let subject = EntityId("person:homer".into());
     let other = EntityId("person:milhouse".into());
     for id in [&subject, &other] {
@@ -481,7 +485,7 @@ fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather_than_
         "a loaded process retracts the claim",
     );
 
-    kinds::load::<[&str; 0], &str>([]);
+    fake.set_kinds(Vec::new());
     let refused = runtime.block_on(jojobot_domain::memory::Memory::retract(
         &mentioning,
         &second,
@@ -498,6 +502,4 @@ fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather_than_
         "an unloaded process refuses the write rather than storing the mention as plain words: \
          {refused:?}",
     );
-
-    kinds::load_shipped();
 }

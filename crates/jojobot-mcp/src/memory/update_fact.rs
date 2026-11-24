@@ -1200,8 +1200,11 @@ impl Jojobot {
                     args.sid.as_deref(),
                 )
                 .await;
-                let mut body =
-                    fact_receipt_json(&fact, self.dated(None, args.sid.as_deref()).await?);
+                let mut body = fact_receipt_json(
+                    &self.reads.kind_set().await.unwrap_or_default(),
+                    &fact,
+                    self.dated(None, args.sid.as_deref()).await?,
+                );
                 dropped_keys.note(&mut body);
                 if let Some(marked) = &marked {
                     super::archive_mark::note_the_mark(&mut body, marked);
@@ -1876,7 +1879,11 @@ impl Jojobot {
         }
         self.beat("update_fact", &address.to_string(), args.sid.as_deref())
             .await;
-        let mut body = fact_receipt_json(&fact, self.dated(None, args.sid.as_deref()).await?);
+        let mut body = fact_receipt_json(
+            &self.reads.kind_set().await.unwrap_or_default(),
+            &fact,
+            self.dated(None, args.sid.as_deref()).await?,
+        );
         if let Some(marked) = &marked {
             super::archive_mark::note_the_mark(&mut body, marked);
         }
@@ -1961,7 +1968,11 @@ impl Jojobot {
         }
         self.beat("update_fact", &address.to_string(), args.sid.as_deref())
             .await;
-        let mut body = fact_receipt_json(&fact, self.dated(None, args.sid.as_deref()).await?);
+        let mut body = fact_receipt_json(
+            &self.reads.kind_set().await.unwrap_or_default(),
+            &fact,
+            self.dated(None, args.sid.as_deref()).await?,
+        );
         body["moved"] = moved.into();
         if let Some(marked) = &marked {
             super::archive_mark::note_the_mark(&mut body, marked);

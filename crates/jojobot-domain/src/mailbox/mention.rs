@@ -82,19 +82,26 @@ impl Mentioning {
         &self,
         texts: &[&str],
         senders: &[&str],
-    ) -> Result<Vec<Entity>, MailboxError> {
-        mention::known_among_with(&*self.memory, texts, senders)
+    ) -> Result<mention::Roster, MailboxError> {
+        let store = |e: crate::memory::MemoryError| MailboxError::Store(e.to_string());
+        let kinds =
+            crate::memory::kinds::KindSet::new(self.memory.declared_kinds().await.map_err(store)?);
+        let known = mention::known_among_with(&*self.memory, texts, senders)
             .await
-            .map_err(|e| MailboxError::Store(e.to_string()))
+            .map_err(store)?;
+        Ok(mention::Roster {
+            known,
+            kinds,
+            ..Default::default()
+        })
     }
 
     /// **The roster a write resolves these texts against**: what they name, and each
     /// numbered address they write answering to its member. One function builds it
     /// for every text-taking write ([`mention::roster_for`]).
-    async fn known_for(&self, texts: &[&str]) -> Result<Vec<Entity>, MailboxError> {
+    async fn known_for(&self, texts: &[&str]) -> Result<mention::Roster, MailboxError> {
         mention::roster_for(&*self.memory, texts)
             .await
-            .map(|roster| roster.known)
             .map_err(|e| MailboxError::Store(e.to_string()))
     }
 
@@ -103,10 +110,9 @@ impl Mentioning {
         &self,
         texts: &[&str],
         sender: &str,
-    ) -> Result<Vec<Entity>, MailboxError> {
+    ) -> Result<mention::Roster, MailboxError> {
         mention::roster_for_with(&*self.memory, texts, &[sender])
             .await
-            .map(|roster| roster.known)
             .map_err(|e| MailboxError::Store(e.to_string()))
     }
 
@@ -141,14 +147,14 @@ impl Mentioning {
             .unwrap_or_else(|| stored.to_string())
     }
 
-    fn render(message: &mut Message, known: &[Entity]) {
+    fn render(message: &mut Message, known: &mention::Roster) {
         message.sender = Self::current_sender_for(&message.sender, known);
-        message.body = mention::rendered(&message.body, known);
+        message.body = mention::rendered(&known.kinds, &message.body, known);
         if let Some(subject) = &message.subject {
-            message.subject = Some(mention::rendered(subject, known));
+            message.subject = Some(mention::rendered(&known.kinds, subject, known));
         }
         if let Some(notes) = &message.notes {
-            message.notes = Some(mention::rendered(notes, known));
+            message.notes = Some(mention::rendered(&known.kinds, notes, known));
         }
     }
 
@@ -169,7 +175,7 @@ impl Mentioning {
             return error;
         };
         let reason = match self.known_of(&[reason.as_str()], &[]).await {
-            Ok(known) => mention::rendered(&reason, &known),
+            Ok(known) => mention::rendered(&known.kinds, &reason, &known),
             Err(_) => reason,
         };
         MailboxError::QuarantinedOnPurpose {
@@ -301,12 +307,12 @@ impl Mailboxes for Mentioning {
         let written = self
             .inner
             .post_message(NewMessage {
-                body: mention::resolved(&message.body, &known)
+                body: mention::resolved(&known.kinds, &message.body, &known)
                     .map_err(|_| MailboxError::KindsNeverLoaded)?,
                 subject: message
                     .subject
                     .as_deref()
-                    .map(|s| mention::resolved(s, &known))
+                    .map(|s| mention::resolved(&known.kinds, s, &known))
                     .transpose()
                     .map_err(|_| MailboxError::KindsNeverLoaded)?,
                 sender,
@@ -376,7 +382,7 @@ impl Mailboxes for Mentioning {
         refuse_forged(&[notes.unwrap_or("")])?;
         let known = self.known_for(&[notes.unwrap_or("")]).await?;
         let resolved_notes = notes
-            .map(|n| mention::resolved(n, &known))
+            .map(|n| mention::resolved(&known.kinds, n, &known))
             .transpose()
             .map_err(|_| MailboxError::KindsNeverLoaded)?;
         let mut message = match self
@@ -406,13 +412,13 @@ impl Mailboxes for Mentioning {
         // unresolvable mention is left as written, never refused.
         refuse_forged(&[reason])?;
         let known = self.known_for(&[reason]).await?;
-        let resolved =
-            mention::resolved(reason, &known).map_err(|_| MailboxError::KindsNeverLoaded)?;
+        let resolved = mention::resolved(&known.kinds, reason, &known)
+            .map_err(|_| MailboxError::KindsNeverLoaded)?;
         let mut done = match self.inner.quarantine(id, by, &resolved, acting).await {
             Ok(done) => done,
             Err(e) => return Err(self.rendered_error(e).await),
         };
-        done.reason = mention::rendered(&done.reason, &known);
+        done.reason = mention::rendered(&known.kinds, &done.reason, &known);
         Ok(done)
     }
 
@@ -433,11 +439,14 @@ impl Mailboxes for Mentioning {
             .collect();
         let known = self.known_of(&texts, &[]).await?;
         for event in &mut events {
-            event.notes = event.notes.as_deref().map(|n| mention::rendered(n, &known));
+            event.notes = event
+                .notes
+                .as_deref()
+                .map(|n| mention::rendered(&known.kinds, n, &known));
             event.reason = event
                 .reason
                 .as_deref()
-                .map(|r| mention::rendered(r, &known));
+                .map(|r| mention::rendered(&known.kinds, r, &known));
         }
         Ok(events)
     }

@@ -1,6 +1,20 @@
 use super::*;
 use crate::memory::{Boot, FactId, FactStatus, Memory, NewEntity, Provenance, Standing};
 
+/// [`super::resolve`] against the shipped kinds, the kinds these cases declare.
+fn resolve(
+    scanned: &[DocScan],
+    declarations: &[types::DeclaredType],
+    query: &GraphQuery,
+) -> Result<Selected, MemoryError> {
+    super::resolve(
+        &crate::memory::kinds::KindSet::shipped(),
+        scanned,
+        declarations,
+        query,
+    )
+}
+
 mod ask;
 mod fixtures;
 mod roots;

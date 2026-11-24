@@ -358,7 +358,7 @@ impl Reads {
                 .collect();
             let known = known_among(state, &texts)?;
             for doc in &mut docs {
-                mention::render_scan_for_reader(doc, &known, &declared);
+                mention::render_scan_for_reader(&known.kinds, doc, &known, &declared);
             }
             Ok(docs)
         })?
@@ -376,7 +376,7 @@ impl Reads {
                 .filter_map(|held| held.note.as_deref())
                 .collect();
             let known = known_among(state, &notes)?;
-            mention::render_backing_for_reader(&mut backing, &known);
+            mention::render_backing_for_reader(&known.kinds, &mut backing, &known);
             Ok(backing)
         })
     }
@@ -481,7 +481,7 @@ impl Reads {
                 return Ok(Some(doc));
             }
             let known = known_among(state, &mention::doc_texts(&doc, &declared))?;
-            mention::render_scan_for_reader(&mut doc, &known, &declared);
+            mention::render_scan_for_reader(&known.kinds, &mut doc, &known, &declared);
             Ok(Some(doc))
         })?
     }
@@ -667,7 +667,7 @@ impl Reads {
                     .collect();
                 let known = known_among(state, &reasons)?;
                 for entity in &mut listed {
-                    mention::render_archive_reason(entity, &known);
+                    mention::render_archive_reason(&known.kinds, entity, &known);
                 }
             }
             Ok(listed)
@@ -689,7 +689,7 @@ impl Reads {
             let notes: Vec<&str> = writes.iter().filter_map(|w| w.note.as_deref()).collect();
             let known = known_among(state, &notes)?;
             for write in &mut writes {
-                mention::render_write_note(write, &known);
+                mention::render_write_note(&known.kinds, write, &known);
             }
             Ok(writes)
         })
@@ -711,7 +711,7 @@ impl Reads {
             }
             let known = known_among(state, &notes)?;
             for write in trails.history.values_mut().flatten() {
-                mention::render_write_note(write, &known);
+                mention::render_write_note(&known.kinds, write, &known);
             }
             Ok(trails)
         })
@@ -732,7 +732,7 @@ impl Reads {
                 .collect();
             let known = known_among(state, &texts)?;
             for write in chains.values_mut().flatten() {
-                mention::render_claim_write(write, &known);
+                mention::render_claim_write(&known.kinds, write, &known);
             }
             Ok(chains)
         })
@@ -774,7 +774,7 @@ impl Reads {
                 .collect();
             let known = known_among(state, &texts)?;
             for write in &mut chain {
-                mention::render_claim_write(write, &known);
+                mention::render_claim_write(&known.kinds, write, &known);
             }
             Ok(chain)
         })
@@ -797,7 +797,7 @@ impl Reads {
             }
             let known = known_among(state, &prose)?;
             for version in &mut versions {
-                mention::render_version_prose(version, &known);
+                mention::render_version_prose(&known.kinds, version, &known);
             }
             Ok(versions)
         })
@@ -1010,7 +1010,7 @@ fn rendered_facts(state: &State, mut facts: Vec<Fact>) -> Result<Vec<Fact>, Memo
         .collect();
     let known = known_among(state, &texts)?;
     for fact in &mut facts {
-        mention::render_fact_for_reader(fact, &known, &declared);
+        mention::render_fact_for_reader(&known.kinds, fact, &known, &declared);
     }
     Ok(facts)
 }
@@ -1041,14 +1041,22 @@ fn fields_in(
 /// **The entities these texts name**, from the State: the things the stored marks
 /// they hold read as, and the things their handles wear. A text with no mention
 /// asks nothing.
-fn known_among(state: &State, texts: &[&str]) -> Result<Vec<Entity>, MemoryError> {
-    let wanted = mention::wanted_by(texts);
+fn known_among(state: &State, texts: &[&str]) -> Result<mention::Roster, MemoryError> {
+    let kinds = state.kind_set();
+    let wanted = mention::wanted_by(&kinds, texts);
     if wanted.is_empty() {
-        return Ok(Vec::new());
+        return Ok(mention::Roster {
+            kinds,
+            ..Default::default()
+        });
     }
     state
         .names_read(&wanted)
-        .map(|names| names.known)
+        .map(|names| mention::Roster {
+            known: names.known,
+            kinds,
+            ..Default::default()
+        })
         .ok_or_else(|| {
             MemoryError::StateDeclines(
                 "a numbered address through a merged or archived collection".into(),

@@ -13,7 +13,7 @@ const ROOT: &str = "topic:rules-springfield";
 fn tails(written: &str) -> Vec<String> {
     let _booted = InMemoryMemory::booted();
     let text = format!("see @{ROOT}{written} then");
-    named(&text)
+    named(&crate::memory::kinds::KindSet::shipped(), &text)
         .iter()
         .map(|handle| handle.as_str().replacen(ROOT, "", 1))
         .collect()
@@ -46,7 +46,7 @@ fn digits_that_end_the_segment_are_a_number_and_a_chain_is_one_address() {
 fn a_handle_in_code_is_not_read() {
     let _booted = InMemoryMemory::booted();
     let text = format!("code `@{ROOT}/2abc` and `@{ROOT}/2/3`");
-    assert!(named(&text).is_empty());
+    assert!(named(&crate::memory::kinds::KindSet::shipped(), &text).is_empty());
 }
 
 /// The roster-aware reading ends a mention at the last slash where the roster
@@ -58,12 +58,13 @@ fn a_held_nested_address_is_one_mention_and_an_unheld_one_ends_at_the_slash() {
     let at = text.find('@').expect("a mention");
     let nested = format!("{ROOT}/2/3");
     let held = |id: &EntityId| id.as_str() == nested;
-    let Attempt::Mention(handle, end) = mention_among(&text, at, &held) else {
+    let kinds = crate::memory::kinds::KindSet::shipped();
+    let Attempt::Mention(handle, end) = mention_among(&kinds, &text, at, &held) else {
         panic!("a held address is a mention");
     };
     assert_eq!(handle.as_str(), nested);
     assert_eq!(&text[..end], format!("see @{nested}"));
-    let Attempt::Mention(handle, end) = mention_among(&text, at, &|_| false) else {
+    let Attempt::Mention(handle, end) = mention_among(&kinds, &text, at, &|_| false) else {
         panic!("the collection is still a mention");
     };
     assert_eq!(handle.as_str(), format!("{ROOT}/2"));

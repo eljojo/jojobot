@@ -88,13 +88,13 @@ pub struct KindsUnloaded;
 /// author mean," and on an unloaded set that question has no answer at all —
 /// callers that need to know whether the set was even readable ask
 /// [`resolved`], which refuses rather than guesses.
-pub fn named(text: &str) -> Vec<EntityId> {
+pub fn named(kinds: &kinds::KindSet, text: &str) -> Vec<EntityId> {
     let mut found = Vec::new();
     for at in outside_code(text) {
         // **A stored mark needs no skip of its own.** What follows it is a
         // badge rather than a kind, so the read below turns it down for the
         // reason it turns down any other word.
-        if let Attempt::Mention(handle, _) = handle_at(text, at) {
+        if let Attempt::Mention(handle, _) = handle_at(kinds, text, at) {
             found.push(handle);
         }
     }
@@ -111,15 +111,19 @@ pub fn named(text: &str) -> Vec<EntityId> {
 /// unloaded set cannot tell `@person:milhouse` from an ordinary word, and
 /// guessing "not a mention" would store the author's link as the words they
 /// typed — silently, and for good, since nothing rewrites stored text later.
-pub fn resolved(text: &str, known: &[Entity]) -> Result<String, KindsUnloaded> {
-    if any_unknowable(&[text]) {
+pub fn resolved(
+    kinds: &kinds::KindSet,
+    text: &str,
+    known: &[Entity],
+) -> Result<String, KindsUnloaded> {
+    if any_unknowable(kinds, &[text]) {
         return Err(KindsUnloaded);
     }
     Ok(rewrite(text, |at, in_code| {
         if in_code {
             return None;
         }
-        let Attempt::Mention(handle, end) = mention_at(text, at, known) else {
+        let Attempt::Mention(handle, end) = mention_at(kinds, text, at, known) else {
             return None;
         };
         let badge = known
@@ -147,8 +151,8 @@ pub fn resolved(text: &str, known: &[Entity]) -> Result<String, KindsUnloaded> {
 /// ⛔️ **Neither is served bare.** A broken link that renders as ordinary text
 /// reads as a sentence that is complete, and the reader has no way to know the
 /// pointer is gone.
-pub fn rendered(text: &str, known: &[Entity]) -> String {
-    rendered_mapped(text, known).0
+pub fn rendered(kinds: &kinds::KindSet, text: &str, known: &[Entity]) -> String {
+    rendered_mapped(kinds, text, known).0
 }
 
 /// **One rewritten piece of a rendering**: the stored bytes of a mention, and
@@ -168,8 +172,12 @@ pub struct Piece {
 /// distance away. A caller that changes the served text and has to write the
 /// stored text uses the map to carry the change over without touching a stored
 /// byte outside it.
-pub fn rendered_mapped(text: &str, known: &[Entity]) -> (String, Vec<Piece>) {
-    rendered_mapped_beside(text, Beside::Nothing, known)
+pub fn rendered_mapped(
+    kinds: &kinds::KindSet,
+    text: &str,
+    known: &[Entity],
+) -> (String, Vec<Piece>) {
+    rendered_mapped_beside(kinds, text, Beside::Nothing, known)
 }
 
 /// **The other field of a claim, as stored, when one field is read or edited.**
@@ -216,6 +224,7 @@ impl Beside<'_> {
 /// [`rendered_mapped`] for one field of a claim, with the code decided beside the
 /// other field.
 pub fn rendered_mapped_beside(
+    kinds: &kinds::KindSet,
     text: &str,
     beside: Beside<'_>,
     known: &[Entity],
@@ -235,7 +244,7 @@ pub fn rendered_mapped_beside(
         if in_code {
             return None;
         }
-        let Attempt::Mention(handle, end) = mention_at(text, at, known) else {
+        let Attempt::Mention(handle, end) = mention_at(kinds, text, at, known) else {
             return None;
         };
         match known.iter().any(|e| e.id == handle) {
@@ -270,6 +279,7 @@ pub fn rendered_mapped_beside(
 /// `Err(handle)` inside the answer is a handle in the replacement that names
 /// nothing, which the caller answers as blocked with candidates.
 pub fn edited_stored(
+    kinds: &kinds::KindSet,
     address: &super::FactAddress,
     stored: &str,
     beside: Beside<'_>,
@@ -277,10 +287,10 @@ pub fn edited_stored(
     known: &[Entity],
 ) -> Result<Result<String, EntityId>, super::MemoryError> {
     refuse_forged(&[&edit.replace], known)?;
-    if any_unknowable(&[&edit.replace]) {
+    if any_unknowable(kinds, &[&edit.replace]) {
         return Err(unloaded(KindsUnloaded));
     }
-    let (served, pieces) = rendered_mapped_beside(stored, beside, known);
+    let (served, pieces) = rendered_mapped_beside(kinds, stored, beside, known);
     let (after, done) = apply_text_edit(address, &served, edit)?;
     let found = done.start..done.start + edit.find.len();
     for piece in &pieces {
@@ -315,7 +325,7 @@ pub fn edited_stored(
         if !put.contains(&at) {
             continue;
         }
-        let Attempt::Mention(handle, end) = mention_at(&after, at, known) else {
+        let Attempt::Mention(handle, end) = mention_at(kinds, &after, at, known) else {
             continue;
         };
         if end > put.end {
@@ -356,13 +366,14 @@ pub fn edited_stored(
 /// which is what this reads to leave them out. **Neither becomes a link, and
 /// this is the one place that rule is enforced**: a caller that walks the
 /// result never has to re-derive it.
-pub fn followable(text: &str) -> Vec<(std::ops::Range<usize>, EntityId)> {
+pub fn followable(kinds: &kinds::KindSet, text: &str) -> Vec<(std::ops::Range<usize>, EntityId)> {
     let mut found = Vec::new();
     for at in outside_code(text) {
         // **A stored mark parses as no handle at all**, so it is already
         // excluded — `handle_at` needs `kind:` right after the `@`, and `#`
         // is never that.
-        let Attempt::Mention(handle, end) = roster::mention_among(text, at, &|_| true) else {
+        let Attempt::Mention(handle, end) = roster::mention_among(kinds, text, at, &|_| true)
+        else {
             continue;
         };
         if text[end..].starts_with(&format!(" {UNKNOWN}")) {
@@ -379,16 +390,22 @@ pub type Followed = Vec<(std::ops::Range<usize>, EntityId)>;
 /// [`followable`] for a claim's words as a reader is served them: the mentions in
 /// the content and in the details, each placed in its own text, with what is
 /// code decided over both as one text.
-pub fn followable_words(content: &str, details: Option<&str>) -> (Followed, Followed) {
+pub fn followable_words(
+    kinds: &kinds::KindSet,
+    content: &str,
+    details: Option<&str>,
+) -> (Followed, Followed) {
     let Some(text) = words_joined(content, details) else {
         return (
-            followable(content),
-            details.map(followable).unwrap_or_default(),
+            followable(kinds, content),
+            details
+                .map(|details| followable(kinds, details))
+                .unwrap_or_default(),
         );
     };
     let details_from = content.len() + WORDS_BREAK.len();
     let (mut in_content, mut in_details) = (Vec::new(), Vec::new());
-    for (span, handle) in followable(&text) {
+    for (span, handle) in followable(kinds, &text) {
         // A handle holds no line break, so a span never runs across the join.
         if span.end <= content.len() {
             in_content.push((span, handle));
@@ -497,7 +514,7 @@ enum Attempt {
 /// [`kinds::resolve`] fails every token the same way then — the same
 /// ambiguity `resolve` itself refuses rather than guesses at — so this says
 /// so explicitly instead of quietly picking the answer that looks safest.
-fn handle_at(text: &str, at: usize) -> Attempt {
+fn handle_at(kinds: &kinds::KindSet, text: &str, at: usize) -> Attempt {
     let rest = &text[at + 1..];
     let Some((kind, _)) = rest.split_once(':') else {
         return Attempt::NotAMention;
@@ -512,8 +529,8 @@ fn handle_at(text: &str, at: usize) -> Attempt {
         return Attempt::NotAMention;
     }
     let (numbers, end) = roster::number_chain(text, at + 1 + kind.len() + 1 + slug.len());
-    match kinds::resolve(kind) {
-        Ok(_) => Attempt::Mention(EntityId(format!("{kind}:{slug}{numbers}")), end),
+    match kinds.standing(kind) {
+        Ok(()) => Attempt::Mention(EntityId(format!("{kind}:{slug}{numbers}")), end),
         Err(kinds::NotAKind::SetNeverLoaded) => Attempt::Unknowable,
         Err(kinds::NotAKind::NotDeclared { .. }) => Attempt::NotAMention,
     }
@@ -628,6 +645,7 @@ fn words_text(content: &str, details: Option<&str>) -> Vec<String> {
 /// member or the collection's marker**; a walk over served text holds neither, so
 /// there `/N` stays words and the mention is the collection.
 pub fn named_words(
+    kinds: &kinds::KindSet,
     content: &str,
     details: Option<&str>,
     holds: &dyn Fn(&EntityId) -> bool,
@@ -635,7 +653,7 @@ pub fn named_words(
     let mut found = Vec::new();
     for text in words_text(content, details) {
         for at in outside_code(&text) {
-            if let Attempt::Mention(handle, _) = roster::mention_among(&text, at, holds) {
+            if let Attempt::Mention(handle, _) = roster::mention_among(kinds, &text, at, holds) {
                 found.push(handle);
             }
         }
@@ -646,15 +664,16 @@ pub fn named_words(
 /// [`resolved`] for a claim's words: what the store keeps of the content and of
 /// the details, with what is code decided over both as one text.
 pub fn resolved_words(
+    kinds: &kinds::KindSet,
     content: &str,
     details: Option<&str>,
     known: &[Entity],
 ) -> Result<(String, Option<String>), KindsUnloaded> {
     match words_joined(content, details) {
-        Some(text) => Ok(words_split(resolved(&text, known)?)),
+        Some(text) => Ok(words_split(resolved(kinds, &text, known)?)),
         None => Ok((
-            resolved(content, known)?,
-            details.map(|d| resolved(d, known)).transpose()?,
+            resolved(kinds, content, known)?,
+            details.map(|d| resolved(kinds, d, known)).transpose()?,
         )),
     }
 }
@@ -662,15 +681,16 @@ pub fn resolved_words(
 /// [`rendered`] for a claim's words: what a reader sees of the content and of the
 /// details, with what is code decided over both as one text.
 pub fn rendered_words(
+    kinds: &kinds::KindSet,
     content: &str,
     details: Option<&str>,
     known: &[Entity],
 ) -> (String, Option<String>) {
     match words_joined(content, details) {
-        Some(text) => words_split(rendered(&text, known)),
+        Some(text) => words_split(rendered(kinds, &text, known)),
         None => (
-            rendered(content, known),
-            details.map(|d| rendered(d, known)),
+            rendered(kinds, content, known),
+            details.map(|d| rendered(kinds, d, known)),
         ),
     }
 }
@@ -692,11 +712,11 @@ pub fn refusal_for_words(
 
 /// Whether any of this text holds a mention-shaped substring this process
 /// cannot resolve because it has loaded no kinds.
-fn any_unknowable(text: &[&str]) -> bool {
+fn any_unknowable(kinds: &kinds::KindSet, text: &[&str]) -> bool {
     text.iter().any(|part| {
         outside_code(part)
             .into_iter()
-            .any(|at| matches!(handle_at(part, at), Attempt::Unknowable))
+            .any(|at| matches!(handle_at(kinds, part, at), Attempt::Unknowable))
     })
 }
 
@@ -856,12 +876,14 @@ pub(crate) fn doc_texts<'a>(
 /// The one rendering, shared by the layer over a store and by the claims State's
 /// reads, so the two cannot serve a claim differently.
 pub(crate) fn render_fact_for_reader(
+    kinds: &kinds::KindSet,
     fact: &mut super::Fact,
     known: &[Entity],
     declared: &[super::types::DeclaredType],
 ) {
-    (fact.content, fact.details) = rendered_words(&fact.content, fact.details.as_deref(), known);
-    render_fields_for_reader(&mut fact.fields, known, declared);
+    (fact.content, fact.details) =
+        rendered_words(kinds, &fact.content, fact.details.as_deref(), known);
+    render_fields_for_reader(kinds, &mut fact.fields, known, declared);
 }
 
 /// **The field values that are words or expressions, as a reader is served them.**
@@ -871,6 +893,7 @@ pub(crate) fn render_fact_for_reader(
 /// [`Memory::fields`](super::Memory::fields) unbinds the same keys at its own
 /// door, so a thing's fields read the same by either.
 pub(crate) fn render_fields_for_reader(
+    kinds: &kinds::KindSet,
     fields: &mut std::collections::BTreeMap<String, String>,
     known: &[Entity],
     declared: &[super::types::DeclaredType],
@@ -880,7 +903,7 @@ pub(crate) fn render_fields_for_reader(
         // made from the details the layer resolved on the way in, so it is kept
         // with its mentions as badges and is rendered like the claim's own words.
         if key == super::ARCHIVE_REASON {
-            *value = rendered(value, known);
+            *value = rendered(kinds, value, known);
             continue;
         }
         if holds_an_expression(key, declared) {
@@ -890,42 +913,55 @@ pub(crate) fn render_fields_for_reader(
 }
 
 /// **The note a field write carries, as a reader is served it.**
-pub(crate) fn render_write_note(write: &mut super::FieldWrite, known: &[Entity]) {
+pub(crate) fn render_write_note(
+    kinds: &kinds::KindSet,
+    write: &mut super::FieldWrite,
+    known: &[Entity],
+) {
     if let Some(note) = &write.note {
-        write.note = Some(rendered(note, known));
+        write.note = Some(rendered(kinds, note, known));
     }
 }
 
 pub(crate) fn render_backing_for_reader(
+    kinds: &kinds::KindSet,
     backing: &mut std::collections::BTreeMap<String, super::FieldBacking>,
     known: &[Entity],
 ) {
     for held in backing.values_mut() {
         if let Some(note) = &held.note {
-            held.note = Some(rendered(note, known));
+            held.note = Some(rendered(kinds, note, known));
         }
     }
 }
 
 /// **One wording of a claim, as a reader is served it.**
-pub(crate) fn render_claim_write(write: &mut super::ClaimWrite, known: &[Entity]) {
+pub(crate) fn render_claim_write(
+    kinds: &kinds::KindSet,
+    write: &mut super::ClaimWrite,
+    known: &[Entity],
+) {
     (write.content, write.details) =
-        rendered_words(&write.content, write.details.as_deref(), known);
+        rendered_words(kinds, &write.content, write.details.as_deref(), known);
 }
 
 /// **The page a version of a thing held, as a reader is served it.** Names and
 /// aliases are text a caller wrote as is, and stay.
-pub(crate) fn render_version_prose(version: &mut super::EntityVersion, known: &[Entity]) {
+pub(crate) fn render_version_prose(
+    kinds: &kinds::KindSet,
+    version: &mut super::EntityVersion,
+    known: &[Entity],
+) {
     if let Some(snapshot) = &mut version.snapshot {
-        snapshot.prose = rendered(&snapshot.prose, known);
+        snapshot.prose = rendered(kinds, &snapshot.prose, known);
     }
 }
 
 /// **The reason an archived thing was archived for, as a reader is served it.** It
 /// is free text a caller wrote and carries mentions like any other.
-pub(crate) fn render_archive_reason(entity: &mut Entity, known: &[Entity]) {
+pub(crate) fn render_archive_reason(kinds: &kinds::KindSet, entity: &mut Entity, known: &[Entity]) {
     if let Some(archived) = entity.archived.as_mut() {
-        archived.reason = rendered(&archived.reason, known);
+        archived.reason = rendered(kinds, &archived.reason, known);
     }
 }
 
@@ -946,16 +982,17 @@ pub(crate) fn unbind_fields_for_reader(
 /// **A whole document as a reader is served it**: its page, its folded fields and
 /// every claim on it.
 pub(crate) fn render_scan_for_reader(
+    kinds: &kinds::KindSet,
     doc: &mut super::search::DocScan,
     known: &[Entity],
     declared: &[super::types::DeclaredType],
 ) {
-    doc.prose = rendered(&doc.prose, known);
+    doc.prose = rendered(kinds, &doc.prose, known);
     // The folded fields ride the scan, and a reader that takes them from it
     // is served what `fields` serves: a saved expression unbound.
-    render_fields_for_reader(&mut doc.fields, known, declared);
+    render_fields_for_reader(kinds, &mut doc.fields, known, declared);
     for fact in &mut doc.facts {
-        render_fact_for_reader(fact, known, declared);
+        render_fact_for_reader(kinds, fact, known, declared);
     }
 }
 
@@ -995,8 +1032,14 @@ impl Mentioning {
     ///
     /// The stored marks they hold and the handles they write, and nothing else: see
     /// [`known_among`]. A text with no mention asks the store nothing.
-    async fn known_among(&self, texts: &[&str]) -> Result<Vec<Entity>, super::MemoryError> {
-        known_among(&*self.beneath, texts).await
+    async fn known_among(&self, texts: &[&str]) -> Result<Roster, super::MemoryError> {
+        let kinds = self.kind_set().await?;
+        let known = known_among(&*self.beneath, texts).await?;
+        Ok(Roster {
+            known,
+            kinds,
+            ..Roster::default()
+        })
     }
 
     /// **The roster for these texts** — [`roster_for`] over the store beneath.
@@ -1012,18 +1055,22 @@ impl Mentioning {
         known: &Roster,
         facts: &[&super::Fact],
         declared: &[super::types::DeclaredType],
-    ) -> Result<Vec<Entity>, super::MemoryError> {
+    ) -> Result<Roster, super::MemoryError> {
         let texts: Vec<&str> = facts
             .iter()
             .flat_map(|fact| fact_texts(fact, declared))
             .collect();
         let mut all = known.known.clone();
-        for entity in self.known_among(&texts).await? {
+        for entity in self.known_among(&texts).await?.known {
             if !all.iter().any(|held| held.id == entity.id) {
                 all.push(entity);
             }
         }
-        Ok(all)
+        Ok(Roster {
+            known: all,
+            kinds: known.kinds.clone(),
+            ..Roster::default()
+        })
     }
 
     /// **An edit of a claim, with a companion claim written in the same act when
@@ -1124,7 +1171,9 @@ impl Mentioning {
         let mut fields = patch.fields.clone();
         self.bind_where(&mut fields, &known, &address.home).await?;
         let resolved_in_words = match &words {
-            Some((c, d)) => Some(resolved_words(c, d.as_deref(), &known).map_err(unloaded)?),
+            Some((c, d)) => {
+                Some(resolved_words(&known.kinds, c, d.as_deref(), &known).map_err(unloaded)?)
+            }
             None => None,
         };
         let mut content = sent_content
@@ -1178,7 +1227,7 @@ impl Mentioning {
             // **The replacement is read where it will sit**, in the served text after the
             // edit and beside the other field as stored, so a handle outside code only
             // there is named too. A refusal of the edit itself is raised below.
-            let (served, _) = rendered_mapped_beside(current, beside, &known);
+            let (served, _) = rendered_mapped_beside(&known.kinds, current, beside, &known);
             if let Ok((after, _)) = super::text_edit::apply_text_edit(address, &served, edit) {
                 let after_words = match edit.field {
                     TextField::Content => words_text(&after, newest.details.as_deref()),
@@ -1191,7 +1240,7 @@ impl Mentioning {
                     }
                 }
             }
-            let text = match edited_stored(address, current, beside, edit, &known)? {
+            let text = match edited_stored(&known.kinds, address, current, beside, edit, &known)? {
                 Ok(text) => text,
                 Err(handle) => {
                     let candidates = roster::screened(&handle, &known, &known.offers);
@@ -1243,9 +1292,13 @@ impl Mentioning {
                 let mut claim_fields = claim.fields.clone();
                 self.bind_where(&mut claim_fields, &known, &claim.subject)
                     .await?;
-                let (claim_content, claim_details) =
-                    resolved_words(&claim.content, claim.details.as_deref(), &known)
-                        .map_err(unloaded)?;
+                let (claim_content, claim_details) = resolved_words(
+                    &known.kinds,
+                    &claim.content,
+                    claim.details.as_deref(),
+                    &known,
+                )
+                .map_err(unloaded)?;
                 let claim = super::NewFact {
                     fields: claim_fields,
                     content: claim_content,
@@ -1303,6 +1356,11 @@ impl Mentioning {
         self.inner.declared_types().await
     }
 
+    /// **The kinds of the store beneath**, the set an `@kind:slug` is read against.
+    async fn kind_set(&self) -> Result<kinds::KindSet, super::MemoryError> {
+        Ok(kinds::KindSet::new(self.beneath.declared_kinds().await?))
+    }
+
     /// Rewrite a claim's text for a reader.
     ///
     /// **An edge's object, a ref and a field link need no resolution here**
@@ -1313,10 +1371,10 @@ impl Mentioning {
     fn render_fact(
         &self,
         fact: &mut super::Fact,
-        known: &[Entity],
+        known: &Roster,
         declared: &[super::types::DeclaredType],
     ) {
-        render_fact_for_reader(fact, known, declared);
+        render_fact_for_reader(&known.kinds, fact, known, declared);
     }
 
     async fn render_facts(&self, facts: &mut [super::Fact]) -> Result<(), super::MemoryError> {
@@ -1339,10 +1397,10 @@ impl Mentioning {
     fn render_scan(
         &self,
         doc: &mut super::search::DocScan,
-        known: &[Entity],
+        known: &Roster,
         declared: &[super::types::DeclaredType],
     ) {
-        render_scan_for_reader(doc, known, declared);
+        render_scan_for_reader(&known.kinds, doc, known, declared);
     }
 
     /// **A write may not name something that is not there.**
@@ -1406,7 +1464,7 @@ impl Mentioning {
     ) -> Option<(EntityId, Vec<super::guard::EntityMatch>)> {
         for part in text {
             for at in outside_code(part) {
-                let Attempt::Mention(handle, _) = mention_at(part, at, known) else {
+                let Attempt::Mention(handle, _) = mention_at(&known.kinds, part, at, known) else {
                     continue;
                 };
                 if known.iter().any(|e| e.id == handle) {
@@ -1448,16 +1506,19 @@ impl Mentioning {
         let mut fields = fact.fields.clone();
         self.bind_where(&mut fields, &known, &fact.subject).await?;
         let (content, details) =
-            resolved_words(&fact.content, fact.details.as_deref(), &known).map_err(unloaded)?;
+            resolved_words(&known.kinds, &fact.content, fact.details.as_deref(), &known)
+                .map_err(unloaded)?;
         // **A new list entry that names one thing is about it**: the edge is drawn
         // from the words the author wrote, and an object the caller sent wins.
         let edge = match (&fact.edge, super::entries::is_new_entry(&fact)) {
-            (None, true) => match super::entries::named_in(&fact.content, &fact.subject) {
-                super::entries::Named::One(object) => {
-                    Some(super::Edge::new(super::EdgeShape::Connection, object))
+            (None, true) => {
+                match super::entries::named_in(&known.kinds, &fact.content, &fact.subject) {
+                    super::entries::Named::One(object) => {
+                        Some(super::Edge::new(super::EdgeShape::Connection, object))
+                    }
+                    _ => None,
                 }
-                _ => None,
-            },
+            }
             _ => fact.edge.clone(),
         };
         let fact = super::NewFact {
@@ -1546,9 +1607,13 @@ impl super::Memory for Mentioning {
         let written = self
             .inner
             .add_entity_with_first_claim(new, {
-                let (content, details) =
-                    resolved_words(&first.content, first.details.as_deref(), &known)
-                        .map_err(unloaded)?;
+                let (content, details) = resolved_words(
+                    &known.kinds,
+                    &first.content,
+                    first.details.as_deref(),
+                    &known,
+                )
+                .map_err(unloaded)?;
                 super::NewFact {
                     fields,
                     content,
@@ -1602,9 +1667,13 @@ impl super::Memory for Mentioning {
         let written = self
             .inner
             .update_entity_with_claim(handle, patch, {
-                let (content, details) =
-                    resolved_words(&claim.content, claim.details.as_deref(), &known)
-                        .map_err(unloaded)?;
+                let (content, details) = resolved_words(
+                    &known.kinds,
+                    &claim.content,
+                    claim.details.as_deref(),
+                    &known,
+                )
+                .map_err(unloaded)?;
                 super::NewFact {
                     fields,
                     content,
@@ -1664,7 +1733,7 @@ impl super::Memory for Mentioning {
     ) -> Result<Entity, super::MemoryError> {
         let known = self.known_for(&[reason]).await?;
         refuse_forged(&[reason], &known)?;
-        let reason = resolved(reason, &known).map_err(unloaded)?;
+        let reason = resolved(&known.kinds, reason, &known).map_err(unloaded)?;
         let mut archived = self.inner.archive_entity(id, &reason, session).await?;
         self.render_reasons(std::slice::from_mut(&mut archived))
             .await?;
@@ -1679,7 +1748,7 @@ impl super::Memory for Mentioning {
         let (entity, mut was, claim) = self.inner.restore_entity(id, history, session).await?;
         if was.reason.contains(MARK) {
             let known = self.known_among(&[was.reason.as_str()]).await?;
-            was.reason = rendered(&was.reason, &known);
+            was.reason = rendered(&known.kinds, &was.reason, &known);
         }
         Ok((entity, was, claim))
     }
@@ -1810,7 +1879,7 @@ impl super::Memory for Mentioning {
         let notes: Vec<&str> = writes.iter().filter_map(|w| w.note.as_deref()).collect();
         let known = self.known_among(&notes).await?;
         for write in &mut writes {
-            render_write_note(write, &known);
+            render_write_note(&known.kinds, write, &known);
         }
         Ok(writes)
     }
@@ -1835,7 +1904,7 @@ impl super::Memory for Mentioning {
             .collect();
         let known = self.known_among(&notes).await?;
         for write in trails.history.values_mut().flatten() {
-            render_write_note(write, &known);
+            render_write_note(&known.kinds, write, &known);
         }
         Ok(trails)
     }
@@ -1856,7 +1925,7 @@ impl super::Memory for Mentioning {
             .collect();
         let known = self.known_among(&texts).await?;
         for write in &mut chain {
-            render_claim_write(write, &known);
+            render_claim_write(&known.kinds, write, &known);
         }
         Ok(chain)
     }
@@ -1877,7 +1946,7 @@ impl super::Memory for Mentioning {
             .collect();
         let known = self.known_among(&prose).await?;
         for version in &mut versions {
-            render_version_prose(version, &known);
+            render_version_prose(&known.kinds, version, &known);
         }
         Ok(versions)
     }
@@ -1930,7 +1999,7 @@ impl super::Memory for Mentioning {
             .collect();
         let known = self.known_among(&texts).await?;
         for write in chains.values_mut().flatten() {
-            render_claim_write(write, &known);
+            render_claim_write(&known.kinds, write, &known);
         }
         Ok(chains)
     }
@@ -1983,7 +2052,7 @@ impl super::Memory for Mentioning {
         }
         let notes: Vec<&str> = backing.values().filter_map(|b| b.note.as_deref()).collect();
         let known = self.known_among(&notes).await?;
-        render_backing_for_reader(&mut backing, &known);
+        render_backing_for_reader(&known.kinds, &mut backing, &known);
         Ok(backing)
     }
     /// **Both claims a retraction hands back are claims**, so both render.
@@ -2003,7 +2072,7 @@ impl super::Memory for Mentioning {
         }
         let declared = self.declared().await?;
         let reason = reason
-            .map(|r| resolved(r, &known))
+            .map(|r| resolved(&known.kinds, r, &known))
             .transpose()
             .map_err(unloaded)?;
         let mut done = self
@@ -2047,7 +2116,7 @@ impl super::Memory for Mentioning {
         }
         let declared = self.declared().await?;
         let reason = reason
-            .map(|r| resolved(r, &known))
+            .map(|r| resolved(&known.kinds, r, &known))
             .transpose()
             .map_err(unloaded)?;
         let mut fields = claim.fields.clone();
@@ -2055,9 +2124,13 @@ impl super::Memory for Mentioning {
         let written = self
             .inner
             .retract_with_claim(address, reason.as_deref(), date, caller, session, {
-                let (content, details) =
-                    resolved_words(&claim.content, claim.details.as_deref(), &known)
-                        .map_err(unloaded)?;
+                let (content, details) = resolved_words(
+                    &known.kinds,
+                    &claim.content,
+                    claim.details.as_deref(),
+                    &known,
+                )
+                .map_err(unloaded)?;
                 super::NewFact {
                     fields,
                     content,
@@ -2099,7 +2172,7 @@ impl super::Memory for Mentioning {
         }
         let declared = self.declared().await?;
         let reason = reason
-            .map(|r| resolved(r, &known))
+            .map(|r| resolved(&known.kinds, r, &known))
             .transpose()
             .map_err(unloaded)?;
         let mut done = self
@@ -2123,10 +2196,14 @@ impl super::Memory for Mentioning {
         refuse_forged(&[prose], &known)?;
         let stored = self
             .inner
-            .set_prose(entity, &resolved(prose, &known).map_err(unloaded)?, session)
+            .set_prose(
+                entity,
+                &resolved(&known.kinds, prose, &known).map_err(unloaded)?,
+                session,
+            )
             .await?
             .open();
-        Ok(rendered(&stored, &known))
+        Ok(rendered(&known.kinds, &stored, &known))
     }
     /// **The index scans through here**, so what search holds is what a reader
     /// sees: a claim mentioning a thing is findable by that thing's handle

@@ -88,7 +88,7 @@ async fn mentions_reader_resolves_from_state_without_listing_rows() {
     let roster = mention::roster_for(&memory, &["see @thing:alpha"])
         .await
         .expect("the State resolves the mention without old rows");
-    let stored = mention::resolved("see @thing:alpha", &roster.known).unwrap();
+    let stored = mention::resolved(&roster.kinds, "see @thing:alpha", &roster.known).unwrap();
     assert_eq!(
         stored,
         format!("see {}{}", mention::MARK, entity.badge.unwrap())
@@ -311,16 +311,20 @@ async fn mentions_reader_keeps_a_merged_collection_row_beside_its_survivor() {
     let text = "@topic:gamma/1";
     let known = mention::known_among(&*memory, &[text]).await.unwrap();
     assert!(known.iter().any(|row| row.id.0 == "topic:gamma"));
-    assert_eq!(mention::rendered(text, &known), text);
+    let kinds = kinds::KindSet::shipped();
+    assert_eq!(mention::rendered(&kinds, text, &known), text);
     let roster = mention::roster_for(&*memory, &[text]).await.unwrap();
-    let stored = mention::resolved(text, &roster.known).unwrap();
+    let stored = mention::resolved(&kinds, text, &roster.known).unwrap();
     let known = mention::known_among(&*memory, &[&stored]).await.unwrap();
-    assert_eq!(mention::rendered(&stored, &known), "@work:delta");
+    assert_eq!(mention::rendered(&kinds, &stored, &known), "@work:delta");
     let missing_text = "@topic:gamma/99";
     let known = mention::known_among(&*memory, &[missing_text])
         .await
         .unwrap();
-    assert_eq!(mention::rendered(missing_text, &known), missing_text);
+    assert_eq!(
+        mention::rendered(&kinds, missing_text, &known),
+        missing_text
+    );
 }
 
 #[tokio::test]
@@ -349,9 +353,12 @@ async fn mentions_reader_numbered_hits_misses_and_former_collections_use_state()
     let found = mention::roster_for(&*memory, &["see @topic:gamma/2"])
         .await
         .unwrap();
-    let stored = mention::resolved("see @topic:gamma/2", &found.known).unwrap();
+    let stored = mention::resolved(&found.kinds, "see @topic:gamma/2", &found.known).unwrap();
     let read = mention::known_among(&*memory, &[&stored]).await.unwrap();
-    assert_eq!(mention::rendered(&stored, &read), "see @work:delta");
+    assert_eq!(
+        mention::rendered(&found.kinds, &stored, &read),
+        "see @work:delta"
+    );
     rename(&bare, "topic:gamma", "topic:epsilon").await;
     let read = mention::known_among(&*memory, &["see @topic:gamma/99"])
         .await

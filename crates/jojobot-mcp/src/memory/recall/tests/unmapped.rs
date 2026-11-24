@@ -63,7 +63,13 @@ async fn an_object_names_the_claims_it_cannot_serve_beside_the_claims_it_can() {
         zone: &zone,
     };
     let render = |unmapped: Vec<UnmappedClaim>| {
-        let answer = graph::resolve(&[doc(unmapped)], &[], &query).expect("a subject selects");
+        let answer = graph::resolve(
+            &jojobot_domain::memory::kinds::KindSet::shipped(),
+            &[doc(unmapped)],
+            &[],
+            &query,
+        )
+        .expect("a subject selects");
         object_json(
             &answer.objects[0],
             query.include,

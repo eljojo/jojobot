@@ -438,6 +438,7 @@ impl Jojobot {
                 sources.extend(fact.refs.iter().cloned());
                 sources.extend(fact.edge.iter().map(|edge| edge.object.clone()));
                 let (in_words, in_note) = jojobot_domain::memory::mention::followable_words(
+                    &kinds,
                     &fact.content,
                     fact.details.as_deref(),
                 );
@@ -519,6 +520,7 @@ impl Jojobot {
         sources.extend(fact.refs.iter().cloned());
         sources.extend(fact.edge.iter().map(|edge| edge.object.clone()));
         let (in_words, in_note) = jojobot_domain::memory::mention::followable_words(
+            &kinds,
             &fact.content,
             fact.details.as_deref(),
         );

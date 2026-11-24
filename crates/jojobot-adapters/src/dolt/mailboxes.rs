@@ -127,7 +127,11 @@ impl DoltMailboxes {
     ///
     /// Returns how many rows were rewritten, across all three columns
     /// together.
-    pub async fn migrate_mentions(&self, known: &[Entity]) -> Result<usize, MailboxError> {
+    pub async fn migrate_mentions(
+        &self,
+        kinds: &jojobot_domain::memory::kinds::KindSet,
+        known: &[Entity],
+    ) -> Result<usize, MailboxError> {
         let mut rewritten = 0;
         let rows: Vec<(String, String, Option<String>, Option<String>)> =
             sqlx::query_as("SELECT id, body, subject, notes FROM message")
@@ -135,16 +139,16 @@ impl DoltMailboxes {
                 .await
                 .map_err(store)?;
         for (id, body, subject, notes) in rows {
-            let updated_body =
-                mention::resolved(&body, known).map_err(|_| MailboxError::KindsNeverLoaded)?;
+            let updated_body = mention::resolved(kinds, &body, known)
+                .map_err(|_| MailboxError::KindsNeverLoaded)?;
             let updated_subject = subject
                 .as_deref()
-                .map(|s| mention::resolved(s, known))
+                .map(|s| mention::resolved(kinds, s, known))
                 .transpose()
                 .map_err(|_| MailboxError::KindsNeverLoaded)?;
             let updated_notes = notes
                 .as_deref()
-                .map(|n| mention::resolved(n, known))
+                .map(|n| mention::resolved(kinds, n, known))
                 .transpose()
                 .map_err(|_| MailboxError::KindsNeverLoaded)?;
             if updated_body == body && updated_subject == subject && updated_notes == notes {
@@ -2397,7 +2401,7 @@ mod tests {
         .expect("mark_processed should succeed");
 
         let rewritten = mail
-            .migrate_mentions(&known)
+            .migrate_mentions(&jojobot_domain::memory::kinds::KindSet::shipped(), &known)
             .await
             .expect("migrate_mentions should succeed");
         assert_eq!(
@@ -2445,7 +2449,7 @@ mod tests {
         );
 
         let second_pass = mail
-            .migrate_mentions(&known)
+            .migrate_mentions(&jojobot_domain::memory::kinds::KindSet::shipped(), &known)
             .await
             .expect("a second run should succeed");
         assert_eq!(second_pass, 0, "nothing left to rewrite touches nothing");

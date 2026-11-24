@@ -942,7 +942,11 @@ impl Jojobot {
         // reading still stands today — and the read that follows this
         // write answers as of today, so a receipt answering as of the
         // claim's day contradicts it inside one session.
-        let mut body = fact_receipt_json(&fact, self.dated(None, args.sid.as_deref()).await?);
+        let mut body = fact_receipt_json(
+            &self.reads.kind_set().await.unwrap_or_default(),
+            &fact,
+            self.dated(None, args.sid.as_deref()).await?,
+        );
         dropped_keys.note(&mut body);
         let changed = match fold_behind {
             Some(_) => crate::changed::Changed::not_read(),
@@ -1031,7 +1035,11 @@ impl Jojobot {
             && body.get("hint").is_none()
             && jojobot_domain::memory::entries::is_entry(&fact)
             && let jojobot_domain::memory::entries::Named::Several(things) =
-                jojobot_domain::memory::entries::named_in(&fact.content, &fact.subject)
+                jojobot_domain::memory::entries::named_in(
+                    &self.reads.kind_set().await.unwrap_or_default(),
+                    &fact.content,
+                    &fact.subject,
+                )
         {
             crate::answer::note_hint(
                 &mut body,
@@ -1908,6 +1916,7 @@ impl Jojobot {
                 Err(error) => {
                     return self
                         .check_in_schedule_not_written(&captured, day, error)
+                        .await
                         .map(Err);
                 }
             }
@@ -1976,14 +1985,16 @@ impl Jojobot {
         let schedule = match recorded.note.as_deref() {
             Some(note) if super::capture_schedule::Schedule::is_note(note) => {
                 let Some(schedule) = super::capture_schedule::Schedule::thawed(note) else {
-                    return self.check_in_schedule_not_written(
-                        &fact,
-                        self.dated(None, args.sid.as_deref()).await?,
-                        MemoryError::StoredDamage {
-                            things: Vec::new(),
-                            what: "the saved check-in schedule plan cannot be read".to_string(),
-                        },
-                    );
+                    return self
+                        .check_in_schedule_not_written(
+                            &fact,
+                            self.dated(None, args.sid.as_deref()).await?,
+                            MemoryError::StoredDamage {
+                                things: Vec::new(),
+                                what: "the saved check-in schedule plan cannot be read".to_string(),
+                            },
+                        )
+                        .await;
                 };
                 Some(schedule)
             }
@@ -2002,11 +2013,13 @@ impl Jojobot {
             {
                 Ok(behind) => behind,
                 Err(error) => {
-                    return self.check_in_schedule_not_written(
-                        &fact,
-                        self.dated(None, args.sid.as_deref()).await?,
-                        error,
-                    );
+                    return self
+                        .check_in_schedule_not_written(
+                            &fact,
+                            self.dated(None, args.sid.as_deref()).await?,
+                            error,
+                        )
+                        .await;
                 }
             }
         } else {
@@ -2028,7 +2041,11 @@ impl Jojobot {
         }
         self.beat("capture", fact.subject.as_str(), args.sid.as_deref())
             .await;
-        let mut body = fact_receipt_json(&fact, self.dated(None, args.sid.as_deref()).await?);
+        let mut body = fact_receipt_json(
+            &self.reads.kind_set().await.unwrap_or_default(),
+            &fact,
+            self.dated(None, args.sid.as_deref()).await?,
+        );
         if let Some(behind) = schedule_behind {
             crate::answer::note_fold_behind(&mut body, behind);
         }

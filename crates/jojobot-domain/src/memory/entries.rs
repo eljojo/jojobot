@@ -179,9 +179,9 @@ pub enum Named {
 /// state of a card its step names and a walk from the card reaches the step. Two
 /// or more things draw none, because the words do not say which the step is
 /// about; the caller sends `object` then. `list` is the list the entry is on.
-pub fn named_in(words: &str, list: &EntityId) -> Named {
+pub fn named_in(kinds: &super::kinds::KindSet, words: &str, list: &EntityId) -> Named {
     let mut found: Vec<EntityId> = Vec::new();
-    for handle in super::mention::named(words) {
+    for handle in super::mention::named(kinds, words) {
         if handle != *list && !found.contains(&handle) {
             found.push(handle);
         }

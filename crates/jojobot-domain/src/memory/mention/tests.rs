@@ -1,6 +1,27 @@
 use super::*;
 use crate::memory::Boot;
 
+/// The three readers against the shipped kinds, the kinds these cases declare.
+fn resolved(text: &str, known: &[Entity]) -> Result<String, KindsUnloaded> {
+    super::resolved(&kinds::KindSet::shipped(), text, known)
+}
+
+fn rendered(text: &str, known: &[Entity]) -> String {
+    super::rendered(&kinds::KindSet::shipped(), text, known)
+}
+
+fn followable(text: &str) -> Vec<(std::ops::Range<usize>, EntityId)> {
+    super::followable(&kinds::KindSet::shipped(), text)
+}
+
+fn followable_words(content: &str, details: Option<&str>) -> (Followed, Followed) {
+    super::followable_words(&kinds::KindSet::shipped(), content, details)
+}
+
+fn named(text: &str) -> Vec<EntityId> {
+    super::named(&kinds::KindSet::shipped(), text)
+}
+
 fn thing(handle: &str, badge: Option<&str>) -> Entity {
     Entity {
         folded_names: Vec::new(),

@@ -120,7 +120,8 @@ pub(super) async fn check_whole_selection(
             });
         }
     }
-    Ctx::of(&scanned, declarations, None).check_expression_keys(query)
+    let kinds = store.kind_set().await?;
+    Ctx::of(&kinds, &scanned, declarations, None).check_expression_keys(query)
 }
 
 impl Ctx<'_> {
