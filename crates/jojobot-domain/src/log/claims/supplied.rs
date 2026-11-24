@@ -18,10 +18,15 @@ const RETIRED: &str = "supply_retired";
 impl State {
     /// **Whether an object is a record the build supplies now**: under a supply
     /// identity and not retired. A retired one is an ordinary thing (rule 508).
+    ///
+    /// **The object's own body answers, not its survivor's.** A retired identity merged
+    /// into another thing keeps its own `supply_retired` mark; read through the merge it
+    /// would answer with the survivor's body, which has none, and be supplied again.
     pub fn is_supplied(&self, object: &ObjectId) -> bool {
         object.0.starts_with(import::SUPPLY_PREFIX)
             && self
-                .object(object)
+                .objects
+                .get(object)
                 .is_some_and(|body| !body.metadata.contains_key(RETIRED))
     }
 }
@@ -332,11 +337,17 @@ fn retire_what_the_build_dropped(
     let dropped: Vec<ObjectId> = held
         .objects
         .keys()
-        .filter(|object| held.is_supplied(object) && !current.contains(*object))
+        // An identity merged into another thing is the survivor's now: its own body is
+        // not revised from the survivor's.
+        .filter(|object| {
+            held.survivor(object) == *object
+                && held.is_supplied(object)
+                && !current.contains(*object)
+        })
         .cloned()
         .collect();
     for identity in dropped {
-        let Some(mut body) = held.object(&identity).cloned() else {
+        let Some(mut body) = held.objects.get(&identity).cloned() else {
             continue;
         };
         if !holds_an_operator_write(held, &identity, &body) {
@@ -2152,5 +2163,57 @@ mod tests {
         };
         let outcome = prepare_rename(&state, &declared, &request);
         assert!(outcome.is_ok(), "rename of a dropped record: {outcome:?}");
+    }
+
+    /// **A retired supply identity merged into another thing stays as it is at every boot**
+    /// (rule 508 lets a retired identity be merged). The folded identity is read as itself:
+    /// read through its survivor it would answer as a supplied record again, be dropped
+    /// again, and be revised with the survivor's body whenever the survivor changes. The
+    /// boot after the merge and the one after it emit nothing, and the folded object's
+    /// own body does not change.
+    #[test]
+    fn a_retired_identity_merged_into_another_thing_is_not_retired_again_at_each_boot() {
+        let (_, supplied) = loops();
+        let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
+        let identity = import::supply_identity("view:loops");
+        name_overlay(&mut state, &identity, "f1", "Weekly rounds");
+        boot(
+            &mut state,
+            &Provisions::default(),
+            jiff::civil::date(2026, 4, 2),
+        );
+        assert!(
+            state
+                .objects
+                .get(&identity)
+                .is_some_and(|body| body.metadata.contains_key(RETIRED)),
+            "the precondition: the build dropped the identity and the operator had written on it"
+        );
+        let survivor = stored_row_at(&mut state, "k-survivor", &EntityId("view:rounds".into()));
+        state.apply(&event(ClaimEvent::ObjectsMerged {
+            folded: identity.clone(),
+            survivor,
+            records: vec![],
+            writes: vec![],
+        }));
+        let folded_before = state.objects.get(&identity).cloned();
+
+        for (boot_number, day) in [(1, 3), (2, 4)] {
+            let events = reconcile(
+                &state,
+                &Provisions::default(),
+                jiff::civil::date(2026, 4, day),
+            );
+            assert!(
+                events.is_empty(),
+                "boot {boot_number} after the merge emitted: {events:?}"
+            );
+            apply_all(&mut state, events);
+        }
+        assert_eq!(
+            state.objects.get(&identity),
+            folded_before.as_ref(),
+            "a boot changed the folded identity's own body"
+        );
     }
 }
