@@ -19,8 +19,8 @@ use jojobot_domain::log::claims::import;
 use jojobot_domain::memory::WriteClass;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
-    Edge, EdgeShape, EntityId, EntityPatch, FactAddress, FactPatch, Guarded, Memory, NewEntity,
-    NewFact, Override, Provenance, guard,
+    Edge, EdgeShape, EntityId, EntityPatch, FactAddress, Guarded, Memory, NewEntity, NewFact,
+    Override, Provenance, guard,
 };
 
 async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
@@ -72,23 +72,7 @@ fn claim(about: &EntityId, what: &str, fields: &[(&str, &str)], day: i8) -> NewF
     fact
 }
 
-async fn say(
-    memory: &dyn Memory,
-    about: &EntityId,
-    what: &str,
-    fields: &[(&str, &str)],
-    day: i8,
-) -> FactAddress {
-    memory
-        .capture(claim(about, what, fields, day))
-        .await
-        .expect("capture")
-        .written()
-        .expect("not blocked")
-        .address()
-}
-
-/// The same claim, planted as rows on a store no writer has opened.
+/// A claim planted as rows on a store no writer has opened.
 async fn say_rows(
     memory: &DoltMemory,
     about: &EntityId,
@@ -336,14 +320,14 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
     let nelson = thing(&pool, "person:nelson", "Nelson").await;
     let krusty = thing(&pool, "person:krusty", "Krusty").await;
 
-    // An edit is decided over the State a writer holds, so the writes pass through a
-    // writer and the reads below ask the store under it.
+    // The entity writes pass through a writer. The claims are planted as rows, as a
+    // deployed build wrote them: no store route writes them any more.
     let (memory, store) = jojobot_adapters::testing::legacy::through_a_writer(&pool).await;
 
-    let eats = say(&memory, &homer, "eats donuts", &[("mood", "happy")], 1).await;
+    let eats = say_rows(&store, &homer, "eats donuts", &[("mood", "happy")], 1).await;
     // A key whose value names another thing writes a link.
-    say(
-        &memory,
+    say_rows(
+        &store,
         &homer,
         "is married",
         &[("spouse", "person:marge")],
@@ -351,43 +335,45 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
     )
     .await;
     // A claim rewritten has two writes.
-    let keeps = say(&memory, &marge, "keeps the house", &[("hair", "blue")], 1).await;
-    memory
-        .update_fact(
-            &keeps,
-            FactPatch {
-                content: Some("keeps the house tidy".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
-            &EntityId("bot:sigma".into()),
-        )
-        .await
-        .expect("the claim is rewritten")
-        .written()
-        .expect("not blocked");
+    say_rows(&store, &marge, "keeps the house", &[("hair", "blue")], 1).await;
+    // A rewritten claim has a second write: the first, copied under the next ordinal
+    // with the new content, and the claim's head row says the same.
+    let mut conn = pool.acquire().await.expect("a connection");
+    for statement in [
+        "CREATE TEMPORARY TABLE rewrite_copy AS SELECT * FROM fact_write WHERE content = 'keeps the house'",
+        "UPDATE rewrite_copy SET ordinal = 2, content = 'keeps the house tidy'",
+        "INSERT INTO fact_write SELECT * FROM rewrite_copy",
+        "DROP TEMPORARY TABLE rewrite_copy",
+        "UPDATE fact SET content = 'keeps the house tidy' WHERE content = 'keeps the house'",
+    ] {
+        sqlx::query(statement)
+            .execute(&mut *conn)
+            .await
+            .expect("the second write is planted");
+    }
+    drop(conn);
     // A claim with an edge, a reference and a lineage.
     let mut fact = NewFact::about(marge.clone(), "is married to Homer", date(2026, 9, 3));
     fact.provenance = Provenance::Testimony;
     fact.edge = Some(Edge::new(EdgeShape::Connection, homer.clone()));
     fact.derived_from = Some(eats);
     fact.refs = vec![homer.clone()];
-    memory
-        .capture(fact)
+    store
+        .seed_capture(fact)
         .await
-        .expect("capture")
+        .expect("seeded")
         .written()
         .expect("not blocked");
-    say(&memory, &bart, "skates", &[("mood", "mischievous")], 1).await;
-    say(
-        &memory,
+    say_rows(&store, &bart, "skates", &[("mood", "mischievous")], 1).await;
+    say_rows(
+        &store,
         &lisa,
         "plays the saxophone",
         &[("instrument", "saxophone")],
         1,
     )
     .await;
-    say(&memory, &krusty, "hosts a show", &[], 1).await;
+    say_rows(&store, &krusty, "hosts a show", &[], 1).await;
     // **An alias, so the table the count below compares is not empty**, written as the
     // port writes one.
     memory
@@ -402,8 +388,8 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
         .expect("the alias is written");
 
     // A merge: Lisa is folded into Bart.
-    memory
-        .merge(
+    store
+        .seed_merge(
             &lisa,
             &bart,
             Some("filed twice"),

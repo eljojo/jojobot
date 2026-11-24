@@ -4111,44 +4111,6 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
     .written()
     .expect("not blocked");
 
-    // **The claim's row of the legacy `field_write` table**, read before and after: the
-    // State holds one unchanged claim whether a renewal appends a row, restamps the
-    // row or changes the bag it was written under, so only the rows tell.
-    let stamp_of_the_newest_moment = || async {
-        let row: (Option<String>,) = sqlx::query_as(
-            "SELECT written_at FROM field_write
-             WHERE entity = (SELECT COALESCE(badge, id) FROM entity WHERE id = ?)
-               AND `key` = ? ORDER BY ordinal DESC LIMIT 1",
-        )
-        .bind(role.as_str())
-        .bind(ROLE_CLAIMED_AT)
-        .fetch_one(&pool)
-        .await
-        .expect("the moment has a row");
-        row.0
-            .expect("the claim stamped its moment")
-            .parse::<jiff::Timestamp>()
-            .expect("a stamp")
-    };
-    let stamp_before = stamp_of_the_newest_moment().await;
-    let class_of_the_newest_moment = || async {
-        let row: (String,) = sqlx::query_as(
-            "SELECT write_class FROM field_write
-             WHERE entity = (SELECT COALESCE(badge, id) FROM entity WHERE id = ?)
-               AND `key` = ? ORDER BY ordinal DESC LIMIT 1",
-        )
-        .bind(role.as_str())
-        .bind(ROLE_CLAIMED_AT)
-        .fetch_one(&pool)
-        .await
-        .expect("the moment has a row");
-        row.0
-    };
-    let class_before = class_of_the_newest_moment().await;
-    assert_eq!(
-        class_before, "sets",
-        "the claim wrote the moment as a key jojobot computed, which reaches"
-    );
     assert_eq!(
         reads.fields(&role).await.expect("fields").get(ROLE_HOLDER),
         Some(&"delta".to_string()),
@@ -4192,22 +4154,6 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
     .expect("update ok");
     assert!(matches!(renewed, Guarded::Written(_)), "{renewed:?}");
 
-    let rows: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM field_write
-         WHERE entity = (SELECT COALESCE(badge, id) FROM entity WHERE id = ?)
-           AND `key` = ?",
-    )
-    .bind(role.as_str())
-    .bind(ROLE_CLAIMED_AT)
-    .fetch_one(&pool)
-    .await
-    .expect("a count");
-    assert_eq!(rows.0, 1, "the renewal added a row");
-    assert_eq!(
-        stamp_of_the_newest_moment().await,
-        stamp_before,
-        "the renewal restamped the claim's row"
-    );
     let after = writes_of_the_moment().await;
     assert_eq!(after.len(), 1, "the renewal added a write: {after:?}");
     assert_eq!(
@@ -4218,11 +4164,6 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
     assert_eq!(
         after[0].written_at, before[0].written_at,
         "the renewal restamped the claim's own write"
-    );
-    assert_eq!(
-        class_of_the_newest_moment().await,
-        class_before,
-        "the renewal changed the bag the claim's write was made under"
     );
     // The claim's own write is read off the State: its record holds the moment it was
     // made with, the renewal added no claim, and the thing serves the renewed moment.
