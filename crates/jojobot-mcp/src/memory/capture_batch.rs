@@ -1182,9 +1182,10 @@ mod tests {
 
     #[tokio::test]
     async fn sealed_batch_the_due_clear_resumes_the_group_without_new_entries() {
-        let ledger = InMemoryRequests::new();
-        let inner = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
-        let healthy = handler_over(inner.clone()).with_requests(ledger.clone());
+        let (healthy, world) = crate::harness::handler_staged();
+        let ledger = world.requests();
+        let healthy = healthy.with_requests(ledger.clone());
+        ensure(&healthy, "bot:otto").await;
         ensure(&healthy, "list:alpha").await;
         capture_ok(
             &healthy,
@@ -1194,7 +1195,8 @@ mod tests {
             },
         )
         .await;
-        let entries_before = inner
+        let entries_before = world
+            .reads
             .recall(&EntityId("list:alpha".into()))
             .await
             .unwrap()
@@ -1202,21 +1204,10 @@ mod tests {
             .filter(|fact| entries::is_entry(fact))
             .count();
         assert_eq!(entries_before, 1, "the setup claim is also a list entry");
-        let failing = Jojobot::new(
-            Arc::new(FailsOnCapture {
-                inner: inner.clone(),
-                fails_from: usize::MAX,
-                seen: Default::default(),
-                edits_fail_from: 1,
-                edits_seen: Default::default(),
-            }),
-            Arc::new(SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            seeded_registry(),
-        )
-        .with_requests(ledger.clone());
+        // The group of entries commits first; the commit that takes the due moment off is the
+        // second, and it is the one that fails.
+        let failing = crate::harness::handler_on(&world.over(FailsFromCommit::wrapping(2)))
+            .with_requests(ledger.clone());
         let args = serde_json::json!({
             "subject": "list:alpha", "entries": ["alpha", "beta", "gamma"],
             "sets": {"ended": "2026-10-20"}, "request_id": "ending-alpha",
@@ -1237,7 +1228,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["captures"]
         );
-        let after_group: std::collections::BTreeSet<_> = inner
+        let after_group: std::collections::BTreeSet<_> = world
+            .reads
             .recall(&EntityId("list:alpha".into()))
             .await
             .unwrap()
@@ -1248,7 +1240,11 @@ mod tests {
         let finished = served(&healthy, "capture", args.clone()).await;
         assert_eq!(finished["count"], 3, "{finished}");
         assert_eq!(finished["finished_a_cut_batch"]["already_written"], 3);
-        let facts = inner.recall(&EntityId("list:alpha".into())).await.unwrap();
+        let facts = world
+            .reads
+            .recall(&EntityId("list:alpha".into()))
+            .await
+            .unwrap();
         assert_eq!(
             facts.iter().filter(|fact| entries::is_entry(fact)).count(),
             entries_before + 3
@@ -1262,7 +1258,8 @@ mod tests {
             "resuming the companion changes no capture address"
         );
         assert!(
-            !inner
+            !world
+                .reads
                 .fields(&EntityId("list:alpha".into()))
                 .await
                 .unwrap()
