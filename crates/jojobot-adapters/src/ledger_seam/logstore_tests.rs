@@ -592,7 +592,7 @@ async fn set_prose_through_the_writes_handle_refuses_an_unknown_thing_and_append
 }
 
 /// A call that carries the id `id` for the bot `bot:homer`, and the scope it runs in.
-fn a_call(id: &str) -> Arc<jojobot_domain::request::Scope> {
+pub(super) fn a_call(id: &str) -> Arc<jojobot_domain::request::Scope> {
     jojobot_domain::request::Scope::new(jojobot_domain::request::Request {
         bot: EntityId("bot:homer".into()),
         id: jojobot_domain::request::RequestId::parse(id).expect("a good id"),
@@ -1151,7 +1151,7 @@ async fn capture_spends_the_id_of_its_call_in_the_batch_of_the_claim() {
 
 /// The bot `bot:homer` that the call's id is filed under, the thing `person:homer`, a
 /// handle over the seam's port, and the seam and log it commits to.
-async fn writes_with_a_bot_and_homer() -> (
+pub(super) async fn writes_with_a_bot_and_homer() -> (
     jojobot_domain::log::claims::Writes,
     Arc<Seam>,
     InMemoryLog,
@@ -1177,7 +1177,7 @@ async fn writes_with_a_bot_and_homer() -> (
 }
 
 /// What the ledger holds for the id `alpha` under the key of `bot:homer`.
-fn landed_under_alpha(seam: &Seam) -> Option<String> {
+pub(super) fn landed_under_alpha(seam: &Seam) -> Option<String> {
     seam.read(|ledger| {
         ledger
             .lookup(
