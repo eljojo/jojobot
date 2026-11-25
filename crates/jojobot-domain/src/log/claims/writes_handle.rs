@@ -513,7 +513,7 @@ impl Writes {
         };
         log.port.settle().await?;
         memory::validate_write_subject_in(&log.kinds()?, entity)?;
-        let (text, known) = mention::resolved_page(log, prose).await?;
+        let (text, known) = Box::pin(mention::resolved_page(log, prose)).await?;
         let request = ProseRequest {
             handle: entity.to_string(),
             prose: text,
@@ -566,7 +566,7 @@ impl Writes {
             memory::owned::refuse_overlay_keys(fact.fields.keys())?;
             log.port.settle().await?;
             memory::validate_new_fact_in(&log.kinds()?, &fact)?;
-            let (fact, known) = match mention::prepare_fact(log, fact).await? {
+            let (fact, known) = match Box::pin(mention::prepare_fact(log, fact)).await? {
                 Guarded::Written(prepared) => prepared,
                 Guarded::Blocked {
                     attempted,
@@ -659,7 +659,7 @@ impl Writes {
                 );
             }
             memory::validate_new_fact_in(&kinds, &fact)?;
-            let (fact, _) = match mention::prepare_fact(log, fact).await? {
+            let (fact, _) = match Box::pin(mention::prepare_fact(log, fact)).await? {
                 Guarded::Written(prepared) => prepared,
                 Guarded::Blocked {
                     attempted,
@@ -709,7 +709,7 @@ impl Writes {
                 .await?;
             log.kept(&events, None).await;
         }
-        mention::rendered_facts_in(log, &mut written).await?;
+        Box::pin(mention::rendered_facts_in(log, &mut written)).await?;
         Ok(Guarded::Written(written))
     }
 
