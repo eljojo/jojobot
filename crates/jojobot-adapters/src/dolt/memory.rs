@@ -5740,6 +5740,8 @@ mod key_trails;
 mod rename_rows_tests;
 #[cfg(test)]
 mod run_bots_tests;
+#[cfg(test)]
+mod serial_tests;
 use key_trails::trails_from;
 mod lease_note;
 mod link_rule;
