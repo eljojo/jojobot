@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use jiff::civil::Date;
 
-use super::after_append::{AfterAppend, Landed, touched_by};
+use super::after_append::{AfterAppend, CallOutcome, Finished, Landed, touched_by};
 use super::capture_write::{Lent, StateView, admit_fact, jobless_actor, jobless_job};
 use super::entity_write::{
     ArchiveRequest, EntityRefusal, ProseRequest, entity_named, is_supplied_handle,
@@ -83,6 +83,21 @@ pub type Serial = Arc<
         + Send
         + Sync,
 >;
+
+/// **How a verb's answer ended the call**, the way the observed store reads it.
+trait Answered {
+    fn ended(&self) -> CallOutcome;
+}
+
+impl<T> Answered for Result<T, MemoryError> {
+    fn ended(&self) -> CallOutcome {
+        match self {
+            Ok(_) => CallOutcome::Ok,
+            Err(MemoryError::Store(_)) => CallOutcome::StoreError,
+            Err(_) => CallOutcome::Refused,
+        }
+    }
+}
 
 /// **One call of a verb on the log path**: which verb, and when it began.
 struct Call {
@@ -567,6 +582,49 @@ impl Writes {
         Ok(log.serial.is_some())
     }
 
+    /// **A call of a verb, counted by the layers that follow the log**: how long it took and how
+    /// it ended. A handle with no log counts nothing; the stack under it counts its own.
+    async fn counted<T: Answered>(
+        &self,
+        verb: &'static str,
+        work: impl std::future::Future<Output = T>,
+    ) -> T {
+        let began = std::time::Instant::now();
+        let answer = work.await;
+        self.finished(verb, answer.ended(), began.elapsed()).await;
+        answer
+    }
+
+    /// [`Self::counted`], with the work entered through the writer's queue.
+    async fn counted_serially<T: Answered + Send + 'static>(
+        &self,
+        verb: &'static str,
+        work: impl std::future::Future<Output = T> + Send + 'static,
+    ) -> T {
+        let began = std::time::Instant::now();
+        let answer = self.serially(work).await;
+        self.finished(verb, answer.ended(), began.elapsed()).await;
+        answer
+    }
+
+    async fn finished(
+        &self,
+        verb: &'static str,
+        outcome: CallOutcome,
+        elapsed: std::time::Duration,
+    ) {
+        if let Some(log) = &self.log {
+            let finished = Finished {
+                verb,
+                outcome,
+                elapsed,
+            };
+            for hook in &log.after {
+                hook.finished(&finished).await;
+            }
+        }
+    }
+
     /// **The one place a log-path verb enters the writer's queue**, with the call it owns.
     /// The queue captures the task-local context of the caller (the request, the job)
     /// and restores it in the work, and a verb already inside the queue runs in place.
@@ -607,10 +665,14 @@ impl Writes {
         if self.runs_serially()? {
             let me = self.clone();
             return self
-                .serially(Box::pin(async move { me.add_entity_in(new).await }))
+                .counted_serially(
+                    "add_entity",
+                    Box::pin(async move { me.add_entity_in(new).await }),
+                )
                 .await;
         }
-        Box::pin(self.add_entity_in(new)).await
+        self.counted("add_entity", Box::pin(self.add_entity_in(new)))
+            .await
     }
 
     /// **A creation decided over the claims State and committed as one append.** The
@@ -657,12 +719,17 @@ impl Writes {
         if self.runs_serially()? {
             let me = self.clone();
             return self
-                .serially(Box::pin(async move {
-                    me.add_entity_with_first_claim_in(new, first).await
-                }))
+                .counted_serially(
+                    "add_entity_with_first_claim",
+                    Box::pin(async move { me.add_entity_with_first_claim_in(new, first).await }),
+                )
                 .await;
         }
-        Box::pin(self.add_entity_with_first_claim_in(new, first)).await
+        self.counted(
+            "add_entity_with_first_claim",
+            Box::pin(self.add_entity_with_first_claim_in(new, first)),
+        )
+        .await
     }
 
     /// **A creation and its first claim, decided over the claims State and committed as
@@ -772,12 +839,17 @@ impl Writes {
         if self.runs_serially()? {
             let (me, handle) = (self.clone(), handle.clone());
             return self
-                .serially(Box::pin(async move {
-                    me.update_entity_in(&handle, patch).await
-                }))
+                .counted_serially(
+                    "update_entity",
+                    Box::pin(async move { me.update_entity_in(&handle, patch).await }),
+                )
                 .await;
         }
-        Box::pin(self.update_entity_in(handle, patch)).await
+        self.counted(
+            "update_entity",
+            Box::pin(self.update_entity_in(handle, patch)),
+        )
+        .await
     }
 
     async fn update_entity_in(
@@ -830,12 +902,19 @@ impl Writes {
         if self.runs_serially()? {
             let (me, handle) = (self.clone(), handle.clone());
             return self
-                .serially(Box::pin(async move {
-                    me.update_entity_with_claim_in(&handle, patch, claim).await
-                }))
+                .counted_serially(
+                    "update_entity_with_claim",
+                    Box::pin(
+                        async move { me.update_entity_with_claim_in(&handle, patch, claim).await },
+                    ),
+                )
                 .await;
         }
-        Box::pin(self.update_entity_with_claim_in(handle, patch, claim)).await
+        self.counted(
+            "update_entity_with_claim",
+            Box::pin(self.update_entity_with_claim_in(handle, patch, claim)),
+        )
+        .await
     }
 
     /// **An edit of a thing and a claim about it, decided over the claims State and
@@ -956,17 +1035,31 @@ impl Writes {
             let reason = resemblance.reason.map(str::to_string);
             let session = session.map(str::to_string);
             return self
-                .serially(Box::pin(async move {
-                    let resemblance = memory::Override {
-                        token: token.as_deref(),
-                        reason: reason.as_deref(),
-                    };
-                    me.rename_entity_in(&from, &to, parent, date, resemblance, session.as_deref())
+                .counted_serially(
+                    "rename_entity",
+                    Box::pin(async move {
+                        let resemblance = memory::Override {
+                            token: token.as_deref(),
+                            reason: reason.as_deref(),
+                        };
+                        me.rename_entity_in(
+                            &from,
+                            &to,
+                            parent,
+                            date,
+                            resemblance,
+                            session.as_deref(),
+                        )
                         .await
-                }))
+                    }),
+                )
                 .await;
         }
-        Box::pin(self.rename_entity_in(from, to, parent, date, resemblance, session)).await
+        self.counted(
+            "rename_entity",
+            Box::pin(self.rename_entity_in(from, to, parent, date, resemblance, session)),
+        )
+        .await
     }
 
     async fn rename_entity_in(
@@ -1061,12 +1154,16 @@ impl Writes {
             let (me, id, reason) = (self.clone(), id.clone(), reason.to_string());
             let session = session.map(str::to_string);
             return self
-                .serially(
-                    async move { me.archive_entity_in(&id, &reason, session.as_deref()).await },
-                )
+                .counted_serially("archive_entity", async move {
+                    me.archive_entity_in(&id, &reason, session.as_deref()).await
+                })
                 .await;
         }
-        Box::pin(self.archive_entity_in(id, reason, session)).await
+        self.counted(
+            "archive_entity",
+            Box::pin(self.archive_entity_in(id, reason, session)),
+        )
+        .await
     }
 
     async fn archive_entity_in(
@@ -1118,13 +1215,20 @@ impl Writes {
             let (me, id, history) = (self.clone(), id.clone(), history.cloned());
             let session = session.map(str::to_string);
             return self
-                .serially(Box::pin(async move {
-                    me.restore_entity_in(&id, history.as_ref(), session.as_deref())
-                        .await
-                }))
+                .counted_serially(
+                    "restore_entity",
+                    Box::pin(async move {
+                        me.restore_entity_in(&id, history.as_ref(), session.as_deref())
+                            .await
+                    }),
+                )
                 .await;
         }
-        Box::pin(self.restore_entity_in(id, history, session)).await
+        self.counted(
+            "restore_entity",
+            Box::pin(self.restore_entity_in(id, history, session)),
+        )
+        .await
     }
 
     async fn restore_entity_in(
@@ -1217,20 +1321,27 @@ impl Writes {
             let reason = reason.map(str::to_string);
             let session = session.map(str::to_string);
             return self
-                .serially(Box::pin(async move {
-                    me.merge_in(
-                        &folded,
-                        &survivor,
-                        reason.as_deref(),
-                        date,
-                        &caller,
-                        session.as_deref(),
-                    )
-                    .await
-                }))
+                .counted_serially(
+                    "merge",
+                    Box::pin(async move {
+                        me.merge_in(
+                            &folded,
+                            &survivor,
+                            reason.as_deref(),
+                            date,
+                            &caller,
+                            session.as_deref(),
+                        )
+                        .await
+                    }),
+                )
                 .await;
         }
-        Box::pin(self.merge_in(folded, survivor, reason, date, caller, session)).await
+        self.counted(
+            "merge",
+            Box::pin(self.merge_in(folded, survivor, reason, date, caller, session)),
+        )
+        .await
     }
 
     /// **A merge decided over the claims State and committed as one append through
@@ -1364,12 +1475,19 @@ impl Writes {
             let (me, entity, prose) = (self.clone(), entity.clone(), prose.to_string());
             let session = session.map(str::to_string);
             return self
-                .serially(Box::pin(async move {
-                    me.set_prose_in(&entity, &prose, session.as_deref()).await
-                }))
+                .counted_serially(
+                    "set_prose",
+                    Box::pin(
+                        async move { me.set_prose_in(&entity, &prose, session.as_deref()).await },
+                    ),
+                )
                 .await;
         }
-        Box::pin(self.set_prose_in(entity, prose, session)).await
+        self.counted(
+            "set_prose",
+            Box::pin(self.set_prose_in(entity, prose, session)),
+        )
+        .await
     }
 
     /// **A page replaced, decided over the claims State and committed as one append
@@ -1436,10 +1554,14 @@ impl Writes {
         if self.runs_serially()? {
             let me = self.clone();
             return self
-                .serially(Box::pin(async move { me.capture_in(fact).await }))
+                .counted_serially(
+                    "capture",
+                    Box::pin(async move { me.capture_in(fact).await }),
+                )
                 .await;
         }
-        Box::pin(self.capture_in(fact)).await
+        self.counted("capture", Box::pin(self.capture_in(fact)))
+            .await
     }
 
     /// **A claim captured, decided over the claims State and committed as one append
@@ -1523,12 +1645,17 @@ impl Writes {
         if self.runs_serially()? {
             let me = self.clone();
             return self
-                .serially(Box::pin(async move {
-                    me.capture_many_in(facts, continuation_of).await
-                }))
+                .counted_serially(
+                    "capture_many",
+                    Box::pin(async move { me.capture_many_in(facts, continuation_of).await }),
+                )
                 .await;
         }
-        Box::pin(self.capture_many_in(facts, continuation_of)).await
+        self.counted(
+            "capture_many",
+            Box::pin(self.capture_many_in(facts, continuation_of)),
+        )
+        .await
     }
 
     /// **A group of claims captured in one append.** Each is decided over the State
@@ -1634,12 +1761,17 @@ impl Writes {
         if self.runs_serially()? {
             let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
             return self
-                .serially(Box::pin(async move {
-                    me.update_fact_in(&address, patch, &caller).await
-                }))
+                .counted_serially(
+                    "update_fact",
+                    Box::pin(async move { me.update_fact_in(&address, patch, &caller).await }),
+                )
                 .await;
         }
-        Box::pin(self.update_fact_in(address, patch, caller)).await
+        self.counted(
+            "update_fact",
+            Box::pin(self.update_fact_in(address, patch, caller)),
+        )
+        .await
     }
 
     /// **A claim edited, decided over the claims State and committed as one append
@@ -1764,19 +1896,26 @@ impl Writes {
             let reason = reason.map(str::to_string);
             let session = session.map(str::to_string);
             return self
-                .serially(Box::pin(async move {
-                    me.retract_in(
-                        &address,
-                        reason.as_deref(),
-                        date,
-                        &caller,
-                        session.as_deref(),
-                    )
-                    .await
-                }))
+                .counted_serially(
+                    "retract",
+                    Box::pin(async move {
+                        me.retract_in(
+                            &address,
+                            reason.as_deref(),
+                            date,
+                            &caller,
+                            session.as_deref(),
+                        )
+                        .await
+                    }),
+                )
                 .await;
         }
-        Box::pin(self.retract_in(address, reason, date, caller, session)).await
+        self.counted(
+            "retract",
+            Box::pin(self.retract_in(address, reason, date, caller, session)),
+        )
+        .await
     }
 
     /// **A retraction**: the claim archived and a dated account written beside it, as
@@ -1824,20 +1963,27 @@ impl Writes {
             let reason = reason.map(str::to_string);
             let session = session.map(str::to_string);
             return self
-                .serially(Box::pin(async move {
-                    me.retract_with_claim_in(
-                        &address,
-                        reason.as_deref(),
-                        date,
-                        &caller,
-                        session.as_deref(),
-                        claim,
-                    )
-                    .await
-                }))
+                .counted_serially(
+                    "retract_with_claim",
+                    Box::pin(async move {
+                        me.retract_with_claim_in(
+                            &address,
+                            reason.as_deref(),
+                            date,
+                            &caller,
+                            session.as_deref(),
+                            claim,
+                        )
+                        .await
+                    }),
+                )
                 .await;
         }
-        Box::pin(self.retract_with_claim_in(address, reason, date, caller, session, claim)).await
+        self.counted(
+            "retract_with_claim",
+            Box::pin(self.retract_with_claim_in(address, reason, date, caller, session, claim)),
+        )
+        .await
     }
 
     /// **The retraction and its companion claim as one append.** A refusal or a block
@@ -1901,10 +2047,17 @@ impl Writes {
         if self.runs_serially()? {
             let me = self.clone();
             return self
-                .serially(Box::pin(async move { me.record_app_event_in(event).await }))
+                .counted_serially(
+                    "record_app_event",
+                    Box::pin(async move { me.record_app_event_in(event).await }),
+                )
                 .await;
         }
-        Box::pin(self.record_app_event_in(event)).await
+        self.counted(
+            "record_app_event",
+            Box::pin(self.record_app_event_in(event)),
+        )
+        .await
     }
 
     /// **An app's event, its first claim and the spent attempt, decided over the claims

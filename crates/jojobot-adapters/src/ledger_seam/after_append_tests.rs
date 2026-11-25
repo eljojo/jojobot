@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use jojobot_domain::log::claims::{AfterAppend, Landed, Writes};
+use jojobot_domain::log::claims::{AfterAppend, CallOutcome, Finished, Landed, Writes};
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::memory::{
     EntityId, EntityPatch, Guarded, MemoryError, NewEntity, NewFact, Override,
@@ -270,4 +270,141 @@ async fn a_blocked_write_tells_nothing() {
         .expect("a block is an answer");
     assert!(matches!(blocked, Guarded::Blocked { .. }), "{blocked:?}");
     assert!(recorder.taken().is_empty());
+}
+
+#[derive(Default)]
+struct Counted(Mutex<Vec<(&'static str, CallOutcome)>>);
+
+impl Counted {
+    fn taken(&self) -> Vec<(&'static str, CallOutcome)> {
+        std::mem::take(&mut *self.0.lock().expect("the record"))
+    }
+}
+
+#[async_trait]
+impl AfterAppend for Counted {
+    async fn finished(&self, finished: &Finished) {
+        self.0
+            .lock()
+            .expect("the record")
+            .push((finished.verb, finished.outcome));
+    }
+}
+
+async fn counted() -> (Writes, Arc<Counted>, InMemoryLog) {
+    let (writes, seam, log, _) = writes_with_a_bot_and_homer().await;
+    let _ = seam;
+    let counted = Arc::new(Counted::default());
+    (writes.with_after_append(counted.clone()), counted, log)
+}
+
+/// **A call that answers is counted ok, a block included**, as the observed store counts it.
+#[tokio::test]
+async fn an_answered_call_is_counted_ok_and_a_block_is_an_answer() {
+    let (writes, counted, _log) = counted().await;
+    add(&writes, "person:marge", "Marge").await;
+    writes
+        .add_entity(NewEntity::new(
+            id("person:homer-simpson"),
+            "Homer Simpson",
+            "fixture",
+        ))
+        .await
+        .expect("a block is an answer");
+    assert_eq!(
+        counted.taken(),
+        vec![
+            ("add_entity", CallOutcome::Ok),
+            ("add_entity", CallOutcome::Ok)
+        ]
+    );
+}
+
+/// **A call that is refused is counted as a refusal**, though nothing landed.
+#[tokio::test]
+async fn a_refused_call_is_counted_as_a_refusal() {
+    let (writes, counted, _log) = counted().await;
+    let refused = writes
+        .archive_entity(&id("person:marge"), "no such thing", None)
+        .await;
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(
+        counted.taken(),
+        vec![("archive_entity", CallOutcome::Refused)]
+    );
+}
+
+/// **A call whose outcome is not known is counted as the observed store counts it**: a
+/// refusal, since the error is no store failure.
+#[tokio::test]
+async fn a_call_of_unknown_outcome_is_counted_as_a_refusal() {
+    let (writes, counted, log) = counted().await;
+    log.inject(Fault::LostAcknowledgement).await;
+    let lost = writes
+        .add_entity(NewEntity::new(id("person:marge"), "Marge", "fixture"))
+        .await;
+    assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
+    assert_eq!(counted.taken(), vec![("add_entity", CallOutcome::Refused)]);
+}
+
+/// A port whose append fails as the store does.
+struct FailsToAppend(crate::ledger_seam::SeamPort);
+
+impl jojobot_domain::log::claims::ClaimsLender for FailsToAppend {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.0.lend(read)
+    }
+}
+
+#[async_trait]
+impl jojobot_domain::log::claims::WritePort for FailsToAppend {
+    async fn settle(&self) -> Result<(), MemoryError> {
+        self.0.settle().await
+    }
+
+    async fn submit(
+        &self,
+        _receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        _ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        _claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        _at: jiff::Timestamp,
+    ) -> Result<(), MemoryError> {
+        Err(MemoryError::Store("the log is down".into()))
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
+        self.0.app_attempt(key)
+    }
+}
+
+/// **A call that fails in the store is counted as a store error**, and the layers that
+/// follow a landed write hear nothing of it.
+#[tokio::test]
+async fn a_call_that_fails_in_the_store_is_counted_as_a_store_error() {
+    let (_plain, seam, _log, _) = writes_with_a_bot_and_homer().await;
+    let counted = Arc::new(Counted::default());
+    let landed = Arc::new(Recorder::default());
+    let writes = Writes::over_log(
+        Arc::new(FailsToAppend(crate::ledger_seam::SeamPort(seam))),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .with_after_append(counted.clone())
+    .with_after_append(landed.clone());
+
+    let failed = writes
+        .add_entity(NewEntity::new(id("person:marge"), "Marge", "fixture"))
+        .await;
+
+    assert!(matches!(failed, Err(MemoryError::Store(_))), "{failed:?}");
+    assert_eq!(
+        counted.taken(),
+        vec![("add_entity", CallOutcome::StoreError)]
+    );
+    assert!(
+        landed.taken().is_empty(),
+        "nothing landed, so nothing follows"
+    );
 }

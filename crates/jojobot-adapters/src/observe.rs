@@ -199,18 +199,24 @@ pub trait Observer: Send + Sync {
     fn finished(&self, operation: Operation, outcome: Outcome, elapsed: Duration);
 }
 
-/// **The observer follows a write that went through the log path.** A verb of the log path
-/// never passes the observed store, so each write that landed is counted here under the
-/// operation of its name, as `Ok`, with the time the verb took. A write that was refused or
-/// of unknown outcome calls the hook not at all, so the log path counts landed writes only.
+/// **The observer follows a call that went through the log path.** A verb of the log path
+/// never passes the observed store, so each call is counted here under the operation of its
+/// name, with how it ended and the time it took, as the observed store counts the same
+/// call: an answer is `Ok`, a store failure `StoreError`, any other error a refusal.
 pub struct ObservedWrites(Arc<dyn Observer>);
 
 #[async_trait::async_trait]
 impl jojobot_domain::log::claims::AfterAppend for ObservedWrites {
-    async fn landed(&self, landed: &jojobot_domain::log::claims::Landed) {
-        if let Some(operation) = operation_of(landed.verb) {
+    async fn finished(&self, finished: &jojobot_domain::log::claims::Finished) {
+        use jojobot_domain::log::claims::CallOutcome;
+        if let Some(operation) = operation_of(finished.verb) {
+            let outcome = match finished.outcome {
+                CallOutcome::Ok => Outcome::Ok,
+                CallOutcome::Refused => Outcome::Refused,
+                CallOutcome::StoreError => Outcome::StoreError,
+            };
             self.0
-                .finished(Operation::Memory(operation), Outcome::Ok, landed.elapsed);
+                .finished(Operation::Memory(operation), outcome, finished.elapsed);
         }
     }
 }
@@ -375,7 +381,7 @@ impl<T: ?Sized> Observed<T> {
 #[cfg(test)]
 mod writes_tests {
     use super::*;
-    use jojobot_domain::log::claims::Landed;
+    use jojobot_domain::log::claims::{CallOutcome, Finished};
     use std::sync::Mutex;
 
     #[derive(Default)]
@@ -390,16 +396,15 @@ mod writes_tests {
         }
     }
 
-    fn landed(verb: &'static str) -> Landed {
-        Landed {
+    fn finished(verb: &'static str, outcome: CallOutcome) -> Finished {
+        Finished {
             verb,
-            touched: Vec::new(),
-            names_changed: false,
+            outcome,
             elapsed: Duration::from_millis(7),
         }
     }
 
-    /// **A write that landed is counted under the operation its verb names**, as ok, with the
+    /// **A call is counted under the operation its verb names**, with how it ended and the
     /// time it took; a name that is no operation is not counted.
     #[tokio::test]
     async fn a_landed_write_is_counted_under_its_operation() {
@@ -408,9 +413,11 @@ mod writes_tests {
             .after_append()
             .expect("an observer is watching");
 
-        hook.landed(&landed("capture")).await;
-        hook.landed(&landed("add_entity")).await;
-        hook.landed(&landed("not_a_verb")).await;
+        hook.finished(&finished("capture", CallOutcome::Ok)).await;
+        hook.finished(&finished("add_entity", CallOutcome::Refused))
+            .await;
+        hook.finished(&finished("not_a_verb", CallOutcome::Ok))
+            .await;
 
         let told = seen.0.lock().expect("seen").clone();
         assert_eq!(
@@ -423,7 +430,7 @@ mod writes_tests {
                 ),
                 (
                     Operation::Memory(MemoryOperation::AddEntity),
-                    Outcome::Ok,
+                    Outcome::Refused,
                     Duration::from_millis(7)
                 ),
             ]
@@ -438,7 +445,8 @@ mod writes_tests {
             .after_append()
             .expect("an observer is watching");
 
-        hook.landed(&landed("capture_many")).await;
+        hook.finished(&finished("capture_many", CallOutcome::Ok))
+            .await;
 
         let told = seen.0.lock().expect("seen").clone();
         assert_eq!(told.len(), 1, "{told:?}");
@@ -448,17 +456,19 @@ mod writes_tests {
     /// Verbs of the log path that are deliberately not counted: none today.
     const UNOBSERVED: [&str; 0] = [];
 
-    /// **Every verb the log path names to the layers that follow it is counted, or is
-    /// named here as one that is not.** The verbs are read from the domain's own source,
+    /// **Every verb the log path counts calls under is an operation, or is named here as one
+    /// that is not.** The verbs are read from the domain's own source,
     /// so a verb added there without an operation fails here and is not dropped silently.
     #[test]
     fn every_verb_of_the_log_path_is_counted_or_named_as_not() {
         let source = include_str!("../../jojobot-domain/src/log/claims/writes_handle.rs");
-        let mut verbs: Vec<&str> = source
-            .match_indices(".entered(\"")
-            .map(|(at, found)| {
-                let rest = &source[at + found.len()..];
-                &rest[..rest.find('"').expect("a verb name ends")]
+        // The formatter may put the name on the line after the call.
+        let mut verbs: Vec<&str> = [".counted(", ".counted_serially("]
+            .into_iter()
+            .flat_map(|pattern| source.match_indices(pattern))
+            .filter_map(|(at, found)| {
+                let rest = source[at + found.len()..].trim_start().strip_prefix('"')?;
+                Some(&rest[..rest.find('"').expect("a verb name ends")])
             })
             .collect();
         verbs.sort_unstable();

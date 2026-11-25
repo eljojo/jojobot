@@ -32,11 +32,35 @@ pub struct Landed {
     pub elapsed: Duration,
 }
 
-/// **The layers that follow the log**: told once for each write that landed.
+/// **How a call of the log path ended**, named as the observed store names it: an answer
+/// (a block is an answer) is `Ok`, a store failure is `StoreError`, and any other error is
+/// a refusal. A write whose outcome is not known is a refusal, as it is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallOutcome {
+    Ok,
+    Refused,
+    StoreError,
+}
+
+/// **One call of a verb of the log path, whatever came of it.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finished {
+    pub verb: &'static str,
+    pub outcome: CallOutcome,
+    /// From the moment the verb was entered to the moment it answered, so the time it
+    /// waited in the writer's queue is part of it.
+    pub elapsed: Duration,
+}
+
+/// **The layers that follow the log.**
 #[async_trait]
 pub trait AfterAppend: Send + Sync {
-    /// The write has landed. It never fails the call.
-    async fn landed(&self, landed: &Landed);
+    /// The write has landed: told once, after the append. It never fails the call.
+    async fn landed(&self, _landed: &Landed) {}
+
+    /// The call has ended, as it landed or as it did not: told for every call of a verb that
+    /// held a log, so a layer that counts calls loses none to the log path.
+    async fn finished(&self, _finished: &Finished) {}
 }
 
 /// **The things a batch touched and whether a handle moved**, read over the State the

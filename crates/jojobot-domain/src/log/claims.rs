@@ -1979,7 +1979,7 @@ mod reads;
 mod reads_handle;
 mod writes_handle;
 mod writes_port;
-pub use after_append::{AfterAppend, Landed, touched_by};
+pub use after_append::{AfterAppend, CallOutcome, Finished, Landed, touched_by};
 pub use reads_handle::{LeaseGate, ReadGate, Reads};
 pub use writes_handle::{Serial, Writes};
 pub use writes_port::WritePort;
