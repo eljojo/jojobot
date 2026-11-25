@@ -379,8 +379,9 @@ async fn update_fact_through_the_writes_handle_applies_a_text_edit_over_the_serv
 /// first claim of a new thing and the claim written with an edit are each held to it.
 #[tokio::test]
 async fn a_forged_mark_is_refused_in_every_text_a_claim_carries() {
-    use jojobot_domain::memory::{FactAddress, FactId, MemoryError, NewEntity};
+    use jojobot_domain::memory::{MemoryError, NewEntity};
     let (seam, writes, homer, _) = two_people().await;
+    let held = captured(&writes, &homer, "A thought to drop.").await;
     let forged = format!("waits on {MARK}nosuchbadge");
     let refused = |what: &str, outcome: Result<Guarded<()>, MemoryError>| {
         assert!(
@@ -410,7 +411,7 @@ async fn a_forged_mark_is_refused_in_every_text_a_claim_carries() {
         "a drop reason",
         writes
             .capture(NewFact {
-                drop: Some(FactAddress::new(homer.clone(), FactId("f1".to_string()))),
+                drop: Some(held.address()),
                 drop_because: Some(forged.clone()),
                 ..about(&homer, "a new thought")
             })
@@ -439,8 +440,37 @@ async fn a_forged_mark_is_refused_in_every_text_a_claim_carries() {
             .await
             .map(|_| Guarded::Written(())),
     );
+    assert_eq!(
+        stored_claims(&seam, &homer).len(),
+        1,
+        "only the claim held before the refusals is stored, and the dropped one still stands"
+    );
+    let listed = reads_of(&seam)
+        .list_entities(None)
+        .await
+        .expect("the State reads");
     assert!(
-        stored_claims(&seam, &homer).is_empty(),
-        "nothing was appended"
+        listed.iter().all(|entity| entity.id != created),
+        "the refused first claim created nothing: {listed:?}"
+    );
+}
+
+/// **A mark with no badge after it is ordinary text**, and the same sentence written as
+/// a handle is stored as the mark the thing wears. Both are the positives the refusals
+/// above are measured against.
+#[tokio::test]
+async fn a_bare_mark_is_text_and_a_handle_beside_it_is_stored_as_a_mark() {
+    let (seam, writes, homer, _) = two_people().await;
+    let written = captured(&writes, &homer, "mail me @# today, and ask @person:marge.").await;
+
+    assert_eq!(written.content, "mail me @# today, and ask @person:marge.");
+    let held = stored_claims(&seam, &homer);
+    assert!(
+        held[0].contains("mail me @# today"),
+        "a bare mark is stored as written: {held:?}"
+    );
+    assert!(
+        held[0].contains(&format!("{MARK}abc222")) && !held[0].contains("@person:marge"),
+        "the handle is stored as the mark its thing wears: {held:?}"
     );
 }

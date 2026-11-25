@@ -2507,8 +2507,9 @@ mod tests {
                 let refused = validate_type(&DeclaredType::new("pantry", vec![field]))
                     .expect_err("a caller's fold over a describing key is refused");
                 assert!(
-                    matches!(&refused, MemoryError::InvalidType(said) if said.contains(key)),
-                    "{key}: the refusal is an invalid type that names the key: {refused}"
+                    matches!(&refused, MemoryError::InvalidType(said)
+                        if DESCRIBING_KEYS.iter().all(|named| said.contains(named))),
+                    "{key}: the refusal is an invalid type that names all six keys: {refused}"
                 );
             }
             let shipped = DeclaredType::shipped("record-labels", vec![Field::describing(key)]);
@@ -2526,6 +2527,16 @@ mod tests {
         assert!(
             validate_type(&ordinary).is_ok(),
             "an ordinary counter stands"
+        );
+        // A type an older build kept with a describing key stands once it is declared
+        // again without the key, and a counter on another key lands beside it.
+        let redeclared = DeclaredType::new(
+            "legacy-pantry",
+            vec![Field::new("donuts", ValueType::Number)],
+        );
+        assert!(
+            validate_type(&redeclared).is_ok(),
+            "a stored type redeclared without the key lands"
         );
     }
 
