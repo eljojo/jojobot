@@ -2538,3 +2538,72 @@ async fn a_refused_merge_of_a_role_tells_the_heartbeat_home_nothing() {
     assert!(refused.is_err(), "{refused:?}");
     assert!(home.told().is_empty());
 }
+
+/// A port that gives way before it settles and before it submits, so two verbs started
+/// together both read the State before either one has committed. It is the interleaving
+/// two calls make when a verb waits for the store, made certain.
+struct GivesWay(crate::ledger_seam::SeamPort);
+
+impl jojobot_domain::log::claims::ClaimsLender for GivesWay {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.0.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::WritePort for GivesWay {
+    async fn settle(&self) -> Result<(), MemoryError> {
+        tokio::task::yield_now().await;
+        self.0.settle().await
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        claims: Vec<jojobot_domain::log::Event<ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), MemoryError> {
+        tokio::task::yield_now().await;
+        self.0.submit(receipt, ledger, claims, at).await
+    }
+}
+
+/// **Two claims of one role made at once are decided one after the other**, so the
+/// second one sees the first: exactly one takes the seat. Today nothing puts a verb's
+/// settle, decision and append in the writer's queue, so both decide over the State that
+/// holds no holder and both land, and the later one takes the seat from the first.
+///
+/// IGNORED until the serialisation ruling lands: it fails today, which is the point of
+/// it, and a failing case would turn this branch red. Run it with `--ignored`; the line
+/// that builds the ruling's fix takes the attribute off.
+#[tokio::test]
+#[ignore = "red until the serialisation of Writes on the log path is ruled and built"]
+async fn two_claims_of_one_role_made_at_once_are_decided_one_after_the_other() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+
+    let (_plain, _reads, seam, _log, home) = writes_over_a_role().await;
+    let writes = Writes::over_log(
+        Arc::new(GivesWay(crate::ledger_seam::SeamPort(seam.clone()))),
+        Clock::Real,
+    )
+    .with_lease_home(home);
+    // Both claims carry the moment of now, so the first one's lease is live when the
+    // second is decided.
+    let now = jiff::Timestamp::now().to_string();
+
+    let (alpha, beta) = tokio::join!(
+        writes.capture(a_claim_of_the_role("alpha", &now)),
+        writes.capture(a_claim_of_the_role("beta", &now)),
+    );
+
+    let landed = [&alpha, &beta]
+        .into_iter()
+        .filter(|outcome| matches!(outcome, Ok(jojobot_domain::memory::Guarded::Written(_))))
+        .count();
+    assert_eq!(
+        landed, 1,
+        "the second claim sees the first and is refused: alpha {alpha:?}, beta {beta:?}"
+    );
+}
