@@ -51,7 +51,6 @@ async fn a_boot_keeps_a_key_a_caller_added_to_a_shipped_kind() {
         .expect("the caller's key lands");
     seeding.stop().await;
     drop(memory);
-    kinds::load(Vec::<String>::new());
 
     let booted = jojobot::wiring::boot_store(&path, port, Clock::Real)
         .await
@@ -102,5 +101,4 @@ async fn a_boot_keeps_a_key_a_caller_added_to_a_shipped_kind() {
     let mut store = booted.store;
     store.stop().await;
     drop(scratch);
-    kinds::load_shipped();
 }

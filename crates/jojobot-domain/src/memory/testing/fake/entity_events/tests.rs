@@ -24,7 +24,6 @@ fn held(
 /// leaves it held, and a rename moves the handle and retires the old spelling.
 #[tokio::test]
 async fn each_entity_writer_of_the_fake_leaves_its_change_in_the_claims_state() {
-    crate::memory::kinds::load_shipped();
     let fake = InMemoryMemory::seeded();
     let homer = handle("person:homer");
 
@@ -159,7 +158,6 @@ async fn each_entity_writer_of_the_fake_leaves_its_change_in_the_claims_state() 
 /// does not.
 #[tokio::test]
 async fn an_act_whose_claim_is_refused_leaves_the_claims_state_as_it_was() {
-    crate::memory::kinds::load_shipped();
     let fake = InMemoryMemory::seeded();
     let lisa = handle("person:lisa");
 
@@ -245,7 +243,6 @@ async fn a_type_declaration_emits_only_when_it_differs_from_the_state() {
 async fn a_reclaim_leaves_the_state_as_the_rows_hold_the_type() {
     use crate::memory::types::{Field, Origin, ValueType};
 
-    crate::memory::kinds::load_shipped();
     let fake = InMemoryMemory::seeded();
     let fields = vec![Field::new("witness", ValueType::Text)];
     fake.declare_kind("pledge", Origin::Shipped, fields)
@@ -283,7 +280,6 @@ async fn a_reclaim_leaves_the_state_as_the_rows_hold_the_type() {
 async fn a_kind_declaration_emits_only_when_it_differs_from_the_state() {
     use crate::memory::types::{DeclaredType, Field, Origin, ValueType};
 
-    crate::memory::kinds::load_shipped();
     let fake = InMemoryMemory::seeded();
     let keys = |names: &[&str]| -> Vec<Field> {
         names
@@ -329,7 +325,6 @@ async fn a_kind_declaration_emits_only_when_it_differs_from_the_state() {
 async fn a_kind_declaration_in_the_state_keeps_every_key_the_rows_keep() {
     use crate::memory::types::{Field, Origin, ValueType};
 
-    crate::memory::kinds::load_shipped();
     let fake = InMemoryMemory::seeded();
     let keys = |names: &[&str]| -> Vec<Field> {
         names

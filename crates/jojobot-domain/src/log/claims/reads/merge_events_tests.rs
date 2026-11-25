@@ -19,7 +19,6 @@ fn made(id: &str, handle: &str) -> [ClaimEvent; 2] {
 fn state_of(events: impl IntoIterator<Item = Event<ClaimEvent>>) -> State {
     // A thing is served as an entity of the kind its handle names, and the kind
     // set is the process's.
-    crate::memory::kinds::load_shipped();
     let mut state = State::default();
     for event in events {
         state.apply(&event);

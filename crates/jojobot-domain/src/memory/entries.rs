@@ -903,7 +903,6 @@ mod tests {
     fn entry(local: &str, order: &str, status: FactStatus) -> Fact {
         // A handle's kind is read from the loaded set, which another case in
         // this process may have unloaded.
-        crate::memory::kinds::load_shipped();
         let home = EntityId("list:packing".into());
         Fact {
             app_stamp: None,

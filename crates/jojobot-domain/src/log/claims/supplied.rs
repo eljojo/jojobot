@@ -586,7 +586,6 @@ mod tests {
     /// Supplied values survive replay without a build-side read wrapper.
     #[test]
     fn supplied_values_are_in_the_replayed_state() {
-        crate::memory::kinds::load_shipped();
         let handle = EntityId("view:loops".into());
         let supplied = Provisions::new(vec![
             Provision::record(
@@ -625,7 +624,6 @@ mod tests {
     }
 
     fn loops() -> (EntityId, Provisions) {
-        crate::memory::kinds::load_shipped();
         let handle = EntityId("view:loops".into());
         let supplied = Provisions::new(vec![Provision::record(
             Entity {

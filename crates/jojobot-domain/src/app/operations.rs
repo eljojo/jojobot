@@ -348,7 +348,6 @@ mod tests {
     }
 
     fn app(operations: Vec<OperationSpec>) -> AppPrincipal {
-        crate::memory::kinds::load_shipped();
         AppPrincipal::from_spec(&spec(operations), &hash_token(&mint_token())).expect("a grant")
     }
 
@@ -589,7 +588,6 @@ mod tests {
 
     #[test]
     fn a_message_grant_requires_recipient_handles_on_the_message_operation() {
-        crate::memory::kinds::load_shipped();
         for (operation, recipient) in [
             ("recall", "bot:marge"),
             ("post_message", "work:alpha"),
@@ -615,7 +613,6 @@ mod tests {
 
     #[test]
     fn the_operator_cannot_grant_a_bot_a_voucher_set_charter_or_a_second_copy() {
-        crate::memory::kinds::load_shipped();
         let hash = hash_token(&mint_token());
         for bad in [
             op("capture", &["bot"], &[]),

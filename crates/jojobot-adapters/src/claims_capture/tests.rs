@@ -205,7 +205,6 @@ fn fits() -> Measures {
 
 /// A store whose log holds homer, read by a writer that opens after the seed.
 async fn world(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, sql::Pool, Writer) {
-    jojobot_domain::memory::kinds::load_shipped();
     let scratch = Scratch::new(name);
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = migrated_database(&server, "alpha").await.unwrap();

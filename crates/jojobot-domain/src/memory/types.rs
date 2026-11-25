@@ -1683,7 +1683,6 @@ mod tests {
     /// stored declaration that names none must be refused when it is read, not when it is used.
     #[test]
     fn a_set_of_kinds_read_back_is_never_empty() {
-        crate::memory::kinds::load_shipped();
         let held = super::Kinds::of_token("place").expect("a shipped kind");
         let json = serde_json::to_string(&held).expect("the set serializes");
         assert_eq!(
@@ -1983,7 +1982,6 @@ mod tests {
         // set it reports a well-formed handle as not a reference — an answer
         // that is wrong rather than absent, which nothing else here would
         // catch.
-        crate::memory::kinds::load_shipped();
         for (holds, good, bad) in [
             (ValueType::Number, "4", "four"),
             (ValueType::Boolean, "true", "yes"),
@@ -2024,7 +2022,6 @@ mod tests {
         // **The set is this case's subject, not its setup.** Which kind a
         // handle names is the thing being refused on, and the set is what
         // answers it.
-        crate::memory::kinds::load_shipped();
         let outcome = Field::one_of("outcome", ["ran", "skipped", "snoozed"]);
         let list = Field {
             list: true,

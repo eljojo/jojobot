@@ -71,7 +71,6 @@ fn world(
     under_b: &[(&str, &str, bool)],
     b_numbers_by: Option<&str>,
 ) -> State {
-    crate::memory::kinds::load_shipped();
     let mut events = [thing("alpha", None), thing("beta", None)].concat();
     events.extend(holds("alpha", NUMBERS_BY, "num", false));
     if let Some(key) = b_numbers_by {
@@ -229,7 +228,6 @@ fn a_merge_is_refused_when_the_survivor_numbers_by_another_key_or_none() {
 /// next id, and the leftover that shares its label is not counted beside it.
 #[test]
 fn a_claim_an_earlier_merge_left_unmapped_is_not_moved_by_the_next_merge() {
-    crate::memory::kinds::load_shipped();
     let mut events = [
         thing("alpha", None),
         thing("beta", None),
@@ -259,7 +257,6 @@ fn a_claim_an_earlier_merge_left_unmapped_is_not_moved_by_the_next_merge() {
 /// so the folded section cannot be placed after it; the duplicate numbers a member
 /// when `numbered`, which the survivor does not, so the merge also frees a number.
 fn documents(numbered: bool) -> State {
-    crate::memory::kinds::load_shipped();
     let document = |slug: &str| {
         let id = format!("document:{slug}");
         vec![
@@ -362,7 +359,6 @@ fn apply_stamped(state: &mut State, events: &[ClaimEvent], from: i64) -> i64 {
 /// number is past 9.
 #[test]
 fn a_number_taken_back_before_a_stamped_merge_stays_issued_on_the_survivor() {
-    crate::memory::kinds::load_shipped();
     let mut events = [
         thing("alpha", None),
         thing("beta", None),
@@ -415,7 +411,6 @@ fn a_number_taken_back_before_a_stamped_merge_stays_issued_on_the_survivor() {
 #[test]
 fn a_placed_section_is_served_after_the_survivors_last_once_a_stamped_merge_has_landed() {
     use crate::memory::document::{ORDER, placed_in_order};
-    crate::memory::kinds::load_shipped();
     let document = |slug: &str| {
         let id = format!("document:{slug}");
         vec![
@@ -499,7 +494,6 @@ fn a_placed_section_is_served_after_the_survivors_last_once_a_stamped_merge_has_
 fn a_placed_tick_names_the_new_id_of_its_entry_once_a_stamped_merge_has_landed() {
     use crate::memory::document::ORDER;
     use crate::memory::entries::{TICK_ACT, TICK_ENTRY};
-    crate::memory::kinds::load_shipped();
     let list = |slug: &str| {
         let id = format!("list:{slug}");
         vec![
@@ -590,7 +584,6 @@ fn a_placed_tick_names_the_new_id_of_its_entry_once_a_stamped_merge_has_landed()
 #[test]
 fn a_placed_chunk_continues_the_new_id_of_its_heading_once_a_stamped_merge_has_landed() {
     use crate::memory::document::{CONTINUES, ORDER};
-    crate::memory::kinds::load_shipped();
     let document = |slug: &str| {
         let id = format!("document:{slug}");
         vec![
@@ -679,7 +672,6 @@ fn a_placed_chunk_continues_the_new_id_of_its_heading_once_a_stamped_merge_has_l
 /// numbering is still freed and the merge is refused.
 #[test]
 fn a_merge_into_an_unnumbered_survivor_under_a_numbering_root_frees_the_duplicates_numbers() {
-    crate::memory::kinds::load_shipped();
     let mut events = [
         thing("kappa", None),
         thing("alpha", Some("kappa")),
@@ -711,7 +703,6 @@ fn a_merge_into_an_unnumbered_survivor_under_a_numbering_root_frees_the_duplicat
 /// where the fold decides by it.
 #[test]
 fn a_merge_places_a_keys_writes_by_the_stamp_the_state_holds() {
-    crate::memory::kinds::load_shipped();
     let some = jiff::Timestamp::from_second(1_800_000_100).expect("a moment");
     // (what stands, the survivor's stamp, the duplicate's stamp, the order the
     // writes end up in oldest first, the value the survivor holds)
@@ -798,7 +789,6 @@ fn a_merge_places_a_keys_writes_by_the_stamp_the_state_holds() {
 /// thing alpha was folded into, and not into gamma.
 #[test]
 fn a_merge_naming_a_thing_in_a_chain_of_folds_names_the_one_hop() {
-    crate::memory::kinds::load_shipped();
     let events = [
         thing("alpha", None),
         thing("beta", None),
@@ -970,7 +960,6 @@ fn bot(slug: &str) -> Vec<ClaimEvent> {
 /// same merge with the run unnamed counts it, and the survivor's room of one is full.
 #[test]
 fn a_duplicates_thought_written_by_another_bots_run_takes_no_seat_in_the_survivors_room() {
-    crate::memory::kinds::load_shipped();
     let thought = |label: &str, home: &str| ClaimBody {
         edge: Some(("connection".into(), object("thing:kettle"))),
         ..claim(label, home, "the kettle needs descaling", 1)
@@ -1022,7 +1011,6 @@ fn a_duplicates_thought_written_by_another_bots_run_takes_no_seat_in_the_survivo
 /// they share.
 #[test]
 fn a_chained_merge_leaves_each_key_one_write_to_a_place() {
-    crate::memory::kinds::load_shipped();
     let mut state = replay(
         &[
             thing("alpha", None),
@@ -1107,7 +1095,6 @@ fn folding(state: &State, folded: &str, survivor: &str) -> Result<super::MergePl
 /// document into a thing: each is refused by the decision, with nothing planned.**
 #[test]
 fn a_merge_is_refused_for_a_missing_side_for_itself_and_for_a_document_against_a_thing() {
-    crate::memory::kinds::load_shipped();
     let state = replay(
         &[
             of_kind("thing", "alpha"),

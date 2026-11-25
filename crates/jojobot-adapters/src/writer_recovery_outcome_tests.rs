@@ -15,7 +15,6 @@ async fn writer_recovery_an_unheld_read_refuses_until_the_native_rail_recovers()
     use jojobot_domain::session::{NewSession, SessionError, Sessions, history::WriteStamp};
     use jojobot_domain::{clock::Clock, memory::EntityId};
 
-    jojobot_domain::memory::kinds::load_shipped();
     let scratch = Scratch::new("writer-unheld-read");
     let mut server = Dolt::start(&scratch.0, free_port())
         .await
@@ -141,7 +140,6 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
     use jojobot_domain::memory::testing::contract::state;
     use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
 
-    jojobot_domain::memory::kinds::load_shipped();
     let scratch = Scratch::new("writer-memory-reload");
     let mut server = Dolt::start(&scratch.0, free_port())
         .await
@@ -259,7 +257,6 @@ async fn writer_recovery_an_ambiguous_mail_commit_uses_the_same_native_rail_relo
     use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
     use jojobot_domain::memory::EntityId;
 
-    jojobot_domain::memory::kinds::load_shipped();
     let scratch = Scratch::new("writer-mail-reload");
     let mut server = Dolt::start(&scratch.0, free_port())
         .await
@@ -335,7 +332,6 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
     use jojobot_domain::memory::testing::contract::state;
     use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
 
-    jojobot_domain::memory::kinds::load_shipped();
     let scratch = Scratch::new("writer-fence-drop");
     let mut server = Dolt::start(&scratch.0, free_port())
         .await

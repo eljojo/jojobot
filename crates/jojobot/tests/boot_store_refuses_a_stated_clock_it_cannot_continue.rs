@@ -13,7 +13,6 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::kinds;
 
 use jojobot_adapters::testing::Scratch;
 
@@ -77,5 +76,4 @@ async fn the_real_clock_boots_over_a_store_whose_newest_stamp_read_fails() {
     let mut store = booted.store;
     store.stop().await;
     drop(scratch);
-    kinds::load_shipped();
 }

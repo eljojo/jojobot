@@ -1374,7 +1374,6 @@ mod tests {
     /// boxes.
     #[test]
     fn a_persons_box_and_a_bots_wear_different_names_for_the_same_slug() {
-        crate::memory::kinds::load_shipped();
         let named = |owner: &str| MailboxName::named_for(&EntityId(owner.into()));
         assert_eq!(named("bot:milhouse").as_str(), "milhouse");
         assert_eq!(named("person:milhouse").as_str(), "person-milhouse");
@@ -1386,7 +1385,6 @@ mod tests {
     /// covered the moment its owner is a person.
     #[test]
     fn a_box_is_private_when_a_person_owns_it() {
-        crate::memory::kinds::load_shipped();
         let held = |owner: &str| Mailbox {
             name: MailboxName("anything".into()),
             owner: EntityId(owner.into()),
@@ -1404,7 +1402,6 @@ mod tests {
     /// store's own adapter runs against, so the two answer alike.
     #[tokio::test]
     async fn the_fake_satisfies_the_contract() {
-        crate::memory::kinds::load_shipped();
         Box::pin(contract::run_all(|| async { InMemoryMailboxes::new() })).await;
     }
 
@@ -1435,7 +1432,6 @@ mod tests {
     /// production fails.**
     #[tokio::test]
     async fn the_fake_refuses_an_owner_it_cannot_read_rather_than_naming_a_kind_for_it() {
-        crate::memory::kinds::load_shipped();
         let asking = |boxes: InMemoryMailboxes| async move {
             boxes
                 .create_mailbox(

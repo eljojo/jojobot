@@ -39,7 +39,6 @@ fn thing(id: &str, handle: &str) -> Vec<ClaimEvent> {
 /// `person:marge` (archived or not), `person:lisa` folded into `person:homer`,
 /// a build-supplied `view:loops`, and `person:bart`, who once wore `person:milhouse`.
 fn world() -> State {
-    crate::memory::kinds::load_shipped();
     let mut state = replay(
         &[
             thing("k-marge", "person:marge"),

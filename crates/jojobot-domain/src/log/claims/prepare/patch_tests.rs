@@ -28,7 +28,6 @@ fn thing(id: &str) -> Vec<ClaimEvent> {
 /// `alpha` holds a live claim `f1` that set `colour`, and a claim `f2` already
 /// archived.
 fn world() -> State {
-    crate::memory::kinds::load_shipped();
     let mut events = thing("thing:alpha");
     events.push(created("r1", claim("f1", "thing:alpha", "first", 1)));
     events.push(write("r1", "thing:alpha", "colour", 1, "red"));
@@ -261,7 +260,6 @@ fn the_act(state: &State, edit: FactPatch, address: &str) -> Result<Vec<ClaimEve
 /// archived thought and refuses the replacement.
 #[test]
 fn a_thought_archived_by_the_edit_frees_its_seat_for_the_claim_beside_it() {
-    crate::memory::kinds::load_shipped();
     let state = room_with_a_plain_claim(2);
     let archive = FactPatch {
         status: Some(crate::memory::FactStatus::Archived),
@@ -278,7 +276,6 @@ fn a_thought_archived_by_the_edit_frees_its_seat_for_the_claim_beside_it() {
 /// held.** One seat is free before the act; the edit takes it.
 #[test]
 fn a_thought_the_edit_makes_takes_a_seat_the_claim_beside_it_finds_held() {
-    crate::memory::kinds::load_shipped();
     let state = room_with_a_plain_claim(1);
     let make_a_thought = FactPatch {
         edge: Some(Edge {
@@ -334,7 +331,6 @@ fn the_account_of_a_retraction_names_the_claim_it_takes_back() {
 /// while the release has the rule switched off.
 #[test]
 fn an_edit_that_a_written_reason_lifted_carries_the_override_in_its_verdict() {
-    crate::memory::kinds::load_shipped();
     let state = world();
     let declared = vec![
         crate::memory::types::DeclaredType::new(
@@ -367,7 +363,6 @@ fn an_edit_that_a_written_reason_lifted_carries_the_override_in_its_verdict() {
 
 fn bookkeeping_world(kind: &str) -> State {
     use crate::session::role_write::RoleWrite;
-    crate::memory::kinds::load_shipped();
     let now = "2026-04-01T00:00:00Z".parse().expect("a moment");
     let fields = match kind {
         "role" => {

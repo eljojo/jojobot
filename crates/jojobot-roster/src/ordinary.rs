@@ -1150,7 +1150,6 @@ pub const ORDINARY: &[&str] = &[
     "person:contract-marked-supplied-stored",
     "person:contract-marked-twice",
     "person:contract-merge-session-gap-ordinary",
-    "person:contract-kind-set-reader",
     "pet:contract-listed-pointer-pet",
     "pet:contract-mention-dog",
     "pet:contract-mention-goat",

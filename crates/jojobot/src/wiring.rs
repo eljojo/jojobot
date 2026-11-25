@@ -80,20 +80,6 @@ async fn timed<T>(step: &'static str, work: impl std::future::Future<Output = T>
     out
 }
 
-/// **Whether this process has already provisioned a store.** Set once, by
-/// the first call to [`open_provisioned`] to reach it.
-///
-/// **Process-wide on purpose, and narrowly so.** The kind set
-/// [`open_provisioned`] seeds is itself process-wide (see
-/// `memory::kinds::load`'s own doc), so a second store provisioned in the
-/// same process would already be reading and writing against the first
-/// store's vocabulary with nothing anywhere saying so. This does not make the
-/// kind set per-store, and it does not touch `kinds::seed`, `reload` or
-/// `load` themselves — every caller that seeds a store directly, including
-/// the real-store contract suite, is unaffected. It only refuses a second
-/// call to THIS function in one process.
-static PROVISIONED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-
 /// **Stage zero: seed the kinds this build ships, then name the stored rows
 /// under a supplied handle.** The store comes back as it went in: the layer that
 /// supplies what the build ships is laid over the fold by [`assemble_memory_with`],
@@ -111,24 +97,14 @@ static PROVISIONED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 /// `bare` must already carry `.knowing(supplied)` — see the module doc for
 /// why that step stays with the caller.
 ///
-/// **Refuses a second call in the same process** (see [`PROVISIONED`]),
-/// before touching the store it was handed. A process serves one store.
 pub async fn open_provisioned<M: Memory + Clone + 'static>(
     bare: M,
     supplied: Provisions,
 ) -> anyhow::Result<Arc<dyn Memory>> {
-    if PROVISIONED.set(()).is_err() {
-        anyhow::bail!(
-            "a store is already provisioned in this process — a process serves one store, and \
-             the kind set the first one seeded is process-wide (see memory::kinds::load); this \
-             call was refused before touching the store it was handed"
-        );
-    }
     // **The kinds this build ships are the kinds the process knows**, from the build's
     // own list: no store is asked, so a store that cannot be reached cannot leave the
     // process with no kinds. The claims State holds a kind object for each, made by the
     // reconcile, and the kind table is written no more.
-    jojobot_domain::memory::kinds::load_shipped();
     tracing::info!(
         kinds = jojobot_domain::memory::kinds::SHIPPED.len(),
         "loaded the kinds this build ships"
@@ -140,12 +116,9 @@ pub async fn open_provisioned<M: Memory + Clone + 'static>(
     // State's own kinds load after the reconcile. A table that cannot be read leaves the
     // shipped kinds, which the check then reports as not run.
     match bare.declared_kinds().await {
-        Ok(held) => jojobot_domain::memory::kinds::load(
-            jojobot_domain::memory::kinds::SHIPPED
-                .iter()
-                .map(|token| token.to_string())
-                .chain(held.into_iter().map(|(token, _)| token)),
-        ),
+        Ok(held) => {
+            jojobot_domain::memory::kinds::intern_declared(held.into_iter().map(|(token, _)| token))
+        }
         Err(e) => tracing::warn!(
             error = %e,
             "CALLER KINDS NOT LOADED BEFORE THE FIRST READ — the kind table could not be read. \
@@ -955,7 +928,7 @@ pub async fn boot_store_observed(
     // and a log begun or imported without them refuses every seed. This is the only
     // kind step of a boot: the supply reconcile below does not declare kinds. A log
     // that holds the kinds appends nothing.
-    // TEMPORARY(9.3.5): the kind table's reader, a port call that goes with the table in
+    // TEMPORARY(9.3.6): the kind table's reader, a port call that goes with the table in
     // the 9.3.5 kinds card's G2b steps c and d.
     let stored_kinds = bare_memory.declared_kinds().await?;
     match timed(
@@ -1308,12 +1281,7 @@ pub async fn reconcile_claims_supply(
         .declared_kinds()
         .await
         .map_err(|e| jojobot_adapters::claims_import::ClaimsImportError::Store(e.to_string()))?;
-    jojobot_domain::memory::kinds::load(
-        jojobot_domain::memory::kinds::SHIPPED
-            .iter()
-            .map(|token| token.to_string())
-            .chain(held.into_iter().map(|(token, _)| token)),
-    );
+    jojobot_domain::memory::kinds::intern_declared(held.into_iter().map(|(token, _)| token));
     Ok(appended)
 }
 
@@ -1880,7 +1848,6 @@ mod tests {
         use jojobot_domain::session::testing::InMemorySessions;
         use jojobot_domain::session::{NewSession, Sessions, Sid};
 
-        jojobot_domain::memory::kinds::load_shipped();
         let bare: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
         let (folded, indexed) = assemble_memory(bare).await.expect("index opens");
         folded.rebuild().await.expect("the memory image fills");

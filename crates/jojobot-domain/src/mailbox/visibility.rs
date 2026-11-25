@@ -182,7 +182,6 @@ mod tests {
 
     fn box_of(kind: &str, owner: &str) -> Mailbox {
         // The kind of an id is read from the loaded set.
-        crate::memory::kinds::load_shipped();
         Mailbox {
             name: MailboxName(owner.to_string()),
             owner: EntityId(format!("{kind}:{owner}")),

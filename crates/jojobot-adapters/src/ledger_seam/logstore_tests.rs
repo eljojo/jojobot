@@ -100,7 +100,6 @@ fn creating(seam: &Seam, handle: &str, badge: &str) -> Vec<jojobot_domain::log::
 /// the log, and the seam holds what the log holds.
 #[tokio::test]
 async fn a_write_decided_over_the_state_commits_as_one_append_and_reads_back() {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -150,7 +149,6 @@ async fn a_write_decided_over_the_state_commits_as_one_append_and_reads_back() {
 /// submit applies it first and then appends after it.
 #[tokio::test]
 async fn an_indeterminate_append_leaves_the_seam_behind_and_the_next_write_settles_first() {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -199,7 +197,6 @@ async fn an_indeterminate_append_leaves_the_seam_behind_and_the_next_write_settl
 /// before the boot's reconcile, the shipped kinds after it.
 #[tokio::test]
 async fn a_write_is_validated_over_the_kind_set_the_state_holds() {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     with_import_declaring(&log, &[]).await;
     let seam = Seam::over(Arc::new(log.clone()), &[])
@@ -237,7 +234,6 @@ async fn a_write_is_validated_over_the_kind_set_the_state_holds() {
 #[tokio::test]
 async fn a_head_that_another_family_moved_is_read_up_to_and_the_write_commits() {
     use jojobot_domain::teaching::events::{RunId as TeachingRun, TeachingEvent};
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -286,7 +282,6 @@ async fn a_head_that_another_family_moved_is_read_up_to_and_the_write_commits() 
 /// decide again over what it now holds. Nothing of the write is appended.
 #[tokio::test]
 async fn a_head_that_a_claims_batch_moved_is_a_conflict_the_caller_decides_again() {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -342,7 +337,6 @@ async fn a_head_that_a_claims_batch_moved_is_a_conflict_the_caller_decides_again
 /// write sent again commits.
 #[tokio::test]
 async fn a_write_the_log_does_not_commit_changes_nothing_and_the_next_write_commits() {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -395,7 +389,6 @@ async fn a_write_the_log_does_not_commit_changes_nothing_and_the_next_write_comm
 /// behind and nothing of the write is appended.
 #[tokio::test]
 async fn a_head_moved_by_an_unreadable_claims_member_is_a_conflict() {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
 
@@ -506,7 +499,6 @@ impl LogStore for MovesTheHead {
 /// still the State, only the log is busy. Nothing of the write is appended.
 #[tokio::test]
 async fn a_head_that_moves_under_the_write_twice_is_a_store_error_to_send_again() {
-    kinds::load_shipped();
     let inner = InMemoryLog::default();
     with_import(&inner).await;
     let log = Arc::new(MovesTheHead {

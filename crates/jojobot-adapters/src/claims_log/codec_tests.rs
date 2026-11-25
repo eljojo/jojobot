@@ -83,7 +83,6 @@ fn claim() -> ClaimBody {
 
 fn declaration() -> DeclaredType {
     // A declaration's kinds are read back by the shipped kinds' names.
-    jojobot_domain::memory::kinds::load_shipped();
     DeclaredType {
         name: "tally".into(),
         fields: vec![

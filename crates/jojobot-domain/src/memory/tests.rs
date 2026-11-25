@@ -2360,7 +2360,6 @@ fn a_bot_handle_is_an_ordinary_entity_id() {
     // **The set is this case's subject, not its setup.** The claim is that
     // `bot` sits in the set beside the other kinds and is read the same
     // way, so what is loaded is the thing being asserted.
-    crate::memory::kinds::load_shipped();
     let id = EntityId("bot:otto".into());
     assert_eq!(id.as_str(), "bot:otto");
     assert_eq!(id.kind(), Some(EntityKind::BOT));
@@ -2376,7 +2375,6 @@ fn an_id_splits_into_its_kind_and_slug() {
     // **The set is this case's subject, not its setup.** The kind half of
     // the split is answered from the set, so what comes back is a read of
     // it rather than of the string.
-    crate::memory::kinds::load_shipped();
     let id = EntityId("project:jojobot-server".into());
     assert_eq!(id.as_str(), "project:jojobot-server");
     assert_eq!(id.kind(), Some(EntityKind::PROJECT));
@@ -2447,7 +2445,6 @@ fn validate_subject_enforces_the_kind_slug_grammar() {
     // **The set is this case's subject, not its setup.** The grammar's
     // first half is "a kind", and only the set can say whether a token is
     // one.
-    crate::memory::kinds::load_shipped();
     for good in [
         "person:alpha",
         "topic:widgets",
@@ -2623,7 +2620,6 @@ fn the_untyped_shape_is_its_own_shape_and_never_about() {
 fn an_edge_object_must_be_the_kind_its_shape_requires() {
     // **The set is this case's subject, not its setup.** The kind of the
     // object is what this refuses on, read from the set.
-    crate::memory::kinds::load_shipped();
     let ok = [
         (EdgeShape::Location, "place:daredevil-gorge"),
         (EdgeShape::Membership, "org:springfield-town-council"),

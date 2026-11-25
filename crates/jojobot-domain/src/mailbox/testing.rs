@@ -318,7 +318,7 @@ impl Mailboxes for InMemoryMailboxes {
         override_token: Option<&str>,
     ) -> Result<Guarded<Mailbox>, MailboxError> {
         validate_mailbox_name(name)?;
-        crate::memory::validate_subject(owner)
+        crate::memory::validate_subject_in(&crate::memory::kinds::KindSet::shipped(), owner)
             .map_err(|e| MailboxError::InvalidName(e.to_string()))?;
 
         // The owner must exist. Screened before the name, because "there is no
@@ -966,7 +966,8 @@ impl Mailboxes for InMemoryMailboxes {
 /// instead would let the fake screen a record the store refuses to serve, which
 /// is how a polite double passes a test production fails.
 fn stand_in(owner: &EntityId) -> Result<crate::memory::Entity, MailboxError> {
-    crate::memory::validate_subject(owner).map_err(|e| MailboxError::Store(e.to_string()))?;
+    crate::memory::validate_subject_in(&crate::memory::kinds::KindSet::shipped(), owner)
+        .map_err(|e| MailboxError::Store(e.to_string()))?;
     Ok(crate::memory::Entity {
         folded_names: Vec::new(),
         kind: owner.kind().expect("a validated handle names a kind"),
@@ -1313,7 +1314,6 @@ pub mod contract {
     /// is private, while a bot's box beside it is not. Two owners of two kinds
     /// so a store that answered the same for every box would fail one half.
     pub async fn a_box_owned_by_a_person_is_private_on_the_board(store: &dyn Mailboxes) {
-        crate::memory::kinds::load_shipped();
         let bot = EntityId(OWNERS[0].to_string());
         let person = EntityId(OWNERS[2].to_string());
         assert_eq!(person.kind(), Some(crate::memory::EntityKind::PERSON));
@@ -1350,7 +1350,6 @@ pub mod contract {
     pub async fn a_persons_box_keeps_a_persons_name_when_it_follows_its_owner(
         store: &dyn Mailboxes,
     ) {
-        crate::memory::kinds::load_shipped();
         let was = EntityId(OWNERS[2].to_string());
         let now = EntityId("person:ned-flanders".to_string());
         let box_name = MailboxName::named_for(&was);

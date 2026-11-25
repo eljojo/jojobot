@@ -750,7 +750,7 @@ impl InMemoryMemory {
             .iter()
             .map(|(token, _)| token.clone())
             .collect();
-        crate::memory::kinds::load(held);
+        crate::memory::kinds::intern_declared(held);
     }
 
     /// **The rows a kind declaration writes**, as the port's `declare_kind` used

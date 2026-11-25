@@ -20,7 +20,6 @@ fn apply_at(state: &mut State, day: u32, event: ClaimEvent) {
 
 /// One thing with the handle `person:alpha`, and one with `person:beta`.
 fn two_things() -> State {
-    crate::memory::kinds::load_shipped();
     let mut state = State::default();
     for (id, handle) in [("k1", "person:alpha"), ("k2", "person:beta")] {
         apply_at(
@@ -207,7 +206,6 @@ fn a_read_of_the_ages_looks_at_no_stream() {
 fn a_replayed_state_holds_the_ages_and_newest_change_of_the_live_one() {
     let mut events: Vec<crate::log::Event<ClaimEvent>> = Vec::new();
     let mut live = State::default();
-    crate::memory::kinds::load_shipped();
     let mut say = |day: u32, event: ClaimEvent| {
         let event = stamped(Some(at(day)), None, event);
         live.apply(&event);

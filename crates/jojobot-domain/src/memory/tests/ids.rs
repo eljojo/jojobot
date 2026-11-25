@@ -11,7 +11,6 @@ fn validate_subject_accepts_ids_and_rejects_adversarial_ones() {
     // **The set is this case's subject, not its setup.** What makes an
     // adversarial id adversarial is that its kind half names no kind the
     // set holds, so the refusals below are statements about the loaded set.
-    crate::memory::kinds::load_shipped();
     assert!(validate_subject(&EntityId::person("person:alpha")).is_ok());
     assert!(validate_subject(&EntityId("project:jojobot-server".into())).is_ok());
     // Injection vectors: newline, pipe, header, fence, space, uppercase, empty.
@@ -38,7 +37,6 @@ fn the_shipped_kinds_round_trip_and_the_set_is_closed() {
     // **The set is this case's subject, not its setup.** The case walks the
     // shipped tokens and then asserts the set holds nothing else, so what
     // is loaded is the whole content of both assertions.
-    crate::memory::kinds::load_shipped();
     let all = [
         (EntityKind::PERSON, "person"),
         (EntityKind::PROJECT, "project"),

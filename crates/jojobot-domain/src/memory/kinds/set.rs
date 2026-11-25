@@ -9,7 +9,10 @@ use crate::memory::types::Origin;
 pub struct KindSet(Vec<(String, Origin)>);
 
 impl KindSet {
+    /// **A store's declared kinds.** Each token is interned: a kind a store declares
+    /// parses for the rest of the process, and a token nobody declared never does.
     pub fn new(held: Vec<(String, Origin)>) -> Self {
+        super::intern_declared(held.iter().map(|(token, _)| token));
         KindSet(held)
     }
 
@@ -22,6 +25,11 @@ impl KindSet {
                 .map(|token| (token.to_string(), Origin::Shipped))
                 .collect(),
         )
+    }
+
+    /// **The declarations this set holds**, each kind with its origin.
+    pub fn declared(&self) -> Vec<(String, Origin)> {
+        self.0.clone()
     }
 
     /// **The kind a declared token names**, or which kind of nothing it found: the

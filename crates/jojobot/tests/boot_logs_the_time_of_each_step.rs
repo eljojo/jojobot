@@ -10,7 +10,6 @@
 use std::sync::{Arc, Mutex};
 
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::kinds;
 
 use jojobot_adapters::testing::{Scratch, free_port};
 
@@ -157,5 +156,4 @@ async fn a_boot_logs_the_time_of_every_step_that_touches_the_store() {
     let mut store = booted.store;
     store.stop().await;
     drop(scratch);
-    kinds::load_shipped();
 }

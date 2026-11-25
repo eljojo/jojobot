@@ -722,12 +722,11 @@ async fn a_journaled_store_refuses_an_entity_write_with_no_writer_job() {
     world.server.stop().await;
 }
 
-/// **A stored row reads against the kinds the State of the job holds.** The
-/// process holds no kind: inside a writer job the State answers and the row reads;
-/// outside one nothing holds the kinds and the read says the set was never loaded.
+/// **A stored row reads against the kinds the State of the job holds.** Inside a
+/// writer job the State answers and the row reads; outside one the kinds this
+/// process has seen declared answer, and a shipped kind is always among them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
-    jojobot_domain::memory::kinds::load_shipped();
     let mut world = world("entity-events-row-kinds").await;
     crate::testing::legacy::seed_entity_rows(
         &world.store,
@@ -735,7 +734,6 @@ async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
     )
     .await
     .expect("legacy entity rows");
-    jojobot_domain::memory::kinds::load::<[&str; 0], &str>([]);
 
     let memory = world.memory.clone();
     let inside = world
@@ -744,13 +742,9 @@ async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
     assert!(inside.is_ok(), "the State's kinds read the row: {inside:?}");
     let outside = world.memory.list_entities(None).await;
     assert!(
-        matches!(
-            &outside,
-            Err(jojobot_domain::memory::MemoryError::KindsNeverLoaded { .. })
-        ),
-        "{outside:?}"
+        outside.is_ok(),
+        "a shipped kind reads outside a job too: {outside:?}"
     );
-    jojobot_domain::memory::kinds::load_shipped();
     world.writer.drain().await;
     world.server.stop().await;
 }

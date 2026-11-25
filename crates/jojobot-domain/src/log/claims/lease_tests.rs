@@ -29,7 +29,6 @@ fn write(ordinal: u64, value: &str) -> ClaimEvent {
 
 /// A role object holding a claim, as a claim lands it.
 fn a_claimed_role() -> State {
-    crate::memory::kinds::load_shipped();
     let mut state = State::default();
     for event in [
         ClaimEvent::ObjectCreated {

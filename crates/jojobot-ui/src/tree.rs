@@ -113,7 +113,6 @@ mod tests {
         // `/not-a-handle/` name nothing is that its first segment carries no
         // kind the set holds, so the answer below is a statement about the
         // loaded set as much as about the path grammar.
-        jojobot_domain::memory::kinds::load_shipped();
         assert_eq!(
             segments("/person:alpha/topic:widgets/"),
             Some(vec![

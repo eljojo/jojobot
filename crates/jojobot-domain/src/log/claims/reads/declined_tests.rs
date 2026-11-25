@@ -3,7 +3,6 @@ use super::super::{ClaimEvent, ObjectBody, State};
 use crate::memory::EntityId;
 
 fn state_of(things: &[(&str, &str)], merges: &[(&str, &str)]) -> State {
-    crate::memory::kinds::load_shipped();
     let mut state = State::default();
     let mut events = Vec::new();
     for (kind, name) in things {

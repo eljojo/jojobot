@@ -7,7 +7,6 @@ use super::{ClaimEvent, State};
 
 /// A request and a plain thing, each with its handle.
 fn world() -> Vec<ClaimEvent> {
-    crate::memory::kinds::load_shipped();
     let mut events = Vec::new();
     for (id, kind, handle) in [
         ("k1", "bot-request", "bot-request:alpha"),

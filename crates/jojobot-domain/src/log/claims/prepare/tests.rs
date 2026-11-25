@@ -42,7 +42,6 @@ fn thing(id: &str) -> Vec<ClaimEvent> {
 /// importer owns their encoding; this opaque key must stay distinct from the handle.
 #[test]
 fn a_supplied_record_is_admitted_as_a_subject_or_edge_through_its_supply_identity() {
-    crate::memory::kinds::load_shipped();
     let (mut state, declared) = world();
     let supplied = object("supply-view-loops");
     apply(
@@ -113,7 +112,6 @@ fn a_supplied_record_is_admitted_as_a_subject_or_edge_through_its_supply_identit
 fn world() -> (State, Vec<DeclaredType>) {
     // An edge check on a handle asks the process's kind set, which a case run
     // alone has not loaded.
-    crate::memory::kinds::load_shipped();
     let events = [
         thing("alpha"),
         thing("beta"),
@@ -196,7 +194,6 @@ fn two_faults_are_told_in_the_order() {
     // The rows name handles (`thing:omega`, `person:moe`), and a handle is a
     // handle only against the kinds this process loaded, so the case loads them
     // itself rather than rely on another case having run first.
-    crate::memory::kinds::load_shipped();
     let (state, declared) = world();
     let rows = vec![
         Row {
@@ -281,7 +278,6 @@ fn two_faults_are_told_in_the_order() {
 /// guards.
 #[test]
 fn the_claims_own_inputs_are_told_in_the_order_the_store_reads_them() {
-    crate::memory::kinds::load_shipped();
     let (state, declared) = world();
     type Fault = fn(&mut CaptureRequest);
     let faults: [(&str, Fault); 5] = [
@@ -512,7 +508,6 @@ fn a_member_cannot_take_a_number_another_member_holds() {
 /// refusal names the set; a member of the set lands.
 #[test]
 fn a_value_outside_a_closed_set_of_a_kind_is_refused() {
-    crate::memory::kinds::load_shipped();
     let state = replay(&held("rhythm", "rhythm:alpha", &[]));
     let sent = |value: &str| setting("rhythm:alpha", "outcome", value);
     let inside = crate::attention::Outcome::ALL[0].as_token();
@@ -531,7 +526,6 @@ fn a_value_outside_a_closed_set_of_a_kind_is_refused() {
 /// as the subject, an edge's object or a ref of a capture.
 #[test]
 fn a_number_under_a_collection_names_its_member_in_a_capture() {
-    crate::memory::kinds::load_shipped();
     let state = replay(
         &[
             held("topic", "topic:alpha", &[("r1", "f1", NUMBERS_BY, "num")]),
@@ -691,7 +685,6 @@ fn an_edge_the_shape_cannot_hold_is_told_before_its_object_is_looked_up() {
 /// A `promise` named `promise:alpha`, holding `promised_by` when it is given
 /// one; the kind requires that key.
 fn promise_world(promised_by: Option<&str>) -> (State, Vec<DeclaredType>) {
-    crate::memory::kinds::load_shipped();
     let mut events = vec![
         ClaimEvent::ObjectCreated {
             object: object("promise:alpha"),
@@ -773,7 +766,6 @@ fn a_capture_is_held_to_its_subjects_kind() {
 /// A numbered alias is judged by its target's kind, not its written prefix.
 #[test]
 fn a_capture_is_held_to_its_subjects_kind_through_a_numbered_reference() {
-    crate::memory::kinds::load_shipped();
     let declared = vec![DeclaredType::new(
         "bot",
         crate::memory::kinds::keys_of("bot"),
@@ -836,7 +828,6 @@ fn a_capture_is_held_to_its_subjects_kind_through_a_numbered_reference() {
 /// the kind's own keys come from the build's shipped set and nothing else.
 #[test]
 fn a_type_named_after_a_kind_does_not_gate_that_kinds_writes() {
-    crate::memory::kinds::load_shipped();
     let (mut state, _) = promise_world(Some("2026-07-01"));
     let shadow = vec![DeclaredType::new(
         "promise",
@@ -913,7 +904,6 @@ fn app(name: &str) -> AppId {
 fn bound_world() -> (State, Vec<DeclaredType>) {
     // An edge check on a handle asks the process's kind set, which a case run
     // alone has not loaded.
-    crate::memory::kinds::load_shipped();
     let mut events = [thing("bound"), thing("free")].concat();
     events[0] = ClaimEvent::ObjectCreated {
         object: object("bound"),
@@ -1045,7 +1035,6 @@ fn a_missing_subject_is_told_before_an_owned_key_and_that_before_a_missing_edge(
 /// and `lisa` reports to `homer` too.
 fn chart_world() -> (State, Vec<DeclaredType>) {
     // The chart walk asks the process's kind set whether a manager is a handle.
-    crate::memory::kinds::load_shipped();
     let mut events = Vec::new();
     for (name, manager) in [
         ("bot:homer", None),
@@ -1335,7 +1324,6 @@ fn a_collection_stops_numbering_only_when_no_member_holds_a_number() {
 #[test]
 fn a_field_value_names_a_thing_where_the_link_decision_says() {
     // A handle is a handle only against the loaded set of kinds.
-    crate::memory::kinds::load_shipped();
     let events = [thing("alpha"), thing("person:gamma"), thing("badge1")].concat();
     let state = replay(&events);
     let declared = vec![DeclaredType::new(
@@ -1378,7 +1366,6 @@ fn a_field_value_names_a_thing_where_the_link_decision_says() {
 /// rename the value names the new handle.
 #[test]
 fn a_handle_in_a_field_value_is_stored_as_the_id_and_follows_a_rename() {
-    crate::memory::kinds::load_shipped();
     let mut state = replay(&thing("person:homer"));
     for event in [
         ClaimEvent::ObjectCreated {
@@ -1438,7 +1425,6 @@ fn a_handle_in_a_field_value_is_stored_as_the_id_and_follows_a_rename() {
 
 /// A world with the subject person:homer and a thing `k9` that wears `handle`.
 fn homer_and(handle: &str) -> State {
-    crate::memory::kinds::load_shipped();
     let mut state = replay(&thing("person:homer"));
     for event in [
         ClaimEvent::ObjectCreated {
@@ -1545,7 +1531,6 @@ fn a_mixed_list_stores_the_id_of_the_handle_and_keeps_the_words() {
 /// the id of that thing**; loose prose beside it is kept as written.
 #[test]
 fn a_badge_under_a_reference_key_is_stored_as_the_id_of_the_thing() {
-    crate::memory::kinds::load_shipped();
     let mut state = replay(&thing("person:homer"));
     for event in [
         ClaimEvent::ObjectCreated {
@@ -1572,7 +1557,6 @@ fn a_badge_under_a_reference_key_is_stored_as_the_id_of_the_thing() {
 
 #[test]
 fn padded_capture_key_keeps_its_targets_and_setting_class() {
-    crate::memory::kinds::load_shipped();
     let (mut state, declared) = world();
     for event in thing("person:gamma") {
         apply(&mut state, &event);
@@ -1612,7 +1596,6 @@ fn padded_capture_key_keeps_its_targets_and_setting_class() {
 
 #[test]
 fn padded_capture_keys_keep_separate_streams_and_targets() {
-    crate::memory::kinds::load_shipped();
     let (mut state, declared) = world();
     for event in [thing("person:gamma"), thing("person:delta")].concat() {
         apply(&mut state, &event);
@@ -1663,7 +1646,6 @@ fn padded_capture_keys_keep_separate_streams_and_targets() {
 /// write is read for its classes and before any object is looked up.
 #[test]
 fn the_claims_own_inputs_are_judged_before_any_object_is_looked_up() {
-    crate::memory::kinds::load_shipped();
     let (state, declared) = world();
     let draft = |change: &dyn Fn(&mut Draft)| {
         let mut base = request("nobody");
@@ -1733,7 +1715,6 @@ fn the_claims_own_inputs_are_judged_before_any_object_is_looked_up() {
 /// an earlier-sorting person's prefix.
 #[test]
 fn location_edges_keep_the_resolved_kind_through_numbered_aliases() {
-    crate::memory::kinds::load_shipped();
     for (person_alias, place_alias) in [
         (Some("work:alpha-queue/1"), "work:alpha-queue/2"),
         (None, "work:alpha-queue/2"),
@@ -1824,7 +1805,6 @@ fn starring(subject: &str) -> CaptureRequest {
 /// **A star into full seats is refused, naming the rules that hold them.**
 #[test]
 fn a_star_into_full_seats_is_refused() {
-    crate::memory::kinds::load_shipped();
     let full = seated_world("1");
     match prepare(&full, &[], &starring("bot:alpha")) {
         Err(Refusal::SeatsFull {
@@ -1860,7 +1840,6 @@ fn measured(change: impl FnOnce(&mut Measures)) -> Door {
 /// boot already over stays repairable by every write that does not grow it.
 #[test]
 fn a_write_that_grows_a_boot_past_its_ceiling_is_refused() {
-    crate::memory::kinds::load_shipped();
     let state = seated_world("3");
     let budget = crate::text::BOOT_ANSWER.budget;
     let floor = |before: usize, after: usize| {
@@ -1980,7 +1959,6 @@ fn an_unmeasured_claim_on_a_held_thing_is_refused_for_a_retry() {
 /// **The three limits are told in the order the verb asks them.**
 #[test]
 fn the_limits_are_told_in_order() {
-    crate::memory::kinds::load_shipped();
     let state = seated_world("1");
     let budget = crate::text::BOOT_ANSWER.budget;
     let both = |floor: bool, claim: bool| CaptureRequest {
@@ -2017,7 +1995,6 @@ fn the_limits_are_told_in_order() {
 /// A competing late fault must not hide the role's held lease.
 #[test]
 fn late_refusals_tell_the_lease_before_the_body_cap() {
-    crate::memory::kinds::load_shipped();
     let state = replay(&held(
         "role",
         "role:alpha",
@@ -2057,7 +2034,6 @@ fn late_refusals_tell_the_lease_before_the_body_cap() {
 /// The body cap wins even when the thought has no room to land.
 #[test]
 fn late_refusals_tell_the_body_cap_before_the_room() {
-    crate::memory::kinds::load_shipped();
     let now = "2026-04-03T10:00:00Z".parse().unwrap();
     let own = Actor::Bot(crate::memory::EntityId("bot:alpha".into()));
     let mut state = roomy(2, own, now);
@@ -2091,7 +2067,6 @@ fn late_refusals_tell_the_body_cap_before_the_room() {
 /// Quiet thoughts free room but still count against the record ceiling.
 #[test]
 fn late_refusals_tell_the_room_before_the_record_ceiling() {
-    crate::memory::kinds::load_shipped();
     let now = "2026-04-03T10:00:00Z".parse().unwrap();
     let own = Actor::Bot(crate::memory::EntityId("bot:alpha".into()));
     let mut state = roomy(2, own, now);
@@ -2120,7 +2095,6 @@ fn late_refusals_tell_the_room_before_the_record_ceiling() {
 /// A kind fault is told only after the record has a slot.
 #[test]
 fn late_refusals_tell_the_record_ceiling_before_the_kind() {
-    crate::memory::kinds::load_shipped();
     let state = replay(&held(
         "view",
         "view:alpha",
@@ -2201,7 +2175,6 @@ fn a_merged_survivor_cannot_write_its_own_rule_seats() {
 /// for names nobody, and neither does an archived bot.
 #[test]
 fn a_thread_filler_known_only_by_its_run_cannot_raise_its_ceiling() {
-    crate::memory::kinds::load_shipped();
     let filled = |archived_bot: bool| {
         let mut state = super::super::tests::shipped_state();
         let mut bot_body = body("bot", "lisa");
@@ -2347,7 +2320,6 @@ fn held(kind: &str, handle: &str, writes: &[(&str, &str, &str, &str)]) -> Vec<Cl
 /// the engine's route: the verb never writes a lease field.
 #[test]
 fn a_role_is_taken_only_when_its_lease_has_lapsed_or_is_the_claimants() {
-    crate::memory::kinds::load_shipped();
     let state = replay(&held(
         "role",
         "role:alpha",
@@ -2376,7 +2348,6 @@ fn a_role_is_taken_only_when_its_lease_has_lapsed_or_is_the_claimants() {
 /// claim on the container is no thought of its.
 #[test]
 fn a_thought_over_its_containers_body_cap_is_refused() {
-    crate::memory::kinds::load_shipped();
     let state = replay(
         &[
             held(
@@ -2575,7 +2546,6 @@ fn bare_room(created_at: jiff::Timestamp, edited_at: Option<jiff::Timestamp>) ->
 /// thought stays in the room while the edit is newer than the age line.
 #[test]
 fn a_thought_ages_from_its_latest_touch_with_or_without_fields() {
-    crate::memory::kinds::load_shipped();
     let created_at = "2026-04-01T10:00:00Z".parse().unwrap();
     for (edited_at, cutoff, full) in [
         (None, "2026-04-02T00:00:00Z", false),
@@ -2618,7 +2588,6 @@ fn thinking() -> CaptureRequest {
 /// wrote are not in the room.
 #[test]
 fn a_thought_joining_a_full_room_gives_up_one_or_is_refused() {
-    crate::memory::kinds::load_shipped();
     let own = || Actor::Bot(crate::memory::EntityId("bot:alpha".into()));
     let now: jiff::Timestamp = "2026-04-03T10:00:00Z".parse().unwrap();
     let full = roomy(2, own(), now);
@@ -2706,7 +2675,6 @@ fn a_thought_joining_a_full_room_gives_up_one_or_is_refused() {
 /// thought from being dropped.
 #[test]
 fn a_thought_holding_a_requests_word_can_be_dropped_to_make_room() {
-    crate::memory::kinds::load_shipped();
     let own = Actor::Bot(crate::memory::EntityId("bot:alpha".into()));
     let now: jiff::Timestamp = "2026-04-03T10:00:00Z".parse().unwrap();
     let mut room = roomy(2, own, now);
@@ -2728,7 +2696,6 @@ fn a_thought_holding_a_requests_word_can_be_dropped_to_make_room() {
 /// and then cleared it holds none, so a full room may drop it.
 #[test]
 fn a_thought_that_cleared_its_ceiling_key_can_be_dropped() {
-    crate::memory::kinds::load_shipped();
     let own = Actor::Bot(crate::memory::EntityId("bot:alpha".into()));
     let now: jiff::Timestamp = "2026-04-03T10:00:00Z".parse().unwrap();
     let mut room = roomy(2, own, now);
@@ -2765,7 +2732,6 @@ fn an_archived_draft_counts_no_number_of_its_own() {
 /// build's default, so the numbering is not read as taken off.
 #[test]
 fn a_capture_leaves_the_numbering_the_build_supplies() {
-    crate::memory::kinds::load_shipped();
     let events = [
         thing("thing:delta"),
         vec![ClaimEvent::ObjectCreated {
@@ -2821,7 +2787,6 @@ fn a_capture_leaves_the_numbering_the_build_supplies() {
 /// such a thing is another bot's, so the claim is the thing's own thought.
 #[test]
 fn a_cap_set_on_a_non_bot_binds_a_bots_connection_claim_there() {
-    crate::memory::kinds::load_shipped();
     let state = replay(
         &[
             held(
@@ -2852,7 +2817,6 @@ fn a_cap_set_on_a_non_bot_binds_a_bots_connection_claim_there() {
 /// A stored thought's first run identifies its writer when no actor was kept.
 #[test]
 fn a_stored_thoughts_first_run_identifies_its_writer() {
-    crate::memory::kinds::load_shipped();
     let now = "2026-04-03T10:00:00Z".parse().unwrap();
     let own = Actor::Bot(crate::memory::EntityId("bot:alpha".into()));
     let mut state = roomy(1, own, now);
@@ -2946,7 +2910,6 @@ fn a_refusal_is_answered_from_the_state_that_refused() {
 /// ref alike. A name nothing resembles carries none.
 #[test]
 fn an_unknown_name_is_refused_with_the_names_it_resembles() {
-    crate::memory::kinds::load_shipped();
     // Each thing answers to a roster name that is not its handle, so a handle
     // nobody holds can resemble it by the name alone.
     let named = |handle: &str, name: &str| {
@@ -3089,7 +3052,6 @@ fn bookkeeping_capture_keeps_challenges_engine_only() {
 /// loop's and not every write's.
 #[test]
 fn a_write_to_a_thing_in_a_merge_loop_is_refused_and_one_outside_it_lands() {
-    crate::memory::kinds::load_shipped();
     let (mut state, declared) = world();
     apply(&mut state, &thing("gamma")[0]);
     apply(&mut state, &thing("gamma")[1]);
@@ -3121,7 +3083,6 @@ fn a_write_to_a_thing_in_a_merge_loop_is_refused_and_one_outside_it_lands() {
 /// Three works and an edge: `needing` needs `needed` (the record `n1` holds the
 /// write of `depends_on` on `needing`, naming `needed`).
 fn works_and_a_need(needing: &str, needed: &str) -> State {
-    crate::memory::kinds::load_shipped();
     let mut events = Vec::new();
     for id in ["work:phi", "work:sigma", "work:tau"] {
         events.push(ClaimEvent::ObjectCreated {

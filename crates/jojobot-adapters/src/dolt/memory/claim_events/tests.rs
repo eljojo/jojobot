@@ -186,9 +186,10 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
         .read_from(Position(0), 10)
         .await
         .unwrap();
-    // The import the world opened with, the shipped kinds it declared, the thing the
-    // world added, and one batch for each request.
-    assert_eq!(batches.len(), 5, "one batch for each request");
+    // The import the world opened with, the shipped kinds the kind step declared, the
+    // shipped declarations the supply reconcile declared, the thing the world added,
+    // and one batch for each request.
+    assert_eq!(batches.len(), 6, "one batch for each request");
     writer.drain().await;
     server.stop().await;
 }

@@ -309,7 +309,6 @@ mod tests {
     /// measures nothing for a thing it does not.
     #[test]
     fn the_test_job_says_every_claim_fits() {
-        crate::memory::kinds::load_shipped();
         let job = test_job(&Actor::Operator);
         let request = CaptureRequest::of_fact(
             &fact(),

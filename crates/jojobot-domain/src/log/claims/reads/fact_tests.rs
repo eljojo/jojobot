@@ -35,7 +35,6 @@ fn write(
 }
 
 fn state_of(events: impl IntoIterator<Item = ClaimEvent>) -> State {
-    crate::memory::kinds::load_shipped();
     let mut state = State::default();
     for event in events {
         state.apply(&under(None, None, event));

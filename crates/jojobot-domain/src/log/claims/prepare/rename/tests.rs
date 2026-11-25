@@ -222,7 +222,6 @@ fn thing(key: &str, handle: &str, name: &str) -> Vec<ClaimEvent> {
 }
 
 fn world() -> State {
-    crate::memory::kinds::load_shipped();
     let mut state = replay(
         &[
             thing("k-homer", "person:homer", "Homer"),

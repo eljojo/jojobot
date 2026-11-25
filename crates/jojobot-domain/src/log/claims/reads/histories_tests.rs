@@ -154,7 +154,6 @@ fn the_histories_of_a_thing_are_those_of_the_claims_homed_on_it() {
 /// envelope names neither serves neither.
 #[test]
 fn a_served_write_names_the_session_and_the_bot_of_its_envelope() {
-    crate::memory::kinds::load_shipped();
     let mut state = State::default();
     for event in things() {
         state.apply(&stamped(None, None, event));
@@ -320,7 +319,6 @@ fn a_missing_record_is_served_under_its_homes_handle() {
 /// the control, served under its own handle.
 #[test]
 fn a_field_written_by_a_merged_bot_names_the_survivor() {
-    crate::memory::kinds::load_shipped();
     let mut state = State::default();
     let mut events = things();
     for name in ["bot:sigma", "bot:theta", "bot:gamma"] {

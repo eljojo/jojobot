@@ -203,20 +203,20 @@ async fn a_seed_over_a_callers_type_with_a_reference_key_still_finishes() {
         .expect("a caller declares a type under a name the build ships later");
 
     // A restart: the process starts with no kinds loaded.
-    kinds::load(Vec::<String>::new());
     let seeded = kinds::seed(&store).await;
     assert!(
         seeded.is_ok(),
         "the seed finishes over the caller's type: {seeded:?}"
     );
-    assert!(
-        kinds::known("promise"),
-        "the seed went on to load the set, so the shipped kind is known"
-    );
-    assert!(
-        kinds::known("thread"),
-        "the kinds the seed declares after the type's name are known too"
-    );
+    let held = jojobot_domain::memory::Memory::declared_kinds(&store)
+        .await
+        .expect("the kinds read");
+    for token in ["promise", "thread"] {
+        assert!(
+            held.iter().any(|(declared, _)| declared == token),
+            "the seed went on to declare {token} after the type's name: {held:?}"
+        );
+    }
 
     let displaced = store
         .displaced_type("promise")
@@ -260,7 +260,6 @@ async fn a_callers_type_under_a_keyed_kinds_name_is_displaced_and_remembered(
         .expect("a caller declares a type under the name of a keyless kind");
 
     // A restart: the process starts with no kinds loaded.
-    kinds::load(Vec::<String>::new());
     let seeded = kinds::seed(&store).await;
     assert!(
         seeded.is_ok(),

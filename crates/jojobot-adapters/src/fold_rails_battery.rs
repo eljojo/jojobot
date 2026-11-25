@@ -806,7 +806,6 @@ impl MailRails<'_> {
 /// The owners `bot:gamma`, `bot:delta` and `person:milhouse` must resolve in the
 /// store under test.
 pub async fn walk_every_kind_of_mail_write(p: &MailRails<'_>) {
-    jojobot_domain::memory::kinds::load_shipped();
     let w = p.folded;
     let calls = &p.counted.calls;
     p.agree("an empty board").await;

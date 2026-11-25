@@ -10,7 +10,7 @@ use jojobot_domain::memory::search::{
 use jojobot_domain::memory::testing::{InMemoryMemory, contract};
 use jojobot_domain::memory::{
     Archived, Boot, Edge, EdgeShape, FactStatus, KeyWrite, NewEntity, NewFact, Provenance,
-    Standing, folded_fields, validate_subject,
+    Standing, folded_fields, validate_subject_in,
 };
 
 pub(super) use super::mail_fixtures::{asking_everywhere, asking_for_mail};
@@ -715,7 +715,10 @@ pub(super) fn entity(id: &str, name: &str) -> Entity {
     // arrives the way a boot delivers it, from what a store holds.
     let _booted = jojobot_domain::memory::testing::InMemoryMemory::booted();
     let id = EntityId(id.into());
-    assert!(validate_subject(&id).is_ok(), "test ids are well-formed");
+    assert!(
+        validate_subject_in(&jojobot_domain::memory::kinds::KindSet::shipped(), &id).is_ok(),
+        "test ids are well-formed"
+    );
     Entity {
         folded_names: Vec::new(),
         kind: id.kind().expect("a well-formed id has a kind"),
@@ -5137,7 +5140,6 @@ async fn rebuilding_either_half_leaves_the_other_alone() {
 /// processed, the hit says so, because a reader acts on that word.
 #[tokio::test]
 async fn a_posted_message_is_findable_at_once_and_its_state_follows_it() {
-    jojobot_domain::memory::kinds::load_shipped();
     let index = Arc::new(FullTextIndex::open().expect("index opens"));
     let (store, _subscribed) = mail_over(Arc::new(InMemoryMailboxes::new()), index.clone());
     mail_contract::create(&*store, "pm").await;
@@ -5189,7 +5191,6 @@ async fn a_board_whose_index_fails_the_next_commit() -> (
     jojobot_domain::mailbox::Message,
     Arc<IndexedMailboxes>,
 ) {
-    jojobot_domain::memory::kinds::load_shipped();
     let board = Arc::new(InMemoryMailboxes::new());
     let index = Arc::new(FullTextIndex::open().expect("index opens"));
     let (mail, ix) = mail_over(board.clone(), index.clone());
@@ -5408,7 +5409,6 @@ impl jojobot_domain::mailbox::Mailboxes for Metered {
 /// verb still pays one listing.
 #[tokio::test]
 async fn a_delivery_lists_the_boxes_once_however_many_messages_it_carries() {
-    jojobot_domain::memory::kinds::load_shipped();
     let metered = Metered::new(InMemoryMailboxes::new());
     mail_contract::create(metered.as_ref(), "pm").await;
     let mut ids = Vec::new();
@@ -5485,7 +5485,6 @@ async fn a_delivery_lists_the_boxes_once_however_many_messages_it_carries() {
 /// refresh read the board and findable.
 #[tokio::test]
 async fn a_refresh_with_no_write_since_the_last_one_reads_nothing_and_a_write_makes_it_read() {
-    jojobot_domain::memory::kinds::load_shipped();
     let metered = Metered::new(InMemoryMailboxes::new());
     let index = Arc::new(FullTextIndex::open().expect("index opens"));
     let counted = Arc::new(FoldedMailboxes::new(metered.clone()));
@@ -5551,7 +5550,6 @@ async fn booted_mail() -> (
     Arc<IndexedMailboxes>,
     Arc<FullTextIndex>,
 ) {
-    jojobot_domain::memory::kinds::load_shipped();
     let metered = Metered::new(InMemoryMailboxes::new());
     let index = Arc::new(FullTextIndex::open().expect("index opens"));
     let counted = Arc::new(FoldedMailboxes::new(metered.clone()).with_writer(index.owner()));
@@ -6043,7 +6041,6 @@ async fn a_message_removed_from_the_store_is_gone_from_search_after_the_boot_reb
 /// board the index is behind.
 #[tokio::test]
 async fn a_reindex_that_cannot_list_the_boxes_logs_why_and_marks_the_mail_half_stale() {
-    jojobot_domain::memory::kinds::load_shipped();
     let logged = log_sink();
     let metered = Metered::new(InMemoryMailboxes::new());
     mail_contract::create(metered.as_ref(), "ledger-down").await;
@@ -6214,7 +6211,6 @@ fn the_merge_warning_filter_is_checked_again_when_tantivy_is_bumped() {
 /// A board with two messages behind the `search` port, ready to lose one.
 /// Two rather than one so every negative below has a survivor to pair with.
 async fn a_board_of_two() -> (Arc<InMemoryMailboxes>, Arc<FoldedMailboxes>, Retrieval) {
-    jojobot_domain::memory::kinds::load_shipped();
     let inner = Arc::new(InMemoryMailboxes::new());
     mail_contract::create(inner.as_ref(), "pm").await;
     mail_contract::post(inner.as_ref(), "pm", "dev", "the kiln is relined", 0).await;
@@ -6237,7 +6233,6 @@ async fn a_board_of_two() -> (Arc<InMemoryMailboxes>, Arc<FoldedMailboxes>, Retr
 /// after every one, so an index that served nothing would not pass.
 #[tokio::test]
 async fn mail_in_a_persons_box_never_enters_the_index() {
-    jojobot_domain::memory::kinds::load_shipped();
     let inner = Arc::new(InMemoryMailboxes::knowing_any_owner());
     let held = MailboxName("person-milhouse".into());
     inner
@@ -6343,7 +6338,6 @@ async fn mail_in_a_persons_box_never_enters_the_index() {
 /// box that stays public is served throughout.
 #[tokio::test]
 async fn a_persons_box_renamed_between_the_scan_and_the_listing_is_not_indexed() {
-    jojobot_domain::memory::kinds::load_shipped();
     let board = Board::new(vec![
         message(
             "1",
@@ -6585,7 +6579,6 @@ async fn mail_coverage_stops_claiming_loaded_when_the_read_cannot_reach_the_stor
 /// blocked post leaves nothing behind, exactly as a blocked capture does.
 #[tokio::test]
 async fn a_rebuild_loads_the_board_and_a_blocked_post_indexes_nothing() {
-    jojobot_domain::memory::kinds::load_shipped();
     let inner = Arc::new(InMemoryMailboxes::new());
     mail_contract::create(inner.as_ref(), "pm").await;
     mail_contract::post(

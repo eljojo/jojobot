@@ -50,9 +50,7 @@ pub fn scratch_path(name: &str) -> std::path::PathBuf {
 /// not do this, deliberately: a load hidden inside `open` would make a suite
 /// that touches memory look seeded while one that touches only the mail rail
 /// does not. A [`TestStore`] seeds the kinds itself.
-pub async fn booted(_pool: &sqlx::MySqlPool) {
-    jojobot_domain::memory::kinds::load_shipped();
-}
+pub async fn booted(_pool: &sqlx::MySqlPool) {}
 
 /// A directory of this run's own, removed when it is done. Named for the case
 /// that asks for it, through [`scratch_path`].

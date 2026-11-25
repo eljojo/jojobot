@@ -54,13 +54,10 @@ async fn the_never_loaded_refusal_does_not_send_the_caller_back_into_the_same_ca
     let session = open(&http, &url).await;
     let sid = boot(&http, &url, &session).await;
 
-    // **Both sets are emptied**: the one this process parses against, and the
-    // store's own, which is what admission asks.
+    // **The store's own set is emptied**, which is what admission asks.
     use jojobot_domain::memory::Memory;
     let declared = store.declared_kinds().await.expect("the store reads");
-    let every_kind = jojobot_domain::memory::kinds::all();
     store.set_kinds(Vec::new());
-    jojobot_domain::memory::kinds::load::<[&str; 0], &str>([]);
     let never_loaded = advice(&ask(&http, &url, &session, &capture(&sid, "a claim")).await);
     // **A claim whose name is well spelled, on a set that holds every kind but
     // `role`.** The store refuses the role handle for its kind, and no spelling of
@@ -71,17 +68,14 @@ async fn the_never_loaded_refusal_does_not_send_the_caller_back_into_the_same_ca
         .cloned()
         .collect();
     store.set_kinds(without_role);
-    jojobot_domain::memory::kinds::load(every_kind.iter().filter(|kind| *kind != "role"));
     let unheld_claim = claim_outcome(&ask(&http, &url, &session, &claim(&sid, "reader")).await);
     store.set_kinds(Vec::new());
-    jojobot_domain::memory::kinds::load::<[&str; 0], &str>([]);
 
     // **The control, taken from the same verb on the same server.** With the
     // set loaded, the same call carrying an empty claim is refused for a
     // mistake the caller really can fix, and that answer NAMES THE VERB
     // because it is telling the caller to send it again. Without this half,
     // the assertion below passes on a build where no answer ever names a verb.
-    jojobot_domain::memory::kinds::load_shipped();
     store.set_kinds(declared.clone());
     let ordinary = advice(&ask(&http, &url, &session, &capture(&sid, "   ")).await);
     // **The control of the claim: a name that is the fault.** With the set loaded, a

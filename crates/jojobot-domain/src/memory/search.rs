@@ -886,7 +886,6 @@ mod tests {
     fn an_edge_filter_whose_object_is_wrong_for_its_shape_is_refused() {
         // **The set is this case's subject, not its setup.** The object's kind
         // is what makes the filter wrong, and the set answers it.
-        crate::memory::kinds::load_shipped();
         let impossible = SearchQuery {
             edge: Some(EdgeFilter {
                 shape: Some(EdgeShape::Location),

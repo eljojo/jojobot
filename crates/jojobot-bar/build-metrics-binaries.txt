@@ -182,7 +182,6 @@ test-sabotage_probe
 test-sccache_hit_rate
 test-sccache_stable_tmp
 test-scratch_placement
-test-search_fill_without_kinds
 test-seen_question
 test-served_text
 test-server
@@ -205,12 +204,8 @@ test-trick_room
 test-trip_lock
 test-ui
 test-unit_kill_mode
-test-unseeded
 test-unseeded_boot_order
-test-unseeded_declared_types
-test-unseeded_memory_read
 test-unseeded_repair
-test-unseeded_search
 test-unseeded_surface
 test-upgrade_fixture
 test-upgrade_gate

@@ -542,7 +542,6 @@ async fn record_the_grown_store() {
     );
     let grown = restore_into("jojobot-measure-recorder", "UPGRADE_FIXTURE_DIR", true).await;
     let mut store = scaling_store(&grown).await;
-    jojobot_domain::memory::kinds::load_shipped();
     remove_the_recorders_log(store.pool()).await;
     // Opening the log ensures its validity row, which is kept in the cached dump.
     let log = WriterLog::open(store.pool().clone(), Writer::default())
@@ -1197,7 +1196,6 @@ async fn the_pre_import_log_holds_the_events_and_batches_it_is_asked_for() {
     let scratch = Scratch::new("pre-import-log");
     let mut store = scaling_store(&scratch).await;
     let pool = store.pool().clone();
-    jojobot_domain::memory::kinds::load_shipped();
     add_the_pre_import_log(&pool, 7, 3).await;
     let log = WriterLog::open(pool.clone(), Writer::default())
         .await
@@ -1214,7 +1212,6 @@ async fn the_pre_import_log_holds_the_events_and_batches_it_is_asked_for() {
 fn claims_counts(batches: &[SealedBatch]) -> (usize, usize) {
     use jojobot_domain::log::claims::ClaimEvent;
 
-    jojobot_domain::memory::kinds::load_shipped();
     let mut records = 0;
     let mut imports = 0;
     for member in batches.iter().flat_map(|batch| batch.members()) {
@@ -1360,7 +1357,6 @@ async fn compare_grown_claims(scaled: bool) {
     );
     assert_eq!(facts.iter().any(|fact| fact.id.0.ends_with("x1")), scaled);
     facts.sort_by_key(|fact| !fact.id.0.ends_with("x1"));
-    jojobot_domain::memory::kinds::load_shipped();
     let seam_writer = Writer::default();
     let log = WriterLog::open(pool.clone(), seam_writer.clone())
         .await
@@ -1745,7 +1741,6 @@ async fn prepare(state: &Scratch, plan: Plan, events: u64) -> Size {
     // process that holds the kind set. The binary loads it at boot; this process
     // loads the 25 shipped kinds here. A kind the store declares itself would
     // need `kinds::seed` over the store, which this case does not do.
-    jojobot_domain::memory::kinds::load_shipped();
     let log = WriterLog::open(pool.clone(), writer.clone())
         .await
         .expect("the log opens");

@@ -35,7 +35,6 @@ fn at() -> jiff::Timestamp {
 }
 
 fn declaration_event() -> Event<ClaimEvent> {
-    jojobot_domain::memory::kinds::load_shipped();
     Event {
         event_kind: String::new(),
         meaning_version: 1,
@@ -258,9 +257,7 @@ async fn an_unresolved_declaration_narrows_once_its_kinds_load() {
     // registry version; a narrowing that is consistently wrong still fails every try.
     let mut answers = (false, true);
     for _ in 0..20 {
-        let mut held = jojobot_domain::memory::kinds::all();
-        held.extend(["otter".to_string(), "badger".to_string()]);
-        jojobot_domain::memory::kinds::load(held);
+        jojobot_domain::memory::kinds::intern_declared(["otter", "badger"]);
         let accepts_otter =
             EntityKind::from_token("otter").is_some_and(|otter| kinds.contains(otter));
         answers = (accepts_otter, kinds.contains(EntityKind::PERSON));
@@ -268,7 +265,6 @@ async fn an_unresolved_declaration_narrows_once_its_kinds_load() {
             break;
         }
     }
-    jojobot_domain::memory::kinds::load_shipped();
     assert!(answers.0, "a held kind of the set is accepted");
     assert!(!answers.1, "a held set refuses a kind outside it");
     opened.finish().await;

@@ -379,7 +379,6 @@ mod tests {
         flaky: impl FnOnce(&FlakyOutbox),
         notifier: Arc<dyn Notifier>,
     ) -> (Runner, Arc<InMemoryOutbox>) {
-        jojobot_domain::memory::kinds::load_shipped();
         let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner().pushing());
         boxes
             .create_mailbox(

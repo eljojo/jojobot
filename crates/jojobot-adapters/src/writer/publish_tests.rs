@@ -48,7 +48,6 @@ fn a_post(to: &str) -> NewMessage {
 /// change.
 #[tokio::test]
 async fn a_mail_write_is_delivered_once_with_its_messages_before_its_position() {
-    jojobot_domain::memory::kinds::load_shipped();
     let store = InMemoryMailboxes::knowing_any_owner();
     store
         .create_mailbox(

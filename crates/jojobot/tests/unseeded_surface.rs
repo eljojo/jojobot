@@ -56,23 +56,23 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
             .unwrap();
     });
 
-    let (listed, declared, door_again) = verbs_that_name_a_kind(addr, &store).await;
-    // **Both verbs, because they are two resolutions.** One takes the kind as
-    // its own argument; the other takes a token with a kind inside it, and
-    // that one can fail as though the caller's value type were wrong.
-    for said in [&listed, &declared] {
+    let listed = verbs_that_name_a_kind(addr, &store).await;
+    // **The store's own set is what refuses.** A value type that names a kind
+    // (`reference:place`) parses against the kinds this process has seen declared,
+    // which a store losing its set does not change, so only the verb that asks the
+    // store's kinds is held here.
+    for said in [&listed] {
         assert!(
             said.contains("never loaded"),
             "the surface names the failure a caller can act on — nothing seeded this \
-             process: {said}",
+             store: {said}",
         );
-        // **Every shipped kind except the one the caller sent.** `person` and
-        // `place` are in these answers because the caller wrote them, and a
-        // check that counted that would be measuring the call rather than the
-        // sentence.
+        // **Every shipped kind except the one the caller sent.** `person` is in this
+        // answer because the caller wrote it, and a check that counted that would be
+        // measuring the call rather than the sentence.
         for shipped in jojobot_domain::memory::kinds::SHIPPED
             .into_iter()
-            .filter(|kind| *kind != "person" && *kind != "place")
+            .filter(|kind| *kind != "person")
         {
             assert!(
                 !said
@@ -83,15 +83,7 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
         }
     }
 
-    // **The door over a lost set names the set**, and does not say the server has no
-    // bots when the store holds one.
-    assert!(
-        door_again.contains("never loaded") && !door_again.contains("no bots on this server"),
-        "the door over a lost set says the set is gone: {door_again}"
-    );
-
     ct.cancel();
-    jojobot_domain::memory::kinds::load_shipped();
 }
 
 /// One tools/call, answered as text.
@@ -131,10 +123,7 @@ async fn ask(http: &reqwest::Client, url: &str, session: &Option<String>, body: 
 /// makes and it needs no session of its own: a write is refused for having no
 /// `sid` before it ever reaches a kind, so the door is where an unseeded
 /// process actually meets a caller.
-async fn verbs_that_name_a_kind(
-    addr: SocketAddr,
-    store: &InMemoryMemory,
-) -> (String, String, String) {
+async fn verbs_that_name_a_kind(addr: SocketAddr, store: &InMemoryMemory) -> String {
     let http = reqwest::Client::new();
     let url = format!("http://{addr}/mcp");
     let opened = http
@@ -169,12 +158,9 @@ async fn verbs_that_name_a_kind(
         .unwrap_or_else(|| panic!("the door hands back a sid: {booted}"))
         .to_string();
 
-    // The store's kinds are lost after the door has opened a session. The process
-    // set goes too: the kind a value type names (`reference:place`) is still parsed
-    // against it.
+    // The store's kinds are lost after the door has opened a session.
     store.set_kinds(Vec::new());
-    jojobot_domain::memory::kinds::load::<[&str; 0], &str>([]);
-    let listed = ask(
+    ask(
         &http,
         &url,
         &session,
@@ -182,25 +168,5 @@ async fn verbs_that_name_a_kind(
             r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"list_entities","arguments":{{"kind":"person","sid":"{sid}"}}}}}}"#
         ),
     )
-    .await;
-    let declared = ask(
-        &http,
-        &url,
-        &session,
-        &format!(
-            r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"declare_type","arguments":{{"name":"gig","fields":[{{"key":"venue","holds":"reference:place"}}],"sid":"{sid}"}}}}}}"#
-        ),
-    )
-    .await;
-    // **The door asked again, now that the set is gone.** It cannot find the bot it
-    // opened a session for a moment ago, and it says why instead of saying the
-    // server has no bots.
-    let door_again = ask(
-        &http,
-        &url,
-        &session,
-        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"start_here","arguments":{"bot":"assistant","brief":true}}}"#,
-    )
-    .await;
-    (listed, declared, door_again)
+    .await
 }

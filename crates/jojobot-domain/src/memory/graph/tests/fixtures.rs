@@ -523,9 +523,7 @@ pub(super) fn civil(day: &str) -> jiff::civil::Date {
 /// **The kind set arrives the way a boot delivers it**, because reading a handle asks
 /// the kinds this process loaded and the cases that call this assert nothing about
 /// the set.
-pub(super) fn shipped_kinds() {
-    crate::memory::kinds::load_shipped();
-}
+pub(super) fn shipped_kinds() {}
 
 pub(super) fn a_view_with_an_input() -> Asked {
     let held = kv(&[

@@ -196,9 +196,6 @@ async fn unmarked_person_alpha_links_nowhere_before_and_after_a_store_restart() 
             store = Dolt::start(&scratch.0, free_port()).await.unwrap();
             pool = store.database(DATABASE).await.unwrap();
             memory = DoltMemory::open(pool.clone());
-            jojobot_domain::memory::kinds::reload(&memory)
-                .await
-                .unwrap();
         }
         let rows = link_rows(&pool).await;
         assert_eq!(rows.iter().filter(|row| row.3 == plain_badge).count(), 0);

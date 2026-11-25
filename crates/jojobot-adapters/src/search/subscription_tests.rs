@@ -61,7 +61,6 @@ impl jojobot_domain::push::Nudge for Woken {
 /// subscribers that were never attached.
 #[tokio::test]
 async fn a_dropped_mail_and_nudge_stack_releases_its_writer_and_a_live_one_still_hears_posts() {
-    jojobot_domain::memory::kinds::load_shipped();
     let store = IndexedMemory::new(Arc::new(InMemoryMemory::booted())).expect("index opens");
     let inner = jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner();
     let person = jojobot_domain::mailbox::MailboxName("person-ned-flanders".into());

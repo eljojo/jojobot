@@ -130,7 +130,6 @@ fn made(handle: &str, kind: &str, parent: Option<&str>) -> Vec<ClaimEvent> {
 
 #[tokio::test]
 async fn prepare_answers_as_the_fake_store_does_for_add_entity_and_capture() {
-    crate::memory::kinds::load_shipped();
     let mut divergences: Vec<String> = Vec::new();
     // What the runs covered: a property that never meets a verdict says
     // nothing about it.
@@ -258,7 +257,6 @@ async fn a_verb_capture_of_a_server_written_key_is_refused_alike_by_the_fake_and
     use super::declined::Declined;
     use std::sync::Arc;
 
-    crate::memory::kinds::load_shipped();
     let mut state = State::default();
     crate::log::claims::tests::declare_shipped_kinds(&mut state);
     for event in made("thing:alpha", "thing", None) {

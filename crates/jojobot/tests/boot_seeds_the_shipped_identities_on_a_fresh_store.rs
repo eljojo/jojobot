@@ -10,7 +10,7 @@
 use std::sync::{Arc, Mutex};
 
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::{EntityId, kinds};
+use jojobot_domain::memory::EntityId;
 
 use jojobot_adapters::testing::{Scratch, free_port};
 
@@ -69,5 +69,4 @@ async fn a_fresh_store_boots_and_seeds_the_shipped_identities() {
     let mut store = booted.store;
     store.stop().await;
     drop(scratch);
-    kinds::load_shipped();
 }

@@ -512,64 +512,24 @@ fn status_key() -> super::types::Field {
     super::types::Field::one_of(STATUS, WORK_STATUSES)
 }
 
-/// The set this process parses against. Empty until something loads it.
-fn loaded() -> &'static RwLock<BTreeSet<String>> {
-    static LOADED: OnceLock<RwLock<BTreeSet<String>>> = OnceLock::new();
-    LOADED.get_or_init(|| RwLock::new(BTreeSet::new()))
-}
-
-/// **Fill the set from what the store holds.** Called once at startup, and
-/// again by anything that has re-read the declarations.
-///
-/// It replaces rather than merges: a kind that has gone from the store has
-/// gone, and a merge would keep it alive in a running process for as long as
-/// the process lives.
-///
-/// **The set belongs to the process, not to any one store.** A caller that
-/// opens a second store in the same process must not rely on this call to
-/// keep the two apart — it does not, and it is not the layer that could.
-pub fn load<I, S>(tokens: I)
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    let filled: BTreeSet<String> = tokens.into_iter().map(Into::into).collect();
-    *loaded().write().expect("the kind set is not poisoned") = filled;
-}
-
-/// Is this token a kind this process knows?
-///
-/// **An empty set answers no to everything**, and that is deliberate rather
-/// than a gap: a process that has not loaded the set cannot tell a kind from a
-/// typo, and answering yes would file a record under a noun nobody declared.
-/// What stops that being a silent outage is the caller — a handle whose kind
-/// is unknown is refused with the kinds that ARE known, so an empty set is
-/// visible in the refusal rather than inferred from behaviour.
-pub fn known(token: &str) -> bool {
-    loaded()
-        .read()
-        .expect("the kind set is not poisoned")
-        .contains(token)
-}
-
-/// **Why a token is not a kind here.** Two failures, two repairs, and they
-/// must not arrive wearing one sentence: a process that never loaded the set
-/// refuses `person` exactly as it refuses a typo, and a reader told "unknown
-/// kind" about the most ordinary handle in the system goes hunting for a
-/// misspelling that is not there.
+/// **Why a token is not a kind here.** Two failures, two repairs, and they must not
+/// arrive wearing one sentence: a store that holds no kind at all refuses `person`
+/// exactly as it refuses a typo, and a reader told "unknown kind" about the most
+/// ordinary handle in the system goes hunting for a misspelling that is not there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotAKind {
-    /// **Nothing seeded this process.** No token can be a kind, including the
-    /// ten the software ships. The repair is a boot that loads the set, never
-    /// a change to the handle.
+    /// **The store asked holds no kind**, not even the ones the software ships. It was
+    /// never seeded, and the repair is a boot that seeds it, never a change to the
+    /// handle. Only a store's own [`KindSet`] answers this: a process always parses the
+    /// shipped kinds.
     SetNeverLoaded,
-    /// The set is loaded and this token is not in it. The repair is a kind
-    /// somebody declares, or the handle spelled the way its kind is.
+    /// Nobody declared this token. The repair is a kind somebody declares, or the
+    /// handle spelled the way its kind is.
     NotDeclared {
         /// What the caller asked for.
         token: String,
-        /// The kinds this process does know, so the refusal carries a way
-        /// forward rather than only a no.
+        /// The kinds that were seen declared, so the refusal carries a way forward
+        /// rather than only a no.
         known: Vec<String>,
     },
 }
@@ -593,23 +553,22 @@ impl std::fmt::Display for NotAKind {
     }
 }
 
-/// **The kind a token names**, or which kind of nothing it found.
-pub fn resolve(token: &str) -> Result<EntityKind, NotAKind> {
-    let set = loaded().read().expect("the kind set is not poisoned");
-    if set.is_empty() {
-        return Err(NotAKind::SetNeverLoaded);
-    }
-    match set.get(token) {
-        Some(held) => Ok(EntityKind::of(intern(held))),
+/// **The kind a token names, if this process has seen it declared**: a shipped kind,
+/// or one a store's declarations made it intern. **Parsing is decoding and nothing
+/// more**: it never interns, so a caller's token never reaches the interner. Whether a
+/// kind is declared now is admission's question, asked of the store's [`KindSet`].
+pub fn parse(token: &str) -> Result<EntityKind, NotAKind> {
+    match interned(token) {
+        Some(held) => Ok(EntityKind::of(held)),
         None => Err(NotAKind::NotDeclared {
             token: token.to_string(),
-            known: set.iter().cloned().collect(),
+            known: all(),
         }),
     }
 }
 
-/// **Is this token among the kinds one store holds?** The same two answers as
-/// [`resolve`], asked of a store's own declarations instead of the process set.
+/// **Is this token among the kinds one store holds?** Asked of a store's own
+/// declarations, which is admission's question.
 pub fn standing_in(held: &[(String, super::types::Origin)], token: &str) -> Result<(), NotAKind> {
     if held.is_empty() {
         return Err(NotAKind::SetNeverLoaded);
@@ -704,9 +663,33 @@ pub fn intern(token: &str) -> &'static str {
     held
 }
 
+/// **The kinds this process has seen declared**, which starts holding [`SHIPPED`]: a
+/// shipped kind always parses, so no process is ever "never loaded". It grows only
+/// from a declaration (see [`intern`]).
 fn interner() -> &'static RwLock<BTreeSet<&'static str>> {
     static INTERNED: OnceLock<RwLock<BTreeSet<&'static str>>> = OnceLock::new();
-    INTERNED.get_or_init(|| RwLock::new(BTreeSet::new()))
+    INTERNED.get_or_init(|| RwLock::new(SHIPPED.into_iter().collect()))
+}
+
+/// **The interned form of a token, when it has been interned.** Never inserts.
+pub fn interned(token: &str) -> Option<&'static str> {
+    interner()
+        .read()
+        .expect("the tokens are not poisoned")
+        .get(token)
+        .copied()
+}
+
+/// **Make a store's declared kinds parse**: each token is interned for the life of the
+/// process. Called with what a store's declarations hold, never with a caller's token.
+pub fn intern_declared<I, S>(tokens: I)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    for token in tokens {
+        intern(token.as_ref());
+    }
 }
 
 /// Has this token been interned? For a case that pins which tokens may be.
@@ -759,7 +742,7 @@ pub async fn seed<M: super::Memory + ?Sized>(store: &M) -> Result<usize, super::
         }
         held = store.declared_kinds().await?;
     }
-    load(held.iter().map(|(token, _)| token.clone()));
+    intern_declared(held.iter().map(|(token, _)| token));
     Ok(held.len())
 }
 
@@ -773,40 +756,13 @@ pub fn shipped_declarations() -> Vec<super::types::DeclaredType> {
         .collect()
 }
 
-/// **Re-read the set from the store**, for a process that has just declared a
-/// kind and must be able to read a handle carrying it.
-///
-/// A declaration writes a row; the set this process parses against is a copy
-/// taken at the boot. Without this, a kind a caller declares is one their very
-/// next call cannot use, and the refusal would say nobody declared it — while
-/// the store says somebody did.
-pub async fn reload<M: super::Memory + ?Sized>(store: &M) -> Result<usize, super::MemoryError> {
-    let held = store.declared_kinds().await?;
-    load(held.iter().map(|(token, _)| token.clone()));
-    Ok(held.len())
-}
-
-/// **Load the shipped kinds, for a test that parses a handle without a store.**
-///
-/// A store is what holds the declarations, so a case that opens one — real or
-/// double — gets the set with it. A case that builds records by hand does not,
-/// and a handle it parses is refused for a reason that has nothing to do with
-/// what the case is about.
-///
-/// **It is `pub` and not test-gated on purpose**: the crates above this one
-/// have their own suites with the same need, and a second copy of this call in
-/// each of them is the drift this module exists to end.
-pub fn load_shipped() {
-    load(SHIPPED);
-}
-
-/// Every kind this process knows, for a refusal to name and a caller to list.
+/// Every kind this process has seen declared, for a refusal to name and a caller to list.
 pub fn all() -> Vec<String> {
-    loaded()
+    interner()
         .read()
-        .expect("the kind set is not poisoned")
+        .expect("the tokens are not poisoned")
         .iter()
-        .cloned()
+        .map(|token| token.to_string())
         .collect()
 }
 
@@ -845,7 +801,7 @@ mod tests {
     #[test]
     fn a_token_nobody_declared_is_never_interned() {
         let stranger = "never-declared-stranger";
-        assert!(resolve(stranger).is_err());
+        assert!(parse(stranger).is_err());
         assert!(!is_interned(stranger));
         assert!(KindToken::parse(stranger).is_ok());
         assert!(!is_interned(stranger));

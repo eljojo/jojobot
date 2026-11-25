@@ -52,7 +52,6 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
     let _counting = tracing::subscriber::set_default(
         tracing_subscriber::registry().with(CountStatements(statements.clone())),
     );
-    jojobot_domain::memory::kinds::load_shipped();
     let scratch = Scratch::new("rename-rows");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = migrated_database(&server, "alpha").await.unwrap();

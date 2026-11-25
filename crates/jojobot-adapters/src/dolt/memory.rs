@@ -175,31 +175,22 @@ impl DoltMemory {
     /// them. Not for a caller that holds a transaction: a cold read here asks
     /// the pool for a second connection ([`own_kinds_in`](Self::own_kinds_in)).
     async fn own_kinds(&self) -> Result<KindSet, MemoryError> {
-        // **The claims State answers when the job holds one that has the kinds**:
-        // it holds a kind object for every shipped kind, and a read of it asks the
-        // store nothing. A job with no State, and a State no reconcile has filled
-        // with kinds, answer with the kinds this process loaded: an empty set is a
-        // process that loaded none, which a write refuses as a boot not finished.
-        if let Some(held) = crate::writer::Writer::current()
-            .and_then(|writer| writer.seam())
-            .map(|seam| seam.read_claims(|state| state.declared_kinds()))
-            .filter(|kinds| !kinds.is_empty())
-        {
-            return Ok(KindSet::new(held));
-        }
-        Ok(KindSet::new(
-            kinds::all()
-                .into_iter()
-                .map(|token| {
-                    let origin = if kinds::SHIPPED.contains(&token.as_str()) {
-                        jojobot_domain::memory::types::Origin::Shipped
-                    } else {
-                        jojobot_domain::memory::types::Origin::Declared
-                    };
-                    (token, origin)
-                })
-                .collect(),
-        ))
+        // **The claims State answers when the writer holds a seam**: it holds a kind
+        // object for every kind the log declares, and a read of it asks the store
+        // nothing. A State that declares none is a boot the kind step has not reached,
+        // and a write refuses it as a boot not finished. A store whose writer holds no
+        // seam has no State, and the kinds this build ships answer.
+        let held = match crate::writer::Writer::current().and_then(|writer| writer.seam()) {
+            Some(seam) => seam.read_claims(|state| state.declared_kinds()),
+            // TEMPORARY(9.3.6): the kind table answers where no State is held, until
+            // the table goes with the Memory trait. A table that holds none is a store
+            // no boot has seeded, and the shipped kinds answer.
+            None => match jojobot_domain::memory::Memory::declared_kinds(self).await? {
+                table if table.is_empty() => KindSet::shipped().declared(),
+                table => table,
+            },
+        };
+        Ok(KindSet::new(held))
     }
 
     /// **The same, for a caller that holds a transaction.** It asks the store
@@ -5211,7 +5202,7 @@ fn unresolvable_only_because_unloaded(token: &str) -> bool {
     let held = token.trim().strip_prefix("list:").unwrap_or(token.trim());
     match held.split_once(':') {
         Some((holds, kind)) if holds.trim() == ValueType::Reference.as_token() => {
-            matches!(kinds::resolve(kind.trim()), Err(NotAKind::SetNeverLoaded))
+            matches!(kinds::parse(kind.trim()), Err(NotAKind::SetNeverLoaded))
         }
         _ => false,
     }

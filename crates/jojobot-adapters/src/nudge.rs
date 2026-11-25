@@ -103,7 +103,6 @@ mod tests {
     /// that always nudges are each told apart.
     #[tokio::test]
     async fn only_a_post_that_lands_in_a_persons_box_nudges_the_push() {
-        jojobot_domain::memory::kinds::load_shipped();
         let store = InMemoryMailboxes::knowing_any_owner().pushing();
         for (name, owner) in [
             ("person-ned-flanders", "person:ned-flanders"),

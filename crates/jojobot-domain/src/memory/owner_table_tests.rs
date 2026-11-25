@@ -236,7 +236,6 @@ fn a_retraction_account_names_its_target_and_carries_the_reason_or_its_absence()
 /// the span, the fields, and last the source an observation owes.
 #[test]
 fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
-    kinds::load_shipped();
     let mut beside = claim("keeps the ledger");
     beside.also_written = vec![claim("another")];
     let session = NewFact::about(who("session:alpha"), "keeps the ledger", day(0));
@@ -358,7 +357,6 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
 /// store that declares both takes them.
 #[test]
 fn a_new_entity_is_judged_against_the_kinds_of_its_own_store() {
-    kinds::load_shipped();
     let only_people = kinds::KindSet::new(vec![("person".to_string(), types::Origin::Shipped)]);
     let both = kinds::KindSet::new(vec![
         ("person".to_string(), types::Origin::Shipped),
@@ -386,7 +384,6 @@ fn a_new_entity_is_judged_against_the_kinds_of_its_own_store() {
 /// process loaded only the shipped kinds, so `zebra` is declared nowhere here.
 #[test]
 fn a_manager_is_named_by_a_handle_in_form() {
-    kinds::load_shipped();
     assert_eq!(manager_in("bot:homer"), Some(who("bot:homer")));
     assert_eq!(manager_in(" zebra:keeper "), Some(who("zebra:keeper")));
     for not_a_handle in [
@@ -408,7 +405,6 @@ fn a_manager_is_named_by_a_handle_in_form() {
 /// nowhere here.
 #[test]
 fn an_address_parses_by_its_form_and_the_kind_is_the_stores_to_judge() {
-    kinds::load_shipped();
     let parsed = FactAddress::parse("zebra:keeper#f12").expect("a well-formed address");
     assert_eq!(
         parsed,
@@ -439,7 +435,6 @@ fn an_address_parses_by_its_form_and_the_kind_is_the_stores_to_judge() {
 /// refuses the edge a write would store.
 #[test]
 fn a_query_judges_a_handle_by_form_and_a_write_by_the_kinds_of_its_store() {
-    kinds::load_shipped();
     let query = search::SearchQuery {
         subject: Some(who("zebra:keeper")),
         ..Default::default()
@@ -499,7 +494,6 @@ fn validate_entity(
 /// name a parent and the rule that a parent must be a handle.
 #[test]
 fn a_new_entity_is_refused_by_the_clause_it_breaks() {
-    kinds::load_shipped();
     let ok = |id: &str, name: &str| validate_entity(&who(id), name, &[], "the fixture", None, None);
     let long = "a".repeat(201);
     let edge = "a".repeat(200);

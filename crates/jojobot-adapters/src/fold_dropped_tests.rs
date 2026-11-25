@@ -163,7 +163,6 @@ fn claim(handle: &str, content: &str) -> NewFact {
 /// store committed.**
 #[tokio::test]
 async fn a_memory_write_dropped_after_the_store_committed_leaves_the_image_correct() {
-    jojobot_domain::memory::kinds::load_shipped();
     every_memory_write_dropped(Arc::new(InMemoryMemory::booted())).await;
 }
 
@@ -638,7 +637,6 @@ fn message(to: &str, sender: &str, body: &str, second: i64) -> NewMessage {
 /// committed.**
 #[tokio::test]
 async fn a_mail_write_dropped_after_the_store_committed_leaves_the_image_correct() {
-    jojobot_domain::memory::kinds::load_shipped();
     every_mail_write_dropped(
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         crate::writer::Writer::default(),
@@ -906,7 +904,6 @@ mod over_the_real_store {
             .await
             .expect("the store comes up");
         let pool = database(&server, "dropped_mail").await;
-        jojobot_domain::memory::kinds::load_shipped();
         let writer = crate::writer::Writer::default();
         every_mail_write_dropped(
             Arc::new(DoltMailboxes::open(pool, Arc::new(AnyOwner)).with_writer(writer.clone())),

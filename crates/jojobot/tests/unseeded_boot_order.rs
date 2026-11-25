@@ -45,7 +45,6 @@ async fn open_provisioned_seeds_kinds_before_the_check_reads_a_stored_row() {
     )
     .await
     .expect("the legacy entity row is seeded");
-    kinds::load::<[&str; 0], &str>([]);
 
     let bare = DoltMemory::open(server.pool().clone());
     let resolved = jojobot::wiring::open_provisioned(bare, Provisions::new(vec![]))
@@ -69,5 +68,4 @@ async fn open_provisioned_seeds_kinds_before_the_check_reads_a_stored_row() {
 
     server.stop().await;
     drop(scratch);
-    kinds::load_shipped();
 }

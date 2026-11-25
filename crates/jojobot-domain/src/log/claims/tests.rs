@@ -885,7 +885,6 @@ fn a_redeclared_type_keeps_its_history_and_the_newest_is_in_force() {
 /// spelling that is current again wins over the one that gave it up.
 #[test]
 fn a_former_spelling_stands_for_the_handle_the_thing_wears_now() {
-    memory::kinds::load_shipped();
     let mut state = State::default();
     for event in [
         ClaimEvent::ObjectCreated {
@@ -1042,7 +1041,6 @@ fn a_chain_of_folds_reaches_the_last_survivor_in_either_order() {
 /// into another is not served, and its name rides on the survivor.
 #[test]
 fn the_state_serves_each_thing_as_an_entity() {
-    memory::kinds::load_shipped();
     let named = |handle: &str, name: &str, parent: Option<&str>| {
         vec![
             ClaimEvent::ObjectCreated {

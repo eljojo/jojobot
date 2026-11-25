@@ -6,7 +6,6 @@
 use super::*;
 
 fn handles(value: &str) -> Vec<String> {
-    kinds::load_shipped();
     at_write::handles_in_value(&kinds::KindSet::shipped(), value)
         .into_iter()
         .map(|id| id.to_string())
@@ -71,7 +70,6 @@ fn a_repoint_changes_the_links_and_leaves_loose_text_and_repeats_of_it() {
 /// handle as prose, and a store that declares both reads it as a link.
 #[test]
 fn a_value_naming_a_kind_the_store_lacks_is_prose() {
-    kinds::load_shipped();
     let only_people = kinds::KindSet::new(vec![("person".to_string(), types::Origin::Shipped)]);
     let both = kinds::KindSet::new(vec![
         ("person".to_string(), types::Origin::Shipped),
@@ -90,7 +88,6 @@ fn a_value_naming_a_kind_the_store_lacks_is_prose() {
 
 #[test]
 fn what_a_record_names_does_not_depend_on_what_any_type_declares() {
-    kinds::load_shipped();
     let fields = BTreeMap::from([("tags".to_string(), "kitchen, topic:widgets".to_string())]);
     let set = kinds::KindSet::shipped();
     assert_eq!(at_write::names_in_fields(&set, &fields), ["topic:widgets"]);

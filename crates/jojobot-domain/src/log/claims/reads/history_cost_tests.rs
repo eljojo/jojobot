@@ -14,7 +14,6 @@ const CLAIMS: usize = 2000;
 /// **A thing of 2,000 claims**, each setting the key `k`, and one more that sets
 /// `other` and is kept off the thing.
 fn a_thing_of_two_thousand_claims() -> State {
-    crate::memory::kinds::load_shipped();
     let mut state = State::default();
     let mut events = vec![
         ClaimEvent::ObjectCreated {
@@ -141,7 +140,6 @@ fn written_under(
 fn the_kept_off_keys_of_a_claim_follow_its_newest_write_of_each_key() {
     use crate::log::claims::FieldValue::{Clear, Set};
     use crate::memory::WriteClass::{Sets, Stays};
-    crate::memory::kinds::load_shipped();
     let mut state = State::default();
     let mut events = vec![
         ClaimEvent::ObjectCreated {

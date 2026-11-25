@@ -507,9 +507,12 @@ pub(crate) mod tests {
                 // as a colleague nobody has heard of.
                 "a malformed addressee",
                 &bad_name,
-                jojobot_domain::memory::validate_subject(&EntityId("bot:In Box!".into()))
-                    .expect_err("a handle with a space and a bang is refused")
-                    .to_string(),
+                jojobot_domain::memory::validate_subject_in(
+                    &jojobot_domain::memory::kinds::KindSet::shipped(),
+                    &EntityId("bot:In Box!".into()),
+                )
+                .expect_err("a handle with a space and a bang is refused")
+                .to_string(),
             ),
             (
                 "a malformed message id",

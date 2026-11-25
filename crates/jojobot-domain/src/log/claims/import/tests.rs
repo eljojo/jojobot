@@ -718,7 +718,6 @@ fn merged_pair() -> Rows {
 /// 2, and number 4 is named as unexplained.
 #[test]
 fn a_mark_fills_the_first_hole_and_a_hole_nothing_explains_stays_empty() {
-    crate::memory::kinds::load_shipped();
     let folded = |key: &str, handle: &str, into: &str| {
         let mut row = entity(key, handle);
         row.merged_into = Some(object(into));
@@ -803,7 +802,6 @@ fn a_mark_fills_the_first_hole_and_a_hole_nothing_explains_stays_empty() {
 #[test]
 fn an_unmapped_claim_names_the_stored_number_of_its_merge_across_a_gap() {
     // A scan reads the kind of each thing, so the shipped kinds are loaded.
-    crate::memory::kinds::load_shipped();
     let merge = |no: i64, folded: &str, at_second: i64| MergeRow {
         no,
         folded: object(folded),

@@ -918,7 +918,6 @@ mod tests {
     fn a_kind_or_a_bot_a_caller_made_is_counted_as_other() {
         // A person's box is told by its owner's kind, which the process reads
         // from the kinds it loaded, as a booted process holds them.
-        kinds::load(kinds::SHIPPED);
         assert_eq!(kind_label("person"), "person");
         assert_eq!(kind_label("donut"), OTHER);
         let held = |owner: &str| Mailbox {

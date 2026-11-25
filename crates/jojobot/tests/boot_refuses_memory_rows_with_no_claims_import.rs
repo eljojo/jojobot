@@ -58,5 +58,4 @@ async fn a_boot_over_memory_rows_with_no_claims_import_stops_and_names_the_rows(
     );
 
     drop(scratch);
-    jojobot_domain::memory::kinds::load_shipped();
 }

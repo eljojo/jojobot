@@ -11,9 +11,7 @@
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use jojobot_adapters::claims_import::{
-    ClaimsImportError, import_claims_once, reconcile_supply_list_once,
-};
+use jojobot_adapters::claims_import::{ClaimsImportError, import_claims_once};
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::{Dolt, migrate};
 use jojobot_adapters::fold::Folded;
@@ -149,32 +147,24 @@ async fn a_claims_import_beside_a_held_log_says_another_writer_holds_it() {
     server.stop().await;
 }
 
-/// **So does the supply-list reconcile.** Its first transaction is opened in a job of
-/// its own, so it waits for the lock alone. A held log stops a second server at the
-/// import, so the case pins this site by calling the entry directly.
+/// **So does the seam the supply-list reconcile plans over.** The reconcile reads the
+/// State its writer's seam holds, and opening that seam reads the log, so a second
+/// server beside a held log is refused there, before the reconcile reaches a
+/// transaction of its own, and the refusal names the other writer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_supply_reconcile_beside_a_held_log_says_another_writer_holds_it() {
-    let (_scratch, mut server, pool, first) = a_held_log("lock-wait-names-the-reconcile").await;
+async fn a_seam_beside_a_held_log_says_another_writer_holds_it() {
+    let (_scratch, mut server, pool, first) = a_held_log("lock-wait-names-the-seam").await;
 
     let second = Writer::default();
-    let refused = reconcile_supply_list_once(
-        &second,
-        &pool,
-        &Provisions::default(),
-        &[],
-        &[],
-        Timestamp::from_second(1_800_000_001).expect("a moment"),
-        jiff::civil::date(2027, 1, 15),
-    )
-    .await;
+    let refused = second.open_ledgers(&pool).await;
     match &refused {
-        Err(ClaimsImportError::Store(said)) => {
+        Err(said) => {
             assert!(
-                said.contains("another writer holds the log"),
+                said.to_string().contains("another writer holds the log"),
                 "the sentence names the other writer: {said}"
             );
         }
-        other => panic!("a reconcile beside a held log is refused as a store error: {other:?}"),
+        Ok(_) => panic!("a seam beside a held log is refused"),
     }
 
     drop(first);

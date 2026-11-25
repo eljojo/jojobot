@@ -80,7 +80,6 @@ async fn the_real_server_binary_serves_a_store_a_previous_process_already_wrote_
     // above: the binary under test loads its own, in its own process, and a
     // case run after this one in this same test binary must not find it
     // already loaded.
-    kinds::load_shipped();
 
     let mut child = spawn_binary(&state_dir, store_port);
 

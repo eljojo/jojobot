@@ -354,7 +354,6 @@ fn aging_a_claims_event_moves_each_moment_it_carries_and_leaves_the_epoch() {
     use jojobot_adapters::claims_log::codec;
     use jojobot_domain::log::Event;
     use jojobot_domain::log::claims::ClaimEvent;
-    jojobot_domain::memory::kinds::load_shipped();
     let at = |text: &str| Some(text.parse::<jiff::Timestamp>().expect("a moment"));
     let event = Event {
         event_kind: String::new(),
@@ -1665,11 +1664,12 @@ async fn the_logged_marks(pool: &sqlx::MySqlPool) -> Vec<jojobot_adapters::teach
     use jojobot_domain::teaching::events::TeachingEvent;
     // The served child loaded its own catalog. This process decodes the whole
     // log too, including claims declarations whose reference fields name kinds.
-    jojobot_domain::memory::kinds::reload(&jojobot_adapters::dolt::memory::DoltMemory::open(
-        pool.clone(),
-    ))
+    let declared = jojobot_domain::memory::Memory::declared_kinds(
+        &jojobot_adapters::dolt::memory::DoltMemory::open(pool.clone()),
+    )
     .await
-    .expect("the log reader loads the restored store's kinds");
+    .expect("the log reader reads the restored store's kinds");
+    jojobot_domain::memory::kinds::intern_declared(declared.into_iter().map(|(token, _)| token));
     let log = WriterLog::open(pool.clone(), Writer::default())
         .await
         .expect("the event log opens");

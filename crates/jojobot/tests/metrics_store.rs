@@ -56,7 +56,6 @@ async fn process_memory_is_on_each_metrics_scrape() {
 
 #[tokio::test]
 async fn metrics_store_mailbox_labels_use_the_shipped_owner_not_the_stored_name() {
-    jojobot_domain::memory::kinds::load(jojobot_domain::memory::kinds::SHIPPED);
     let mailboxes =
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
     for (name, owner) in [

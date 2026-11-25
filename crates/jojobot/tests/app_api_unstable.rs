@@ -32,7 +32,6 @@ fn op(operation: &str, kinds: &[&str], keys: &[&str]) -> OperationSpec {
 
 /// An app that holds only unstable-tier operations.
 fn enrolled(name: &str, operations: Vec<OperationSpec>) -> (AppPrincipal, String) {
-    jojobot_domain::memory::kinds::load_shipped();
     let token = mint_token();
     let spec = AppSpec {
         name: name.into(),

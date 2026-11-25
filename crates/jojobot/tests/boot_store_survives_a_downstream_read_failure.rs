@@ -26,7 +26,6 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::kinds;
 
 use jojobot_adapters::testing::Scratch;
 
@@ -68,5 +67,4 @@ async fn boot_store_stops_when_the_claims_import_cannot_read_a_healthy_store() {
         "the boot says why it stopped: {refused}"
     );
     drop(scratch);
-    kinds::load_shipped();
 }

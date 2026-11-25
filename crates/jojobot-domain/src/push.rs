@@ -360,7 +360,6 @@ mod tests {
 
     /// A store that pushes, holding the one box a person owns and one a bot owns.
     async fn store() -> InMemoryMailboxes {
-        crate::memory::kinds::load_shipped();
         let boxes = InMemoryMailboxes::knowing_any_owner().pushing();
         for (name, owner) in [
             ("person-ned-flanders", "person:ned-flanders"),

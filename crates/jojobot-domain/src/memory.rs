@@ -323,7 +323,7 @@ impl EntityKind {
     }
 
     /// A kind from a token this crate already holds for the life of the
-    /// process — the constructor [`kinds::resolve`] uses once it has decided a
+    /// process — the constructor [`kinds::parse`] uses once it has decided a
     /// token really is a kind.
     pub(crate) fn of(token: &'static str) -> Self {
         EntityKind(token)
@@ -334,16 +334,18 @@ impl EntityKind {
         self.0
     }
 
-    /// **A kind from a token this process has loaded.** Strict — unlike the
+    /// **A kind from a token this process has seen declared.** Strict — unlike the
     /// tolerant `status`/`provenance` cells, an unknown kind has no safe
     /// fallback: guessing one would file a record under a noun the user never
     /// chose.
     ///
-    /// It answers from the loaded set rather than from any list here, which is
-    /// what makes the set data. A token nobody declared is not a kind, and
-    /// [`kinds::resolve`] says which kind of nothing it found.
+    /// **This is decoding, never admission.** It answers whether this process has
+    /// seen the kind declared; whether the kind is declared now is the store's
+    /// [`KindSet`](kinds::KindSet) at admission. A stored record of a kind later
+    /// dropped still reads (rule 677). A shipped kind always parses, and a token
+    /// nobody declared is not a kind.
     pub fn from_token(token: &str) -> Option<Self> {
-        kinds::resolve(token).ok()
+        kinds::parse(token).ok()
     }
 }
 
@@ -361,7 +363,7 @@ impl Serialize for EntityKind {
 impl<'de> Deserialize<'de> for EntityKind {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let token = String::deserialize(deserializer)?;
-        kinds::resolve(&token).map_err(serde::de::Error::custom)
+        kinds::parse(&token).map_err(serde::de::Error::custom)
     }
 }
 
@@ -1586,17 +1588,9 @@ fn slug_shaped(slug: &str) -> bool {
 /// answers rather than one. A process that loaded no kinds refuses `bot:gamma`
 /// exactly as it refuses a typo, and a caller told "unknown kind" about the
 /// most ordinary handle in the system has no way forward from it (rule 68).
-pub fn validate_subject(subject: &EntityId) -> Result<(), MemoryError> {
-    validate_shape(subject)?;
-    // The kind is asked of the loaded set, which is what makes the answer say
-    // what is really wrong: nothing seeded this process, or nobody declared
-    // this kind.
-    kind_refusal(subject, kinds::resolve(subject.kind_token()).map(drop))
-}
-
-/// [`validate_subject`], with the kind asked of one store's own set. The same
-/// two refusals, so a store that holds its own kinds answers as the process set
-/// did.
+/// **The kind is asked of one store's own set**, never of the process: parsing is
+/// decoding, and whether a kind is declared is the store's answer. The refusal says
+/// which thing is wrong, in two answers.
 pub fn validate_subject_in(kinds: &kinds::KindSet, subject: &EntityId) -> Result<(), MemoryError> {
     validate_shape(subject)?;
     kind_refusal(subject, kinds.standing(subject.kind_token()))
@@ -1780,12 +1774,21 @@ pub fn validate_entity(
 /// the session verbs hold: bound to its bot, wrapped once and never reopened,
 /// and only an abandoned run walks back. A memory write onto its handle would
 /// step past all three, and no read has any reason to.
-pub fn validate_write_subject(subject: &EntityId) -> Result<(), MemoryError> {
-    validate_subject(subject)?;
-    refuse_unwritable(subject)
+/// **A case's subject check, over the kinds this build ships.** A store asks its own
+/// kinds through [`validate_subject_in`]; a case with no store asks the shipped ones.
+#[cfg(test)]
+pub(crate) fn validate_subject(subject: &EntityId) -> Result<(), MemoryError> {
+    validate_subject_in(&kinds::KindSet::shipped(), subject)
 }
 
-/// [`validate_write_subject`], with the kind asked of one store's own set.
+/// [`validate_subject`], for a write.
+#[cfg(test)]
+pub(crate) fn validate_write_subject(subject: &EntityId) -> Result<(), MemoryError> {
+    validate_write_subject_in(&kinds::KindSet::shipped(), subject)
+}
+
+/// **A subject a WRITE may name.** Every check [`validate_subject_in`] makes, and one
+/// more: a session is not written through the memory verbs.
 pub fn validate_write_subject_in(
     kinds: &kinds::KindSet,
     subject: &EntityId,

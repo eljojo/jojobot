@@ -18,7 +18,6 @@ fn day() -> jiff::civil::Date {
 }
 
 async fn a_graph_with_mentions() -> (Arc<dyn Memory>, Reads, Vec<EntityId>, FactAddress) {
-    jojobot_domain::memory::kinds::load_shipped();
     let fake = Arc::new(InMemoryMemory::booted());
     let folded = Arc::new(Folded::new(fake.clone()));
     let port: Arc<dyn Memory> = Arc::new(Mentioning::new(folded.clone()));

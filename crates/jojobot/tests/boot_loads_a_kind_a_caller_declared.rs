@@ -57,8 +57,9 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
         )
         .await
         .expect("the caller's kind lands in the table");
-    // The seeder parses the handle it writes, so this process knows the kind for now.
-    kinds::reload(&memory).await.expect("the kinds reload");
+    // The seeder parses the handle it writes, so this process has to have seen the kind
+    // declared. The interner only grows, so this case cannot show the boot interning it.
+    kinds::intern_declared(["walrus"]);
     // **A thing of the caller's kind, stored before this process started.** The check
     // that opens the boot reads every stored row, and reading one parses its handle.
     jojobot_adapters::testing::legacy::seed_entity_rows(
@@ -80,7 +81,6 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
     seeding.stop().await;
     drop(memory);
     // A new process starts with no kinds loaded.
-    kinds::load(Vec::<String>::new());
 
     let kept = Kept::default();
     let guard = tracing::subscriber::set_default(jojobot::logging::logging(
@@ -134,5 +134,4 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
     let mut store = booted.store;
     store.stop().await;
     drop(scratch);
-    kinds::load_shipped();
 }

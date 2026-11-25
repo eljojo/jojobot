@@ -70,7 +70,6 @@ async fn the_real_server_binary_logs_serving_before_it_mails_the_first_release_n
     // import is done here, as that build did on its first boot.
     jojobot_adapters::testing::legacy::import_claims_now(seeding_server.pool()).await;
     seeding_server.stop().await;
-    kinds::load_shipped();
 
     let binary = jojobot_exercise::room::server_binary().expect("a jojobot binary to run");
     let mut child = tokio::process::Command::new(&binary)

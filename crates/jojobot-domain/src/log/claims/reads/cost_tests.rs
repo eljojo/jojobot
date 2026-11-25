@@ -38,7 +38,6 @@ fn apply_all(state: &mut State, events: impl IntoIterator<Item = ClaimEvent>) {
 /// hold a `due` and a `mood`, a thread, and forty bots that each wrote ten thoughts
 /// into it.
 fn a_state_of_the_calibration_size() -> State {
-    crate::memory::kinds::load_shipped();
     let mut state = State::default();
     for n in 0..THINGS {
         let (id, handle) = (format!("t{n}"), format!("thing:{}", letters(n)));

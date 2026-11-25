@@ -671,7 +671,6 @@ mod tests {
     async fn a_read_of_a_messages_history_is_counted_as_a_read() {
         // A handle can be read only once the kind set is loaded, which a case in
         // this process may have unloaded.
-        jojobot_domain::memory::kinds::load_shipped();
         let store = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let counted = CountedMailboxes::new(store);
         let owner = EntityId("bot:alpha".into());

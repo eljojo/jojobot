@@ -355,7 +355,6 @@ async fn writer_recovery_an_unresolved_teaching_refuses_beside_a_known_pair_on_t
 async fn writer_recovery_a_known_mailbox_read_passes_a_pending_write() {
     use jojobot_domain::mailbox::testing::InMemoryMailboxes;
     use jojobot_domain::mailbox::{Acting, Guarded, MailboxName, Mailboxes, TakenBy};
-    jojobot_domain::memory::kinds::load_shipped();
     let writer = crate::writer::Writer::default();
     let mail_store = Arc::new(InMemoryMailboxes::knowing_any_owner());
     let box_name = MailboxName("beta".into());
@@ -408,7 +407,6 @@ where
     F: FnOnce(crate::writer::Writer) -> W,
     W: std::future::Future<Output = ()>,
 {
-    jojobot_domain::memory::kinds::load_shipped();
     let owner = crate::writer::Writer::default();
     let store = Arc::new(AfterCommit::default());
     let teachings = after_commit_ledger(store.clone())

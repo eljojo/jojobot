@@ -131,7 +131,6 @@ async fn an_event_the_image_appends_is_numbered_and_attributed_as_written() {
     use jojobot_domain::mailbox::{
         Acting, MailboxName, Mailboxes, MessageEventKind, MessageState, NewMessage, TakenBy,
     };
-    jojobot_domain::memory::kinds::load_shipped();
     let store = Arc::new(InMemoryMailboxes::knowing_any_owner());
     let folded = FoldedMailboxes::new(store);
     folded.rebuild().await.expect("the image loads");
@@ -368,7 +367,6 @@ async fn a_sessions_image_that_failed_to_fill_is_filled_again_by_the_next_write(
 #[tokio::test]
 async fn a_mail_image_that_failed_to_fill_is_filled_again_by_the_next_write() {
     use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
-    jojobot_domain::memory::kinds::load_shipped();
     let store = Arc::new(InMemoryMailboxes::knowing_any_owner());
     let counted = Arc::new(CountedMailboxes::new(store.clone()));
     let folded = FoldedMailboxes::new(counted.clone());
@@ -478,7 +476,6 @@ async fn a_dropped_append_leaves_the_next_read_of_the_run_correct() {
 #[tokio::test]
 async fn a_dropped_post_leaves_the_next_read_of_the_board_correct() {
     use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
-    jojobot_domain::memory::kinds::load_shipped();
     let store = Arc::new(InMemoryMailboxes::knowing_any_owner());
     let counted = Arc::new(CountedMailboxes::new(store.clone()));
     let folded = FoldedMailboxes::new(counted.clone());

@@ -11,7 +11,6 @@ async fn an_admission_asks_the_kinds_the_state_holds_and_not_the_table() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::load_shipped();
     let begun = crate::testing::TestStore::open(&pool).await;
     let store = begun.store.clone();
     let memory = begun.into_folded();

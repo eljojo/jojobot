@@ -1,13 +1,11 @@
-//! **A process serves one store.** `wiring::open_provisioned` seeds the
-//! process-wide kind set (`memory::kinds::load`) as its first act; a second
-//! store provisioned in the same process would silently take over that
-//! vocabulary out from under the first, with no error anywhere naming what
-//! happened.
+//! **A process may provision two stores.** `wiring::open_provisioned` used to seed
+//! a process-wide kind set and refuse a second provision, because a second store
+//! would take over the first one's vocabulary. A store now asks its own kinds at
+//! admission, and a process only interns the kinds a store declares, so a second
+//! provision in one process is allowed and each store answers its own reads.
 //!
-//! **A test binary of its own, because the state under test is process-wide
-//! by construction** — exactly why `unseeded_boot_order.rs` is one too. This
-//! file is the one case that needs TWO provisions in one process to prove the
-//! guard at all, so it cannot share a binary with anything else that calls
+//! **A test binary of its own**, as `unseeded_boot_order.rs` is: it needs two
+//! provisions in one process and shares a binary with nothing else that calls
 //! `open_provisioned`.
 
 use jojobot_adapters::dolt::Dolt;
@@ -30,30 +28,27 @@ async fn a_real_store(name: &str) -> (Scratch, Dolt, DoltMemory) {
     (scratch, server, bare)
 }
 
-/// **The first provision in a process succeeds; a second one is refused.**
-/// Paired in one case because the second's refusal is meaningless without
-/// proof the first still works exactly as it did before this guard existed.
+/// **A second provision in the same process succeeds, and each store answers its own
+/// reads.**
 #[tokio::test]
-async fn a_second_provision_in_the_same_process_is_refused() {
+async fn a_second_provision_in_the_same_process_is_allowed() {
     let (scratch_a, mut server_a, bare_a) = a_real_store("a").await;
     let resolved_a = jojobot::wiring::open_provisioned(bare_a, Provisions::new(vec![]))
         .await
-        .expect("the first provision in a process must succeed");
+        .expect("the first provision in a process succeeds");
     resolved_a
         .list_entities(None)
         .await
-        .expect("the first store answers reads, exactly as before this guard existed");
+        .expect("the first store answers reads");
 
     let (scratch_b, mut server_b, bare_b) = a_real_store("b").await;
-    let err = match jojobot::wiring::open_provisioned(bare_b, Provisions::new(vec![])).await {
-        Ok(_) => panic!("a second store provisioned in the same process must be refused"),
-        Err(e) => e,
-    };
-    let message = format!("{err:#}");
-    assert!(
-        message.contains("one store"),
-        "the refusal must name why a process refuses a second store: {message}"
-    );
+    let resolved_b = jojobot::wiring::open_provisioned(bare_b, Provisions::new(vec![]))
+        .await
+        .expect("a second store provisioned in the same process succeeds");
+    resolved_b
+        .list_entities(None)
+        .await
+        .expect("the second store answers reads");
 
     server_a.stop().await;
     server_b.stop().await;

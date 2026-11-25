@@ -134,7 +134,6 @@ async fn every_read_a_stored_merge_loop_touches_is_answered_as_damage_a_person_r
     // import is done here, as that build did on its first boot.
     jojobot_adapters::testing::legacy::import_claims_now(seeding_server.pool()).await;
     seeding_server.stop().await;
-    kinds::load_shipped();
 
     let binary = jojobot_exercise::room::server_binary().expect("a jojobot binary to run");
     let mut child = tokio::process::Command::new(&binary)

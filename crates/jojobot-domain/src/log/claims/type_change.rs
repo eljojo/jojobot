@@ -181,9 +181,7 @@ mod tests {
         );
         let mut events = None;
         for _ in 0..20 {
-            let mut held = kinds::all();
-            held.extend(["retired-lemur".to_string(), "retired-stoat".to_string()]);
-            kinds::load(held);
+            kinds::intern_declared(["retired-lemur", "retired-stoat"]);
             let made = ["retired-lemur", "retired-stoat"]
                 .map(EntityKind::from_token)
                 .into_iter()
@@ -200,7 +198,6 @@ mod tests {
                 break;
             }
         }
-        kinds::load_shipped();
         let events = events.expect("the kinds loaded in one of the tries");
         assert!(
             events.is_empty(),

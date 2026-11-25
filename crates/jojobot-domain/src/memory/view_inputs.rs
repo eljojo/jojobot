@@ -519,7 +519,6 @@ mod tests {
     use super::*;
 
     fn entity(handle: &str, badge: &str) -> Entity {
-        crate::memory::kinds::load_shipped();
         Entity {
             id: EntityId(handle.to_string()),
             kind: EntityId(handle.to_string())

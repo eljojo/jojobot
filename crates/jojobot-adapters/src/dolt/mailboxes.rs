@@ -820,7 +820,19 @@ impl Mailboxes for DoltMailboxes {
         override_token: Option<&str>,
     ) -> Result<Guarded<Mailbox>, MailboxError> {
         validate_mailbox_name(name)?;
-        jojobot_domain::memory::validate_subject(owner)
+        // **The owner's kind is asked of the kinds the State declares**, and of the
+        // shipped ones while no State holds any: the mail rail writes no entity, so a
+        // box can be opened before the boot's kind step has declared the kinds.
+        let kinds = self
+            .writer
+            .seam()
+            .map(|seam| seam.read_claims(|state| state.declared_kinds()))
+            .filter(|held| !held.is_empty())
+            .map_or_else(
+                jojobot_domain::memory::kinds::KindSet::shipped,
+                jojobot_domain::memory::kinds::KindSet::new,
+            );
+        jojobot_domain::memory::validate_subject_in(&kinds, owner)
             .map_err(|e| MailboxError::InvalidName(e.to_string()))?;
 
         // **The owner is screened first.** "There is no such owner" is the more

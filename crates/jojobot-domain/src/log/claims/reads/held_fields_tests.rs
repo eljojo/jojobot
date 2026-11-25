@@ -50,7 +50,6 @@ fn apply_all(state: &mut State, events: impl IntoIterator<Item = ClaimEvent>) {
 
 /// Three things, each holding a `due` and a `mood`.
 fn a_state_of_three() -> State {
-    crate::memory::kinds::load_shipped();
     let mut state = State::default();
     for (n, handle) in [(1, "person:alpha"), (2, "person:beta"), (3, "person:gamma")] {
         let id = format!("k{n}");

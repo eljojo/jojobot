@@ -57,7 +57,6 @@ fn a_merge_leaves_each_thing_its_own_handle() {
 /// must all agree, or a read finds the survivor under a name nothing else uses.
 #[test]
 fn every_read_serves_a_survivor_under_its_own_handle() {
-    crate::memory::kinds::load_shipped();
     let state = state_of(
         made("k1", "person:gamma")
             .into_iter()
