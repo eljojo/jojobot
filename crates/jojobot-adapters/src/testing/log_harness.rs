@@ -7,6 +7,10 @@
 //! completed claims import, the kinds this build ships, the declarations of the kinds
 //! and types it ships, and the records it supplies. A test that wants a thing in the
 //! log writes it through [`LogHarness::writes`], as a caller does.
+//!
+//! **The layers that follow the log are told as the served stack tells them**: a write
+//! that landed publishes what it touched into the harness's writer, so an index built
+//! by [`LogHarness::indexed`] reads a moved thing again.
 
 use std::sync::Arc;
 
@@ -14,9 +18,11 @@ use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::import::{
     import_completed, reconcile_kinds, reconcile_shipped_declarations,
 };
-use jojobot_domain::log::claims::{ClaimsLender, Reads, State, Writes, supplied};
+use jojobot_domain::log::claims::{
+    AfterAppend, ClaimEvent, ClaimsLender, Landed, Reads, State, Writes, supplied,
+};
 use jojobot_domain::log::testing::InMemoryLog;
-use jojobot_domain::log::{BatchId, LogStore, Position, SealedBatch};
+use jojobot_domain::log::{BatchId, Event, LogStore, Position, SealedBatch};
 use jojobot_domain::memory::MemoryError;
 use jojobot_domain::memory::kinds;
 use jojobot_domain::memory::owned::Provisions;
@@ -26,10 +32,27 @@ use crate::ledger_log::REPRESENTATION_VERSION;
 use crate::ledger_seam::{Seam, SeamPort};
 use crate::writer::Writer;
 
+/// **The layer that follows the log**, as the served stack's fold is: a landed write
+/// publishes the things it touched into the writer the index subscribes to.
+struct PublishesWhatLanded(Writer);
+
+#[async_trait::async_trait]
+impl AfterAppend for PublishesWhatLanded {
+    async fn landed(&self, landed: &Landed) {
+        self.0.publish(crate::writer::publish::Change::Things {
+            touched: landed.touched.clone(),
+            names_changed: landed.names_changed,
+            generation: None,
+        });
+    }
+}
+
 /// `Writes` and `Reads` over one seam over an in-memory log.
 pub struct LogHarness {
     seam: Arc<Seam>,
     log: InMemoryLog,
+    writer: Writer,
+    clock: Clock,
     /// The write verbs, serialised as the served stack serialises them.
     pub writes: Writes,
     /// The read verbs, answered from the State the seam holds.
@@ -42,12 +65,32 @@ impl LogHarness {
     /// first) and the records `supplied` names, each in the batch the reconcile makes.
     /// A log that already holds a list appends nothing for it.
     pub async fn boot(supplied: &Provisions, shipped: &[DeclaredType]) -> LogHarness {
-        Self::boot_over(InMemoryLog::default(), supplied, shipped).await
+        Self::boot_at(Clock::Real, supplied, shipped).await
+    }
+
+    /// [`LogHarness::boot`] on a stated clock: the day a write reads and the moment
+    /// each batch is sealed at are the clock's.
+    pub async fn boot_at(
+        clock: Clock,
+        supplied: &Provisions,
+        shipped: &[DeclaredType],
+    ) -> LogHarness {
+        Self::boot_over_at(clock, InMemoryLog::default(), supplied, shipped).await
     }
 
     /// [`LogHarness::boot`] over a log the caller keeps, so a case can read it back or
     /// boot a second harness over what the first wrote.
     pub async fn boot_over(
+        log: InMemoryLog,
+        supplied: &Provisions,
+        shipped: &[DeclaredType],
+    ) -> LogHarness {
+        Self::boot_over_at(Clock::Real, log, supplied, shipped).await
+    }
+
+    /// [`LogHarness::boot_over`] on a stated clock.
+    pub async fn boot_over_at(
+        clock: Clock,
         log: InMemoryLog,
         supplied: &Provisions,
         shipped: &[DeclaredType],
@@ -77,7 +120,7 @@ impl LogHarness {
         let seam = Seam::over(Arc::new(log.clone()), &[])
             .await
             .expect("the seam opens over the log");
-        let at = jiff::Timestamp::now();
+        let at = clock.now();
         let day = at.to_zoned(jiff::tz::TimeZone::UTC).date();
 
         // The kinds come first: an entity is admitted against the kinds the State holds.
@@ -88,8 +131,10 @@ impl LogHarness {
         let records = seam.read_claims(|state| supplied::reconcile(state, supplied, day));
         commit(&seam, records, at).await;
 
-        let writes = Writes::over_log(Arc::new(SeamPort(seam.clone())), Clock::Real)
-            .serialised_by(Writer::default().serial());
+        let writer = Writer::default();
+        let writes = Writes::over_log(Arc::new(SeamPort(seam.clone())), clock)
+            .serialised_by(writer.serial())
+            .with_after_append(Arc::new(PublishesWhatLanded(writer.clone())));
         let reads = Reads::new(
             seam.clone() as Arc<dyn ClaimsLender>,
             Arc::new(|| Ok::<(), MemoryError>(())),
@@ -97,9 +142,38 @@ impl LogHarness {
         LogHarness {
             seam,
             log,
+            writer,
+            clock,
             writes,
             reads,
         }
+    }
+
+    /// **A search index over this harness's State.** The write verbs publish what they
+    /// touch into the writer the index subscribes to, so a thing written through
+    /// [`LogHarness::writes`] is found by the index. It is filled from the State as it
+    /// stands now.
+    pub async fn indexed(&self) -> crate::search::IndexedMemory {
+        let indexed =
+            crate::search::IndexedMemory::over_reads(self.reads.clone(), self.writer.clone())
+                .expect("the index opens");
+        indexed.rebuild().await.expect("the index fills");
+        indexed
+    }
+
+    /// The writer the write verbs run in and publish into.
+    pub fn writer(&self) -> Writer {
+        self.writer.clone()
+    }
+
+    /// **Append events the verbs would not write**, as one batch at the head of the log,
+    /// and apply them to the State: a merge chain that loops, a state the guard refuses.
+    /// The batch is sealed at the harness's clock.
+    pub async fn submit_events(&self, events: Vec<Event<ClaimEvent>>) {
+        self.seam
+            .submit(Vec::new(), events, self.clock.now())
+            .await
+            .expect("the events commit");
     }
 
     /// The log under the seam, for a case that reads it back.
@@ -181,6 +255,103 @@ mod tests {
         assert!(
             listed.iter().any(|entity| entity.id == homer),
             "the entity added through the harness is listed"
+        );
+    }
+
+    /// **A thing written through the harness is found by the index it builds.** The write
+    /// verbs publish what they touched into the writer the index subscribes to, so the
+    /// index reads the thing again without a refresh of its own.
+    #[tokio::test]
+    async fn a_write_through_the_harness_reaches_the_index_it_builds() {
+        use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
+        let harness = LogHarness::boot(&Provisions::default(), &[]).await;
+        let indexed = harness.indexed().await;
+        let retrieval = crate::search::Retrieval::new(indexed.index(), Vec::new());
+        let found = |hits: &[Hit]| {
+            hits.iter()
+                .any(|hit| matches!(hit, Hit::Entity { entity, .. } if entity.id.as_str() == "person:krusty"))
+        };
+        assert!(
+            !found(
+                &retrieval
+                    .search(&SearchQuery::text("Krusty"))
+                    .await
+                    .expect("search ok")
+            ),
+            "the index starts without the thing"
+        );
+
+        harness
+            .writes
+            .add_entity(NewEntity::new(
+                EntityId("person:krusty".into()),
+                "Krusty",
+                "fixture",
+            ))
+            .await
+            .expect("the entity is added")
+            .written()
+            .expect("the entity is not blocked");
+
+        // The publication reaches the index in the writer's task; the index is read
+        // again before the next search answers.
+        let mut hits = Vec::new();
+        for _ in 0..50 {
+            hits = retrieval
+                .search(&SearchQuery::text("Krusty"))
+                .await
+                .expect("search ok");
+            if found(&hits) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(found(&hits), "the write reached the index: {hits:?}");
+    }
+
+    /// **The harness takes a stated clock and a batch the verbs would not write.** A
+    /// stated day is the day a write reads, and raw events are one batch at the head of
+    /// the log.
+    #[tokio::test]
+    async fn the_harness_runs_on_a_stated_clock_and_takes_raw_events() {
+        let day = jiff::civil::date(2026, 8, 1);
+        let clock = Clock::Stated {
+            day,
+            began: jiff::Timestamp::now(),
+        };
+        let harness = LogHarness::boot_at(clock, &Provisions::default(), &[]).await;
+        let batches_before = harness
+            .log()
+            .read_from(Position(0), 100)
+            .await
+            .expect("the log reads")
+            .len();
+        let marker = jojobot_domain::log::claims::import::import_completed(0);
+        harness.submit_events(vec![marker]).await;
+        let batches_after = harness
+            .log()
+            .read_from(Position(0), 100)
+            .await
+            .expect("the log reads")
+            .len();
+        assert_eq!(
+            batches_after,
+            batches_before + 1,
+            "raw events are one batch at the head"
+        );
+        let sealed = harness
+            .log()
+            .read_from(Position(0), 100)
+            .await
+            .expect("the log reads");
+        let last = sealed.last().expect("the log holds batches");
+        assert_eq!(
+            last.header()
+                .append_time_utc
+                .to_zoned(jiff::tz::TimeZone::UTC)
+                .date(),
+            day,
+            "a batch is sealed at the stated clock"
         );
     }
 
