@@ -732,8 +732,6 @@ mod flight_tests {
 mod dispatch_tests {
     use super::*;
     use crate::harness::*;
-    use jojobot_domain::memory::testing::InMemoryMemory;
-    use jojobot_domain::request::testing::InMemoryRequests;
 
     /// **A resend that waits past the bound is refused with `retry`, and
     /// nothing is written.** The first call holds its turn as a call stuck in the
@@ -741,9 +739,9 @@ mod dispatch_tests {
     /// resend takes, and the answer says to send it again.
     #[tokio::test]
     async fn a_resend_behind_a_stuck_call_is_refused_with_retry() {
-        let ledger = InMemoryRequests::new();
-        let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
-        let jojobot = handler_over(memory).with_requests(ledger.clone());
+        let (jojobot, world) = crate::harness::handler_staged();
+        let jojobot = jojobot.with_requests(world.requests());
+        make_bot(&jojobot, "defrag").await;
         let sid = as_bot(&jojobot, "defrag");
         let params = rmcp::model::CallToolRequestParams::new("update_fact").with_arguments(
             serde_json::json!({ "request_id": "stuck-1" })
