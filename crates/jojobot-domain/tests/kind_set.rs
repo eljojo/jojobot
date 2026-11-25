@@ -194,3 +194,51 @@ fn an_empty_store_set_turns_a_mention_into_a_refusal_rather_than_leaving_it_as_w
         "on a set never seeded the same text is a refusal, not a silent no-op",
     );
 }
+
+/// **A reason that names a mention, over a State whose process set was never loaded,
+/// answers `KindsNeverLoaded`.**
+///
+/// A reason is text a caller writes. `prepared_reason` resolves the mentions in it
+/// against the roster the State serves, and an unloaded set cannot tell a mention from
+/// a word, so the answer is a refusal, not the words as typed. The control is the same
+/// reason over a loaded set, which resolves to the badge the thing wears. The State is
+/// the one a write over the log reads: nothing in it names a kind.
+#[test]
+fn an_unloaded_set_refuses_a_reason_that_names_a_mention_rather_than_keeping_its_words() {
+    use jojobot_domain::log::claims::{Reads, State};
+    use jojobot_domain::memory::MemoryError;
+    use std::sync::{Arc, Mutex};
+
+    let _turn = in_turn();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime for this one case");
+    let reads = Reads::new(
+        Arc::new(Mutex::new(State::default())),
+        Arc::new(|| Ok::<(), MemoryError>(())),
+    );
+    let reason = "because @person:milhouse said so";
+
+    kinds::load_shipped();
+    let loaded = runtime
+        .block_on(mention::prepared_reason(&reads, Some(reason), false))
+        .expect("over a loaded set a reason that names nothing known is kept as written");
+    assert_eq!(
+        loaded.0.as_deref(),
+        Some(reason),
+        "the control: a handle the State does not hold stays the words typed"
+    );
+
+    kinds::load::<[&str; 0], &str>([]);
+    let refused = runtime
+        .block_on(mention::prepared_reason(&reads, Some(reason), false))
+        .map(|(stored, _)| stored);
+    kinds::load_shipped();
+    assert!(
+        matches!(
+            refused,
+            Err(MemoryError::KindsNeverLoaded { attempted: None })
+        ),
+        "an unloaded set refuses the reason: {refused:?}"
+    );
+}
