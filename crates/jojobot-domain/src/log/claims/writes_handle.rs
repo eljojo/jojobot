@@ -18,6 +18,7 @@ use jiff::civil::Date;
 use super::capture_write::{Lent, StateView, admit_fact, jobless_actor, jobless_job};
 use super::entity_write::{EntityRefusal, ProseRequest, prepare_set_prose};
 use super::import::live;
+use super::lease_home::{LeaseHome, after_append, renew_in_place, renewal_moment};
 use super::patch_write;
 use super::{Declined, State, WritePort, job};
 use crate::clock::Clock;
@@ -50,6 +51,9 @@ struct LogPath {
     // TEMPORARY: retires when the verdict is written as an event beside the claim and
     // no layer has to log it; no release carries that yet.
     must_reporter: Option<Arc<dyn Fn(MustVerdict) + Send + Sync>>,
+    /// HEARTBEAT (rule 743): where a role's renewals are kept, which a write that
+    /// moves a lease tells after its batch has landed.
+    lease_home: Option<Arc<dyn LeaseHome>>,
 }
 
 impl LogPath {
@@ -79,6 +83,14 @@ impl LogPath {
         } else {
             memory::kinds::KindSet::new(kinds)
         })
+    }
+
+    /// **Tell the heartbeat home what a landed batch did to the leases it moved.** The
+    /// call has landed: a home that cannot be written does not fail it.
+    async fn kept(&self, events: &[super::Event<super::ClaimEvent>], renewal: Option<&str>) {
+        if let Some(home) = &self.lease_home {
+            after_append(home.as_ref(), &Lent(self.port.as_ref()), events, renewal).await;
+        }
     }
 
     /// **The job a capture that carries none is decided under.**
@@ -112,6 +124,7 @@ impl Writes {
                 clock,
                 run_bots: None,
                 must_reporter: None,
+                lease_home: None,
             }),
         }
     }
@@ -124,6 +137,7 @@ impl Writes {
             clock,
             run_bots: None,
             must_reporter: None,
+            lease_home: None,
         });
         self
     }
@@ -134,6 +148,15 @@ impl Writes {
     pub fn with_run_bots(mut self, run_bots: Arc<job::RunBotsMeasure>) -> Writes {
         if let Some(log) = &mut self.log {
             log.run_bots = Some(run_bots);
+        }
+        self
+    }
+
+    /// **Tell the log path where a role's renewals are kept** (HEARTBEAT, rule 743). A
+    /// handle with none writes a role's claim to the log and keeps no home.
+    pub fn with_lease_home(mut self, home: Arc<dyn LeaseHome>) -> Writes {
+        if let Some(log) = &mut self.log {
+            log.lease_home = Some(home);
         }
         self
     }
@@ -292,16 +315,10 @@ impl Writes {
     /// **A claim captured, decided over the claims State and committed as one append
     /// through the log port.** A call that carries no job is decided under the job of
     /// its claim.
-    // TEMPORARY(9.3.6): a claim that sets `claimed_at` clears the heartbeat home of a
-    // role, a row the log batch does not carry, so it still goes to the `Memory` port;
-    // it moves with the sessions.
     pub async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
         let Some(log) = &self.log else {
             return self.memory()?.capture(fact).await;
         };
-        if fact.fields.contains_key(crate::session::ROLE_CLAIMED_AT) {
-            return self.memory()?.capture(fact).await;
-        }
         // Boxed: the decision's future is large, and every caller of the verb holds it.
         Box::pin(async move {
             memory::owned::refuse_overlay_keys(fact.fields.keys())?;
@@ -342,8 +359,9 @@ impl Writes {
                 (reservation, format!("{{\"address\":{landed}}}"))
             });
             log.port
-                .submit(receipt, Vec::new(), admitted.events, at)
+                .submit(receipt, Vec::new(), admitted.events.clone(), at)
                 .await?;
+            log.kept(&admitted.events, None).await;
             log.read(|state| state.fact(&admitted.record))?
                 .map(Guarded::Written)
                 .ok_or_else(|| MemoryError::Store("an admitted capture is not held".into()))
@@ -363,13 +381,6 @@ impl Writes {
         let Some(log) = &self.log else {
             return self.memory()?.capture_many(facts, continuation_of).await;
         };
-        // TEMPORARY(9.3.6): as `capture`, a group with a claim that sets `claimed_at`.
-        if facts
-            .iter()
-            .any(|fact| fact.fields.contains_key(crate::session::ROLE_CLAIMED_AT))
-        {
-            return self.memory()?.capture_many(facts, continuation_of).await;
-        }
         for fact in &facts {
             memory::owned::refuse_overlay_keys(fact.fields.keys())?;
         }
@@ -425,7 +436,10 @@ impl Writes {
                     format!("{{\"addresses\":[{}]}}", addresses.join(",")),
                 )
             });
-            log.port.submit(receipt, Vec::new(), events, at).await?;
+            log.port
+                .submit(receipt, Vec::new(), events.clone(), at)
+                .await?;
+            log.kept(&events, None).await;
         }
         Ok(Guarded::Written(written))
     }
@@ -438,9 +452,10 @@ impl Writes {
     /// through the log port.** The bot each run belongs to is asked of the run lookup
     /// the handle holds, and what the rules of the declared types found besides a
     /// refusal goes to the reporter it holds.
-    // TEMPORARY(9.3.6): a role's lease is kept in the heartbeat home, a row the log
-    // does not carry, so an edit of a role's claim, and any edit that moves the lease,
-    // still goes to the `Memory` port; it moves with the sessions.
+    ///
+    /// **A role's lease** is read from the State, which lays the last renewal over the
+    /// claim; a renewal that appends nothing is kept in the heartbeat home in place, and
+    /// a write that landed and moved a lease tells the home afterwards ([`after_append`]).
     pub async fn update_fact(
         &self,
         address: &FactAddress,
@@ -451,14 +466,16 @@ impl Writes {
             return self.memory()?.update_fact(address, patch, caller).await;
         };
         memory::owned::refuse_overlay_keys_in_patch(&patch)?;
-        if memory::role_named_by(&address.home).is_some()
-            || patch.fields.contains_key(crate::session::ROLE_CLAIMED_AT)
-        {
-            return self.memory()?.update_fact(address, patch, caller).await;
-        }
         // Boxed: the decision's future is large, and every caller of the verb holds it.
         Box::pin(async move {
             log.port.settle().await?;
+            if let Some(home) = &log.lease_home
+                && let Some(renewed) =
+                    renew_in_place(home.as_ref(), &Lent(log.port.as_ref()), address, &patch).await?
+            {
+                return Ok(Guarded::Written(renewed));
+            }
+            let renewal = renewal_moment(&patch);
             let at = log.clock.now();
             let mut asked = log.read(|state| state.first_runs_on(address.home.as_str()))?;
             asked.extend(patch.session.clone().map(crate::log::RunId));
@@ -496,8 +513,9 @@ impl Writes {
                 log.read(|state| patch_write::landed_of(state, address, &patched.edited))?;
             let receipt = crate::request::take().map(|reservation| (reservation, landed));
             log.port
-                .submit(receipt, Vec::new(), patched.staged.events, at)
+                .submit(receipt, Vec::new(), patched.staged.events.clone(), at)
                 .await?;
+            log.kept(&patched.staged.events, renewal.as_deref()).await;
             log.read(|state| state.fact(&patched.edited))?
                 .map(Guarded::Written)
                 .ok_or_else(|| {

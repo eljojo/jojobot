@@ -1002,32 +1002,6 @@ async fn update_fact_tells_the_reporter_once_for_each_edit() {
     );
 }
 
-/// **An edit of a role's claim is not on the log path yet**: the lease lives in the
-/// heartbeat home, so the handle sends it to the `Memory` port, and a handle with none
-/// answers a store error and appends nothing.
-#[tokio::test]
-async fn update_fact_of_a_role_goes_to_the_memory_port_not_the_log() {
-    let (writes, _reads, log, _homer) = writes_over_a_log_holding_homer().await;
-
-    let outcome = writes
-        .update_fact(
-            &jojobot_domain::memory::FactAddress::new(
-                EntityId("role:alpha".into()),
-                jojobot_domain::memory::FactId("f1".into()),
-            ),
-            jojobot_domain::memory::FactPatch {
-                content: Some("held".into()),
-                ..Default::default()
-            },
-            &EntityId("bot:homer".into()),
-        )
-        .await;
-
-    assert!(matches!(outcome, Err(MemoryError::Store(_))), "{outcome:?}");
-    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
-    assert_eq!(batches.len(), 2, "nothing was appended");
-}
-
 /// **An edit that carries an id spends it in the batch of the edit**: the ledger holds
 /// the id with the address and key the claim is filed under.
 #[tokio::test]
@@ -1430,35 +1404,252 @@ async fn an_edit_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat()
     assert_eq!(batches.len(), 5, "the edit was written once");
 }
 
-/// **A claim that sets `claimed_at` is not on the log path yet**: it clears the
-/// heartbeat home of a role, which the log batch does not carry, so the handle sends it,
-/// alone or in a group, to the `Memory` port, and a handle with none appends nothing.
+/// A heartbeat home kept in a list, with a clear that can be made to fail, so a case
+/// reads what a write told it and in which order.
+#[derive(Default)]
+struct HomeDouble {
+    told: std::sync::Mutex<Vec<String>>,
+    clear_fails: std::sync::atomic::AtomicBool,
+}
+
+impl HomeDouble {
+    fn told(&self) -> Vec<String> {
+        self.told.lock().expect("the list").clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::lease_home::LeaseHome for HomeDouble {
+    async fn keep(&self, role: &EntityId, moment: &str) -> Result<jiff::Timestamp, MemoryError> {
+        self.told
+            .lock()
+            .expect("the list")
+            .push(format!("keep:{role}:{moment}"));
+        Ok(jiff::Timestamp::now())
+    }
+
+    async fn keep_in_place(
+        &self,
+        role: &EntityId,
+        _handle: &EntityId,
+        moment: &str,
+        _session: Option<&str>,
+    ) -> Result<jiff::Timestamp, MemoryError> {
+        self.told
+            .lock()
+            .expect("the list")
+            .push(format!("keep_in_place:{role}:{moment}"));
+        Ok(jiff::Timestamp::now())
+    }
+
+    async fn clear(&self, role: &EntityId) -> Result<(), MemoryError> {
+        self.told
+            .lock()
+            .expect("the list")
+            .push(format!("clear:{role}"));
+        if self.clear_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(MemoryError::Store("the home cannot be written".into()));
+        }
+        Ok(())
+    }
+}
+
+/// A handle over a log holding `role:alpha` (filed under `badge-r`, a child of
+/// `bot:homer`) and the heartbeat home double it tells.
+async fn writes_over_a_role() -> (
+    jojobot_domain::log::claims::Writes,
+    Reads,
+    Arc<Seam>,
+    InMemoryLog,
+    Arc<HomeDouble>,
+) {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    seam.submit(vec![], creating(&seam, "bot:homer", "badge-b"), at(1))
+        .await
+        .expect("the bot commits");
+    let mut role = NewEntity::new(EntityId("role:alpha".into()), "Alpha", "fixture");
+    role.parent = Some(EntityId("bot:homer".into()));
+    let (events, _) = seam
+        .read_claims(|state| {
+            jojobot_domain::log::claims::entity_write::prepare_add_entity(
+                state,
+                &role,
+                &ObjectId("badge-r".into()),
+            )
+        })
+        .unwrap_or_else(|refused| panic!("the role is admitted: {refused:?}"));
+    seam.submit(
+        vec![],
+        events
+            .into_iter()
+            .map(|payload| live(payload, at(2), None))
+            .collect(),
+        at(2),
+    )
+    .await
+    .expect("the role commits");
+    let home = Arc::new(HomeDouble::default());
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    )
+    .with_lease_home(home.clone());
+    (writes, reads_of(&seam), seam, log, home)
+}
+
+/// The claim of `role:alpha` by `claimant` at `moment`, as the engine writes it.
+fn a_claim_of_the_role(claimant: &str, moment: &str) -> NewFact {
+    use jojobot_domain::session::role_write::RoleWrite;
+
+    let patch = RoleWrite::Claim {
+        claimant,
+        now: moment.parse().expect("a moment"),
+        agent: None,
+        runs_agent: None,
+    }
+    .patch("alpha");
+    let mut claim = NewFact::about(
+        EntityId("role:alpha".into()),
+        jojobot_domain::session::role_keys::role_claim_content(claimant),
+        jiff::civil::date(2026, 11, 25),
+    );
+    claim.fields = patch.fields;
+    claim.derived = patch.derived;
+    claim.session = patch.session;
+    claim
+}
+
+/// **A claim of a role clears the heartbeat home after its batch landed**, and a
+/// renewal that appends nothing keeps its moment in the home in place and in the State.
+/// A new holder's claim clears the row again, so it never holds a previous holder's
+/// moment.
 #[tokio::test]
-async fn a_capture_that_sets_claimed_at_goes_to_the_memory_port_not_the_log() {
-    let (writes, _seam, log, homer) = writes_with_a_bot_and_homer().await;
-    let day = jiff::civil::date(2026, 11, 1);
-    let mut claim = NewFact::about(homer.clone(), "claims the seat", day);
-    claim.fields.insert(
-        jojobot_domain::session::ROLE_CLAIMED_AT.to_string(),
-        "2026-11-25T00:00:00Z".to_string(),
+async fn a_role_claimed_renewed_and_claimed_again_tells_the_home_in_that_order() {
+    use jojobot_domain::session::role_write::RoleWrite;
+
+    let (writes, reads, _seam, _log, home) = writes_over_a_role().await;
+    let first = writes
+        .capture(a_claim_of_the_role("alpha", "2026-11-25T01:00:00Z"))
+        .await
+        .expect("the claim answers")
+        .written()
+        .expect("nothing blocks it");
+    assert_eq!(home.told(), ["clear:badge-r"], "a claim clears the row");
+
+    let renewed = writes
+        .update_fact(
+            &first.address(),
+            RoleWrite::Renew {
+                claimant: "alpha",
+                at: "2026-11-25T01:30:00Z".parse().expect("a moment"),
+            }
+            .patch("alpha"),
+            &EntityId("bot:homer".into()),
+        )
+        .await
+        .expect("the renewal answers")
+        .written()
+        .expect("nothing blocks it");
+
+    assert_eq!(
+        renewed.fields.get(jojobot_domain::session::ROLE_CLAIMED_AT),
+        Some(&"2026-11-25T01:30:00Z".to_string())
+    );
+    assert_eq!(
+        home.told(),
+        [
+            "clear:badge-r",
+            "keep_in_place:badge-r:2026-11-25T01:30:00Z"
+        ],
+        "a plain renewal is kept in the home in place and appends nothing"
+    );
+    let served = reads
+        .fields(&EntityId("role:alpha".into()))
+        .await
+        .expect("the State reads");
+    assert_eq!(
+        served.get(jojobot_domain::session::ROLE_CLAIMED_AT),
+        Some(&"2026-11-25T01:30:00Z".to_string()),
+        "the State serves the renewal"
     );
 
-    let alone = writes.capture(claim.clone()).await;
-    let grouped = Box::pin(job::within(
-        a_job(),
-        writes.capture_many(
-            vec![NewFact::about(homer.clone(), "a heading", day), claim],
-            Default::default(),
+    // A release by the holder, then a claim by another: the row is cleared again.
+    let engine = jojobot_domain::log::claims::capture_write::jobless_job(
+        &jojobot_domain::actor::Actor::System("jojobot".into()),
+    );
+    Box::pin(job::within(
+        engine,
+        writes.update_fact(
+            &first.address(),
+            RoleWrite::Release { claimant: "alpha" }.patch("alpha"),
+            &EntityId("bot:homer".into()),
         ),
     ))
-    .await;
-
-    assert!(matches!(alone, Err(MemoryError::Store(_))), "{alone:?}");
-    assert!(matches!(grouped, Err(MemoryError::Store(_))), "{grouped:?}");
-    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    .await
+    .expect("the release answers")
+    .written()
+    .expect("nothing blocks it");
+    writes
+        .capture(a_claim_of_the_role("beta", "2026-11-25T02:00:00Z"))
+        .await
+        .expect("the claim answers")
+        .written()
+        .expect("nothing blocks it");
+    let told = home.told();
     assert_eq!(
-        batches.len(),
+        told.iter().filter(|op| op.starts_with("clear:")).count(),
         3,
-        "the import, the bot and the thing: nothing more"
+        "the first claim, the release and the second claim each clear the row: {told:?}"
+    );
+}
+
+/// **A home that cannot be written after the batch landed does not fail the call**: the
+/// write landed and the log holds the moment.
+#[tokio::test]
+async fn a_home_that_cannot_be_cleared_after_the_claim_landed_does_not_fail_the_call() {
+    let (writes, reads, _seam, _log, home) = writes_over_a_role().await;
+    home.clear_fails
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let claim = writes
+        .capture(a_claim_of_the_role("alpha", "2026-11-25T01:00:00Z"))
+        .await
+        .expect("the call answers although the home failed")
+        .written()
+        .expect("nothing blocks it");
+
+    assert_eq!(home.told(), ["clear:badge-r"], "the home was tried");
+    let held = reads
+        .recall(&EntityId("role:alpha".into()))
+        .await
+        .expect("the State reads");
+    assert!(
+        held.iter().any(|fact| fact.id == claim.id),
+        "the log holds the claim: {held:?}"
+    );
+}
+
+/// **A write whose commit is not known writes nothing to the home**: the next write
+/// settles from the log first.
+#[tokio::test]
+async fn an_indeterminate_claim_writes_nothing_to_the_home() {
+    let (writes, _reads, seam, log, home) = writes_over_a_role().await;
+
+    log.inject(Fault::LostAcknowledgement).await;
+    let lost = writes
+        .capture(a_claim_of_the_role("alpha", "2026-11-25T01:00:00Z"))
+        .await;
+
+    assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
+    assert!(seam.behind(), "the seam does not know the log's head");
+    assert!(
+        home.told().is_empty(),
+        "the home is not told of a batch that may not have landed: {:?}",
+        home.told()
     );
 }

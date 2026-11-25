@@ -1963,6 +1963,7 @@ pub mod import;
 mod indexes;
 pub mod job;
 mod lease;
+pub mod lease_home;
 #[cfg(test)]
 mod lease_tests;
 pub mod patch_write;

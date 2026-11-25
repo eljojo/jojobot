@@ -54,3 +54,122 @@ impl DoltMemory {
         Ok(())
     }
 }
+
+/// **HEARTBEAT (rule 743): the rows a role's renewals are kept in**, as the write
+/// bodies of the domain ask of them. Each write is its own transaction and follows the
+/// batch it belongs to: the call has landed, so a row that cannot be written is named in
+/// the log by this hook and the call is not failed.
+#[derive(Clone)]
+pub struct HeartbeatHome {
+    pub(super) pool: crate::writer::sql::Pool,
+    pub(super) clock: Clock,
+}
+
+impl HeartbeatHome {
+    fn named(role: &EntityId, what: &str, error: &MemoryError) {
+        tracing::warn!(
+            role = %role,
+            %error,
+            "the heartbeat home could not {what}; the write landed and the log holds the moment"
+        );
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::lease_home::LeaseHome for HeartbeatHome {
+    async fn keep(&self, role: &EntityId, moment: &str) -> Result<jiff::Timestamp, MemoryError> {
+        let kept = async {
+            let mut tx = self.pool.begin().await.map_err(store)?;
+            let kept_at =
+                DoltMemory::set_lease_heartbeat(&mut tx, role, moment, &self.clock).await?;
+            commit_native(tx).await.map_err(store)?;
+            Ok(kept_at)
+        }
+        .await;
+        if let Err(error) = &kept {
+            Self::named(role, "keep the renewal", error);
+        }
+        kept
+    }
+
+    async fn keep_in_place(
+        &self,
+        role: &EntityId,
+        handle: &EntityId,
+        moment: &str,
+        session: Option<&str>,
+    ) -> Result<jiff::Timestamp, MemoryError> {
+        let mut tx = self.pool.begin().await.map_err(store)?;
+        let kept_at = DoltMemory::set_lease_heartbeat(&mut tx, role, moment, &self.clock).await?;
+        // The signal `write_summary` reads, so the search index sees the new moment as
+        // a change although no claim write was added.
+        append_entity_write(&mut tx, handle, &self.clock, session).await?;
+        crate::dolt::requests::commit_emitted(tx, &self.clock)
+            .await
+            .map_err(store)?;
+        Ok(kept_at)
+    }
+
+    async fn clear(&self, role: &EntityId) -> Result<(), MemoryError> {
+        let cleared = async {
+            let mut tx = self.pool.begin().await.map_err(store)?;
+            DoltMemory::note_lease_write(&mut tx, role, None, "", &self.clock).await?;
+            commit_native(tx).await.map_err(store)?;
+            Ok(())
+        }
+        .await;
+        if let Err(error) = &cleared {
+            Self::named(role, "clear the row", error);
+        }
+        cleared
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jojobot_domain::log::claims::lease_home::LeaseHome;
+
+    use super::*;
+
+    /// **The heartbeat home keeps a moment, replaces it and clears it**, in the rows the
+    /// store reads at its fill: one row for each role, written outside any transaction
+    /// of a write.
+    #[tokio::test]
+    async fn the_heartbeat_home_keeps_replaces_and_clears_the_row_of_a_role() {
+        let pool = crate::testing::shared_database("heartbeathome")
+            .await
+            .expect("a database");
+        crate::dolt::migrate::run(&pool).await.expect("the schema");
+        let home = DoltMemory::open(pool.clone()).heartbeat_home();
+        let role = EntityId("badge-r".into());
+        let moment_of = || async {
+            sqlx::query_scalar::<_, String>(
+                "SELECT moment FROM role_lease_heartbeat WHERE role = ?",
+            )
+            .bind(role.as_str())
+            .fetch_optional(&pool)
+            .await
+            .expect("the row reads")
+        };
+
+        let first = home
+            .keep(&role, "2026-11-25T01:00:00Z")
+            .await
+            .expect("the moment is kept");
+        assert_eq!(moment_of().await.as_deref(), Some("2026-11-25T01:00:00Z"));
+
+        let second = home
+            .keep(&role, "2026-11-25T01:30:00Z")
+            .await
+            .expect("the moment is replaced");
+        assert!(second >= first, "the instant kept does not run backwards");
+        assert_eq!(
+            moment_of().await.as_deref(),
+            Some("2026-11-25T01:30:00Z"),
+            "one row for each role, replaced in place"
+        );
+
+        home.clear(&role).await.expect("the row is cleared");
+        assert_eq!(moment_of().await, None, "a clear leaves no row");
+    }
+}

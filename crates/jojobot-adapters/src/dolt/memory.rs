@@ -1639,7 +1639,9 @@ impl DoltMemory {
                 .map(|held| lease_note::storage_key_in(state, &held.claim.home))
         });
         match role {
-            Some(role) => Self::set_lease_heartbeat(tx, &role, moment, &self.clock).await,
+            Some(role) => Self::set_lease_heartbeat(tx, &role, moment, &self.clock)
+                .await
+                .map(|_| ()),
             None => Ok(()),
         }
     }
@@ -2475,23 +2477,33 @@ impl DoltMemory {
     }
 
     /// **Keep a renewal's moment in the heartbeat home**, one row per role,
-    /// replaced in place.
+    /// replaced in place. Answers the instant the row was kept.
     async fn set_lease_heartbeat(
         tx: &mut Transaction<'_, MySql>,
         role: &EntityId,
         moment: &str,
         clock: &Clock,
-    ) -> Result<(), MemoryError> {
+    ) -> Result<jiff::Timestamp, MemoryError> {
+        let kept_at = clock.now();
         sqlx::query(
             "REPLACE INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)",
         )
         .bind(role.as_str())
         .bind(moment)
-        .bind(clock.now().to_string())
+        .bind(kept_at.to_string())
         .execute(&mut **tx)
         .await
         .map_err(store)?;
-        Ok(())
+        Ok(kept_at)
+    }
+
+    /// **The heartbeat home as the write bodies ask of it** (rule 743): the same rows
+    /// this store keeps them in, written outside any write's transaction.
+    pub fn heartbeat_home(&self) -> lease_note::HeartbeatHome {
+        lease_note::HeartbeatHome {
+            pool: self.pool.clone(),
+            clock: self.clock,
+        }
     }
 
     /// **What a write of a role's `claimed_at` does to the heartbeat home.** A
@@ -2507,7 +2519,9 @@ impl DoltMemory {
     ) -> Result<(), MemoryError> {
         match kind {
             Some(jojobot_domain::session::RoleMoveKind::Renew) => {
-                Self::set_lease_heartbeat(tx, role, moment, clock).await
+                Self::set_lease_heartbeat(tx, role, moment, clock)
+                    .await
+                    .map(|_| ())
             }
             _ => {
                 sqlx::query("DELETE FROM role_lease_heartbeat WHERE role = ?")
