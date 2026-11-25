@@ -709,6 +709,46 @@ fn fold_behind(landed: Landed, source: MemoryError) -> MemoryError {
 pub struct SharedFold(pub Arc<Folded>);
 
 // TEMPORARY(9.3.6) `deploy-9-3-8`: a forwarder of the `Memory` port, which rule 682 removes at 9.3.8.
+/// **The fold follows a write that went through the log path.** The verbs of the log path
+/// never pass the fold's own write methods, so this is what the fold's refresh does after
+/// them: check that the State can still be had, count the change, and publish the things
+/// the write touched, which is what makes the search index read them again. A write that
+/// moved a handle also publishes the things that hold either name.
+#[async_trait]
+impl jojobot_domain::log::claims::AfterAppend for Folded {
+    async fn landed(&self, landed: &jojobot_domain::log::claims::Landed) {
+        if !self.wanted.load(Ordering::SeqCst) {
+            self.publish_things(Vec::new(), true);
+            return;
+        }
+        if self.held().is_none() {
+            let _ = self.fill().await;
+            return;
+        }
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        // **A State that cannot be had leaves the fold unfilled**, so every read goes to the
+        // store; the change is published all the same, as the refresh does.
+        if self.claims(|_| ()).is_err() {
+            self.filled.store(false, Ordering::SeqCst);
+            self.publish_things(landed.touched.clone(), landed.names_changed);
+            return;
+        }
+        let mut touched = landed.touched.clone();
+        if landed.names_changed {
+            for id in &landed.touched {
+                if let Ok(holders) = self.claims(|state| state.holders_of(id)) {
+                    for holder in holders {
+                        if !touched.contains(&holder) {
+                            touched.push(holder);
+                        }
+                    }
+                }
+            }
+        }
+        self.publish_things(touched, landed.names_changed);
+    }
+}
+
 #[jojobot_domain::forward(jojobot_domain::forward_memory, via = 0)]
 impl Memory for SharedFold {}
 

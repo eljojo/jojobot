@@ -403,3 +403,50 @@ async fn a_rename_the_image_cannot_follow_publishes_both_handles_and_a_moved_han
         "one publication, both handles, and a moved handle"
     );
 }
+
+/// **A write that went through the log path is followed by the fold**: the things it
+/// touched are published once, so the search index reads them again, and a write that
+/// moved a handle says so.
+#[tokio::test]
+async fn a_write_of_the_log_path_publishes_what_it_touched() {
+    use jojobot_domain::log::claims::{AfterAppend, Landed};
+    let inner = Arc::new(InMemoryMemory::booted());
+    let folded = Folded::new(inner.clone());
+    folded.rebuild().await.expect("an empty store fills");
+    seeded(&folded, &alpha(), "Alpha").await;
+    let seen = Arc::new(Delivered::default());
+    folded
+        .writer()
+        .subscribe_borrowed(Arc::downgrade(&seen) as _);
+    let before = folded
+        .write_summary()
+        .await
+        .expect("the summary reads")
+        .map(|summary| summary.entities.0);
+
+    let writer = folded.writer();
+    let hook = folded.clone();
+    writer
+        .run(async move {
+            hook.landed(&Landed {
+                verb: "capture",
+                touched: vec![alpha()],
+                names_changed: false,
+                elapsed: std::time::Duration::ZERO,
+            })
+            .await;
+        })
+        .await;
+
+    assert_eq!(
+        things_delivered(&seen),
+        vec![(vec![alpha()], false)],
+        "one publication naming the thing"
+    );
+    let after = folded
+        .write_summary()
+        .await
+        .expect("the summary reads")
+        .map(|summary| summary.entities.0);
+    assert_ne!(before, after, "the generation the summary serves moved");
+}

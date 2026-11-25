@@ -199,12 +199,39 @@ pub trait Observer: Send + Sync {
     fn finished(&self, operation: Operation, outcome: Outcome, elapsed: Duration);
 }
 
+/// **The observer follows a write that went through the log path.** A verb of the log path
+/// never passes the observed store, so each write that landed is counted here under the
+/// operation of its name, as `Ok`, with the time the verb took. A write that was refused or
+/// of unknown outcome calls the hook not at all, so the log path counts landed writes only.
+pub struct ObservedWrites(Arc<dyn Observer>);
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::AfterAppend for ObservedWrites {
+    async fn landed(&self, landed: &jojobot_domain::log::claims::Landed) {
+        if let Some(operation) = MemoryOperation::ALL
+            .iter()
+            .copied()
+            .find(|operation| operation.as_str() == landed.verb)
+        {
+            self.0
+                .finished(Operation::Memory(operation), Outcome::Ok, landed.elapsed);
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Observation(Option<Arc<dyn Observer>>);
 
 impl Observation {
     pub fn new(observer: Arc<dyn Observer>) -> Self {
         Self(Some(observer))
+    }
+
+    /// The hook that counts a write of the log path, when an observer is watching.
+    pub fn after_append(&self) -> Option<Arc<dyn jojobot_domain::log::claims::AfterAppend>> {
+        self.0
+            .clone()
+            .map(|observer| Arc::new(ObservedWrites(observer)) as _)
     }
 
     pub fn memory(
@@ -334,5 +361,69 @@ impl<T: ?Sized> Observed<T> {
         self.observer
             .finished(operation, Outcome::Ok, started.elapsed());
         result
+    }
+}
+
+#[cfg(test)]
+mod writes_tests {
+    use super::*;
+    use jojobot_domain::log::claims::Landed;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Seen(Mutex<Vec<(Operation, Outcome, Duration)>>);
+
+    impl Observer for Seen {
+        fn finished(&self, operation: Operation, outcome: Outcome, elapsed: Duration) {
+            self.0
+                .lock()
+                .expect("seen")
+                .push((operation, outcome, elapsed));
+        }
+    }
+
+    fn landed(verb: &'static str) -> Landed {
+        Landed {
+            verb,
+            touched: Vec::new(),
+            names_changed: false,
+            elapsed: Duration::from_millis(7),
+        }
+    }
+
+    /// **A write that landed is counted under the operation its verb names**, as ok, with the
+    /// time it took; a name that is no operation is not counted.
+    #[tokio::test]
+    async fn a_landed_write_is_counted_under_its_operation() {
+        let seen = Arc::new(Seen::default());
+        let hook = Observation::new(seen.clone())
+            .after_append()
+            .expect("an observer is watching");
+
+        hook.landed(&landed("capture")).await;
+        hook.landed(&landed("add_entity")).await;
+        hook.landed(&landed("not_a_verb")).await;
+
+        let told = seen.0.lock().expect("seen").clone();
+        assert_eq!(
+            told,
+            vec![
+                (
+                    Operation::Memory(MemoryOperation::Capture),
+                    Outcome::Ok,
+                    Duration::from_millis(7)
+                ),
+                (
+                    Operation::Memory(MemoryOperation::AddEntity),
+                    Outcome::Ok,
+                    Duration::from_millis(7)
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn no_observer_leaves_no_hook() {
+        assert!(Observation::default().after_append().is_none());
     }
 }
