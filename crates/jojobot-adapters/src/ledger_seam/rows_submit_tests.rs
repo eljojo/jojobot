@@ -3,6 +3,8 @@
 //! the job that is running, so a head the teaching family moved is read up to, a commit
 //! whose answer is lost leaves the seam behind, and the next write settles it.
 
+use std::sync::Arc;
+
 use jiff::Timestamp;
 use jojobot_domain::log::{BatchId, LogStore, ObjectId, RequestId, SealedBatch};
 use jojobot_domain::request::events::{Commit, LedgerEvent, Request, RequestKey};
@@ -216,5 +218,50 @@ async fn a_submitted_commit_whose_answer_is_lost_is_settled_by_the_next_write() 
         .unwrap();
     drop(writer);
     proxy.abort();
+    server.stop().await;
+}
+
+/// **`set_prose` through `Writes` over the production seam**, on a real store with no
+/// `Memory` behind the handle. The page commits as one append of the rows' own log, in
+/// the job of the writer, and the State the fold reads serves it.
+#[tokio::test]
+async fn set_prose_through_the_writes_handle_commits_through_the_rows_log() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+    use jojobot_domain::memory::{EntityId, Memory, NewEntity};
+
+    let scratch = Scratch::new("writes-port-set-prose");
+    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
+    let pool = migrated_database(&server, "alpha").await.unwrap();
+    let store = crate::testing::TestStore::open(&pool).await;
+    let homer = EntityId("person:homer".into());
+    store
+        .folded
+        .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let writer = store.folded.writer();
+    let seam = writer.seam().expect("the ledgers are open");
+    let writes = Writes::over_log(Arc::new(crate::ledger_seam::SeamPort(seam)), Clock::Real);
+
+    let stored = {
+        let (writes, homer) = (writes.clone(), homer.clone());
+        writer
+            .run(async move { writes.set_prose(&homer, "Homer keeps bees.", None).await })
+            .await
+            .expect("the page commits")
+    };
+
+    assert_eq!(stored, "Homer keeps bees.");
+    assert!(
+        store
+            .reads
+            .has_prose(&homer)
+            .await
+            .expect("the State reads"),
+        "the page the write committed is the one the State serves"
+    );
     server.stop().await;
 }

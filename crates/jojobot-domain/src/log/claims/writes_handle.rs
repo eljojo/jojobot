@@ -15,6 +15,10 @@ use std::sync::Arc;
 
 use jiff::civil::Date;
 
+use super::entity_write::{EntityRefusal, ProseRequest, prepare_set_prose};
+use super::import::live;
+use super::{State, WritePort, job};
+use crate::clock::Clock;
 use crate::memory::{
     self as memory, Archived, Entity, EntityId, EntityPatch, Fact, FactAddress, FactPatch, Guarded,
     Memory, MemoryError, Merge, NewEntity, NewFact, Retraction, types,
@@ -23,20 +27,79 @@ use crate::memory::{
 /// **A cheap handle on the memory writes.** Cloning it shares the one write path.
 #[derive(Clone)]
 pub struct Writes {
-    submit: Arc<dyn Memory>,
+    /// The `Memory` port a verb that has not moved behind the log port still goes to.
+    // TEMPORARY(9.3.5): each verb leaves this as its body moves into the handle.
+    submit: Option<Arc<dyn Memory>>,
+    /// The log a moved verb decides over and commits to.
+    log: Option<LogPath>,
+}
+
+/// The log a write body reaches, and the clock it stamps with.
+#[derive(Clone)]
+struct LogPath {
+    port: Arc<dyn WritePort>,
+    clock: Clock,
+}
+
+impl LogPath {
+    /// Run `read` over the State the log holds, or say the State cannot answer.
+    fn read<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
+        let mut read = Some(read);
+        let mut out = None;
+        let answered = self.port.lend(&mut |state| {
+            if let Some(read) = read.take() {
+                out = Some(read(state));
+            }
+        });
+        match (answered, out) {
+            (true, Some(out)) => Ok(out),
+            _ => Err(MemoryError::Store(
+                "the claims State cannot answer: it is behind the log or not yet filled".into(),
+            )),
+        }
+    }
 }
 
 impl Writes {
     /// The handle over the write path of `memory`: the stack the process serves
     /// through, so a write through the handle is the write the port makes.
     pub fn over(memory: Arc<dyn Memory>) -> Writes {
-        Writes { submit: memory }
+        Writes {
+            submit: Some(memory),
+            log: None,
+        }
+    }
+
+    /// **The handle over the log alone**: a verb that has moved behind the log port
+    /// decides over its State and commits through it, and one that has not answers a
+    /// store error naming it.
+    pub fn over_log(port: Arc<dyn WritePort>, clock: Clock) -> Writes {
+        Writes {
+            submit: None,
+            log: Some(LogPath { port, clock }),
+        }
+    }
+
+    /// This handle with the log a moved verb commits to. A verb that has not moved
+    /// still goes to the `Memory` port the handle was made over.
+    pub fn through(mut self, port: Arc<dyn WritePort>, clock: Clock) -> Writes {
+        self.log = Some(LogPath { port, clock });
+        self
+    }
+
+    fn memory(&self) -> Result<&Arc<dyn Memory>, MemoryError> {
+        self.submit.as_ref().ok_or_else(|| {
+            MemoryError::Store(
+                "this write has not moved behind the log port and the handle holds no Memory port"
+                    .into(),
+            )
+        })
     }
 
     // ── entities ──────────────────────────────────────────────────────────
 
     pub async fn add_entity(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
-        self.submit.add_entity(new).await
+        self.memory()?.add_entity(new).await
     }
 
     pub async fn add_entity_with_first_claim(
@@ -44,7 +107,7 @@ impl Writes {
         new: NewEntity,
         first: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        self.submit.add_entity_with_first_claim(new, first).await
+        self.memory()?.add_entity_with_first_claim(new, first).await
     }
 
     pub async fn update_entity(
@@ -52,7 +115,7 @@ impl Writes {
         handle: &EntityId,
         patch: EntityPatch,
     ) -> Result<Guarded<Entity>, MemoryError> {
-        self.submit.update_entity(handle, patch).await
+        self.memory()?.update_entity(handle, patch).await
     }
 
     pub async fn update_entity_with_claim(
@@ -61,7 +124,7 @@ impl Writes {
         patch: EntityPatch,
         claim: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        self.submit
+        self.memory()?
             .update_entity_with_claim(handle, patch, claim)
             .await
     }
@@ -75,7 +138,7 @@ impl Writes {
         resemblance: memory::Override<'_>,
         session: Option<&str>,
     ) -> Result<Guarded<Entity>, MemoryError> {
-        self.submit
+        self.memory()?
             .rename_entity(from, to, parent, date, resemblance, session)
             .await
     }
@@ -86,7 +149,7 @@ impl Writes {
         reason: &str,
         session: Option<&str>,
     ) -> Result<Entity, MemoryError> {
-        self.submit.archive_entity(id, reason, session).await
+        self.memory()?.archive_entity(id, reason, session).await
     }
 
     pub async fn restore_entity(
@@ -95,7 +158,7 @@ impl Writes {
         history: Option<&memory::restore_history::RestoreHistory>,
         session: Option<&str>,
     ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
-        self.submit.restore_entity(id, history, session).await
+        self.memory()?.restore_entity(id, history, session).await
     }
 
     pub async fn merge(
@@ -107,24 +170,66 @@ impl Writes {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Merge, MemoryError> {
-        self.submit
+        self.memory()?
             .merge(folded, survivor, reason, date, caller, session)
             .await
     }
 
+    /// **A page replaced, decided over the claims State and committed as one append
+    /// through the log port.** The first verb of the body move: it reaches no `Memory`
+    /// port when the handle holds a log.
     pub async fn set_prose(
         &self,
         entity: &EntityId,
         prose: &str,
         session: Option<&str>,
     ) -> Result<String, MemoryError> {
-        self.submit.set_prose(entity, prose, session).await
+        let Some(log) = &self.log else {
+            return self.memory()?.set_prose(entity, prose, session).await;
+        };
+        log.port.settle().await?;
+        // The kinds the State holds; a State no reconcile has filled with kinds is
+        // judged by the kinds this process loaded, which an empty set refuses.
+        let kinds = log.read(|state| state.declared_kinds())?;
+        let kinds = if kinds.is_empty() {
+            memory::kinds::KindSet::new(
+                memory::kinds::all()
+                    .into_iter()
+                    .map(|token| {
+                        let origin = if memory::kinds::SHIPPED.contains(&token.as_str()) {
+                            types::Origin::Shipped
+                        } else {
+                            types::Origin::Declared
+                        };
+                        (token, origin)
+                    })
+                    .collect(),
+            )
+        } else {
+            memory::kinds::KindSet::new(kinds)
+        };
+        memory::validate_write_subject_in(&kinds, entity)?;
+        let request = ProseRequest {
+            handle: entity.to_string(),
+            prose: prose.to_string(),
+            actor: job::current_actor(),
+        };
+        let (events, stored) = log
+            .read(|state| prepare_set_prose(state, &request))?
+            .map_err(EntityRefusal::error)?;
+        let at = log.clock.now();
+        let events = events
+            .into_iter()
+            .map(|payload| live(payload, at, session.map(str::to_string)))
+            .collect();
+        log.port.submit(Vec::new(), events, at).await?;
+        Ok(stored)
     }
 
     // ── claims ────────────────────────────────────────────────────────────
 
     pub async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-        self.submit.capture(fact).await
+        self.memory()?.capture(fact).await
     }
 
     pub async fn capture_many(
@@ -132,11 +237,11 @@ impl Writes {
         facts: Vec<NewFact>,
         continuation_of: std::collections::BTreeMap<usize, usize>,
     ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
-        self.submit.capture_many(facts, continuation_of).await
+        self.memory()?.capture_many(facts, continuation_of).await
     }
 
     pub async fn capture_companion(&self, claim: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-        self.submit.capture_companion(claim).await
+        self.memory()?.capture_companion(claim).await
     }
 
     pub async fn update_fact(
@@ -145,7 +250,7 @@ impl Writes {
         patch: FactPatch,
         caller: &EntityId,
     ) -> Result<Guarded<Fact>, MemoryError> {
-        self.submit.update_fact(address, patch, caller).await
+        self.memory()?.update_fact(address, patch, caller).await
     }
 
     pub async fn update_fact_with_claim(
@@ -155,7 +260,7 @@ impl Writes {
         caller: &EntityId,
         claim: NewFact,
     ) -> Result<Guarded<(Fact, Fact)>, MemoryError> {
-        self.submit
+        self.memory()?
             .update_fact_with_claim(address, patch, caller, claim)
             .await
     }
@@ -168,7 +273,7 @@ impl Writes {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Retraction, MemoryError> {
-        self.submit
+        self.memory()?
             .retract(address, reason, date, caller, session)
             .await
     }
@@ -182,7 +287,7 @@ impl Writes {
         session: Option<&str>,
         claim: NewFact,
     ) -> Result<Guarded<(Retraction, Fact)>, MemoryError> {
-        self.submit
+        self.memory()?
             .retract_with_claim(address, reason, date, caller, session, claim)
             .await
     }
@@ -193,7 +298,7 @@ impl Writes {
         &self,
         event: crate::app::AppEvent,
     ) -> Result<crate::app::AppOutcome, MemoryError> {
-        self.submit.record_app_event(event).await
+        self.memory()?.record_app_event(event).await
     }
 
     pub async fn declare_type(
@@ -201,7 +306,7 @@ impl Writes {
         declared: types::DeclaredType,
         by_session: Option<&str>,
     ) -> Result<types::DeclaredType, MemoryError> {
-        self.submit.declare_type(declared, by_session).await
+        self.memory()?.declare_type(declared, by_session).await
     }
 
     pub async fn declare_kind(
@@ -210,11 +315,11 @@ impl Writes {
         origin: types::Origin,
         fields: Vec<types::Field>,
     ) -> Result<bool, MemoryError> {
-        self.submit.declare_kind(token, origin, fields).await
+        self.memory()?.declare_kind(token, origin, fields).await
     }
 
     pub async fn reclaim_kind(&self, token: &str) -> Result<(), MemoryError> {
-        self.submit.reclaim_kind(token).await
+        self.memory()?.reclaim_kind(token).await
     }
 }
 

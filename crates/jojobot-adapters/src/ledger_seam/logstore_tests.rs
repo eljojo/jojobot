@@ -524,3 +524,65 @@ async fn a_head_that_moves_under_the_write_twice_is_a_store_error_to_send_again(
         .await
         .expect("sent again over a quiet log, the write commits");
 }
+
+/// **`set_prose` through `Writes` over the seam's port**, with no `Memory` behind the
+/// handle. The page is decided over the State the seam holds, committed as one append,
+/// and read back through `Reads`: the handle reached the log and nothing else.
+#[tokio::test]
+async fn set_prose_through_the_writes_handle_commits_one_append_and_reads_back() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let reads = reads_of(&seam);
+    let homer = EntityId("person:homer".into());
+    seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(1))
+        .await
+        .expect("the thing commits");
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    );
+
+    let stored = writes
+        .set_prose(&homer, "Homer keeps bees.", None)
+        .await
+        .expect("the page commits");
+
+    assert_eq!(stored, "Homer keeps bees.");
+    assert!(
+        reads.has_prose(&homer).await.expect("the State reads"),
+        "the page the write committed is the one the State serves"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(
+        batches.len(),
+        3,
+        "the import, the thing and the page: one batch each"
+    );
+}
+
+/// **A page for a thing the State does not hold is refused and appends nothing.**
+#[tokio::test]
+async fn set_prose_through_the_writes_handle_refuses_an_unknown_thing_and_appends_nothing() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    );
+
+    let refused = writes
+        .set_prose(&EntityId("person:marge".into()), "A page.", None)
+        .await;
+
+    assert!(refused.is_err(), "{refused:?}");
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 1, "only the import: nothing was appended");
+}

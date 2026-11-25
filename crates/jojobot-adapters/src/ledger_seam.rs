@@ -33,6 +33,11 @@ use crate::ledger_log::{
 };
 use crate::writer::{Writer, sql};
 
+mod write_port;
+
+#[allow(unused_imports)]
+pub(crate) use write_port::SeamPort;
+
 #[cfg(test)]
 mod claims_tests;
 
