@@ -3065,3 +3065,63 @@ async fn a_plain_renewal_that_appends_nothing_still_tells_the_layers_that_follow
         )
     );
 }
+
+/// **Two merges into one survivor made at once are decided one after the other**, so the
+/// second sees what the first wrote. Each merge writes an account claim on the survivor and
+/// names it by the next label the survivor holds; decided over the same State both would
+/// take one label. The port gives way before it settles and before it submits, so both
+/// merges read the State before either has committed unless the handle runs them in the
+/// writer's queue.
+#[tokio::test]
+async fn two_merges_into_one_survivor_made_at_once_are_decided_one_after_the_other() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+
+    let (_plain, seam, _log, homer) = writes_with_a_bot_and_homer().await;
+    for (handle, badge) in [("person:marge", "badge-m"), ("person:lisa", "badge-l")] {
+        seam.submit(vec![], creating(&seam, handle, badge), at(3))
+            .await
+            .expect("the thing commits");
+    }
+    let writes = Writes::over_log(
+        Arc::new(GivesWay(crate::ledger_seam::SeamPort(seam.clone()))),
+        Clock::Real,
+    )
+    .serialised_by(crate::writer::Writer::default().serial());
+    let caller = EntityId("bot:homer".into());
+    let day = jiff::civil::date(2026, 11, 25);
+
+    let merging = |duplicate: &str| {
+        let (writes, caller, homer) = (writes.clone(), caller.clone(), homer.clone());
+        let duplicate = EntityId(duplicate.into());
+        async move {
+            writes
+                .merge(&duplicate, &homer, None, day, &caller, None)
+                .await
+        }
+    };
+    let (first, second) = tokio::join!(
+        Box::pin(merging("person:marge")),
+        Box::pin(merging("person:lisa")),
+    );
+    first.expect("the first merge answers");
+    second.expect("the second merge answers");
+
+    let held = reads_of(&seam)
+        .recall(&homer)
+        .await
+        .expect("the State reads");
+    let mut labels: Vec<String> = held.iter().map(|fact| fact.id.0.clone()).collect();
+    let all = labels.len();
+    labels.sort();
+    labels.dedup();
+    assert_eq!(
+        labels.len(),
+        all,
+        "no two claims of the survivor share a label: {held:?}"
+    );
+    assert!(
+        all >= 2,
+        "each merge wrote its account on the survivor: {held:?}"
+    );
+}
