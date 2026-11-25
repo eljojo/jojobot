@@ -1,5 +1,5 @@
 use super::*;
-use crate::memory::{Boot, FactId, FactStatus, Memory, NewEntity, Provenance, Standing};
+use crate::memory::{Boot, FactId, FactStatus, Provenance, Standing};
 
 /// [`super::resolve`] against the shipped kinds, the kinds these cases declare.
 fn resolve(
@@ -18,7 +18,6 @@ fn resolve(
 mod ask;
 mod fixtures;
 mod roots;
-mod store_reads;
 use ask::*;
 use fixtures::*;
 

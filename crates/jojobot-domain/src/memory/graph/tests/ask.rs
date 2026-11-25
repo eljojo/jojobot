@@ -81,12 +81,6 @@ impl GraphQuery {
         self
     }
 
-    /// Replaces the whole walk, as a case that holds one in a variable has it.
-    pub(super) fn following(mut self, follow: Option<Follow>) -> Self {
-        self.follow = follow;
-        self
-    }
-
     /// One hop along every edge, outbound, unless a later builder says otherwise.
     pub(super) fn walking(self) -> Self {
         self.walk(Along::AnyEdge)
