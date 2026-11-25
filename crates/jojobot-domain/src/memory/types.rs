@@ -1380,6 +1380,37 @@ pub const DESCRIBING_KEYS: [&str; 6] = [
 /// record being found. The write-time check on what a record holds lives at
 /// [`super::guard_fit`], where the thing's own fields are in hand.
 pub fn validate_type(declared: &DeclaredType) -> Result<(), MemoryError> {
+    validate_type_shape(declared)
+}
+
+/// **[`validate_type`], and the kinds a reference names asked of one store.** Parsing a
+/// reference's kind answers for every kind any store of the process declared; whether
+/// THIS store declares it is the store's own set. A declaration that points at a kind
+/// the store does not declare is refused before it is written, by whichever route it
+/// arrives, so a process serving two stores never lets one store's kind into the
+/// other's schema.
+pub fn validate_type_in(
+    kinds: &crate::memory::kinds::KindSet,
+    declared: &DeclaredType,
+) -> Result<(), MemoryError> {
+    validate_type_shape(declared)?;
+    for field in &declared.fields {
+        let Some(points_at) = &field.points_at else {
+            continue;
+        };
+        for part in points_at.as_token().split(Kinds::SEPARATOR) {
+            if let Err(why) = kinds.standing(part.trim()) {
+                return Err(MemoryError::InvalidType(format!(
+                    "type '{}', key '{}': {why}",
+                    declared.name, field.key
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_type_shape(declared: &DeclaredType) -> Result<(), MemoryError> {
     label("type name", &declared.name)?;
     // **A rule that does not read is refused here**, so no store holds one a
     // write would have to guess about.

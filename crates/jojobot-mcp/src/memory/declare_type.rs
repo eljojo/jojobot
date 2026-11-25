@@ -301,26 +301,7 @@ impl Jojobot {
                 None | Some("") if folds == Fold::Sum => Field::new(&field.key, ValueType::Number),
                 None | Some("") => Field::new(&field.key, ValueType::Text),
                 Some(token) => {
-                    let parsed = Field::of_token(&field.key, token)
-                        .ok_or_else(|| why_no_field(&kinds, token))?;
-                    // **Parsing knows every kind this process has seen declared, and
-                    // this store declares its own.** A reference names a kind the store
-                    // asked holds, so a kind only another store declared is refused
-                    // before the declaration is written.
-                    if let Some(points_at) = &parsed.points_at {
-                        for part in points_at
-                            .as_token()
-                            .split(jojobot_domain::memory::types::Kinds::SEPARATOR)
-                        {
-                            if let Err(why) = kinds.standing(part.trim()) {
-                                return Err(McpError::invalid_params(
-                                    format!("'{token}': {why}"),
-                                    None,
-                                ));
-                            }
-                        }
-                    }
-                    parsed
+                    Field::of_token(&field.key, token).ok_or_else(|| why_no_field(&kinds, token))?
                 }
             };
             fields.push(Field {
@@ -346,7 +327,9 @@ impl Jojobot {
         let incoming = DeclaredType::new(&args.name, fields.clone());
         // **Validated before the fold guard**, so a declaration the domain would
         // refuse is refused as invalid and is never handed an override token.
-        if let Err(invalid) = jojobot_domain::memory::types::validate_type(&incoming) {
+        // **Judged against the kinds this store declares**, so a reference to a kind only
+        // another store declared is refused here as the adapter refuses it.
+        if let Err(invalid) = jojobot_domain::memory::types::validate_type_in(&kinds, &incoming) {
             return memory_declined("declare_type", invalid).map(Err);
         }
         let held = self.reads.declared_types().await.map_err(memory_error)?;
@@ -1563,27 +1546,30 @@ mod tests {
         let jojobot = handler();
         writing_as(&jojobot);
 
-        let refused = jojobot
-            .declare_type(Parameters(DeclareTypeArgs {
-                must: None,
-                request_id: None,
-                override_token: None,
-                override_reason: None,
-                name: "stray".to_string(),
-                fields: vec![FieldArgs {
-                    key: "venue".to_string(),
-                    holds: Some("reference:retired-walrus-six".to_string()),
-                    folds: None,
-                    required: false,
-                    one_of: None,
-                }],
-                sid: Some(TEST_SID.to_string()),
-            }))
-            .await
-            .expect_err("a kind this store does not declare is refused");
+        let refused = json_of(
+            &jojobot
+                .declare_type(Parameters(DeclareTypeArgs {
+                    must: None,
+                    request_id: None,
+                    override_token: None,
+                    override_reason: None,
+                    name: "stray".to_string(),
+                    fields: vec![FieldArgs {
+                        key: "venue".to_string(),
+                        holds: Some("reference:retired-walrus-six".to_string()),
+                        folds: None,
+                        required: false,
+                        one_of: None,
+                    }],
+                    sid: Some(TEST_SID.to_string()),
+                }))
+                .await
+                .expect("the verb answers"),
+        );
+        let said = refused["how_to_proceed"].as_str().unwrap_or_default();
         assert!(
-            refused.message.contains("retired-walrus-six"),
-            "the refusal names the kind: {refused:?}"
+            said.contains("Nothing was written") && said.contains("retired-walrus-six"),
+            "a kind this store does not declare is refused, naming the kind: {refused}"
         );
     }
 

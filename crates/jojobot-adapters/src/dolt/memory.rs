@@ -45,7 +45,7 @@ use jojobot_domain::memory::{
     merge_account, search, standing_of,
     types::{
         DeclaredType, Displaced, Field, Fold, HeldKindKey, Origin, ValueType, guard_replacement,
-        plan_kind_keys, validate_type,
+        plan_kind_keys, validate_type, validate_type_in,
     },
     validate_entity, validate_kind_declaration, validate_new_fact_in, validate_read_subject,
     validate_write_subject_in,
@@ -4704,7 +4704,7 @@ impl Memory for DoltMemory {
         declared: DeclaredType,
         by_session: Option<&str>,
     ) -> Result<DeclaredType, MemoryError> {
-        validate_type(&declared)?;
+        validate_type_in(&self.own_kinds().await?, &declared)?;
         let declared = declared.normalized();
         let mut tx = self.pool.begin().await.map_err(store)?;
         let held: Option<String> =
