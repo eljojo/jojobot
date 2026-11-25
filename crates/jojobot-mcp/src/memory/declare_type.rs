@@ -301,7 +301,26 @@ impl Jojobot {
                 None | Some("") if folds == Fold::Sum => Field::new(&field.key, ValueType::Number),
                 None | Some("") => Field::new(&field.key, ValueType::Text),
                 Some(token) => {
-                    Field::of_token(&field.key, token).ok_or_else(|| why_no_field(&kinds, token))?
+                    let parsed = Field::of_token(&field.key, token)
+                        .ok_or_else(|| why_no_field(&kinds, token))?;
+                    // **Parsing knows every kind this process has seen declared, and
+                    // this store declares its own.** A reference names a kind the store
+                    // asked holds, so a kind only another store declared is refused
+                    // before the declaration is written.
+                    if let Some(points_at) = &parsed.points_at {
+                        for part in points_at
+                            .as_token()
+                            .split(jojobot_domain::memory::types::Kinds::SEPARATOR)
+                        {
+                            if let Err(why) = kinds.standing(part.trim()) {
+                                return Err(McpError::invalid_params(
+                                    format!("'{token}': {why}"),
+                                    None,
+                                ));
+                            }
+                        }
+                    }
+                    parsed
                 }
             };
             fields.push(Field {
@@ -1530,6 +1549,42 @@ mod tests {
             "the store kept the kind, so a later reader sees it too: {held:?}",
         );
         assert_eq!(held.fields[1].points_at, None, "{held:?}");
+    }
+
+    /// **A reference names a kind the store asked declares, not one the process has
+    /// seen declared elsewhere.** Parsing a token knows every kind any store of this
+    /// process declared; whether THIS store declares the kind is its own KindSet's
+    /// answer, asked before the declaration is written. A process serving two stores
+    /// must not let one store's kind into the other's schema.
+    #[tokio::test]
+    async fn a_reference_to_a_kind_another_store_declared_is_refused() {
+        // Another store of this process declared the kind, so the process parses it.
+        jojobot_domain::memory::kinds::intern_declared(["retired-walrus-six"]);
+        let jojobot = handler();
+        writing_as(&jojobot);
+
+        let refused = jojobot
+            .declare_type(Parameters(DeclareTypeArgs {
+                must: None,
+                request_id: None,
+                override_token: None,
+                override_reason: None,
+                name: "stray".to_string(),
+                fields: vec![FieldArgs {
+                    key: "venue".to_string(),
+                    holds: Some("reference:retired-walrus-six".to_string()),
+                    folds: None,
+                    required: false,
+                    one_of: None,
+                }],
+                sid: Some(TEST_SID.to_string()),
+            }))
+            .await
+            .expect_err("a kind this store does not declare is refused");
+        assert!(
+            refused.message.contains("retired-walrus-six"),
+            "the refusal names the kind: {refused:?}"
+        );
     }
 
     /// **A closed set crosses the served surface, survives the store, and is
