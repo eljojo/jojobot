@@ -952,9 +952,9 @@ pub async fn boot_store_observed(
 
     // **The kinds this build ships are declared in the log before any startup pass
     // creates an entity**: an entity is admitted against the kinds the State holds,
-    // and a log begun or imported without them refuses every seed. The same step the
-    // supply reconcile below takes, with the same inputs, so a log that holds the
-    // kinds appends nothing.
+    // and a log begun or imported without them refuses every seed. This is the only
+    // kind step of a boot: the supply reconcile below does not declare kinds. A log
+    // that holds the kinds appends nothing.
     // TEMPORARY(9.3.5): the kind table's reader, a port call that goes with the table in
     // the 9.3.5 kinds card's G2b steps c and d.
     let stored_kinds = bare_memory.declared_kinds().await?;

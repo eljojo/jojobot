@@ -569,7 +569,7 @@ async fn a_seam_opened_before_the_import_knows_the_things_the_import_appended() 
 
 /// **A seam opened before the supply reconcile knows what the reconcile appended.**
 /// The reconcile appends through the shared log and not through the seam, so the seam
-/// has to be told to read its batch (`seam_follows`, then `catch_up`). The build ships
+/// has to be told to read its batch (`catch_up`). The build ships
 /// a type the log does not hold yet, and the reconcile declares it.
 #[tokio::test]
 async fn a_seam_opened_before_the_reconcile_knows_the_declaration_it_appended() {
@@ -615,6 +615,78 @@ async fn a_seam_opened_before_the_reconcile_knows_the_declaration_it_appended() 
     assert!(
         seam.read_claims(|state| state.declared(&ObjectId("pledge".into())).is_some()),
         "the seam reads the declaration the reconcile appended"
+    );
+    writer.drain().await;
+    server.stop().await;
+}
+
+/// **The kind step archives a shipped kind an earlier build declared and this build
+/// does not ship** (rule 508), through the seam and over the State it holds. A kind
+/// object of the shipped origin that the build's list lacks stays in the log, archived,
+/// and a second run appends nothing.
+#[tokio::test]
+async fn the_kind_step_archives_a_shipped_kind_the_build_no_longer_ships() {
+    use jojobot_domain::memory::types::Origin;
+    let scratch = Scratch::new("kind-step-archives");
+    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
+    let store = crate::testing::migrated_database(&server, "alpha")
+        .await
+        .unwrap();
+    let pool = crate::writer::sql::Pool::from(store.clone());
+    let writer = Writer::default();
+    let seam = {
+        let (opener, pool) = (writer.clone(), pool.clone());
+        writer
+            .run(async move { opener.ensure_seam(&pool).await })
+            .await
+            .expect("the seam opens")
+    };
+    let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
+    crate::claims_import::import_claims_once(
+        &writer,
+        &store,
+        &jojobot_domain::memory::owned::Provisions::default(),
+        at,
+    )
+    .await
+    .expect("the import runs");
+    // An earlier build shipped `dobro` as well: its object is in the log, live.
+    let earlier: Vec<&str> = jojobot_domain::memory::kinds::SHIPPED
+        .iter()
+        .copied()
+        .chain(["dobro"])
+        .collect();
+    let planted = seam.read_claims(|state| {
+        jojobot_domain::log::claims::import::reconcile_kinds(state, &earlier, &[])
+    });
+    let committing = std::sync::Arc::clone(&seam);
+    writer
+        .run(async move { committing.submit(vec![], planted, at).await })
+        .await
+        .expect("the earlier build's kinds commit");
+    assert!(
+        seam.read_claims(|state| state
+            .declared_kinds()
+            .contains(&("dobro".to_string(), Origin::Shipped))),
+        "the planted kind is live"
+    );
+
+    let appended = crate::claims_import::declare_the_kinds_once(&writer, &store, &[], at)
+        .await
+        .expect("the kind step runs");
+    assert_eq!(appended, 1, "one revision: the dropped kind's object");
+    assert!(
+        seam.read_claims(|state| state
+            .kind_objects()
+            .any(|(token, body)| token == "dobro" && body.archived)),
+        "the dropped kind keeps its object, archived, in the State the seam holds"
+    );
+    assert_eq!(
+        crate::claims_import::declare_the_kinds_once(&writer, &store, &[], at)
+            .await
+            .expect("the kind step runs again"),
+        0,
+        "a second run appends nothing"
     );
     writer.drain().await;
     server.stop().await;
