@@ -412,28 +412,53 @@ impl Seam {
         let Some((reservation, landed)) = receipt else {
             return Ok((all, None));
         };
+        let spent =
+            self.spend_id(reservation, landed.clone(), at)
+                .map_err(|error| match error {
+                    // The id is spent, or a batch another family sealed spent it: the write
+                    // was not committed, and sending it again finds the id.
+                    jojobot_domain::request::events::NotSpent::Spent => LedgerError::Conflict,
+                    other => LedgerError::Refused(other.to_string()),
+                })?;
+        all.push(spent.event);
+        Ok((all, Some(spent.key)))
+    }
+
+    /// **Spend the id of a call over the State a write is decided on.** The ledger is
+    /// the one the seam holds; the claims State is the one a transaction in flight
+    /// prepared, when there is one, else the one the seam holds, so a bot made in the
+    /// transaction answers. The one place a request id is spent (rule 498): the batch
+    /// a write appends through the port and the transaction a covered write commits
+    /// both call it.
+    pub(crate) fn spend_id(
+        &self,
+        reservation: &Reservation,
+        landed: String,
+        at: Timestamp,
+    ) -> Result<jojobot_domain::request::events::Spend, jojobot_domain::request::events::NotSpent>
+    {
         let part = reservation
             .part()
             .map(|name| (name.to_string(), reservation.note().map(str::to_string)));
-        let spent = {
-            let held = self.lock();
-            jojobot_domain::request::events::spend(
+        let held = self.lock();
+        match sql::prepared() {
+            Some(prepared) => jojobot_domain::request::events::spend(
+                &held.state,
+                &prepared.lock().expect("the prepared state is not poisoned"),
+                reservation.request(),
+                part,
+                landed,
+                at,
+            ),
+            None => jojobot_domain::request::events::spend(
                 &held.state,
                 &held.claims,
                 reservation.request(),
                 part,
-                landed.clone(),
+                landed,
                 at,
-            )
+            ),
         }
-        .map_err(|error| match error {
-            // The id is spent, or a batch another family sealed spent it: the write was
-            // not committed, and sending it again finds the id.
-            jojobot_domain::request::events::NotSpent::Spent => LedgerError::Conflict,
-            other => LedgerError::Refused(other.to_string()),
-        })?;
-        all.push(spent.event);
-        Ok((all, Some(spent.key)))
     }
 
     async fn submit_attempts(
@@ -681,6 +706,7 @@ impl Seam {
     }
 
     /// Stage `events` as one batch in `tx`, against the head the log holds.
+    #[cfg(test)]
     pub(crate) async fn stage(
         self: &Arc<Self>,
         tx: &mut Transaction<'_, MySql>,
@@ -900,6 +926,7 @@ impl Seam {
     }
 
     /// Append `events` as a batch of their own, in a transaction of their own.
+    #[cfg(test)]
     pub(crate) async fn append_event_batch(
         self: &Arc<Self>,
         pool: &sql::Pool,

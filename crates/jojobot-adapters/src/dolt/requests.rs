@@ -21,12 +21,11 @@ use crate::writer::{Writer, owned};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::{ObjectId, RequestId as LogRequestId};
 use jojobot_domain::memory::EntityId;
-use jojobot_domain::request::events::{self, LedgerEvent, RequestKey};
+use jojobot_domain::request::events::{self, LedgerEvent, NotSpent, RequestKey};
 use jojobot_domain::request::{
-    KEPT_FOR, PartRow, Receipt, Recorded, RequestError, RequestId, Requests, Reservation, Stored,
-    take,
+    KEPT_FOR, PartRow, Receipt, RequestError, RequestId, Requests, Reservation, Stored, take,
 };
-use sqlx::{MySql, MySqlConnection, MySqlPool, Row, Transaction};
+use sqlx::{MySql, MySqlPool, Transaction};
 
 /// **A call under an id that another call spent first.** The ledger holds one
 /// row for an id, so a call that inserts a second is refused by the store as a
@@ -70,31 +69,6 @@ impl sqlx::error::DatabaseError for SpentByAnother {
     fn kind(&self) -> sqlx::error::ErrorKind {
         sqlx::error::ErrorKind::Other
     }
-}
-
-/// The permanent identity of the bot a handle answers to, or `None` when the
-/// handle answers to nothing.
-async fn bot_key(
-    conn: &mut MySqlConnection,
-    handle: &EntityId,
-) -> Result<Option<String>, sqlx::Error> {
-    if let Some(row) = sqlx::query("SELECT id, badge FROM entity WHERE id = ?")
-        .bind(handle.as_str())
-        .fetch_optional(&mut *conn)
-        .await?
-    {
-        let badge: Option<String> = row.try_get("badge")?;
-        return Ok(Some(badge.unwrap_or_else(|| handle.0.clone())));
-    }
-    // **Newest first**, as every other read of the table is: a handle two things
-    // have worn answers to the one that wore it last.
-    sqlx::query_scalar(
-        "SELECT badge FROM entity_former_handle WHERE former_handle = ? \
-         ORDER BY ordinal DESC LIMIT 1",
-    )
-    .bind(handle.as_str())
-    .fetch_optional(&mut *conn)
-    .await
 }
 
 /// The ledger of spent ids.
@@ -182,14 +156,15 @@ impl DoltRequests {
         Ok(answered)
     }
 
-    /// Append events to the log as a batch of their own, in a job of the writer.
+    /// Append events to the log as a batch of their own, in a job of the writer,
+    /// through the same submit a write's receipt goes through.
     async fn append(&self, events: Vec<LedgerEvent>) -> Result<(), RequestError> {
         let (writer, pool, now) = (self.writer.clone(), self.pool.clone(), self.clock.now());
         self.writer
             .run(async move {
                 let seam = writer.ensure_seam(&pool).await?;
                 seam.settle().await?;
-                seam.append_event_batch(&pool, events, now).await
+                seam.submit(events, Vec::new(), now).await
             })
             .await
             .map_err(ledger_failed)
@@ -420,15 +395,6 @@ pub(crate) async fn claim(
         pending: None,
         key: None,
     };
-    let request = claim
-        .reservation
-        .as_ref()
-        .expect("the claim was just made with one")
-        .request()
-        .clone();
-    let Some(key) = bot_key(tx, &request.bot).await? else {
-        return Err(sqlx::Error::RowNotFound);
-    };
     let seam = Writer::current()
         .and_then(|writer| writer.seam())
         .ok_or_else(|| {
@@ -442,62 +408,35 @@ pub(crate) async fn claim(
         seam.settle().await.map_err(ledger)?;
     }
     let now = clock.now();
-    let actor = ObjectId(key);
-    let id = LogRequestId(request.id.as_str().to_string());
-    let part = claim.reservation.as_ref().and_then(|held| {
-        held.part()
-            .map(|name| (name.to_string(), held.note().map(str::to_string)))
-    });
-    let (generation, spent) = seam.read(|state| {
-        let spent = match &part {
-            // **A part has a row of its own**; the whole write's row waits for the
-            // verb to finish.
-            Some((name, _)) => state
-                .parts(&actor, &id, now)
-                .iter()
-                .any(|held| &held.name == name),
-            None => state.lookup(&actor, &id, now).is_some(),
-        };
-        (state.generation_for(&actor, &id, now), spent)
-    });
-    if spent {
-        return Err(sqlx::Error::Database(Box::new(SpentByAnother)));
+    let whole_write = claim
+        .reservation
+        .as_ref()
+        .expect("the claim was just made with one")
+        .part()
+        .is_none();
+    // **The spend is the domain's one rule**: the bot's key from the claims State, the
+    // generation and the spent test from the ledger, and the event with its key.
+    let spent = seam
+        .spend_id(
+            claim
+                .reservation
+                .as_ref()
+                .expect("the claim was just made with one"),
+            landed(),
+            now,
+        )
+        .map_err(|error| match error {
+            NotSpent::Spent => sqlx::Error::Database(Box::new(SpentByAnother)),
+            NotSpent::UnknownBot => sqlx::Error::RowNotFound,
+        })?;
+    claim.key = Some(spent.key);
+    // What a part landed is what the commit says afterwards; the whole write's row
+    // carries its own.
+    if !whole_write {
+        claim.landed = spent.landed;
     }
-    let request = events::Request {
-        key: RequestKey {
-            actor,
-            id,
-            generation,
-        },
-        verb: request.verb,
-        digest: request.digest,
-    };
-    claim.key = Some(request.key.clone());
-    let (written_at, expires_at) = (now, now + KEPT_FOR);
-    let event = match part {
-        Some((name, note)) => {
-            claim.landed = landed();
-            LedgerEvent::RequestPartCommitted(events::Part {
-                request,
-                name,
-                recorded: Recorded {
-                    landed: claim.landed.clone(),
-                    note,
-                },
-                written_at,
-                expires_at,
-            })
-        }
-        None => LedgerEvent::RequestCommitted(events::Commit {
-            request,
-            landed: landed(),
-            receipt: None,
-            written_at,
-            expires_at,
-        }),
-    };
     claim.pending = Some(
-        seam.stage_with(tx, vec![event], claims, now)
+        seam.stage_with(tx, vec![spent.event], claims, now)
             .await
             .map_err(ledger)?,
     );

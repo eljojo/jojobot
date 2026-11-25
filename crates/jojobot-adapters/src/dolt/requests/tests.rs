@@ -211,6 +211,18 @@ async fn a_late_finish_does_not_complete_an_expired_part() {
     store.stop().await;
 }
 
+/// **The key the entity rows file a handle's thing under**, the badge when it wears one:
+/// what the State's answer is compared with, now that no request path reads the rows.
+async fn stored_key(
+    conn: &mut sqlx::MySqlConnection,
+    handle: &EntityId,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
+        .bind(handle.as_str())
+        .fetch_optional(&mut *conn)
+        .await
+}
+
 /// The identity a handle answers to is served from the State: with the entity
 /// tables out of reach, a bot the State holds still answers its object id, and a
 /// handle nothing ever wore answers `None`.
@@ -235,7 +247,7 @@ async fn a_bots_identity_is_served_from_the_state_with_the_entity_tables_unreach
     ledger.seam().await.unwrap();
     let key = {
         let mut conn = pool.acquire().await.unwrap();
-        bot_key(&mut conn, &bot)
+        stored_key(&mut conn, &bot)
             .await
             .unwrap()
             .expect("the store knows the bot")
@@ -301,8 +313,8 @@ async fn a_folded_thing_keeps_its_own_identity_in_the_ledger() {
     let (folded_key, survivor_key) = {
         let mut conn = pool.acquire().await.unwrap();
         (
-            bot_key(&mut conn, &folded).await.unwrap().unwrap(),
-            bot_key(&mut conn, &survivor).await.unwrap().unwrap(),
+            stored_key(&mut conn, &folded).await.unwrap().unwrap(),
+            stored_key(&mut conn, &survivor).await.unwrap().unwrap(),
         )
     };
     assert_ne!(folded_key, survivor_key);

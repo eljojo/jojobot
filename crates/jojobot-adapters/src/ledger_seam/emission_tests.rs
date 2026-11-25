@@ -14,8 +14,14 @@ use crate::dolt::requests;
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::{Writer, sql};
 
-fn homer() -> ObjectId {
-    ObjectId("person:homer".into())
+/// The batches a store holds before a case writes: the import, and the supply reconcile
+/// that follows it.
+const OPENED: usize = 2;
+
+/// The thing a transaction creates beside its commit. The caller of the request, homer,
+/// is held by the claims State before any of it, as a bot of a booted store is.
+fn marge() -> ObjectId {
+    ObjectId("person:marge".into())
 }
 
 fn created() -> Vec<Event<ClaimEvent>> {
@@ -31,11 +37,11 @@ fn created() -> Vec<Event<ClaimEvent>> {
         written_at: Some(Timestamp::from_second(1_700_000_000).expect("a moment")),
         imported_source_time: None,
         payload: ClaimEvent::ObjectCreated {
-            object: homer(),
+            object: marge(),
             body: ObjectBody {
                 kind: KindId("person".into()),
                 parent: None,
-                name: "person:homer".into(),
+                name: "person:marge".into(),
                 source: "operator".into(),
                 aliases: Vec::new(),
                 boot: None,
@@ -60,7 +66,6 @@ async fn store_with_homer(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, sql::P
     let scratch = Scratch::new(name);
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = migrated_database(&server, "alpha").await.unwrap();
-    crate::testing::begin_fresh_log(&store).await;
     sqlx::query(
         "INSERT INTO entity (id, kind, name, source, boot, prose) \
          VALUES ('person:homer', 'person', 'Homer', 'fixture', 'on-demand', '')",
@@ -68,6 +73,9 @@ async fn store_with_homer(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, sql::P
     .execute(&store)
     .await
     .expect("the caller's entity");
+    // The import is the batch the database is opened with, and it puts the caller in the
+    // claims State, which resolves the identity a request is spent under.
+    crate::testing::legacy::import_claims_now(&store).await;
     let pool = sql::Pool::from(store.clone());
     (scratch, server, store, pool, Writer::default())
 }
@@ -103,17 +111,21 @@ async fn a_commit_seals_the_emitted_claims_with_the_requests_ledger_event() {
         .read_from(Position(0), 10)
         .await
         .unwrap();
-    // The first batch is the import the database was opened with.
-    assert_eq!(batches.len(), 2, "one batch for one transaction");
+    // The first batches are the ones the database was opened with.
+    assert_eq!(batches.len(), OPENED + 1, "one batch for one transaction");
     assert_eq!(
-        batches[1].members().len(),
+        batches[OPENED].members().len(),
         2,
         "the ledger member and the emitted claims event"
     );
-    assert_eq!(batches[1].range().last, Position(3));
+    assert_eq!(
+        batches[OPENED].range().last.0 - batches[OPENED - 1].range().last.0,
+        2,
+        "the two members follow the batch before them"
+    );
     let seam = writer.seam().expect("the seam opened with the first begin");
     assert!(
-        seam.read_claims(|state| state.object(&homer()).is_some()),
+        seam.read_claims(|state| state.object(&marge()).is_some()),
         "the claims State answers the object the commit emitted"
     );
     writer.drain().await;
@@ -145,8 +157,8 @@ async fn a_commit_with_no_request_id_seals_the_claims_alone() {
         .read_from(Position(0), 10)
         .await
         .unwrap();
-    assert_eq!(batches.len(), 2);
-    assert_eq!(batches[1].members().len(), 1);
+    assert_eq!(batches.len(), OPENED + 1);
+    assert_eq!(batches[OPENED].members().len(), 1);
     writer.drain().await;
     server.stop().await;
 }
@@ -184,9 +196,9 @@ async fn events_emitted_in_a_rolled_back_transaction_are_not_sealed_by_the_next(
         .read_from(Position(0), 10)
         .await
         .unwrap();
-    assert_eq!(batches.len(), 2);
+    assert_eq!(batches.len(), OPENED + 1);
     assert_eq!(
-        batches[1].members().len(),
+        batches[OPENED].members().len(),
         1,
         "the ledger member alone: the rolled-back claims are gone"
     );
