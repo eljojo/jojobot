@@ -58,7 +58,8 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
         .await
         .expect("the caller's kind lands in the table");
     // The seeder parses the handle it writes, so this process has to have seen the kind
-    // declared. The interner only grows, so this case cannot show the boot interning it.
+    // declared. The interner only grows, so this case cannot show the boot interning it:
+    // it shows the boot declares the caller's kind in the State and reads the row.
     kinds::intern_declared(["walrus"]);
     // **A thing of the caller's kind, stored before this process started.** The check
     // that opens the boot reads every stored row, and reading one parses its handle.

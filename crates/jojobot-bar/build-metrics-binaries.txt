@@ -204,7 +204,6 @@ test-trick_room
 test-trip_lock
 test-ui
 test-unit_kill_mode
-test-unseeded_boot_order
 test-unseeded_repair
 test-unseeded_surface
 test-upgrade_fixture

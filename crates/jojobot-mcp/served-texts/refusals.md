@@ -973,13 +973,13 @@ answer: {
 ### Memory refusal `KindsNeverLoaded`
 
 ```text
-reads: the kind set was never loaded, so no handle can be read: this store holds no kinds.
+reads: the kind set was never loaded, so a handle cannot be checked against it: this store holds no kinds.
 The repair is a boot that reaches the store, not a different handle — nothing about the one you sent is wrong
 answer: {
   "attempted": "",
   "candidates": [],
   "fix_by": "person",
-  "how_to_proceed": "Nothing was written: the kind set was never loaded, so no handle can be read: this store holds no kinds. The repair is a boot that reaches the store, not a different handle — nothing about the one you sent is wrong. The call is not what is wrong, and sending it again will not help: jojobot loaded no kinds when it started, and nothing a caller does re-reads them. This one needs the operator.",
+  "how_to_proceed": "Nothing was written: the kind set was never loaded, so a handle cannot be checked against it: this store holds no kinds. The repair is a boot that reaches the store, not a different handle — nothing about the one you sent is wrong. The call is not what is wrong, and sending it again will not help: jojobot loaded no kinds when it started, and nothing a caller does re-reads them. This one needs the operator.",
   "refusal_code": "KindsNeverLoaded",
   "status": "blocked",
   "wrote": false
@@ -1223,13 +1223,13 @@ answer: protocol error: bot:gamma owns 2 mailboxes, not one, so a rename cannot 
 ### Mailbox refusal `KindsNeverLoaded`
 
 ```text
-reads: the kind set was never loaded, so no handle can be read: this store holds no kinds.
+reads: the kind set was never loaded, so a handle cannot be checked against it: this store holds no kinds.
 The repair is a boot that reaches the store, not a different handle — nothing about the one you sent is wrong
 answer: {
   "attempted": "",
   "candidates": [],
   "fix_by": "person",
-  "how_to_proceed": "Nothing ran: the kind set was never loaded, so no handle can be read: this store holds no kinds. The repair is a boot that reaches the store, not a different handle — nothing about the one you sent is wrong. The call is not what is wrong, and sending it again will not help: jojobot loaded no kinds when it started, and nothing a caller does re-reads them. This one needs the operator.",
+  "how_to_proceed": "Nothing ran: the kind set was never loaded, so a handle cannot be checked against it: this store holds no kinds. The repair is a boot that reaches the store, not a different handle — nothing about the one you sent is wrong. The call is not what is wrong, and sending it again will not help: jojobot loaded no kinds when it started, and nothing a caller does re-reads them. This one needs the operator.",
   "refusal_code": "KindsNeverLoaded",
   "status": "blocked",
   "wrote": false
@@ -1403,12 +1403,12 @@ answer: {
 ### Session refusal `KindsNeverLoaded`
 
 ```text
-reads: the kind set was never loaded, so no handle can be read: this store holds no kinds.
+reads: the kind set was never loaded, so a handle cannot be checked against it: this store holds no kinds.
 The repair is a boot that reaches the store, not a different handle — nothing about the one you sent is wrong
 answer: {
   "attempted": "",
   "fix_by": "person",
-  "how_to_proceed": "Nothing was written: the kind set was never loaded, so no handle can be read: this store holds no kinds. The repair is a boot that reaches the store, not a different handle — nothing about the one you sent is wrong. The call is not what is wrong, and sending it again will not help: jojobot loaded no kinds when it started, and nothing a caller does re-reads them. This one needs the operator.",
+  "how_to_proceed": "Nothing was written: the kind set was never loaded, so a handle cannot be checked against it: this store holds no kinds. The repair is a boot that reaches the store, not a different handle — nothing about the one you sent is wrong. The call is not what is wrong, and sending it again will not help: jojobot loaded no kinds when it started, and nothing a caller does re-reads them. This one needs the operator.",
   "refusal_code": "KindsNeverLoaded",
   "status": "blocked",
   "wrote": false
