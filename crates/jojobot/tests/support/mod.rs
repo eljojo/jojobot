@@ -11,6 +11,7 @@
 #![allow(dead_code)]
 
 pub mod app_state;
+pub mod log_stack;
 pub mod ui_board;
 
 use std::collections::HashMap;

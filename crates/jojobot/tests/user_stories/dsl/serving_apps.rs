@@ -27,6 +27,26 @@ impl Story {
         bot: &str,
         apps: Vec<(&str, Vec<OperationSpec>)>,
     ) -> (Self, Vec<String>) {
+        Self::begin_serving_apps_over(bot, apps, false).await
+    }
+
+    /// [`begin_serving_an_app`](Story::begin_serving_an_app) with memory on the log, as
+    /// [`begin_on_the_log`](Story::begin_on_the_log) serves it.
+    pub async fn begin_serving_an_app_on_the_log(
+        bot: &str,
+        app: &str,
+        operations: Vec<OperationSpec>,
+    ) -> (Self, String) {
+        let (story, mut tokens) =
+            Self::begin_serving_apps_over(bot, vec![(app, operations)], true).await;
+        (story, tokens.remove(0))
+    }
+
+    async fn begin_serving_apps_over(
+        bot: &str,
+        apps: Vec<(&str, Vec<OperationSpec>)>,
+        on_log: bool,
+    ) -> (Self, Vec<String>) {
         let bare = bot
             .strip_prefix("bot:")
             .expect("a bot handle carries its kind prefix");
@@ -59,7 +79,7 @@ impl Story {
             );
             tokens.push(token);
         }
-        let story = Self::spawn_serving(
+        let story = Self::spawn_serving_over(
             bare,
             Self::wired(memory),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
@@ -71,6 +91,7 @@ impl Story {
             None,
             jojobot_mcp::orientation::skills::SKILLS,
             jojobot::app_api::Apps::new(principals),
+            on_log,
         )
         .await;
         story.stand_up_the_bot().await;

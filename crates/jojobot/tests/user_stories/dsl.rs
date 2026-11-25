@@ -454,6 +454,36 @@ impl Story {
         Self::serve_over_runs(bot, memory, runs).await
     }
 
+    /// **[`begin`](Story::begin), with memory on the log**: the reads, the writes and the
+    /// search of the story's server are one `LogHarness`'s, as the binary's will be, and the
+    /// fake only stands beside them for the mail and session decorators. A story written for
+    /// the fake that reads back through the log serves here too.
+    pub async fn begin_on_the_log(bot: &str) -> Self {
+        let runs = Arc::new(InMemorySessions::new());
+        let memory = Self::wired(InMemoryMemory::booted().with_run_bots(runs.clone()));
+        let mail = Arc::new(InMemoryMailboxes::knowing_any_owner());
+        let bare = bot
+            .strip_prefix("bot:")
+            .expect("a bot handle carries its kind prefix");
+        let story = Self::spawn_serving_over(
+            bare,
+            memory,
+            mail,
+            runs,
+            Timing {
+                clock: jojobot_domain::clock::Clock::default(),
+                quiet_after: Some(jiff::SignedDuration::ZERO),
+            },
+            None,
+            jojobot_mcp::orientation::skills::SKILLS,
+            Default::default(),
+            true,
+        )
+        .await;
+        story.stand_up_the_bot().await;
+        story
+    }
+
     /// **Serve a fresh jojobot over a list of skills other than the shipped one**,
     /// for the story that watches a scope no shipped skill has. Everything else
     /// is [`begin`](Story::begin)'s: the same stores, the same decorators, the
@@ -1025,6 +1055,31 @@ impl Story {
         skills: &'static [jojobot_mcp::orientation::skills::Skill],
         apps: Arc<jojobot::app_api::Apps>,
     ) -> Self {
+        Self::spawn_serving_over(
+            bot, store, mail_store, runs, timing, push, skills, apps, false,
+        )
+        .await
+    }
+
+    /// [`Story::spawn_serving`], with `on_log` saying where memory lives: `false` is the
+    /// in-memory fake behind the decorators, `true` is the log: the reads, the writes and the
+    /// search come from a [`LogStack`](crate::support::log_stack::LogStack), and the fake
+    /// stands beside them for the mail and session decorators until those leave it.
+    #[allow(clippy::too_many_arguments)]
+    async fn spawn_serving_over(
+        bot: &str,
+        store: Arc<dyn jojobot_domain::memory::Memory>,
+        mail_store: Arc<InMemoryMailboxes>,
+        runs: Arc<InMemorySessions>,
+        timing: Timing,
+        push: Option<(
+            Arc<dyn jojobot_domain::push::Notifier>,
+            jojobot_domain::push::Policy,
+        )>,
+        skills: &'static [jojobot_mcp::orientation::skills::Skill],
+        apps: Arc<jojobot::app_api::Apps>,
+        on_log: bool,
+    ) -> Self {
         let Timing { clock, quiet_after } = timing;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1078,21 +1133,45 @@ impl Story {
         // must be filled as a real restart fills it. Run before anything serves,
         // as the binary does.
         let seed_memory: Arc<dyn jojobot_domain::memory::Memory> = indexed_for_seed.memory();
-        let registry = jojobot::wiring::run_startup_passes(
-            &sessions_mentioned,
-            &jojobot_domain::log::claims::Writes::over(seed_memory.clone()),
-            &jojobot_domain::memory::testing::reads_of(seed_memory.as_ref()),
-            &boxes_for_seed,
-            &clock,
-        )
-        .await;
+        let on_the_log = if on_log {
+            Some(
+                crate::support::log_stack::LogStack::boot(
+                    clock,
+                    &sessions_mentioned,
+                    &boxes_for_seed,
+                )
+                .await,
+            )
+        } else {
+            None
+        };
+        let (seed_writes, seed_reads) = match &on_the_log {
+            Some(stack) => (stack.harness.writes.clone(), stack.harness.reads.clone()),
+            None => (
+                jojobot_domain::log::claims::Writes::over(seed_memory.clone()),
+                jojobot_domain::memory::testing::reads_of(seed_memory.as_ref()),
+            ),
+        };
+        let registry = match &on_the_log {
+            Some(stack) => stack.registry.clone(),
+            None => {
+                jojobot::wiring::run_startup_passes(
+                    &sessions_mentioned,
+                    &seed_writes,
+                    &seed_reads,
+                    &boxes_for_seed,
+                    &clock,
+                )
+                .await
+            }
+        };
         // **The binary sends the release notes after its listener is open, in a
         // task of its own.** A story is deterministic, so it sends them here and
         // waits, which leaves every box as a started binary leaves it a moment
         // later.
         jojobot_mcp::release_notes::send_unsent_notes(
-            &jojobot_domain::log::claims::Writes::over(seed_memory.clone()),
-            &jojobot_domain::memory::testing::reads_of(seed_memory.as_ref()),
+            &seed_writes,
+            &seed_reads,
             &boxes_for_seed,
             &clock,
         )
@@ -1131,10 +1210,19 @@ impl Story {
             issuer: Some(crate::support::ISS.to_string()),
             validator: None,
             metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
-            reads: jojobot_domain::memory::testing::reads_of(indexed.memory().as_ref()),
+            reads: match &on_the_log {
+                Some(stack) => stack.harness.reads.clone(),
+                None => jojobot_domain::memory::testing::reads_of(indexed.memory().as_ref()),
+            },
             memory: indexed.memory(),
-            writes: jojobot_domain::log::claims::Writes::over(indexed.memory()),
-            search,
+            writes: match &on_the_log {
+                Some(stack) => stack.harness.writes.clone(),
+                None => jojobot_domain::log::claims::Writes::over(indexed.memory()),
+            },
+            search: match &on_the_log {
+                Some(stack) => stack.search.clone(),
+                None => search,
+            },
             mailboxes: boxes,
             sessions: sessions_mentioned,
             teachings: Arc::new(
@@ -1496,6 +1584,14 @@ impl Story {
     /// stories begin with: [`begin`](Story::begin), then [`session`](Story::session).
     pub async fn begin_with_session(bot: &str) -> (Self, Session) {
         let story = Self::begin(bot).await;
+        let session = story.session().await;
+        (story, session)
+    }
+
+    /// [`begin_with_session`](Story::begin_with_session) over
+    /// [`begin_on_the_log`](Story::begin_on_the_log).
+    pub async fn begin_with_session_on_the_log(bot: &str) -> (Self, Session) {
+        let story = Self::begin_on_the_log(bot).await;
         let session = story.session().await;
         (story, session)
     }
