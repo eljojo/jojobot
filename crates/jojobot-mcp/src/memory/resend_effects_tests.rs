@@ -8,34 +8,15 @@ use super::testing::*;
 use super::update_fact::UpdateFactArgs;
 use super::*;
 use crate::harness::*;
-use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::request::testing::InMemoryRequests;
 use rmcp::handler::server::wrapper::Parameters;
-use std::sync::Arc;
 
-/// A handler whose store takes the claim write and refuses every edit from the
-/// `edits_fail_from`th on,
-/// so the stored due moment cannot be taken off.
-fn clear_refusing(
-    memory: Arc<InMemoryMemory>,
-    ledger: &Arc<InMemoryRequests>,
-    edits_fail_from: usize,
-) -> Jojobot {
-    Jojobot::new(
-        Arc::new(FailsOnCapture {
-            inner: memory,
-            fails_from: usize::MAX,
-            seen: Default::default(),
-            edits_fail_from,
-            edits_seen: Default::default(),
-        }),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    )
-    .with_requests(ledger.clone())
+/// A handler whose store takes the write and refuses every commit from the
+/// `commits_fail_from`th on, so the stored due moment cannot be taken off. A write that ends
+/// what was owed commits three times: the write, the working-on of the session, and the
+/// removal of the due moment, so the third is the one a case refuses.
+fn clear_refusing(world: &Served, commits_fail_from: usize) -> Jojobot {
+    handler_on(&world.over(FailsFromCommit::wrapping(commits_fail_from)))
+        .with_requests(world.requests())
 }
 
 /// A call sent the way the dispatch sends one that carries a `request_id`.
@@ -109,9 +90,8 @@ async fn owned_work_with_a_due_moment(jojobot: &Jojobot) -> String {
 /// at the work once the resend has finished it.**
 #[tokio::test]
 async fn an_edit_that_ended_what_was_owed_fills_working_on_when_the_resend_finishes_it() {
-    let ledger = InMemoryRequests::new();
-    let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
-    let healthy = handler_over(memory.clone()).with_requests(ledger.clone());
+    let (healthy, world) = handler_staged();
+    let healthy = healthy.with_requests(world.requests());
     let address = owned_work_with_a_due_moment(&healthy).await;
 
     let edit = || UpdateFactArgs {
@@ -127,7 +107,7 @@ async fn an_edit_that_ended_what_was_owed_fills_working_on_when_the_resend_finis
         ),
         ..update_args(&address)
     };
-    let refusing = clear_refusing(memory.clone(), &ledger, 2);
+    let refusing = clear_refusing(&world, 3);
     let cut = json_of(
         &sent_under_an_id(&refusing, "update_fact", "start-and-end", || {
             refusing.update_fact(Parameters(edit()))
@@ -159,9 +139,8 @@ async fn an_edit_that_ended_what_was_owed_fills_working_on_when_the_resend_finis
 /// bot at the work once the resend has finished it.**
 #[tokio::test]
 async fn a_capture_that_ended_what_was_owed_fills_working_on_when_the_resend_finishes_it() {
-    let ledger = InMemoryRequests::new();
-    let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
-    let healthy = handler_over(memory.clone()).with_requests(ledger.clone());
+    let (healthy, world) = handler_staged();
+    let healthy = healthy.with_requests(world.requests());
     owned_work_with_a_due_moment(&healthy).await;
 
     let capture = || CaptureArgs {
@@ -178,7 +157,7 @@ async fn a_capture_that_ended_what_was_owed_fills_working_on_when_the_resend_fin
         ),
         ..capture_args("work:phi", "started, and nothing is owed")
     };
-    let refusing = clear_refusing(memory.clone(), &ledger, 1);
+    let refusing = clear_refusing(&world, 3);
     let cut = json_of(
         &sent_under_an_id(&refusing, "capture", "start-and-end", || {
             refusing.capture(Parameters(capture()))
