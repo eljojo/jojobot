@@ -982,6 +982,7 @@ mod tests {
     #[tokio::test]
     async fn a_journal_whose_entry_fails_says_it_cannot_tell() {
         let store = Arc::new(RefusingAppend(InMemorySessions::new()));
+        let served = crate::harness::Served::bare();
         let jojobot = Jojobot::new(
             Arc::new(crate::memory::testing::InMemoryMemory::booted()),
             Arc::new(crate::memory::testing::SpySearch::default()),
@@ -989,7 +990,9 @@ mod tests {
             store.clone(),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
-        );
+        )
+        .with_reads(served.reads)
+        .with_writes(served.writes);
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -1110,6 +1113,7 @@ mod tests {
     #[tokio::test]
     async fn a_journal_whose_focus_fails_says_the_entry_landed() {
         let store = Arc::new(RefusingFocus(InMemorySessions::new()));
+        let served = crate::harness::Served::bare();
         let jojobot = Jojobot::new(
             Arc::new(crate::memory::testing::InMemoryMemory::booted()),
             Arc::new(crate::memory::testing::SpySearch::default()),
@@ -1117,7 +1121,9 @@ mod tests {
             store.clone(),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
-        );
+        )
+        .with_reads(served.reads)
+        .with_writes(served.writes);
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 

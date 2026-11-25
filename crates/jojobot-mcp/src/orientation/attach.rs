@@ -2010,13 +2010,15 @@ mod tests {
             "the boot wrote no card, so the rebuild has nothing to recover: {board:?}"
         );
         let restarted = Jojobot::new(
-            client.memory.clone(),
+            Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted()),
             Arc::new(SpySearch::default()),
             client.mailboxes.clone(),
             client.sessions.clone(),
             client.teachings.clone(),
             rebuilt,
-        );
+        )
+        .with_reads(client.served.reads.clone())
+        .with_writes(client.served.writes.clone());
         let body = blocked(
             &restarted
                 .start_here(Parameters(OrientArgs {

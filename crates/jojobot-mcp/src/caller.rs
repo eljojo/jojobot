@@ -1688,13 +1688,15 @@ mod tests {
             // single-connection race test uses.
             let racing_ports = |ports: &NoAffinity| {
                 Jojobot::new(
-                    ports.memory.clone(),
+                    Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted()),
                     Arc::new(SpySearch::default()),
                     ports.mailboxes.clone(),
                     Arc::new(Yielding(ports.sessions.clone())),
                     Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
                     ports.registry.clone(),
                 )
+                .with_reads(ports.served.reads.clone())
+                .with_writes(ports.served.writes.clone())
             };
             let write = |entry: &'static str| {
                 let jojobot = racing_ports(&client);

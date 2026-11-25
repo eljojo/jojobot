@@ -1276,9 +1276,9 @@ mod tests {
     /// handed a choice.** The code is not spent either way.
     #[tokio::test]
     async fn a_coded_boot_names_an_unavailable_session_store() {
-        let memory = Arc::new(InMemoryMemory::seeded());
+        let served = crate::harness::Served::bare();
         let jojobot = Jojobot::new(
-            memory,
+            Arc::new(InMemoryMemory::seeded()),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(UnreachableRuns(
@@ -1286,7 +1286,9 @@ mod tests {
             )),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),
-        );
+        )
+        .with_reads(served.reads)
+        .with_writes(served.writes);
         crate::mailboxes::testing::name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
         let (handle, code) = asked(&jojobot).await;

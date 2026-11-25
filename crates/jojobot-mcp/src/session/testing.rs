@@ -151,7 +151,7 @@ pub(crate) fn connection_sharing(
 /// handle across calls, which is the shape no real client has, and that is
 /// the gap this whole class of bug shipped through.
 pub(crate) struct NoAffinity {
-    pub(crate) memory: Arc<InMemoryMemory>,
+    pub(crate) served: crate::harness::Served,
     pub(crate) sessions: Arc<InMemorySessions>,
     pub(crate) mailboxes: Arc<InMemoryMailboxes>,
     pub(crate) teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
@@ -223,20 +223,23 @@ pub(crate) struct RefusingClose {
 
 /// A handler over a store whose close refuses, and the handle a boot as
 /// `gamma` hands back — the fixture both wrap-retry specs start from.
-pub(crate) async fn refusing_close() -> (Jojobot, Arc<RefusingClose>, Arc<InMemoryMemory>, String) {
+pub(crate) async fn refusing_close() -> (Jojobot, Arc<RefusingClose>, crate::harness::Served, String)
+{
     let store = Arc::new(RefusingClose::new());
-    let memory = Arc::new(InMemoryMemory::booted());
+    let served = crate::harness::Served::bare();
     let jojobot = Jojobot::new(
-        memory.clone(),
+        Arc::new(InMemoryMemory::booted()),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         store.clone(),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
-    );
+    )
+    .with_reads(served.reads.clone())
+    .with_writes(served.writes.clone());
     make_bot(&jojobot, "gamma").await;
     let sid = booted(&jojobot, "gamma").await;
-    (jojobot, store, memory, sid)
+    (jojobot, store, served, sid)
 }
 
 /// [`refusing_close`] with the sessions port wrapped in the mention wrapper, as
@@ -245,24 +248,30 @@ pub(crate) async fn refusing_close() -> (Jojobot, Arc<RefusingClose>, Arc<InMemo
 /// from what was sent. The store handle is the bare one beneath, to read what is
 /// stored and to let the close through.
 pub(crate) async fn refusing_close_mentioned()
--> (Jojobot, Arc<RefusingClose>, Arc<InMemoryMemory>, String) {
+-> (Jojobot, Arc<RefusingClose>, crate::harness::Served, String) {
     let store = Arc::new(RefusingClose::new());
-    let memory = Arc::new(InMemoryMemory::booted());
+    let served = crate::harness::Served::bare();
+    // The wrapper's own lookup stays on the fake: the case names a handle that exists
+    // nowhere, so an empty store answers it as the served world does.
+    // TEMPORARY(9.3.5) `q-935-s6-migrate-mcp`: the wrapper takes a `Memory` until the
+    // domain's session mention reads through the handles.
     let mentioned = Arc::new(jojobot_domain::session::mention::Mentioning::new(
         store.clone(),
-        memory.clone(),
+        Arc::new(InMemoryMemory::booted()),
     ));
     let jojobot = Jojobot::new(
-        memory.clone(),
+        Arc::new(InMemoryMemory::booted()),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         mentioned,
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
-    );
+    )
+    .with_reads(served.reads.clone())
+    .with_writes(served.writes.clone());
     make_bot(&jojobot, "gamma").await;
     let sid = booted(&jojobot, "gamma").await;
-    (jojobot, store, memory, sid)
+    (jojobot, store, served, sid)
 }
 
 /// **A session store whose `set_focus` fails while `append` works** — the
@@ -625,6 +634,7 @@ pub(crate) struct Yielding(pub(crate) Arc<InMemorySessions>);
 
 /// A handler whose session store yields at every call — see [`Yielding`].
 pub(crate) fn racing(store: Arc<InMemorySessions>) -> Jojobot {
+    let served = crate::harness::Served::bare();
     Jojobot::new(
         Arc::new(InMemoryMemory::booted()),
         Arc::new(SpySearch::default()),
@@ -633,6 +643,8 @@ pub(crate) fn racing(store: Arc<InMemorySessions>) -> Jojobot {
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
     )
+    .with_reads(served.reads)
+    .with_writes(served.writes)
 }
 
 /// `SessionState::Abandoned`, spelled once so the assertion above reads.
@@ -643,7 +655,7 @@ pub(crate) fn mailbox_state_abandoned() -> SessionState {
 impl NoAffinity {
     pub(crate) fn new() -> Self {
         NoAffinity {
-            memory: Arc::new(InMemoryMemory::booted()),
+            served: crate::harness::Served::bare(),
             sessions: Arc::new(InMemorySessions::new()),
             mailboxes: Arc::new(InMemoryMailboxes::knowing_any_owner()),
             teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
@@ -654,7 +666,7 @@ impl NoAffinity {
     /// One tool call, on a connection that has never seen another.
     pub(crate) fn call(&self) -> Jojobot {
         Jojobot::new(
-            self.memory.clone(),
+            Arc::new(InMemoryMemory::booted()),
             Arc::new(SpySearch::default()),
             self.mailboxes.clone(),
             self.sessions.clone(),
@@ -663,6 +675,8 @@ impl NoAffinity {
             // an address across connections or it is nothing.
             self.registry.clone(),
         )
+        .with_reads(self.served.reads.clone())
+        .with_writes(self.served.writes.clone())
     }
 }
 
