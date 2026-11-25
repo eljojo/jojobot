@@ -31,6 +31,14 @@ pub type ReadGate = Arc<dyn Fn() -> Result<(), MemoryError> + Send + Sync>;
 #[cfg(feature = "testing")]
 type ReadFault = Arc<dyn Fn(&'static str) -> Result<(), MemoryError> + Send + Sync>;
 
+/// What a case runs once a read of that name has answered, before the caller sees the answer.
+#[cfg(feature = "testing")]
+type AfterRead = Arc<
+    dyn Fn(&'static str) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+        + Send
+        + Sync,
+>;
+
 /// **What a read of a role asks beside the gate**: whether the State still lacks the
 /// renewals the heartbeat home holds, and the load that lays them over it. Only a
 /// read of a role, or of roles by kind, asks it; every other read ignores it.
@@ -65,6 +73,12 @@ pub struct Reads {
     /// neither the field nor the check.
     #[cfg(feature = "testing")]
     fault: Option<ReadFault>,
+    /// **Work a case runs between a read and what follows it**, asked once a read of
+    /// that name has answered. A write made there lands after the State the answer was
+    /// read from, which is how a second session moves a claim between a verb's read of
+    /// it and the write that carries the edit. Compiled with the `testing` feature alone.
+    #[cfg(feature = "testing")]
+    after_read: Option<AfterRead>,
 }
 
 impl Reads {
@@ -75,6 +89,8 @@ impl Reads {
             leases: None,
             #[cfg(feature = "testing")]
             fault: None,
+            #[cfg(feature = "testing")]
+            after_read: None,
         }
     }
 
@@ -87,6 +103,29 @@ impl Reads {
     ) -> Reads {
         self.fault = Some(Arc::new(fault));
         self
+    }
+
+    /// **Run work after a read answers**: `after` is handed the name of the read
+    /// (`recall` or `claim_history`) once its answer is read from
+    /// the State, and awaited before the answer is returned. The answer is the one the
+    /// State held when it was read, whatever `after` writes.
+    #[cfg(feature = "testing")]
+    pub fn with_after_read<F, Fut>(mut self, after: F) -> Reads
+    where
+        F: Fn(&'static str) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        self.after_read = Some(Arc::new(move |read| Box::pin(after(read))));
+        self
+    }
+
+    /// Run the work a case set after a read of this name, when it set any.
+    #[inline]
+    async fn followed(&self, _read: &'static str) {
+        #[cfg(feature = "testing")]
+        if let Some(after) = &self.after_read {
+            after(_read).await;
+        }
     }
 
     /// The injected fault of a read of this name, when a case set one.
@@ -452,13 +491,15 @@ impl Reads {
     /// **The claims on a thing, as a reader is served them.**
     pub async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         self.leased(subject).await?;
-        self.served(subject, |state, object, declared| {
+        let answered = self.served(subject, |state, object, declared| {
             let facts = state
                 .document_scan(object, declared)
                 .ok_or_else(|| declined(subject))?
                 .facts;
             rendered_facts(state, facts)
-        })
+        });
+        self.followed("recall").await;
+        answered
     }
 
     /// **A thing's document, as a reader is served it.** `None` for a spelling that is
@@ -745,7 +786,7 @@ impl Reads {
         address: &FactAddress,
     ) -> Result<Vec<ClaimWrite>, MemoryError> {
         self.leased(&address.home).await?;
-        self.at(|state| {
+        let answered = self.at(|state| {
             let mut chain = stored_chain_in(state, address)?;
             let texts: Vec<&str> = chain
                 .iter()
@@ -756,7 +797,9 @@ impl Reads {
                 mention::render_claim_write(&known.kinds, write, &known);
             }
             Ok(chain)
-        })?
+        });
+        self.followed("claim_history").await;
+        answered?
     }
 
     /// **Every wording of one claim, as stored**: the marks a mention is kept as are not

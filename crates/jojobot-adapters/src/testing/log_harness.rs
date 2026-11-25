@@ -278,6 +278,72 @@ mod tests {
         );
     }
 
+    /// **A write made after a read answers lands after the answer.** The hook of a read
+    /// runs once the answer is read from the State and before the caller has it, so a
+    /// second session's edit falls between a verb's read of a claim and the write that
+    /// carries its edit: the answer is the claim as read, and the next read is the claim
+    /// as moved.
+    #[tokio::test]
+    async fn a_write_after_a_read_lands_after_the_answer_it_followed() {
+        use jojobot_domain::memory::FactPatch;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let harness = LogHarness::boot(&Provisions::default(), &[]).await;
+        let homer = EntityId("person:homer".into());
+        harness
+            .writes
+            .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
+            .await
+            .expect("the entity is added")
+            .written()
+            .expect("the entity is not blocked");
+        let address = harness
+            .writes
+            .capture(NewFact::about(
+                homer.clone(),
+                "likes donuts",
+                jiff::civil::date(2026, 11, 25),
+            ))
+            .await
+            .expect("the claim is captured")
+            .written()
+            .expect("the claim is not blocked")
+            .address();
+
+        let armed = Arc::new(AtomicBool::new(true));
+        let moving = harness.writes.clone();
+        let (at, by) = (address.clone(), EntityId("bot:sigma".into()));
+        let reads = harness.reads.clone().with_after_read(move |read| {
+            let (moving, at, by, armed) = (moving.clone(), at.clone(), by.clone(), armed.clone());
+            async move {
+                if read == "recall" && armed.swap(false, Ordering::SeqCst) {
+                    moving
+                        .update_fact(
+                            &at,
+                            FactPatch {
+                                content: Some("likes pretzels".into()),
+                                ..Default::default()
+                            },
+                            &by,
+                        )
+                        .await
+                        .expect("the claim moves");
+                }
+            }
+        });
+
+        let read = reads.recall(&homer).await.expect("the read answers");
+        assert_eq!(
+            read[0].content, "likes donuts",
+            "the answer is the claim as it was read"
+        );
+        let again = reads.recall(&homer).await.expect("the read answers");
+        assert_eq!(
+            again[0].content, "likes pretzels",
+            "the next read holds the write the hook made"
+        );
+    }
+
     /// **A thing written through the harness is found by the index it builds.** The write
     /// verbs publish what they touched into the writer the index subscribes to, so the
     /// index reads the thing again without a refresh of its own.
