@@ -8,9 +8,7 @@ use super::testing::*;
 use super::update_fact::UpdateFactArgs;
 use super::*;
 use crate::harness::*;
-use jojobot_domain::request::testing::InMemoryRequests;
 use rmcp::handler::server::wrapper::Parameters;
-use std::sync::Arc;
 
 /// **The word the claim part of an archive by defrag stores is pinned to its
 /// spelling.** A request part lives 72 hours, so a part written before a change
@@ -38,20 +36,22 @@ fn the_word_a_claim_part_stores_for_the_mark_is_marks_reviewed() {
 }
 
 /// A handler over `world`, keeping the ids it is sent in `ledger`.
-fn healthy(world: Served, ledger: &Arc<InMemoryRequests>) -> Jojobot {
-    handler_on(&world).with_requests(ledger.clone())
+fn healthy(world: Served) -> Jojobot {
+    let ledger = world.requests();
+    handler_on(&world).with_requests(ledger)
 }
 
 /// **A handler whose store refuses every claim write from the second edit on**:
 /// the archive is the first edit and lands, and the mark that follows is refused.
-fn mark_refusing(world: Served, ledger: &Arc<InMemoryRequests>) -> Jojobot {
-    handler_on(&world.over(FailsFromCommit::wrapping(2))).with_requests(ledger.clone())
+fn mark_refusing(world: Served) -> Jojobot {
+    let ledger = world.requests();
+    handler_on(&world.over(FailsFromCommit::wrapping(2))).with_requests(ledger)
 }
 
 /// A thread holding one claim, and that claim's address, in a store whose writes
 /// are kept in `ledger`.
-async fn a_thread_with_a_claim(world: &Served, ledger: &Arc<InMemoryRequests>) -> String {
-    let writer = healthy(world.clone(), ledger);
+async fn a_thread_with_a_claim(world: &Served) -> String {
+    let writer = healthy(world.clone());
     make_bot(&writer, "defrag").await;
     ensure(&writer, "thread:alpha").await;
     let landed = capture_ok(
@@ -141,10 +141,9 @@ async fn the_queue_of(jojobot: &Jojobot, subject: &str) -> Vec<String> {
 /// thing leaves the queue. Paired with a refused mark in the next case.
 #[tokio::test]
 async fn an_archive_by_defrag_marks_the_thing_and_the_receipt_says_so() {
-    let ledger = InMemoryRequests::new();
     let memory = Served::plain();
-    let address = a_thread_with_a_claim(&memory, &ledger).await;
-    let jojobot = healthy(memory.clone(), &ledger);
+    let address = a_thread_with_a_claim(&memory).await;
+    let jojobot = healthy(memory.clone());
     assert!(
         the_queue(&jojobot)
             .await
@@ -172,10 +171,9 @@ async fn an_archive_by_defrag_marks_the_thing_and_the_receipt_says_so() {
 /// receipt does not say reviewed.
 #[tokio::test]
 async fn a_refused_mark_leaves_the_archive_landed_and_the_receipt_names_it() {
-    let ledger = InMemoryRequests::new();
     let memory = Served::plain();
-    let address = a_thread_with_a_claim(&memory, &ledger).await;
-    let refusing = mark_refusing(memory.clone(), &ledger);
+    let address = a_thread_with_a_claim(&memory).await;
+    let refusing = mark_refusing(memory.clone());
 
     let answered = json_of(
         &defrag_archives(&refusing, &address, None)
@@ -191,7 +189,7 @@ async fn a_refused_mark_leaves_the_archive_landed_and_the_receipt_names_it() {
     assert!(note.contains("`update_entity`"), "{note}");
     assert!(note.contains("reviewed: true"), "{note}");
 
-    let reading = healthy(memory.clone(), &ledger);
+    let reading = healthy(memory.clone());
     assert!(
         the_queue(&reading)
             .await
@@ -219,11 +217,10 @@ async fn a_refused_mark_leaves_the_archive_landed_and_the_receipt_names_it() {
 /// back, marks the thing and does not archive the claim a second time.
 #[tokio::test]
 async fn a_resend_under_the_same_id_makes_the_mark_once() {
-    let ledger = InMemoryRequests::new();
     let memory = Served::plain();
-    let address = a_thread_with_a_claim(&memory, &ledger).await;
-    let refusing =
-        handler_on(&memory.over(FailsPart::stopping("review_mark"))).with_requests(ledger.clone());
+    let address = a_thread_with_a_claim(&memory).await;
+    let refusing = handler_on(&memory.over(FailsPart::stopping("review_mark")))
+        .with_requests(memory.requests());
 
     let first = json_of(
         &defrag_archives(&refusing, &address, Some("archive-1"))
@@ -238,7 +235,7 @@ async fn a_resend_under_the_same_id_makes_the_mark_once() {
         "{first}"
     );
 
-    let back = healthy(memory.clone(), &ledger);
+    let back = healthy(memory.clone());
     let resent = json_of(
         &defrag_archives(&back, &address, Some("archive-1"))
             .await
@@ -269,10 +266,9 @@ async fn a_resend_under_the_same_id_makes_the_mark_once() {
 /// failure rather than a hang.
 #[tokio::test]
 async fn an_archive_under_an_id_on_a_thing_already_marked_answers_and_marks_once() {
-    let ledger = InMemoryRequests::new();
     let memory = Served::plain();
-    let address = a_thread_with_a_claim(&memory, &ledger).await;
-    let jojobot = healthy(memory.clone(), &ledger);
+    let address = a_thread_with_a_claim(&memory).await;
+    let jojobot = healthy(memory.clone());
     let marked = json_of(
         &jojobot
             .update_entity(Parameters(super::update_entity::UpdateEntityArgs {
@@ -334,9 +330,8 @@ async fn an_archive_under_an_id_on_a_thing_already_marked_answers_and_marks_once
 /// finished, and the resend under the same id makes the mark once.
 #[tokio::test]
 async fn a_resend_makes_the_mark_of_an_archive_that_also_moved_a_section() {
-    let ledger = InMemoryRequests::new();
     let memory = Served::plain();
-    let writer = healthy(memory.clone(), &ledger);
+    let writer = healthy(memory.clone());
     make_bot(&writer, "defrag").await;
     ensure(&writer, "document:alpha").await;
     let put = json_of(
@@ -378,7 +373,7 @@ async fn a_resend_makes_the_mark_of_an_archive_that_also_moved_a_section() {
     };
     let (one, three) = (address_of_heading("# One"), address_of_heading("# Three"));
 
-    let refusing = mark_refusing(memory.clone(), &ledger);
+    let refusing = mark_refusing(memory.clone());
     let first = json_of(
         &defrag_archives_after(&refusing, &one, Some("archive-moved"), Some(&three))
             .await
@@ -386,7 +381,7 @@ async fn a_resend_makes_the_mark_of_an_archive_that_also_moved_a_section() {
     );
     assert_eq!(first["fix_by"], "retry", "{first}");
 
-    let back = healthy(memory.clone(), &ledger);
+    let back = healthy(memory.clone());
     let resent = json_of(
         &defrag_archives_after(&back, &one, Some("archive-moved"), Some(&three))
             .await
@@ -406,11 +401,10 @@ async fn a_resend_makes_the_mark_of_an_archive_that_also_moved_a_section() {
 /// `a_resend_under_the_same_id_makes_the_mark_once`.
 #[tokio::test]
 async fn a_mark_refused_by_a_rule_is_told_to_change_and_the_resend_meets_it_again() {
-    let ledger = InMemoryRequests::new();
     let memory = Served::plain();
-    let address = a_thread_with_a_claim(&memory, &ledger).await;
+    let address = a_thread_with_a_claim(&memory).await;
     let jojobot = handler_on(&memory.over(FailsPart::refusing("review_mark", "the rule says no")))
-        .with_requests(ledger.clone());
+        .with_requests(memory.requests());
 
     for send in 0..2 {
         let told = json_of(
@@ -422,7 +416,7 @@ async fn a_mark_refused_by_a_rule_is_told_to_change_and_the_resend_meets_it_agai
         assert!(told.to_string().contains("the rule says no"), "{told}");
     }
     // The positive the negative rests on: the archive landed.
-    let reading = healthy(memory.clone(), &ledger);
+    let reading = healthy(memory.clone());
     let held = json_of(
         &reading
             .recall(Parameters(RecallArgs {
@@ -446,14 +440,13 @@ async fn a_mark_refused_by_a_rule_is_told_to_change_and_the_resend_meets_it_agai
 /// request leaves the queue.
 #[tokio::test]
 async fn an_archive_by_defrag_of_a_note_on_a_request_finishes_and_marks_it() {
-    let ledger = InMemoryRequests::new();
     let memory = Served::plain();
-    let writer = healthy(memory.clone(), &ledger);
+    let writer = healthy(memory.clone());
     make_bot(&writer, "defrag").await;
     ensure(&writer, "bot-request:theta").await;
     let landed = capture_ok(&writer, capture_args("bot-request:theta", "a note")).await;
     let address = address_of(&landed);
-    let jojobot = healthy(memory.clone(), &ledger);
+    let jojobot = healthy(memory.clone());
     assert!(
         the_queue_of(&jojobot, "bot-request:theta")
             .await
@@ -486,9 +479,8 @@ async fn an_archive_by_defrag_of_a_note_on_a_request_finishes_and_marks_it() {
 /// bound, and the request leaves the queue.
 #[tokio::test]
 async fn an_archive_by_defrag_that_adds_a_list_item_to_a_request_finishes_and_marks_it() {
-    let ledger = InMemoryRequests::new();
     let memory = Served::plain();
-    let writer = healthy(memory.clone(), &ledger);
+    let writer = healthy(memory.clone());
     make_bot(&writer, "defrag").await;
     ensure(&writer, "bot-request:theta").await;
     // A list key of its own, declared on no kind: any thing may carry it.
@@ -515,7 +507,7 @@ async fn an_archive_by_defrag_that_adds_a_list_item_to_a_request_finishes_and_ma
     assert_ne!(declared["status"], "blocked", "{declared}");
     let landed = capture_ok(&writer, capture_args("bot-request:theta", "a note")).await;
     let address = address_of(&landed);
-    let jojobot = healthy(memory.clone(), &ledger);
+    let jojobot = healthy(memory.clone());
 
     let sid = as_bot(&jojobot, "defrag");
     let args = UpdateFactArgs {
