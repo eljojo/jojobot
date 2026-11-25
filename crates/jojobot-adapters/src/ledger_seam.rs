@@ -77,6 +77,8 @@ mod logstore_tests;
 mod mention_step_tests;
 #[cfg(test)]
 mod second_claim_tests;
+#[cfg(test)]
+mod supplied_edit_tests;
 
 #[cfg(test)]
 mod rows_submit_tests;

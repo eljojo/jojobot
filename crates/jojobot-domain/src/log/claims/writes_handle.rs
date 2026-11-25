@@ -19,7 +19,8 @@ use super::after_append::{AfterAppend, CallOutcome, Finished, Landed, touched_by
 use super::capture_write::{Lent, StateView, admit_fact, jobless_actor, jobless_job};
 use super::entity_write::{
     ArchiveRequest, EntityRefusal, ProseRequest, entity_named, is_supplied_handle,
-    prepare_add_entity, prepare_archive, prepare_restore, prepare_set_prose, prepare_update_entity,
+    prepare_add_entity, prepare_archive, prepare_overlay_edit, prepare_restore, prepare_set_prose,
+    prepare_update_entity,
 };
 use super::import::live;
 use super::lease_home::{LeaseHome, after_append, renew_in_place, renewal_moment};
@@ -863,10 +864,18 @@ impl Writes {
         let call = log.entered("update_entity").await?;
         memory::validate_write_subject_in(&log.kinds()?, handle)?;
         // A record the build supplies is edited as one claim's settings (rule 508),
-        // which is a claim write.
-        // TEMPORARY(9.3.5): goes with the claims verbs, which the edit's claim needs.
-        if log.read(|state| is_supplied_handle(state, handle.as_str()))? {
-            return self.memory()?.update_entity(handle, patch).await;
+        // which is a claim write decided over the State.
+        if let Some(done) = self.overlay_write(log, handle, &patch, None).await? {
+            return Ok(match done {
+                Guarded::Written((entity, _)) => Guarded::Written(entity),
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => Guarded::Blocked {
+                    attempted,
+                    candidates,
+                },
+            });
         }
         let at = log.clock.now();
         let session = patch.session.clone();
@@ -921,7 +930,6 @@ impl Writes {
     /// committed as one append.** The claim is decided over the State the edit staged; a
     /// block of either writes neither. An edit of a record the build supplies is a claim
     /// write of its own and goes to the `Memory` port.
-    // TEMPORARY(9.3.5): the supplied record's edit joins this batch when the overlay moves.
     async fn update_entity_with_claim_in(
         &self,
         handle: &EntityId,
@@ -946,11 +954,25 @@ impl Writes {
                 )));
             }
             memory::validate_new_fact_in(&kinds, &claim)?;
-            if log.read(|state| is_supplied_handle(state, handle.as_str()))? {
-                return self
-                    .memory()?
-                    .update_entity_with_claim(handle, patch, claim)
-                    .await;
+            if let Some(done) = self
+                .overlay_write(log, handle, &patch, Some(claim.clone()))
+                .await?
+            {
+                return Ok(match done {
+                    Guarded::Written((entity, Some(fact))) => Guarded::Written((entity, fact)),
+                    Guarded::Written((_, None)) => {
+                        return Err(MemoryError::Store(
+                            "the claim of a supplied edit was not written".to_string(),
+                        ));
+                    }
+                    Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    } => Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    },
+                });
             }
             let (claim, known) = match Box::pin(mention::prepare_fact(log, claim)).await? {
                 Guarded::Written(prepared) => prepared,
@@ -1567,13 +1589,94 @@ impl Writes {
     /// **A claim captured, decided over the claims State and committed as one append
     /// through the log port.** A call that carries no job is decided under the job of
     /// its claim.
+    /// **An edit of a record the build supplies, decided over the State.** `None` when the
+    /// handle is no supplied record, and the caller edits it as any stored thing. The
+    /// operator's name and aliases are one claim's settings on the record (rule 508): the claim
+    /// is the edit's own, with the settings laid on it when the call carries one. An edit that
+    /// names no label is that claim alone, and the record is answered as the State lists it.
+    async fn overlay_write(
+        &self,
+        log: &LogPath,
+        handle: &EntityId,
+        patch: &EntityPatch,
+        claim: Option<NewFact>,
+    ) -> Result<Option<Guarded<(Entity, Option<Fact>)>>, MemoryError> {
+        // An edit that names no label of a supplied record is its claim alone.
+        if !patch.edits_a_label()
+            && let Some(claim) = claim.clone()
+            && log.read(|state| is_supplied_handle(state, handle.as_str()))?
+        {
+            let entity = log
+                .read(|state| entity_named(state, handle.as_str()))?
+                .map_err(EntityRefusal::error)?;
+            return Ok(Some(match self.capture_in_as(claim, true).await? {
+                Guarded::Written(fact) => Guarded::Written((entity, Some(fact))),
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => Guarded::Blocked {
+                    attempted,
+                    candidates,
+                },
+            }));
+        }
+        let edit = match log.read(|state| prepare_overlay_edit(state, handle.as_str(), patch))? {
+            Ok(None) => return Ok(None),
+            Ok(Some(edit)) => edit,
+            Err(EntityRefusal::Blocked {
+                attempted,
+                candidates,
+            }) => {
+                return Ok(Some(Guarded::Blocked {
+                    attempted: EntityId(attempted),
+                    candidates,
+                }));
+            }
+            Err(refused) => return Err(refused.error()),
+        };
+        let carried = claim.is_some();
+        let mut claim = claim.unwrap_or_else(|| {
+            let mut fact = NewFact::about(
+                handle.clone(),
+                format!("Set the {} of this record.", edit.what),
+                log.clock.today_in(&jiff::tz::TimeZone::UTC),
+            );
+            fact.session = patch.session.clone();
+            fact
+        });
+        claim.sets.extend(edit.fields.keys().cloned());
+        claim.fields.extend(edit.fields);
+        Ok(Some(match self.capture_in_as(claim, true).await? {
+            Guarded::Written(fact) => Guarded::Written((edit.after, carried.then_some(fact))),
+            Guarded::Blocked {
+                attempted,
+                candidates,
+            } => Guarded::Blocked {
+                attempted,
+                candidates,
+            },
+        }))
+    }
+
     async fn capture_in(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
+        self.capture_in_as(fact, false).await
+    }
+
+    /// **The body of a capture.** The keys that carry the operator's name are refused to a
+    /// caller; the edit of a supplied record writes them, and says so.
+    async fn capture_in_as(
+        &self,
+        fact: NewFact,
+        overlay_allowed: bool,
+    ) -> Result<Guarded<Fact>, MemoryError> {
         let Some(log) = &self.log else {
             return self.memory()?.capture(fact).await;
         };
         // Boxed: the decision's future is large, and every caller of the verb holds it.
         Box::pin(async move {
-            memory::owned::refuse_overlay_keys(fact.fields.keys())?;
+            if !overlay_allowed {
+                memory::owned::refuse_overlay_keys(fact.fields.keys())?;
+            }
             let call = log.entered("capture").await?;
             memory::validate_new_fact_in(&log.kinds()?, &fact)?;
             let (fact, known) = match Box::pin(mention::prepare_fact(log, fact)).await? {
