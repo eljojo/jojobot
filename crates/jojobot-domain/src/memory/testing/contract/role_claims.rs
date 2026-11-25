@@ -1151,8 +1151,8 @@ pub async fn a_renewal_is_a_write_on_the_thing<M: Memory>(store: &M) {
         .expect("the lease moment was stamped");
     let newest = ages.newest.expect("a written thing has a newest write");
     assert!(
-        newest > moment,
-        "the renewal left no write on the thing after the moment it stamped: newest {newest}, \
+        newest >= moment,
+        "the renewal left the thing older than the moment it stamped: newest {newest}, \
          lease moment {moment}"
     );
 }

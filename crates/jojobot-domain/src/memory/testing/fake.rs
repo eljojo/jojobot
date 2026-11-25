@@ -2576,7 +2576,7 @@ impl Memory for InMemoryMemory {
                     role: thing.id.clone(),
                     moment,
                     kept_at,
-                    changed_at: self.newest_row_write(&key),
+                    changed_at: Some(kept_at),
                 })
             })
             .collect())

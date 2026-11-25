@@ -76,7 +76,7 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
         .await
         .expect("the live ages");
     assert!(
-        live.newest.expect("the signal") > live.keys[jojobot_domain::session::ROLE_CLAIMED_AT],
+        live.newest.expect("the signal") >= live.keys[jojobot_domain::session::ROLE_CLAIMED_AT],
         "the signal follows the heartbeat: {live:?}"
     );
     assert_eq!(counted.calls(), 0, "the live age read uses the image");

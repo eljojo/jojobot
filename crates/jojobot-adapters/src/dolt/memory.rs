@@ -3669,16 +3669,14 @@ impl Memory for DoltMemory {
             let Some(kept_at) = parse_stamp(Some(written_at), role.as_str()) else {
                 continue;
             };
-            let mut changed_at = None;
-            for row in entity_writes_of(&mut tx, &handle, &role, "written_at").await? {
-                changed_at =
-                    changed_at.max(parse_stamp(row.try_get(0).map_err(store)?, role.as_str()));
-            }
+            // **A renewal is a change of the role at the moment the home kept it.** The
+            // role's other writes are the State's own, and the State orders this one
+            // against them.
             renewals.push(jojobot_domain::session::LeaseRenewal {
                 role: handle,
                 moment,
                 kept_at,
-                changed_at,
+                changed_at: Some(kept_at),
             });
         }
         commit_native(tx).await.map_err(store)?;

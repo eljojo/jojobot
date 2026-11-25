@@ -292,3 +292,81 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
         "a rival took a role whose renewal the home holds: {rival:?}"
     );
 }
+
+/// **A renewal's change moment is the moment the home kept it**, and no version row
+/// of the role says so. The role's `entity_write` rows are taken out after the
+/// renewal, as a store that no longer writes them holds none, and the renewal the
+/// fold reads still carries the moment it was kept as its change.
+#[tokio::test]
+async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
+    let pool = shared_database("leasechanged")
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
+    let bot = EntityId("bot:contract-lease-holder".into());
+    memory
+        .add_entity(NewEntity::new(
+            bot.clone(),
+            "Contract Lease Holder",
+            "user-named",
+        ))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let role = EntityId("role:contract-lease-stamp".into());
+    memory
+        .add_entity(NewEntity {
+            parent: Some(bot.clone()),
+            ..NewEntity::new(role.clone(), "lease-stamp", "contract-fixture")
+        })
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let now = jiff::Timestamp::now();
+    let claimed = now - jiff::SignedDuration::from_mins(10);
+    let claim = memory
+        .capture(NewFact {
+            fields: fields_at("delta", claimed),
+            derived: fields_at("delta", claimed).into_keys().collect(),
+            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
+        })
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("not blocked");
+    let renewed = memory
+        .update_fact(
+            &claim.address(),
+            RoleWrite::Renew {
+                claimant: "delta",
+                at: now - jiff::SignedDuration::from_mins(2),
+            }
+            .patch("lease-stamp"),
+            &bot,
+        )
+        .await
+        .expect("the renewal lands");
+    assert!(renewed.written().is_some(), "the renewal was blocked");
+    sqlx::query("DELETE FROM entity_write")
+        .execute(&pool)
+        .await
+        .expect("the version rows are taken out");
+
+    let kept = dolt
+        .lease_renewals(Some(&role))
+        .await
+        .expect("the renewals are read");
+    assert_eq!(kept.len(), 1, "one renewal: {kept:?}");
+    assert_eq!(
+        kept[0].changed_at,
+        Some(kept[0].kept_at),
+        "the change of a renewal is the moment the home kept it"
+    );
+}
