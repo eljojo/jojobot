@@ -704,7 +704,6 @@ mod tests {
     use crate::harness::*;
     use crate::memory::testing::*;
     use jojobot_domain::memory::testing::InMemoryMemory;
-    use jojobot_domain::request::testing::InMemoryRequests;
 
     #[tokio::test]
     async fn sealed_batch_a_list_store_refusal_keeps_every_entry_unwritten() {
@@ -1022,9 +1021,9 @@ mod tests {
     #[tokio::test]
     async fn sealed_batch_a_legacy_document_chunk_receipt_blocks_duplicate_replay() {
         use jojobot_domain::memory::document;
-        use jojobot_domain::request::{RequestId, Requests};
+        use jojobot_domain::request::RequestId;
 
-        let (jojobot, ledger) = handler_with_ledger();
+        let (jojobot, ledger) = handler_with_ledger().await;
         ensure(&jojobot, "document:alpha").await;
         let anchor = served(
             &jojobot,
@@ -1123,7 +1122,7 @@ mod tests {
 
     #[tokio::test]
     async fn sealed_batch_same_request_returns_the_first_receipt_for_both_doors() {
-        let (jojobot, ledger) = handler_with_ledger();
+        let (jojobot, ledger) = handler_with_ledger().await;
         ensure(&jojobot, "list:alpha").await;
         ensure(&jojobot, "document:beta").await;
         for (verb, subject, args) in [
@@ -1375,14 +1374,14 @@ mod tests {
         );
     }
 
-    /// A handler whose writes under a `request_id` are kept in a ledger the case
-    /// holds, so it can make one part of a write fail once.
-    fn handler_with_ledger() -> (Jojobot, Arc<InMemoryRequests>) {
-        let ledger = InMemoryRequests::new();
-        // The store spends a part into the same ledger the handler reads, as the real
-        // store does in its own table.
-        let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
-        (handler_over(memory).with_requests(ledger.clone()), ledger)
+    /// A handler whose writes under a `request_id` are kept in the ledger its world holds, so
+    /// a case can read the parts and the spent ids back. The bot the id belongs to is made.
+    async fn handler_with_ledger() -> (Jojobot, Arc<dyn jojobot_domain::request::Requests>) {
+        let (jojobot, world) = crate::harness::handler_staged();
+        let ledger = world.requests();
+        let jojobot = jojobot.with_requests(ledger.clone());
+        ensure(&jojobot, "bot:otto").await;
+        (jojobot, ledger)
     }
 
     /// A list with two chores, and their addresses.
@@ -1480,7 +1479,7 @@ mod tests {
     /// second batch are told nothing, because the first delivered what it spent.
     #[tokio::test]
     async fn a_whole_batch_spends_a_note_once_and_a_repeat_batch_spends_nothing() {
-        let (jojobot, _) = handler_with_ledger();
+        let (jojobot, _) = handler_with_ledger().await;
         ensure(&jojobot, "list:homer-chores").await;
         ensure(&jojobot, "person:marge").await;
         // The session's first-contact teaching is outside the budget and crowds
@@ -1523,7 +1522,7 @@ mod tests {
     /// and one that only stands in order lands in order.
     #[tokio::test]
     async fn ticks_are_judged_in_order_and_a_batch_that_cannot_stand_writes_nothing() {
-        let (jojobot, _) = handler_with_ledger();
+        let (jojobot, _) = handler_with_ledger().await;
         let (lawn, car) = two_chores(&jojobot).await;
 
         for second in ["dropped", "done"] {
