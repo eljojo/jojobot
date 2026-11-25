@@ -633,3 +633,58 @@ fn an_edit_of_a_moved_claim_at_the_survivors_address_revises_its_own_record() {
         "the edit revises the record the claim was made as, under the id the survivor serves"
     );
 }
+
+/// A promise whose day an inference claim holds, and a thing whose price an inference
+/// claim holds. Both claims are the caller's own to edit.
+fn a_promise_and_a_priced_thing() -> State {
+    crate::memory::kinds::load_shipped();
+    let own = |home: &str| ClaimBody {
+        provenance: Provenance::Inference,
+        standing: Standing::Open,
+        ..claim("f1", home, "held", 1)
+    };
+    let mut events = thing("thing:alpha");
+    events.push(ClaimEvent::ObjectCreated {
+        object: object("promise:alpha"),
+        body: body("promise", "promise:alpha"),
+    });
+    events.push(ClaimEvent::AddressBound {
+        object: object("promise:alpha"),
+        address: "promise:alpha".to_string(),
+    });
+    events.push(created("r1", own("promise:alpha")));
+    events.push(write("r1", "promise:alpha", "promised_by", 1, "2026-07-01"));
+    events.push(created("r2", own("thing:alpha")));
+    events.push(write("r2", "thing:alpha", "cost", 1, "40"));
+    replay(&events)
+}
+
+/// **An edit that clears a key the thing's kind requires is refused, and an edit that
+/// clears a key nothing requires goes through.** A floor is what a kind asks for, and
+/// the pair is the point: a build that refused both would make a half-described thing
+/// unrepairable. The refusal names the kind and the key.
+#[test]
+fn an_edit_that_clears_a_key_its_kind_requires_is_refused_and_one_that_clears_a_free_key_is_not() {
+    let state = a_promise_and_a_priced_thing();
+    let clearing = |address: &str, key: &str| {
+        request(
+            address,
+            FactPatch {
+                clear_fields: vec![key.to_string()],
+                ..FactPatch::default()
+            },
+        )
+    };
+    assert!(
+        matches!(
+            prepare_patch(&state, &[], &clearing("promise:alpha#f1", "promised_by")),
+            Err(Refusal::BreaksKind(MemoryError::BreaksFit { name, keys }))
+                if name == "promise" && keys == ["promised_by"]
+        ),
+        "the day a promise is owed on is what makes it one"
+    );
+    assert!(
+        prepare_patch(&state, &[], &clearing("thing:alpha#f1", "cost")).is_ok(),
+        "a thing nothing requires a price of has nothing to protect"
+    );
+}
