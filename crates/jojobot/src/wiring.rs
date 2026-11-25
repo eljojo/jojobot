@@ -762,7 +762,7 @@ pub async fn boot_store_observed(
         "permanent-ids",
         jojobot_adapters::dolt::migrate_permanent_ids(
             store.pool(),
-            &*indexed.memory(),
+            &folded.reads(),
             &bare_mail_store,
             &bare_sessions,
         ),

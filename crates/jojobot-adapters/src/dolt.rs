@@ -1102,7 +1102,7 @@ async fn settled<E: std::fmt::Display>(
 /// again at the next boot, and a store that still holds a row written the old
 /// way is migrated the first time a pass runs over it.
 ///
-/// `memory.list_entities` failing is not an empty store: feeding an empty
+/// `reads.list_entities` failing is not an empty store: feeding an empty
 /// `Vec` to a migration either way makes it match nothing and report a
 /// completed run over rows it never saw. So every migration still owed that
 /// needs the read `Skip`s together when it fails, rather than three separate
@@ -1113,7 +1113,7 @@ async fn settled<E: std::fmt::Display>(
 /// fails.
 pub async fn migrate_permanent_ids(
     pool: &MySqlPool,
-    memory: &dyn jojobot_domain::memory::Memory,
+    reads: &jojobot_domain::log::claims::Reads,
     mail: &mailboxes::DoltMailboxes,
     sessions: &sessions::DoltSessions,
 ) -> Vec<(&'static str, Migrated)> {
@@ -1123,14 +1123,8 @@ pub async fn migrate_permanent_ids(
     if PASSES.iter().all(|name| !owed(name)) {
         return PASSES.iter().copied().map(settle).collect();
     }
-    let read = async {
-        let known = memory.list_entities(None).await?;
-        let kinds = jojobot_domain::memory::kinds::KindSet::new(memory.declared_kinds().await?);
-        Ok::<_, jojobot_domain::memory::MemoryError>((known, kinds))
-    }
-    .await;
-    let (known, kinds) = match read {
-        Ok(read) => read,
+    let known = match reads.list_entities(None).await {
+        Ok(known) => known,
         Err(e) => {
             let reason = e.to_string();
             return PASSES
@@ -1167,7 +1161,7 @@ pub async fn migrate_permanent_ids(
     };
     let columns_owed = owed("session bot column") || owed("message sender column");
     let former = match columns_owed {
-        true => Some(memory.former_handles().await),
+        true => Some(reads.former_handles().await),
         false => None,
     };
     let bot_column = match (owed("session bot column"), &former) {
@@ -2681,46 +2675,28 @@ pub(crate) mod tests {
         );
     }
 
-    /// A `Memory` that answers `list_entities` and `former_handles` on
-    /// request and refuses to be asked anything else — `migrate_permanent_ids`
-    /// makes no other call on the entity world, and a call to one of these
-    /// is this test's own bug, not something to paper over with a fake
-    /// implementation.
-    struct FailingEntityRead {
-        /// How many times the entity world was asked for its list.
-        reads: std::sync::atomic::AtomicUsize,
-    }
-
-    impl FailingEntityRead {
-        fn new() -> Self {
-            FailingEntityRead {
-                reads: std::sync::atomic::AtomicUsize::new(0),
-            }
-        }
-    }
-
-    #[jojobot_domain::forward(
-        jojobot_domain::forward_memory,
-        unimplemented = "migrate_permanent_ids only reads the entity world",
-        required_only
-    )]
-    impl jojobot_domain::memory::Memory for FailingEntityRead {
-        async fn former_handles(
-            &self,
-        ) -> Result<Vec<jojobot_domain::memory::FormerHandle>, jojobot_domain::memory::MemoryError>
-        {
-            Ok(Vec::new())
-        }
-        async fn list_entities(
-            &self,
-            _: Option<jojobot_domain::memory::EntityKind>,
-        ) -> Result<Vec<jojobot_domain::memory::Entity>, jojobot_domain::memory::MemoryError>
-        {
-            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Err(jojobot_domain::memory::MemoryError::Store(
-                "the entity world is down".into(),
-            ))
-        }
+    /// Reads of an empty State whose gate refuses every read, and how often it was
+    /// asked: `migrate_permanent_ids` reads the entity world through `Reads` and
+    /// nothing else, and a refused read is the failure it must not mistake for an
+    /// empty store.
+    fn failing_entity_read() -> (
+        jojobot_domain::log::claims::Reads,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = asked.clone();
+        let reads = jojobot_domain::log::claims::Reads::new(
+            std::sync::Arc::new(std::sync::Mutex::new(
+                jojobot_domain::log::claims::State::default(),
+            )),
+            std::sync::Arc::new(move || {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err(jojobot_domain::memory::MemoryError::Store(
+                    "the entity world is down".into(),
+                ))
+            }),
+        );
+        (reads, asked)
     }
 
     /// 🚨 **A failed entity read skips every migration that needs it,
@@ -2791,7 +2767,7 @@ pub(crate) mod tests {
         .expect("append should succeed");
 
         let results =
-            migrate_permanent_ids(store.pool(), &FailingEntityRead::new(), &mail, &sess).await;
+            migrate_permanent_ids(store.pool(), &failing_entity_read().0, &mail, &sess).await;
         for (name, outcome) in &results {
             assert!(
                 matches!(outcome, Migrated::Skipped(_)),
@@ -2823,7 +2799,7 @@ pub(crate) mod tests {
     /// rests on, so that test cannot pass on a build where nothing ever runs.
     #[tokio::test]
     async fn migrate_permanent_ids_reports_the_real_count_when_the_read_succeeds() {
-        use jojobot_domain::memory::NewEntity;
+        use jojobot_domain::memory::{Memory, NewEntity};
         use jojobot_domain::session::{NewEntry, NewSession, Sessions, Sid};
 
         let scratch = Scratch::new("migrate-permanent-ids-run");
@@ -2836,20 +2812,19 @@ pub(crate) mod tests {
             .await
             .expect("the kinds are seeded");
 
-        let memory = crate::dolt::memory::DoltMemory::open(store.pool().clone());
-        crate::testing::legacy::seed_entity_rows(
-            store.pool(),
-            NewEntity::new(
+        let held = crate::testing::TestStore::open(store.pool()).await;
+        held.folded
+            .add_entity(NewEntity::new(
                 jojobot_domain::memory::EntityId(
                     "thing:contract-migrate-permanent-ids-run".to_string(),
                 ),
                 "was",
                 "contract-fixture",
-            ),
-        )
-        .await
-        .expect("legacy entity rows");
-        memory.badge_the_unbadged().await.expect("badges are drawn");
+            ))
+            .await
+            .expect("the entity is written")
+            .written()
+            .expect("not blocked");
 
         let mail = mailboxes::DoltMailboxes::open(
             store.pool().clone(),
@@ -2884,7 +2859,7 @@ pub(crate) mod tests {
         .await
         .expect("append should succeed");
 
-        let results = migrate_permanent_ids(store.pool(), &memory, &mail, &sess).await;
+        let results = migrate_permanent_ids(store.pool(), &held.reads, &mail, &sess).await;
         let ran: std::collections::HashMap<_, _> = results
             .into_iter()
             .map(|(name, outcome)| match outcome {
@@ -2928,7 +2903,7 @@ pub(crate) mod tests {
     struct LegacyWorld {
         _scratch: Scratch,
         store: Dolt,
-        memory: crate::dolt::memory::DoltMemory,
+        held: crate::testing::TestStore,
         mail: mailboxes::DoltMailboxes,
         sess: sessions::DoltSessions,
         handle: String,
@@ -2945,19 +2920,18 @@ pub(crate) mod tests {
         migrate::seed_kinds(store.pool())
             .await
             .expect("the kinds are seeded");
-        let memory = crate::dolt::memory::DoltMemory::open(store.pool().clone());
+        let held = crate::testing::TestStore::open(store.pool()).await;
         let handle = LEGACY_HANDLE.to_string();
-        crate::testing::legacy::seed_entity_rows(
-            store.pool(),
-            NewEntity::new(
+        held.folded
+            .add_entity(NewEntity::new(
                 jojobot_domain::memory::EntityId(handle.clone()),
                 "was",
                 "contract-fixture",
-            ),
-        )
-        .await
-        .expect("legacy entity rows");
-        memory.badge_the_unbadged().await.expect("badges are drawn");
+            ))
+            .await
+            .expect("the entity is written")
+            .written()
+            .expect("not blocked");
 
         let owners = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::seeded());
         owners
@@ -2973,7 +2947,8 @@ pub(crate) mod tests {
         let mail = mailboxes::DoltMailboxes::open(
             store.pool().clone(),
             std::sync::Arc::new(crate::owners::MemoryOwners::new(owners)),
-        );
+        )
+        .with_writer(held.folded.writer());
         {
             use jojobot_domain::mailbox::{MailboxName, Mailboxes};
             mail.create_mailbox(
@@ -2986,12 +2961,13 @@ pub(crate) mod tests {
             .written()
             .expect("not blocked");
         }
-        let sess = sessions::DoltSessions::open(store.pool().clone());
+        let sess =
+            sessions::DoltSessions::open(store.pool().clone()).with_writer(held.folded.writer());
         let _ = &mut store;
         LegacyWorld {
             _scratch: scratch,
             store,
-            memory,
+            held,
             mail,
             sess,
             handle,
@@ -3074,9 +3050,13 @@ pub(crate) mod tests {
         let mut world = legacy_world("store-pass-finished").await;
         let (message, session) = plant_legacy_rows(&world, "sp01").await;
 
-        let first =
-            migrate_permanent_ids(world.store.pool(), &world.memory, &world.mail, &world.sess)
-                .await;
+        let first = migrate_permanent_ids(
+            world.store.pool(),
+            &world.held.reads,
+            &world.mail,
+            &world.sess,
+        )
+        .await;
         let ran: std::collections::HashMap<_, _> = first
             .into_iter()
             .map(|(name, outcome)| match outcome {
@@ -3099,9 +3079,13 @@ pub(crate) mod tests {
             "one marker for each pass that finished"
         );
 
-        let second =
-            migrate_permanent_ids(world.store.pool(), &world.memory, &world.mail, &world.sess)
-                .await;
+        let second = migrate_permanent_ids(
+            world.store.pool(),
+            &world.held.reads,
+            &world.mail,
+            &world.sess,
+        )
+        .await;
         assert_eq!(second.len(), PASS_NAMES.len());
         for (name, outcome) in second {
             assert!(
@@ -3119,13 +3103,23 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_settled_pass_leaves_a_row_written_after_it_alone() {
         let mut world = legacy_world("store-pass-settled").await;
-        migrate_permanent_ids(world.store.pool(), &world.memory, &world.mail, &world.sess).await;
+        migrate_permanent_ids(
+            world.store.pool(),
+            &world.held.reads,
+            &world.mail,
+            &world.sess,
+        )
+        .await;
         assert_eq!(markers(world.store.pool()).await, PASS_NAMES);
 
         let (message, session) = plant_legacy_rows(&world, "sp02").await;
-        let again =
-            migrate_permanent_ids(world.store.pool(), &world.memory, &world.mail, &world.sess)
-                .await;
+        let again = migrate_permanent_ids(
+            world.store.pool(),
+            &world.held.reads,
+            &world.mail,
+            &world.sess,
+        )
+        .await;
         assert!(
             again
                 .iter()
@@ -3162,9 +3156,13 @@ pub(crate) mod tests {
             .await
             .expect("the table drops");
 
-        let results =
-            migrate_permanent_ids(world.store.pool(), &world.memory, &world.mail, &world.sess)
-                .await;
+        let results = migrate_permanent_ids(
+            world.store.pool(),
+            &world.held.reads,
+            &world.mail,
+            &world.sess,
+        )
+        .await;
         for (name, outcome) in &results {
             match *name {
                 "mail mentions" | "message sender column" => assert!(
@@ -3191,7 +3189,7 @@ pub(crate) mod tests {
 
         let skipped = migrate_permanent_ids(
             world.store.pool(),
-            &FailingEntityRead::new(),
+            &failing_entity_read().0,
             &world.mail,
             &world.sess,
         )
@@ -3204,9 +3202,13 @@ pub(crate) mod tests {
         );
         assert!(markers(world.store.pool()).await.is_empty());
 
-        let healthy =
-            migrate_permanent_ids(world.store.pool(), &world.memory, &world.mail, &world.sess)
-                .await;
+        let healthy = migrate_permanent_ids(
+            world.store.pool(),
+            &world.held.reads,
+            &world.mail,
+            &world.sess,
+        )
+        .await;
         assert!(
             healthy
                 .iter()
@@ -3224,9 +3226,15 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn every_pass_settled_reads_no_entities() {
         let mut world = legacy_world("store-pass-no-entities").await;
-        migrate_permanent_ids(world.store.pool(), &world.memory, &world.mail, &world.sess).await;
+        migrate_permanent_ids(
+            world.store.pool(),
+            &world.held.reads,
+            &world.mail,
+            &world.sess,
+        )
+        .await;
 
-        let entity_world = FailingEntityRead::new();
+        let (entity_world, asked) = failing_entity_read();
         let results =
             migrate_permanent_ids(world.store.pool(), &entity_world, &world.mail, &world.sess)
                 .await;
@@ -3237,7 +3245,7 @@ pub(crate) mod tests {
             "{results:?}"
         );
         assert_eq!(
-            entity_world.reads.load(std::sync::atomic::Ordering::SeqCst),
+            asked.load(std::sync::atomic::Ordering::SeqCst),
             0,
             "the entity list was read for passes that had nothing to do"
         );
