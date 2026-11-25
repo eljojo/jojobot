@@ -141,6 +141,26 @@ fn served_declaring(
     })
 }
 
+/// **One world a handler and its reconnections share**: the reads and the writes over one
+/// seam over an in-memory log. Cloning it gives another handle on the same world, which is
+/// what a second connection to the same store is.
+#[derive(Clone)]
+pub(crate) struct Served {
+    pub(crate) reads: jojobot_domain::log::claims::Reads,
+    pub(crate) writes: jojobot_domain::log::claims::Writes,
+}
+
+impl Served {
+    /// A world that declares the shipped kinds and no keys for them, as [`handler_bare`].
+    pub(crate) fn bare() -> Served {
+        let served = served_declaring(&jojobot_domain::memory::owned::Provisions::default(), &[]);
+        Served {
+            reads: served.reads,
+            writes: served.writes,
+        }
+    }
+}
+
 pub(crate) fn handler() -> Jojobot {
     let served = served(&jojobot_domain::memory::owned::Provisions::default());
     Jojobot::new(
@@ -573,6 +593,21 @@ pub(crate) async fn make_bot(jojobot: &Jojobot, slug: &str) {
 /// surface, and this is below it, which is exactly what a fixture is allowed
 /// to be.
 /// Memory only: these callers are session tests and never touch a box.
+pub(crate) async fn seed_bot_in(served: &Served, slug: &str) {
+    served
+        .writes
+        .add_entity(jojobot_domain::memory::NewEntity::new(
+            EntityId::new(EntityKind::BOT, slug),
+            slug,
+            "test-fixture",
+        ))
+        .await
+        .expect("add_entity ok")
+        .written()
+        .expect("the fixture bot is not blocked");
+}
+
+/// [`seed_bot_in`], over the fake a case still holds.
 pub(crate) async fn seed_bot(memory: &Arc<InMemoryMemory>, slug: &str) {
     memory
         .add_entity(jojobot_domain::memory::NewEntity::new(

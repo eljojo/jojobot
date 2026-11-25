@@ -88,47 +88,54 @@ pub(crate) async fn abandoned_run(
 /// for its own first journal.
 pub(crate) fn with_sessions_port_and_memory(
     sessions: Arc<dyn Sessions>,
-) -> (Jojobot, Arc<InMemoryMemory>) {
-    let memory = Arc::new(InMemoryMemory::booted());
+) -> (Jojobot, crate::harness::Served) {
+    let served = crate::harness::Served::bare();
     let jojobot = Jojobot::new(
-        memory.clone(),
+        Arc::new(InMemoryMemory::booted()),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         sessions,
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
-    );
-    (jojobot, memory)
+    )
+    .with_reads(served.reads.clone())
+    .with_writes(served.writes.clone());
+    (jojobot, served)
 }
 
 /// A handler over a session store the test still holds a typed handle to.
 pub(crate) fn with_sessions(sessions: Arc<InMemorySessions>) -> Jojobot {
-    connection(Arc::new(InMemoryMemory::booted()), sessions)
+    connection(crate::harness::Served::bare(), sessions)
 }
 
 /// A second connection to the same worlds — what a reconnect or a device hop
 /// builds. The binding is per handler, so this is the only way to test that
 /// resuming reads the board rather than remembering anything.
-pub(crate) fn connection(memory: Arc<InMemoryMemory>, sessions: Arc<InMemorySessions>) -> Jojobot {
-    connection_sharing(memory, sessions, crate::harness::seeded_registry())
+pub(crate) fn connection(
+    served: crate::harness::Served,
+    sessions: Arc<InMemorySessions>,
+) -> Jojobot {
+    connection_sharing(served, sessions, crate::harness::seeded_registry())
 }
 
 /// The same, over a registry the caller keeps — what two connections of one
 /// PROCESS share, and the only way a handle outlives the connection it was
 /// handed to.
 pub(crate) fn connection_sharing(
-    memory: Arc<InMemoryMemory>,
+    served: crate::harness::Served,
     sessions: Arc<InMemorySessions>,
     registry: Arc<sid::SessionRegistry>,
 ) -> Jojobot {
     Jojobot::new(
-        memory,
+        Arc::new(InMemoryMemory::booted()),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         sessions,
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         registry,
     )
+    .with_reads(served.reads)
+    .with_writes(served.writes)
 }
 
 /// **A client with no session affinity — a FRESH connection per tool call.**

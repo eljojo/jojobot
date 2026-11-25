@@ -1740,13 +1740,13 @@ mod tests {
     #[tokio::test]
     async fn a_handle_written_on_the_card_survives_a_restart() {
         let store = Arc::new(InMemorySessions::new());
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::bare();
         let jojobot = connection_sharing(
             memory.clone(),
             store.clone(),
             Arc::new(sid::SessionRegistry::new()),
         );
-        seed_bot(&memory, "gamma").await;
+        seed_bot_in(&memory, "gamma").await;
 
         let handle = sid_of(&boot(&jojobot, "gamma").await).expect("a handle");
         journal_entry(&jojobot, &handle, "read the hand-off").await;
@@ -1807,13 +1807,13 @@ mod tests {
     #[tokio::test]
     async fn a_moved_day_survives_a_restart() {
         let store = Arc::new(InMemorySessions::new());
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::bare();
         let jojobot = connection_sharing(
             memory.clone(),
             store.clone(),
             Arc::new(sid::SessionRegistry::new()),
         );
-        seed_bot(&memory, "gamma").await;
+        seed_bot_in(&memory, "gamma").await;
 
         let handle = sid_of(&boot_on(&jojobot, "gamma", "2026-03-15").await).expect("a handle");
         journal_entry(&jojobot, &handle, "started").await;
@@ -1920,9 +1920,9 @@ mod tests {
     async fn a_card_with_no_stored_handle_is_offered_one_on_the_spot() {
         let store = Arc::new(InMemorySessions::new());
         let registry = Arc::new(sid::SessionRegistry::new());
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::bare();
         let jojobot = connection_sharing(memory.clone(), store.clone(), registry.clone());
-        seed_bot(&memory, "gamma").await;
+        seed_bot_in(&memory, "gamma").await;
 
         let legacy = store
             .begin(NewSession {
@@ -2263,9 +2263,9 @@ mod tests {
     async fn an_old_abandoned_run_is_not_offered_and_is_still_resumable() {
         let store = Arc::new(InMemorySessions::new());
         let registry = crate::harness::seeded_registry();
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::bare();
         let jojobot = connection_sharing(memory.clone(), store.clone(), registry.clone());
-        seed_bot(&memory, "gamma").await;
+        seed_bot_in(&memory, "gamma").await;
         let ancient = abandoned_run(&store, "gamma", "something from last winter", 24 * 240).await;
 
         let booted = boot(&jojobot, "gamma").await;
@@ -2337,9 +2337,9 @@ mod tests {
     async fn a_wrapped_run_is_never_offered_and_never_reopens() {
         let store = Arc::new(InMemorySessions::new());
         let registry = crate::harness::seeded_registry();
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::bare();
         let jojobot = connection_sharing(memory.clone(), store.clone(), registry.clone());
-        seed_bot(&memory, "gamma").await;
+        seed_bot_in(&memory, "gamma").await;
 
         let told = store
             .begin(NewSession {
@@ -2417,7 +2417,7 @@ mod tests {
     #[tokio::test]
     async fn booting_again_is_offered_the_session_in_flight() {
         let store = Arc::new(InMemorySessions::new());
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::bare();
         let registry = crate::harness::seeded_registry();
         let first = connection_sharing(memory.clone(), store.clone(), registry.clone());
         make_bot(&first, "gamma").await;
@@ -2468,7 +2468,7 @@ mod tests {
     #[tokio::test]
     async fn two_sequential_boots_with_nothing_written_between_them_do_not_see_each_other() {
         let store = Arc::new(InMemorySessions::new());
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::bare();
         let registry = crate::harness::seeded_registry();
 
         // A name other than "otto" — the harness's own fixture-writer
@@ -2498,7 +2498,7 @@ mod tests {
     #[tokio::test]
     async fn a_granted_claim_alone_leaves_the_session_live_for_the_next_boot() {
         let store = Arc::new(InMemorySessions::new());
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::bare();
         let registry = crate::harness::seeded_registry();
 
         let first = connection_sharing(memory.clone(), store.clone(), registry.clone());

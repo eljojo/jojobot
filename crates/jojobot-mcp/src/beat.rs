@@ -290,7 +290,7 @@ mod tests {
     #[tokio::test]
     async fn the_beat_tally_survives_a_reconnect() {
         let store = Arc::new(InMemorySessions::new());
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::bare();
         let first = connection(memory.clone(), store.clone());
         make_bot(&first, "gamma").await;
         let sid = booted(&first, "gamma").await;
@@ -353,7 +353,7 @@ mod tests {
     #[tokio::test]
     async fn a_beat_never_names_the_session_it_had_to_open() {
         let store = Arc::new(InMemorySessions::new());
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::bare();
         let jojobot = connection(memory, store.clone());
         make_bot(&jojobot, "gamma").await;
 
@@ -415,7 +415,7 @@ mod tests {
     #[tokio::test]
     async fn a_hand_edited_beat_is_left_alone_and_the_class_starts_a_fresh_tally() {
         let store = Arc::new(InMemorySessions::new());
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::bare();
         let first = connection(memory.clone(), store.clone());
         make_bot(&first, "gamma").await;
         let sid = booted(&first, "gamma").await;

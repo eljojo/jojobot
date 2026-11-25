@@ -5686,6 +5686,7 @@ async fn a_read_of_runs_asks_for_the_callers_own_and_counts_the_rest() {
     // that exists already answers blocked, which is fine here.
     for (handle, name) in [("bot:otto", "Otto"), ("bot:milhouse", "Milhouse")] {
         let _ = memory
+            .writes
             .add_entity(NewEntity::new(
                 EntityId(handle.into()),
                 name,

@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 struct World {
     jojobot: Jojobot,
-    memory: Arc<jojobot_domain::memory::testing::InMemoryMemory>,
+    memory: crate::harness::Served,
     pool: sqlx::MySqlPool,
     sessions: Arc<jojobot_adapters::dolt::sessions::DoltSessions>,
     store: jojobot_adapters::dolt::Dolt,
@@ -214,9 +214,9 @@ const DAMAGED_DAY: &str = "notaday";
 /// A change kind no build knows, as it would sit in the `changed` column.
 const UNKNOWN_KIND: &str = "zzkind";
 
-async fn claims_on_alpha(memory: &jojobot_domain::memory::testing::InMemoryMemory) -> usize {
-    use jojobot_domain::memory::Memory;
+async fn claims_on_alpha(memory: &crate::harness::Served) -> usize {
     memory
+        .reads
         .recall(&jojobot_domain::memory::EntityId("thread:alpha".into()))
         .await
         .expect("the thread reads")
