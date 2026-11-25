@@ -125,6 +125,53 @@ async fn a_capture_of_a_spec_waits_for_the_requests_lock() {
     .await;
 }
 
+/// **A served capture of a bot request's spec is numbered once, by the seam.** The verb
+/// sends no number: the seam numbers the batch that writes the spec, and refuses a number a
+/// caller sends. Each capture that changes the spec writes one generation, one past the
+/// last, so the history of the key reads 1 and then 2 and holds no number twice.
+#[tokio::test]
+async fn a_served_capture_of_a_requests_spec_is_numbered_once_by_the_seam() {
+    let jojobot = handler();
+    writing_as(&jojobot);
+    let written = |jojobot: &Jojobot| {
+        let reads = jojobot.reads.clone();
+        async move {
+            reads
+                .history(&EntityId::person(REQUEST), "generation")
+                .await
+                .expect("the history reads")
+                .into_iter()
+                .filter_map(|write| write.value)
+                .collect::<Vec<String>>()
+        }
+    };
+
+    a_request_otto_manages(&jojobot).await;
+    assert_eq!(
+        written(&jojobot).await,
+        ["1"],
+        "the first spec is numbered once"
+    );
+
+    capture_ok(
+        &jojobot,
+        CaptureArgs {
+            sets: Some(
+                [("desired".to_string(), "stopped".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..capture_args(REQUEST, "stop it")
+        },
+    )
+    .await;
+    assert_eq!(
+        written(&jojobot).await,
+        ["1", "2"],
+        "the next spec is numbered once, one past the last"
+    );
+}
+
 #[tokio::test]
 async fn the_creation_of_a_request_waits_for_the_requests_lock() {
     let jojobot = handler();

@@ -1453,36 +1453,6 @@ impl Jojobot {
             fields.insert(key.clone(), moment);
             derived.insert(key);
         }
-        // **A write of a bot request's spec raises its generation**, worked out
-        // from what the request holds. The key is jojobot's: the licence check
-        // above refused a caller's own copy. A call that carries a capture job is
-        // numbered by the writer, in the batch of the act.
-        // TEMPORARY(9.3.4) `q-934-jobless-writes-decided-by-old-route`:
-        // the jobless route's numbering goes when admission moves into prepare.
-        if jojobot_domain::memory::bot_request::is_request(&subject)
-            && jojobot_domain::log::claims::job::current().is_none()
-        {
-            let held = match self.reads.fields(&subject).await {
-                Ok(held) => held,
-                Err(e) => return memory_declined("capture", e).map(Err),
-            };
-            let highest = match self.highest_generation_ever(&subject).await {
-                Ok(highest) => highest,
-                Err(e) => return memory_declined("capture", e).map(Err),
-            };
-            if let Some(next) = jojobot_domain::memory::bot_request::next_generation(
-                &subject,
-                &jojobot_domain::memory::bot_request::spec_of(&held),
-                &jojobot_domain::memory::bot_request::spec_after(&held, &reaching, &[]),
-                highest,
-            ) {
-                fields.insert(
-                    jojobot_domain::memory::bot_request::GENERATION.to_string(),
-                    next,
-                );
-                derived.insert(jojobot_domain::memory::bot_request::GENERATION.to_string());
-            }
-        }
         // **A capture can only ADD fields to a record**: `NewFact` has no
         // clear_fields of its own. So when the write moves the thing out of owing
         // anything, the stored moment is taken off by the same `clear_fields` an

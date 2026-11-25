@@ -404,36 +404,15 @@ impl Jojobot {
                     fields.insert(key.clone(), moment);
                     derived.insert(key);
                 }
-                // **A write of a bot request's spec raises its generation**, from the
-                // highest ever written, read and stored under the request's lock.
+                // **A write of a bot request's spec waits for the request's lock.** The
+                // generation is not worked out here: the seam numbers every batch that
+                // writes a spec, and refuses a number a caller sends.
                 // TEMPORARY(9.3.4) `q-934-dolt-capture-in-deleted`:
                 // prepare in the one writer replaces the lock.
                 let _spec_lock = match self.hold_for_a_request_spec(&handle).await {
                     Ok(guard) => guard,
                     Err(e) => return memory_declined("update_entity", e),
                 };
-                if jojobot_domain::memory::bot_request::is_request(&handle) {
-                    let held = match self.reads.fields(&handle).await {
-                        Ok(held) => held,
-                        Err(e) => return memory_declined("update_entity", e),
-                    };
-                    let highest = match self.highest_generation_ever(&handle).await {
-                        Ok(highest) => highest,
-                        Err(e) => return memory_declined("update_entity", e),
-                    };
-                    if let Some(next) = jojobot_domain::memory::bot_request::next_generation(
-                        &handle,
-                        &jojobot_domain::memory::bot_request::spec_of(&held),
-                        &jojobot_domain::memory::bot_request::spec_after(&held, &fields, &[]),
-                        highest,
-                    ) {
-                        fields.insert(
-                            jojobot_domain::memory::bot_request::GENERATION.to_string(),
-                            next,
-                        );
-                        derived.insert(jojobot_domain::memory::bot_request::GENERATION.to_string());
-                    }
-                }
                 // **The label stays on the record** (it is neither a setting nor
                 // derived), so it never reaches the thing.
                 if marks_only {
