@@ -13,7 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
-use jojobot_domain::log::claims::{AfterAppend, ClaimsLender, Landed, Reads};
+use jojobot_domain::log::claims::{AfterAppend, ClaimsLender, Landed, LeaseGate, Reads};
+use jojobot_domain::memory::MemoryError;
 
 use crate::writer::Writer;
 use crate::writer::publish::Change;
@@ -36,7 +37,12 @@ pub struct Follower {
     writer: Writer,
     lender: Arc<dyn ClaimsLender>,
     generation: Arc<AtomicU64>,
+    ready: Ready,
+    leases: Option<LeaseGate>,
 }
+
+/// What a read asks before it answers: `Ok` to read, an error to refuse.
+type Ready = Arc<dyn Fn() -> Result<(), MemoryError> + Send + Sync>;
 
 impl Follower {
     /// The follower of `writer`'s own State, whichever ledgers it opens.
@@ -45,6 +51,8 @@ impl Follower {
             lender: Arc::new(WriterState(writer.clone())),
             writer,
             generation: Arc::new(AtomicU64::new(0)),
+            ready: Arc::new(|| Ok(())),
+            leases: None,
         }
     }
 
@@ -55,6 +63,8 @@ impl Follower {
             writer,
             lender,
             generation: Arc::new(AtomicU64::new(0)),
+            ready: Arc::new(|| Ok(())),
+            leases: None,
         }
     }
 
@@ -63,9 +73,29 @@ impl Follower {
         self.writer.clone()
     }
 
-    /// **The reads of the State.** Every read answers from the State the lender lends.
+    /// **Hold every read while `ready` refuses**, as the fold holds them while the rail is
+    /// uncertain and its State unfilled.
+    pub fn gated(mut self, ready: Ready) -> Follower {
+        self.ready = ready;
+        self
+    }
+
+    /// **Hold a read of a role while the State lacks the renewals the heartbeat home
+    /// holds**: the gate retries the load and answers once it succeeds.
+    pub fn with_leases(mut self, leases: LeaseGate) -> Follower {
+        self.leases = Some(leases);
+        self
+    }
+
+    /// **The reads of the State.** Every read answers from the State the lender lends,
+    /// behind the gate and the lease gate this follower holds.
     pub fn reads(&self) -> Reads {
-        Reads::new(self.lender.clone(), Arc::new(|| Ok(())))
+        let ready = self.ready.clone();
+        let reads = Reads::new(self.lender.clone(), Arc::new(move || ready()));
+        match &self.leases {
+            Some(leases) => reads.with_leases(leases.clone()),
+            None => reads,
+        }
     }
 
     /// **How many writes of the log path have landed through this follower.** A read of the
