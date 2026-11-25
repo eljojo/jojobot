@@ -185,14 +185,16 @@ pub fn fit_under_ceiling(body: &mut serde_json::Value) {
         .and_then(|fields| fields.remove("dependencies"));
     fit_objects(body);
     if let Some(mut picture) = picture {
+        // The block is measured under its key, so the room is what the rest of the answer
+        // leaves, and a block that does not fit is not served.
         let room = ANSWER_CEILING.saturating_sub(
             crate::answer::served_len(body)
                 + crate::answer::STATUS_BAR_ROOM
-                + crate::answer::widest_not_shown("objects")
-                + crate::answer::under_key("dependencies", &serde_json::json!({})),
+                + crate::answer::widest_not_shown("objects"),
         );
-        crate::memory::needs::fit_into_room(&mut picture, room);
-        body["dependencies"] = picture;
+        if crate::memory::needs::fit_into_room(&mut picture, room) {
+            body["dependencies"] = picture;
+        }
     }
 }
 

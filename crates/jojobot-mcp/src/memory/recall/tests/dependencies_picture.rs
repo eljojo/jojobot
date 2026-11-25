@@ -235,6 +235,46 @@ async fn a_cut_picture_and_finished_work_cost_only_what_the_walk_enters() {
     );
 }
 
+/// **A finished root unblocks nothing, and the walk reads nothing of its dependants to say so.**
+/// Five pieces of work need a finished one; the answer is empty and costs the status words and
+/// the root, never the dependants.
+#[tokio::test]
+async fn a_finished_root_is_read_alone_and_unblocks_nothing() {
+    let jojobot = crate::harness::handler_shipped();
+    work_with(&jojobot, "work:phi", &[("status", "done")]).await;
+    for dependant in ["omega", "theta", "upsilon", "tau", "sigma"] {
+        work_with(
+            &jojobot,
+            &format!("work:{dependant}"),
+            &[("status", "next"), ("depends_on", "work:phi")],
+        )
+        .await;
+    }
+    let counted = std::sync::Arc::new(CountedState {
+        inner: jojobot
+            .reads
+            .claims_lender()
+            .expect("the store lends a State"),
+        lends: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let reads =
+        jojobot_domain::log::claims::Reads::new(counted.clone(), std::sync::Arc::new(|| Ok(())));
+    let found = crate::memory::needs::unblocks_of(
+        &reads,
+        &jojobot_domain::memory::EntityId("work:phi".into()),
+        100,
+    )
+    .await
+    .expect("the walk reads")
+    .expect("the root exists");
+    assert!(found.nodes.is_empty(), "{found:?}");
+    assert_eq!(
+        counted.lends.load(std::sync::atomic::Ordering::SeqCst),
+        2,
+        "the status words and the root, and nothing of the five that need it"
+    );
+}
+
 /// **A release of `count` pieces of work under one root, read once**: how many pieces of work the
 /// picture holds and how many times the State was asked to build it.
 async fn state_reads_of_a_release(count: u64) -> (usize, usize) {
