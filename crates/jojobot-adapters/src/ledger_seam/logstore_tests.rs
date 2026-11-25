@@ -1656,6 +1656,231 @@ async fn an_indeterminate_claim_writes_nothing_to_the_home() {
         "the home is not told of a batch that may not have landed: {:?}",
         home.told()
     );
+
+/// The events that capture `content` about `subject`, decided over the State the seam holds.
+fn capturing(
+    seam: &Seam,
+    subject: &EntityId,
+    content: &str,
+) -> Vec<jojobot_domain::log::Event<ClaimEvent>> {
+    let fact = NewFact::about(subject.clone(), content, jiff::civil::date(2026, 11, 1));
+    seam.read_claims(|state| {
+        let declared = state.declared_types();
+        let job = job::test_job(&jojobot_domain::actor::Actor::Operator);
+        let door = (job.door)(state, &declared, &fact).expect("a door");
+        let mut request = CaptureRequest::of_fact(&fact, job::fresh_record(), Route::Verb, door);
+        request.door.measures = (job.measure)(state, &fact, &request);
+        prepare(state, &declared, &request).map_err(|refused| format!("{refused:?}"))
+    })
+    .unwrap_or_else(|refused| panic!("the claim is admitted: {refused:?}"))
+    .into_iter()
+    .map(|payload| live(payload, at(2), None))
+    .collect()
+}
+
+/// **`merge` through `Writes` over the seam's port**, with no `Memory` behind the
+/// handle. The duplicate is folded into the survivor as one append, the receipt names
+/// what the State holds after it, and `Reads` serves the duplicate's claim from the
+/// survivor.
+#[tokio::test]
+async fn merge_through_the_writes_handle_folds_one_thing_into_another_and_reads_back() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let reads = reads_of(&seam);
+    let (homer, marge) = (
+        EntityId("person:homer".into()),
+        EntityId("person:marge".into()),
+    );
+    seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(1))
+        .await
+        .expect("the survivor commits");
+    seam.submit(vec![], creating(&seam, "person:marge", "badge-2"), at(1))
+        .await
+        .expect("the duplicate commits");
+    seam.submit(vec![], capturing(&seam, &marge, "likes jazz"), at(2))
+        .await
+        .expect("the claim commits");
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    );
+
+    let merged = writes
+        .merge(
+            &marge,
+            &homer,
+            Some("one person"),
+            jiff::civil::date(2026, 11, 2),
+            &EntityId("bot:lisa".into()),
+            None,
+        )
+        .await
+        .expect("the merge commits");
+
+    assert_eq!(merged.folded, marge);
+    assert_eq!(merged.survivor.id, homer);
+    assert_eq!(merged.rehomed, 1);
+    assert_eq!(merged.record.subject, homer);
+    let served = reads.recall(&homer).await.expect("the State reads");
+    assert!(
+        served.iter().any(|fact| fact.content == "likes jazz"),
+        "the duplicate's claim is served from the survivor: {served:?}"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(
+        batches.len(),
+        5,
+        "the import, two things, the claim and the merge: one batch each"
+    );
+}
+
+/// **A merge that carries an id spends it in its own batch**: the fold and the receipt
+/// are one append, the ledger holds the id under the bot's key with who was folded
+/// into whom, and a second merge under the same id is a conflict.
+#[tokio::test]
+async fn merge_spends_the_id_of_its_call_in_the_batch_of_the_write() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+    use jojobot_domain::request;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    for (handle, badge) in [
+        ("bot:homer", "badge-b"),
+        ("person:lisa", "badge-1"),
+        ("person:marge", "badge-2"),
+        ("person:milhouse", "badge-3"),
+    ] {
+        seam.submit(vec![], creating(&seam, handle, badge), at(1))
+            .await
+            .expect("the thing commits");
+    }
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    );
+    let (lisa, marge, milhouse) = (
+        EntityId("person:lisa".into()),
+        EntityId("person:marge".into()),
+        EntityId("person:milhouse".into()),
+    );
+    let caller = EntityId("bot:homer".into());
+    let day = jiff::civil::date(2026, 11, 2);
+
+    let scope = a_call("alpha");
+    request::within(
+        scope.clone(),
+        request::armed(async { writes.merge(&marge, &lisa, None, day, &caller, None).await }),
+    )
+    .await
+    .expect("the merge commits");
+
+    assert!(scope.was_spent(), "the call's id is spent");
+    let held = seam.read(|ledger| {
+        ledger
+            .lookup(
+                &ObjectId("badge-b".into()),
+                &jojobot_domain::log::RequestId("alpha".into()),
+                jiff::Timestamp::now(),
+            )
+            .map(|commit| commit.landed.clone())
+    });
+    assert_eq!(
+        held.as_deref(),
+        Some(r#"{"folded":"person:marge","survivor":"person:lisa"}"#),
+        "the ledger holds the id under the bot's key with what the write landed"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(
+        batches.len(),
+        6,
+        "the import, four things and the merge with its receipt: one batch each"
+    );
+
+    let again = request::within(
+        a_call("alpha"),
+        request::armed(async {
+            writes
+                .merge(&milhouse, &lisa, None, day, &caller, None)
+                .await
+        }),
+    )
+    .await;
+    assert!(
+        matches!(again, Err(MemoryError::Conflict)),
+        "a second merge, of another thing, under a spent id is a conflict: {again:?}"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 6, "the refused merge appended nothing");
+}
+
+/// **`retract_with_claim` through `Writes` over the seam's port.** The claim is taken
+/// back, its account is written and the companion claim follows, all in one append.
+#[tokio::test]
+async fn retract_with_claim_through_the_writes_handle_commits_both_in_one_append() {
+    let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
+    let day = jiff::civil::date(2026, 11, 1);
+    let first = writes
+        .capture(NewFact::about(homer.clone(), "likes donuts", day))
+        .await
+        .expect("captured")
+        .written()
+        .expect("admitted");
+
+    let (taken_back, companion) = writes
+        .retract_with_claim(
+            &first.address(),
+            Some("mistaken"),
+            day,
+            &EntityId("bot:lisa".into()),
+            None,
+            NewFact::about(homer.clone(), "likes bagels", day),
+        )
+        .await
+        .expect("retracted")
+        .written()
+        .expect("admitted");
+
+    assert_eq!(taken_back.retracted.id, first.id);
+    assert_eq!(companion.content, "likes bagels");
+    let served = reads.recall(&homer).await.expect("the State reads");
+    assert!(
+        served.iter().any(|fact| fact.id == taken_back.record.id),
+        "the account of the retraction is served: {served:?}"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(
+        batches.len(),
+        4,
+        "the import, the thing, the claim and the retraction with its claim: one batch each"
+    );
+}
+
+/// **A retraction of a claim the State does not hold is refused and appends nothing.**
+#[tokio::test]
+async fn retract_through_the_writes_handle_refuses_an_unknown_claim_and_appends_nothing() {
+    use jojobot_domain::memory::{FactAddress, FactId};
+
+    let (writes, _reads, log, homer) = writes_over_a_log_holding_homer().await;
+
+    let refused = writes
+        .retract(
+            &FactAddress::new(homer, FactId("f9".into())),
+            None,
+            jiff::civil::date(2026, 11, 1),
+            &EntityId("bot:lisa".into()),
+            None,
+        )
+        .await;
+
+    assert!(refused.is_err(), "{refused:?}");
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 2, "the import and the thing: nothing more");
 }
 /// A handle over the seam's port alone: no `Memory` stands behind it, so a verb that
 /// has not moved answers a store error and one that has moved reaches the log.

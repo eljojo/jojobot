@@ -24,7 +24,8 @@ use super::import::live;
 use super::lease_home::{LeaseHome, after_append, renew_in_place, renewal_moment};
 use super::patch_write;
 use super::{
-    ClaimEvent, Declined, RenameInputs, RenameRequest, State, WritePort, job, prepare_rename,
+    ClaimEvent, Declined, MergeRequest, RenameInputs, RenameRequest, State, WritePort, job,
+    prepare_merge, prepare_rename,
 };
 use crate::clock::Clock;
 use crate::log::{Event, ObjectId};
@@ -117,6 +118,113 @@ impl LogPath {
         if let Some(home) = &self.lease_home {
             after_append(home.as_ref(), &Lent(self.port.as_ref()), events, renewal).await;
         }
+    }
+
+    /// **A retraction**, with a companion claim when one is given: the claim archived
+    /// and its account written beside it, decided over the claims State and committed
+    /// as one append.
+    async fn retract(
+        &self,
+        address: &FactAddress,
+        reason: Option<&str>,
+        date: Date,
+        caller: &EntityId,
+        session: Option<&str>,
+        claim: Option<NewFact>,
+    ) -> Result<Guarded<(Retraction, Option<Fact>)>, MemoryError> {
+        // Boxed: the decision's future is large, and every caller of the verb holds it.
+        Box::pin(async move {
+            let archive = FactPatch {
+                status: Some(memory::FactStatus::Archived),
+                session: session.map(str::to_string),
+                ..FactPatch::default()
+            };
+            memory::owned::refuse_overlay_keys_in_patch(&archive)?;
+            if let Some(claim) = &claim {
+                memory::owned::refuse_overlay_keys(claim.fields.keys())?;
+                memory::validate_new_fact_in(&self.kinds()?, claim)?;
+            }
+            self.port.settle().await?;
+            // A call that carries no job names no writer for the companion claim,
+            // measures no claim and weighs no boot, as the writes without a job always did.
+            let job = job::current().unwrap_or_else(|| {
+                let mut jobless = jobless_job(&crate::actor::Actor::System("retract".into()));
+                if let Some(run_bots) = &self.run_bots {
+                    jobless.run_bots = Arc::clone(run_bots);
+                }
+                jobless
+            });
+            let mut asked = self.read(|state| state.first_runs_on(address.home.as_str()))?;
+            asked.extend(archive.session.clone().map(crate::log::RunId));
+            let runs = match (&self.run_bots, asked.is_empty()) {
+                (Some(run_bots), false) => run_bots(asked.into_iter().collect()).await?,
+                _ => Default::default(),
+            };
+            let at = self.clock.now();
+            let request = patch_write::request_of(
+                address,
+                archive,
+                caller,
+                runs,
+                None,
+                self.clock.today_in(&jiff::tz::TimeZone::UTC),
+            );
+            let landed = match patch_write::admit_act(
+                &Lent(self.port.as_ref()),
+                request,
+                Some((reason, date)),
+                claim.as_ref(),
+                &job,
+                at,
+            )
+            .await?
+            {
+                Ok(landed) => landed,
+                Err(Declined::Blocked {
+                    attempted,
+                    candidates,
+                }) => {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+                Err(Declined::Refused(error)) => return Err(error),
+            };
+            if let Some(report) = &self.must_reporter {
+                report(landed.verdict);
+            }
+            // The id of the call is spent in the batch of the write, once the write is
+            // decided: a refusal or a block before this point leaves the id unspent.
+            let receipt = crate::request::take().map(|reservation| {
+                let taken_back = format!(
+                    "{{\"address\":{}}}",
+                    crate::request::json_text(&address.to_string())
+                );
+                (reservation, taken_back)
+            });
+            self.port
+                .submit(receipt, Vec::new(), landed.staged.events.clone(), at)
+                .await?;
+            let held = |record: &crate::log::RecordId| {
+                self.read(|state| state.fact(record))?.ok_or_else(|| {
+                    MemoryError::Store("the act committed and its claim is not held".to_string())
+                })
+            };
+            let (Some(account), edited) = (landed.account.as_ref(), &landed.edited) else {
+                return Err(MemoryError::Store(
+                    "the retraction committed and its account is not held".to_string(),
+                ));
+            };
+            Ok(Guarded::Written((
+                Retraction {
+                    retracted: held(edited)?,
+                    record: held(account)?,
+                },
+                landed.claimed.as_ref().map(held).transpose()?,
+            )))
+        })
+        .await
     }
 
     /// **The job a capture that carries none is decided under.**
@@ -485,6 +593,11 @@ impl Writes {
         Ok((entity, was, None))
     }
 
+    /// **A merge decided over the claims State and committed as one append through
+    /// the log port.** The account of the fold, the places of what it moves and the
+    /// event that says who was folded into whom are one batch. The receipt names what
+    /// the State holds after the commit: the survivor, the account and how many claims
+    /// the survivor serves from the duplicate.
     pub async fn merge(
         &self,
         folded: &EntityId,
@@ -494,9 +607,117 @@ impl Writes {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Merge, MemoryError> {
-        self.memory()?
-            .merge(folded, survivor, reason, date, caller, session)
-            .await
+        let Some(log) = &self.log else {
+            return self
+                .memory()?
+                .merge(folded, survivor, reason, date, caller, session)
+                .await;
+        };
+        log.port.settle().await?;
+        // The runs behind the duplicate's claims, so a thought another bot's run wrote
+        // takes no seat in the survivor's room.
+        let asked = log.read(|state| state.first_runs_on(folded.as_str()))?;
+        let runs = match (&log.run_bots, asked.is_empty()) {
+            (Some(run_bots), false) => run_bots(asked.into_iter().collect()).await?,
+            _ => Default::default(),
+        };
+        let request = MergeRequest {
+            folded: folded.clone(),
+            survivor: survivor.clone(),
+            reason: reason.map(str::to_string),
+            day: date,
+            caller: caller.clone(),
+            runs,
+        };
+        let at = log.clock.now();
+        let (plan, events) = log.read(|state| {
+            let plan =
+                prepare_merge(state, &state.declared_types(), &request).map_err(|declined| {
+                    match declined {
+                        Declined::Refused(refused) => refused,
+                        blocked => MemoryError::Store(format!(
+                            "a merge was blocked, which no merge is: {blocked:?}"
+                        )),
+                    }
+                })?;
+            let staged = super::merge_staged_events(state, &plan, &request, at)?;
+            // The bot that made the fold is the event's actor, filed under the id it
+            // is stored by, as every claim write names its bot.
+            let actor = state.resolve(caller.as_str()).map_or_else(
+                || caller.clone(),
+                |object| EntityId(state.survivor(object).0.clone()),
+            );
+            let origin = super::emit::Origin {
+                actor: Some(crate::actor::Actor::Bot(actor)),
+                run: session.map(str::to_string),
+                written_at: Some(at),
+            };
+            let merged = super::emit::merge(
+                plan.folded.clone(),
+                plan.survivor.clone(),
+                plan.records.clone(),
+                plan.writes.clone(),
+                &origin,
+            );
+            // A merge into a bot request that changes its spec makes a number, which
+            // rides on a claim written beside it. That claim is decided by the staging
+            // function of the claims part, which has not landed.
+            // TEMPORARY(9.3.5): `q-935-s6-bodies-claims` lands it; this refusal goes then.
+            let numbered = state
+                .generation_events(
+                    std::slice::from_ref(&merged.payload),
+                    &state.declared_types(),
+                    date,
+                    job::fresh_record,
+                )
+                .into_iter()
+                .any(|event| matches!(event, ClaimEvent::FieldWritten { .. }));
+            if numbered {
+                return Err(MemoryError::Store(
+                    "a merge that numbers a bot request has not moved behind the log port".into(),
+                ));
+            }
+            let mut events: Vec<_> = staged
+                .into_iter()
+                .map(|payload| {
+                    let mut event = live(payload, at, origin.run.clone());
+                    event.actor = origin.actor.clone();
+                    event
+                })
+                .collect();
+            events.push(merged);
+            Ok::<_, MemoryError>((plan, events))
+        })??;
+        // The id of the call is spent in the batch of the merge, as a merge's receipt
+        // always said who was folded into whom.
+        let receipt = crate::request::take().map(|reservation| {
+            (
+                reservation,
+                format!(
+                    "{{\"folded\":{},\"survivor\":{}}}",
+                    crate::request::json_text(&folded.to_string()),
+                    crate::request::json_text(&survivor.to_string())
+                ),
+            )
+        });
+        log.port.submit(receipt, Vec::new(), events, at).await?;
+        let account = super::import::record_id(&plan.survivor, &plan.account.0);
+        let (survived, record) = log
+            .read(|state| {
+                let handle = state.handle(&plan.survivor)?;
+                let served = state.entity(&handle)?;
+                let record = state.fact(&account)?;
+                Some((served, record))
+            })?
+            .ok_or_else(|| {
+                MemoryError::Store("the merge committed and its survivor is not held".to_string())
+            })?;
+        Ok(Merge {
+            survivor: survived,
+            folded: folded.clone(),
+            record,
+            rehomed: plan.moves.len(),
+        })
     }
 
     /// **A page replaced, decided over the claims State and committed as one append
@@ -806,6 +1027,10 @@ impl Writes {
             .await
     }
 
+    /// **A retraction**: the claim archived and a dated account written beside it, as
+    /// one append through the log port.
+    // TEMPORARY(9.3.6): a retraction of a role's claim still goes to the `Memory` port,
+    // as an edit of one does.
     pub async fn retract(
         &self,
         address: &FactAddress,
@@ -814,11 +1039,26 @@ impl Writes {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Retraction, MemoryError> {
-        self.memory()?
-            .retract(address, reason, date, caller, session)
-            .await
+        let Some(log) = self.log_for_a_retraction(address) else {
+            return self
+                .memory()?
+                .retract(address, reason, date, caller, session)
+                .await;
+        };
+        match log
+            .retract(address, reason, date, caller, session, None)
+            .await?
+        {
+            Guarded::Written((taken_back, _)) => Ok(taken_back),
+            Guarded::Blocked { .. } => Err(MemoryError::Store(
+                "a retraction with no companion claim was blocked".to_string(),
+            )),
+        }
     }
 
+    /// **The retraction and its companion claim as one append.** A refusal or a block
+    /// of the claim returns before the commit, so the retraction is never stored
+    /// without it.
     pub async fn retract_with_claim(
         &self,
         address: &FactAddress,
@@ -828,9 +1068,42 @@ impl Writes {
         session: Option<&str>,
         claim: NewFact,
     ) -> Result<Guarded<(Retraction, Fact)>, MemoryError> {
-        self.memory()?
-            .retract_with_claim(address, reason, date, caller, session, claim)
-            .await
+        let Some(log) = self.log_for_a_retraction(address) else {
+            return self
+                .memory()?
+                .retract_with_claim(address, reason, date, caller, session, claim)
+                .await;
+        };
+        Ok(
+            match log
+                .retract(address, reason, date, caller, session, Some(claim))
+                .await?
+            {
+                Guarded::Written((taken_back, Some(claimed))) => {
+                    Guarded::Written((taken_back, claimed))
+                }
+                Guarded::Written(_) => {
+                    return Err(MemoryError::Store(
+                        "the act committed and its claim is not held".to_string(),
+                    ));
+                }
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => Guarded::Blocked {
+                    attempted,
+                    candidates,
+                },
+            },
+        )
+    }
+
+    /// **The log a retraction goes through**, or none when it goes to the `Memory`
+    /// port: a handle with no log, and a claim of a role.
+    fn log_for_a_retraction(&self, address: &FactAddress) -> Option<&LogPath> {
+        self.log
+            .as_ref()
+            .filter(|_| memory::role_named_by(&address.home).is_none())
     }
 
     // ── the app's events and the declarations ─────────────────────────────
