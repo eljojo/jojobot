@@ -273,8 +273,19 @@ pub async fn known_among(
     memory: &dyn crate::memory::Memory,
     texts: &[&str],
 ) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    let kinds = crate::memory::kinds::KindSet::new(memory.declared_kinds().await?);
-    known_wanted(memory, wanted_by(&kinds, texts)).await
+    known_from(memory, texts).await
+}
+
+/// **[`known_among`] over any source of names.**
+pub async fn known_from<S: NameSource + ?Sized>(
+    source: &S,
+    texts: &[&str],
+) -> Result<Vec<Entity>, crate::memory::MemoryError> {
+    let wanted = wanted_by(texts);
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    known_of(source.names(&wanted).await?)
 }
 
 /// [`known_among`] for what is already gathered.
@@ -293,11 +304,7 @@ pub async fn known_among_reads(
     reads: &crate::log::claims::Reads,
     texts: &[&str],
 ) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    let wanted = wanted_by(&reads.kind_set().await?, texts);
-    if wanted.is_empty() {
-        return Ok(Vec::new());
-    }
-    known_of(reads.names(&wanted).await?)
+    known_from(reads, texts).await
 }
 
 fn known_of(

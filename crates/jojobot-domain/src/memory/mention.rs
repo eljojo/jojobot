@@ -1055,22 +1055,8 @@ impl Mentioning {
         known: &Roster,
         facts: &[&super::Fact],
         declared: &[super::types::DeclaredType],
-    ) -> Result<Roster, super::MemoryError> {
-        let texts: Vec<&str> = facts
-            .iter()
-            .flat_map(|fact| fact_texts(fact, declared))
-            .collect();
-        let mut all = known.known.clone();
-        for entity in self.known_among(&texts).await?.known {
-            if !all.iter().any(|held| held.id == entity.id) {
-                all.push(entity);
-            }
-        }
-        Ok(Roster {
-            known: all,
-            kinds: known.kinds.clone(),
-            ..Roster::default()
-        })
+    ) -> Result<Vec<Entity>, super::MemoryError> {
+        known_beside_in(&*self.beneath, known, facts, declared).await
     }
 
     /// **An edit of a claim, with a companion claim written in the same act when
@@ -1378,19 +1364,7 @@ impl Mentioning {
     }
 
     async fn render_facts(&self, facts: &mut [super::Fact]) -> Result<(), super::MemoryError> {
-        if facts.is_empty() {
-            return Ok(());
-        }
-        let declared = self.declared().await?;
-        let texts: Vec<&str> = facts
-            .iter()
-            .flat_map(|fact| fact_texts(fact, &declared))
-            .collect();
-        let known = self.known_among(&texts).await?;
-        for fact in facts {
-            self.render_fact(fact, &known, &declared);
-        }
-        Ok(())
+        rendered_facts_in(&*self.beneath, facts).await
     }
 
     /// Rewrite a whole document for a reader: its page and every claim on it.
@@ -1533,6 +1507,95 @@ pub async fn prepare_fact<S: roster::NameSource + ?Sized>(
         ..fact
     };
     Ok(super::Guarded::Written((fact, known)))
+}
+
+/// **A reason resolved for writing, once, over any source of names**: the text to store
+/// and the roster its answer is rendered with. A stored mark that names nothing is
+/// refused. With `screened`, a handle that names nothing is refused too, as an unknown
+/// thing with the candidates the guard found.
+pub async fn prepared_reason<S: roster::NameSource + ?Sized>(
+    source: &S,
+    reason: Option<&str>,
+    screened: bool,
+) -> Result<(Option<String>, Roster), super::MemoryError> {
+    let said = [reason.unwrap_or("")];
+    let known = roster::roster_from(source, &said, super::Wanted::default()).await?;
+    refuse_forged(&said, &known)?;
+    if screened && let Some(err) = Mentioning::screen_or_unknown(&said, &known) {
+        return Err(err);
+    }
+    let stored = reason
+        .map(|reason| resolved(reason, &known))
+        .transpose()
+        .map_err(unloaded)?;
+    Ok((stored, known))
+}
+
+/// **The names a write's answer needs to render**: the roster its words made, and the
+/// names the claims it hands back hold. A claim the write did not re-word keeps the
+/// marks it was stored with, which the text the caller sent does not name.
+pub async fn known_beside_in<S: roster::NameSource + ?Sized>(
+    source: &S,
+    known: &Roster,
+    facts: &[&super::Fact],
+    declared: &[super::types::DeclaredType],
+) -> Result<Vec<Entity>, super::MemoryError> {
+    let texts: Vec<&str> = facts
+        .iter()
+        .flat_map(|fact| fact_texts(fact, declared))
+        .collect();
+    let mut all = known.known.clone();
+    for entity in roster::known_from(source, &texts).await? {
+        if !all.iter().any(|held| held.id == entity.id) {
+            all.push(entity);
+        }
+    }
+    Ok(all)
+}
+
+/// **A reason an answer carries, rendered as a reader is served it.** Reads the roster
+/// only when the reason holds a stored mark.
+pub async fn rendered_reason_in<S: roster::NameSource + ?Sized>(
+    source: &S,
+    reason: &str,
+) -> Result<String, super::MemoryError> {
+    if !reason.contains(MARK) {
+        return Ok(reason.to_string());
+    }
+    let known = roster::known_from(source, &[reason]).await?;
+    Ok(rendered(reason, &known))
+}
+
+/// **Claims a write hands back, rendered as a reader is served them**, over any source
+/// of names: the names their stored marks read as are asked of the source once.
+pub async fn rendered_facts_in<S: roster::NameSource + ?Sized>(
+    source: &S,
+    facts: &mut [super::Fact],
+) -> Result<(), super::MemoryError> {
+    if facts.is_empty() {
+        return Ok(());
+    }
+    let declared = source.declared_types().await?;
+    let texts: Vec<&str> = facts
+        .iter()
+        .flat_map(|fact| fact_texts(fact, &declared))
+        .collect();
+    let known = roster::known_from(source, &texts).await?;
+    for fact in facts {
+        render_fact_for_reader(fact, &known, &declared);
+    }
+    Ok(())
+}
+
+/// **One claim a write hands back, rendered with the roster its words made.**
+pub async fn rendered_fact_in<S: roster::NameSource + ?Sized>(
+    source: &S,
+    fact: &mut super::Fact,
+    known: &Roster,
+) -> Result<(), super::MemoryError> {
+    let declared = source.declared_types().await?;
+    render_fact_for_reader(fact, known, &declared);
+    Ok(())
 }
 
 /// **A page resolved for writing, once, over any source of names**: the text to store,
@@ -1745,9 +1808,8 @@ impl super::Memory for Mentioning {
         reason: &str,
         session: Option<&str>,
     ) -> Result<Entity, super::MemoryError> {
-        let known = self.known_for(&[reason]).await?;
-        refuse_forged(&[reason], &known)?;
-        let reason = resolved(&known.kinds, reason, &known).map_err(unloaded)?;
+        let (reason, _) = prepared_reason(&*self.beneath, Some(reason), false).await?;
+        let reason = reason.unwrap_or_default();
         let mut archived = self.inner.archive_entity(id, &reason, session).await?;
         self.render_reasons(std::slice::from_mut(&mut archived))
             .await?;
@@ -1760,10 +1822,7 @@ impl super::Memory for Mentioning {
         session: Option<&str>,
     ) -> Result<(Entity, super::Archived, Option<super::Fact>), super::MemoryError> {
         let (entity, mut was, claim) = self.inner.restore_entity(id, history, session).await?;
-        if was.reason.contains(MARK) {
-            let known = self.known_among(&[was.reason.as_str()]).await?;
-            was.reason = rendered(&known.kinds, &was.reason, &known);
-        }
+        was.reason = rendered_reason_in(&*self.beneath, &was.reason).await?;
         Ok((entity, was, claim))
     }
     /// **Resolved on the way in.** Every handle an author wrote becomes the
@@ -2079,16 +2138,8 @@ impl super::Memory for Mentioning {
         caller: &super::EntityId,
         session: Option<&str>,
     ) -> Result<super::Retraction, super::MemoryError> {
-        let known = self.known_for(&[reason.unwrap_or("")]).await?;
-        refuse_forged(&[reason.unwrap_or("")], &known)?;
-        if let Some(err) = Self::screen_or_unknown(&[reason.unwrap_or("")], &known) {
-            return Err(err);
-        }
+        let (reason, known) = prepared_reason(&*self.beneath, reason, true).await?;
         let declared = self.declared().await?;
-        let reason = reason
-            .map(|r| resolved(&known.kinds, r, &known))
-            .transpose()
-            .map_err(unloaded)?;
         let mut done = self
             .inner
             .retract(address, reason.as_deref(), date, caller, session)
@@ -2179,16 +2230,8 @@ impl super::Memory for Mentioning {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<super::Merge, super::MemoryError> {
-        let known = self.known_for(&[reason.unwrap_or("")]).await?;
-        refuse_forged(&[reason.unwrap_or("")], &known)?;
-        if let Some(err) = Self::screen_or_unknown(&[reason.unwrap_or("")], &known) {
-            return Err(err);
-        }
+        let (reason, known) = prepared_reason(&*self.beneath, reason, true).await?;
         let declared = self.declared().await?;
-        let reason = reason
-            .map(|r| resolved(&known.kinds, r, &known))
-            .transpose()
-            .map_err(unloaded)?;
         let mut done = self
             .inner
             .merge(folded, survivor, reason.as_deref(), date, caller, session)

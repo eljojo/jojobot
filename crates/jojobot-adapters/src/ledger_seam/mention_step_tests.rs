@@ -5,11 +5,11 @@
 use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;
-use jojobot_domain::log::claims::Writes;
+use jojobot_domain::log::claims::{Writes, job};
 use jojobot_domain::log::testing::InMemoryLog;
-use jojobot_domain::memory::EntityId;
 use jojobot_domain::memory::kinds;
 use jojobot_domain::memory::mention::MARK;
+use jojobot_domain::memory::{EntityId, Guarded, NewFact};
 
 use super::logstore_tests::{booted, creating, reads_of};
 use super::{Seam, SeamPort};
@@ -99,4 +99,94 @@ async fn set_prose_through_the_writes_handle_stores_plain_words_as_written() {
         .expect("the page commits");
 
     assert_eq!(stored_page(&seam, &homer), "Keeps bees.");
+}
+
+/// The claims on `entity` as the State stores them, with no render over them.
+fn stored_claims(seam: &Seam, entity: &EntityId) -> Vec<String> {
+    seam.read_claims(|state| {
+        let declared = state.declared_types();
+        state
+            .document_scan_named(entity, &declared)
+            .expect("the thing has a document")
+            .facts
+            .into_iter()
+            .map(|fact| fact.content)
+            .collect()
+    })
+}
+
+fn about(entity: &EntityId, words: &str) -> NewFact {
+    NewFact::about(entity.clone(), words, jiff::civil::date(2026, 11, 1))
+}
+
+/// **A claim that names a thing is stored as the mark the thing wears and answered as
+/// the handle the author wrote.**
+#[tokio::test]
+async fn capture_through_the_writes_handle_stores_a_mention_as_a_mark_and_answers_the_handle() {
+    let (seam, writes, homer, _) = two_people().await;
+
+    let written = writes
+        .capture(about(&homer, "Married to @person:marge."))
+        .await
+        .expect("the claim commits");
+
+    let Guarded::Written(fact) = written else {
+        panic!("the claim is admitted: {written:?}");
+    };
+    assert_eq!(fact.content, "Married to @person:marge.");
+    let stored = stored_claims(&seam, &homer);
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert!(
+        stored[0].contains(MARK),
+        "the State holds a mark: {stored:?}"
+    );
+    assert!(
+        !stored[0].contains("@person:marge"),
+        "no spelling is stored: {stored:?}"
+    );
+}
+
+/// **A mention that names nothing blocks the claim and writes nothing.**
+#[tokio::test]
+async fn capture_through_the_writes_handle_blocks_a_mention_that_names_nothing() {
+    let (seam, writes, homer, _) = two_people().await;
+
+    let written = writes
+        .capture(about(&homer, "Knows @person:zeta."))
+        .await
+        .expect("a block is an answer");
+
+    assert!(matches!(written, Guarded::Blocked { .. }), "{written:?}");
+    assert!(stored_claims(&seam, &homer).is_empty());
+}
+
+/// **A group of claims resolves each one's mentions and answers them rendered.**
+#[tokio::test]
+async fn capture_many_through_the_writes_handle_stores_marks_and_answers_handles() {
+    let (seam, writes, homer, _) = two_people().await;
+
+    let written = job::within(
+        jojobot_domain::log::claims::capture_write::jobless_job(
+            &jojobot_domain::actor::Actor::Operator,
+        ),
+        writes.capture_many(
+            vec![
+                about(&homer, "Married to @person:marge."),
+                about(&homer, "Plain words."),
+            ],
+            std::collections::BTreeMap::new(),
+        ),
+    )
+    .await
+    .expect("the group commits");
+
+    let Guarded::Written(facts) = written else {
+        panic!("the group is admitted: {written:?}");
+    };
+    assert_eq!(facts[0].content, "Married to @person:marge.");
+    let stored = stored_claims(&seam, &homer);
+    assert!(
+        stored.iter().any(|content| content.contains(MARK)),
+        "{stored:?}"
+    );
 }

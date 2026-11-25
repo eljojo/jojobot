@@ -338,6 +338,18 @@ impl Writes {
             memory::owned::refuse_overlay_keys(fact.fields.keys())?;
             log.port.settle().await?;
             memory::validate_new_fact_in(&log.kinds()?, &fact)?;
+            let (fact, known) = match mention::prepare_fact(log, fact).await? {
+                Guarded::Written(prepared) => prepared,
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+            };
             let job = job::current().unwrap_or_else(|| log.jobless_for(&fact));
             let at = log.clock.now();
             let admitted = match admit_fact(&Lent(log.port.as_ref()), &fact, &job, at).await? {
@@ -376,9 +388,11 @@ impl Writes {
                 .submit(receipt, Vec::new(), admitted.events.clone(), at)
                 .await?;
             log.kept(&admitted.events, None).await;
-            log.read(|state| state.fact(&admitted.record))?
-                .map(Guarded::Written)
-                .ok_or_else(|| MemoryError::Store("an admitted capture is not held".into()))
+            let mut stored = log
+                .read(|state| state.fact(&admitted.record))?
+                .ok_or_else(|| MemoryError::Store("an admitted capture is not held".into()))?;
+            mention::rendered_fact_in(log, &mut stored, &known).await?;
+            Ok(Guarded::Written(stored))
         })
         .await
     }
@@ -417,6 +431,18 @@ impl Writes {
                 );
             }
             memory::validate_new_fact_in(&kinds, &fact)?;
+            let (fact, _) = match mention::prepare_fact(log, fact).await? {
+                Guarded::Written(prepared) => prepared,
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+            };
             let admitted = match Box::pin(admit_fact(&working, &fact, &job, at)).await? {
                 Ok(admitted) => admitted,
                 Err(Declined::Blocked {
@@ -455,6 +481,7 @@ impl Writes {
                 .await?;
             log.kept(&events, None).await;
         }
+        mention::rendered_facts_in(log, &mut written).await?;
         Ok(Guarded::Written(written))
     }
 
