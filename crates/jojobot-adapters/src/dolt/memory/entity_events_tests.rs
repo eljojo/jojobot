@@ -749,6 +749,75 @@ async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
     world.server.stop().await;
 }
 
+/// **A stored row whose kind the store no longer declares still reads** (rule 677: a
+/// record's meaning is fixed when it is written). The kind is shipped by an earlier
+/// build, a thing is stored under it, and the build then stops shipping it, so its
+/// kind object is archived and the State's declared kinds leave it out. A read of the
+/// row decodes its handle and does not ask the declarations.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stored_row_of_an_archived_kind_still_reads() {
+    use jojobot_domain::memory::kinds;
+    let mut world = world("entity-events-row-archived-kind").await;
+    let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
+    let seam = {
+        let (opener, pool) = (
+            world.writer.clone(),
+            crate::writer::sql::Pool::from(world.store.clone()),
+        );
+        world
+            .writer
+            .run(async move { opener.ensure_seam(&pool).await })
+            .await
+            .expect("the seam opens")
+    };
+    // An earlier build shipped `retired-walrus-two` as well: its object is in the log.
+    let earlier: Vec<&str> = kinds::SHIPPED
+        .iter()
+        .copied()
+        .chain(["retired-walrus-two"])
+        .collect();
+    let planted = seam.read_claims(|state| {
+        jojobot_domain::log::claims::import::reconcile_kinds(state, &earlier, &[])
+    });
+    let committing = std::sync::Arc::clone(&seam);
+    world
+        .writer
+        .run(async move { committing.submit(vec![], planted, at).await })
+        .await
+        .expect("the earlier build's kind commits");
+    kinds::intern_declared(["retired-walrus-two"]);
+    crate::testing::legacy::seed_entity_rows(
+        &world.store,
+        NewEntity::new(id("retired-walrus-two:alpha"), "Alpha", "fixture"),
+    )
+    .await
+    .expect("legacy entity rows");
+    // The build stops shipping it: the kind step archives the object.
+    crate::claims_import::declare_the_kinds_once(&world.writer, &world.store, &[], at)
+        .await
+        .expect("the kind step runs");
+    assert!(
+        !seam.read_claims(|state| state
+            .declared_kinds()
+            .iter()
+            .any(|(token, _)| token == "retired-walrus-two")),
+        "the kind is archived, so the State no longer declares it"
+    );
+
+    let memory = world.memory.clone();
+    let read = world
+        .job(async move { memory.list_entities(None).await })
+        .await;
+    assert!(
+        read.as_ref().is_ok_and(|rows| rows
+            .iter()
+            .any(|row| row.id.as_str() == "retired-walrus-two:alpha")),
+        "a row of an archived kind reads: {read:?}"
+    );
+    world.writer.drain().await;
+    world.server.stop().await;
+}
+
 /// **A legacy entity fixture emits nothing**: importing the rows remains the
 /// act that puts a preexisting entity in the log.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

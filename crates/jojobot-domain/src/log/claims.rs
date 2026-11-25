@@ -1184,7 +1184,16 @@ impl State {
     /// A State is one store's image, so two stores in one process are judged by
     /// two sets.
     pub fn kind_set(&self) -> crate::memory::kinds::KindSet {
+        self.intern_every_kind();
         crate::memory::kinds::KindSet::new(self.declared_kinds())
+    }
+
+    /// **Make every kind this State holds an object for parse, archived ones too.**
+    /// A thing stored under a kind that is no longer declared still reads (rule 677),
+    /// and a read decodes its handle through the interner, which holds a kind once a
+    /// State has shown it.
+    pub fn intern_every_kind(&self) {
+        crate::memory::kinds::intern_declared(self.kind_objects().map(|(token, _)| token));
     }
 
     /// **Every kind object, archived or not**, with its token.
@@ -1989,6 +1998,8 @@ mod positions_tests;
 
 #[cfg(test)]
 mod displaced_tests;
+#[cfg(test)]
+mod stored_kinds_tests;
 
 #[cfg(test)]
 mod history_entries_tests;

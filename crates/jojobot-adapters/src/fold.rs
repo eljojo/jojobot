@@ -549,10 +549,10 @@ impl Folded {
     /// kinds, as every read of the image is. With no image, or no State to read,
     /// the store answers.
     async fn built_on_here(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
-        let Some(kinds) = self.held_kind_set() else {
+        let Some(_held) = self.held_kind_set() else {
             return self.inner.built_on(source).await;
         };
-        jojobot_domain::memory::validate_subject_in(&kinds, &source.home)?;
+        jojobot_domain::memory::validate_read_subject(&source.home)?;
         match self.claims(|state| state.built_on(source)) {
             Ok(facts) => Ok(facts),
             Err(_) => {
@@ -1757,10 +1757,10 @@ impl Memory for Folded {
     /// own kinds. With no image, or no State to read, the store answers.
     async fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         self.readable()?;
-        let Some(kinds) = self.held_kind_set() else {
+        let Some(_held) = self.held_kind_set() else {
             return self.inner.referring_to(target).await;
         };
-        jojobot_domain::memory::validate_subject_in(&kinds, target)?;
+        jojobot_domain::memory::validate_read_subject(target)?;
         match self.claims(|state| state.referring(target)) {
             Ok(mine) => Ok(mine),
             Err(_) => self.inner.referring_to(target).await,
@@ -1787,10 +1787,10 @@ impl Memory for Folded {
     /// does not pass here.
     async fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
         self.readable()?;
-        let Some(kinds) = self.held_kind_set() else {
+        let Some(_held) = self.held_kind_set() else {
             return self.inner.thought_writers(thread).await;
         };
-        jojobot_domain::memory::validate_subject_in(&kinds, thread)?;
+        jojobot_domain::memory::validate_read_subject(thread)?;
         match self.claims(|state| state.thought_writers(thread)) {
             Ok(writers) => Ok(writers),
             Err(_) => {

@@ -278,7 +278,7 @@ impl Reads {
         entity: &EntityId,
     ) -> Result<Option<memory::numbered::Numbering>, MemoryError> {
         self.at(|state| {
-            memory::validate_subject_in(&state.kind_set(), entity)?;
+            read_subject(state, entity)?;
             let found = state
                 .resolved_entity(entity)
                 .ok_or_else(|| state.unknown_entity(entity))?;
@@ -383,7 +383,7 @@ impl Reads {
 
     pub async fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
         self.at(|state| {
-            memory::validate_subject_in(&state.kind_set(), thread)?;
+            read_subject(state, thread)?;
             Ok(state.thought_writers(thread))
         })?
     }
@@ -403,7 +403,7 @@ impl Reads {
 
     pub async fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
         self.at(|state| {
-            memory::validate_subject_in(&state.kind_set(), &source.home)?;
+            read_subject(state, &source.home)?;
             let moved = moved_address_in(state, source)?;
             rendered_facts(state, state.built_on(moved.as_ref().unwrap_or(source)))
         })?
@@ -411,14 +411,14 @@ impl Reads {
 
     pub async fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         self.at(|state| {
-            memory::validate_subject_in(&state.kind_set(), target)?;
+            read_subject(state, target)?;
             rendered_facts(state, state.referring(target))
         })?
     }
 
     pub async fn children(&self, parent: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
         self.at(|state| {
-            memory::validate_subject_in(&state.kind_set(), parent)?;
+            read_subject(state, parent)?;
             let found = state
                 .resolved_entity(parent)
                 .ok_or_else(|| state.unknown_entity(parent))?;
@@ -1087,4 +1087,12 @@ fn served_object(state: &State, object: &ObjectId, entity: &EntityId) -> Result<
 
 fn declined(entity: &EntityId) -> MemoryError {
     MemoryError::StateDeclines(format!("{entity} is a merged thing or a supplied record"))
+}
+
+/// **A read of an existing thing decodes its handle**, so a thing stored under a kind
+/// that is no longer declared still reads (rule 677). The State shows the process its
+/// kinds first, archived ones included.
+fn read_subject(state: &State, subject: &EntityId) -> Result<(), MemoryError> {
+    state.intern_every_kind();
+    memory::validate_read_subject(subject)
 }

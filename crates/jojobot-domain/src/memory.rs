@@ -1774,6 +1774,15 @@ pub fn validate_entity(
 /// the session verbs hold: bound to its bot, wrapped once and never reopened,
 /// and only an abandoned run walks back. A memory write onto its handle would
 /// step past all three, and no read has any reason to.
+/// **A subject a READ names**: the handle's grammar, and a kind this process has seen
+/// declared. A stored thing whose kind is no longer declared still reads (rule 677: a
+/// record's meaning is fixed when it is written), so a read decodes and never asks the
+/// store's declarations; only a write does ([`validate_subject_in`]).
+pub fn validate_read_subject(subject: &EntityId) -> Result<(), MemoryError> {
+    validate_shape(subject)?;
+    kind_refusal(subject, kinds::parse(subject.kind_token()).map(drop))
+}
+
 /// **A case's subject check, over the kinds this build ships.** A store asks its own
 /// kinds through [`validate_subject_in`]; a case with no store asks the shipped ones.
 #[cfg(test)]
@@ -7302,10 +7311,7 @@ pub trait Memory: Send + Sync {
     /// through the thing's rename history, with [`resolve_handle`], before the
     /// pointers are compared.
     async fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
-        validate_subject_in(
-            &kinds::KindSet::new(self.declared_kinds().await?),
-            &source.home,
-        )?;
+        validate_read_subject(&source.home)?;
         let known = self.list_entities(None).await?;
         let former = self.former_handles().await?;
         let source = resolve_handle(&source.home, &known, &former)
@@ -7331,7 +7337,7 @@ pub trait Memory: Send + Sync {
     /// Defaulted off [`list_entities`](Memory::list_entities) and
     /// [`recall`](Memory::recall), like [`built_on`](Memory::built_on).
     async fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        validate_subject_in(&kinds::KindSet::new(self.declared_kinds().await?), thread)?;
+        validate_read_subject(thread)?;
         let mut claims = Vec::new();
         for bot in self.list_entities(Some(EntityKind::BOT)).await? {
             claims.extend(self.recall(&bot.id).await?);
@@ -7400,7 +7406,7 @@ pub trait Memory: Send + Sync {
     /// adapter that can find the holders without reading every entity
     /// overrides it, and one that cannot is still correct.
     async fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        validate_subject_in(&kinds::KindSet::new(self.declared_kinds().await?), target)?;
+        validate_read_subject(target)?;
         let mut pointing = Vec::new();
         for entity in self.list_entities(None).await? {
             for fact in self.recall(&entity.id).await? {
@@ -7438,7 +7444,7 @@ pub trait Memory: Send + Sync {
     /// [`scan_entity`](Memory::scan_entity): an adapter that can do better
     /// overrides it, and one that can't is still correct.
     async fn children(&self, parent: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        validate_subject_in(&kinds::KindSet::new(self.declared_kinds().await?), parent)?;
+        validate_read_subject(parent)?;
         let all = self.list_entities(None).await?;
         // **Three tiers (decision log 272), the same ones `graph::walk`
         // answers with**: a current handle names the parent directly, a

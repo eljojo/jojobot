@@ -181,7 +181,7 @@ impl DoltMemory {
         // and a write refuses it as a boot not finished. A store whose writer holds no
         // seam has no State, and the kinds this build ships answer.
         let held = match crate::writer::Writer::current().and_then(|writer| writer.seam()) {
-            Some(seam) => seam.read_claims(|state| state.declared_kinds()),
+            Some(seam) => seam.read_claims(|state| state.kind_set().declared()),
             // TEMPORARY(9.3.6): the kind table answers where no State is held, until
             // the table goes with the Memory trait. A table that holds none is a store
             // no boot has seeded, and the shipped kinds answer.
@@ -3033,7 +3033,14 @@ fn unreadable(what: &str) -> MemoryError {
 /// can perform, while the repair is a boot. So the never-loaded answer is
 /// the same refusal the write half of this rail gives, in the same words.
 fn kind_of_handle(kinds: &KindSet, id: &EntityId) -> Result<EntityKind, MemoryError> {
-    kinds.resolve(id.kind_token()).map_err(|why| match why {
+    // **A stored row decodes**: a kind the store no longer declares still reads
+    // (rule 677). Only a store that holds no kind at all refuses, as unseeded.
+    let decoded = if kinds.declared().is_empty() {
+        kinds.resolve(id.kind_token())
+    } else {
+        kinds::parse(id.kind_token())
+    };
+    decoded.map_err(|why| match why {
         NotAKind::SetNeverLoaded => MemoryError::KindsNeverLoaded {
             attempted: Some(id.to_string()),
         },
@@ -5190,24 +5197,6 @@ async fn owned_by_the_other_half(
     Ok(())
 }
 
-/// **Whether `holds` names a reference to a kind this process cannot tell
-/// from a typo, because it has loaded no kinds at all.**
-///
-/// Distinct from `holds` simply being malformed (an unknown value type, a
-/// kind suffix on a type that takes none): those stay [`gather_types`]'s
-/// existing fallback, unrelated to this rule and not what this asks about.
-/// Only a reference whose kind fails with
-/// [`NotAKind::SetNeverLoaded`](kinds::NotAKind::SetNeverLoaded) is this.
-fn unresolvable_only_because_unloaded(token: &str) -> bool {
-    let held = token.trim().strip_prefix("list:").unwrap_or(token.trim());
-    match held.split_once(':') {
-        Some((holds, kind)) if holds.trim() == ValueType::Reference.as_token() => {
-            matches!(kinds::parse(kind.trim()), Err(NotAKind::SetNeverLoaded))
-        }
-        _ => false,
-    }
-}
-
 /// **One stored key, read back as the field it declares.**
 fn field_of_row(row: &sqlx::mysql::MySqlRow) -> Result<Field, MemoryError> {
     field_of_cells(
@@ -5229,9 +5218,6 @@ fn field_of_cells(
     one_of: Option<&str>,
 ) -> Result<Field, MemoryError> {
     let held = Field::of_token(key, holds_token);
-    if held.is_none() && unresolvable_only_because_unloaded(holds_token) {
-        return Err(MemoryError::KindsNeverLoaded { attempted: None });
-    }
     Ok(Field {
         folds: Fold::of_token(folds).unwrap_or_default(),
         required,
@@ -5356,9 +5342,6 @@ fn displaced_from_rows(
         let key: String = row.get("key_name");
         let holds_token: String = row.get("holds");
         let held = Field::of_token(&key, &holds_token);
-        if held.is_none() && unresolvable_only_because_unloaded(&holds_token) {
-            return Err(MemoryError::KindsNeverLoaded { attempted: None });
-        }
         fields.push(Field {
             folds: Fold::of_token(&row.get::<String, _>("folds")).unwrap_or_default(),
             required: row.get::<bool, _>("required"),
