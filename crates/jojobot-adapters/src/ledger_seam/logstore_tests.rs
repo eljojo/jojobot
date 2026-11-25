@@ -2326,3 +2326,236 @@ async fn merge_into_a_bot_request_numbers_the_generation_in_its_own_batch() {
         .len();
     assert_eq!(after, before + 1, "the merge and its number are one batch");
 }
+
+/// A hook that keeps what it is handed, as the notes a handle writes to the home.
+fn keeping_notes() -> (
+    Arc<jojobot_domain::log::claims::LeaseKeep>,
+    Arc<std::sync::Mutex<Vec<jojobot_domain::log::claims::LeaseNote>>>,
+) {
+    let kept = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = kept.clone();
+    let hook: Arc<jojobot_domain::log::claims::LeaseKeep> = Arc::new(move |notes| {
+        let sink = sink.clone();
+        Box::pin(async move { sink.lock().expect("the sink").extend(notes) })
+    });
+    (hook, kept)
+}
+
+/// **The merge of a role clears the home of the folded role, after the append.** The
+/// survivor does not keep the renewal of the duplicate, so the note names the key of
+/// the folded role and carries no moment.
+#[tokio::test]
+async fn merge_of_a_role_clears_the_heartbeat_home_of_the_folded_role_after_the_append() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    for (handle, badge) in [
+        ("bot:homer", "badge-b"),
+        ("role:alpha", "badge-1"),
+        ("role:beta", "badge-2"),
+    ] {
+        seam.submit(vec![], creating(&seam, handle, badge), at(1))
+            .await
+            .expect("the thing commits");
+    }
+    let (keep, kept) = keeping_notes();
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    )
+    .with_lease_keep(keep);
+
+    writes
+        .merge(
+            &EntityId("role:beta".into()),
+            &EntityId("role:alpha".into()),
+            None,
+            jiff::civil::date(2026, 11, 2),
+            &EntityId("bot:homer".into()),
+            None,
+        )
+        .await
+        .expect("the merge commits");
+
+    let notes = kept.lock().expect("the sink").clone();
+    assert_eq!(
+        notes,
+        vec![jojobot_domain::log::claims::LeaseNote {
+            role: EntityId("badge-2".into()),
+            moment: None,
+        }],
+        "the home of the folded role is cleared once, under its key"
+    );
+}
+
+/// **A merge the State refuses writes no note**: the home is touched only for a batch
+/// that was appended.
+#[tokio::test]
+async fn a_refused_merge_of_a_role_writes_nothing_to_the_heartbeat_home() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    seam.submit(vec![], creating(&seam, "role:alpha", "badge-1"), at(1))
+        .await
+        .expect("the thing commits");
+    let (keep, kept) = keeping_notes();
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    )
+    .with_lease_keep(keep);
+    let alpha = EntityId("role:alpha".into());
+
+    let refused = writes
+        .merge(
+            &alpha,
+            &alpha,
+            None,
+            jiff::civil::date(2026, 11, 2),
+            &EntityId("bot:homer".into()),
+            None,
+        )
+        .await;
+
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(kept.lock().expect("the sink").is_empty());
+}
+
+/// **Two lists merge through `Writes` and each keeps its own order.** The entries of
+/// the survivor come first, then the entries of the folded list in theirs, as the
+/// places the merge decides over the State.
+#[tokio::test]
+async fn merge_of_two_lists_keeps_each_order_through_the_writes_handle() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+    use jojobot_domain::memory::{Provenance, document, entries};
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let reads = reads_of(&seam);
+    let (into, away) = (
+        EntityId("list:packing".into()),
+        EntityId("list:rotation".into()),
+    );
+    for (handle, badge) in [(&into, "badge-1"), (&away, "badge-2")] {
+        seam.submit(vec![], creating(&seam, handle.as_str(), badge), at(1))
+            .await
+            .expect("the list commits");
+    }
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    );
+    let day = jiff::civil::date(2026, 10, 16);
+    for (list, texts) in [
+        (&into, ["tent", "stove", "lantern"]),
+        (&away, ["letter", "bread", "bins"]),
+    ] {
+        let keys = jojobot_domain::memory::order::spread(None, None, texts.len()).expect("room");
+        for (text, key) in texts.into_iter().zip(keys) {
+            let mut entry = NewFact::about(list.clone(), text, day);
+            entry.provenance = Provenance::Testimony;
+            entry.fields = [(document::ORDER.to_string(), key)].into_iter().collect();
+            writes
+                .capture(entry)
+                .await
+                .expect("captured")
+                .written()
+                .expect("admitted");
+        }
+    }
+
+    writes
+        .merge(
+            &away,
+            &into,
+            Some("one list under two names"),
+            day,
+            &EntityId("bot:homer".into()),
+            None,
+        )
+        .await
+        .expect("the lists merge");
+
+    let served = reads.recall(&into).await.expect("the State reads");
+    let words: Vec<&str> = entries::open_entries(&served)
+        .into_iter()
+        .map(|fact| fact.content.as_str())
+        .collect();
+    assert_eq!(
+        words,
+        ["tent", "stove", "lantern", "letter", "bread", "bins"],
+        "the survivor entries, then the folded list entries in their own order"
+    );
+}
+
+/// **A merge asks the run lookup of the handle for the runs behind the duplicate.**
+/// The claim of the duplicate was first written in a run, so the merge asks which bot
+/// that run belongs to, and a handle with no lookup asks nobody.
+#[tokio::test]
+async fn merge_asks_the_run_lookup_for_the_runs_behind_the_duplicate() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::RunId;
+    use jojobot_domain::log::claims::Writes;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    for (handle, badge) in [("person:lisa", "badge-1"), ("person:marge", "badge-2")] {
+        seam.submit(vec![], creating(&seam, handle, badge), at(1))
+            .await
+            .expect("the thing commits");
+    }
+    let asked: Arc<std::sync::Mutex<Vec<RunId>>> = Arc::default();
+    let sink = asked.clone();
+    let lookup: Arc<jojobot_domain::log::claims::job::RunBotsMeasure> = Arc::new(move |runs| {
+        sink.lock().expect("the sink").extend(runs);
+        Box::pin(async { Ok(std::collections::BTreeMap::new()) })
+    });
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    )
+    .with_run_bots(lookup);
+    let (lisa, marge) = (
+        EntityId("person:lisa".into()),
+        EntityId("person:marge".into()),
+    );
+    let day = jiff::civil::date(2026, 11, 1);
+    let mut claim = NewFact::about(marge.clone(), "likes jazz", day);
+    claim.session = Some("run-one".into());
+    writes
+        .capture(claim)
+        .await
+        .expect("captured")
+        .written()
+        .expect("admitted");
+
+    // The capture asked for its own run; only what the merge asks is measured.
+    asked.lock().expect("the sink").clear();
+
+    writes
+        .merge(
+            &marge,
+            &lisa,
+            None,
+            day,
+            &EntityId("bot:homer".into()),
+            None,
+        )
+        .await
+        .expect("the merge commits");
+
+    assert_eq!(
+        asked.lock().expect("the sink").as_slice(),
+        [RunId("run-one".into())],
+        "the merge asked for the run that first wrote the claim of the duplicate"
+    );
+}
