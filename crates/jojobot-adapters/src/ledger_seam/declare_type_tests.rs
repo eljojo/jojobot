@@ -206,3 +206,85 @@ async fn a_declaration_that_moves_a_members_number_is_refused() {
     );
     assert_eq!(batches(&log).await, before, "a refusal appends nothing");
 }
+
+/// The kinds a State declares, as the supply reconcile writes them: one kind object each.
+async fn declaring_kinds(seam: &std::sync::Arc<super::Seam>, tokens: &[&str]) {
+    let events = seam.read_claims(|state| {
+        jojobot_domain::log::claims::import::reconcile_kinds(state, tokens, &[])
+    });
+    seam.submit(vec![], events, super::fixtures::at(3))
+        .await
+        .expect("the kinds land");
+}
+
+/// **A reference to a kind this store's State does not declare is refused**, though the
+/// process knows the kind: the process serves more than one store, and a reference to a kind
+/// only another store declared must not be written into this one.
+#[tokio::test]
+async fn a_reference_to_a_kind_this_store_does_not_declare_is_refused() {
+    let (writes, seam, log, _) = writes_with_a_bot_and_homer().await;
+    declaring_kinds(&seam, &["person"]).await;
+    let before = batches(&log).await;
+    let points_at = |kind: jojobot_domain::memory::EntityKind| DeclaredType {
+        name: "spouse".into(),
+        fields: vec![Field::pointing_at("partner", kind)],
+        origin: Origin::Declared,
+        must: None,
+    };
+
+    let refused = writes
+        .declare_type(points_at(jojobot_domain::memory::EntityKind::BOT), None)
+        .await;
+    assert!(
+        refused.is_err(),
+        "the State declares no bot kind: {refused:?}"
+    );
+    assert_eq!(batches(&log).await, before, "a refusal appends nothing");
+
+    writes
+        .declare_type(points_at(jojobot_domain::memory::EntityKind::PERSON), None)
+        .await
+        .expect("a kind the State declares is let through");
+    assert_eq!(batches(&log).await, before + 1);
+}
+
+/// **A declaration over a name a kind holds keys under does not drop the kind's keys.** The
+/// State keeps one declaration for a name, so a declaration that leaves out a key the name
+/// holds would replace it whole. It is refused, and the kind's key is still declared.
+#[tokio::test]
+async fn a_declaration_over_a_kind_does_not_drop_the_keys_the_kind_holds() {
+    let (writes, seam, log, _) = writes_with_a_bot_and_homer().await;
+    let reads = reads_of(&seam);
+    declaring_kinds(&seam, &["topic"]).await;
+    seam.submit(
+        vec![],
+        vec![jojobot_domain::log::claims::import::live(
+            jojobot_domain::log::claims::ClaimEvent::TypeDeclared {
+                kind: jojobot_domain::log::ObjectId("topic".into()),
+                declaration: card("topic", Origin::Declared, "tusks"),
+            },
+            super::fixtures::at(4),
+            None,
+        )],
+        super::fixtures::at(4),
+    )
+    .await
+    .expect("the kind's key lands");
+    let before = batches(&log).await;
+
+    let refused = writes
+        .declare_type(card("topic", Origin::Declared, "horns"), None)
+        .await;
+
+    assert!(
+        refused.is_err(),
+        "the kind's key would be dropped: {refused:?}"
+    );
+    assert_eq!(batches(&log).await, before, "a refusal appends nothing");
+    let held = reads.declared_types().await.expect("the State reads");
+    assert!(
+        held.iter()
+            .any(|held| held.name == "topic" && held.fields.iter().any(|f| f.key == "tusks")),
+        "the kind's key is still declared: {held:?}"
+    );
+}

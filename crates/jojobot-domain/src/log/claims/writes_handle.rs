@@ -2320,10 +2320,12 @@ impl Writes {
         };
         let call = log.entered("declare_type").await?;
         let at = log.clock.now();
+        let kinds = log.kinds()?;
         let (declared, events) = log.read(|state| {
             super::type_change::prepare_declare_type(
                 state,
                 &declared,
+                &kinds,
                 at,
                 by_session.map(str::to_string),
             )

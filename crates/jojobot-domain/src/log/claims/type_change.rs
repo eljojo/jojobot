@@ -8,8 +8,9 @@ use jiff::Timestamp;
 use super::import::live;
 use super::{ClaimEvent, State};
 use crate::log::{Event, ObjectId};
+use crate::memory::kinds::KindSet;
 use crate::memory::numbered::{Change, Reach};
-use crate::memory::types::{DeclaredType, Field, KindKeysPlan, Origin};
+use crate::memory::types::{DeclaredType, Field, KindKeysPlan, Kinds, Origin};
 use crate::memory::{MemoryError, types};
 
 /// The events of declaring `declared` when the State holds `held` for its name:
@@ -50,11 +51,28 @@ pub fn type_declaration_events(
 pub fn prepare_declare_type(
     state: &State,
     declared: &DeclaredType,
+    kinds: &KindSet,
     at: Timestamp,
     run: Option<String>,
 ) -> Result<(DeclaredType, Vec<Event<ClaimEvent>>), MemoryError> {
     types::validate_type(declared)?;
     let declared = declared.normalized();
+    // **A reference names only a kind this store declares.** The process serves more than one
+    // store and its own list of kinds holds what any of them declared, so the kinds the State
+    // declares are asked, and a reference to one only another store declared is refused.
+    for field in &declared.fields {
+        let Some(points_at) = &field.points_at else {
+            continue;
+        };
+        for token in points_at.as_token().split(Kinds::SEPARATOR) {
+            if kinds.standing(token).is_err() {
+                return Err(MemoryError::InvalidType(format!(
+                    "the key '{}' points at the kind '{token}', which this store does not declare",
+                    field.key
+                )));
+            }
+        }
+    }
     let kind = ObjectId(declared.name.clone());
     let held = state.declared(&kind).cloned();
     if let Err(MemoryError::ShippedType { name, .. }) =
@@ -62,6 +80,24 @@ pub fn prepare_declare_type(
     {
         let displaced = state.displaced_type(&name);
         return Err(MemoryError::ShippedType { name, displaced });
+    }
+    // **A declaration over a name a kind holds keys under may not drop them.** The State keeps
+    // one declaration for a name and a declaration replaces it whole, so one that leaves out a
+    // key the name holds would take the kind's key away without a word. The State cannot say
+    // whose a key is, so a key the declaration leaves out is refused whoever it was.
+    if state
+        .kind_objects()
+        .any(|(token, _)| token == declared.name)
+        && let Some(held) = &held
+        && let Some(dropped) = held
+            .fields
+            .iter()
+            .find(|field| !declared.fields.iter().any(|kept| kept.key == field.key))
+    {
+        return Err(MemoryError::InvalidEntity(format!(
+            "'{}' already names a kind, and its key '{}' is not this declaration's to replace",
+            declared.name, dropped.key
+        )));
     }
     // **The collections that number by a key this declaration names or the one it replaces
     // named, as they stand before it.** A key's fold is part of what its writes come to, so
