@@ -68,8 +68,7 @@ async fn sealed_batch_a_store_error_keeps_the_original_due_moment() {
 /// A refused later item leaves the due moment owed before the call.
 #[tokio::test]
 async fn sealed_batch_a_refused_item_keeps_the_original_due_moment() {
-    let inner = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::seeded());
-    let jojobot = handler_over(inner.clone());
+    let (jojobot, inner) = crate::harness::handler_staged();
     ensure(&jojobot, "list:homer-chores").await;
     capture_ok(
         &jojobot,
@@ -80,10 +79,11 @@ async fn sealed_batch_a_refused_item_keeps_the_original_due_moment() {
     )
     .await;
     let list = EntityId("list:homer-chores".into());
-    let due = |memory: Arc<jojobot_domain::memory::testing::InMemoryMemory>| {
+    let due = |world: crate::harness::Served| {
         let list = list.clone();
         async move {
-            jojobot_domain::memory::testing::reads_of(&*memory)
+            world
+                .reads
                 .fields(&list)
                 .await
                 .expect("the fields read")
@@ -93,7 +93,7 @@ async fn sealed_batch_a_refused_item_keeps_the_original_due_moment() {
     };
     let before_due = due(inner.clone()).await;
     assert!(before_due.is_some(), "the list holds a due moment");
-    let before_records = inner.recall(&list).await.unwrap();
+    let before_records = inner.reads.recall(&list).await.unwrap();
 
     let cut = json_of(
         &jojobot
@@ -117,5 +117,5 @@ async fn sealed_batch_a_refused_item_keeps_the_original_due_moment() {
     );
     assert_eq!(cut["status"], "blocked", "{cut}");
     assert_eq!(due(inner.clone()).await, before_due);
-    assert_eq!(inner.recall(&list).await.unwrap(), before_records);
+    assert_eq!(inner.reads.recall(&list).await.unwrap(), before_records);
 }

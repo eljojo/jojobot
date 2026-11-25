@@ -655,7 +655,6 @@ mod tests {
     }
 
     use crate::memory::testing::add_args;
-    use jojobot_domain::memory::testing::InMemoryMemory;
     use rmcp::handler::server::wrapper::Parameters;
 
     /// **A list whose records cannot be read is told apart from a list nobody
@@ -709,8 +708,7 @@ mod tests {
     #[tokio::test]
     async fn a_page_whose_declared_types_the_state_does_not_serve_is_unreadable() {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        let memory = std::sync::Arc::new(InMemoryMemory::booted());
-        let healthy = crate::harness::handler_over(memory.clone());
+        let healthy = crate::harness::handler();
         healthy
             .add_entity(Parameters(crate::AddEntityArgs {
                 sets: Some(BTreeMap::from([(
