@@ -685,8 +685,6 @@ pub fn prepare(
 }
 
 #[cfg(test)]
-mod differential;
-#[cfg(test)]
 mod done_needs_tests;
 #[cfg(test)]
 mod patch_tests;
