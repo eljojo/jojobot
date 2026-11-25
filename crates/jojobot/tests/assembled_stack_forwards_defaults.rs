@@ -95,7 +95,7 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         .rebuild()
         .await
         .expect("the fold fills from the State");
-    let owners = Arc::new(MemoryOwners::new(indexed.memory()));
+    let owners = Arc::new(MemoryOwners::new(folded.reads()));
     let mail = Arc::new(DoltMailboxes::open(server.pool().clone(), owners));
     let stamp = jojobot_domain::session::history::WriteStamp::new();
     let sessions = Arc::new(DoltSessions::open(server.pool().clone()).stamped_by(stamp.clone()));

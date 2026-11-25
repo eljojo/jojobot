@@ -2743,9 +2743,11 @@ pub(crate) mod tests {
 
         let mail = mailboxes::DoltMailboxes::open(
             store.pool().clone(),
-            std::sync::Arc::new(crate::owners::MemoryOwners::new(std::sync::Arc::new(
-                jojobot_domain::memory::testing::InMemoryMemory::default(),
-            ))),
+            std::sync::Arc::new(crate::owners::MemoryOwners::new(
+                jojobot_domain::memory::testing::reads_of(
+                    &jojobot_domain::memory::testing::InMemoryMemory::default(),
+                ),
+            )),
         );
         let sess = sessions::DoltSessions::open(store.pool().clone());
         let session = sess
@@ -2834,9 +2836,11 @@ pub(crate) mod tests {
 
         let mail = mailboxes::DoltMailboxes::open(
             store.pool().clone(),
-            std::sync::Arc::new(crate::owners::MemoryOwners::new(std::sync::Arc::new(
-                jojobot_domain::memory::testing::InMemoryMemory::default(),
-            ))),
+            std::sync::Arc::new(crate::owners::MemoryOwners::new(
+                jojobot_domain::memory::testing::reads_of(
+                    &jojobot_domain::memory::testing::InMemoryMemory::default(),
+                ),
+            )),
         );
         let sess = sessions::DoltSessions::open(store.pool().clone());
         let session = sess
@@ -2952,7 +2956,9 @@ pub(crate) mod tests {
             .expect("not blocked");
         let mail = mailboxes::DoltMailboxes::open(
             store.pool().clone(),
-            std::sync::Arc::new(crate::owners::MemoryOwners::new(owners)),
+            std::sync::Arc::new(crate::owners::MemoryOwners::new(
+                jojobot_domain::memory::testing::reads_of(&*owners),
+            )),
         )
         .with_writer(held.folded.writer());
         {

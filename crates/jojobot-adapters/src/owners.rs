@@ -1,4 +1,4 @@
-//! **The owner question, answered against Memory** — the production
+//! **The owner question, answered against the claims State** — the production
 //! [`OwnerIndex`].
 //!
 //! A mailbox is created FOR somebody, so the mail store has to ask the entity
@@ -7,32 +7,30 @@
 //! no longer do, so the question crosses a port and this is what stands behind
 //! it.
 //!
-//! **It reads the port, not a store.** Which store holds entities is a wiring
-//! decision that has already changed once and will change again — nothing here
-//! knows or cares. That is also why this is not in [`crate::dolt::memory`]:
-//! the entity world sits there today, and the day it moves this file does not.
+//! **It reads the State through the reads handle, not a store.** Nothing here knows or
+//! cares which store the log is kept in. That is also why this is not in
+//! [`crate::dolt::memory`].
 //!
 //! **The whole surface is existence plus what is near it.** It cannot fetch a
 //! fact, a kind, an edge or a record, and [`OwnerLookup`] gives it nowhere to
 //! put one. Something that wants more than that through here is a different
 //! design, and it stops rather than widening this.
 
-use std::sync::Arc;
-
 use async_trait::async_trait;
+use jojobot_domain::log::claims::Reads;
 use jojobot_domain::mailbox::{MailboxError, OwnerIndex, OwnerLookup};
-use jojobot_domain::memory::{EntityId, Memory, MemoryError, guard};
+use jojobot_domain::memory::{EntityId, MemoryError, guard};
 
-/// The [`OwnerIndex`] the server runs: whatever Memory is wired, asked whether
-/// a handle is in it.
+/// The [`OwnerIndex`] the server runs: the claims State, asked whether a handle is
+/// in it.
 pub struct MemoryOwners {
-    memory: Arc<dyn Memory>,
+    reads: Reads,
 }
 
 impl MemoryOwners {
-    /// Answer the owner question against this Memory.
-    pub fn new(memory: Arc<dyn Memory>) -> Self {
-        MemoryOwners { memory }
+    /// Answer the owner question against what these reads serve.
+    pub fn new(reads: Reads) -> Self {
+        MemoryOwners { reads }
     }
 }
 
@@ -47,7 +45,7 @@ impl OwnerIndex for MemoryOwners {
         // The read comes first and its failure is returned as one: a store
         // that cannot be reached says nothing about who exists, and reporting
         // that silence as absence refuses a legitimate creation.
-        let index = self.memory.list_entities(None).await.map_err(store)?;
+        let index = self.reads.list_entities(None).await.map_err(store)?;
         if index.iter().any(|e| &e.id == owner) {
             return Ok(OwnerLookup::Known);
         }
@@ -73,11 +71,12 @@ fn store(e: MemoryError) -> MailboxError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jojobot_domain::memory::NewEntity;
-    use jojobot_domain::memory::testing::InMemoryMemory;
+    use jojobot_domain::memory::testing::{InMemoryMemory, reads_of};
+    use jojobot_domain::memory::{Memory, NewEntity};
+    use std::sync::Arc;
 
-    /// A Memory holding exactly these handles, each named after its own slug.
-    async fn roster(handles: &[&str]) -> Arc<dyn Memory> {
+    /// The reads of a State holding exactly these handles, each named after its own slug.
+    async fn roster(handles: &[&str]) -> Reads {
         let memory = InMemoryMemory::booted();
         for handle in handles {
             let id = EntityId((*handle).to_string());
@@ -89,7 +88,7 @@ mod tests {
                 .written()
                 .expect("the roster's handles do not collide");
         }
-        Arc::new(memory)
+        reads_of(&memory)
     }
 
     /// **A handle that is in the entity world resolves, and nothing else about
@@ -147,28 +146,14 @@ mod tests {
     /// resembles this" when in fact nothing was looked at.
     #[tokio::test]
     async fn an_entity_world_that_cannot_be_reached_is_an_error_not_an_absence() {
-        /// A Memory that can be asked and cannot answer. Only the one read this
-        /// port makes is implemented — the rest are not this port's business
-        /// and a call to one is the test's own bug.
-        struct Down;
-
-        #[jojobot_domain::forward(
-            jojobot_domain::forward_memory,
-            unimplemented = "the owner index only reads the index",
-            required_only
-        )]
-        impl Memory for Down {
-            async fn list_entities(
-                &self,
-                _: Option<EntityKind>,
-            ) -> Result<Vec<Entity>, MemoryError> {
-                Err(MemoryError::Store("the entity world is down".into()))
-            }
-        }
-
+        let memory = InMemoryMemory::booted();
+        let lender = memory.claims_lender().expect("the fake lends a State");
         let asked = EntityId("bot:gamma".into());
 
-        let down = MemoryOwners::new(Arc::new(Down));
+        let down = MemoryOwners::new(Reads::new(
+            lender,
+            Arc::new(|| Err(MemoryError::Store("the entity world is down".into()))),
+        ));
         let outcome = down.look_up(&asked).await;
         assert!(
             matches!(outcome, Err(MailboxError::Store(_))),

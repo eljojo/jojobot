@@ -11,12 +11,25 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::owners::MemoryOwners;
 use jojobot_adapters::testing::free_port;
-use jojobot_domain::mailbox::{MailboxName, Mailboxes};
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, kinds};
+use jojobot_domain::mailbox::{MailboxError, MailboxName, Mailboxes, OwnerIndex, OwnerLookup};
+use jojobot_domain::memory::{EntityId, NewEntity, kinds};
 
 use jojobot_adapters::testing::Scratch;
+
+/// **The owner of the seeded box.** The seeding process holds the bot as a legacy row and
+/// no claims State yet, so the one handle it opens a box for is the one it answers for.
+struct SeededOwner(EntityId);
+
+#[async_trait::async_trait]
+impl OwnerIndex for SeededOwner {
+    async fn look_up(&self, owner: &EntityId) -> Result<OwnerLookup, MailboxError> {
+        match owner == &self.0 {
+            true => Ok(OwnerLookup::Known),
+            false => Ok(OwnerLookup::Unknown(Vec::new())),
+        }
+    }
+}
 
 /// The event the sender logs for a bot it has mailed.
 const SENT: &str = "release notes sent";
@@ -49,13 +62,12 @@ async fn the_real_server_binary_logs_serving_before_it_mails_the_first_release_n
     migrate::run(seeding_server.pool())
         .await
         .expect("the schema applies");
-    let memory: Arc<dyn Memory> = Arc::new(DoltMemory::open(seeding_server.pool().clone()));
     kinds::seed(&DoltMemory::open(seeding_server.pool().clone()))
         .await
         .expect("the kinds are declared");
-    let owners = Arc::new(MemoryOwners::new(memory.clone()));
-    let mailboxes = DoltMailboxes::open(seeding_server.pool().clone(), owners);
     let bot = EntityId("bot:milhouse".into());
+    let owners = Arc::new(SeededOwner(bot.clone()));
+    let mailboxes = DoltMailboxes::open(seeding_server.pool().clone(), owners);
     jojobot_adapters::testing::legacy::seed_entity_rows(
         seeding_server.pool(),
         NewEntity::new(bot.clone(), "Milhouse", "test"),

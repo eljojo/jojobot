@@ -87,7 +87,7 @@ async fn a_write_through_the_log_path_handle_is_found_by_search_as_a_write_throu
         .rebuild()
         .await
         .expect("the fold fills from the State");
-    let owners = Arc::new(MemoryOwners::new(indexed.memory()));
+    let owners = Arc::new(MemoryOwners::new(folded.reads()));
     let mail = Arc::new(DoltMailboxes::open(server.pool().clone(), owners));
     let stamp = jojobot_domain::session::history::WriteStamp::new();
     let sessions = Arc::new(DoltSessions::open(server.pool().clone()).stamped_by(stamp.clone()));

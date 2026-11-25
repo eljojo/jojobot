@@ -593,9 +593,11 @@ async fn writer_recovery_native_mail_uses_the_process_writer() {
     use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
     let pool = closed_pool().await;
     behind_teaching(move |writer| async move {
-        let owners = Arc::new(crate::owners::MemoryOwners::new(Arc::new(
-            jojobot_domain::memory::testing::InMemoryMemory::booted(),
-        )));
+        let owners = Arc::new(crate::owners::MemoryOwners::new(
+            jojobot_domain::memory::testing::reads_of(
+                &jojobot_domain::memory::testing::InMemoryMemory::booted(),
+            ),
+        ));
         let mail = crate::dolt::mailboxes::DoltMailboxes::open(pool, owners).with_writer(writer);
         let message = NewMessage {
             mailbox: MailboxName("alpha".into()),
@@ -622,9 +624,11 @@ async fn writer_recovery_native_outbox_uses_the_process_writer() {
     use jojobot_domain::push::Outbox;
     let pool = closed_pool().await;
     behind_teaching(move |writer| async move {
-        let owners = Arc::new(crate::owners::MemoryOwners::new(Arc::new(
-            jojobot_domain::memory::testing::InMemoryMemory::booted(),
-        )));
+        let owners = Arc::new(crate::owners::MemoryOwners::new(
+            jojobot_domain::memory::testing::reads_of(
+                &jojobot_domain::memory::testing::InMemoryMemory::booted(),
+            ),
+        ));
         let mail = crate::dolt::mailboxes::DoltMailboxes::open(pool, owners).with_writer(writer);
         assert!(
             mail.failed(&MessageId("m001".into()), 1, Timestamp::UNIX_EPOCH)

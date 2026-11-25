@@ -184,7 +184,9 @@ async fn observed_calls() -> String {
         .connect_lazy("mysql://localhost/jojobot")
         .unwrap();
     pool.close().await;
-    let owners = Arc::new(jojobot_adapters::owners::MemoryOwners::new(memory.clone()));
+    let owners = Arc::new(jojobot_adapters::owners::MemoryOwners::new(
+        jojobot_domain::memory::testing::reads_of(&*memory),
+    ));
     assert!(
         observation
             .memory(Arc::new(DoltMemory::open(pool.clone())))

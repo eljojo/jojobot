@@ -721,7 +721,7 @@ pub async fn boot_store_observed(
     // created FOR somebody, the entity world is somewhere else now, and "does
     // this handle resolve" is the whole of what crosses. It reads through the
     // projection so a bot created this session is an owner this session.
-    let owners: Arc<dyn OwnerIndex> = Arc::new(MemoryOwners::new(indexed.memory()));
+    let owners: Arc<dyn OwnerIndex> = Arc::new(MemoryOwners::new(folded.reads()));
     let bare_mail_store = match pushing {
         true => DoltMailboxes::open(store.pool().clone(), owners)
             .pushing()

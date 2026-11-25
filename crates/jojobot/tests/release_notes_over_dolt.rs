@@ -61,7 +61,7 @@ async fn a_start(
     folded.rebuild().await.expect("the image fills");
     let reads = folded.reads();
     let memory: Arc<dyn Memory> = folded;
-    let owners = Arc::new(MemoryOwners::new(memory.clone()));
+    let owners = Arc::new(MemoryOwners::new(reads.clone()));
     let bare_mail: Arc<dyn Mailboxes> =
         Arc::new(DoltMailboxes::open(pool.clone(), owners).with_writer(writer.clone()));
     let mailboxes: Arc<dyn Mailboxes> =
