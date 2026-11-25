@@ -4,15 +4,13 @@
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::*;
-use std::sync::Arc;
 
 /// **An item the guard refuses as an invalid claim is told by its reason alone.**
 /// The domain's refusal reads `bad claim: <reason>`; the batch names the item and
 /// says the reason after its own words, so the prefix would stand inside them.
 #[tokio::test]
 async fn an_item_refused_as_a_bad_claim_is_told_by_its_reason_without_the_prefix() {
-    let inner = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::seeded());
-    let jojobot = handler_over(inner);
+    let jojobot = crate::harness::handler();
     ensure(&jojobot, "list:homer-chores").await;
 
     let refused = blocked(

@@ -893,10 +893,8 @@ mod tests {
     /// the keys it does not hold are counted nowhere.
     #[tokio::test]
     async fn a_receipt_counts_the_bags_by_membership_when_sets_names_a_key_that_is_gone() {
-        use crate::harness::handler_over;
         use crate::memory::testing::{capture_args, capture_ok};
-        let memory = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
-        let jojobot = handler_over(memory.clone());
+        let (jojobot, served) = crate::harness::handler_staged();
         capture_ok(
             &jojobot,
             CaptureArgs {
@@ -914,12 +912,13 @@ mod tests {
             },
         )
         .await;
-        let mut fact =
-            jojobot_domain::memory::Memory::recall(&*memory, &EntityId::person("person:alpha"))
-                .await
-                .expect("recall")
-                .pop()
-                .expect("the claim");
+        let mut fact = served
+            .reads
+            .recall(&EntityId::person("person:alpha"))
+            .await
+            .expect("recall")
+            .pop()
+            .expect("the claim");
         assert_eq!(fact.sets.len(), 1, "{fact:?}");
         // The state a stale answer had: a setting gone from the fields and still
         // named in `sets`, and a key that was never there.
