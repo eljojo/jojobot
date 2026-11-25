@@ -1010,10 +1010,7 @@ pub(crate) fn served_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) -
             .join()
             .expect("the boot of the served stack does not panic")
     });
-    Served {
-        reads: harness.reads,
-        writes: harness.writes,
-    }
+    Served::of(harness)
 }
 
 /// **The plain handler over a log store the case wraps**: the world declares the shipped

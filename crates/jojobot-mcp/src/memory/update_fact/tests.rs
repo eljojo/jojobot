@@ -768,6 +768,39 @@ async fn a_find_composes_with_the_revision_the_caller_read() {
     );
 }
 
+/// **A handler over `world` whose claim `person:alpha#f1` is written again right after a
+/// caller reads its history**: a second session editing between the read an edit was
+/// computed from and the write that carries it. The read answers as the State held it, which
+/// is what the reading caller saw.
+fn moving_after_the_history_read(world: &crate::harness::Served) -> Jojobot {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let armed = Arc::new(AtomicBool::new(true));
+    let moving = world.writes.clone();
+    let reads = world.reads.clone().with_after_read(move |read| {
+        let (moving, armed) = (moving.clone(), armed.clone());
+        async move {
+            if read == "claim_history" && armed.swap(false, Ordering::SeqCst) {
+                moving
+                    .update_fact(
+                        &jojobot_domain::memory::FactAddress::new(
+                            EntityId("person:alpha".into()),
+                            jojobot_domain::memory::FactId("f1".into()),
+                        ),
+                        jojobot_domain::memory::FactPatch {
+                            content: Some("moved on while the text was read".into()),
+                            provenance: Some(jojobot_domain::memory::Provenance::Inference),
+                            ..Default::default()
+                        },
+                        &EntityId("bot:assistant".into()),
+                    )
+                    .await
+                    .expect("the claim moves");
+            }
+        }
+    });
+    crate::harness::handler_on(world).with_reads(reads)
+}
+
 /// 🚨 **A find is applied to the text it read, and the write that carries it is
 /// refused when the claim was written in between.** A second session edits the
 /// claim right after this call reads it. The find would still match, so only
@@ -776,19 +809,9 @@ async fn a_find_composes_with_the_revision_the_caller_read() {
 /// and sent again it reads the claim as it is now and lands.
 #[tokio::test]
 async fn a_find_is_refused_when_the_claim_is_written_between_the_read_and_the_write() {
-    let memory = Arc::new(InMemoryMemory::booted());
-    let jojobot = handler_over_mentions(memory.clone());
+    let (jojobot, world) = crate::harness::handler_staged();
     claim_with_details(&jojobot).await;
-    let racing = Jojobot::new(
-        Arc::new(jojobot_domain::memory::mention::Mentioning::new(Arc::new(
-            MovesAfterTheRead::new(memory),
-        ))),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
+    let racing = moving_after_the_history_read(&world);
 
     let refused = json_of(
         &racing
@@ -828,19 +851,9 @@ async fn a_find_is_refused_when_the_claim_is_written_between_the_read_and_the_wr
 /// reads it, and the revision the caller named is the one it is refused on.
 #[tokio::test]
 async fn a_find_that_named_a_revision_is_refused_in_the_words_about_that_revision() {
-    let memory = Arc::new(InMemoryMemory::booted());
-    let jojobot = handler_over_mentions(memory.clone());
+    let (jojobot, world) = crate::harness::handler_staged();
     claim_with_details(&jojobot).await;
-    let racing = Jojobot::new(
-        Arc::new(jojobot_domain::memory::mention::Mentioning::new(Arc::new(
-            MovesAfterTheRead::new(memory),
-        ))),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
+    let racing = moving_after_the_history_read(&world);
 
     let refused = json_of(
         &racing

@@ -166,7 +166,7 @@ impl Served {
         Served::of(served(&jojobot_domain::memory::owned::Provisions::default()))
     }
 
-    fn of(harness: jojobot_adapters::testing::log_harness::LogHarness) -> Served {
+    pub(crate) fn of(harness: jojobot_adapters::testing::log_harness::LogHarness) -> Served {
         Served {
             reads: harness.reads.clone(),
             writes: harness.writes.clone(),
