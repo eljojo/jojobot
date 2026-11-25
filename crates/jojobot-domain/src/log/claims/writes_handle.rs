@@ -2191,12 +2191,17 @@ impl Writes {
             let me = self.clone();
             let session = by_session.map(str::to_string);
             return self
-                .serially(Box::pin(async move {
-                    me.declare_type_in(declared, session.as_deref()).await
-                }))
+                .counted_serially(
+                    "declare_type",
+                    Box::pin(async move { me.declare_type_in(declared, session.as_deref()).await }),
+                )
                 .await;
         }
-        Box::pin(self.declare_type_in(declared, by_session)).await
+        self.counted(
+            "declare_type",
+            Box::pin(self.declare_type_in(declared, by_session)),
+        )
+        .await
     }
 
     /// **A declaration decided over the claims State and committed as one append**: the
