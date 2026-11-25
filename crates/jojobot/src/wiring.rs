@@ -923,43 +923,21 @@ pub async fn boot_store_observed(
         bare_memory.start_journaling();
     }
 
-    // **The kinds this build ships are declared in the log before any startup pass
-    // creates an entity**: an entity is admitted against the kinds the State holds,
-    // and a log begun or imported without them refuses every seed. This is the only
-    // kind step of a boot: the supply reconcile below does not declare kinds. A log
-    // that holds the kinds appends nothing.
-    // TEMPORARY(9.3.6): the kind table's reader, a port call that goes with the table in
-    // the 9.3.5 kinds card's G2b steps c and d.
-    let stored_kinds = bare_memory.declared_kinds().await?;
-    match timed(
-        "declare-kinds",
-        Box::pin(jojobot_adapters::claims_import::declare_the_kinds_once(
-            &folded.writer(),
-            store.pool(),
-            &stored_kinds,
-            clock.now(),
-        )),
-    )
-    .await
-    {
-        Ok(0) => {}
-        Ok(events) => tracing::info!(events, "declared the kinds this build ships"),
-        Err(why) => {
-            let line = supply_reconcile_failure(&why);
-            tracing::error!("{line}");
-            anyhow::bail!("{line}");
-        }
-    }
+    // **The one handle the process writes memory through**: the verbs that have moved
+    // decide over the claims State and commit through the writer's own ledgers, in the
+    // writer's queue; a verb that has not moved still goes to the stack. The run lookup,
+    // the report of the rules' findings and the heartbeat home are the store's, given to
+    // the handle because the domain reaches no store.
+    let writes = jojobot_domain::log::claims::Writes::over(indexed.memory())
+        .through(folded.writer().write_port(), clock)
+        .serialised_by(folded.writer().serial())
+        .with_run_bots(bare_memory.run_bots())
+        .with_must_reporter(Arc::new(jojobot_adapters::report_must))
+        .with_lease_home(Arc::new(bare_memory.heartbeat_home()));
 
     let registry = timed(
         "startup-passes",
-        run_startup_passes(
-            &sessions,
-            &jojobot_domain::log::claims::Writes::over(indexed.memory()),
-            &folded.reads(),
-            &mailboxes,
-            &clock,
-        ),
+        run_startup_passes(&sessions, &writes, &folded.reads(), &mailboxes, &clock),
     )
     .await;
     // **A later boot binds the records a new build supplies**, after the startup
@@ -1006,7 +984,7 @@ pub async fn boot_store_observed(
         served: bare_memory,
         store,
         memory: indexed.memory(),
-        writes: jojobot_domain::log::claims::Writes::over(indexed.memory()),
+        writes,
         reads: folded.reads(),
         search,
         mailboxes,

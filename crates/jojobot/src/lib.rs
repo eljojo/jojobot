@@ -180,6 +180,7 @@ fn build_app_with(
 
     let memory = state.memory.clone();
     let reads = state.reads.clone();
+    let writes = state.writes.clone();
     let search = state.search.clone();
     let mailboxes = state.mailboxes.clone();
     let sessions = state.sessions.clone();
@@ -205,6 +206,7 @@ fn build_app_with(
             registry.clone(),
         )
         .with_reads(reads.clone())
+        .with_writes(writes.clone())
         .on_clock(clock)
         .with_skills(skills)
         .quiet_after_unless_default(quiet_after);
