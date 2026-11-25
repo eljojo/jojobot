@@ -620,6 +620,19 @@ async fn restore_a_fixture_as(
     if !keep_the_log {
         strip_the_log(restoring.pool()).await;
     }
+    // **The head's writer fills the checksum column of each batch it writes, and the
+    // recorded store has none.** The ageing and the seed below write through the head's
+    // writer, so the column stands for their length and goes again after the seed: the
+    // store a case receives keeps the recorded shape, and its rows hold NULL there, as
+    // every row written before the column does (rule 677). A column that stayed would
+    // make the migration's own interrupted-start cases test a store that already has it.
+    let column_added_for_the_writer = !has_column(restoring.pool(), "event_log", "checksum").await;
+    if column_added_for_the_writer {
+        sqlx::query("ALTER TABLE event_log ADD COLUMN checksum CHAR(64) NULL")
+            .execute(restoring.pool())
+            .await
+            .expect("the checksum column stands for the head's writer");
+    }
     // **The recording is aged before the gate pins anything.** The moments a case
     // compares against the clock are the three the edits below set, each to a
     // moment of its own choosing, so the age the recording was given changes
@@ -646,6 +659,12 @@ async fn restore_a_fixture_as(
     // **Seeded through the log after the ageing**, so these marks keep their
     // fixed test times while the recording's rows and log have moved earlier.
     seed_the_teaching_marks_through_the_log(restoring.pool()).await;
+    if column_added_for_the_writer {
+        sqlx::query("ALTER TABLE event_log DROP COLUMN checksum")
+            .execute(restoring.pool())
+            .await
+            .expect("the checksum column goes again, so the store keeps its recorded shape");
+    }
     // **The old claim is moved to ten minutes ago, as the store of a deploy a
     // little while ago holds it.** The recording is hours old and its lease has
     // lapsed by the time this runs, and a lapsed lease proves nothing about a
