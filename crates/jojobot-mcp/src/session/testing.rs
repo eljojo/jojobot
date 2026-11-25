@@ -829,3 +829,137 @@ pub(crate) fn age_role_lease(
         )],
     );
 }
+
+/// **A log store that refuses an append naming one handle, while a case arms it.** Every
+/// other append goes through to the in-memory log beneath. A batch is read back through
+/// the codec, so the refusal is scoped to the writes of one thing: the claim of a role and
+/// the release of a run are batches too, and a refusal of every append would stop them
+/// before the case reached the write it is about. **A thing is named in the log by a badge,
+/// not by its handle**: the store notes each binding of a handle to a badge as the append
+/// passes, and the refusal matches the badge.
+pub(crate) struct RefusesAppendsNaming {
+    inner: jojobot_domain::log::testing::InMemoryLog,
+    handle: Mutex<Option<String>>,
+    badges: Mutex<std::collections::BTreeMap<String, String>>,
+}
+
+impl RefusesAppendsNaming {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            inner: jojobot_domain::log::testing::InMemoryLog::default(),
+            handle: Mutex::new(None),
+            badges: Mutex::new(Default::default()),
+        })
+    }
+
+    /// Refuse every append from now on whose events name `handle`.
+    pub(crate) fn refuse_naming(&self, handle: &str) {
+        *self.handle.lock().expect("the fault is not poisoned") = Some(handle.to_string());
+    }
+
+    /// Let appends through again.
+    pub(crate) fn lift(&self) {
+        *self.handle.lock().expect("the fault is not poisoned") = None;
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::LogStore for RefusesAppendsNaming {
+    async fn validity(
+        &self,
+    ) -> Result<jojobot_domain::log::Validity, jojobot_domain::log::LogError> {
+        self.inner.validity().await
+    }
+    async fn append(
+        &self,
+        expected_head: jojobot_domain::log::Position,
+        batch: &jojobot_domain::log::SealedBatch,
+    ) -> Result<jojobot_domain::log::Append, jojobot_domain::log::LogError> {
+        let events: Vec<_> = batch
+            .members()
+            .iter()
+            .filter_map(|member| jojobot_adapters::claims_log::codec::decode(member).ok())
+            .collect();
+        {
+            let mut badges = self.badges.lock().expect("the badges are not poisoned");
+            for event in &events {
+                if let jojobot_domain::log::claims::ClaimEvent::AddressBound { object, address } =
+                    &event.payload
+                {
+                    badges.insert(address.clone(), object.0.clone());
+                }
+            }
+        }
+        let armed = self
+            .handle
+            .lock()
+            .expect("the fault is not poisoned")
+            .clone();
+        if let Some(handle) = armed {
+            let badge = self
+                .badges
+                .lock()
+                .expect("the badges are not poisoned")
+                .get(&handle)
+                .cloned()
+                .unwrap_or_else(|| panic!("no append bound {handle} to a badge"));
+            let needle = format!("ObjectId({badge:?})");
+            if events
+                .iter()
+                .any(|event| format!("{:?}", event.payload).contains(&needle))
+            {
+                return Err(jojobot_domain::log::LogError::Store(
+                    "the append was refused".into(),
+                ));
+            }
+        }
+        self.inner.append(expected_head, batch).await
+    }
+    async fn read_from(
+        &self,
+        position: jojobot_domain::log::Position,
+        bound: usize,
+    ) -> Result<Vec<jojobot_domain::log::SealedBatch>, jojobot_domain::log::LogError> {
+        self.inner.read_from(position, bound).await
+    }
+    async fn load_snapshot(
+        &self,
+    ) -> Result<Option<jojobot_domain::log::ValidatedSnapshot>, jojobot_domain::log::LogError> {
+        self.inner.load_snapshot().await
+    }
+    async fn store_snapshot(
+        &self,
+        snapshot: &jojobot_domain::log::ValidatedSnapshot,
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        self.inner.store_snapshot(snapshot).await
+    }
+}
+
+/// **A world over a log store the case wraps**, declaring the shipped kinds and no keys
+/// for them, as [`Served::bare`] does. The boot goes through the store too.
+// TEMPORARY(9.3.5) `q-935-s6-migrate-mcp`: the harness serves a world over a store of the
+// case's own when `Served::over` lands; this goes with it.
+pub(crate) fn served_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) -> Served {
+    use jojobot_adapters::testing::log_harness::LogHarness;
+    let harness = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("a runtime for the boot")
+                    .block_on(LogHarness::boot_over_store_at(
+                        jojobot_domain::clock::Clock::Real,
+                        store,
+                        &jojobot_domain::memory::owned::Provisions::default(),
+                        &[],
+                    ))
+            })
+            .join()
+            .expect("the boot of the served stack does not panic")
+    });
+    Served {
+        reads: harness.reads,
+        writes: harness.writes,
+    }
+}

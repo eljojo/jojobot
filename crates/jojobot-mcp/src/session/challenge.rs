@@ -770,7 +770,7 @@ mod tests {
 
     use crate::orientation::start_here::OrientArgs as Args;
     use crate::session::WrapSessionArgs;
-    use crate::session::scripted::{Scripted, UnreachableRuns};
+    use crate::session::scripted::UnreachableRuns;
     use jojobot_domain::memory::testing::InMemoryMemory;
     use jojobot_domain::session::SessionState;
 
@@ -781,7 +781,11 @@ mod tests {
     /// A handler over a world the harness holds, an operator and a bot called `gamma`.
     /// **It states its clock on [`day`]**, as [`scripted_instance`] does.
     async fn instance() -> Jojobot {
-        let served = crate::harness::Served::bare();
+        instance_over(crate::harness::Served::bare()).await
+    }
+
+    /// [`instance`] over a world the case holds.
+    async fn instance_over(served: crate::harness::Served) -> Jojobot {
         let jojobot = Jojobot::new(
             Arc::new(InMemoryMemory::seeded()),
             Arc::new(crate::memory::testing::SpySearch::default()),
@@ -796,29 +800,6 @@ mod tests {
         crate::mailboxes::testing::name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
         jojobot
-    }
-
-    /// A handler over a store that misbehaves on cue, an operator and a bot
-    /// called `gamma`. **It states its clock on [`day`]**, so a case that builds
-    /// a later clock from a later day is after the first challenge's window
-    /// whatever the wall clock says.
-    // TEMPORARY(9.3.5) `q-935-s6-migrate-mcp`: one case still fails a write scoped to one
-    // challenge, which a world over a log that fails an append on cue will do; this and the
-    // script go with it.
-    async fn scripted_instance() -> (Jojobot, Arc<Scripted>) {
-        let scripted = Arc::new(Scripted::over(Arc::new(InMemoryMemory::seeded())));
-        let jojobot = Jojobot::new(
-            scripted.clone(),
-            Arc::new(crate::memory::testing::SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            seeded_registry(),
-        )
-        .on_clock(jojobot_domain::clock::Clock::stating(day()));
-        crate::mailboxes::testing::name_the_operator(&jojobot, "milhouse").await;
-        make_bot(&jojobot, "gamma").await;
-        (jojobot, scripted)
     }
 
     #[tokio::test]
@@ -944,7 +925,9 @@ mod tests {
     /// active and the challenge is still issued, so the code has displaced nobody.
     #[tokio::test]
     async fn a_code_that_cannot_be_spent_displaces_nobody() {
-        let (jojobot, scripted) = scripted_instance().await;
+        let fault = crate::session::testing::RefusesAppendsNaming::new();
+        let jojobot =
+            instance_over(crate::session::testing::served_over_store(fault.clone())).await;
         let mut plain = boot_with_code("gamma", "none", "none");
         plain.challenge = None;
         plain.code = None;
@@ -962,7 +945,7 @@ mod tests {
         // **Only the challenge's own write fails**: the role claim and the releases
         // are writes too, and a global failure would stop the claim before any run
         // could be displaced.
-        scripted.script(|s| s.update_fails_for = Some(handle.clone()));
+        fault.refuse_naming(handle.as_str());
         let mut coded = boot_with_code("gamma", handle.as_str(), &code);
         coded.claim = Some("dev-dispatch".into());
         coded.resume = Some("new".into());
@@ -972,7 +955,7 @@ mod tests {
                 .await
                 .expect("start_here ok"),
         );
-        scripted.script(|s| *s = Default::default());
+        fault.lift();
 
         let holder_run = holder["session"]["run"].as_str().expect("a run name");
         assert_eq!(second["session"]["claim"]["status"], "refused", "{second}");
