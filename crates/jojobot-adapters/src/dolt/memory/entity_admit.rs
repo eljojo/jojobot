@@ -109,7 +109,7 @@ impl DoltMemory {
 
     /// **The job of a claim written with no job**: the bot the claim names as its
     /// writer is the actor, else the engine is, and the bot a run belongs to is
-    /// read off the session table, so authorship (a thought is another bot's or the
+    /// read off the session rows ([`DoltMemory::run_bots`]), so authorship (a thought is another bot's or the
     /// thing's own) is decided as the rows always decided it.
     pub(super) fn jobless_for(
         &self,
@@ -117,33 +117,7 @@ impl DoltMemory {
     ) -> jojobot_domain::log::claims::job::CaptureJob {
         let actor = jojobot_domain::log::claims::capture_write::jobless_actor(fact);
         let mut job = Self::jobless_job(&actor);
-        let pool = self.pool.clone();
-        job.run_bots = Arc::new(move |runs| {
-            let pool = pool.clone();
-            Box::pin(async move {
-                let mut bots = std::collections::BTreeMap::new();
-                for run in runs {
-                    // **A lookup that fails refuses the write**: a run whose bot was
-                    // never read is not a run with no bot, and the claim could be
-                    // judged the thing's own (rule 130).
-                    let bot: Option<String> =
-                        sqlx::query_scalar("SELECT bot FROM session WHERE sid = ? LIMIT 1")
-                            .bind(&run.0)
-                            .fetch_optional(&pool)
-                            .await
-                            .map_err(|error| {
-                                MemoryError::Store(format!(
-                                    "the bot of the run {} could not be read: {error}",
-                                    run.0
-                                ))
-                            })?;
-                    if let Some(bot) = bot {
-                        bots.insert(run, EntityId(bot));
-                    }
-                }
-                Ok(bots)
-            })
-        });
+        job.run_bots = self.run_bots();
         job
     }
 

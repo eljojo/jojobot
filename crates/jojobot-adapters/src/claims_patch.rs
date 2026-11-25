@@ -29,7 +29,7 @@ fn store(why: impl std::fmt::Display) -> MemoryError {
 /// cannot be read does not refuse a write, and the type is named in the log so the
 /// damage is seen. A claim a written reason lifted is named too, so the override
 /// outlives the answer (rule 545).
-pub(crate) fn report_must(verdict: jojobot_domain::memory::must::MustVerdict) {
+pub fn report_must(verdict: jojobot_domain::memory::must::MustVerdict) {
     for name in verdict.unreadable {
         tracing::warn!(
             r#type = %name,

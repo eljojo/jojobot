@@ -1690,22 +1690,21 @@ impl DoltMemory {
         &self,
         asked: std::collections::BTreeSet<jojobot_domain::log::RunId>,
     ) -> Result<std::collections::BTreeMap<jojobot_domain::log::RunId, EntityId>, MemoryError> {
-        let mut bots = std::collections::BTreeMap::new();
-        if asked.is_empty() {
-            return Ok(bots);
-        }
-        let marks = vec!["?"; asked.len()].join(", ");
-        let mut asking = sqlx::query_as::<_, (String, String)>(AssertSqlSafe(format!(
-            "SELECT sid, bot FROM ({}) r WHERE sid IN ({marks})",
-            write_origin::RUN_BOTS
-        )));
-        for run in &asked {
-            asking = asking.bind(run.0.clone());
-        }
-        for (sid, bot) in asking.fetch_all(&*self.pool).await.map_err(store)? {
-            bots.insert(jojobot_domain::log::RunId(sid), EntityId(bot));
-        }
-        Ok(bots)
+        bots_of_the_runs_in(&self.pool, asked).await
+    }
+
+    /// **The run lookup a handle over the log holds** (`Writes::with_run_bots`): the bot
+    /// each run belongs to, read off the session rows as [`bots_of_the_runs`] reads
+    /// them, where a sid that two runs share answers the active run, else the latest.
+    /// A lookup that fails refuses the write: a run whose bot was never read is not a
+    /// run with no bot, and the claim could be judged the thing's own (rule 130).
+    /// TEMPORARY(9.3.7): sessions reach the log then, and the State answers this.
+    pub fn run_bots(&self) -> std::sync::Arc<jojobot_domain::log::claims::job::RunBotsMeasure> {
+        let pool = self.pool.clone();
+        std::sync::Arc::new(move |runs| {
+            let pool = pool.clone();
+            Box::pin(async move { bots_of_the_runs_in(&pool, runs.into_iter().collect()).await })
+        })
     }
 
     /// **The claims State the writer's job holds**, which every write decided over it
@@ -5535,6 +5534,30 @@ async fn entity_writes_of(
     .map_err(store)
 }
 
+/// **The bot each of these runs belongs to**, read off the session rows. A run no row
+/// answers to is absent.
+async fn bots_of_the_runs_in(
+    pool: &crate::writer::sql::Pool,
+    asked: std::collections::BTreeSet<jojobot_domain::log::RunId>,
+) -> Result<std::collections::BTreeMap<jojobot_domain::log::RunId, EntityId>, MemoryError> {
+    let mut bots = std::collections::BTreeMap::new();
+    if asked.is_empty() {
+        return Ok(bots);
+    }
+    let marks = vec!["?"; asked.len()].join(", ");
+    let mut asking = sqlx::query_as::<_, (String, String)>(AssertSqlSafe(format!(
+        "SELECT sid, bot FROM ({}) r WHERE sid IN ({marks})",
+        write_origin::RUN_BOTS
+    )));
+    for run in &asked {
+        asking = asking.bind(run.0.clone());
+    }
+    for (sid, bot) in asking.fetch_all(&**pool).await.map_err(store)? {
+        bots.insert(jojobot_domain::log::RunId(sid), EntityId(bot));
+    }
+    Ok(bots)
+}
+
 async fn append_entity_write(
     tx: &mut Transaction<'_, MySql>,
     entity: &EntityId,
@@ -5715,6 +5738,8 @@ pub mod import_rows;
 mod key_trails;
 #[cfg(test)]
 mod rename_rows_tests;
+#[cfg(test)]
+mod run_bots_tests;
 use key_trails::trails_from;
 mod lease_note;
 mod link_rule;
