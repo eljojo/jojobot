@@ -3188,3 +3188,58 @@ fn a_loop_through_a_merged_thing_is_refused() {
         "c is b now, and a needs b"
     );
 }
+
+/// **A new thing asks the kinds the State holds, and names them in its refusal.** Over a
+/// State that declares `sloth` and no other kind, a kind nobody declared is refused with the
+/// State's own list: `sloth`, and not the kinds the build ships. A kind the State declares
+/// gets past the kind check.
+#[test]
+fn a_new_thing_is_refused_with_the_kinds_the_state_holds() {
+    use super::super::entity_write::{EntityRefusal, prepare_add_entity};
+    use crate::log::ObjectId;
+    use crate::memory::{EntityId, NewEntity};
+
+    let mut state = State::default();
+    for event in crate::log::claims::import::reconcile_kinds(
+        &state,
+        &[],
+        &[("sloth".to_string(), crate::memory::types::Origin::Declared)],
+    ) {
+        state.apply(&event);
+    }
+    let new = |handle: &str| NewEntity::new(EntityId(handle.into()), "Tusky", "fixture");
+    let said = match prepare_add_entity(&state, &new("walrus:tusky"), &ObjectId("k1".into())) {
+        Err(EntityRefusal::Invalid(refused)) => refused.to_string(),
+        other => panic!("a new thing of an undeclared kind is refused as invalid: {other:?}"),
+    };
+    assert!(
+        said.contains("no kind is named 'walrus'") && said.ends_with("The kinds here are: sloth"),
+        "add_entity refused with the State's kinds: {said}"
+    );
+    assert!(
+        prepare_add_entity(&state, &new("sloth:slow"), &ObjectId("k1".into())).is_ok(),
+        "a declared kind passes the kind check"
+    );
+}
+
+/// **A new thing over a State that declares no kind refuses as an unseeded store.**
+/// `person:homer` is not admitted as if the shipped kinds were there.
+#[test]
+fn a_new_thing_over_a_state_with_no_kind_is_refused_as_unseeded() {
+    use super::super::entity_write::{EntityRefusal, prepare_add_entity};
+    use crate::log::ObjectId;
+    use crate::memory::{EntityId, NewEntity};
+
+    let said = match prepare_add_entity(
+        &State::default(),
+        &NewEntity::new(EntityId("person:homer".into()), "Homer", "fixture"),
+        &ObjectId("k1".into()),
+    ) {
+        Err(EntityRefusal::Invalid(refused)) => refused.to_string(),
+        other => panic!("a new thing over a State with no kind is refused: {other:?}"),
+    };
+    assert!(
+        said.contains("never loaded"),
+        "it says it is unseeded: {said}"
+    );
+}
