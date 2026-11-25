@@ -6,8 +6,6 @@
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::*;
-use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::request::testing::InMemoryRequests;
 use std::sync::Arc;
 
 /// A handler whose store takes the first edit and refuses every one after it.
@@ -269,9 +267,11 @@ async fn sent_under_an_id(
 #[tokio::test]
 async fn a_move_that_ended_what_was_owed_and_stopped_takes_the_due_moment_off_on_the_resend() {
     let text = "# Alpha\nfirst\n# Beta\nsecond\n# Gamma\nthird\n# Delta\nfourth\n";
-    let ledger = InMemoryRequests::new();
-    let inner = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
-    let healthy = handler_over(inner.clone()).with_requests(ledger.clone());
+    let store = crate::session::testing::FaultsAppendsNaming::new();
+    let world = crate::session::testing::served_over_store(store.clone());
+    let healthy = handler_on(&world).with_requests(world.requests());
+    // A request is a bot's: the ledger refuses a spend by a bot the world does not hold.
+    make_bot(&healthy, "otto").await;
     put_text(&healthy, text).await;
     let beta = address_of(&healthy, "# Beta").await;
     let gamma = address_of(&healthy, "# Gamma").await;
@@ -305,13 +305,16 @@ async fn a_move_that_ended_what_was_owed_and_stopped_takes_the_due_moment_off_on
         sid: Some(TEST_SID.into()),
         ..update_args(&beta)
     };
-    let stopped = stops_after_the_first_edit(inner.clone()).with_requests(ledger.clone());
+    // The store takes the section's own place and stops before the rest.
+    store.refuse_after("document:alpha", 1);
+    let stopped = healthy.clone();
     let cut = json_of(
         &sent_under_an_id(&stopped, ending())
             .await
             .expect("the first call answers"),
     );
     assert_eq!(cut["fix_by"], "retry", "{cut}");
+    store.lift();
     assert_eq!(
         fields_of(&healthy, "document:alpha").await["due_on"],
         "2026-12-01",

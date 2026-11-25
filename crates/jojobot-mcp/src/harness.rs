@@ -174,6 +174,13 @@ impl Served {
         }
     }
 
+    /// **The ledger of spent request ids over this world's State**, the port a handler is
+    /// built with (`with_requests`) so a call sent again under an id finds what the writes
+    /// of the world spent.
+    pub(crate) fn requests(&self) -> Arc<dyn jojobot_domain::request::Requests> {
+        self.harness.requests()
+    }
+
     /// **How many renewals of a role's lease the world has kept in place**: a renewal
     /// appends nothing to the log, so this is where one is counted.
     pub(crate) fn lease_renewals(&self) -> usize {

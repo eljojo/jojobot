@@ -8,7 +8,6 @@
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::*;
-use std::sync::Arc;
 
 /// The address of the record of `document` whose words are `first_line`, read in
 /// as many parts as `recall` needs.
@@ -183,11 +182,11 @@ async fn a_move_under_an_id_that_stops_partway_names_the_parts_that_landed() {
         big.push_str("\n\n");
     }
     let text = format!("# Small\n\nsmall\n\n{big}# Last\n\nend\n");
-    let ledger = jojobot_domain::request::testing::InMemoryRequests::new();
-    let inner = Arc::new(
-        jojobot_domain::memory::testing::InMemoryMemory::seeded().with_requests(ledger.clone()),
-    );
-    let healthy = handler_over(inner.clone());
+    let store = crate::session::testing::FaultsAppendsNaming::new();
+    let world = crate::session::testing::served_over_store(store.clone());
+    let healthy = handler_on(&world).with_requests(world.requests());
+    // A request is a bot's: the ledger refuses a spend by a bot the world does not hold.
+    make_bot(&healthy, "otto").await;
     ensure(&healthy, "document:alpha").await;
     let put = json_of(
         &healthy
@@ -211,23 +210,10 @@ async fn a_move_under_an_id_that_stops_partway_names_the_parts_that_landed() {
     let big_head = address_of(&healthy, "document:alpha", "# Big").await;
     let last = address_of(&healthy, "document:alpha", "# Last").await;
 
-    let failing = Jojobot::new(
-        Arc::new(FailsOnCapture {
-            inner: inner.clone(),
-            fails_from: usize::MAX,
-            seen: Default::default(),
-            edits_fail_from: 2,
-            edits_seen: Default::default(),
-        }),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    )
-    .with_requests(ledger);
+    // The store takes the section's own place and stops before the rest.
+    store.refuse_after("document:alpha", 1);
     let stopped = served(
-        &failing,
+        &healthy,
         "update_fact",
         serde_json::json!({
             "address": big_head,
