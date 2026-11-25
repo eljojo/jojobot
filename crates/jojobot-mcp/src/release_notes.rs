@@ -766,8 +766,7 @@ mod tests {
     use crate::harness::Served;
     use jojobot_domain::mailbox::testing::InMemoryMailboxes;
     use jojobot_domain::mailbox::{MailboxName, Message};
-    use jojobot_domain::memory::testing::InMemoryMemory;
-    use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
     const ONE: &str = "title: Homer's list can be ticked\nfor: roles whose steps live in prose\nreach_for_it_when: you keep ordered steps as prose\nmiss: Ticks stay unmarked.\n\n## What you can now do\n\nTick an entry.\n\n## Example\n\nHomer ticks the tent.\n\n## What to do\n\nUpdate your process.";
     const TWO: &str = "title: Marge reads her own history\nfor: roles that want their own past\nreach_for_it_when: you cannot find the runs you made\nmiss: History goes unread.\n\n## What you can now do\n\nRead a run.\n\n## Example\n\nMarge reads run one.\n\n## What to do\n\nAsk your manager.";
@@ -781,17 +780,6 @@ mod tests {
     /// The reads a pass makes, over the State the store lends.
     fn reads_for(memory: &Served) -> Reads {
         memory.reads.clone()
-    }
-
-    /// **A world over a memory port the case holds**, for the one case that makes the
-    /// port's writes fail on cue.
-    // TEMPORARY(9.3.5) `q-935-s6-migrate-mcp`: the case moves to the log world when the
-    // harness serves a world over a port that fails a write on cue, and this goes with it.
-    fn over_the_fake(port: Arc<dyn Memory>) -> Served {
-        Served {
-            reads: jojobot_domain::memory::testing::reads_of(port.as_ref()),
-            writes: Writes::over(port),
-        }
     }
 
     fn ports() -> (Served, Arc<InMemoryMailboxes>) {
@@ -891,9 +879,9 @@ mod tests {
     /// or with the write still failing. The ledger is then written from the box.
     #[tokio::test]
     async fn a_note_sent_while_the_ledger_write_failed_is_not_sent_again() {
-        use crate::memory::testing::{Down, DownMemory};
-        let store = Arc::new(InMemoryMemory::booted());
-        let memory = over_the_fake(store.clone());
+        use crate::session::testing::{Fault, FaultsAppendsNaming, served_over_store};
+        let store = FaultsAppendsNaming::new();
+        let memory = served_over_store(store.clone());
         let mailboxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let told: BTreeSet<String> = ["tick".to_string()].into();
@@ -906,9 +894,10 @@ mod tests {
         )
         .await
         .expect("the ledger is written");
-        let failing = over_the_fake(Arc::new(DownMemory(Down::Writes, store)));
+        // The writes to the bot fail from here on; the reads still answer.
+        store.arm("bot:homer", Fault::Refuse);
 
-        pass(&[("tick", ONE), ("history", TWO)], &failing, &mailboxes).await;
+        pass(&[("tick", ONE), ("history", TWO)], &memory, &mailboxes).await;
         assert_eq!(from_the_system(&mailboxes, "homer").await.len(), 1);
         let held = memory.reads.fields(&homer).await.expect("the bot reads");
         assert_eq!(
@@ -918,9 +907,10 @@ mod tests {
         );
 
         // The write is still failing: the note is not sent a second time.
-        pass(&[("tick", ONE), ("history", TWO)], &failing, &mailboxes).await;
+        pass(&[("tick", ONE), ("history", TWO)], &memory, &mailboxes).await;
         assert_eq!(from_the_system(&mailboxes, "homer").await.len(), 1);
         // The store answers again: nothing is sent, and the ledger catches up.
+        store.lift();
         pass(&[("tick", ONE), ("history", TWO)], &memory, &mailboxes).await;
         assert_eq!(from_the_system(&mailboxes, "homer").await.len(), 1);
         let held = memory.reads.fields(&homer).await.expect("the bot reads");
