@@ -1414,11 +1414,32 @@ async fn an_edit_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat()
 struct HomeDouble {
     told: std::sync::Mutex<Vec<String>>,
     clear_fails: std::sync::atomic::AtomicBool,
+    keep_fails: std::sync::atomic::AtomicBool,
+    /// The row of each role: its moment and the instant it was kept, which a reboot loads.
+    rows: std::sync::Mutex<std::collections::BTreeMap<String, (String, jiff::Timestamp)>>,
 }
 
 impl HomeDouble {
     fn told(&self) -> Vec<String> {
         self.told.lock().expect("the list").clone()
+    }
+
+    fn rows(&self) -> Vec<(String, String, jiff::Timestamp)> {
+        self.rows
+            .lock()
+            .expect("the rows")
+            .iter()
+            .map(|(role, (moment, kept_at))| (role.clone(), moment.clone(), *kept_at))
+            .collect()
+    }
+
+    fn keep_row(&self, role: &EntityId, moment: &str) -> jiff::Timestamp {
+        let kept_at = jiff::Timestamp::now();
+        self.rows
+            .lock()
+            .expect("the rows")
+            .insert(role.to_string(), (moment.to_string(), kept_at));
+        kept_at
     }
 }
 
@@ -1429,7 +1450,10 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for HomeDouble {
             .lock()
             .expect("the list")
             .push(format!("keep:{role}:{moment}"));
-        Ok(jiff::Timestamp::now())
+        if self.keep_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(MemoryError::Store("the home cannot be written".into()));
+        }
+        Ok(self.keep_row(role, moment))
     }
 
     async fn keep_in_place(
@@ -1443,7 +1467,7 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for HomeDouble {
             .lock()
             .expect("the list")
             .push(format!("keep_in_place:{role}:{moment}"));
-        Ok(jiff::Timestamp::now())
+        Ok(self.keep_row(role, moment))
     }
 
     async fn clear(&self, role: &EntityId) -> Result<(), MemoryError> {
@@ -1454,6 +1478,7 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for HomeDouble {
         if self.clear_fails.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(MemoryError::Store("the home cannot be written".into()));
         }
+        self.rows.lock().expect("the rows").remove(role.as_str());
         Ok(())
     }
 }
@@ -2662,4 +2687,208 @@ async fn a_verb_run_in_the_writers_queue_spends_the_id_of_its_call() {
     );
     let batches = log.read_from(Position(0), 10).await.expect("the log reads");
     assert_eq!(batches.len(), 4, "the refused capture appended nothing");
+}
+
+/// **A seam started again over the same log, with the renewals the home still holds laid
+/// over its State**, as the boot does: the State is rebuilt from the log and the rows of
+/// the heartbeat home are loaded after it.
+async fn rebooted(log: &InMemoryLog, home: &HomeDouble) -> Arc<Seam> {
+    let seam = Seam::over(Arc::new(log.clone()), &[])
+        .await
+        .expect("the seam opens over the log again");
+    let rows = home.rows();
+    assert!(
+        seam.lend(&mut |state| {
+            // The rows are filed under the key of the thing; the State binds a renewal
+            // to the spelling the thing answers to, so a row is loaded under its handle.
+            let handles: Vec<String> = rows
+                .iter()
+                .map(|(role, _, _)| {
+                    state
+                        .handle(&ObjectId(role.clone()))
+                        .map_or_else(|| role.clone(), |handle| handle.to_string())
+                })
+                .collect();
+            state.load_leases(
+                rows.iter()
+                    .zip(&handles)
+                    .map(|((_, moment, kept_at), handle)| {
+                        (handle.as_str(), moment.as_str(), *kept_at, None)
+                    }),
+            )
+        }),
+        "the State answers"
+    );
+    seam
+}
+
+/// The moment the State serves as the lease of `role:alpha`.
+async fn served_moment(seam: &Arc<Seam>) -> String {
+    reads_of(seam)
+        .fields(&EntityId("role:alpha".into()))
+        .await
+        .expect("the State reads")
+        .get(jojobot_domain::session::ROLE_CLAIMED_AT)
+        .cloned()
+        .expect("the role holds a moment")
+}
+
+fn the_engine() -> job::CaptureJob {
+    jojobot_domain::log::claims::capture_write::jobless_job(&jojobot_domain::actor::Actor::System(
+        "jojobot".into(),
+    ))
+}
+
+/// **A renewal the home still holds for a holder who has since given the seat up is not
+/// served after a reboot.** The clear of the home failed for the release and for the next
+/// claim, so the row of the previous holder is still there when the State is rebuilt: the
+/// newer write of the moment in the log wins over it.
+#[tokio::test]
+async fn the_stale_renewal_of_a_previous_holder_is_not_served_after_a_reboot() {
+    use jojobot_domain::session::role_write::RoleWrite;
+
+    let (writes, _reads, _seam, log, home) = writes_over_a_role().await;
+    let first = writes
+        .capture(a_claim_of_the_role("alpha", "2026-11-25T01:00:00Z"))
+        .await
+        .expect("the claim answers")
+        .written()
+        .expect("nothing blocks it");
+    writes
+        .update_fact(
+            &first.address(),
+            RoleWrite::Renew {
+                claimant: "alpha",
+                at: "2026-11-25T01:30:00Z".parse().expect("a moment"),
+            }
+            .patch("alpha"),
+            &EntityId("bot:homer".into()),
+        )
+        .await
+        .expect("the renewal answers")
+        .written()
+        .expect("nothing blocks it");
+    assert_eq!(
+        home.rows().len(),
+        1,
+        "the renewal is kept in the home: {:?}",
+        home.told()
+    );
+
+    // The home can no longer be cleared: the release and the next claim leave the row.
+    home.clear_fails
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    Box::pin(job::within(
+        the_engine(),
+        writes.update_fact(
+            &first.address(),
+            RoleWrite::Release { claimant: "alpha" }.patch("alpha"),
+            &EntityId("bot:homer".into()),
+        ),
+    ))
+    .await
+    .expect("the release answers")
+    .written()
+    .expect("nothing blocks it");
+    writes
+        .capture(a_claim_of_the_role("beta", "2026-11-25T02:00:00Z"))
+        .await
+        .expect("the claim answers although the home failed")
+        .written()
+        .expect("nothing blocks it");
+    assert_eq!(
+        home.rows()[0].1,
+        "2026-11-25T01:30:00Z",
+        "the row of the previous holder is still in the home"
+    );
+
+    let after = rebooted(&log, &home).await;
+
+    assert_eq!(
+        served_moment(&after).await,
+        "2026-11-25T02:00:00Z",
+        "the claim written after the renewal is served, not the stale renewal"
+    );
+}
+
+/// **A renewal that carries more than the lease is kept in the home after its batch
+/// landed**, and the State serves its moment before and after a reboot.
+#[tokio::test]
+async fn a_renewal_that_carries_more_than_the_lease_is_kept_in_the_home_after_it_landed() {
+    use jojobot_domain::session::role_write::RoleWrite;
+
+    let (writes, _reads, seam, log, home) = writes_over_a_role().await;
+    let first = writes
+        .capture(a_claim_of_the_role("alpha", "2026-11-25T01:00:00Z"))
+        .await
+        .expect("the claim answers")
+        .written()
+        .expect("nothing blocks it");
+
+    let mut renewal = RoleWrite::Renew {
+        claimant: "alpha",
+        at: "2026-11-25T01:30:00Z".parse().expect("a moment"),
+    }
+    .patch("alpha");
+    renewal.content = Some("alpha renews and says so".into());
+    Box::pin(job::within(
+        the_engine(),
+        writes.update_fact(&first.address(), renewal, &EntityId("bot:homer".into())),
+    ))
+    .await
+    .expect("the renewal answers")
+    .written()
+    .expect("nothing blocks it");
+
+    assert!(
+        home.told()
+            .contains(&"keep:badge-r:2026-11-25T01:30:00Z".to_string()),
+        "the batch landed, so the home keeps the renewal: {:?}",
+        home.told()
+    );
+    assert_eq!(served_moment(&seam).await, "2026-11-25T01:30:00Z");
+    let after = rebooted(&log, &home).await;
+    assert_eq!(served_moment(&after).await, "2026-11-25T01:30:00Z");
+}
+
+/// **A home that cannot keep that renewal does not fail the call and does not lose the
+/// moment**: the log holds the write of the moment, so it is served before and after a
+/// reboot with no row in the home.
+#[tokio::test]
+async fn a_renewal_that_carries_more_than_the_lease_survives_a_home_that_cannot_keep_it() {
+    use jojobot_domain::session::role_write::RoleWrite;
+
+    let (writes, _reads, seam, log, home) = writes_over_a_role().await;
+    let first = writes
+        .capture(a_claim_of_the_role("alpha", "2026-11-25T01:00:00Z"))
+        .await
+        .expect("the claim answers")
+        .written()
+        .expect("nothing blocks it");
+    home.keep_fails
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let mut renewal = RoleWrite::Renew {
+        claimant: "alpha",
+        at: "2026-11-25T01:30:00Z".parse().expect("a moment"),
+    }
+    .patch("alpha");
+    renewal.content = Some("alpha renews and says so".into());
+    Box::pin(job::within(
+        the_engine(),
+        writes.update_fact(&first.address(), renewal, &EntityId("bot:homer".into())),
+    ))
+    .await
+    .expect("the call answers although the home failed")
+    .written()
+    .expect("nothing blocks it");
+
+    assert!(home.rows().is_empty(), "no row was kept");
+    assert_eq!(served_moment(&seam).await, "2026-11-25T01:30:00Z");
+    let after = rebooted(&log, &home).await;
+    assert_eq!(
+        served_moment(&after).await,
+        "2026-11-25T01:30:00Z",
+        "the moment is in the log, so a reboot serves it with no row"
+    );
 }
