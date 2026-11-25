@@ -663,8 +663,7 @@ mod tests {
     /// is damaged in the State after the first read.
     #[tokio::test]
     async fn a_list_whose_records_cannot_be_read_is_not_a_list_with_no_ticks() {
-        let memory = std::sync::Arc::new(InMemoryMemory::booted());
-        let healthy = crate::harness::handler_over(memory.clone());
+        let (healthy, served) = crate::harness::handler_staged();
         healthy
             .add_entity(Parameters(add_args("list", "list:errands", "Errands")))
             .await
@@ -691,7 +690,7 @@ mod tests {
             "the list is read when its records can be"
         );
 
-        memory.damage_the_merge_chain_of(&EntityId("list:errands".into()));
+        served.damage_the_merge_chain_of("list:errands");
         let unread = answer(&healthy.reads, &question, &context)
             .await
             .unwrap_or_else(|_| panic!("the selection still answers"));

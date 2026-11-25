@@ -287,10 +287,9 @@ async fn a_claim_through_a_shorter_former_handle_is_measured_under_the_current_o
 /// cannot find lets an oversized claim in, unmeasured.
 #[tokio::test]
 async fn a_claim_for_a_thing_the_state_cannot_read_is_not_waved_through() {
-    let memory = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::seeded());
-    let jojobot = handler_over(memory.clone());
+    let (jojobot, served) = crate::harness::handler_staged();
     ensure(&jojobot, "person:milhouse").await;
-    memory.damage_the_merge_chain_of(&EntityId("person:milhouse".into()));
+    served.damage_the_merge_chain_of("person:milhouse");
     let huge = jojobot_domain::memory::NewFact::about(
         EntityId("person:milhouse".into()),
         "x".repeat(jojobot_domain::text::ANSWER_CEILING + 64),
