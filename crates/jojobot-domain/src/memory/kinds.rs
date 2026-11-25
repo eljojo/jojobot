@@ -538,8 +538,8 @@ impl std::fmt::Display for NotAKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             NotAKind::SetNeverLoaded => f.write_str(
-                "the kind set was never loaded, so no handle can be read: this process has \
-                 seeded nothing. The repair is a boot that reaches the store, not a different \
+                "the kind set was never loaded, so no handle can be read: this store holds no \
+                 kinds. The repair is a boot that reaches the store, not a different \
                  handle — nothing about the one you sent is wrong",
             ),
             NotAKind::NotDeclared { token, known } => {
