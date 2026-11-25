@@ -160,6 +160,15 @@ impl LogPath {
         let Ok((touched, names_changed)) = self.read(|state| touched_by(state, events)) else {
             return;
         };
+        self.told(call, touched, names_changed).await;
+    }
+
+    /// **Tell the layers that follow the log which things a write touched.** A write that
+    /// appended nothing, a plain renewal of a role's lease, names what it touched itself.
+    async fn told(&self, call: &Call, touched: Vec<EntityId>, names_changed: bool) {
+        if self.after.is_empty() {
+            return;
+        }
         let landed = Landed {
             verb: call.verb,
             touched,
@@ -169,6 +178,20 @@ impl LogPath {
         for hook in &self.after {
             hook.landed(&landed).await;
         }
+    }
+
+    /// **What follows a landed batch, in the one order**: the heartbeat home first, then the
+    /// layers that follow the log, so a layer reads the home as the caller will. Every verb
+    /// that appends calls this and nothing else after its append; the call has landed, so
+    /// neither step fails it.
+    async fn after_the_append(
+        &self,
+        call: &Call,
+        events: &[super::Event<super::ClaimEvent>],
+        renewal: Option<&str>,
+    ) {
+        self.kept(events, renewal).await;
+        self.landed(call, events).await;
     }
 
     /// **Tell the heartbeat home what a landed batch did to the leases it moved.** The
@@ -265,8 +288,8 @@ impl LogPath {
             self.port
                 .submit(receipt, Vec::new(), landed.staged.events.clone(), at)
                 .await?;
-            self.kept(&landed.staged.events, None).await;
-            self.landed(&call, &landed.staged.events).await;
+            self.after_the_append(&call, &landed.staged.events, None)
+                .await;
             let held = |record: &crate::log::RecordId| {
                 self.read(|state| state.fact(record))?.ok_or_else(|| {
                     MemoryError::Store("the act committed and its claim is not held".to_string())
@@ -337,7 +360,7 @@ impl LogPath {
         self.port
             .submit(receipt, Vec::new(), events.clone(), at)
             .await?;
-        self.landed(call, &events).await;
+        self.after_the_append(call, &events, None).await;
         Ok(())
     }
 
@@ -430,8 +453,7 @@ impl LogPath {
         self.port
             .submit(receipt, Vec::new(), batch.events.clone(), batch.at)
             .await?;
-        self.kept(&batch.events, None).await;
-        self.landed(call, &batch.events).await;
+        self.after_the_append(call, &batch.events, None).await;
         Ok(())
     }
 }
@@ -1402,7 +1424,7 @@ impl Writes {
         log.port
             .submit(receipt, Vec::new(), events.clone(), at)
             .await?;
-        log.landed(&call, &events).await;
+        log.after_the_append(&call, &events, None).await;
         Ok(mention::rendered(&stored, &known))
     }
 
@@ -1481,8 +1503,7 @@ impl Writes {
             log.port
                 .submit(receipt, Vec::new(), admitted.events.clone(), at)
                 .await?;
-            log.kept(&admitted.events, None).await;
-            log.landed(&call, &admitted.events).await;
+            log.after_the_append(&call, &admitted.events, None).await;
             let mut stored = log
                 .read(|state| state.fact(&admitted.record))?
                 .ok_or_else(|| MemoryError::Store("an admitted capture is not held".into()))?;
@@ -1592,8 +1613,7 @@ impl Writes {
             log.port
                 .submit(receipt, Vec::new(), events.clone(), at)
                 .await?;
-            log.kept(&events, None).await;
-            log.landed(&call, &events).await;
+            log.after_the_append(&call, &events, None).await;
         }
         Box::pin(mention::rendered_facts_in(log, &mut written)).await?;
         Ok(Guarded::Written(written))
@@ -1647,6 +1667,9 @@ impl Writes {
                 && let Some(renewed) =
                     renew_in_place(home.as_ref(), &Lent(log.port.as_ref()), address, &patch).await?
             {
+                // The renewal appended nothing: the batch has no events to read the thing
+                // from, so it names the role, which is what the layers re-read.
+                log.told(&call, vec![renewed.home.clone()], false).await;
                 return Ok(Guarded::Written(renewed));
             }
             let (patch, known) = match Box::pin(mention::prepare_edit(log, address, patch)).await? {
@@ -1701,8 +1724,8 @@ impl Writes {
             log.port
                 .submit(receipt, Vec::new(), patched.staged.events.clone(), at)
                 .await?;
-            log.kept(&patched.staged.events, renewal.as_deref()).await;
-            log.landed(&call, &patched.staged.events).await;
+            log.after_the_append(&call, &patched.staged.events, renewal.as_deref())
+                .await;
             let mut stored = log
                 .read(|state| state.fact(&patched.edited))?
                 .ok_or_else(|| {
