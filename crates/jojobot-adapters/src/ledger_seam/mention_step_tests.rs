@@ -190,3 +190,60 @@ async fn capture_many_through_the_writes_handle_stores_marks_and_answers_handles
         "{stored:?}"
     );
 }
+
+/// The reason a thing was archived for, as the State stores it with no render over it.
+fn stored_reason(seam: &Seam, entity: &EntityId) -> String {
+    seam.read_claims(|state| {
+        state
+            .listing()
+            .into_iter()
+            .find(|row| &row.id == entity)
+            .and_then(|row| row.archived)
+            .expect("the thing is archived")
+            .reason
+    })
+}
+
+/// **A reason that names a thing is stored as the mark the thing wears, answered as the
+/// handle the author wrote, and answered so again when the thing is restored.**
+#[tokio::test]
+async fn archive_and_restore_through_the_writes_handle_resolve_a_mention_in_the_reason() {
+    let (seam, writes, homer, _) = two_people().await;
+
+    let archived = writes
+        .archive_entity(&homer, "a duplicate of @person:marge", None)
+        .await
+        .expect("the archive commits");
+
+    assert_eq!(
+        archived.archived.as_ref().map(|a| a.reason.as_str()),
+        Some("a duplicate of @person:marge")
+    );
+    let stored = stored_reason(&seam, &homer);
+    assert!(stored.contains(MARK), "the State holds a mark: {stored}");
+    assert!(!stored.contains("@person:marge"), "{stored}");
+
+    let (_, was, _) = writes
+        .restore_entity(&homer, None, None)
+        .await
+        .expect("the restore commits");
+    assert_eq!(was.reason, "a duplicate of @person:marge");
+}
+
+/// **A stored mark that names nothing is refused in a reason, and nothing is archived.**
+#[tokio::test]
+async fn archive_through_the_writes_handle_refuses_a_forged_mark_in_the_reason() {
+    let (seam, writes, homer, _) = two_people().await;
+    let forged = format!("because {MARK}nosuchbadge");
+
+    let refused = writes.archive_entity(&homer, &forged, None).await;
+
+    assert!(refused.is_err(), "{refused:?}");
+    let listed = seam.read_claims(|state| state.listing());
+    assert!(
+        listed
+            .iter()
+            .any(|row| row.id == homer && row.archived.is_none()),
+        "the thing was not archived"
+    );
+}

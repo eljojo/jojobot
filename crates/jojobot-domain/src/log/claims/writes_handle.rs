@@ -416,10 +416,12 @@ impl Writes {
         };
         log.port.settle().await?;
         memory::validate_write_subject_in(&log.kinds()?, id)?;
+        let (reason, _) = mention::prepared_reason(log, Some(reason), false).await?;
+        let reason = reason.unwrap_or_default();
         let at = log.clock.now();
         let request = ArchiveRequest {
             handle: id.to_string(),
-            reason: reason.to_string(),
+            reason,
             actor: job::current_actor(),
         };
         let (handle, events) = log
@@ -431,8 +433,13 @@ impl Writes {
         let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
         log.commit(events, at, session, handle_landed(&handle))
             .await?;
-        log.read(|state| entity_named(state, handle.as_str()))?
-            .map_err(EntityRefusal::error)
+        let mut archived = log
+            .read(|state| entity_named(state, handle.as_str()))?
+            .map_err(EntityRefusal::error)?;
+        if let Some(held) = archived.archived.as_mut() {
+            held.reason = mention::rendered_reason_in(log, &held.reason).await?;
+        }
+        Ok(archived)
     }
 
     pub async fn restore_entity(
@@ -471,6 +478,10 @@ impl Writes {
         let entity = log
             .read(|state| entity_named(state, handle.as_str()))?
             .map_err(EntityRefusal::error)?;
+        let was = Archived {
+            reason: mention::rendered_reason_in(log, &was.reason).await?,
+            ..was
+        };
         Ok((entity, was, None))
     }
 
