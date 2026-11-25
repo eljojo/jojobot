@@ -4,7 +4,6 @@
 //! last is the one the fake does not yet pass.
 
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database, shared_database};
 use jojobot_domain::memory::testing::contract;
@@ -21,9 +20,6 @@ async fn dolt_judges_a_malformed_write_before_it_names_a_missing_subject() {
         .await
         .expect("a database of the case's own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -46,9 +42,6 @@ async fn dolt_judges_two_missing_names_in_the_decided_order() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();

@@ -9,7 +9,6 @@
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database, start_unhurried};
 use jojobot_domain::memory::readiness::{Blocker, Why};
@@ -119,9 +118,6 @@ async fn a_real_store(label: &str) -> (Dolt, sqlx::MySqlPool, std::path::PathBuf
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     (store, pool, dir)
 }
 

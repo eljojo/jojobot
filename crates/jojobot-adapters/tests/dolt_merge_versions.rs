@@ -14,9 +14,6 @@ use jojobot_domain::memory::{
 async fn merged(label: &str) -> (sqlx::MySqlPool, Arc<DoltMemory>, Folded) {
     let pool = shared_database(label).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds");
     let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
     TestStore::open(&pool).await;
     let folded = Folded::new(store.clone());

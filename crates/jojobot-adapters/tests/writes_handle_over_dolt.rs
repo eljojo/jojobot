@@ -5,7 +5,6 @@
 //! cases hold the answers the port gave before the move.
 
 use jiff::civil::date;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{TestStore, shared_database};
 use jojobot_domain::log::claims::{Reads, Writes};
@@ -17,9 +16,6 @@ use jojobot_domain::memory::{
 async fn a_store(label: &str) -> (Writes, Reads) {
     let pool = shared_database(label).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let store = TestStore::open(&pool).await;
     (Writes::over(store.folded.clone()), store.reads.clone())
 }

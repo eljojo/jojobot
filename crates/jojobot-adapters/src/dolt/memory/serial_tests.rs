@@ -21,10 +21,8 @@ async fn world(name: &str) -> (Scratch, Dolt, Writer, sqlx::MySqlPool, Writes, E
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&pool).await;
+    crate::testing::declare_shipped_kinds_in_the_log(&pool).await;
     let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
     let memory = memory.journaled();
     let writer = Writer::default();
     let homer = EntityId("person:homer".into());
@@ -80,7 +78,11 @@ async fn a_verb_called_outside_a_job_commits_over_the_real_store_and_reads_back(
         .read_from(Position(0), 10)
         .await
         .expect("the log reads");
-    assert_eq!(batches.len(), 3, "the import, the thing and the page");
+    assert_eq!(
+        batches.len(),
+        5,
+        "the import, the two batches that declare the shipped kinds, the thing and the page"
+    );
     writer.drain().await;
     server.stop().await;
 }
@@ -113,7 +115,11 @@ async fn a_verb_called_inside_a_job_runs_in_place_over_the_real_store() {
         .read_from(Position(0), 10)
         .await
         .expect("the log reads");
-    assert_eq!(batches.len(), 3, "the import, the thing and the page");
+    assert_eq!(
+        batches.len(),
+        5,
+        "the import, the two batches that declare the shipped kinds, the thing and the page"
+    );
     writer.drain().await;
     server.stop().await;
 }
@@ -140,7 +146,11 @@ async fn a_handle_over_the_writers_log_with_no_runner_refuses_before_the_store()
         .read_from(Position(0), 10)
         .await
         .expect("the log reads");
-    assert_eq!(batches.len(), 2, "the import and the thing: nothing more");
+    assert_eq!(
+        batches.len(),
+        4,
+        "the import, the two batches that declare the shipped kinds and the thing: nothing more"
+    );
     writer.drain().await;
     server.stop().await;
 }

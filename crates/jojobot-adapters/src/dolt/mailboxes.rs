@@ -1525,9 +1525,6 @@ mod tests {
         migrate::run(store.pool()).await.expect("the schema");
         // The rest of a boot: without it this process cannot read a handle,
         // which is what a caller meets rather than a state a suite hides.
-        migrate::seed_kinds(store.pool())
-            .await
-            .expect("the kinds are seeded");
         let mail = DoltMailboxes::open(store.pool().clone(), Arc::new(AnyOwner));
 
         mail.create_mailbox(
@@ -2004,9 +2001,6 @@ mod tests {
         migrate::run(&pool).await.expect("the schema");
         // The rest of a boot: without it this process cannot read a handle,
         // which is what a caller meets rather than a state a suite hides.
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
         let mail = DoltMailboxes::drawing(
             pool.clone(),
             Arc::new(AnyOwner),
@@ -2194,9 +2188,6 @@ mod tests {
         migrate::run(&pool).await.expect("the schema");
         // The rest of a boot: without it this process cannot read a handle,
         // which is what a caller meets rather than a state a suite hides.
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
 
         let down = DoltMailboxes::open(pool.clone(), Arc::new(Down));
         let outcome = down
@@ -2352,9 +2343,6 @@ mod tests {
             .await
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
 
         let dolt = Arc::new(crate::dolt::memory::DoltMemory::open(pool.clone()).journaled());
         let memory = crate::testing::TestStore::over(&pool, dolt.clone())
@@ -2475,9 +2463,6 @@ mod tests {
             .await
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
 
         let begun = crate::testing::TestStore::open(&pool).await;
         let direct = (*begun.store).clone();

@@ -48,7 +48,6 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
     let mut seeding = Dolt::start(&path, port).await.expect("the store comes up");
     migrate::run(seeding.pool()).await.expect("the schema");
     let memory = DoltMemory::open(seeding.pool().clone());
-    kinds::seed(&memory).await.expect("the kinds are seeded");
     memory
         .declare_kind(
             "walrus",

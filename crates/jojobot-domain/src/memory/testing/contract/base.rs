@@ -2861,9 +2861,6 @@ pub async fn referring_to_finds_a_target_named_in_a_list_of_references<M: Memory
 /// instance's own list ADDS words beside the shipped five and need not repeat
 /// them.
 pub async fn a_work_items_status_lands_whatever_word_it_holds<M: Memory>(store: &M) {
-    crate::memory::kinds::seed(store)
-        .await
-        .expect("the kinds are seeded");
     let board = EntityId("project:contract-columns-board".into());
     let plain = EntityId("project:contract-columns-plain".into());
     let in_board = EntityId("work:contract-columns-in-board".into());
@@ -5712,9 +5709,6 @@ pub async fn a_bots_room_enforces_its_capacity<M: Memory>(store: &M) {
 pub async fn a_refused_capture_does_not_drop_the_thought_it_named<M: Memory>(store: &M) {
     // The keys each shipped kind holds, so the later guard has them to judge by:
     // the seed run again changes nothing.
-    crate::memory::kinds::seed(store)
-        .await
-        .expect("the kinds are seeded");
     let bot = EntityId("bot:contract-drop-rolls-back".into());
     let a = EntityId("thing:jukebox".into());
     let b = EntityId("thing:battery".into());
@@ -12671,9 +12665,6 @@ pub async fn a_walk_marks_a_link_whose_claim_the_store_took_back<M: Memory>(stor
 pub async fn the_kinds_are_rows_and_a_shipped_one_is_closed<M: Memory>(store: &M) {
     // The two steps a boot takes, in the order it takes them: write what
     // this build ships, then parse against what the store answers with.
-    crate::memory::kinds::seed(store)
-        .await
-        .expect("the kinds are seeded");
 
     let held = store.declared_kinds().await.expect("the kinds read back");
     for shipped in crate::memory::kinds::SHIPPED {
@@ -13329,61 +13320,6 @@ pub async fn a_stored_must_refuses_no_write_while_it_is_switched_off<M: Memory>(
         },
     )
     .await;
-}
-
-/// **A row the binary owns is reconciled on every boot, never upserted.**
-///
-/// The seed writes what this build ships. What it could not do was take
-/// back what an OLDER build shipped: a kind dropped from the set sat on
-/// every upgraded instance for ever, and nothing on the row said it was
-/// the software's rather than the operator's.
-///
-/// **Three answers out of ONE read**, because each covers how the other
-/// two pass on a build that is wrong. The reclaimed row alone passes on a
-/// build that empties the table. The surviving caller's row alone passes
-/// on a build that removes nothing. The shipped set alone passes on a
-/// build that has never heard of an older one.
-///
-/// Only a store can answer this: the set a process parses against is
-/// loaded from these rows, and the double keeps whatever it is handed.
-pub async fn an_owned_kind_this_build_dropped_is_reclaimed<M: Memory>(store: &M) {
-    // **What an older build shipped and this one does not.** The origin is
-    // the whole marker: nothing else on the row says who wrote it.
-    store
-        .declare_kind("zeta", Origin::Shipped, Vec::new())
-        .await
-        .expect("an older build declares its own kinds");
-    // **A caller's row of the same shape**, which reconciling must not
-    // touch. Same table, same columns, one column different.
-    store
-        .declare_kind("eta", Origin::Declared, Vec::new())
-        .await
-        .expect("a caller declares a kind of their own");
-
-    crate::memory::kinds::seed(store)
-        .await
-        .expect("the kinds are reconciled");
-
-    let held = store.declared_kinds().await.expect("the kinds read back");
-    assert!(
-        !held.iter().any(|(token, _)| token == "zeta"),
-        "the build stopped shipping 'zeta', so the instance stops holding it: {held:?}",
-    );
-    assert_eq!(
-        held.iter()
-            .find(|(token, _)| token == "eta")
-            .map(|(_, origin)| *origin),
-        Some(Origin::Declared),
-        "…and the row the caller wrote is exactly where they left it: {held:?}",
-    );
-    for shipped in crate::memory::kinds::SHIPPED {
-        assert!(
-            held.iter()
-                .any(|(token, origin)| token == shipped && *origin == Origin::Shipped),
-            "…and this build's own set is whole, so reconciling removed \
-             what left the set and nothing else: {held:?}",
-        );
-    }
 }
 
 pub async fn a_trip_records_who_came_and_answers_from_either_end<M: Memory>(store: &M) {
@@ -16056,9 +15992,6 @@ pub async fn a_kind_the_software_ships_lands_on_a_callers_type_of_that_name<M: M
 pub async fn a_promise_is_refused_without_a_parent_and_keeps_its_day<M: Memory>(store: &M) {
     // The promise kind's required day is a key the store holds once the kinds
     // are seeded, which a store's boot does and this case may not assume.
-    crate::memory::kinds::seed(store)
-        .await
-        .expect("the kinds are seeded");
     let owner = EntityId("thing:contract-kettle".into());
     ensure(store, &owner).await;
     let promise = EntityId("promise:contract-borrowed-wrench".into());
@@ -18169,9 +18102,6 @@ pub async fn an_entity_created_with_a_first_claim_is_made_whole_or_not_at_all<M:
     store: &M,
 ) {
     // The kinds' keys, or a reference key holding no handle is a key nobody declared.
-    crate::memory::kinds::seed(store)
-        .await
-        .expect("the kinds are seeded");
     let id = |handle: &str| EntityId(handle.to_string());
     let first_claim = |subject: &EntityId, fields: &[(&str, &str)]| {
         let mut fact = NewFact::about(subject.clone(), "the first claim", date(2026, 10, 7));
@@ -19437,7 +19367,6 @@ macro_rules! all_cases {
         $m!(a_relation_walk_reads_what_a_thing_holds_now($store));
         $m!(a_trip_records_who_came_and_answers_from_either_end($store));
         $m!(the_kinds_are_rows_and_a_shipped_one_is_closed($store));
-        $m!(an_owned_kind_this_build_dropped_is_reclaimed($store));
         $m!(a_kind_declaration_says_whether_it_changed_the_store($store));
         $m!(a_callers_keys_on_a_shipped_kind_survive_every_start($store));
         $m!(a_types_must_refuses_a_claim_that_does_not_meet_it($store));

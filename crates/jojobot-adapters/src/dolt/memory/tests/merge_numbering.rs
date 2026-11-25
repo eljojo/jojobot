@@ -25,9 +25,6 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let opened = crate::testing::TestStore::open(&pool).await;
     let memory = opened.store.clone();
     let folded = opened.into_folded();

@@ -14,13 +14,12 @@
 //! test binary is not.
 
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{free_port, start_unhurried};
-use jojobot_domain::memory::types::{DeclaredType, Field, Kinds, ValueType};
+use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
-    Boot, EntityId, EntityKind, FactPatch, Memory, NewEntity, NewFact, Provenance, graph, kinds,
+    Boot, EntityId, EntityKind, FactPatch, Memory, NewEntity, NewFact, Provenance, graph,
 };
 
 /// The entities a selection answers with.
@@ -86,21 +85,10 @@ async fn a_store(what: &str) -> (Dolt, Folded, tokio::sync::MutexGuard<'static, 
         .await
         .expect("the store comes up");
     migrate::run(server.pool()).await.expect("the schema");
-    migrate::seed_kinds(server.pool())
-        .await
-        .expect("the kinds are seeded");
     // An edit is decided over the State a writer holds, so the writes pass through one.
     let store = jojobot_adapters::testing::TestStore::open(server.pool())
         .await
         .into_folded();
-    (server, store, turn)
-}
-
-/// The same store with no writer over it, for the cases that restart the seed with no
-/// kind loaded: they ask the store's own declarations and write no claim.
-async fn a_bare_store(what: &str) -> (Dolt, DoltMemory, tokio::sync::MutexGuard<'static, ()>) {
-    let (server, _, turn) = a_store(what).await;
-    let store = DoltMemory::open(server.pool().clone());
     (server, store, turn)
 }
 
@@ -115,195 +103,6 @@ async fn added(store: &Folded, id: &EntityId, name: &str) {
         .expect("the entity is written")
         .written()
         .expect("nothing resembles it");
-}
-
-/// **A kind and a schema share one row-space, so it has to say which is which.**
-///
-/// A kind's keys live where a schema's keys live — that is the model. What the
-/// model does not say is that either may quietly take the other's rows, and
-/// both could: the name is the whole key, so a declaration on one side
-/// replaced the other side's keys with no refusal and no trace.
-///
-/// **The worst instance needed no new verb at all.** The seed declares every
-/// shipped kind on every boot, naming no keys, so a caller who had declared an
-/// ordinary schema called `project` lost it the next time the server started.
-#[tokio::test]
-async fn a_boot_does_not_destroy_a_schema_named_like_a_shipped_kind() {
-    let (mut server, store, _turn) = a_store("boot-collision").await;
-
-    store
-        .declare_type(
-            DeclaredType::new("place", vec![Field::required("budget", ValueType::Text)]),
-            None,
-        )
-        .await
-        .expect("a caller declares a schema of their own");
-
-    // The boot's own step, run again exactly as a restart runs it.
-    migrate::seed_kinds(server.pool())
-        .await
-        .expect("the kinds are seeded again");
-
-    let held = store
-        .declared_types()
-        .await
-        .expect("the roster reads")
-        .into_iter()
-        .find(|declared| declared.name == "place");
-    assert_eq!(
-        held.map(|declared| declared
-            .fields
-            .iter()
-            .map(|f| f.key.clone())
-            .collect::<Vec<_>>()),
-        Some(vec!["budget".to_string()]),
-        "a restart must not take away a schema somebody declared",
-    );
-
-    server.stop().await;
-}
-
-/// **A seed over a caller's type of a shipped kind's name finishes, even when
-/// that type holds a reference to a kind.**
-///
-/// The seed runs with the process's kind set still empty: it declares every
-/// shipped kind and only then loads the set. Remembering what the caller's
-/// type held used to parse each stored key through the kind set, so a
-/// reference-typed key stopped the seed halfway. The kinds after it were never
-/// declared and the set was never loaded.
-///
-/// **The type is declared while the set is loaded, then the set is emptied**:
-/// that is the order a real restart has, where the type was written by an
-/// earlier process.
-#[tokio::test]
-async fn a_seed_over_a_callers_type_with_a_reference_key_still_finishes() {
-    let (mut server, store, _turn) = a_bare_store("seed-displaces-reference").await;
-
-    // The store is seeded, so `promise` is shipped. Take it back to stand in
-    // for a build that did not ship it yet, and declare the caller's type.
-    store
-        .reclaim_kind("promise")
-        .await
-        .expect("the shipped kind is taken back");
-    let theirs = DeclaredType::new(
-        "promise",
-        vec![
-            Field {
-                points_at: Some(Kinds::one(
-                    EntityKind::from_token("person").expect("a shipped kind"),
-                )),
-                ..Field::new("owed_to", ValueType::Reference)
-            },
-            Field::new("due", ValueType::Date),
-        ],
-    );
-    store
-        .declare_type(theirs.clone(), None)
-        .await
-        .expect("a caller declares a type under a name the build ships later");
-
-    // A restart: the process starts with no kinds loaded.
-    let seeded = kinds::seed(&store).await;
-    assert!(
-        seeded.is_ok(),
-        "the seed finishes over the caller's type: {seeded:?}"
-    );
-    let held = jojobot_domain::memory::Memory::declared_kinds(&store)
-        .await
-        .expect("the kinds read");
-    for token in ["promise", "thread"] {
-        assert!(
-            held.iter().any(|(declared, _)| declared == token),
-            "the seed went on to declare {token} after the type's name: {held:?}"
-        );
-    }
-
-    let displaced = store
-        .displaced_type("promise")
-        .await
-        .expect("the read answers")
-        .unwrap_or_else(|| panic!("what the caller's type held was not remembered"));
-    assert_eq!(
-        displaced.fields, theirs.fields,
-        "the keys the caller declared, exactly as declared"
-    );
-
-    server.stop().await;
-}
-
-/// **A caller's type under the name of a kind that carries project-management
-/// keys is displaced by the build's keys, and what it held is remembered.**
-///
-/// `work` and `project` were kinds with no keys, so a caller could hold either
-/// name as a type of their own. A build that gives them keys has to boot over
-/// such a type: the kind's keys stand where the type stood, and the type's keys
-/// are kept as they were declared. The same displacement is pinned for
-/// `promise` above and was pinned for `project` by the boot case until that
-/// kind gained keys.
-async fn a_callers_type_under_a_keyed_kinds_name_is_displaced_and_remembered(
-    what: &str,
-    token: &str,
-) {
-    let (mut server, store, _turn) = a_bare_store(what).await;
-
-    // The store is seeded, so the kind is shipped with its keys. Take it back
-    // to stand in for the build that did not carry them, and declare the
-    // caller's type under the same name.
-    store
-        .reclaim_kind(token)
-        .await
-        .expect("the shipped kind is taken back");
-    let theirs = DeclaredType::new(token, vec![Field::new("budget", ValueType::Text)]);
-    store
-        .declare_type(theirs.clone(), None)
-        .await
-        .expect("a caller declares a type under the name of a keyless kind");
-
-    // A restart: the process starts with no kinds loaded.
-    let seeded = kinds::seed(&store).await;
-    assert!(
-        seeded.is_ok(),
-        "the seed finishes over the caller's type: {seeded:?}"
-    );
-
-    let displaced = store
-        .displaced_type(token)
-        .await
-        .expect("the read answers")
-        .unwrap_or_else(|| panic!("what the caller's type held was not remembered"));
-    assert_eq!(
-        displaced.fields, theirs.fields,
-        "the keys the caller declared, exactly as declared"
-    );
-    let held = store
-        .declared_types()
-        .await
-        .expect("the roster reads")
-        .into_iter()
-        .find(|declared| declared.name == token)
-        .expect("the name is still declared");
-    let keys: Vec<&str> = held.fields.iter().map(|f| f.key.as_str()).collect();
-    assert!(
-        keys.contains(&"status") && !keys.contains(&"budget"),
-        "the build's keys stand where the caller's type stood: {keys:?}"
-    );
-
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn a_callers_type_named_project_is_displaced_by_the_kinds_keys() {
-    a_callers_type_under_a_keyed_kinds_name_is_displaced_and_remembered(
-        "displaces-project",
-        "project",
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_callers_type_named_work_is_displaced_by_the_kinds_keys() {
-    a_callers_type_under_a_keyed_kinds_name_is_displaced_and_remembered("displaces-work", "work")
-        .await;
 }
 
 /// **The name `rhythm` is the KIND's, and the kind carries the keys.**

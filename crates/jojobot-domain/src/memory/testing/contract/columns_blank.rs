@@ -13,9 +13,6 @@ use super::*;
 pub async fn an_empty_columns_list_is_the_default_and_a_short_one_is_refused<M: Memory>(store: &M) {
     // **The shipped kinds declare their keys first**, as a started server has: the
     // project kind is what makes `columns` a list, and so a blank in it a value.
-    crate::memory::kinds::seed(store)
-        .await
-        .expect("the shipped kinds are declared");
     let board = EntityId("project:contract-columns-empty".into());
     add(
         store,

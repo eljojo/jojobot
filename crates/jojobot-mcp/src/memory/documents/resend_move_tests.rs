@@ -177,9 +177,6 @@ async fn over_dolt_a_forward_move_resent_without_an_id_writes_the_leads_the_firs
     jojobot_adapters::dolt::migrate::run(store.pool())
         .await
         .expect("the schema");
-    jojobot_adapters::dolt::migrate::seed_kinds(store.pool())
-        .await
-        .expect("the kinds are seeded");
     // An edit is decided over the State a writer holds, so the store writes through one.
     let memory: Arc<dyn jojobot_domain::memory::Memory> =
         jojobot_adapters::testing::TestStore::open(store.pool())

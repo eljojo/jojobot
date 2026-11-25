@@ -1686,7 +1686,6 @@ mod tests {
     async fn the_reconcile_retires_a_renamed_address_on_the_instances_day() {
         use jojobot_adapters::claims_import::import_claims_once;
         use jojobot_adapters::claims_log::codec;
-        use jojobot_adapters::dolt::memory::DoltMemory;
         use jojobot_adapters::testing::{Scratch, free_port};
         use jojobot_adapters::writer::Writer;
         use jojobot_domain::log::claims::ClaimEvent;
@@ -1744,9 +1743,6 @@ mod tests {
         let (mut store, _) = Dolt::ready(&scratch.0, free_port())
             .await
             .expect("the store comes up");
-        jojobot_domain::memory::kinds::seed(&DoltMemory::open(store.pool().clone()))
-            .await
-            .expect("the kinds are seeded");
         import_claims_once(
             &Writer::default(),
             store.pool(),

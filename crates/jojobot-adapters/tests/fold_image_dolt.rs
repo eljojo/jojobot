@@ -16,9 +16,6 @@ use jojobot_domain::memory::{EntityId, Memory};
 
 /// **A fold over the real store, loaded, with a counter between them.**
 async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Arc<Counted>, Folded) {
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let store = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .store;

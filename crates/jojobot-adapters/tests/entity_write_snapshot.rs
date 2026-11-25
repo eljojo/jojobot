@@ -9,7 +9,7 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database, shared_database};
-use jojobot_domain::memory::{EntityId, EntityPatch, Memory, NewEntity, kinds};
+use jojobot_domain::memory::{EntityId, EntityPatch, Memory, NewEntity};
 
 use jojobot_adapters::testing::Scratch;
 
@@ -64,7 +64,6 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let memory = DoltMemory::open(pool.clone());
-    kinds::seed(&memory).await.expect("the kinds are seeded");
 
     let handcart = EntityId("thing:handcart".into());
     jojobot_adapters::testing::legacy::seed_entity_rows(
@@ -185,7 +184,6 @@ async fn the_history_of_an_entity_follows_its_handle_and_marks_what_an_older_bui
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let memory = DoltMemory::open(pool.clone());
-    kinds::seed(&memory).await.expect("the kinds are seeded");
 
     let writer = jojobot_adapters::testing::TestStore::open(&pool)
         .await
@@ -262,7 +260,6 @@ async fn store_with_old_rows(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, Dol
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let memory = DoltMemory::open(pool.clone());
-    kinds::seed(&memory).await.expect("the kinds are seeded");
     (scratch, store, pool, memory)
 }
 

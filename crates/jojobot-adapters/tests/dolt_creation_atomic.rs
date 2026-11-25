@@ -49,9 +49,6 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
 
     let eta = EntityId("work:eta".to_string());
     let claim = |subject: &EntityId| {
@@ -156,9 +153,6 @@ async fn a_first_claim_under_a_job_is_stored_trimmed_as_without_one() {
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
     let theta = EntityId("work:theta".to_string());
     let mut claim = NewFact::about(theta.clone(), "  alpha  ", date(2026, 10, 7));
     claim.provenance = Provenance::Testimony;

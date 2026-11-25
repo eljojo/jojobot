@@ -56,9 +56,6 @@ async fn seamed(pool: &sqlx::MySqlPool) -> Writer {
 async fn store(label: &str) -> sqlx::MySqlPool {
     let pool = shared_database(label).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     pool
 }
 

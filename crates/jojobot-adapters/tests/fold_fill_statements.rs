@@ -35,9 +35,6 @@ async fn answered(pool: &sqlx::MySqlPool) -> i64 {
 async fn statements_of_a_fill(store: &Dolt, name: &str, things: usize) -> i64 {
     let pool = migrated_database(store, name).await.expect("a database");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -155,10 +152,6 @@ async fn a_scan_after_the_ledgers_open_reads_no_thing_from_the_store() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let rows = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&rows)
-        .await
-        .expect("the kinds are seeded");
     let rows = jojobot_adapters::testing::legacy::writer_over(&pool).await;
     for n in 0..20 {
         let slug = spelled(n);

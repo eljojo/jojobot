@@ -7,8 +7,7 @@ use jiff::civil::date;
 #[tokio::test]
 async fn a_bare_line_name_is_refused_in_the_fake() {
     use crate::memory::types::{DeclaredType, Field};
-    let memory = InMemoryMemory::default();
-    crate::memory::kinds::seed(&memory).await.expect("kinds");
+    let memory = InMemoryMemory::booted();
     memory
         .declare_type(
             DeclaredType::new(

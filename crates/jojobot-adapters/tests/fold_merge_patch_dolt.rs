@@ -15,7 +15,7 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{free_port, migrated_database};
-use jojobot_domain::memory::{EntityId, EntityKind, Memory, NewEntity, NewFact, Override, kinds};
+use jojobot_domain::memory::{EntityId, EntityKind, Memory, NewEntity, NewFact, Override};
 
 use jojobot_adapters::testing::Scratch;
 
@@ -43,9 +43,6 @@ async fn fold_over(unrelated: usize, name: &str) -> (Dolt, Scratch, Arc<Counted>
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let store = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();

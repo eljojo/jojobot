@@ -53,9 +53,6 @@ async fn stamp_of_a_beat_over(
         migrate::run(seeding.pool())
             .await
             .expect("the schema applies");
-        migrate::seed_kinds(seeding.pool())
-            .await
-            .expect("the kinds are seeded");
         let mail =
             DoltMailboxes::open(seeding.pool().clone(), std::sync::Arc::new(AnyOwner)).pushing();
         let person = EntityId("person:ned-flanders".into());

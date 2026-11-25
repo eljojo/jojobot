@@ -91,9 +91,6 @@ async fn store_of(store: &Dolt, name: &str) -> (Folded, sqlx::MySqlPool) {
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     (
         jojobot_adapters::testing::TestStore::open(&pool)
             .await

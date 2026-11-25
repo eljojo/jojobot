@@ -2046,9 +2046,6 @@ mod tests {
         migrate::run(&pool).await.expect("the schema");
         // The rest of a boot: without it this process cannot read a handle,
         // which is what a caller meets rather than a state a suite hides.
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
         let sessions = DoltSessions::drawing(
             pool.clone(),
             rigged(&[
@@ -2147,9 +2144,6 @@ mod tests {
         migrate::run(&pool).await.expect("the schema");
         // The rest of a boot: without it this process cannot read a handle,
         // which is what a caller meets rather than a state a suite hides.
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
         let sessions = DoltSessions::drawing(
             pool.clone(),
             rigged(&["aaaaaa", "bbbbbb", "eeeeee", "eeeeee"]),
@@ -2226,9 +2220,6 @@ mod tests {
         migrate::run(store.pool()).await.expect("the schema");
         // The rest of a boot: without it this process cannot read a handle,
         // which is what a caller meets rather than a state a suite hides.
-        migrate::seed_kinds(store.pool())
-            .await
-            .expect("the kinds are seeded");
         let sessions = DoltSessions::open(store.pool().clone());
 
         // Two ways a row stops being readable: a state that is no state, and a
@@ -2272,9 +2263,6 @@ mod tests {
             .await
             .expect("the store comes up");
         migrate::run(store.pool()).await.expect("the schema");
-        migrate::seed_kinds(store.pool())
-            .await
-            .expect("the kinds are seeded");
         let sessions = DoltSessions::open(store.pool().clone());
 
         for (id, at) in [
@@ -2368,9 +2356,6 @@ mod tests {
             .await
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
         let sessions = DoltSessions::open(pool.clone());
 
         // Uppercase is outside `SID_ALPHABET`, so this fails the shape check
@@ -2494,9 +2479,6 @@ mod tests {
             .await
             .expect("the store comes up");
         migrate::run(store.pool()).await.expect("the schema");
-        migrate::seed_kinds(store.pool())
-            .await
-            .expect("the kinds are seeded");
         let sessions = DoltSessions::open(store.pool().clone());
         let run = contract::a_run_with_one_compaction(&sessions).await;
         sqlx::query(
@@ -2527,9 +2509,6 @@ mod tests {
         migrate::run(&pool).await.expect("the schema");
         // The rest of a boot: without it this process cannot read a handle,
         // which is what a caller meets rather than a state a suite hides.
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
         let sessions = DoltSessions::open(pool.clone());
 
         let before = marks(&pool).await;
@@ -2600,9 +2579,6 @@ mod tests {
         migrate::run(store.pool()).await.expect("the schema");
         // The rest of a boot: without it this process cannot read a handle,
         // which is what a caller meets rather than a state a suite hides.
-        migrate::seed_kinds(store.pool())
-            .await
-            .expect("the kinds are seeded");
         let unreachable = store
             .database("marks_go_nowhere")
             .await
@@ -2668,9 +2644,6 @@ mod tests {
             .await
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
 
         let dolt =
             std::sync::Arc::new(crate::dolt::memory::DoltMemory::open(pool.clone()).journaled());
@@ -2764,9 +2737,6 @@ mod tests {
             .await
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
 
         let begun = crate::testing::TestStore::open(&pool).await;
         let direct = (*begun.store).clone();
@@ -2874,9 +2844,6 @@ mod tests {
             .await
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
 
         let sessions = DoltSessions::open(pool.clone());
         let handed = sessions
@@ -2982,9 +2949,6 @@ mod tests {
             .await
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
         let sessions = DoltSessions::open(pool.clone());
 
         let busy = sessions
@@ -3061,9 +3025,6 @@ mod tests {
             .await
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
         let sessions = DoltSessions::open(pool.clone());
         let run = sessions
             .begin(NewSession {
@@ -3159,9 +3120,6 @@ mod tests {
             .await
             .expect("the store comes up");
         migrate::run(store.pool()).await.expect("the schema");
-        migrate::seed_kinds(store.pool())
-            .await
-            .expect("the kinds are seeded");
         let sessions = DoltSessions::open(store.pool().clone());
         let mut ids = Vec::new();
         for (bot, sid) in [
@@ -3229,9 +3187,6 @@ mod tests {
             .await
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
         let sessions = DoltSessions::open(pool.clone());
 
         let busy = sessions
@@ -3345,9 +3300,6 @@ mod tests {
             .await
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
-        migrate::seed_kinds(&pool)
-            .await
-            .expect("the kinds are seeded");
         let sessions = DoltSessions::open(pool.clone());
 
         let busy = sessions

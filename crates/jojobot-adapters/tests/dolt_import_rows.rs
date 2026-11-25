@@ -107,9 +107,6 @@ async fn a_metadata_row_is_read_with_its_claim_and_the_import_refuses_it_by_name
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
     let homer = thing(&pool, "person:homer", "Homer").await;
     say_rows(&memory, &homer, "eats donuts", &[("mood", "happy")], 1).await;
     sqlx::query(
@@ -146,9 +143,6 @@ async fn a_shared_stored_row_keeps_both_former_owners_histories() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
 
     // These rows predate snapshots. Later writes reuse their handles and append
     // new ordinals; the old rows cannot identify which wearer wrote them.
@@ -309,9 +303,6 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
 
     let homer = thing(&pool, "person:homer", "Homer").await;
     let marge = thing(&pool, "person:marge", "Marge").await;
@@ -798,9 +789,6 @@ async fn a_key_write_whose_claim_no_row_holds_is_skipped_and_named() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
     let homer = thing(&pool, "person:homer", "Homer").await;
     say_rows(&memory, &homer, "eats donuts", &[("mood", "happy")], 1).await;
     let badge: String = sqlx::query_scalar("SELECT badge FROM entity WHERE id = ?")
@@ -851,9 +839,6 @@ async fn an_imported_write_keeps_the_bot_behind_its_public_run_name() {
     let pool = shared_database("importwriter").await.expect("a database");
     migrate::run(&pool).await.expect("the schema");
     let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds");
     let homer = thing(&pool, "person:homer", "Homer").await;
 
     for (id, sid, bot, state, day) in [

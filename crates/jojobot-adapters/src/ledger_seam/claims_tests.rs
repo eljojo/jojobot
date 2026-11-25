@@ -532,9 +532,6 @@ async fn a_seam_opened_before_the_import_knows_the_things_the_import_appended() 
     let store = crate::testing::migrated_database(&server, "alpha")
         .await
         .unwrap();
-    jojobot_domain::memory::kinds::seed(&crate::dolt::memory::DoltMemory::open(store.clone()))
-        .await
-        .expect("the kinds are seeded");
     let pool = crate::writer::sql::Pool::from(store.clone());
     let writer = Writer::default();
     let seam = {
@@ -579,9 +576,6 @@ async fn a_seam_opened_before_the_reconcile_knows_the_declaration_it_appended() 
     let store = crate::testing::migrated_database(&server, "alpha")
         .await
         .unwrap();
-    jojobot_domain::memory::kinds::seed(&crate::dolt::memory::DoltMemory::open(store.clone()))
-        .await
-        .expect("the kinds are seeded");
     let pool = crate::writer::sql::Pool::from(store.clone());
     let writer = Writer::default();
     let seam = {

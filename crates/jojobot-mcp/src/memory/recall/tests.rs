@@ -5411,9 +5411,6 @@ async fn recall_reads_only_the_wanted_runs_chronology_not_every_ones() {
     jojobot_adapters::dolt::migrate::run(store.pool())
         .await
         .expect("the schema");
-    jojobot_adapters::dolt::migrate::seed_kinds(store.pool())
-        .await
-        .expect("the kinds are seeded");
     let sessions = std::sync::Arc::new(jojobot_adapters::dolt::sessions::DoltSessions::open(
         store.pool().clone(),
     ));
@@ -6999,10 +6996,6 @@ async fn over_the_real_store_a_field_filtered_recall_asks_the_index_and_answers_
     jojobot_adapters::dolt::migrate::run(&pool)
         .await
         .expect("the schema");
-    let memory = jojobot_adapters::dolt::memory::DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
     let writer = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .folded;

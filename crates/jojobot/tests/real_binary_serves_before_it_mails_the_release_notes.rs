@@ -13,7 +13,7 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
 use jojobot_domain::mailbox::{MailboxError, MailboxName, Mailboxes, OwnerIndex, OwnerLookup};
-use jojobot_domain::memory::{EntityId, NewEntity, kinds};
+use jojobot_domain::memory::{EntityId, NewEntity};
 
 use jojobot_adapters::testing::Scratch;
 
@@ -62,9 +62,6 @@ async fn the_real_server_binary_logs_serving_before_it_mails_the_first_release_n
     migrate::run(seeding_server.pool())
         .await
         .expect("the schema applies");
-    kinds::seed(&DoltMemory::open(seeding_server.pool().clone()))
-        .await
-        .expect("the kinds are declared");
     let bot = EntityId("bot:milhouse".into());
     let owners = Arc::new(SeededOwner(bot.clone()));
     let mailboxes = DoltMailboxes::open(seeding_server.pool().clone(), owners);

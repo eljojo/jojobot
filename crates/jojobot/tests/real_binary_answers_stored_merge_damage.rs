@@ -15,7 +15,7 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact, kinds};
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 use tokio::io::AsyncBufReadExt;
 
 use jojobot_adapters::testing::Scratch;
@@ -43,7 +43,6 @@ async fn every_read_a_stored_merge_loop_touches_is_answered_as_damage_a_person_r
         .await
         .expect("the schema applies");
     let seeding = DoltMemory::open(seeding_server.pool().clone());
-    kinds::seed(&seeding).await.expect("the kinds are declared");
     let (homer, apu) = (person("homer"), person("apu"));
     for (id, name) in [(&homer, "Homer"), (&apu, "Apu")] {
         jojobot_adapters::testing::legacy::seed_entity_rows(

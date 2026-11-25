@@ -21,9 +21,6 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
     let memory = crate::testing::TestStore::over(&pool, dolt.clone())
         .await
         .into_folded();
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("kinds");
     for (handle, name) in [
         ("bot:bart", "Bart"),
         ("bot:marge", "Marge"),
@@ -173,9 +170,6 @@ async fn a_claim_written_thousands_of_times_is_read_by_its_address_in_linear_tim
     let memory = crate::testing::TestStore::over(&pool, dolt.clone())
         .await
         .into_folded();
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
 
     let subject = EntityId::person("person:milhouse");
     memory
@@ -266,9 +260,6 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
 
     let first = EntityId::person("person:contract-badge-collision-holder");
     let taken = crate::testing::legacy::seed_entity_rows(
@@ -337,9 +328,6 @@ async fn a_badge_draw_that_never_frees_gives_up_rather_than_duplicating() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
 
     let first = EntityId::person("person:contract-badge-collision-blocker");
     let taken = crate::testing::legacy::seed_entity_rows(
@@ -390,9 +378,6 @@ async fn dolt_satisfies_the_role_claim_contract() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
 
     let memory = crate::testing::TestStore::open(&pool).await.into_folded();
     let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
@@ -488,9 +473,6 @@ impl Merged {
 
     async fn building(pool: sqlx::MySqlPool, writer: crate::writer::Writer) -> Merged {
         let memory = DoltMemory::open(pool.clone());
-        jojobot_domain::memory::kinds::seed(&memory)
-            .await
-            .expect("the kinds are seeded");
         let memory = memory.journaled();
         let survivor = EntityId::person("person:homer");
         let folded = EntityId::person("person:apu");

@@ -147,10 +147,6 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
     let pool = migrated_database(&server, "reload_gamma")
         .await
         .expect("schema");
-    let native = Arc::new(DoltMemory::open(pool.clone()));
-    jojobot_domain::memory::kinds::seed(&*native)
-        .await
-        .expect("kinds");
     let seeding = crate::testing::TestStore::open(&pool).await.into_folded();
     let date = jiff::civil::date(2026, 9, 1);
     let mut seeded = Vec::new();
@@ -340,9 +336,6 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
         .await
         .expect("schema");
     let native = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("kinds");
     crate::testing::TestStore::open(&pool).await;
     let date = jiff::civil::date(2026, 9, 1);
     let id = EntityId("topic:alpha".into());

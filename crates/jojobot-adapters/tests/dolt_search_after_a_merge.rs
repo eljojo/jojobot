@@ -26,9 +26,6 @@ async fn a_claim_of_the_folded_thing_is_found_under_the_survivor_in_the_real_sto
     let pool = migrated_database(&store, "searchaftermerge")
         .await
         .expect("a database of its own");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     jojobot_adapters::testing::TestStore::open(&pool).await;
     let indexed = Arc::new(
         IndexedMemory::new(Arc::new(DoltMemory::open(pool.clone()).journaled()))

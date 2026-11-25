@@ -42,9 +42,6 @@ async fn a_restore_and_its_history_claim_land_together() {
         .await
         .expect("a database of its own");
     let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
 
     let writer = jojobot_adapters::testing::TestStore::open(&pool)
         .await

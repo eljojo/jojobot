@@ -39,9 +39,6 @@ async fn the_stack_the_binary_builds_names_the_claim_a_survivor_cannot_serve_and
 
     let supplied = jojobot_mcp::provisions();
     let bare = DoltMemory::open(server.pool().clone()).knowing(supplied.clone());
-    jojobot_domain::memory::kinds::seed(&bare)
-        .await
-        .expect("the kinds are seeded");
 
     let homer = created(server.pool(), "person:homer", "Homer").await;
     let apu = created(server.pool(), "person:apu", "Apu").await;

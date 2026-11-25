@@ -18,10 +18,9 @@
 use std::process::Stdio;
 
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
-use jojobot_domain::memory::{EntityId, NewEntity, kinds};
+use jojobot_domain::memory::{EntityId, NewEntity};
 
 use jojobot_adapters::testing::Scratch;
 
@@ -64,8 +63,6 @@ async fn the_real_server_binary_serves_a_store_a_previous_process_already_wrote_
     migrate::run(seeding_server.pool())
         .await
         .expect("the schema applies");
-    let seeding = DoltMemory::open(seeding_server.pool().clone());
-    kinds::seed(&seeding).await.expect("the kinds are declared");
     jojobot_adapters::testing::legacy::seed_entity_rows(
         seeding_server.pool(),
         NewEntity::new(EntityId("bot:milhouse".into()), "Milhouse", "test"),

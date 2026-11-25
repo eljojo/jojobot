@@ -1143,8 +1143,5 @@ async fn the_bots_a_callback_names_for_runs_reach_the_door() {
 async fn declared(
     memory: Arc<crate::dolt::memory::DoltMemory>,
 ) -> Arc<crate::dolt::memory::DoltMemory> {
-    jojobot_domain::memory::kinds::seed(&*memory)
-        .await
-        .expect("the kinds are seeded");
     memory
 }

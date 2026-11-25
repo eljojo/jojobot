@@ -33,9 +33,6 @@ async fn the_fold_the_writes_patched_serves_what_a_fold_replayed_from_the_log_se
             .await
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
-        jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-            .await
-            .expect("the kinds are seeded");
         // Entity writes are decided over the claims State a writer holds, so the
         // store is journaled and its claims are imported before the fold writes.
         let store = jojobot_adapters::testing::TestStore::open(&pool)

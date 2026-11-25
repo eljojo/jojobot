@@ -180,9 +180,6 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     // The rest of a boot: without it this process cannot read a handle.
-    migrate::seed_kinds(&pool)
-        .await
-        .expect("the kinds are seeded");
     let mail = DoltMailboxes::open(pool.clone(), std::sync::Arc::new(AnyOwner)).pushing();
     let person = EntityId("person:ned-flanders".into());
     mail.create_mailbox(&MailboxName::named_for(&person), &person, None)

@@ -39,9 +39,6 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
     let warm_pool = migrated_database(&server, "kindscold")
         .await
         .expect("a database of its own");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(warm_pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     // Entities are made through a writer that holds the claims State.
     let warm = jojobot_adapters::testing::TestStore::open(&warm_pool)
         .await
@@ -104,10 +101,6 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
     let warm = migrated_database(&server, "entityone")
         .await
         .expect("a database of its own");
-    let bare = DoltMemory::open(warm.clone());
-    jojobot_domain::memory::kinds::seed(&bare)
-        .await
-        .expect("the kinds are seeded");
     let homer = EntityId("person:homer".to_string());
     jojobot_adapters::testing::TestStore::open(&warm)
         .await

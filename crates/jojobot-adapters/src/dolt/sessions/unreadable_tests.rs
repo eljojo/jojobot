@@ -47,9 +47,6 @@ async fn one_unreadable_run_is_named_and_the_runs_beside_it_still_read() {
         .await
         .expect("the store comes up");
     migrate::run(store.pool()).await.expect("the schema");
-    migrate::seed_kinds(store.pool())
-        .await
-        .expect("the kinds are seeded");
     let sessions = DoltSessions::open(store.pool().clone());
 
     row(&store, "sound-new", "2026-01-02T00:00:00Z", "active").await;

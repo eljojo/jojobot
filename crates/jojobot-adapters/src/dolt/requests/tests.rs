@@ -15,7 +15,6 @@ async fn a_calls_fill_does_not_fill_a_newer_attempt() {
     let memory = crate::testing::TestStore::over(&pool, dolt.clone())
         .await
         .into_folded();
-    jojobot_domain::memory::kinds::seed(&memory).await.unwrap();
     let bot = EntityId("bot:alpha".into());
     memory
         .add_entity(NewEntity::new(bot.clone(), "Alpha", "fixture"))
@@ -134,9 +133,6 @@ async fn a_late_finish_does_not_complete_an_expired_part() {
             .on_clock(clock(0))
             .journaled(),
     );
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .unwrap();
     let memory = crate::testing::TestStore::over(&pool, dolt)
         .await
         .into_folded();
@@ -235,7 +231,6 @@ async fn a_bots_identity_is_served_from_the_state_with_the_entity_tables_unreach
     let memory = crate::testing::TestStore::over(&pool, dolt.clone())
         .await
         .into_folded();
-    jojobot_domain::memory::kinds::seed(&memory).await.unwrap();
     let bot = EntityId("bot:alpha".into());
     memory
         .add_entity(NewEntity::new(bot.clone(), "Alpha", "fixture"))
@@ -278,7 +273,6 @@ async fn a_folded_thing_keeps_its_own_identity_in_the_ledger() {
     let memory = crate::testing::TestStore::over(&pool, dolt.clone())
         .await
         .into_folded();
-    jojobot_domain::memory::kinds::seed(&memory).await.unwrap();
     let handles = ["person:lisa", "person:nelson", "bot:sigma"];
     for (handle, name) in handles.into_iter().zip(["Lisa", "Nelson", "Sigma"]) {
         memory

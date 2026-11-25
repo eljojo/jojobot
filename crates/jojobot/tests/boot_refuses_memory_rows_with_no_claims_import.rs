@@ -25,9 +25,6 @@ async fn a_boot_over_memory_rows_with_no_claims_import_stops_and_names_the_rows(
     let mut seeding = Dolt::start(&path, port).await.expect("the store comes up");
     migrate::run(seeding.pool()).await.expect("the schema");
     let memory = DoltMemory::open(seeding.pool().clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
     let homer = EntityId("person:homer".to_string());
     jojobot_adapters::testing::legacy::seed_entity_rows(
         seeding.pool(),

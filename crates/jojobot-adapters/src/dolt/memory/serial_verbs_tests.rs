@@ -39,10 +39,8 @@ async fn world(name: &str) -> World {
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&pool).await;
+    crate::testing::declare_shipped_kinds_in_the_log(&pool).await;
     let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
     let dolt = memory.journaled();
     let writer = Writer::default();
     let (bot, homer, role) = (

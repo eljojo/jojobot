@@ -20,13 +20,9 @@ use jojobot_domain::memory::{
 async fn store_of(name: &str) -> jojobot_adapters::fold::Folded {
     let pool = shared_database(name).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+    jojobot_adapters::testing::TestStore::open(&pool)
         .await
-        .into_folded();
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
-    memory
+        .into_folded()
 }
 
 async fn thing(

@@ -39,7 +39,6 @@ async fn a_boot_keeps_a_key_a_caller_added_to_a_shipped_kind() {
     let mut seeding = Dolt::start(&path, port).await.expect("the store comes up");
     migrate::run(seeding.pool()).await.expect("the schema");
     let memory = DoltMemory::open(seeding.pool().clone());
-    kinds::seed(&memory).await.expect("the kinds are seeded");
     let token = "role";
     memory
         .declare_kind(

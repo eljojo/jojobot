@@ -14,7 +14,6 @@ use std::time::Duration;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
@@ -38,9 +37,6 @@ async fn store_and_writer(name: &str, database: &str) -> (Scratch, Dolt, Folded,
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let direct = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .store;

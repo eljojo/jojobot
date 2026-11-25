@@ -134,7 +134,7 @@ impl Blindable {
             inner: Arc::new(
                 // Told what the build supplies, as `wired` tells every other story's
                 // store: its guard asks what exists.
-                InMemoryMemory::booted()
+                InMemoryMemory::seeded()
                     .with_requests(ledger)
                     .with_run_bots(runs)
                     .knowing(jojobot_mcp::provisions()),
@@ -450,7 +450,7 @@ impl Story {
         // **The store reads which bot a run belongs to from the runs this server
         // keeps**, as the real store reads it from its session table.
         let runs = Arc::new(InMemorySessions::new());
-        let memory = Self::wired(InMemoryMemory::booted().with_run_bots(runs.clone()));
+        let memory = Self::wired(InMemoryMemory::seeded().with_run_bots(runs.clone()));
         Self::serve_over_runs(bot, memory, runs).await
     }
 
@@ -460,7 +460,7 @@ impl Story {
     /// the fake that reads back through the log serves here too.
     pub async fn begin_on_the_log(bot: &str) -> Self {
         let runs = Arc::new(InMemorySessions::new());
-        let memory = Self::wired(InMemoryMemory::booted().with_run_bots(runs.clone()));
+        let memory = Self::wired(InMemoryMemory::seeded().with_run_bots(runs.clone()));
         let mail = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let bare = bot
             .strip_prefix("bot:")
@@ -497,7 +497,7 @@ impl Story {
             .expect("a bot handle carries its kind prefix");
         let story = Self::spawn_serving(
             bot,
-            Self::wired(InMemoryMemory::booted()),
+            Self::wired(InMemoryMemory::seeded()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
@@ -544,7 +544,7 @@ impl Story {
         .expect("the app's grant is one the server can hold");
         let story = Self::spawn_serving(
             bare,
-            Self::wired(InMemoryMemory::booted()),
+            Self::wired(InMemoryMemory::seeded()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
@@ -600,7 +600,7 @@ impl Story {
             .expect("a bot handle carries its kind prefix");
         let story = Self::spawn(
             bare,
-            Self::wired(InMemoryMemory::booted()),
+            Self::wired(InMemoryMemory::seeded()),
             mail,
             runs,
             jojobot_domain::clock::Clock::default(),
@@ -652,7 +652,7 @@ impl Story {
             .expect("a bot handle carries its kind prefix");
         Self::spawn(
             bot,
-            Self::wired(InMemoryMemory::booted()),
+            Self::wired(InMemoryMemory::seeded()),
             mail,
             runs,
             jojobot_domain::clock::Clock::default(),
@@ -714,7 +714,7 @@ impl Story {
         bot: &str,
         prefill: Vec<jojobot_domain::memory::NewEntity>,
     ) -> Self {
-        let store = InMemoryMemory::booted();
+        let store = InMemoryMemory::seeded();
         for entity in prefill {
             jojobot_domain::memory::Memory::add_entity(&store, entity)
                 .await
@@ -735,7 +735,7 @@ impl Story {
         // fixture that clocked only the handler could not see it move.
         Self::serve_on_clock(
             bot,
-            Self::wired(InMemoryMemory::booted().on_clock(clock)),
+            Self::wired(InMemoryMemory::seeded().on_clock(clock)),
             clock,
         )
         .await
@@ -749,7 +749,7 @@ impl Story {
         day: &str,
     ) -> (Self, jojobot_domain::memory::testing::ClockHandle) {
         let clock = jojobot_domain::clock::Clock::stating(day.parse().expect("a story's day"));
-        let memory = InMemoryMemory::booted().on_clock(clock);
+        let memory = InMemoryMemory::seeded().on_clock(clock);
         let hand = memory.clock_handle();
         (Self::serve(bot, Self::wired(memory)).await, hand)
     }
@@ -763,7 +763,7 @@ impl Story {
             .expect("a bot handle carries its kind prefix");
         let story = Self::spawn_with(
             bot,
-            Self::wired(InMemoryMemory::booted()),
+            Self::wired(InMemoryMemory::seeded()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
@@ -787,7 +787,7 @@ impl Story {
             .expect("a bot handle carries its kind prefix");
         let story = Self::spawn_with(
             bot,
-            Self::wired(InMemoryMemory::booted()),
+            Self::wired(InMemoryMemory::seeded()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {

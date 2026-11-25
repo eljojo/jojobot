@@ -2719,9 +2719,6 @@ pub(crate) mod tests {
             .await
             .expect("the store comes up");
         migrate::run(store.pool()).await.expect("the schema");
-        migrate::seed_kinds(store.pool())
-            .await
-            .expect("the kinds are seeded");
 
         let real_memory = crate::dolt::memory::DoltMemory::open(store.pool().clone());
         crate::testing::legacy::seed_entity_rows(
@@ -2816,9 +2813,6 @@ pub(crate) mod tests {
             .await
             .expect("the store comes up");
         migrate::run(store.pool()).await.expect("the schema");
-        migrate::seed_kinds(store.pool())
-            .await
-            .expect("the kinds are seeded");
 
         let held = crate::testing::TestStore::open(store.pool()).await;
         held.folded
@@ -2927,9 +2921,6 @@ pub(crate) mod tests {
             .await
             .expect("the store comes up");
         migrate::run(store.pool()).await.expect("the schema");
-        migrate::seed_kinds(store.pool())
-            .await
-            .expect("the kinds are seeded");
         let held = crate::testing::TestStore::open(store.pool()).await;
         let handle = LEGACY_HANDLE.to_string();
         held.folded

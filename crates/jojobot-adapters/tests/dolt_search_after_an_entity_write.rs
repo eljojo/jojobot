@@ -99,9 +99,6 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     let pool = migrated_database(&store, "afteranentitywrite")
         .await
         .expect("a database of its own");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     // **The import binds the shipped view in the State**, as the boot does.
     jojobot_adapters::testing::TestStore::knowing(&pool, the_shipped_view()).await;
 

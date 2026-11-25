@@ -1278,9 +1278,6 @@ mod tests {
         jojobot_adapters::dolt::migrate::run(store.pool())
             .await
             .unwrap();
-        jojobot_adapters::dolt::migrate::seed_kinds(store.pool())
-            .await
-            .unwrap();
         let memory = jojobot_adapters::testing::TestStore::open(store.pool())
             .await
             .folded;

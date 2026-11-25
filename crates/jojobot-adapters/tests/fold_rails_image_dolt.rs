@@ -11,7 +11,6 @@ use std::sync::Arc;
 use jojobot_adapters::counted_rails::{CountedMailboxes, CountedSessions};
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt::sessions::DoltSessions;
 use jojobot_adapters::fold::mail::FoldedMailboxes;
@@ -72,9 +71,6 @@ async fn database_on(server: &Dolt, what: &str) -> sqlx::MySqlPool {
 
 async fn prepared(pool: sqlx::MySqlPool) -> sqlx::MySqlPool {
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     pool
 }
 

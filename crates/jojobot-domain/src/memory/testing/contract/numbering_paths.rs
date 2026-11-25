@@ -138,9 +138,6 @@ async fn claim_about<M: Memory>(
 async fn the_world<M: Memory>(store: &M) -> World {
     // The promise kind's required day is a key the store holds once the kinds
     // are seeded, which a store's boot does and this case may not assume.
-    crate::memory::kinds::seed(store)
-        .await
-        .expect("the kinds are seeded");
     let o = ordinances(
         store,
         "Pathways collection",

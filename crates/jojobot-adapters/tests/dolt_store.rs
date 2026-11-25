@@ -2673,9 +2673,6 @@ async fn dolt_lands_a_retraction_alike_stored_and_supplied() {
     )]);
     // A retraction is decided over the State a writer holds, so one writer-backed store
     // that knows the supplied record serves both the stored claim and the supplied one.
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     jojobot_adapters::testing::TestStore::knowing(&pool, supplied.clone()).await;
     let known = Folded::new(Arc::new(
         DoltMemory::open(pool).journaled().knowing(supplied),

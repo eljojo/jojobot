@@ -55,9 +55,6 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     // **The rows are written before the claims import**, as a store from before the
     // merge event was kept holds them, and the import is what puts them in the log.
     let rows = DoltMemory::open(pool.clone());
@@ -178,9 +175,6 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     // **The rows are written before the claims import**, as a store from before the
     // merge event was kept holds them, and the import is what puts them in the log.
     let rows = DoltMemory::open(pool.clone());

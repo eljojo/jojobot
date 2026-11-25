@@ -13,7 +13,6 @@ use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt::requests::DoltRequests;
 use jojobot_adapters::testing::AnyOwner;
@@ -44,9 +43,6 @@ async fn messages_and_senders_that_differ_only_in_case_are_two_in_the_real_store
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    migrate::seed_kinds(&pool)
-        .await
-        .expect("the kinds are seeded");
     let mail = DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner));
     let owner = EntityId("bot:gamma".into());
     let mailbox = MailboxName::named_for(&owner);
@@ -138,9 +134,6 @@ async fn a_handle_spelled_with_a_capital_does_not_read_the_thing_the_lower_case_
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -202,9 +195,6 @@ async fn request_ids_that_differ_only_in_case_are_two_in_the_real_ledger() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();

@@ -20,9 +20,6 @@ async fn a_delivery_reads_in_moment_order_whatever_the_text_of_the_stamps_sorts_
         .await
         .expect("the store comes up");
     migrate::run(store.pool()).await.expect("the schema");
-    migrate::seed_kinds(store.pool())
-        .await
-        .expect("the kinds are seeded");
     let mail = DoltMailboxes::open(store.pool().clone(), Arc::new(AnyOwner));
     mail.create_mailbox(
         &MailboxName("inbox".into()),

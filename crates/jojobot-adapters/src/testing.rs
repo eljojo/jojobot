@@ -1140,9 +1140,6 @@ pub mod legacy {
     pub async fn through_a_writer(
         pool: &sqlx::MySqlPool,
     ) -> (crate::fold::Folded, crate::dolt::memory::DoltMemory) {
-        jojobot_domain::memory::kinds::seed(&crate::dolt::memory::DoltMemory::open(pool.clone()))
-            .await
-            .expect("the kinds are seeded");
         import_claims_supplying(pool, &jojobot_domain::memory::owned::Provisions::default()).await;
         let store = crate::dolt::memory::DoltMemory::open(pool.clone()).journaled();
         let folded = crate::fold::Folded::new(std::sync::Arc::new(store.clone()));
@@ -1292,7 +1289,6 @@ mod tests {
     /// once.
     #[tokio::test]
     async fn a_templated_database_reads_the_same_as_a_freshly_migrated_one() {
-        use crate::dolt::memory::DoltMemory;
         use crate::dolt::migrate;
         use crate::dolt::migrate::tests::schema_fingerprint;
 
@@ -1338,11 +1334,6 @@ mod tests {
             "nothing is left to apply on a templated database"
         );
 
-        for pool in [&fresh, &templated] {
-            jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-                .await
-                .expect("the kinds are seeded");
-        }
         let seeded = row_counts(&fresh).await;
         assert!(
             seeded.iter().any(|(_, n)| *n > 0),

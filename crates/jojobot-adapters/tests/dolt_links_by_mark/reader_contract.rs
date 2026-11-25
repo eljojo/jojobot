@@ -113,7 +113,6 @@ async fn unmarked_person_alpha_links_nowhere_before_and_after_a_store_restart() 
     let mut pool = migrated_database(&store, DATABASE).await.unwrap();
     migrate::run(&pool).await.unwrap();
     let mut memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory).await.unwrap();
     let [holder, plain, marked] = [
         "thing:contract-links-holder",
         "person:alpha",

@@ -80,9 +80,6 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
 
     // **A ceiling of one holds the first claim and no companion.** The companion
     // is well formed, so only the batch's own read of the thing's records can

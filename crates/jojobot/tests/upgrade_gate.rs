@@ -3798,9 +3798,6 @@ async fn a_stored_cadence_days_rhythm_reads_the_same_on_the_head() {
         .await
         .expect("the current migrations run over the recording");
     let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
     let kettle = EntityId("thing:kettle".into());
     let descale = EntityId("rhythm:descale".into());
     // The recording may already hold the thing the rhythm hangs off.
@@ -3905,9 +3902,6 @@ async fn a_stored_cadence_days_rhythm_checks_in_on_the_head_as_it_did_before() {
         .await
         .expect("the current migrations run over the recording");
     let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
     // (the loop, the thing it hangs off, the cycle in days, and the days the
     // case asks about: the last day it is not owed, the day it falls due, and the
     // same two after the check-in on the 18th.)
@@ -4169,11 +4163,6 @@ async fn import_what_is_owed(pool: &sqlx::MySqlPool) {
         .await
         .expect("the head schema applies");
     // The boot loads the kind set before it reads a row; so does the import here.
-    jojobot_domain::memory::kinds::seed(&jojobot_adapters::dolt::memory::DoltMemory::open(
-        pool.clone(),
-    ))
-    .await
-    .expect("the kinds are seeded");
     jojobot_adapters::claims_import::import_claims_once(
         &jojobot_adapters::writer::Writer::default(),
         pool,

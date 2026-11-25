@@ -11,9 +11,6 @@ use super::*;
 /// store that refused every blank passes the first half alone, and one that let
 /// the day go passes the second alone.
 pub async fn a_blank_day_on_a_promise_is_refused_like_a_clear<M: Memory>(store: &M) {
-    crate::memory::kinds::seed(store)
-        .await
-        .expect("the kinds are seeded");
     let owner = EntityId("thing:contract-kettle".into());
     ensure(store, &owner).await;
     let promise = EntityId("promise:contract-borrowed-wrench".into());

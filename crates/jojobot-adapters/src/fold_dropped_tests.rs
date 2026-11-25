@@ -857,7 +857,6 @@ async fn every_teaching_write_dropped(
 mod over_the_real_store {
     use super::*;
     use crate::dolt::mailboxes::DoltMailboxes;
-    use crate::dolt::memory::DoltMemory;
     use crate::dolt::sessions::DoltSessions;
     use crate::dolt::tests::free_port;
     use crate::dolt::{Dolt, migrate};
@@ -869,9 +868,6 @@ mod over_the_real_store {
             .await
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
-        jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-            .await
-            .expect("the kinds are seeded");
         pool
     }
 

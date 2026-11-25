@@ -47,9 +47,6 @@ async fn fill_the_pool(pool: &sqlx::MySqlPool) {
 async fn statements_of_a_full_read(store: &Dolt, name: &str, things: usize, claims: usize) -> i64 {
     let pool = migrated_database(store, name).await.expect("a database");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();

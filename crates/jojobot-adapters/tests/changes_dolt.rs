@@ -10,7 +10,6 @@
 use std::sync::Arc;
 
 use jiff::civil::date;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt::sessions::DoltSessions;
 use jojobot_adapters::fold::sessions::FoldedSessions;
@@ -26,9 +25,6 @@ async fn the_sessions_signal_moves_on_the_calls_the_stores_own_count_moves_on() 
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
 
     let stamp = WriteStamp::new();
     let writer = jojobot_adapters::writer::Writer::default();

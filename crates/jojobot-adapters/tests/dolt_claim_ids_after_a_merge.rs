@@ -6,7 +6,6 @@
 //! The shared contract case runs in the whole-contract run on this store; it
 //! runs here alone so the break "mint the id by count" is seen on its own.
 
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::testing::contract as memory;
@@ -17,9 +16,6 @@ async fn dolt_gives_a_claim_made_after_a_merge_an_id_nobody_holds() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
 
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await

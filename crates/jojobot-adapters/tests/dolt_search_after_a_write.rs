@@ -154,9 +154,6 @@ async fn a_search_after_a_write_costs_what_a_search_after_none_costs() {
     let pool = migrated_database(&store, "afterawrite")
         .await
         .expect("a database of its own");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     jojobot_adapters::testing::TestStore::open(&pool).await;
 
     // The sink the store installs is global and quiet; the count is this case's own
@@ -247,9 +244,6 @@ async fn a_search_while_the_memory_rail_is_uncertain_says_the_answer_may_be_behi
     let pool = migrated_database(&store, "uncertainsearch")
         .await
         .expect("a database of its own");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let indexed = Arc::new(
         IndexedMemory::new(Arc::new(DoltMemory::open(pool.clone()).journaled()))

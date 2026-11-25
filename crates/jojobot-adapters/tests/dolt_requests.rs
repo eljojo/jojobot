@@ -77,9 +77,6 @@ async fn a_capture_spends_its_id_with_the_claim_and_a_second_one_stores_nothing(
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -203,9 +200,6 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -478,9 +472,6 @@ async fn a_spent_id_follows_the_bot_through_a_rename_and_is_not_inherited_by_a_n
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -574,9 +565,6 @@ async fn the_calls_that_lose_a_race_under_one_id_are_told_to_send_it_again() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .folded;
@@ -679,9 +667,6 @@ async fn a_call_that_loses_at_the_commit_under_one_id_is_told_to_send_it_again()
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .folded;
@@ -754,9 +739,6 @@ async fn an_id_is_a_repeat_only_while_it_is_kept() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
 
     let written_on = date(2026, 3, 1);
     let at = |days: i8| {
@@ -857,9 +839,6 @@ async fn two_ids_that_differ_only_in_case_are_two_ids_in_the_ledger() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -923,9 +902,6 @@ async fn a_handle_two_bots_have_worn_belongs_to_the_newer_one_in_the_ledger() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -1026,9 +1002,6 @@ async fn a_claim_that_fails_before_it_inserts_leaves_the_request_for_the_next_co
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -1083,9 +1056,6 @@ async fn two_merges_under_one_id_leave_one_event() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -1155,9 +1125,6 @@ async fn each_part_is_stored_with_its_own_row_and_the_id_is_spent_when_the_verb_
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -1322,9 +1289,6 @@ async fn the_note_of_a_charter_change_is_a_part_of_its_own_in_the_real_store() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -1423,9 +1387,6 @@ async fn a_restore_as_a_part_keeps_what_it_cleared_for_the_claim_that_records_it
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -1465,9 +1426,6 @@ async fn a_rename_and_the_move_of_its_box_are_two_parts_in_the_real_store() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -1531,9 +1489,6 @@ async fn a_bot_and_its_box_are_two_parts_and_a_box_another_call_opened_is_not_op
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -1604,9 +1559,6 @@ async fn the_mail_a_post_took_for_its_sender_is_kept_with_the_part_that_took_it(
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -1672,9 +1624,6 @@ async fn the_entry_of_a_beat_and_the_focus_it_moves_are_two_parts_in_the_real_st
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
@@ -1767,9 +1716,6 @@ async fn an_unknown_kind_of_the_ledgers_own_family_stops_the_first_write() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let milhouse = EntityId("person:milhouse".into());
     for (handle, name) in [("person:milhouse", "Milhouse"), ("bot:sigma", "Sigma")] {
         jojobot_adapters::testing::legacy::seed_entity_rows(
@@ -1820,9 +1766,6 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let rails = |pool: &sqlx::MySqlPool| {
         let memory = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
         let mail = FoldedMailboxes::new(Arc::new(

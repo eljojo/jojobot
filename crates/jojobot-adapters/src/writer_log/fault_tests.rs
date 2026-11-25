@@ -1046,9 +1046,6 @@ async fn a_write_whose_commit_was_lost_over_the_real_store_spends_its_id_once() 
     let store = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&store).await;
     let memory = DoltMemory::open(store.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
     let dolt = memory.journaled();
     let (bot, homer) = (
         EntityId("bot:marge".into()),

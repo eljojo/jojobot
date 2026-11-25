@@ -28,9 +28,6 @@ async fn world(name: &str) -> (Scratch, Dolt, DoltMemory, Writer, sqlx::MySqlPoo
     let pool = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&pool).await;
     let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
     crate::testing::declare_shipped_kinds_in_the_log(&pool).await;
     // The thing is added by the writer, so the State holds it: an edit is decided
     // over the State and finds nothing a bare add left behind.

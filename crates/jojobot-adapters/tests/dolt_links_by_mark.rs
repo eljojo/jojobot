@@ -61,9 +61,6 @@ async fn shared_world(name: &str) -> (sqlx::MySqlPool, DoltMemory, [EntityId; 3]
 /// The memory over the pool, with the kinds seeded and the three things added.
 async fn seeded(pool: &sqlx::MySqlPool) -> (DoltMemory, [EntityId; 3]) {
     let memory = DoltMemory::open(pool.clone());
-    jojobot_domain::memory::kinds::seed(&memory)
-        .await
-        .expect("the kinds are seeded");
     let things = [
         "thing:contract-links-holder",
         "work:contract-links-alpha",
@@ -93,9 +90,6 @@ async fn written_world(
 ) {
     let pool = shared_database(name).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_domain::memory::kinds::seed(&DoltMemory::open(pool.clone()))
-        .await
-        .expect("the kinds are seeded");
     let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
     let reads = begun.reads.clone();
     let writes = begun.into_folded();
