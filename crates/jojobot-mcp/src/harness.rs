@@ -174,6 +174,27 @@ impl Served {
         }
     }
 
+    /// **This world with its write verbs committing through a wrapped port**, so a case can
+    /// make the commit give way or fail, as a store does. The reads, the State and the
+    /// log are the same ones; only the port the verbs commit through changes.
+    pub(crate) fn over(
+        &self,
+        wrap: impl FnOnce(
+            Arc<dyn jojobot_domain::log::claims::WritePort>,
+        ) -> Arc<dyn jojobot_domain::log::claims::WritePort>,
+    ) -> Served {
+        let writes = jojobot_domain::log::claims::Writes::over_log(
+            wrap(self.harness.port()),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(self.harness.writer().serial());
+        Served {
+            reads: self.reads.clone(),
+            writes,
+            harness: self.harness.clone(),
+        }
+    }
+
     /// **Keys on a thing that no verb would write**, staged as one claim of the thing with a
     /// write of each key, the way `InMemoryMemory::fields_past_the_guard` stages them. The
     /// claim is an inference, so a case about the keys is not also a case about who may edit
@@ -249,6 +270,90 @@ impl Served {
         }
         on_a_runtime(self.harness.submit_events(events));
     }
+}
+
+/// **A port that stops taking writes partway through a run of them**: the commits before
+/// `fails_from` (counting from 1) land and every one from it on fails with a store error,
+/// while every read and every settle answers. It is the log-world twin of a store that
+/// stops taking writes: a commit is one append, so what is counted is commits, not claims.
+pub(crate) struct FailsFromCommit {
+    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+    fails_from: usize,
+    seen: std::sync::atomic::AtomicUsize,
+}
+
+impl FailsFromCommit {
+    pub(crate) fn wrapping(
+        fails_from: usize,
+    ) -> impl FnOnce(
+        Arc<dyn jojobot_domain::log::claims::WritePort>,
+    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        move |inner| {
+            Arc::new(FailsFromCommit {
+                inner,
+                fails_from,
+                seen: Default::default(),
+            })
+        }
+    }
+}
+
+impl jojobot_domain::log::claims::ClaimsLender for FailsFromCommit {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.inner.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::WritePort for FailsFromCommit {
+    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+        self.inner.settle().await
+    }
+
+    fn needs_the_writer(&self) -> bool {
+        self.inner.needs_the_writer()
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+        let nth = self.seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        if nth >= self.fails_from {
+            return Err(jojobot_domain::memory::MemoryError::Store(
+                "the store stopped taking writes".into(),
+            ));
+        }
+        self.inner.submit(receipt, ledger, claims, at).await
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<
+        Option<(String, jojobot_domain::app::AppReceipt)>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        self.inner.app_attempt(key)
+    }
+}
+
+/// **A plain handler over a world a case holds**, so a second connection to the same store
+/// can differ from the first only by the port it commits through ([`Served::over`]).
+pub(crate) fn handler_on(served: &Served) -> Jojobot {
+    Jojobot::new(
+        Arc::new(plain_store()),
+        Arc::new(SpySearch::default()),
+        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        Arc::new(InMemorySessions::new()),
+        Arc::new(InMemoryTeachings::new()),
+        seeded_registry(),
+    )
+    .with_reads(served.reads.clone())
+    .with_writes(served.writes.clone())
 }
 
 /// Run `future` to its end on a thread of its own, so a synchronous test constructor can

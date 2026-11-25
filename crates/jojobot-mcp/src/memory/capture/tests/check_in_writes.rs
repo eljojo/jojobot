@@ -122,23 +122,10 @@ async fn a_check_in_resumes_its_saved_schedule_without_a_second_source_claim() {
 
 #[tokio::test]
 async fn a_check_in_without_an_id_reports_a_landed_source_when_the_schedule_fails() {
-    let memory = Arc::new(InMemoryMemory::seeded());
-    let healthy = handler_over(memory.clone());
+    let (healthy, served) = crate::harness::handler_staged();
     a_weekly_rhythm(&healthy, "descale", "2026-08-01", "check_in_date").await;
-    let refusing = Jojobot::new(
-        Arc::new(FailsOnCapture {
-            inner: memory.clone(),
-            fails_from: 2,
-            seen: Default::default(),
-            edits_fail_from: usize::MAX,
-            edits_seen: Default::default(),
-        }),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
+    let refusing =
+        crate::harness::handler_on(&served.over(crate::harness::FailsFromCommit::wrapping(2)));
     let body = json_of(
         &refusing
             .capture(Parameters(CaptureArgs {
@@ -161,7 +148,8 @@ async fn a_check_in_without_an_id_reports_a_landed_source_when_the_schedule_fail
     let held = fields_of(&healthy, "rhythm:descale").await;
     assert_eq!(held["counts_from"], "2026-08-01", "{held}");
     assert!(held["outcome"].is_null(), "{held}");
-    let facts = memory
+    let facts = served
+        .reads
         .recall(&EntityId::person("rhythm:descale"))
         .await
         .unwrap();
