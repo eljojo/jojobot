@@ -1027,3 +1027,180 @@ async fn teaching_definite_native_rollback_keeps_the_published_rail() {
     proxy.abort();
     server.stop().await;
 }
+
+/// **A write whose commit was lost on the wire spends its id once**, over the real store.
+/// The proxy holds the COMMIT of the write's batch back and loses the connection, then
+/// sends the commit to the store: the log holds the write and the writer was never told.
+/// Whatever the writer answers, the log holds the page once; and a resend under the same
+/// id is refused as spent when the first write landed, and writes it when it did not.
+#[tokio::test]
+async fn a_write_whose_commit_was_lost_over_the_real_store_spends_its_id_once() {
+    use crate::dolt::memory::DoltMemory;
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+    use jojobot_domain::memory::{EntityId, Memory, MemoryError, NewEntity};
+    use jojobot_domain::request;
+
+    let scratch = Scratch::new("writer-log-lost-write");
+    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
+    let memory = DoltMemory::open(store.clone());
+    jojobot_domain::memory::kinds::seed(&memory)
+        .await
+        .expect("the kinds are seeded");
+    let dolt = memory.journaled();
+    let (bot, homer) = (
+        EntityId("bot:marge".into()),
+        EntityId("person:homer".into()),
+    );
+    let setup = Writer::default();
+    {
+        let (dolt, bot, homer) = (dolt.clone(), bot.clone(), homer.clone());
+        setup
+            .run(async move {
+                for new in [
+                    NewEntity::new(bot, "Marge Bot", "fixture"),
+                    NewEntity::new(homer, "Homer", "fixture"),
+                ] {
+                    dolt.add_entity(new)
+                        .await
+                        .expect("add")
+                        .written()
+                        .expect("written");
+                }
+            })
+            .await;
+    }
+    setup.drain().await;
+    let batches = |writer: &Writer| {
+        let log = writer.shared_log(&store);
+        async move {
+            log.read_from(jojobot_domain::log::Position(0), 100)
+                .await
+                .expect("the log reads")
+                .len()
+        }
+    };
+    let before = batches(&setup).await;
+    // The writer that made the setup lets the log go: a second one holds it from here.
+    drop(setup);
+
+    let plan = Arc::new(Plan::default());
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let upstream = store.connect_options().get_port();
+    let proxy = tokio::spawn({
+        let plan = plan.clone();
+        async move {
+            while let Ok((client, _)) = listener.accept().await {
+                tokio::spawn(serve(client, upstream, plan.clone()));
+            }
+        }
+    });
+    let pool = crate::writer::sql::Pool::from(
+        MySqlPoolOptions::new().connect_lazy_with((*store.connect_options()).clone().port(port)),
+    );
+    let writer = Writer::default();
+    let seam = {
+        let (opener, pool) = (writer.clone(), pool.clone());
+        writer
+            .run(async move { opener.ensure_seam(&pool).await })
+            .await
+            .expect("the ledger opens")
+    };
+    let writes = Writes::over_log(writer.write_port(), Clock::Real).serialised_by(writer.serial());
+    let call = || {
+        request::Scope::new(request::Request {
+            bot: bot.clone(),
+            id: request::RequestId::parse("alpha").expect("a good id"),
+            verb: "set_prose".into(),
+            digest: "digest-alpha".into(),
+        })
+    };
+
+    *plan.fault.lock().unwrap() = Some(Fault::DelayedCommit);
+    let first = tokio::spawn({
+        let (writes, homer, scope) = (writes.clone(), homer.clone(), call());
+        async move {
+            request::within(
+                scope,
+                request::armed(
+                    async move { writes.set_prose(&homer, "Homer keeps bees.", None).await },
+                ),
+            )
+            .await
+        }
+    });
+    // The COMMIT is held and the writer's connection is lost; the store is sent the
+    // COMMIT, so the log holds the write and nobody has told the writer.
+    let held = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        loop {
+            let commands = plan.delayed.lock().unwrap().clone();
+            if let Some(commands) = commands {
+                return commands;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the write's COMMIT reached the proxy");
+    let (done, finished) = oneshot::channel();
+    if held.send(Delayed::Commit(done)).is_ok() {
+        let _ = finished.await;
+    }
+    let first = tokio::time::timeout(std::time::Duration::from_secs(60), first)
+        .await
+        .expect("the call ends")
+        .expect("the task ends");
+    assert!(
+        matches!(first, Ok(_) | Err(MemoryError::Indeterminate)),
+        "{first:?}"
+    );
+    let landed = batches(&writer).await == before + 1;
+
+    // The resend, under the same id.
+    let resent = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        request::within(
+            call(),
+            request::armed({
+                let (writes, homer) = (writes.clone(), homer.clone());
+                async move { writes.set_prose(&homer, "Homer keeps bees.", None).await }
+            }),
+        ),
+    )
+    .await
+    .expect("the resend ends");
+    assert_eq!(
+        batches(&writer).await,
+        before + 1,
+        "the log holds the page once for one id"
+    );
+    if landed {
+        assert!(
+            matches!(resent, Err(MemoryError::Conflict)),
+            "the first write landed, so the resend finds the id spent: {resent:?}"
+        );
+    } else {
+        assert!(resent.is_ok(), "the first write did not land: {resent:?}");
+    }
+    let actor = seam
+        .read_claims(|state| state.wearer_of(bot.as_str()).cloned())
+        .expect("the bot is held");
+    assert!(
+        seam.read(|ledger| ledger
+            .lookup(
+                &actor,
+                &jojobot_domain::log::RequestId("alpha".into()),
+                jiff::Timestamp::now()
+            )
+            .is_some()),
+        "the ledger holds the id once the writer has settled"
+    );
+    proxy.abort();
+    writer.drain().await;
+    server.stop().await;
+}
