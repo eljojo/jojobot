@@ -1249,54 +1249,6 @@ mod tests {
         );
     }
 
-    /// **A merge that changes the spec of a request, over a fold that could not
-    /// refresh, answers landed with the number written.** The act is the merge and
-    /// its claim in one; the fold behind it is the only part that failed.
-    #[tokio::test]
-    async fn a_merge_into_a_request_whose_fold_could_not_refresh_answers_landed_with_its_number() {
-        use crate::memory::testing::{FoldBehindMemory, InMemoryMemory, SpySearch};
-        let inner = Arc::new(InMemoryMemory::booted());
-        let jojobot_over = |memory: Arc<dyn Memory>| {
-            Jojobot::new(
-                memory,
-                Arc::new(SpySearch::default()),
-                Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-                Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-                Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-                seeded_registry(),
-            )
-        };
-        let setup = jojobot_over(inner.clone());
-        writing_as(&setup);
-        a_request_otto_manages(&setup).await;
-        a_note_with_a_model(&setup).await;
-        let behind = jojobot_over(Arc::new(FoldBehindMemory(inner.clone())));
-        let sid = writing_as(&behind);
-
-        let body = json_of(
-            &behind
-                .merge_entities(Parameters(merging(
-                    &sid,
-                    "topic:tarps",
-                    "bot-request:theta",
-                )))
-                .await
-                .expect("merge ok"),
-        );
-        assert_eq!(body["fold"]["behind"], "stale", "{body}");
-        assert_eq!(body["merged"], "topic:tarps", "{body}");
-        let fields = inner
-            .fields(&EntityId::person("bot-request:theta"))
-            .await
-            .expect("readable");
-        assert_eq!(fields.get("model").map(String::as_str), Some("model-b"));
-        assert_eq!(
-            fields.get("generation").map(String::as_str),
-            Some("2"),
-            "the number landed with the merge"
-        );
-    }
-
     /// **A survivor the store does not know is the merge's own refusal**, not a
     /// failure to read its history: no number is asked for, and the plain merge
     /// answers that the thing is unknown.

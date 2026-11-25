@@ -205,81 +205,6 @@ async fn an_update_of_a_requests_spec_waits_for_the_requests_lock() {
     .await;
 }
 
-/// **A second merge does not read the claims State while the first is between its
-/// read and its write.** The first merge is held at the point where it has read the
-/// State for the number it makes and has not yet written the claim that carries it. A
-/// second merge into the same request is started and given time. If it reached the
-/// State now it would read the first merge's effect without its number, and both
-/// would name the same generation; the merge takes no lock of the request's, so the
-/// store's own order has to keep the second from getting there. It gets there only
-/// once the first is released, and then the two numbers differ.
-#[tokio::test]
-async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_read_and_its_write()
-{
-    use jojobot_domain::memory::testing::MergePause;
-    let fake = Arc::new(crate::memory::testing::InMemoryMemory::booted());
-    let pause = Arc::new(MergePause::default());
-    fake.pausing_merges(pause.clone());
-    let jojobot = handler_over(fake.clone());
-    let sid = writing_as(&jojobot);
-    a_request_otto_manages(&jojobot).await;
-    for (note, model) in [("topic:tarps", "model-b"), ("topic:scrapbook", "model-c")] {
-        ensure(&jojobot, note).await;
-        capture_ok(
-            &jojobot,
-            CaptureArgs {
-                sets: Some(
-                    [("model".to_string(), model.to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args(note, "a model")
-            },
-        )
-        .await;
-    }
-    let merging = |note: &str| crate::memory::merge_entities::MergeArgs {
-        request_id: None,
-        duplicate: note.into(),
-        survivor: REQUEST.into(),
-        reason: None,
-        recorded_at: None,
-        sid: Some(sid.clone()),
-    };
-    let first = jojobot.merge_entities(Parameters(merging("topic:tarps")));
-    let second = jojobot.merge_entities(Parameters(merging("topic:scrapbook")));
-    let watching = async {
-        pause.entered.notified().await;
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert_eq!(
-            pause.entries.load(std::sync::atomic::Ordering::SeqCst),
-            1,
-            "a second merge read the State while the first was between its read and its write"
-        );
-        pause.release.notify_one();
-    };
-    let (first, second, ()) = tokio::join!(first, second, watching);
-    first.expect("the first merge answers");
-    second.expect("the second merge answers");
-    let written: Vec<String> = jojobot
-        .reads
-        .history(&EntityId::person(REQUEST), "generation")
-        .await
-        .expect("the history reads")
-        .into_iter()
-        .filter_map(|write| write.value)
-        .collect();
-    let mut sorted = written.clone();
-    sorted.sort();
-    sorted.dedup();
-    assert_eq!(
-        sorted.len(),
-        written.len(),
-        "a generation was written twice: {written:?}"
-    );
-    assert_eq!(generation_of(&jojobot, REQUEST).await, "3", "{written:?}");
-}
-
 /// **A claim merged into a request is still reached by the address it had.** The
 /// note's own address names the claim after the merge, and the store files it
 /// under the request. A route that tests the address as typed finds a note, not a
@@ -343,6 +268,57 @@ async fn taking_back_a_claim_through_its_merged_away_address_carries_the_next_ge
         fields.get("generation").map(String::as_str),
         Some("3"),
         "the spec changed, and the number names it"
+    );
+}
+
+/// **A served edit of a bot request's spec is numbered once.** The verb sends no number:
+/// the batch that writes the spec is numbered when it is admitted or by the seam (each skips
+/// a batch the other numbered), so the history of the key reads one number for each write of
+/// the spec and holds none twice. This holds "once, never zero, never twice" for the edit;
+/// it does not say which of the two numbered it.
+#[tokio::test]
+async fn a_served_edit_of_a_requests_spec_is_numbered_once() {
+    let jojobot = handler();
+    writing_as(&jojobot);
+    a_request_otto_manages(&jojobot).await;
+    let claim = capture_ok(
+        &jojobot,
+        CaptureArgs {
+            sets: Some(
+                [("desired".to_string(), "stopped".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..capture_args(REQUEST, "stop it")
+        },
+    )
+    .await;
+    let address = claim["address"].as_str().expect("an address").to_string();
+
+    jojobot
+        .update_fact(Parameters(crate::memory::UpdateFactArgs {
+            sets: Some(
+                [("desired".to_string(), "running".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..crate::memory::testing::update_args(&address)
+        }))
+        .await
+        .expect("the edit answers");
+
+    let written: Vec<String> = jojobot
+        .reads
+        .history(&EntityId::person(REQUEST), "generation")
+        .await
+        .expect("the history reads")
+        .into_iter()
+        .filter_map(|write| write.value)
+        .collect();
+    assert_eq!(
+        written,
+        ["1", "2", "3"],
+        "the first spec, the capture and the edit are one number each"
     );
 }
 

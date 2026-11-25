@@ -727,9 +727,9 @@ impl Jojobot {
             attention::DueMove::Cleared => clears_due_on = true,
             attention::DueMove::Unchanged => {}
         }
-        // **A write of a bot request's spec raises its generation.** The store's
-        // check of the edit leaves the generation to jojobot, so a caller's own
-        // copy is refused here, on the key alone.
+        // **A caller's own copy of a bot request's generation is refused here**, on
+        // the key alone. The number is not worked out in this verb: the seam numbers
+        // every batch that writes a spec.
         if jojobot_domain::memory::bot_request::is_request(&address.home) {
             let generation = jojobot_domain::memory::bot_request::GENERATION;
             // **A clear of the generation is a write of it**: the next spec write
@@ -753,43 +753,6 @@ impl Jojobot {
                     .await?
                 {
                     return Ok(refused);
-                }
-            }
-            // **An archive takes the claim's keys off the thing**, so the number rides
-            // on a live claim the writer's decision adds in the same act.
-            if !matches!(
-                args.status.as_deref().map(parse_status),
-                Some(Ok(FactStatus::Archived))
-            ) {
-                let held = match self.reads.fields(&address.home).await {
-                    Ok(held) => held,
-                    Err(e) => return memory_declined("update_fact", e),
-                };
-                // A clear withdraws this claim's write; another holder keeps
-                // the spec key. **A holder that cannot be read refuses the
-                // write**, as the reads beside it do: a guess either way names a
-                // spec that is not the spec held.
-                let cleared_spec = match self.clears_that_leave_the_thing(&address, &cleared).await
-                {
-                    Ok(leaving) => leaving,
-                    Err(e) => return memory_declined("update_fact", e),
-                };
-                let highest = match self.highest_generation_ever(&address.home).await {
-                    Ok(highest) => highest,
-                    Err(e) => return memory_declined("update_fact", e),
-                };
-                if let Some(next) = jojobot_domain::memory::bot_request::next_generation(
-                    &address.home,
-                    &jojobot_domain::memory::bot_request::spec_of(&held),
-                    &jojobot_domain::memory::bot_request::spec_after(
-                        &held,
-                        &reaching,
-                        &cleared_spec,
-                    ),
-                    highest,
-                ) {
-                    fields.insert(generation.to_string(), next);
-                    derived.insert(generation.to_string());
                 }
             }
         }
