@@ -242,6 +242,105 @@ mod snapshot_map;
 #[error("a completed request names a part that has not committed")]
 pub struct MissingPart;
 
+/// **Why a batch of ledger events cannot be sealed.**
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Unsealable {
+    #[error("a completed request names a part that has not committed")]
+    MissingPart,
+    /// A commit or a part names a slot that already holds one: the id is spent, and
+    /// a second commit on it would take a repeat's answer away.
+    #[error("a request's commit or part names a slot that already holds one")]
+    Spent,
+}
+
+impl From<MissingPart> for Unsealable {
+    fn from(_: MissingPart) -> Self {
+        Self::MissingPart
+    }
+}
+
+/// **Why a request id cannot be spent.**
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NotSpent {
+    /// The id is spent: a commit, or this part, is already in the ledger.
+    #[error("the request id is already spent")]
+    Spent,
+    /// The bot the request names answers to nothing the claims State holds.
+    #[error("the bot the request names answers to nothing")]
+    UnknownBot,
+}
+
+/// **The ledger event that spends a request's id**, with the key it is filed under
+/// and what the write landed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spend {
+    pub event: LedgerEvent,
+    pub key: RequestKey,
+    pub landed: String,
+}
+
+/// **Spend a request's id against the ledger State.** The bot is the identity the
+/// claims State serves for the handle the call named; the generation is the one
+/// the ledger holds at `at`; a part has a slot of its own, and the whole write's
+/// slot waits for the verb to finish. `landed` is what the write returned, kept
+/// for the repeat. The one spend rule: the transaction path and the log path both
+/// call it, so a second rule can never exist (rule 498).
+pub fn spend(
+    ledger: &State,
+    claims: &crate::log::claims::State,
+    request: &super::Request,
+    part: Option<(String, Option<String>)>,
+    landed: String,
+    at: Timestamp,
+) -> Result<Spend, NotSpent> {
+    let actor = claims
+        .wearer_of(request.bot.as_str())
+        .cloned()
+        .ok_or(NotSpent::UnknownBot)?;
+    let id = RequestId(request.id.as_str().to_string());
+    let spent = match &part {
+        Some((name, _)) => ledger
+            .parts(&actor, &id, at)
+            .iter()
+            .any(|held| &held.name == name),
+        None => ledger.lookup(&actor, &id, at).is_some(),
+    };
+    if spent {
+        return Err(NotSpent::Spent);
+    }
+    let key = RequestKey {
+        generation: ledger.generation_for(&actor, &id, at),
+        actor,
+        id,
+    };
+    let filed = Request {
+        key: key.clone(),
+        verb: request.verb.clone(),
+        digest: request.digest.clone(),
+    };
+    let expires_at = at + super::KEPT_FOR;
+    let event = match part {
+        Some((name, note)) => LedgerEvent::RequestPartCommitted(Part {
+            request: filed,
+            name,
+            recorded: super::Recorded {
+                landed: landed.clone(),
+                note,
+            },
+            written_at: at,
+            expires_at,
+        }),
+        None => LedgerEvent::RequestCommitted(Commit {
+            request: filed,
+            landed: landed.clone(),
+            receipt: None,
+            written_at: at,
+            expires_at,
+        }),
+    };
+    Ok(Spend { event, key, landed })
+}
+
 impl LedgerEvent {
     /// The instant this event carries for eviction. A receipt and an expiry carry
     /// none.
@@ -278,7 +377,7 @@ impl State {
     /// and looks the rest up. Every batch a writer makes is stamped by one write,
     /// so the check does not model one event evicting the generation another
     /// completes; the apply that follows a commit still reports such a case.
-    pub fn check(&self, events: &[LedgerEvent]) -> Result<(), MissingPart> {
+    pub fn check(&self, events: &[LedgerEvent]) -> Result<(), Unsealable> {
         let mut added: std::collections::HashSet<(ObjectId, RequestId, u64, String)> =
             std::collections::HashSet::new();
         let slot = |key: &RequestKey, name: &str| {
@@ -291,6 +390,8 @@ impl State {
         };
         for event in events {
             let projected;
+            // An imported row is a retained row, read once: its slot is not a spend.
+            let imported = matches!(event, LedgerEvent::Imported { .. });
             let event = match event {
                 LedgerEvent::Imported { row, generation } => {
                     projected = row.projection(*generation);
@@ -300,7 +401,22 @@ impl State {
             };
             match event {
                 LedgerEvent::RequestPartCommitted(part) => {
+                    if !imported
+                        && self
+                            .request(&part.request.key)
+                            .is_some_and(|held| held.parts.contains_key(&part.name))
+                    {
+                        return Err(Unsealable::Spent);
+                    }
                     added.insert(slot(&part.request.key, &part.name));
+                }
+                LedgerEvent::RequestCommitted(commit)
+                    if !imported
+                        && self
+                            .request(&commit.request.key)
+                            .is_some_and(|held| held.committed.is_some()) =>
+                {
+                    return Err(Unsealable::Spent);
                 }
                 LedgerEvent::RequestCompleted {
                     commit,
@@ -311,7 +427,7 @@ impl State {
                             .request(&commit.request.key)
                             .is_some_and(|held| held.parts.contains_key(name));
                         if !held && !added.contains(&slot(&commit.request.key, name)) {
-                            return Err(MissingPart);
+                            return Err(Unsealable::MissingPart);
                         }
                     }
                 }

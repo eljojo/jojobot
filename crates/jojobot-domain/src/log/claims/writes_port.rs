@@ -11,6 +11,7 @@ use jiff::Timestamp;
 use super::{ClaimEvent, ClaimsLender};
 use crate::log::Event;
 use crate::memory::MemoryError;
+use crate::request::Reservation;
 use crate::request::events::LedgerEvent;
 
 /// **What a write body asks of the log.**
@@ -20,13 +21,17 @@ pub trait WritePort: ClaimsLender {
     /// known, so the write is decided over what the log holds.
     async fn settle(&self) -> Result<(), MemoryError>;
 
-    /// **Commit one write as one append.** The ledger events and the claims events
-    /// are one batch: the log holds all of it or none. A commit whose outcome is not
-    /// known answers [`MemoryError::Indeterminate`] and leaves the next write to
-    /// settle first; a log that another writer moved answers
-    /// [`MemoryError::Conflict`], and the caller decides the write again.
+    /// **Commit one write as one append.** The ledger events, the event that spends
+    /// the id of the call and the claims events are one batch: the log holds all of
+    /// it or none. `receipt` is the call's reservation and what the write landed; the
+    /// port builds the spend event over the State the batch is sealed on, and says
+    /// how it went to the reservation. A commit whose outcome is not known answers
+    /// [`MemoryError::Indeterminate`] and leaves the next write to settle first, so a
+    /// resend finds the id; a log that another writer moved, or an id that is spent,
+    /// answers [`MemoryError::Conflict`], and the caller decides the write again.
     async fn submit(
         &self,
+        receipt: Option<(Reservation, String)>,
         ledger: Vec<LedgerEvent>,
         claims: Vec<Event<ClaimEvent>>,
         at: Timestamp,

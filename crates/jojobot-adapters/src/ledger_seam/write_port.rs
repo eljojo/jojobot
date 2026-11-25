@@ -11,6 +11,7 @@ use jiff::Timestamp;
 use jojobot_domain::log::Event;
 use jojobot_domain::log::claims::{ClaimEvent, ClaimsLender, State, WritePort};
 use jojobot_domain::memory::MemoryError;
+use jojobot_domain::request::Reservation;
 use jojobot_domain::request::events::LedgerEvent;
 
 use super::Seam;
@@ -49,12 +50,13 @@ impl WritePort for SeamPort {
 
     async fn submit(
         &self,
+        receipt: Option<(Reservation, String)>,
         ledger: Vec<LedgerEvent>,
         claims: Vec<Event<ClaimEvent>>,
         at: Timestamp,
     ) -> Result<(), MemoryError> {
         self.0
-            .submit(ledger, claims, at)
+            .submit_with(receipt, ledger, claims, at)
             .await
             .map_err(memory_error)
     }

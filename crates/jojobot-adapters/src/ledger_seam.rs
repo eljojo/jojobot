@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use jiff::Timestamp;
 use jojobot_domain::log::claims::ClaimEvent;
 use jojobot_domain::log::{Append, BatchId, Event, LogStore, Position, SealedBatch};
+use jojobot_domain::request::Reservation;
 use jojobot_domain::request::events::{LedgerEvent, State};
 use sqlx::{MySql, Transaction};
 
@@ -351,21 +352,113 @@ impl Seam {
         claims: Vec<Event<ClaimEvent>>,
         at: Timestamp,
     ) -> Result<(), LedgerError> {
+        self.submit_with(None, events, claims, at).await
+    }
+
+    /// **Commit a write that spends the id of its call**, in the same batch. The ledger
+    /// event is built here, at seal time, by [`events::spend`](jojobot_domain::request::events::spend)
+    /// over the State the batch is sealed on, so a resealed batch is checked again over
+    /// a State that holds the batch that moved the head. A commit spends the id for the
+    /// call; a commit whose outcome is not known leaves the id unspent for this call and
+    /// the seam behind, so the next call settles from the log first and a resend finds
+    /// the id and answers as a repeat; any other failure hands the id back.
+    pub(crate) async fn submit_with(
+        self: &Arc<Self>,
+        receipt: Option<(Reservation, String)>,
+        events: Vec<LedgerEvent>,
+        claims: Vec<Event<ClaimEvent>>,
+        at: Timestamp,
+    ) -> Result<(), LedgerError> {
+        let outcome = self
+            .submit_attempts(receipt.as_ref(), events, claims, at)
+            .await;
+        match (outcome, receipt) {
+            (Ok(Some(key)), Some((reservation, landed))) => {
+                reservation.spent_as(key, landed);
+                Ok(())
+            }
+            (Ok(_), Some((reservation, _))) => {
+                reservation.spent();
+                Ok(())
+            }
+            (Ok(_), None) => Ok(()),
+            (Err(error), Some((reservation, _))) => {
+                reservation.failed();
+                Err(error)
+            }
+            (Err(error), None) => Err(error),
+        }
+    }
+
+    /// The ledger events of this attempt: what the caller sent and the event that
+    /// spends the id, built over the State as it is now, and the key it is filed under.
+    fn with_receipt(
+        &self,
+        receipt: Option<&(Reservation, String)>,
+        events: &[LedgerEvent],
+        at: Timestamp,
+    ) -> Result<
+        (
+            Vec<LedgerEvent>,
+            Option<jojobot_domain::request::events::RequestKey>,
+        ),
+        LedgerError,
+    > {
+        let mut all = events.to_vec();
+        let Some((reservation, landed)) = receipt else {
+            return Ok((all, None));
+        };
+        let part = reservation
+            .part()
+            .map(|name| (name.to_string(), reservation.note().map(str::to_string)));
+        let spent = {
+            let held = self.lock();
+            jojobot_domain::request::events::spend(
+                &held.state,
+                &held.claims,
+                reservation.request(),
+                part,
+                landed.clone(),
+                at,
+            )
+        }
+        .map_err(|error| match error {
+            // The id is spent, or a batch another family sealed spent it: the write was
+            // not committed, and sending it again finds the id.
+            jojobot_domain::request::events::NotSpent::Spent => LedgerError::Conflict,
+            other => LedgerError::Refused(other.to_string()),
+        })?;
+        all.push(spent.event);
+        Ok((all, Some(spent.key)))
+    }
+
+    async fn submit_attempts(
+        self: &Arc<Self>,
+        receipt: Option<&(Reservation, String)>,
+        events: Vec<LedgerEvent>,
+        claims: Vec<Event<ClaimEvent>>,
+        at: Timestamp,
+    ) -> Result<Option<jojobot_domain::request::events::RequestKey>, LedgerError> {
         self.admit(&events, &claims).await?;
         let claims = self.checked_claims(self.numbered(claims, at))?;
         for attempt in 0..2 {
+            let (all, key) = self.with_receipt(receipt, &events, at)?;
+            self.lock()
+                .state
+                .check(&all)
+                .map_err(|error| LedgerError::Refused(error.to_string()))?;
             let head = self.lock().applied;
-            let batch = Self::seal(head.0, &events, &claims, at, None)?;
+            let batch = Self::seal(head.0, &all, &claims, at, None)?;
             match self.store.append(head, &batch).await {
                 Ok(Append::Committed(range)) => {
                     self.applied_commit(
-                        &events,
+                        &all,
                         &claims,
-                        batch.range().first.0 + events.len() as u64,
+                        batch.range().first.0 + all.len() as u64,
                         false,
                         range.last,
                     );
-                    return Ok(());
+                    return Ok(key);
                 }
                 Ok(Append::DefinitelyNotCommitted) => {
                     return Err(LedgerError::Store(

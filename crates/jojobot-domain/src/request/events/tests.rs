@@ -757,3 +757,114 @@ fn a_batch_check_agrees_with_applying_the_batch_to_a_copy() {
         assert_eq!(state.check(&batch).is_ok(), fine, "{name}: the check");
     }
 }
+
+/// A claims State that holds one thing, worn under `handle` and filed under `badge`.
+fn claims_holding(handle: &str, badge: &str) -> crate::log::claims::State {
+    crate::memory::kinds::load_shipped();
+    let mut claims = crate::log::claims::State::default();
+    let new =
+        crate::memory::NewEntity::new(crate::memory::EntityId(handle.into()), handle, "fixture");
+    let (events, _) = crate::log::claims::entity_write::prepare_add_entity(
+        &claims,
+        &new,
+        &ObjectId(badge.into()),
+    )
+    .unwrap_or_else(|refused| panic!("the entity is admitted: {refused:?}"));
+    for payload in events {
+        claims.apply(&crate::log::claims::import::live(payload, at(0), None));
+    }
+    claims
+}
+
+fn called(bot: &str, id: &str) -> super::super::Request {
+    super::super::Request {
+        bot: crate::memory::EntityId(bot.into()),
+        id: super::super::RequestId::parse(id).expect("a good id"),
+        verb: "set_prose".into(),
+        digest: "digest-alpha".into(),
+    }
+}
+
+/// **Spending an id files a commit under the identity the claims State serves for the
+/// bot**, with what the write landed, and a second spend of the same id is refused.
+#[test]
+fn spending_an_id_files_a_commit_under_the_bots_key_and_a_second_spend_is_refused() {
+    let claims = claims_holding("bot:milhouse", "badge-m");
+    let mut ledger = State::default();
+    let call = called("bot:milhouse", "alpha");
+
+    let spent = spend(&ledger, &claims, &call, None, "{}".into(), at(1)).expect("the id is free");
+
+    assert_eq!(spent.key.actor, ObjectId("badge-m".into()));
+    assert_eq!(spent.landed, "{}");
+    assert!(matches!(spent.event, LedgerEvent::RequestCommitted(_)));
+    ledger.apply(&spent.event).expect("the commit applies");
+    assert_eq!(
+        spend(&ledger, &claims, &call, None, "{}".into(), at(2)),
+        Err(NotSpent::Spent),
+        "the id is spent"
+    );
+}
+
+/// **A part has a slot of its own**: a second spend of another part is free, and of
+/// the same part is refused.
+#[test]
+fn a_part_spends_its_own_slot() {
+    let claims = claims_holding("bot:milhouse", "badge-m");
+    let mut ledger = State::default();
+    let call = called("bot:milhouse", "alpha");
+    let part = |name: &str| Some((name.to_string(), None));
+
+    let first = spend(&ledger, &claims, &call, part("claim"), "one".into(), at(1))
+        .expect("the part is free");
+    ledger.apply(&first.event).expect("the part applies");
+
+    assert!(
+        spend(&ledger, &claims, &call, part("edge"), "two".into(), at(2)).is_ok(),
+        "another part is free"
+    );
+    assert_eq!(
+        spend(&ledger, &claims, &call, part("claim"), "one".into(), at(2)),
+        Err(NotSpent::Spent)
+    );
+}
+
+/// **A bot that answers to nothing spends nothing.**
+#[test]
+fn an_unknown_bot_spends_nothing() {
+    let claims = claims_holding("bot:milhouse", "badge-m");
+    let ledger = State::default();
+
+    assert_eq!(
+        spend(
+            &ledger,
+            &claims,
+            &called("bot:nobody", "alpha"),
+            None,
+            "{}".into(),
+            at(1)
+        ),
+        Err(NotSpent::UnknownBot)
+    );
+}
+
+/// **A batch that commits a slot the ledger already holds is not sealed.** Every batch
+/// is checked at seal time, whichever path seals it.
+#[test]
+fn a_batch_that_commits_a_held_slot_is_refused_at_seal_time() {
+    let mut ledger = State::default();
+    let first = commit(1);
+    ledger
+        .apply(&LedgerEvent::RequestCommitted(first.clone()))
+        .expect("the commit applies");
+
+    assert_eq!(
+        ledger.check(&[LedgerEvent::RequestCommitted(first.clone())]),
+        Err(Unsealable::Spent)
+    );
+    assert_eq!(
+        ledger.check(&[LedgerEvent::RequestCommitted(commit(2))]),
+        Ok(()),
+        "another generation is another slot"
+    );
+}

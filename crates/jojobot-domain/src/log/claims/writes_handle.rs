@@ -214,15 +214,36 @@ impl Writes {
             prose: prose.to_string(),
             actor: job::current_actor(),
         };
-        let (events, stored) = log
-            .read(|state| prepare_set_prose(state, &request))?
+        let (events, stored, handle) = log
+            .read(|state| {
+                prepare_set_prose(state, &request).map(|(events, stored)| {
+                    // The handle the page was written under: the receipt keeps it.
+                    let handle = events.iter().find_map(|event| match event {
+                        super::ClaimEvent::ObjectRevised { object, .. } => state.handle(object),
+                        _ => None,
+                    });
+                    (events, stored, handle)
+                })
+            })?
             .map_err(EntityRefusal::error)?;
+        let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
         let at = log.clock.now();
         let events = events
             .into_iter()
             .map(|payload| live(payload, at, session.map(str::to_string)))
             .collect();
-        log.port.submit(Vec::new(), events, at).await?;
+        // The id of the call is spent in the batch of the write, once the write is
+        // decided: a refusal before this point leaves the id unspent.
+        let receipt = crate::request::take().map(|reservation| {
+            (
+                reservation,
+                format!(
+                    "{{\"handle\":{}}}",
+                    crate::request::json_text(handle.as_str())
+                ),
+            )
+        });
+        log.port.submit(receipt, Vec::new(), events, at).await?;
         Ok(stored)
     }
 

@@ -586,3 +586,142 @@ async fn set_prose_through_the_writes_handle_refuses_an_unknown_thing_and_append
     let batches = log.read_from(Position(0), 10).await.expect("the log reads");
     assert_eq!(batches.len(), 1, "only the import: nothing was appended");
 }
+
+/// A call that carries the id `id` for the bot `bot:homer`, and the scope it runs in.
+fn a_call(id: &str) -> Arc<jojobot_domain::request::Scope> {
+    jojobot_domain::request::Scope::new(jojobot_domain::request::Request {
+        bot: EntityId("bot:homer".into()),
+        id: jojobot_domain::request::RequestId::parse(id).expect("a good id"),
+        verb: "set_prose".into(),
+        digest: "digest-alpha".into(),
+    })
+}
+
+/// **A write that carries an id spends it in its own batch**: the page and the receipt
+/// are one append, the ledger holds the id under the bot's key with what the write
+/// landed, and a second write under the same id is refused as a conflict.
+#[tokio::test]
+async fn set_prose_spends_the_id_of_its_call_in_the_batch_of_the_write() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+    use jojobot_domain::request;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    seam.submit(vec![], creating(&seam, "bot:homer", "badge-b"), at(1))
+        .await
+        .expect("the bot commits");
+    seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(2))
+        .await
+        .expect("the thing commits");
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    );
+    let homer = EntityId("person:homer".into());
+
+    let scope = a_call("alpha");
+    request::within(
+        scope.clone(),
+        request::armed(async { writes.set_prose(&homer, "Homer keeps bees.", None).await }),
+    )
+    .await
+    .expect("the page commits");
+
+    assert!(scope.was_spent(), "the call's id is spent");
+    let held = seam.read(|ledger| {
+        ledger
+            .lookup(
+                &ObjectId("badge-b".into()),
+                &jojobot_domain::log::RequestId("alpha".into()),
+                jiff::Timestamp::now(),
+            )
+            .map(|commit| commit.landed.clone())
+    });
+    assert_eq!(
+        held.as_deref(),
+        Some(r#"{"handle":"person:homer"}"#),
+        "the ledger holds the id under the bot's key with what the write landed"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(
+        batches.len(),
+        4,
+        "the import, the bot, the thing and the page with its receipt: one batch each"
+    );
+
+    let again = request::within(
+        a_call("alpha"),
+        request::armed(async { writes.set_prose(&homer, "A second page.", None).await }),
+    )
+    .await;
+    assert!(
+        matches!(again, Err(MemoryError::Conflict)),
+        "a second write under a spent id is a conflict, not a second page: {again:?}"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 4, "the refused write appended nothing");
+}
+
+/// **A commit whose acknowledgement was lost leaves the id unspent for this call, and
+/// a resend finds it spent and answers as a repeat.** The log took the write; the seam
+/// does not know; the next call settles from the log first and the ledger holds the id.
+#[tokio::test]
+async fn a_write_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+    use jojobot_domain::request;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    seam.submit(vec![], creating(&seam, "bot:homer", "badge-b"), at(1))
+        .await
+        .expect("the bot commits");
+    seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(2))
+        .await
+        .expect("the thing commits");
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    );
+    let homer = EntityId("person:homer".into());
+
+    log.inject(Fault::LostAcknowledgement).await;
+    let scope = a_call("alpha");
+    let lost = request::within(
+        scope.clone(),
+        request::armed(async { writes.set_prose(&homer, "Homer keeps bees.", None).await }),
+    )
+    .await;
+    assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
+    assert!(!scope.was_spent(), "the id stays unspent for this call");
+    assert!(seam.behind(), "the seam does not know the log's head");
+
+    // The resend: the next call settles first, and finds the id spent by the write the
+    // log took.
+    let resent = request::within(
+        a_call("alpha"),
+        request::armed(async { writes.set_prose(&homer, "Homer keeps bees.", None).await }),
+    )
+    .await;
+    assert!(
+        matches!(resent, Err(MemoryError::Conflict)),
+        "the resend finds the id spent: {resent:?}"
+    );
+    let held = seam.read(|ledger| {
+        ledger
+            .lookup(
+                &ObjectId("badge-b".into()),
+                &jojobot_domain::log::RequestId("alpha".into()),
+                jiff::Timestamp::now(),
+            )
+            .map(|commit| commit.landed.clone())
+    });
+    assert_eq!(
+        held.as_deref(),
+        Some(r#"{"handle":"person:homer"}"#),
+        "the ledger answers the repeat with what the first write landed"
+    );
+}
