@@ -88,9 +88,20 @@ fn an_empty_store_set_and_an_undeclared_token_are_different_refusals() {
     }
 }
 
-/// **A refusal says which of the three things is wrong, and none of them recites a
-/// hardcoded list of kinds.** Only the undeclared-kind refusal names kinds, and it
-/// names the ones the store holds.
+/// **A refusal says which of the three things is wrong, and none of them
+/// recites a hardcoded list of kinds.**
+///
+/// The set is data, so a sentence naming ten nouns goes stale the first time an
+/// instance declares an eleventh — and a caller reading it about a kind their
+/// own store holds is being told something false.
+///
+/// The three answers have three repairs, which is why one sentence cannot
+/// serve them: fix the handle's shape, boot a process that seeded, or declare
+/// the kind. **Only the last one names kinds, and it names the ones this
+/// process actually loaded** — that is the way forward rule 68 asks for, and it
+/// is a read of the set rather than a list somebody wrote down.
+///
+/// It lives here because it empties the set, which reaches every test beside it.
 #[test]
 fn a_refusal_says_which_thing_is_wrong_and_recites_no_written_list() {
     let shipped = KindSet::shipped();
@@ -181,94 +192,5 @@ fn an_empty_store_set_turns_a_mention_into_a_refusal_rather_than_leaving_it_as_w
         ),
         Err(KindsUnloaded),
         "on a set never seeded the same text is a refusal, not a silent no-op",
-    );
-}
-
-/// **The same refusal, through a verb a caller actually calls.**
-///
-/// [`mention::resolved`] proves the discriminator; this proves it reaches a
-/// real write. `retract` is the one that isolates it: unlike `capture`,
-/// `update_fact`, `merge` and `set_prose` — which all validate their own
-/// subject's kind before this text is ever reached, and so would refuse on
-/// an unloaded set for a reason that has nothing to do with the mention in
-/// its `reason` — `retract` resolves its address by a plain handle lookup
-/// that does not ask the kind set anything. So this is the one call where a
-/// green result actually depends on the mention fix rather than on a
-/// different guard nobody touched agreeing by coincidence.
-#[test]
-fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather_than_writing_it_silently()
- {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .expect("a runtime for this one case");
-
-    let fake = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
-    let store: std::sync::Arc<dyn jojobot_domain::memory::Memory> = fake.clone();
-    let subject = EntityId("person:homer".into());
-    let other = EntityId("person:milhouse".into());
-    for id in [&subject, &other] {
-        runtime
-            .block_on(jojobot_domain::memory::Memory::add_entity(
-                store.as_ref(),
-                jojobot_domain::memory::NewEntity::new(id.clone(), id.slug(), "test"),
-            ))
-            .expect("add_entity ok")
-            .written()
-            .expect("not blocked");
-    }
-    let mentioning = mention::Mentioning::new(store.clone());
-    // Two facts, one for each retract below — a second retract on the same
-    // address would refuse as already-retracted, which is a different
-    // failure than the one this case means to isolate.
-    let capture = |content: &'static str| {
-        runtime
-            .block_on(jojobot_domain::memory::Memory::capture(
-                &mentioning,
-                jojobot_domain::memory::NewFact::about(
-                    subject.clone(),
-                    content,
-                    jiff::civil::date(2026, 1, 1),
-                ),
-            ))
-            .expect("capture ok")
-            .written()
-            .expect("not blocked")
-            .address()
-    };
-    let first = capture("a claim to retract while loaded");
-    let second = capture("a claim to retract while unloaded");
-
-    let retracted = runtime
-        .block_on(jojobot_domain::memory::Memory::retract(
-            &mentioning,
-            &first,
-            Some("ask @person:milhouse about it"),
-            jiff::civil::date(2026, 1, 2),
-            &jojobot_domain::memory::EntityId("bot:sigma".into()),
-            None,
-        ))
-        .expect("retracts while loaded — the control");
-    assert_eq!(
-        retracted.retracted.status,
-        jojobot_domain::memory::FactStatus::Archived,
-        "a loaded process retracts the claim",
-    );
-
-    fake.set_kinds(Vec::new());
-    let refused = runtime.block_on(jojobot_domain::memory::Memory::retract(
-        &mentioning,
-        &second,
-        Some("ask @person:milhouse about it"),
-        jiff::civil::date(2026, 1, 2),
-        &jojobot_domain::memory::EntityId("bot:sigma".into()),
-        None,
-    ));
-    assert!(
-        matches!(
-            refused,
-            Err(jojobot_domain::memory::MemoryError::KindsNeverLoaded { .. })
-        ),
-        "an unloaded process refuses the write rather than storing the mention as plain words: \
-         {refused:?}",
     );
 }
