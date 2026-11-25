@@ -1,19 +1,19 @@
-diff --git a/crates/jojobot-adapters/migrations/0131_fact_kiln_label.sql b/crates/jojobot-adapters/migrations/0131_fact_kiln_label.sql
+diff --git a/crates/jojobot-adapters/migrations/0132_fact_kiln_label.sql b/crates/jojobot-adapters/migrations/0132_fact_kiln_label.sql
 new file mode 100644
 index 000000000..29b49c6f2
 --- /dev/null
-+++ b/crates/jojobot-adapters/migrations/0131_fact_kiln_label.sql
++++ b/crates/jojobot-adapters/migrations/0132_fact_kiln_label.sql
 @@ -0,0 +1,5 @@
 +-- A free-text label a caller may give a claim.
 +--
 +-- **Nullable, and it starts empty on every existing row.** A row written before
 +-- this column existed carried no label and reads back without one.
 +ALTER TABLE fact ADD COLUMN kiln_label VARCHAR(255) NULL;
-diff --git a/crates/jojobot-adapters/migrations/0132_fact_write_kiln_label.sql b/crates/jojobot-adapters/migrations/0132_fact_write_kiln_label.sql
+diff --git a/crates/jojobot-adapters/migrations/0133_fact_write_kiln_label.sql b/crates/jojobot-adapters/migrations/0133_fact_write_kiln_label.sql
 new file mode 100644
 index 000000000..da3da4e0f
 --- /dev/null
-+++ b/crates/jojobot-adapters/migrations/0132_fact_write_kiln_label.sql
++++ b/crates/jojobot-adapters/migrations/0133_fact_write_kiln_label.sql
 @@ -0,0 +1,5 @@
 +-- The same column on the substrate, because every write carries the whole
 +-- claim — see 0053_fact_write_happened_through.
@@ -204,18 +204,18 @@ diff --git a/crates/jojobot-adapters/src/dolt/migrate.rs b/crates/jojobot-adapte
 index 68e92a905..e3e351d7d 100644
 --- a/crates/jojobot-adapters/src/dolt/migrate.rs
 +++ b/crates/jojobot-adapters/src/dolt/migrate.rs
-@@ -950,6 +950,16 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
-         sql: include_str!("../../migrations/0130_app_write_leaves.sql"),
-         leaves: Leaves::NoTable("app_write"),
+@@ -955,6 +955,16 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
+         sql: include_str!("../../migrations/0131_event_log_batch_checksum.sql"),
+         leaves: Leaves::Column("event_log", "checksum"),
      },
 +    Migration {
-+        version: "0131_fact_kiln_label",
-+        sql: include_str!("../../migrations/0131_fact_kiln_label.sql"),
++        version: "0132_fact_kiln_label",
++        sql: include_str!("../../migrations/0132_fact_kiln_label.sql"),
 +        leaves: Leaves::Column("fact", "kiln_label"),
 +    },
 +    Migration {
-+        version: "0132_fact_write_kiln_label",
-+        sql: include_str!("../../migrations/0132_fact_write_kiln_label.sql"),
++        version: "0133_fact_write_kiln_label",
++        sql: include_str!("../../migrations/0133_fact_write_kiln_label.sql"),
 +        leaves: Leaves::Column("fact_write", "kiln_label"),
 +    },
  ];
@@ -225,12 +225,12 @@ diff --git a/crates/jojobot-adapters/src/dolt/migrate/tests.rs b/crates/jojobot-
 index cafdaa62e..54cf2448f 100644
 --- a/crates/jojobot-adapters/src/dolt/migrate/tests.rs
 +++ b/crates/jojobot-adapters/src/dolt/migrate/tests.rs
-@@ -171,6 +171,8 @@ const ALL_VERSIONS: &[&str] = &[
-     "0128_request_receipt_leaves",
+@@ -172,6 +172,8 @@ const ALL_VERSIONS: &[&str] = &[
      "0129_request_part_leaves",
      "0130_app_write_leaves",
-+    "0131_fact_kiln_label",
-+    "0132_fact_write_kiln_label",
+     "0131_event_log_batch_checksum",
++    "0132_fact_kiln_label",
++    "0133_fact_write_kiln_label",
  ];
  
  /// **The versions a start on a fresh store records and does not issue.** An

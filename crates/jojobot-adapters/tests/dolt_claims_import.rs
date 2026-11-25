@@ -66,16 +66,7 @@ async fn logged(pool: &sqlx::MySqlPool) -> Vec<Event<ClaimEvent>> {
     .expect("the log is readable");
     let mut events = Vec::new();
     for payload in payloads {
-        // A stored batch is a tuple whose last element is its members, each a byte
-        // array.
-        let batch: serde_json::Value = serde_json::from_slice(&payload).expect("a stored batch");
-        for member in batch[5].as_array().expect("a batch holds its members") {
-            let bytes: Vec<u8> = member
-                .as_array()
-                .expect("a member is bytes")
-                .iter()
-                .map(|byte| byte.as_u64().expect("a byte") as u8)
-                .collect();
+        for bytes in jojobot_adapters::testing::stored_members(&payload) {
             if let Some(event) = codec::decode_own(&bytes).expect("every stored event reads") {
                 events.push(event);
             }
@@ -846,9 +837,10 @@ async fn claims_import_over_an_empty_store_appends_the_event_that_ends_it() {
     .await
     .expect("the batches read");
     assert!(
-        payloads
-            .iter()
-            .all(|payload| String::from_utf8_lossy(payload).contains("claims-import:")),
+        payloads.iter().all(
+            |payload| jojobot_adapters::testing::stored_batch_id(payload)
+                .starts_with("claims-import:")
+        ),
         "the batch id begins claims-import:"
     );
     assert!(matches!(

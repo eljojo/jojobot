@@ -861,6 +861,24 @@ async fn plant_member(pool: &sqlx::MySqlPool, name: &str, member: Vec<u8>) -> u6
     batch.range().first.0
 }
 
+/// **The id of one stored batch, whichever form its row is in.**
+pub fn stored_batch_id(payload: &[u8]) -> String {
+    crate::dolt_log::DoltLog::decode_stored(payload)
+        .expect("a stored batch")
+        .header()
+        .batch_id
+        .0
+        .clone()
+}
+
+/// **The members of one stored batch, whichever form its row is in.**
+pub fn stored_members(payload: &[u8]) -> Vec<Vec<u8>> {
+    crate::dolt_log::DoltLog::decode_stored(payload)
+        .expect("a stored batch")
+        .members()
+        .to_vec()
+}
+
 /// **Every claims event the store's log holds, oldest first.** A case that wants
 /// to know what the claims import wrote reads the log with this.
 pub async fn claims_events(
@@ -874,15 +892,7 @@ pub async fn claims_events(
     .expect("the log is readable");
     let mut events = Vec::new();
     for payload in payloads {
-        let batch: serde_json::Value = serde_json::from_slice(&payload).expect("a stored batch");
-        let members = batch[5].as_array().expect("a batch holds its members");
-        for member in members {
-            let bytes: Vec<u8> = member
-                .as_array()
-                .expect("a member is bytes")
-                .iter()
-                .map(|byte| byte.as_u64().expect("a byte") as u8)
-                .collect();
+        for bytes in stored_members(&payload) {
             if let Some(event) =
                 crate::claims_log::codec::decode_own(&bytes).expect("a claims event reads")
             {
@@ -905,17 +915,9 @@ pub async fn drop_receipt_fills(pool: &sqlx::MySqlPool) -> u64 {
             .expect("the log is readable");
     let mut dropped = 0;
     for (slot, payload) in rows {
-        let batch: serde_json::Value = serde_json::from_slice(&payload).expect("a stored batch");
-        let members = batch[5].as_array().expect("a batch holds its members");
-        let only_fills = members.iter().all(|member| {
-            let bytes: Vec<u8> = member
-                .as_array()
-                .expect("a member is bytes")
-                .iter()
-                .map(|byte| byte.as_u64().expect("a byte") as u8)
-                .collect();
+        let only_fills = stored_members(&payload).iter().all(|bytes| {
             matches!(
-                crate::ledger_log::codec::decode_own(&bytes).expect("a member reads"),
+                crate::ledger_log::codec::decode_own(bytes).expect("a member reads"),
                 Some(LedgerEvent::RequestReceiptRecorded { .. })
             )
         });

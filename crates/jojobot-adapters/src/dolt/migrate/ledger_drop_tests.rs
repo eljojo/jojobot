@@ -26,6 +26,14 @@ async fn a_store_holding_legacy_rows(label: &str) -> (crate::dolt::Dolt, MySqlPo
     apply(&pool, &MIGRATIONS[..at])
         .await
         .expect("the schema up to the drops");
+    // A case plants events through the log's own write, which names this column.
+    let checksum = MIGRATIONS
+        .iter()
+        .find(|m| m.version == "0131_event_log_batch_checksum")
+        .expect("the checksum column ships");
+    apply(&pool, std::slice::from_ref(checksum))
+        .await
+        .expect("the log's columns");
     for id in ["r1", "r2"] {
         sqlx::query(
             "INSERT INTO request_receipt (bot_key, request_id, verb, args_digest, landed, written_at) \

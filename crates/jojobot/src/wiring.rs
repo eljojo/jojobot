@@ -1740,15 +1740,7 @@ mod tests {
         .expect("the log is readable");
         let mut retired_on = Vec::new();
         for payload in payloads {
-            let batch: serde_json::Value =
-                serde_json::from_slice(&payload).expect("a stored batch");
-            for member in batch[5].as_array().expect("a batch holds its members") {
-                let bytes: Vec<u8> = member
-                    .as_array()
-                    .expect("a member is bytes")
-                    .iter()
-                    .map(|byte| byte.as_u64().expect("a byte") as u8)
-                    .collect();
+            for bytes in jojobot_adapters::testing::stored_members(&payload) {
                 if let Some(event) = codec::decode_own(&bytes).expect("every stored event reads")
                     && let ClaimEvent::AddressRetired { address, day, .. } = event.payload
                     && address == "view:loops"

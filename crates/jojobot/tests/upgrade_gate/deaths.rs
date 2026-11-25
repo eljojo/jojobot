@@ -67,6 +67,7 @@ deaths_beyond_the_last_release!(
     request_receipt_leaves => "0128_request_receipt_leaves",
     request_part_leaves => "0129_request_part_leaves",
     app_write_leaves => "0130_app_write_leaves",
+    event_log_batch_checksum => "0131_event_log_batch_checksum",
 );
 
 #[tokio::test]

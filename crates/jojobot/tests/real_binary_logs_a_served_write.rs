@@ -54,8 +54,7 @@ async fn an_entity_added_through_the_real_binary_has_its_event_in_the_log() {
         .max_connections(1)
         .connect_lazy(&format!("mysql://root@127.0.0.1:{store_port}/jojobot"))
         .expect("a pool on the binary's store");
-    // A batch payload is JSON whose members are arrays of bytes; a member is the
-    // JSON of one event. Count the object-created events that name the handle.
+    // A member of a stored batch is the JSON of one event. Count the object-created events that name the handle.
     let created_events = || async {
         let payloads: Vec<Vec<u8>> =
             sqlx::query_scalar("SELECT payload FROM event_log WHERE slot LIKE 'b:%'")
@@ -64,17 +63,8 @@ async fn an_entity_added_through_the_real_binary_has_its_event_in_the_log() {
                 .expect("the event log reads");
         payloads
             .iter()
-            .filter_map(|payload| serde_json::from_slice::<serde_json::Value>(payload).ok())
-            .filter_map(|batch| batch[5].as_array().cloned())
-            .flatten()
-            .filter_map(|member| {
-                let bytes: Vec<u8> = member
-                    .as_array()?
-                    .iter()
-                    .filter_map(|byte| byte.as_u64().map(|byte| byte as u8))
-                    .collect();
-                String::from_utf8(bytes).ok()
-            })
+            .flat_map(|payload| jojobot_adapters::testing::stored_members(payload))
+            .filter_map(|bytes| String::from_utf8(bytes).ok())
             .filter(|event| event.contains("ClaimsObjectCreated"))
             .collect::<Vec<String>>()
     };

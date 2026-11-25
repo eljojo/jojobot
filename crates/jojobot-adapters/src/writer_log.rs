@@ -189,6 +189,12 @@ impl LogStore for WriterLog {
             .await
     }
 
+    async fn checksum_ending_at(&self, position: Position) -> Result<Option<[u8; 32]>, LogError> {
+        let log = self.log.clone();
+        self.read_job(async move { log.checksum_ending_at(position).await })
+            .await
+    }
+
     async fn load_snapshot(&self) -> Result<Option<ValidatedSnapshot>, LogError> {
         let log = self.log.clone();
         self.read_job(async move { log.load_snapshot().await })

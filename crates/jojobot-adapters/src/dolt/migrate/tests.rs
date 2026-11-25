@@ -171,6 +171,7 @@ const ALL_VERSIONS: &[&str] = &[
     "0128_request_receipt_leaves",
     "0129_request_part_leaves",
     "0130_app_write_leaves",
+    "0131_event_log_batch_checksum",
 ];
 
 /// **The versions a start on a fresh store records and does not issue.** An

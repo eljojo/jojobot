@@ -210,6 +210,21 @@ pub trait LogStore: Send + Sync {
         bound: usize,
     ) -> Result<Vec<SealedBatch>, LogError>;
 
+    /// The checksum of the batch whose last position is `position`, or none when no batch
+    /// ends there. A store that holds the checksum beside the positions overrides this and
+    /// reads no member; the default reads the whole batch.
+    async fn checksum_ending_at(&self, position: Position) -> Result<Option<[u8; 32]>, LogError> {
+        let Some(before) = position.0.checked_sub(1) else {
+            return Ok(None);
+        };
+        Ok(self
+            .read_from(Position(before), 1)
+            .await?
+            .first()
+            .filter(|batch| batch.range().last == position)
+            .map(|batch| batch.header().checksum))
+    }
+
     async fn load_snapshot(&self) -> Result<Option<ValidatedSnapshot>, LogError>;
     async fn store_snapshot(&self, snapshot: &ValidatedSnapshot) -> Result<(), LogError>;
 }

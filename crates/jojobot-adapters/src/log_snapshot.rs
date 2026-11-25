@@ -241,18 +241,12 @@ async fn restored(log: &dyn LogStore, validity: &Validity) -> Result<Result<Boot
     if let Some(skip) = refusal(&snapshot, validity) {
         return Ok(Err(skip));
     }
-    // One bounded header read ties the snapshot to a completed batch. It does
+    // One bounded read of a checksum ties the snapshot to a completed batch. It does
     // not replay the prefix, even when that batch has many members.
-    if snapshot.covered_position != Position(0) {
-        let boundary = log
-            .read_from(Position(snapshot.covered_position.0 - 1), 1)
-            .await?;
-        if !boundary.first().is_some_and(|batch| {
-            batch.range().last == snapshot.covered_position
-                && batch.header().checksum == snapshot.batch_checksum
-        }) {
-            return Ok(Err(Skip::Boundary));
-        }
+    if snapshot.covered_position != Position(0)
+        && log.checksum_ending_at(snapshot.covered_position).await? != Some(snapshot.batch_checksum)
+    {
+        return Ok(Err(Skip::Boundary));
     }
     let decoding = std::time::Instant::now();
     let Ok(state) = serde_json::from_slice::<State>(&snapshot.blob) else {

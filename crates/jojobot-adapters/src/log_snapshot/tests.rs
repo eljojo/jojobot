@@ -729,3 +729,52 @@ async fn snapshot_publication_failure_keeps_the_replayed_boot() {
         "{said}"
     );
 }
+
+/// A log that holds batches and refuses to hand over a member: only a checksum can be read.
+struct ChecksumsOnly(InMemoryLog);
+
+#[async_trait::async_trait]
+impl LogStore for ChecksumsOnly {
+    async fn validity(&self) -> Result<Validity, LogError> {
+        self.0.validity().await
+    }
+    async fn append(&self, head: Position, batch: &SealedBatch) -> Result<Append, LogError> {
+        self.0.append(head, batch).await
+    }
+    async fn read_from(&self, _: Position, _: usize) -> Result<Vec<SealedBatch>, LogError> {
+        Err(LogError::Store("a member was read".into()))
+    }
+    async fn checksum_ending_at(&self, position: Position) -> Result<Option<[u8; 32]>, LogError> {
+        self.0.checksum_ending_at(position).await
+    }
+    async fn load_snapshot(&self) -> Result<Option<ValidatedSnapshot>, LogError> {
+        self.0.load_snapshot().await
+    }
+    async fn store_snapshot(&self, snapshot: &ValidatedSnapshot) -> Result<(), LogError> {
+        self.0.store_snapshot(snapshot).await
+    }
+}
+
+/// **The boundary check ties a snapshot to its batch through a checksum alone.** Over a log
+/// that refuses every member read, a good snapshot is restored, and one tied to another batch
+/// is refused as a boundary.
+#[tokio::test]
+async fn the_boundary_check_asks_for_a_checksum_and_reads_no_member() {
+    let log = InMemoryLog::default();
+    prefix(&log, "homer").await;
+    take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
+        .await
+        .unwrap();
+    let good = log.load_snapshot().await.unwrap().unwrap();
+    assert_ne!(good.covered_position, Position(0));
+    let log = ChecksumsOnly(log);
+    let validity = log.validity().await.unwrap();
+    assert_eq!(restored(&log, &validity).await.unwrap().err(), None);
+    let mut untied = good;
+    untied.batch_checksum[0] ^= 1;
+    log.0.replace_snapshot(Some(untied));
+    assert_eq!(
+        restored(&log, &validity).await.unwrap().err(),
+        Some(Skip::Boundary)
+    );
+}

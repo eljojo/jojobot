@@ -950,6 +950,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0130_app_write_leaves.sql"),
         leaves: Leaves::NoTable("app_write"),
     },
+    Migration {
+        version: "0131_event_log_batch_checksum",
+        sql: include_str!("../../migrations/0131_event_log_batch_checksum.sql"),
+        leaves: Leaves::Column("event_log", "checksum"),
+    },
 ];
 
 /// **The tables derived from the log**, which no commit holds. The runner names each in

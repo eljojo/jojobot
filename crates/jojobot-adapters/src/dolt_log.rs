@@ -55,6 +55,17 @@ async fn within<T>(
         .map_err(failed)
 }
 
+/// **One member as it is stored**: the JSON text its codec wrote. The first form stored each
+/// member as an array of numbers, a byte each, and a row written in it reads the same for as
+/// long as a store holds one (rule 677). The two forms differ by the JSON type of a member, so
+/// decode tells them apart with no marker.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum StoredMember {
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
 #[derive(Serialize, Deserialize)]
 struct StoredBatch(
     BatchId,
@@ -62,30 +73,70 @@ struct StoredBatch(
     jiff::Timestamp,
     u32,
     [u8; 32],
-    Vec<Vec<u8>>,
+    Vec<StoredMember>,
 );
 impl StoredBatch {
+    /// **A member that is not UTF-8 is refused**: the payload is text, so the store's own
+    /// functions read it. Every family's codec writes JSON, so none makes one.
     fn encode(batch: &SealedBatch) -> Result<Vec<u8>, LogError> {
         let h = batch.header();
+        let members = batch
+            .members()
+            .iter()
+            .map(|member| {
+                String::from_utf8(member.clone())
+                    .map(StoredMember::Text)
+                    .map_err(|_| failed("an event log member is not UTF-8"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         serde_json::to_vec(&Self(
             h.batch_id.clone(),
             h.expected_previous_position,
             h.append_time_utc,
             h.representation_version,
             h.checksum,
-            batch.members().to_vec(),
+            members,
         ))
         .map_err(failed)
     }
     fn decode(bytes: &[u8]) -> Result<SealedBatch, LogError> {
         let Self(id, head, at, version, checksum, members) =
             serde_json::from_slice(bytes).map_err(failed)?;
+        let members = members
+            .into_iter()
+            .map(|member| match member {
+                StoredMember::Text(text) => text.into_bytes(),
+                StoredMember::Bytes(bytes) => bytes,
+            })
+            .collect();
         let batch = SealedBatch::seal(id, head, at, version, members)?;
         if batch.header().checksum != checksum {
             return Err(failed("event log checksum mismatch"));
         }
         Ok(batch)
     }
+}
+
+/// A checksum as the 64 hexadecimal characters its column holds.
+fn checksum_text(checksum: &[u8; 32]) -> String {
+    checksum.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn checksum_of_text(text: &str) -> Result<[u8; 32], LogError> {
+    let bad = || {
+        failed(format!(
+            "the checksum column holds {text:?}, not 64 hex digits"
+        ))
+    };
+    if text.len() != 64 || !text.is_ascii() {
+        return Err(bad());
+    }
+    let mut out = [0u8; 32];
+    for (byte, pair) in out.iter_mut().zip(text.as_bytes().chunks(2)) {
+        let pair = std::str::from_utf8(pair).map_err(|_| bad())?;
+        *byte = u8::from_str_radix(pair, 16).map_err(|_| bad())?;
+    }
+    Ok(out)
 }
 
 impl DoltLog {
@@ -275,15 +326,7 @@ impl DoltLog {
             "b:{}",
             jojobot_domain::request::digest_of(&batch.header().batch_id.0)
         );
-        let bytes = StoredBatch::encode(batch)?;
-        sqlx::query("INSERT INTO event_log (slot, first_position, last_position, payload) VALUES (?, ?, ?, ?)")
-            .bind(&slot)
-            .bind(batch.range().first.0)
-            .bind(batch.range().last.0)
-            .bind(&bytes)
-            .execute(&mut **tx)
-            .await
-            .map_err(failed)?;
+        Self::insert(tx, &slot, batch).await?;
         Ok(Staged {
             log: self.clone(),
             last: batch.range().last.0,
@@ -309,19 +352,30 @@ impl DoltLog {
             "b:{}",
             jojobot_domain::request::digest_of(&batch.header().batch_id.0)
         );
-        let bytes = StoredBatch::encode(batch)?;
-        sqlx::query("INSERT INTO event_log (slot, first_position, last_position, payload) VALUES (?, ?, ?, ?)")
-            .bind(&slot)
-            .bind(batch.range().first.0)
-            .bind(batch.range().last.0)
-            .bind(&bytes)
-            .execute(&mut **tx)
-            .await
-            .map_err(failed)?;
+        Self::insert(tx, &slot, batch).await?;
         Ok(Staged {
             log: self.clone(),
             last: batch.range().last.0,
         })
+    }
+
+    /// The row of one batch: its positions and checksum as columns, and its payload.
+    async fn insert(
+        tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
+        slot: &str,
+        batch: &SealedBatch,
+    ) -> Result<(), LogError> {
+        let bytes = StoredBatch::encode(batch)?;
+        sqlx::query("INSERT INTO event_log (slot, first_position, last_position, checksum, payload) VALUES (?, ?, ?, ?, ?)")
+            .bind(slot)
+            .bind(batch.range().first.0)
+            .bind(batch.range().last.0)
+            .bind(checksum_text(&batch.header().checksum))
+            .bind(&bytes)
+            .execute(&mut **tx)
+            .await
+            .map_err(failed)?;
+        Ok(())
     }
 }
 
@@ -370,6 +424,42 @@ impl DoltLog {
                 Ok(batch)
             })
             .collect()
+    }
+
+    /// **The checksum of the batch that ends at `position`**, from the column beside the
+    /// positions, with no read of the payload. A row written before the column holds NULL, and
+    /// that row is read whole.
+    pub(crate) async fn checksum_ending_at(
+        &self,
+        position: Position,
+    ) -> Result<Option<[u8; 32]>, LogError> {
+        let mut reader = self.reader().await?;
+        let row = sqlx::query(
+            "SELECT checksum FROM event_log WHERE first_position IS NOT NULL AND last_position = ?",
+        )
+        .bind(position.0)
+        .fetch_optional(reader.connection())
+        .await
+        .map_err(failed)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        if let Some(text) = row
+            .try_get::<Option<String>, _>("checksum")
+            .map_err(failed)?
+        {
+            return checksum_of_text(&text).map(Some);
+        }
+        drop(reader);
+        let Some(before) = position.0.checked_sub(1) else {
+            return Ok(None);
+        };
+        Ok(self
+            .read_from(Position(before), 1)
+            .await?
+            .first()
+            .filter(|batch| batch.range().last == position)
+            .map(|batch| batch.header().checksum))
     }
 
     /// Load the single slot, or the newest legacy slot before its replacement.
@@ -483,3 +573,7 @@ fn decode_snapshot(row: &sqlx::mysql::MySqlRow) -> Result<ValidatedSnapshot, Log
 #[cfg(test)]
 #[path = "dolt_log_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "dolt_log_form_tests.rs"]
+mod form_tests;
