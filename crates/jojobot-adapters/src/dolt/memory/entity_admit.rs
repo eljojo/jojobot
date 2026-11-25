@@ -104,18 +104,7 @@ impl DoltMemory {
     pub(super) fn jobless_job(
         actor: &jojobot_domain::actor::Actor,
     ) -> jojobot_domain::log::claims::job::CaptureJob {
-        jojobot_domain::log::claims::job::CaptureJob::new(
-            actor,
-            None,
-            Arc::new(|_, _| {
-                Some(jojobot_domain::log::claims::ClaimSize {
-                    size: 0,
-                    room: usize::MAX,
-                    row: None,
-                })
-            }),
-            None,
-        )
+        jojobot_domain::log::claims::capture_write::jobless_job(actor)
     }
 
     /// **The job of a claim written with no job**: the bot the claim names as its
@@ -126,17 +115,7 @@ impl DoltMemory {
         &self,
         fact: &NewFact,
     ) -> jojobot_domain::log::claims::job::CaptureJob {
-        let app = fact
-            .app_stamp
-            .as_ref()
-            .and_then(|stamp| jojobot_domain::app::AppId::parse(&stamp.app).ok());
-        let actor = match (&fact.written_by_bot, app) {
-            (_, Some(app)) => jojobot_domain::actor::Actor::App(app),
-            (Some(bot), None) => jojobot_domain::actor::Actor::Bot(bot.clone()),
-            (None, None) => {
-                jojobot_domain::actor::Actor::System(crate::claims_capture::BOTLESS_ACTOR.into())
-            }
-        };
+        let actor = jojobot_domain::log::claims::capture_write::jobless_actor(fact);
         let mut job = Self::jobless_job(&actor);
         let pool = self.pool.clone();
         job.run_bots = Arc::new(move |runs| {

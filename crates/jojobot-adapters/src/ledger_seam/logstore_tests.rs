@@ -725,3 +725,220 @@ async fn a_write_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat()
         "the ledger answers the repeat with what the first write landed"
     );
 }
+
+/// A handle over the seam's port and a booted log holding `person:homer`.
+async fn writes_over_a_log_holding_homer() -> (
+    jojobot_domain::log::claims::Writes,
+    Reads,
+    InMemoryLog,
+    EntityId,
+) {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let homer = EntityId("person:homer".into());
+    seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(1))
+        .await
+        .expect("the thing commits");
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    );
+    (writes, reads_of(&seam), log, homer)
+}
+
+/// **`capture` through `Writes` over the seam's port**, with no `Memory` behind the
+/// handle and no job on the call. The claim is decided over the State, committed as
+/// one append and read back through `Reads`.
+#[tokio::test]
+async fn capture_through_the_writes_handle_commits_one_append_and_reads_back() {
+    let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
+
+    let written = writes
+        .capture(NewFact::about(
+            homer.clone(),
+            "likes donuts",
+            jiff::civil::date(2026, 11, 1),
+        ))
+        .await
+        .expect("the capture answers")
+        .written()
+        .expect("nothing blocks it");
+
+    assert_eq!(written.content, "likes donuts");
+    let held = reads.recall(&homer).await.expect("the State reads");
+    assert!(
+        held.iter().any(|fact| fact.id == written.id),
+        "the State serves the claim the write committed: {held:?}"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(
+        batches.len(),
+        3,
+        "the import, the thing and the claim: one batch each"
+    );
+}
+
+/// **A capture of a thing the State does not hold is refused and appends nothing.**
+#[tokio::test]
+async fn capture_through_the_writes_handle_refuses_an_unknown_thing_and_appends_nothing() {
+    let (writes, _reads, log, _homer) = writes_over_a_log_holding_homer().await;
+
+    let refused = writes
+        .capture(NewFact::about(
+            EntityId("person:marge".into()),
+            "likes pearls",
+            jiff::civil::date(2026, 11, 1),
+        ))
+        .await;
+
+    assert!(
+        !matches!(refused, Ok(jojobot_domain::memory::Guarded::Written(_))),
+        "{refused:?}"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 2, "the import and the thing: nothing more");
+}
+
+/// **A group of captures commits as one append, and a continuation finds the
+/// heading staged before it in the same call.**
+#[tokio::test]
+async fn capture_many_through_the_writes_handle_commits_one_append_with_its_continuation() {
+    let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
+    let day = jiff::civil::date(2026, 11, 1);
+    let job = job::within(
+        jojobot_domain::log::claims::capture_write::jobless_job(
+            &jojobot_domain::actor::Actor::Operator,
+        ),
+        writes.capture_many(
+            vec![
+                NewFact::about(homer.clone(), "a heading", day),
+                NewFact::about(homer.clone(), "a continuation", day),
+            ],
+            [(1usize, 0usize)].into_iter().collect(),
+        ),
+    );
+
+    let written = job
+        .await
+        .expect("the group answers")
+        .written()
+        .expect("nothing blocks it");
+
+    assert_eq!(written.len(), 2);
+    assert_eq!(
+        written[1]
+            .fields
+            .get(jojobot_domain::memory::document::CONTINUES),
+        Some(&written[0].id.0),
+        "the second claim continues the first"
+    );
+    let held = reads.recall(&homer).await.expect("the State reads");
+    assert!(written.iter().all(|w| held.iter().any(|f| f.id == w.id)));
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 3, "the group is one batch");
+}
+
+/// **A group with one refused claim commits none of it.**
+#[tokio::test]
+async fn capture_many_through_the_writes_handle_commits_nothing_when_one_is_refused() {
+    let (writes, _reads, log, homer) = writes_over_a_log_holding_homer().await;
+    let day = jiff::civil::date(2026, 11, 1);
+    let outcome = job::within(
+        jojobot_domain::log::claims::capture_write::jobless_job(
+            &jojobot_domain::actor::Actor::Operator,
+        ),
+        writes.capture_many(
+            vec![
+                NewFact::about(homer.clone(), "a claim", day),
+                NewFact::about(EntityId("person:marge".into()), "a stranger", day),
+            ],
+            Default::default(),
+        ),
+    )
+    .await;
+
+    assert!(
+        !matches!(outcome, Ok(jojobot_domain::memory::Guarded::Written(_))),
+        "{outcome:?}"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 2, "the import and the thing: nothing more");
+}
+
+/// **A capture that carries an id spends it in the batch of the claim**: the ledger
+/// holds the id under the bot's key with the address the claim landed under, and a
+/// second capture under the same id is a conflict that appends nothing.
+#[tokio::test]
+async fn capture_spends_the_id_of_its_call_in_the_batch_of_the_claim() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+    use jojobot_domain::request;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    seam.submit(vec![], creating(&seam, "bot:homer", "badge-b"), at(1))
+        .await
+        .expect("the bot commits");
+    seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(2))
+        .await
+        .expect("the thing commits");
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    );
+    let homer = EntityId("person:homer".into());
+    let day = jiff::civil::date(2026, 11, 1);
+
+    let scope = a_call("alpha");
+    let written = request::within(
+        scope.clone(),
+        request::armed(async {
+            writes
+                .capture(NewFact::about(homer.clone(), "likes donuts", day))
+                .await
+        }),
+    )
+    .await
+    .expect("the capture answers")
+    .written()
+    .expect("nothing blocks it");
+
+    assert!(scope.was_spent(), "the call's id is spent");
+    let held = seam.read(|ledger| {
+        ledger
+            .lookup(
+                &ObjectId("badge-b".into()),
+                &jojobot_domain::log::RequestId("alpha".into()),
+                jiff::Timestamp::now(),
+            )
+            .map(|commit| commit.landed.clone())
+    });
+    assert_eq!(
+        held,
+        Some(format!(r#"{{"address":"{}"}}"#, written.address())),
+        "the ledger holds the address the claim landed under"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 4, "the claim and its receipt are one batch");
+
+    let again = request::within(
+        a_call("alpha"),
+        request::armed(async {
+            writes
+                .capture(NewFact::about(homer.clone(), "likes pearls", day))
+                .await
+        }),
+    )
+    .await;
+    assert!(
+        matches!(again, Err(MemoryError::Conflict)),
+        "a second capture under a spent id is a conflict: {again:?}"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 4, "the refused capture appended nothing");
+}

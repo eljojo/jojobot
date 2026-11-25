@@ -15,9 +15,10 @@ use std::sync::Arc;
 
 use jiff::civil::Date;
 
+use super::capture_write::{Lent, StateView, admit_fact, jobless_actor, jobless_job};
 use super::entity_write::{EntityRefusal, ProseRequest, prepare_set_prose};
 use super::import::live;
-use super::{State, WritePort, job};
+use super::{Declined, State, WritePort, job};
 use crate::clock::Clock;
 use crate::memory::{
     self as memory, Archived, Entity, EntityId, EntityPatch, Fact, FactAddress, FactPatch, Guarded,
@@ -39,24 +40,47 @@ pub struct Writes {
 struct LogPath {
     port: Arc<dyn WritePort>,
     clock: Clock,
+    /// Which bot each run belongs to, for a capture that carries no job.
+    // TEMPORARY(9.3.7): sessions reach the log then, and the door reads the State.
+    run_bots: Option<Arc<job::RunBotsMeasure>>,
 }
 
 impl LogPath {
     /// Run `read` over the State the log holds, or say the State cannot answer.
     fn read<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
-        let mut read = Some(read);
-        let mut out = None;
-        let answered = self.port.lend(&mut |state| {
-            if let Some(read) = read.take() {
-                out = Some(read(state));
-            }
-        });
-        match (answered, out) {
-            (true, Some(out)) => Ok(out),
-            _ => Err(MemoryError::Store(
-                "the claims State cannot answer: it is behind the log or not yet filled".into(),
-            )),
+        Lent(self.port.as_ref()).view(read)
+    }
+
+    /// **The kinds the State holds**; a State no reconcile has filled with kinds is
+    /// judged by the kinds this process loaded, which an empty set refuses.
+    fn kinds(&self) -> Result<memory::kinds::KindSet, MemoryError> {
+        let kinds = self.read(|state| state.declared_kinds())?;
+        Ok(if kinds.is_empty() {
+            memory::kinds::KindSet::new(
+                memory::kinds::all()
+                    .into_iter()
+                    .map(|token| {
+                        let origin = if memory::kinds::SHIPPED.contains(&token.as_str()) {
+                            types::Origin::Shipped
+                        } else {
+                            types::Origin::Declared
+                        };
+                        (token, origin)
+                    })
+                    .collect(),
+            )
+        } else {
+            memory::kinds::KindSet::new(kinds)
+        })
+    }
+
+    /// **The job a capture that carries none is decided under.**
+    fn jobless_for(&self, fact: &NewFact) -> job::CaptureJob {
+        let mut job = jobless_job(&jobless_actor(fact));
+        if let Some(run_bots) = &self.run_bots {
+            job.run_bots = Arc::clone(run_bots);
         }
+        job
     }
 }
 
@@ -76,14 +100,32 @@ impl Writes {
     pub fn over_log(port: Arc<dyn WritePort>, clock: Clock) -> Writes {
         Writes {
             submit: None,
-            log: Some(LogPath { port, clock }),
+            log: Some(LogPath {
+                port,
+                clock,
+                run_bots: None,
+            }),
         }
     }
 
     /// This handle with the log a moved verb commits to. A verb that has not moved
     /// still goes to the `Memory` port the handle was made over.
     pub fn through(mut self, port: Arc<dyn WritePort>, clock: Clock) -> Writes {
-        self.log = Some(LogPath { port, clock });
+        self.log = Some(LogPath {
+            port,
+            clock,
+            run_bots: None,
+        });
+        self
+    }
+
+    /// **Tell the log path which bot each run belongs to**, for a capture that
+    /// carries no job: a lookup that fails refuses the write (rule 130).
+    // TEMPORARY(9.3.7): sessions reach the log then, and the door reads the State.
+    pub fn with_run_bots(mut self, run_bots: Arc<job::RunBotsMeasure>) -> Writes {
+        if let Some(log) = &mut self.log {
+            log.run_bots = Some(run_bots);
+        }
         self
     }
 
@@ -188,27 +230,7 @@ impl Writes {
             return self.memory()?.set_prose(entity, prose, session).await;
         };
         log.port.settle().await?;
-        // The kinds the State holds; a State no reconcile has filled with kinds is
-        // judged by the kinds this process loaded, which an empty set refuses.
-        let kinds = log.read(|state| state.declared_kinds())?;
-        let kinds = if kinds.is_empty() {
-            memory::kinds::KindSet::new(
-                memory::kinds::all()
-                    .into_iter()
-                    .map(|token| {
-                        let origin = if memory::kinds::SHIPPED.contains(&token.as_str()) {
-                            types::Origin::Shipped
-                        } else {
-                            types::Origin::Declared
-                        };
-                        (token, origin)
-                    })
-                    .collect(),
-            )
-        } else {
-            memory::kinds::KindSet::new(kinds)
-        };
-        memory::validate_write_subject_in(&kinds, entity)?;
+        memory::validate_write_subject_in(&log.kinds()?, entity)?;
         let request = ProseRequest {
             handle: entity.to_string(),
             prose: prose.to_string(),
@@ -249,16 +271,134 @@ impl Writes {
 
     // ── claims ────────────────────────────────────────────────────────────
 
+    /// **A claim captured, decided over the claims State and committed as one append
+    /// through the log port.** A call that carries no job is decided under the job of
+    /// its claim.
+    // TEMPORARY(9.3.5): the role-claim notes and the request receipt of the store's
+    // capture still take a SQL transaction; they join this batch when the receipt moves.
     pub async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-        self.memory()?.capture(fact).await
+        let Some(log) = &self.log else {
+            return self.memory()?.capture(fact).await;
+        };
+        // Boxed: the decision's future is large, and every caller of the verb holds it.
+        Box::pin(async move {
+            memory::owned::refuse_overlay_keys(fact.fields.keys())?;
+            log.port.settle().await?;
+            memory::validate_new_fact_in(&log.kinds()?, &fact)?;
+            let job = job::current().unwrap_or_else(|| log.jobless_for(&fact));
+            let at = log.clock.now();
+            let admitted = match admit_fact(&Lent(log.port.as_ref()), &fact, &job, at).await? {
+                Ok(admitted) => admitted,
+                Err(Declined::Blocked {
+                    attempted,
+                    candidates,
+                }) => {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+                Err(Declined::Refused(error)) => return Err(error),
+            };
+            // The id of the call is spent in the batch of the write, once the write is
+            // decided: a refusal or a block before this point leaves the id unspent.
+            let address = log.read(|state| {
+                admitted
+                    .events
+                    .iter()
+                    .find_map(|event| match &event.payload {
+                        super::ClaimEvent::RecordCreated { claim, .. } => state
+                            .handle(&claim.home)
+                            .map(|home| format!("{home}#{}", claim.label)),
+                        _ => None,
+                    })
+            })?;
+            let receipt = crate::request::take().map(|reservation| {
+                let landed = address
+                    .as_deref()
+                    .map_or_else(|| "null".to_string(), crate::request::json_text);
+                (reservation, format!("{{\"address\":{landed}}}"))
+            });
+            log.port
+                .submit(receipt, Vec::new(), admitted.events, at)
+                .await?;
+            log.read(|state| state.fact(&admitted.record))?
+                .map(Guarded::Written)
+                .ok_or_else(|| MemoryError::Store("an admitted capture is not held".into()))
+        })
+        .await
     }
 
+    /// **A group of claims captured in one append.** Each is decided over the State
+    /// with the events of the claims before it applied, so a continuation finds its
+    /// heading and a size rule sees the claims already staged; a refusal or a block of
+    /// any one commits none.
     pub async fn capture_many(
         &self,
         facts: Vec<NewFact>,
         continuation_of: std::collections::BTreeMap<usize, usize>,
     ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
-        self.memory()?.capture_many(facts, continuation_of).await
+        let Some(log) = &self.log else {
+            return self.memory()?.capture_many(facts, continuation_of).await;
+        };
+        for fact in &facts {
+            memory::owned::refuse_overlay_keys(fact.fields.keys())?;
+        }
+        let job = job::current()
+            .ok_or_else(|| MemoryError::Store("a capture group has no admission job".into()))?;
+        log.port.settle().await?;
+        let kinds = log.kinds()?;
+        let at = log.clock.now();
+        let mut working = log.read(Clone::clone)?;
+        let mut written: Vec<Fact> = Vec::with_capacity(facts.len());
+        let mut events = Vec::new();
+        for (index, mut fact) in facts.into_iter().enumerate() {
+            if let Some(heading) = continuation_of.get(&index) {
+                let heading = written.get(*heading).ok_or_else(|| {
+                    MemoryError::InvalidFact("a continuation must follow its heading".into())
+                })?;
+                fact.fields.insert(
+                    memory::document::CONTINUES.to_string(),
+                    heading.id.0.clone(),
+                );
+            }
+            memory::validate_new_fact_in(&kinds, &fact)?;
+            let admitted = match Box::pin(admit_fact(&working, &fact, &job, at)).await? {
+                Ok(admitted) => admitted,
+                Err(Declined::Blocked {
+                    attempted,
+                    candidates,
+                }) => {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+                Err(Declined::Refused(error)) => return Err(error),
+            };
+            for event in &admitted.events {
+                let _ = working.apply(event);
+            }
+            let stored = working
+                .fact(&admitted.record)
+                .ok_or_else(|| MemoryError::Store("an admitted capture is not held".into()))?;
+            written.push(stored);
+            events.extend(admitted.events);
+        }
+        if !events.is_empty() {
+            let receipt = crate::request::take().map(|reservation| {
+                let addresses: Vec<String> = written
+                    .iter()
+                    .map(|fact| crate::request::json_text(&fact.address().to_string()))
+                    .collect();
+                (
+                    reservation,
+                    format!("{{\"addresses\":[{}]}}", addresses.join(",")),
+                )
+            });
+            log.port.submit(receipt, Vec::new(), events, at).await?;
+        }
+        Ok(Guarded::Written(written))
     }
 
     pub async fn capture_companion(&self, claim: NewFact) -> Result<Guarded<Fact>, MemoryError> {

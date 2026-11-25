@@ -545,7 +545,7 @@ async fn a_write_made_in_a_bots_run_is_filed_under_the_bot() {
         &writer,
         memory,
         fact,
-        Actor::System(super::BOTLESS_ACTOR.into()),
+        Actor::System(jojobot_domain::log::claims::capture_write::BOTLESS_ACTOR.into()),
     )
     .await;
     assert_eq!(

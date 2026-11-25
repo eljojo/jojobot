@@ -1953,6 +1953,7 @@ impl State {
     }
 }
 
+pub mod capture_write;
 pub mod emit;
 pub mod entity_change;
 pub mod entity_write;
