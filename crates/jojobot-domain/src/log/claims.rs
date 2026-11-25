@@ -1959,6 +1959,7 @@ impl State {
     }
 }
 
+mod after_append;
 pub mod capture_write;
 pub mod emit;
 pub mod entity_change;
@@ -1978,6 +1979,7 @@ mod reads;
 mod reads_handle;
 mod writes_handle;
 mod writes_port;
+pub use after_append::{AfterAppend, Landed, touched_by};
 pub use reads_handle::{LeaseGate, ReadGate, Reads};
 pub use writes_handle::{Serial, Writes};
 pub use writes_port::WritePort;
