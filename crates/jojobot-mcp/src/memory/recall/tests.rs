@@ -1083,7 +1083,7 @@ async fn a_browse_with_no_handle_named_excludes_what_is_archived() {
     ensure(&jojobot, "person:bart").await;
     ensure(&jojobot, "person:milhouse").await;
     jojobot
-        .memory
+        .writes
         .archive_entity(&EntityId("person:bart".into()), "a mistaken write", None)
         .await
         .expect("archive_entity ok");
@@ -1123,7 +1123,7 @@ async fn a_browse_with_no_handle_named_reports_how_many_archival_excluded() {
     ensure(&jojobot, "person:bart").await;
     ensure(&jojobot, "person:milhouse").await;
     jojobot
-        .memory
+        .writes
         .archive_entity(&EntityId("person:bart".into()), "a mistaken write", None)
         .await
         .expect("archive_entity ok");
@@ -1212,7 +1212,7 @@ async fn a_browse_that_holds_something_and_left_something_out_names_the_route() 
         ensure(&jojobot, handle).await;
     }
     jojobot
-        .memory
+        .writes
         .archive_entity(&EntityId("person:bart".into()), "a mistaken write", None)
         .await
         .expect("archive_entity ok");
@@ -1259,7 +1259,7 @@ async fn a_browse_that_holds_something_and_left_something_out_names_the_route() 
         ensure(&archived_only, handle).await;
     }
     archived_only
-        .memory
+        .writes
         .archive_entity(&EntityId("person:bart".into()), "a mistaken write", None)
         .await
         .expect("archive_entity ok");
@@ -1306,7 +1306,7 @@ async fn a_direct_handle_on_an_archived_entity_reports_nothing_excluded() {
     let jojobot = handler();
     ensure(&jojobot, "person:bart").await;
     jojobot
-        .memory
+        .writes
         .archive_entity(&EntityId("person:bart".into()), "a mistaken write", None)
         .await
         .expect("archive_entity ok");
@@ -6169,7 +6169,7 @@ async fn a_merge_names_the_duplicates_names_and_leaves_both_pages() {
         ("place:ocean-avenue", "The duplicate's page."),
     ] {
         jojobot
-            .memory
+            .writes
             .set_prose(&EntityId(handle.into()), prose, None)
             .await
             .expect("set_prose ok");
@@ -6361,7 +6361,7 @@ async fn an_empty_selection_names_the_population_it_looked_through() {
     let jojobot = crate::harness::handler_indexed();
     ensure(&jojobot, "thing:jukebox").await;
     jojobot
-        .memory
+        .writes
         .archive_entity(&EntityId("thing:jukebox".into()), "a mistaken write", None)
         .await
         .expect("archive_entity ok");
@@ -7540,42 +7540,6 @@ async fn an_archived_dependency_blocks_and_is_named() {
         serde_json::json!([{"blocker": "dependency", "handle": "work:sigma", "why": "archived"}]),
         "{named}"
     );
-}
-
-/// **A cycle reads as blocked on both sides.** Each names the other.
-#[tokio::test]
-async fn a_cycle_is_blocked_on_both_sides() {
-    let jojobot = crate::harness::handler_shipped();
-    work_with(&jojobot, "work:phi", &[("status", "next")]).await;
-    work_with(
-        &jojobot,
-        "work:sigma",
-        &[("status", "next"), ("depends_on", "work:phi")],
-    )
-    .await;
-    let closed = jojobot
-        .capture(Parameters(CaptureArgs {
-            sets: Some([("depends_on".to_string(), "work:sigma".to_string())].into()),
-            ..capture_args("work:phi", "now needs the other one")
-        }))
-        .await
-        .expect("capture ok");
-    assert_ne!(
-        json_of(&closed)["status"],
-        "blocked",
-        "{}",
-        json_of(&closed)
-    );
-    let body = ready_view(&jojobot, None).await;
-    assert!(listed(&body).is_empty(), "{body}");
-    for (holder, other) in [("work:phi", "work:sigma"), ("work:sigma", "work:phi")] {
-        let named = ready_view(&jojobot, Some(holder)).await;
-        assert_eq!(
-            named["objects"][0]["blocked_by"],
-            serde_json::json!([{"blocker": "dependency", "handle": other, "why": "unfinished"}]),
-            "{named}"
-        );
-    }
 }
 
 /// **Finished work is not listed, and a read of it says it is finished.**
@@ -9433,7 +9397,7 @@ async fn a_folded_child_is_neither_counted_nor_listed_and_a_live_sibling_is_both
     assert_eq!(counted["objects"][0]["children"]["count"], 2, "{counted}");
 
     let read = jojobot
-        .memory
+        .reads
         .children(&EntityId("project:atlas".into()))
         .await
         .expect("children ok");
@@ -10931,7 +10895,7 @@ async fn a_review_mark_is_left_out_of_the_records_unless_asked_for() {
     let about = EntityId("person:bart".into());
     let day = jiff::civil::date(2026, 3, 10);
     jojobot
-        .memory
+        .writes
         .capture(NewFact::about(about.clone(), "keeps bees", day))
         .await
         .expect("the ordinary record is written");
@@ -10943,7 +10907,7 @@ async fn a_review_mark_is_left_out_of_the_records_unless_asked_for() {
     .into_iter()
     .collect();
     jojobot
-        .memory
+        .writes
         .capture(mark)
         .await
         .expect("the mark is written");

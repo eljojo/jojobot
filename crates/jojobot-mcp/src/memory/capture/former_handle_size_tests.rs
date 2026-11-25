@@ -36,7 +36,7 @@ async fn a_claim_through_a_former_handle_is_measured_before_capture() {
     );
     assert_ne!(small["status"], "blocked", "{small}");
     let current = EntityId("person:beta".into());
-    let before = jojobot.memory.recall(&current).await.expect("claims read");
+    let before = jojobot.reads.recall(&current).await.expect("claims read");
     assert!(
         before
             .iter()
@@ -64,7 +64,7 @@ async fn a_claim_through_a_former_handle_is_measured_before_capture() {
         );
         assert_eq!(refused["what_is_over"], "the claim", "{subject}: {refused}");
     }
-    let after = jojobot.memory.recall(&current).await.expect("claims read");
+    let after = jojobot.reads.recall(&current).await.expect("claims read");
     assert_eq!(after, before, "neither oversized capture wrote a record");
 }
 
@@ -150,7 +150,7 @@ async fn a_claim_is_measured_from_the_state_as_the_store_measures_it() {
     ensure(&jojobot, "person:alpha").await;
     let id = EntityId("person:alpha".into());
     let entity = jojobot
-        .memory
+        .reads
         .scan_entity(&id)
         .await
         .expect("the thing is read")

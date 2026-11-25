@@ -641,7 +641,7 @@ async fn search_lean_part4_keeps_news_about_a_hits_parent_and_subject() {
     )
     .await;
     let doc = jojobot
-        .memory
+        .reads
         .scan_entity(&EntityId::person("person:alpha"))
         .await
         .unwrap()
@@ -714,7 +714,7 @@ async fn search_lean_part4_keeps_news_about_an_entity_hits_parent() {
     finished(&jojobot, read, Some(&sid)).await;
     ensure(&jojobot, "person:alpha").await;
     let mut entity = jojobot
-        .memory
+        .reads
         .scan_entity(&EntityId::person("person:alpha"))
         .await
         .unwrap()

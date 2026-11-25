@@ -1286,7 +1286,7 @@ mod tests {
         );
 
         jojobot
-            .memory
+            .writes
             .set_prose(
                 &EntityId::person("person:homer"),
                 "A page about Homer.",
@@ -1317,7 +1317,7 @@ mod tests {
             let (healthy, blind) = healthy_and_failing_at(at, fault);
             ensure(&healthy, "work:alpha").await;
             healthy
-                .memory
+                .writes
                 .add_entity(NewEntity {
                     parent: Some(EntityId::person("work:alpha")),
                     ..NewEntity::new(EntityId::person("work:omega"), "omega", "fixture")
@@ -1416,7 +1416,7 @@ mod tests {
         assert_eq!(version(&jojobot, "list:checklist").await, list);
 
         jojobot
-            .memory
+            .writes
             .rename_entity(
                 &EntityId::person("thing:alpha"),
                 &EntityId::person("thing:beta"),
@@ -1550,7 +1550,7 @@ mod tests {
         assert_eq!(version().await, before, "an unrelated write moves nothing");
 
         jojobot
-            .memory
+            .writes
             .retract(
                 &FactAddress::parse(&source).expect("an address"),
                 Some("never true"),
@@ -1585,7 +1585,7 @@ mod tests {
         let before = version().await;
 
         jojobot
-            .memory
+            .writes
             .add_entity(NewEntity {
                 parent: Some(EntityId::person("project:atlas")),
                 ..NewEntity::new(EntityId::person("work:sigma"), "sigma", "fixture")
@@ -1596,7 +1596,7 @@ mod tests {
         assert_ne!(with_child, before, "a child added to the parent");
 
         jojobot
-            .memory
+            .writes
             .archive_entity(&EntityId::person("work:sigma"), "done with it", None)
             .await
             .expect("the child is archived");
@@ -1628,7 +1628,7 @@ mod tests {
             ("list:errands", "work:alpha"),
         ] {
             jojobot
-                .memory
+                .writes
                 .add_entity(NewEntity {
                     parent: Some(EntityId::person(parent)),
                     ..NewEntity::new(EntityId::person(handle), handle, "fixture")
@@ -1696,7 +1696,7 @@ mod tests {
         ensure(&jojobot, "work:alpha").await;
         ensure(&jojobot, "work:beta").await;
         jojobot
-            .memory
+            .writes
             .add_entity(NewEntity {
                 parent: Some(EntityId::person("work:alpha")),
                 ..NewEntity::new(EntityId::person("list:errands"), "Errands", "fixture")
@@ -1769,7 +1769,7 @@ mod tests {
         ensure(&jojobot, "work:alpha").await;
         ensure(&jojobot, "work:beta").await;
         jojobot
-            .memory
+            .writes
             .add_entity(NewEntity {
                 parent: Some(EntityId::person("work:alpha")),
                 ..NewEntity::new(EntityId::person("list:errands"), "Errands", "fixture")
@@ -1876,7 +1876,7 @@ mod tests {
     async fn errands_over(jojobot: &Jojobot, works: &[&str], leave: bool) -> Vec<String> {
         ensure(jojobot, "work:alpha").await;
         jojobot
-            .memory
+            .writes
             .add_entity(NewEntity {
                 parent: Some(EntityId::person("work:alpha")),
                 ..NewEntity::new(EntityId::person("list:errands"), "Errands", "fixture")

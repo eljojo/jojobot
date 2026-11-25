@@ -759,7 +759,7 @@ pub(crate) async fn a_claimed_role(jojobot: &Jojobot) -> String {
     );
     assert_eq!(booted["session"]["claim"]["status"], "taken", "{booted}");
     jojobot
-        .memory
+        .reads
         .recall(&EntityId("role:dev-dispatch".into()))
         .await
         .expect("recall ok")

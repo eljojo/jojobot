@@ -26,7 +26,7 @@ async fn room() -> Jojobot {
     crate::seed::ensure_default_identity(&handler.writes, &handler.reads, &handler.mailboxes).await;
     assert!(
         handler
-            .memory
+            .reads
             .list_entities(Some(EntityKind::BOT))
             .await
             .expect("bots")
@@ -181,21 +181,21 @@ async fn room_harness_seed_keeps_the_scenario_author_and_opens_no_harness_run() 
         })),
     ]).await.expect("furnished");
     let facts = handler
-        .memory
+        .reads
         .recall(&EntityId("person:milhouse".into()))
         .await
         .expect("facts");
     assert_eq!(facts.len(), 1);
     assert_eq!(
         handler
-            .memory
+            .reads
             .fields(&EntityId("person:milhouse".into()))
             .await
             .expect("fields")["colour"],
         "blue"
     );
     let history = handler
-        .memory
+        .reads
         .claim_history(&facts[0].address())
         .await
         .expect("history");
@@ -263,7 +263,7 @@ async fn room_harness_seed_obeys_the_write_guard_for_engine_owned_keys() {
         .await
         .expect("the copied stamp is dropped, as on a served capture");
     let facts = handler
-        .memory
+        .reads
         .recall(&EntityId("person:milhouse".into()))
         .await
         .unwrap();
@@ -275,7 +275,7 @@ async fn room_harness_seed_obeys_the_write_guard_for_engine_owned_keys() {
     assert!(!facts[0].fields.contains_key("defragged_at"));
     assert!(
         !handler
-            .memory
+            .reads
             .fields(&EntityId("person:milhouse".into()))
             .await
             .unwrap()
@@ -293,7 +293,7 @@ async fn room_harness_seed_obeys_the_write_guard_for_engine_owned_keys() {
         .await
         .expect("ordinary setting accepted");
     let fields = handler
-        .memory
+        .reads
         .fields(&EntityId("person:milhouse".into()))
         .await
         .unwrap();
@@ -371,12 +371,8 @@ async fn room_harness_creation_keeps_the_served_first_claim_writer() {
     .unwrap();
     assert_ne!(created["status"], "blocked", "{created}");
     let thread = EntityId("thread:alpha".into());
-    let claim = handler.memory.recall(&thread).await.unwrap().remove(0);
-    let history = handler
-        .memory
-        .claim_history(&claim.address())
-        .await
-        .unwrap();
+    let claim = handler.reads.recall(&thread).await.unwrap().remove(0);
+    let history = handler.reads.claim_history(&claim.address()).await.unwrap();
     assert!(history[0].session.is_some());
     assert_eq!(
         history[0].bot, None,
@@ -505,7 +501,7 @@ async fn room_harness_refuses_a_session_and_every_verb_that_is_not_an_observatio
     let grader = Harness::new(handler.clone());
     let things = || async {
         handler
-            .memory
+            .reads
             .list_entities(None)
             .await
             .expect("things")

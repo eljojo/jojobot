@@ -142,7 +142,7 @@ async fn what_a_left_out_line_says_to_ask_names_arguments_recall_has() {
     .await;
     let address = crate::memory::testing::address_of(&receipt);
     jojobot
-        .memory
+        .writes
         .set_prose(
             &jojobot_domain::memory::EntityId("person:homer".into()),
             "the held page",

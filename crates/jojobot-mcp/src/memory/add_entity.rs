@@ -2252,7 +2252,7 @@ mod tests {
             .await;
         assert!(refused.is_err(), "the failed read refuses the call");
         let made = healthy
-            .memory
+            .reads
             .list_entities(None)
             .await
             .expect("the store lists")

@@ -120,7 +120,34 @@ pub(crate) fn handler_reaching() -> Jojobot {
     )
 }
 
+/// **The served stack's way of holding a thing, booted where a case has no runtime to
+/// wait on**: `Writes` and `Reads` over one seam over an in-memory log, booted on a
+/// thread of its own so a constructor stays a plain function. Nothing in the boot waits
+/// on anything but the log in memory.
+fn served(
+    supplied: &jojobot_domain::memory::owned::Provisions,
+) -> jojobot_adapters::testing::log_harness::LogHarness {
+    use jojobot_adapters::testing::log_harness::LogHarness;
+    let shipped: Vec<_> = jojobot_domain::memory::kinds::shipped_declarations()
+        .into_iter()
+        .chain(crate::seed::shipped_types())
+        .collect();
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("a runtime for the boot")
+                    .block_on(LogHarness::boot(supplied, &shipped))
+            })
+            .join()
+            .expect("the boot of the served stack does not panic")
+    })
+}
+
 pub(crate) fn handler() -> Jojobot {
+    let served = served(&jojobot_domain::memory::owned::Provisions::default());
     Jojobot::new(
         Arc::new(plain_store()),
         Arc::new(SpySearch::default()),
@@ -129,6 +156,8 @@ pub(crate) fn handler() -> Jojobot {
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
+    .with_reads(served.reads)
+    .with_writes(served.writes)
 }
 
 /// **A handler over a store that declares no keys for the shipped kinds** — the
@@ -189,7 +218,10 @@ pub(crate) fn handler_over_mentions(memory: Arc<dyn Memory>) -> Jojobot {
 /// `shows` key nobody meant to ship, would still pass every case built on
 /// [`handler`]. This is the one seam that can go red on the data.
 pub(crate) fn handler_shipped() -> Jojobot {
+    let served = served(&crate::provisions());
     shipped_over(InMemoryMemory::seeded())
+        .with_reads(served.reads)
+        .with_writes(served.writes)
 }
 
 /// **[`handler_shipped`] over a store from before own fields stayed on their

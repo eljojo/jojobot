@@ -946,7 +946,7 @@ async fn a_move_behind_a_chunk_whose_heading_is_gone_is_refused_and_writes_nothi
         .expect("an address")
         .to_string();
     jojobot
-        .memory
+        .writes
         .update_fact(
             &FactAddress::parse(&big_head).expect("an address"),
             FactPatch {
@@ -1193,7 +1193,7 @@ async fn another_session_may_move_a_testimony_section_but_not_rewrite_it() {
 async fn hit_on(jojobot: &Jojobot, thing: &str, first_line: &str) -> Hit {
     let id = EntityId(thing.into());
     let fact = jojobot
-        .memory
+        .reads
         .recall(&id)
         .await
         .expect("the thing is there")
@@ -1201,7 +1201,7 @@ async fn hit_on(jojobot: &Jojobot, thing: &str, first_line: &str) -> Hit {
         .find(|fact| fact.content == first_line)
         .unwrap_or_else(|| panic!("no record {first_line} on {thing}"));
     let entity = jojobot
-        .memory
+        .reads
         .list_entities(None)
         .await
         .expect("entities")
@@ -1885,7 +1885,7 @@ async fn an_unmarked_record_derived_from_a_version_is_never_taken_for_its_restor
     )
     .await;
     let facts = jojobot
-        .memory
+        .reads
         .recall(&EntityId("document:homer".into()))
         .await
         .expect("recall ok");

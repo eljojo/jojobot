@@ -25,7 +25,7 @@ async fn a_record_filed_under_a_run_with_no_session_row_names_the_bot_that_filed
         .expect("the thread is added");
     let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
     let unattributed = jojobot
-        .memory
+        .writes
         .capture(NewFact::about(
             thread.clone(),
             "a record nobody owns",
@@ -45,7 +45,7 @@ async fn a_record_filed_under_a_run_with_no_session_row_names_the_bot_that_filed
     );
 
     jojobot
-        .memory
+        .writes
         .capture(NewFact {
             written_by_bot: Some(EntityId("bot:gamma".into())),
             session: Some("no-such-run".to_string()),
@@ -100,7 +100,7 @@ async fn a_record_filed_under_the_run_of_a_folded_bot_names_its_survivor() {
         .expect("a run is seeded");
     let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
     jojobot
-        .memory
+        .writes
         .capture(NewFact {
             session: Some(run.id.as_str().to_string()),
             ..NewFact::about(thread.clone(), "a record gamma's run filed", today)
@@ -116,7 +116,7 @@ async fn a_record_filed_under_the_run_of_a_folded_bot_names_its_survivor() {
     );
 
     jojobot
-        .memory
+        .writes
         .merge(
             &EntityId("bot:gamma".into()),
             &EntityId("bot:omega".into()),

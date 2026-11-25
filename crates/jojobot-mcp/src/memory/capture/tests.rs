@@ -82,7 +82,7 @@ async fn read_keys_written_back_tick_account() {
         "subject":"list:packing", "content":"done it", "tick":{"entry":address_of(&entry), "act":"done"}, "sid":TEST_SID
     })).expect("tick arguments")).await;
     let facts = jojobot
-        .memory
+        .reads
         .recall(&EntityId("list:packing".into()))
         .await
         .expect("claims");
@@ -104,7 +104,7 @@ async fn read_keys_written_back_tick_account() {
         "{copied}"
     );
     let facts = jojobot
-        .memory
+        .reads
         .recall(&EntityId("list:packing".into()))
         .await
         .expect("claims");
@@ -149,7 +149,7 @@ async fn read_keys_written_back_account_bookkeeping() {
     .await;
     assert_eq!(copied["dropped_keys"], serde_json::json!(keys), "{copied}");
     let held = jojobot
-        .memory
+        .reads
         .recall(&EntityId("thing:kettle".into()))
         .await
         .expect("claims");
@@ -231,7 +231,7 @@ async fn read_keys_written_back_other_write_doors() {
     );
     assert!(
         jojobot
-            .memory
+            .reads
             .recall(&EntityId("list:packing".into()))
             .await
             .expect("entries")
@@ -257,7 +257,7 @@ async fn read_keys_written_back_other_write_doors() {
     );
     assert!(
         jojobot
-            .memory
+            .reads
             .recall(&EntityId("list:packing".into()))
             .await
             .expect("entries")
@@ -297,7 +297,7 @@ async fn read_keys_written_back_other_write_doors() {
         "{edited}"
     );
     let read = jojobot
-        .memory
+        .reads
         .recall(&EntityId("list:packing".into()))
         .await
         .expect("entries");
@@ -316,7 +316,7 @@ async fn read_keys_written_back_preserves_setting_reuse() {
         let mut sets = serde_json::json!({"colour": "blue"});
         if copied {
             let facts = jojobot
-                .memory
+                .reads
                 .recall(&EntityId("thing:kettle".into()))
                 .await
                 .expect("settings read");
@@ -335,7 +335,7 @@ async fn read_keys_written_back_preserves_setting_reuse() {
         );
         assert_ne!(answer["status"], "blocked", "{answer}");
         let facts = jojobot
-            .memory
+            .reads
             .recall(&EntityId("thing:kettle".into()))
             .await
             .expect("settings read");
@@ -3832,7 +3832,7 @@ async fn a_capture_starring_a_rule_into_full_seats_is_refused_naming_the_seated(
         let receipt = capture_ok(
             &jojobot,
             CaptureArgs {
-                sets: Some(
+                fields: Some(
                     [("starred".to_string(), "true".to_string())]
                         .into_iter()
                         .collect(),
@@ -3857,7 +3857,7 @@ async fn a_capture_starring_a_rule_into_full_seats_is_refused_naming_the_seated(
     let sixth = json_of(
         &jojobot
             .capture(Parameters(CaptureArgs {
-                sets: Some(
+                fields: Some(
                     [("starred".to_string(), "true".to_string())]
                         .into_iter()
                         .collect(),

@@ -500,7 +500,7 @@ pub(crate) fn superseding_handler() -> (Jojobot, Arc<SupersedingMailboxes>) {
 /// to repair. The surface cannot produce this state, which is the point.
 pub(crate) async fn broken_bot(jojobot: &Jojobot, slug: &str) {
     jojobot
-        .memory
+        .writes
         .add_entity(NewEntity {
             session: None,
             id: EntityId::new(EntityKind::BOT, slug),

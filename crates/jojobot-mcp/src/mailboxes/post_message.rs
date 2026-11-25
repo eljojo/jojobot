@@ -178,7 +178,7 @@ impl Jojobot {
         // "is this actually somebody's name or alias" question asks the same
         // directory the screen just read rather than a second lookup.
         let bots = self
-            .memory
+            .reads
             .list_entities(Some(EntityKind::BOT))
             .await
             .unwrap_or_default();

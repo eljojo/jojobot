@@ -1440,7 +1440,7 @@ mod tests {
         broken_bot(&jojobot, "delta").await;
         let survivor = EntityId("bot:gamma".into());
         jojobot
-            .memory
+            .writes
             .merge(
                 &EntityId("bot:otto".into()),
                 &survivor,
@@ -1772,7 +1772,7 @@ mod tests {
         make_bot(&jojobot, "gamma").await;
 
         jojobot
-            .memory
+            .writes
             .rename_entity(
                 &EntityId("bot:gamma".into()),
                 &EntityId("bot:sigma".into()),
@@ -1827,7 +1827,7 @@ mod tests {
             .expect("post ok");
 
         jojobot
-            .memory
+            .writes
             .rename_entity(
                 &EntityId("bot:gamma".into()),
                 &EntityId("bot:sigma".into()),
@@ -1902,7 +1902,7 @@ mod tests {
         // The incomplete rename: bypasses the mailbox world entirely, the
         // same way the other two cases in this cluster do.
         jojobot
-            .memory
+            .writes
             .rename_entity(
                 &EntityId("bot:gamma".into()),
                 &EntityId("bot:sigma".into()),

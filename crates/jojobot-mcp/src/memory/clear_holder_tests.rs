@@ -77,7 +77,7 @@ async fn a_spec_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_l
         ensure(&healthy, handle).await;
     }
     healthy
-        .memory
+        .writes
         .capture(jojobot_domain::memory::NewFact {
             fields: [("reports_to".to_string(), "bot:otto".to_string())].into(),
             sets: ["reports_to".to_string()].into(),

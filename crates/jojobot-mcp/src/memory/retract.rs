@@ -591,7 +591,7 @@ mod tests {
                 continue;
             }
             let kept = healthy
-                .memory
+                .reads
                 .recall(&EntityId("person:alpha".into()))
                 .await
                 .expect("reads");
@@ -933,7 +933,7 @@ mod tests {
         assert_eq!(booted["session"]["claim"]["status"], "taken", "{booted}");
 
         let claim_address = jojobot
-            .memory
+            .reads
             .recall(&EntityId("role:dev-dispatch".into()))
             .await
             .expect("recall ok")
@@ -955,7 +955,7 @@ mod tests {
         assert_eq!(refused["wrote"], false, "{refused}");
 
         let after = jojobot
-            .memory
+            .reads
             .fields(&EntityId("role:dev-dispatch".into()))
             .await
             .expect("fields ok");
@@ -967,7 +967,7 @@ mod tests {
 
         crate::session::testing::age_role_lease(&memory, "dev-dispatch", 10);
         let claimed_at_before = jojobot
-            .memory
+            .reads
             .fields(&EntityId("role:dev-dispatch".into()))
             .await
             .expect("fields ok")
@@ -977,7 +977,7 @@ mod tests {
         crate::session::testing::journal_entry(&jojobot, &sid, "kept working past the refusal")
             .await;
         let renewed = jojobot
-            .memory
+            .reads
             .fields(&EntityId("role:dev-dispatch".into()))
             .await
             .expect("fields ok");
@@ -1013,7 +1013,7 @@ mod tests {
             err.message
         );
         let after = healthy
-            .memory
+            .reads
             .fields(&EntityId("role:dev-dispatch".into()))
             .await
             .expect("fields ok");
@@ -1057,7 +1057,7 @@ mod tests {
         );
         assert_eq!(refused["wrote"], false, "{refused}");
         let after = healthy
-            .memory
+            .reads
             .fields(&EntityId("role:dev-dispatch".into()))
             .await
             .expect("fields ok");
@@ -1117,7 +1117,7 @@ mod tests {
         );
         assert_eq!(refused["wrote"], false, "{refused}");
         let after = jojobot
-            .memory
+            .reads
             .fields(&EntityId("role:dev-desk".into()))
             .await
             .expect("fields ok");

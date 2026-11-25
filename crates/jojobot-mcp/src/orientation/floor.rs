@@ -834,7 +834,7 @@ mod tests {
         let from = EntityId("bot:mu".into());
         let to = EntityId("bot:epsilon".into());
         let mut renamed = jojobot
-            .memory
+            .reads
             .scan_entity(&from)
             .await
             .unwrap()
@@ -876,7 +876,7 @@ mod tests {
                 .find(|f| f.fields.get("starred").is_some_and(|v| v == "true"))
                 .unwrap();
             jojobot
-                .memory
+                .writes
                 .update_fact(
                     &claim.address(),
                     FactPatch {
@@ -1116,7 +1116,7 @@ mod tests {
             )
             .await;
             let held = jojobot
-                .memory
+                .reads
                 .recall(&EntityId("bot:gamma".into()))
                 .await
                 .expect("the bot's claims");
@@ -1191,7 +1191,7 @@ mod tests {
         // the floor would also list.
         make_bot(&jojobot, "delta").await;
         let stored = jojobot
-            .memory
+            .writes
             .capture(NewFact::about(
                 EntityId("bot:delta".into()),
                 "a record the store stamps".to_string(),
@@ -1318,7 +1318,7 @@ mod tests {
 
         // An edit of a rule already stored: it keeps its own stamp, so no margin.
         let stored = jojobot
-            .memory
+            .writes
             .capture(starred("a short rule".to_string()))
             .await
             .expect("capture ok")
@@ -1456,7 +1456,7 @@ mod tests {
             );
 
             let stored = jojobot
-                .memory
+                .writes
                 .capture(new.clone())
                 .await
                 .expect("capture ok")

@@ -254,7 +254,7 @@ mod tests {
         ensure(&jojobot, "person:bart").await;
         ensure(&jojobot, "person:milhouse").await;
         jojobot
-            .memory
+            .writes
             .archive_entity(&EntityId("person:bart".into()), "a mistaken write", None)
             .await
             .expect("archive_entity ok");
@@ -296,7 +296,7 @@ mod tests {
         ensure(&jojobot, "person:bart").await;
         ensure(&jojobot, "person:milhouse").await;
         jojobot
-            .memory
+            .writes
             .archive_entity(&EntityId("person:bart".into()), "a mistaken write", None)
             .await
             .expect("archive_entity ok");
@@ -349,7 +349,7 @@ mod tests {
         let jojobot = handler();
         ensure(&jojobot, "thing:jukebox").await;
         jojobot
-            .memory
+            .writes
             .archive_entity(&EntityId("thing:jukebox".into()), "a mistaken write", None)
             .await
             .expect("archive_entity ok");
@@ -431,7 +431,7 @@ mod tests {
         let jojobot = handler();
         ensure(&jojobot, "person:bart").await;
         jojobot
-            .memory
+            .writes
             .archive_entity(&EntityId("person:bart".into()), "a mistaken write", None)
             .await
             .expect("archive_entity ok");
@@ -464,7 +464,7 @@ mod tests {
         ensure(&jojobot, "person:bart").await;
         ensure(&jojobot, "person:lisa").await;
         jojobot
-            .memory
+            .writes
             .archive_entity(&EntityId("person:bart".into()), "a mistaken write", None)
             .await
             .expect("archive_entity ok");
@@ -761,7 +761,7 @@ mod tests {
         let jojobot = handler();
         for i in 0..count {
             jojobot
-                .memory
+                .writes
                 .add_entity(NewEntity::new(
                     EntityId::new(EntityKind::THING, slug(i)),
                     format!("Gizmo {}", slug(i)),

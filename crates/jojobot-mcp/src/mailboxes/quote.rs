@@ -54,7 +54,7 @@ impl Jojobot {
         for found in &quoted {
             let address = &found.address;
             let facts = self
-                .memory
+                .reads
                 .recall(&address.home)
                 .await
                 .map_err(|_| refused(address, "names no record jojobot can read"))?;

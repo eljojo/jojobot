@@ -1977,7 +1977,7 @@ mod tests {
                 .expect("the first mark answers");
             let marks = || async {
                 healthy
-                    .memory
+                    .reads
                     .recall(&EntityId("thread:alpha".into()))
                     .await
                     .expect("recall ok")

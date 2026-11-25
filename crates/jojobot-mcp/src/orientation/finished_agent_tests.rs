@@ -29,13 +29,13 @@ async fn wrap(jojobot: &Jojobot, sid: String) -> serde_json::Value {
 async fn stale_agent(jojobot: &Jojobot) {
     let role = EntityId("role:dev-dispatch".into());
     let record = jojobot
-        .memory
+        .reads
         .recall(&role)
         .await
         .expect("role record")
         .remove(0);
     jojobot
-        .memory
+        .writes
         .update_fact(
             &record.address(),
             FactPatch {
@@ -62,7 +62,7 @@ async fn p1_claim_writes_its_agent_with_its_holder() {
     .await;
     assert_eq!(booted["session"]["claim"]["status"], "taken", "{booted}");
     let fields = jojobot
-        .memory
+        .reads
         .fields(&EntityId("role:dev-dispatch".into()))
         .await
         .expect("role");
@@ -107,7 +107,7 @@ async fn p1_claim_without_agent_removes_the_previous_agent() {
     .await;
     assert_eq!(claimed["session"]["claim"]["status"], "taken", "{claimed}");
     let fields = jojobot
-        .memory
+        .reads
         .fields(&EntityId("role:dev-dispatch".into()))
         .await
         .expect("role");
@@ -130,7 +130,7 @@ async fn p1_wrap_clears_the_holder_and_its_agent() {
     let wrapped = wrap(&jojobot, sid_of(&booted).expect("key")).await;
     assert_eq!(wrapped["session"]["state"], "wrapped", "{wrapped}");
     let fields = jojobot
-        .memory
+        .reads
         .fields(&EntityId("role:dev-dispatch".into()))
         .await
         .expect("role");
@@ -261,7 +261,7 @@ async fn finished_agent_journey(jojobot: &Jojobot) {
     );
     assert!(
         jojobot
-            .memory
+            .reads
             .fields(&EntityId("role:dev-dispatch".into()))
             .await
             .is_err(),
@@ -342,7 +342,7 @@ async fn p1_claim_without_agent_keeps_the_agent_the_run_booted_with() {
     .await;
     assert_eq!(claimed["session"]["claim"]["status"], "taken", "{claimed}");
     let fields = jojobot
-        .memory
+        .reads
         .fields(&EntityId("role:dev-dispatch".into()))
         .await
         .expect("role");
@@ -365,7 +365,7 @@ async fn p1_claim_replaces_a_separate_legacy_agent_in_one_revision() {
     separate_agent(&jojobot).await;
     let role = EntityId("role:dev-dispatch".into());
     let record = jojobot
-        .memory
+        .reads
         .recall(&role)
         .await
         .expect("records")
@@ -374,14 +374,14 @@ async fn p1_claim_replaces_a_separate_legacy_agent_in_one_revision() {
         .expect("claim record")
         .address();
     let before = jojobot
-        .memory
+        .reads
         .claim_history(&record)
         .await
         .expect("history")
         .len();
     let claimed = boot_args(&jojobot, serde_json::json!({"bot":"gamma", "sid":sid_of(&booted), "claim":"dev-dispatch", "agent":"gamma-agent"})).await;
     assert_eq!(claimed["session"]["claim"]["status"], "taken", "{claimed}");
-    let fields = jojobot.memory.fields(&role).await.expect("role");
+    let fields = jojobot.reads.fields(&role).await.expect("role");
     assert_eq!(
         fields.get("agent").map(String::as_str),
         Some("gamma-agent"),
@@ -389,7 +389,7 @@ async fn p1_claim_replaces_a_separate_legacy_agent_in_one_revision() {
     );
     assert_eq!(
         jojobot
-            .memory
+            .reads
             .claim_history(&record)
             .await
             .expect("history")
@@ -453,7 +453,7 @@ async fn p1_unwrapped_restore_and_wrap_code_correction_stay_available() {
 
 async fn separate_agent(jojobot: &Jojobot) {
     jojobot
-        .memory
+        .writes
         .capture(NewFact {
             fields: [("agent".into(), "old-agent".into())].into(),
             sets: ["agent".into()].into(),
@@ -486,7 +486,7 @@ async fn p1_no_agent_claim_clears_a_separate_legacy_agent_fact() {
     .await;
     assert_eq!(claimed["session"]["claim"]["status"], "taken", "{claimed}");
     let fields = jojobot
-        .memory
+        .reads
         .fields(&EntityId("role:dev-dispatch".into()))
         .await
         .expect("role");
@@ -509,7 +509,7 @@ async fn p1_wrap_clears_a_separate_legacy_agent_fact() {
     let wrapped = wrap(&jojobot, sid_of(&booted).expect("key")).await;
     assert_eq!(wrapped["roles"][0]["released"], true, "{wrapped}");
     let fields = jojobot
-        .memory
+        .reads
         .fields(&EntityId("role:dev-dispatch".into()))
         .await
         .expect("role");

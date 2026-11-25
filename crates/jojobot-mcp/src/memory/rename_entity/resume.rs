@@ -47,7 +47,7 @@ mod tests {
             jojobot.add_entity(Parameters(member)).await.unwrap();
             // Stage the committed rename without its mailbox follow-up.
             jojobot
-                .memory
+                .writes
                 .rename_entity(
                     &EntityId("bot:delta".into()),
                     &EntityId("bot:epsilon".into()),

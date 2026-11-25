@@ -81,7 +81,7 @@ async fn mail_to_an_archived_bot_is_answered_as_before() {
     assert!(receipt.get("folded").is_none(), "{receipt}");
     assert_eq!(
         jojobot
-            .memory
+            .reads
             .list_entities(Some(EntityKind::BOT))
             .await
             .expect("list ok")
@@ -166,7 +166,7 @@ async fn a_post_over_an_unreadable_bots_listing_is_refused_with_retry_and_writes
 /// **The bots a store holds, as the store serves them**, for the walk to follow.
 async fn the_bots_of(jojobot: &Jojobot) -> Vec<jojobot_domain::memory::Entity> {
     jojobot
-        .memory
+        .reads
         .list_entities(Some(EntityKind::BOT))
         .await
         .expect("list ok")

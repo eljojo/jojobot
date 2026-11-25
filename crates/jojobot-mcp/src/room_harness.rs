@@ -61,7 +61,7 @@ impl Harness {
         let bot = crate::memory::parse::bot_id(bot).map_err(|error| error.to_string())?;
         let entities = self
             .handler
-            .memory
+            .reads
             .list_entities(Some(EntityKind::BOT))
             .await
             .map_err(|error| error.to_string())?;

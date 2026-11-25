@@ -759,7 +759,7 @@ mod tests {
 
     async fn kettle_visits(jojobot: &Jojobot) -> Option<String> {
         jojobot
-            .memory
+            .reads
             .fields(&EntityId("thing:kettle".into()))
             .await
             .expect("the kettle's fields read")

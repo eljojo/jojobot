@@ -25,7 +25,7 @@ impl Harness {
         let author = crate::memory::parse::bot_id(author).map_err(err)?;
         if !self
             .handler
-            .memory
+            .reads
             .list_entities(Some(EntityKind::BOT))
             .await
             .map_err(err)?

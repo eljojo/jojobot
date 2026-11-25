@@ -183,7 +183,11 @@ pub struct Jojobot {
     /// argument gate reads a verb's published arguments from.
     tool_router: ToolRouter<Jojobot>,
     /// The Memory port. Injected: the real adapter in production, a fake in
-    /// tests.
+    /// tests. Read by the cases that still reach a verb that has not moved behind the
+    /// log handle.
+    // TEMPORARY(9.3.5): goes when the last write verb is on the log handle and step 6
+    // deletes the port; no production code reads it.
+    #[cfg_attr(not(test), allow(dead_code))]
     memory: Arc<dyn Memory>,
     /// **The reads of memory, answered from the claims State.** A read verb asks this
     /// and not the port. [`Jojobot::carrying`] holds the State the port lends, which

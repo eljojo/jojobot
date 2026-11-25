@@ -1003,7 +1003,7 @@ mod tests {
         );
         assert!(
             jojobot
-                .memory
+                .reads
                 .recall(&EntityId("list:alpha".into()))
                 .await
                 .unwrap()
@@ -1036,7 +1036,7 @@ mod tests {
         .await;
         assert_eq!(anchor["sections"], 1, "{anchor}");
         let anchored = jojobot
-            .memory
+            .reads
             .recall(&EntityId("document:alpha".into()))
             .await
             .unwrap();
@@ -1081,7 +1081,7 @@ mod tests {
         // memory port. The public capture door correctly refuses those fields.
         let first = jojobot_domain::request::within(
             scope,
-            jojobot_domain::request::armed_part("chunk-0", Some(plan), jojobot.memory.capture(new)),
+            jojobot_domain::request::armed_part("chunk-0", Some(plan), jojobot.writes.capture(new)),
         )
         .await
         .unwrap()
@@ -1100,7 +1100,7 @@ mod tests {
         let landed: serde_json::Value = serde_json::from_str(&parts[0].recorded.landed).unwrap();
         assert_eq!(landed["address"], first.address().to_string());
         let before = jojobot
-            .memory
+            .reads
             .recall(&EntityId("document:alpha".into()))
             .await
             .unwrap();
@@ -1112,7 +1112,7 @@ mod tests {
         );
         assert_eq!(
             jojobot
-                .memory
+                .reads
                 .recall(&EntityId("document:alpha".into()))
                 .await
                 .unwrap(),
@@ -1155,7 +1155,7 @@ mod tests {
             }
             assert_eq!(repeated, first, "{verb} replays the receipt");
             let facts = jojobot
-                .memory
+                .reads
                 .recall(&EntityId(subject.into()))
                 .await
                 .unwrap();
@@ -1317,7 +1317,7 @@ mod tests {
         )
         .await;
         let before = jojobot
-            .memory
+            .reads
             .recall(&EntityId("document:alpha".into()))
             .await
             .unwrap();
@@ -1344,7 +1344,7 @@ mod tests {
         assert_eq!(count().await, before_log, "a refusal appends no batch");
         assert_eq!(
             jojobot
-                .memory
+                .reads
                 .recall(&EntityId("document:alpha".into()))
                 .await
                 .unwrap(),
@@ -1365,7 +1365,7 @@ mod tests {
             "all three sections share one sealed batch"
         );
         let facts = jojobot
-            .memory
+            .reads
             .recall(&EntityId("document:beta".into()))
             .await
             .unwrap();

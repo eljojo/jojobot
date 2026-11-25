@@ -702,7 +702,7 @@ mod tests {
         //    bot. This is the shape of damage — an interrupted creation, or a
         //    record predating the rule — and a read of it must still answer.
         jojobot
-            .memory
+            .writes
             .add_entity(NewEntity {
                 session: None,
                 id: EntityId("bot:gamma".into()),

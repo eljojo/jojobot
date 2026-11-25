@@ -2130,7 +2130,7 @@ mod tests {
         // charter that takes the boot over the ceiling: this is the state a
         // boot meets when a write the gate never saw has already left it there.
         jojobot
-            .memory
+            .writes
             .set_prose(&EntityId("bot:gamma".into()), &"x".repeat(20_000), None)
             .await
             .expect("the store keeps the prose");
@@ -3121,7 +3121,7 @@ mod tests {
         make_bot(&jojobot, "delta").await;
 
         jojobot
-            .memory
+            .writes
             .archive_entity(
                 &EntityId("bot:delta".into()),
                 "retired, superseded by gamma",

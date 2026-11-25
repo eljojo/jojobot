@@ -61,7 +61,7 @@ async fn posting_to_a_bot_that_has_no_box_says_it_has_no_mailbox() {
     let jojobot = mailbox_handler();
     make_box(&jojobot, "otto").await;
     jojobot
-        .memory
+        .writes
         .add_entity(NewEntity::new(
             EntityId("bot:moe".into()),
             "Moe",

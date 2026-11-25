@@ -1137,7 +1137,7 @@ mod tests {
             found.expect("a count of reads at which only the read of the change fails");
         assert!(blind.get("changed_note").is_some(), "{blind}");
         let stored = jojobot
-            .memory
+            .reads
             .list_entities(None)
             .await
             .expect("the store lists")

@@ -12,7 +12,7 @@ impl Jojobot {
             serde_json::from_value(position).map_err(|error| error.to_string())?
         };
         let mut wanted: Vec<Held> = self
-            .memory
+            .reads
             .list_entities(None)
             .await
             .map_err(|error| error.to_string())?

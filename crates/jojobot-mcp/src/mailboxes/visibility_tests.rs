@@ -407,7 +407,7 @@ async fn mail_visible_a_non_head_cannot_adopt_a_peer_and_read_its_mail() {
     assert_eq!(refused["wrote"], false, "{refused}");
     assert!(
         !jojobot
-            .memory
+            .reads
             .fields(&EntityId("bot:marge".into()))
             .await
             .unwrap()

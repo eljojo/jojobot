@@ -342,7 +342,7 @@ mod tests {
             .expect("one of the two zones is on another date than UTC");
         ensure(&jojobot, "topic:instance").await;
         jojobot
-            .memory
+            .writes
             .capture(jojobot_domain::memory::NewFact {
                 fields: [("timezone".to_string(), zone.to_string())]
                     .into_iter()

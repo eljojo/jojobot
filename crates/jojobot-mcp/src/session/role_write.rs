@@ -703,7 +703,7 @@ mod tests {
     /// written it, which this fixture cannot be.
     async fn carries(jojobot: &Jojobot, bot: &str, role: &str) {
         jojobot
-            .memory
+            .writes
             .capture(NewFact {
                 sets: [jojobot_domain::memory::CLAIMS_ROLE.to_string()]
                     .into_iter()
@@ -789,7 +789,7 @@ mod tests {
             .expect("the object is made");
         assert_eq!(owner(&alpha, "lambda").await, Some(beta.clone()));
         jojobot
-            .memory
+            .writes
             .archive_entity(
                 &EntityId("role:lambda".into()),
                 "made under the wrong bot",
@@ -809,7 +809,7 @@ mod tests {
         let gamma = EntityId("bot:gamma".into());
         assert_eq!(owner(&alpha, "rho").await, Some(gamma.clone()));
         jojobot
-            .memory
+            .writes
             .archive_entity(&gamma, "no longer a seat", None)
             .await
             .expect("archived");
@@ -947,7 +947,7 @@ mod tests {
 
         let orphan = EntityId("role:sigma".into());
         jojobot
-            .memory
+            .writes
             .add_entity(NewEntity::new(orphan.clone(), "sigma", "jojobot"))
             .await
             .expect("the parentless object is made");

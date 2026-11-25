@@ -2689,7 +2689,7 @@ async fn a_record_can_be_marked_and_the_mark_can_be_changed() {
     let marked = capture_ok(
         &jojobot,
         CaptureArgs {
-            sets: Some(
+            fields: Some(
                 [("starred".to_string(), "true".to_string())]
                     .into_iter()
                     .collect(),
@@ -2745,7 +2745,7 @@ async fn a_record_can_be_marked_and_the_mark_can_be_changed() {
     update_ok(
         &jojobot,
         UpdateFactArgs {
-            sets: Some(
+            fields: Some(
                 [("starred".to_string(), "false".to_string())]
                     .into_iter()
                     .collect(),
@@ -2988,7 +2988,7 @@ async fn update_fact_refuses_to_set_clear_or_archive_a_roles_own_fields() {
     assert_eq!(booted["session"]["claim"]["status"], "taken", "{booted}");
 
     let claim_address = jojobot
-        .memory
+        .reads
         .recall(&EntityId("role:dev-dispatch".into()))
         .await
         .expect("recall ok")
@@ -3036,7 +3036,7 @@ async fn update_fact_refuses_to_set_clear_or_archive_a_roles_own_fields() {
     assert_eq!(archived["wrote"], false, "{archived}");
 
     let after = jojobot
-        .memory
+        .reads
         .fields(&EntityId("role:dev-dispatch".into()))
         .await
         .expect("fields ok");
@@ -3050,7 +3050,7 @@ async fn update_fact_refuses_to_set_clear_or_archive_a_roles_own_fields() {
     // still moves the claim moment after every side door was refused.
     crate::session::testing::age_role_lease(&memory, "dev-dispatch", 10);
     let claimed_at_before = jojobot
-        .memory
+        .reads
         .fields(&EntityId("role:dev-dispatch".into()))
         .await
         .expect("fields ok")
@@ -3064,7 +3064,7 @@ async fn update_fact_refuses_to_set_clear_or_archive_a_roles_own_fields() {
     )
     .await;
     let renewed = jojobot
-        .memory
+        .reads
         .fields(&EntityId("role:dev-dispatch".into()))
         .await
         .expect("fields ok");
@@ -3090,7 +3090,7 @@ async fn an_edit_starring_a_rule_into_full_seats_is_refused_naming_the_seated() 
         let receipt = capture_ok(
             &jojobot,
             CaptureArgs {
-                sets: Some(
+                fields: Some(
                     [("starred".to_string(), "true".to_string())]
                         .into_iter()
                         .collect(),
@@ -3113,7 +3113,7 @@ async fn an_edit_starring_a_rule_into_full_seats_is_refused_naming_the_seated() 
     let starred_later = json_of(
         &jojobot
             .update_fact(Parameters(UpdateFactArgs {
-                sets: Some(
+                fields: Some(
                     [("starred".to_string(), "true".to_string())]
                         .into_iter()
                         .collect(),
@@ -3830,7 +3830,7 @@ async fn update_fact_refuses_to_archive_a_role_record_when_the_store_cannot_be_r
         err.message
     );
     let after = healthy
-        .memory
+        .reads
         .fields(&EntityId("role:dev-dispatch".into()))
         .await
         .expect("fields ok");
@@ -3875,7 +3875,7 @@ async fn update_fact_refuses_to_archive_a_role_record_when_the_read_fails_for_an
     assert_eq!(refused["status"], "blocked", "{refused}");
     assert_eq!(refused["wrote"], false, "{refused}");
     let after = healthy
-        .memory
+        .reads
         .fields(&EntityId("role:dev-dispatch".into()))
         .await
         .expect("fields ok");
@@ -3936,7 +3936,7 @@ async fn update_fact_refuses_to_archive_a_role_record_addressed_by_a_former_hand
     );
     assert_eq!(refused["wrote"], false, "{refused}");
     let after = jojobot
-        .memory
+        .reads
         .fields(&EntityId("role:dev-desk".into()))
         .await
         .expect("fields ok");
