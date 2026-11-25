@@ -1709,7 +1709,7 @@ mod tests {
     /// claimant.
     #[tokio::test]
     async fn a_write_other_than_journal_renews_a_role_claim_past_the_old_five_minute_window() {
-        let memory = Arc::new(InMemoryMemory::booted());
+        let served = crate::harness::Served::bare();
         let search = Arc::new(SpySearch::default());
         let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let sessions = Arc::new(InMemorySessions::new());
@@ -1719,13 +1719,15 @@ mod tests {
 
         let at = |elapsed_secs: i64| {
             Jojobot::new(
-                memory.clone(),
+                Arc::new(InMemoryMemory::booted()),
                 search.clone(),
                 mailboxes.clone(),
                 sessions.clone(),
                 teachings.clone(),
                 registry.clone(),
             )
+            .with_reads(served.reads.clone())
+            .with_writes(served.writes.clone())
             .on_clock(jojobot_domain::clock::Clock::Stated {
                 day,
                 began: jiff::Timestamp::now() - jiff::SignedDuration::from_secs(elapsed_secs),
@@ -1812,7 +1814,7 @@ mod tests {
             ("amend_journal", true),
             ("nothing", false),
         ] {
-            let memory = Arc::new(InMemoryMemory::booted());
+            let served = crate::harness::Served::bare();
             let search = Arc::new(SpySearch::default());
             let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
             let sessions = Arc::new(InMemorySessions::new());
@@ -1820,13 +1822,15 @@ mod tests {
             let registry = Arc::new(crate::sid::SessionRegistry::new());
             let at = |elapsed_secs: i64| {
                 Jojobot::new(
-                    memory.clone(),
+                    Arc::new(InMemoryMemory::booted()),
                     search.clone(),
                     mailboxes.clone(),
                     sessions.clone(),
                     teachings.clone(),
                     registry.clone(),
                 )
+                .with_reads(served.reads.clone())
+                .with_writes(served.writes.clone())
                 .on_clock(jojobot_domain::clock::Clock::Stated {
                     day,
                     began: jiff::Timestamp::now() - jiff::SignedDuration::from_secs(elapsed_secs),
@@ -1940,7 +1944,7 @@ mod tests {
     #[tokio::test]
     async fn a_poll_of_ones_own_mailbox_renews_the_role_claim_and_no_other_read_does() {
         struct World {
-            memory: Arc<InMemoryMemory>,
+            served: crate::harness::Served,
             search: Arc<SpySearch>,
             mailboxes: Arc<InMemoryMailboxes>,
             sessions: Arc<InMemorySessions>,
@@ -1950,7 +1954,7 @@ mod tests {
         impl World {
             fn new() -> Self {
                 Self {
-                    memory: Arc::new(InMemoryMemory::booted()),
+                    served: crate::harness::Served::bare(),
                     search: Arc::new(SpySearch::default()),
                     mailboxes: Arc::new(InMemoryMailboxes::knowing_any_owner()),
                     sessions: Arc::new(InMemorySessions::new()),
@@ -1961,13 +1965,15 @@ mod tests {
             /// The server `elapsed_secs` after the claim was taken.
             fn at(&self, elapsed_secs: i64) -> Jojobot {
                 Jojobot::new(
-                    self.memory.clone(),
+                    Arc::new(InMemoryMemory::booted()),
                     self.search.clone(),
                     self.mailboxes.clone(),
                     self.sessions.clone(),
                     self.teachings.clone(),
                     self.registry.clone(),
                 )
+                .with_reads(self.served.reads.clone())
+                .with_writes(self.served.writes.clone())
                 .on_clock(jojobot_domain::clock::Clock::Stated {
                     day: "2026-06-01".parse().expect("a date"),
                     began: jiff::Timestamp::now() - jiff::SignedDuration::from_secs(elapsed_secs),
@@ -2104,7 +2110,7 @@ mod tests {
     #[tokio::test]
     async fn declare_type_amend_journal_and_read_message_renew_the_role_claim() {
         struct World {
-            memory: Arc<InMemoryMemory>,
+            served: crate::harness::Served,
             search: Arc<SpySearch>,
             mailboxes: Arc<InMemoryMailboxes>,
             sessions: Arc<InMemorySessions>,
@@ -2114,7 +2120,7 @@ mod tests {
         impl World {
             fn new() -> Self {
                 Self {
-                    memory: Arc::new(InMemoryMemory::booted()),
+                    served: crate::harness::Served::bare(),
                     search: Arc::new(SpySearch::default()),
                     mailboxes: Arc::new(InMemoryMailboxes::knowing_any_owner()),
                     sessions: Arc::new(InMemorySessions::new()),
@@ -2125,13 +2131,15 @@ mod tests {
             /// The server `elapsed_secs` after the claim was taken.
             fn at(&self, elapsed_secs: i64) -> Jojobot {
                 Jojobot::new(
-                    self.memory.clone(),
+                    Arc::new(InMemoryMemory::booted()),
                     self.search.clone(),
                     self.mailboxes.clone(),
                     self.sessions.clone(),
                     self.teachings.clone(),
                     self.registry.clone(),
                 )
+                .with_reads(self.served.reads.clone())
+                .with_writes(self.served.writes.clone())
                 .on_clock(jojobot_domain::clock::Clock::Stated {
                     day: "2026-06-01".parse().expect("a date"),
                     began: jiff::Timestamp::now() - jiff::SignedDuration::from_secs(elapsed_secs),

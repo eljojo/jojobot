@@ -1660,15 +1660,17 @@ mod tests {
     /// session most needs and they are in the other world entirely.
     #[tokio::test]
     async fn a_heal_that_fails_is_reported_rather_than_spun_on() {
-        let memory = Arc::new(InMemoryMemory::booted());
+        let served = crate::harness::Served::bare();
         let jojobot = Jojobot::new(
-            memory,
+            Arc::new(InMemoryMemory::booted()),
             Arc::new(SpySearch::default()),
             Arc::new(UnopenableMailboxes(InMemoryMailboxes::knowing_any_owner())),
             Arc::new(InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
-        );
+        )
+        .with_reads(served.reads)
+        .with_writes(served.writes);
         broken_bot(&jojobot, "gamma").await;
 
         let body = boot(&jojobot, "gamma").await;

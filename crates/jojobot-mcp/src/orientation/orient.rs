@@ -2484,19 +2484,18 @@ mod tests {
     /// was always false would satisfy the first assertion on its own.
     #[tokio::test]
     async fn a_vocabulary_that_cannot_be_read_says_so_rather_than_shipping_none() {
-        let memory = Arc::new(InMemoryMemory::booted());
-        crate::seed::ensure_kinds(&(memory.clone() as Arc<dyn Memory>))
-            .await
-            .expect("the build's kinds are written");
+        let served = crate::harness::Served::bare();
         let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let reading = Jojobot::new(
-            memory.clone(),
+            Arc::new(InMemoryMemory::booted()),
             Arc::new(SpySearch::default()),
             boxes.clone(),
             Arc::new(InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
-        );
+        )
+        .with_reads(served.reads.clone())
+        .with_writes(served.writes.clone());
         make_box(&reading, "dev").await;
         let read = boot(&reading, "dev").await;
         assert_eq!(
@@ -2512,7 +2511,7 @@ mod tests {
 
         // The State cannot answer for the second handler: its gate is closed.
         let blind = Jojobot::new(
-            Arc::new(DownMemory(Down::Nothing, memory)),
+            Arc::new(InMemoryMemory::booted()),
             Arc::new(SpySearch::default()),
             boxes,
             Arc::new(InMemorySessions::new()),
@@ -2529,7 +2528,8 @@ mod tests {
                     "the kind vocabulary cannot be read".into(),
                 ))
             }),
-        ));
+        ))
+        .with_writes(served.writes.clone());
         let unread = boot(&blind, "dev").await;
         assert_eq!(
             unread["snapshot"]["vocabulary"]["available"], false,
@@ -2592,24 +2592,8 @@ mod tests {
     /// own candidate list.
     #[tokio::test]
     async fn a_cold_boot_names_every_declared_type_beside_the_kinds() {
-        let memory = Arc::new(InMemoryMemory::booted());
-        crate::seed::ensure_kinds(&(memory.clone() as Arc<dyn Memory>))
-            .await
-            .expect("the build's kinds are written");
-        crate::seed::ensure_shipped_types(&jojobot_domain::log::claims::Writes::over(
-            memory.clone() as Arc<dyn Memory>,
-        ))
-        .await
-        .expect("the build's shipped types are written");
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let jojobot = Jojobot::new(
-            memory,
-            Arc::new(SpySearch::default()),
-            boxes,
-            Arc::new(InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            crate::harness::seeded_registry(),
-        );
+        // The plain handler's world declares the kinds and the shipped types at boot.
+        let jojobot = handler();
         make_box(&jojobot, "dev").await;
         let read = boot(&jojobot, "dev").await;
         assert_eq!(
@@ -2627,16 +2611,18 @@ mod tests {
 
     #[tokio::test]
     async fn an_unreadable_entity_index_no_longer_hides_who_drains_what() {
-        let memory = Arc::new(InMemoryMemory::booted());
+        let served = crate::harness::Served::bare();
         let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let seeded = Jojobot::new(
-            memory.clone(),
+            Arc::new(InMemoryMemory::booted()),
             Arc::new(SpySearch::default()),
             boxes.clone(),
             Arc::new(InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
-        );
+        )
+        .with_reads(served.reads)
+        .with_writes(served.writes);
         make_box(&seeded, "dev").await;
         send(&seeded, "dev", "delta", "your hand-off").await;
 
