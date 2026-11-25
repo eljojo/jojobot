@@ -70,6 +70,8 @@ mod app_event_tests;
 #[cfg(test)]
 mod declare_type_tests;
 #[cfg(test)]
+mod declared_read_tests;
+#[cfg(test)]
 mod entity_receipt_tests;
 #[cfg(test)]
 mod follower_tests;
