@@ -19,33 +19,18 @@ use jojobot_domain::log::claims::import::{
     import_completed, reconcile_kinds, reconcile_shipped_declarations,
 };
 use jojobot_domain::log::claims::{
-    AfterAppend, ClaimEvent, ClaimsLender, Landed, Reads, State, WritePort, Writes, supplied,
+    ClaimEvent, ClaimsLender, Reads, State, WritePort, Writes, supplied,
 };
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{BatchId, Event, LogStore, Position, SealedBatch};
-use jojobot_domain::memory::MemoryError;
 use jojobot_domain::memory::kinds;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::types::DeclaredType;
 
+use crate::follower::Follower;
 use crate::ledger_log::REPRESENTATION_VERSION;
 use crate::ledger_seam::{Seam, SeamPort};
 use crate::writer::Writer;
-
-/// **The layer that follows the log**, as the served stack's fold is: a landed write
-/// publishes the things it touched into the writer the index subscribes to.
-struct PublishesWhatLanded(Writer);
-
-#[async_trait::async_trait]
-impl AfterAppend for PublishesWhatLanded {
-    async fn landed(&self, landed: &Landed) {
-        self.0.publish(crate::writer::publish::Change::Things {
-            touched: landed.touched.clone(),
-            names_changed: landed.names_changed,
-            generation: None,
-        });
-    }
-}
 
 /// `Writes` and `Reads` over one seam over an in-memory log.
 pub struct LogHarness {
@@ -53,6 +38,8 @@ pub struct LogHarness {
     log: InMemoryLog,
     writer: Writer,
     clock: Clock,
+    /// The layer that follows the log: it counts and publishes each landed write.
+    pub follower: Follower,
     /// The write verbs, serialised as the served stack serialises them.
     pub writes: Writes,
     /// The read verbs, answered from the State the seam holds.
@@ -132,18 +119,19 @@ impl LogHarness {
         commit(&seam, records, at).await;
 
         let writer = Writer::default();
+        // **The layer that follows the log is the follower the served stack uses**: a landed
+        // write is counted and published to the writer the index subscribes to.
+        let follower = Follower::over_lender(writer.clone(), seam.clone() as Arc<dyn ClaimsLender>);
         let writes = Writes::over_log(Arc::new(SeamPort(seam.clone())), clock)
             .serialised_by(writer.serial())
-            .with_after_append(Arc::new(PublishesWhatLanded(writer.clone())));
-        let reads = Reads::new(
-            seam.clone() as Arc<dyn ClaimsLender>,
-            Arc::new(|| Ok::<(), MemoryError>(())),
-        );
+            .with_after_append(Arc::new(follower.clone()));
+        let reads = follower.reads();
         LogHarness {
             seam,
             log,
             writer,
             clock,
+            follower,
             writes,
             reads,
         }
@@ -211,6 +199,7 @@ async fn commit(
 #[cfg(test)]
 mod tests {
     use jojobot_domain::log::claims::ClaimEvent;
+    use jojobot_domain::memory::MemoryError;
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
     use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
