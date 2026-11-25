@@ -69,6 +69,8 @@ mod entity_receipt_tests;
 mod logstore_tests;
 #[cfg(test)]
 mod mention_step_tests;
+#[cfg(test)]
+mod second_claim_tests;
 
 #[cfg(test)]
 mod rows_submit_tests;

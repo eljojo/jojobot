@@ -313,6 +313,78 @@ fn handle_landed(handle: &EntityId) -> String {
     )
 }
 
+/// **A write that decides a claim beside its entity events.** The claim is decided over
+/// a copy of the State with the events decided before it applied, so it finds the thing
+/// the write made or changed; the batch commits as one append or not at all.
+struct Batch {
+    working: State,
+    events: Vec<Event<ClaimEvent>>,
+    at: jiff::Timestamp,
+}
+
+impl Batch {
+    /// **Decide `claim` over the State the batch holds**, and stage its events. The
+    /// record it made is answered; a block or a refusal stages nothing.
+    async fn admit(
+        &mut self,
+        claim: &NewFact,
+        job: &job::CaptureJob,
+    ) -> Result<Result<super::RecordId, Declined>, MemoryError> {
+        match admit_fact(&self.working, claim, job, self.at).await? {
+            Ok(admitted) => {
+                for event in &admitted.events {
+                    let _ = self.working.apply(event);
+                }
+                self.events.extend(admitted.events);
+                Ok(Ok(admitted.record))
+            }
+            Err(declined) => Ok(Err(declined)),
+        }
+    }
+
+    /// The claim a record made, as the batch holds it.
+    fn fact(&self, record: &super::RecordId) -> Result<Fact, MemoryError> {
+        self.working
+            .fact(record)
+            .ok_or_else(|| MemoryError::Store("an admitted claim is not held".to_string()))
+    }
+}
+
+impl LogPath {
+    /// **Begin a batch with the entity events a decision admitted**, applied to a copy
+    /// of the State.
+    fn begin(
+        &self,
+        entity_events: Vec<ClaimEvent>,
+        at: jiff::Timestamp,
+        session: Option<&str>,
+    ) -> Result<Batch, MemoryError> {
+        let mut working = self.read(Clone::clone)?;
+        let events: Vec<Event<ClaimEvent>> = entity_events
+            .into_iter()
+            .map(|payload| live(payload, at, session.map(str::to_string)))
+            .collect();
+        for event in &events {
+            let _ = working.apply(event);
+        }
+        Ok(Batch {
+            working,
+            events,
+            at,
+        })
+    }
+
+    /// **Commit a batch as one append**, spending the id of the call with `landed`.
+    async fn finish(&self, batch: &Batch, landed: String) -> Result<(), MemoryError> {
+        let receipt = crate::request::take().map(|reservation| (reservation, landed));
+        self.port
+            .submit(receipt, Vec::new(), batch.events.clone(), batch.at)
+            .await?;
+        self.kept(&batch.events, None).await;
+        Ok(())
+    }
+}
+
 /// The handle the object an admitted decision revised wears now.
 fn handle_of_revision(state: &State, events: &[ClaimEvent]) -> Option<EntityId> {
     events.iter().find_map(|event| match event {
@@ -473,12 +545,119 @@ impl Writes {
         Ok(Guarded::Written(entity))
     }
 
+    /// **add_entity_with_first_claim, entered through the writer's queue when the handle
+    /// holds one**; the body is [`Self::add_entity_with_first_claim_in`].
     pub async fn add_entity_with_first_claim(
         &self,
         new: NewEntity,
         first: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        self.memory()?.add_entity_with_first_claim(new, first).await
+        if self.runs_serially() {
+            let me = self.clone();
+            return self
+                .serially(Box::pin(async move {
+                    me.add_entity_with_first_claim_in(new, first).await
+                }))
+                .await;
+        }
+        Box::pin(self.add_entity_with_first_claim_in(new, first)).await
+    }
+
+    /// **A creation and its first claim, decided over the claims State and committed as
+    /// one append.** The claim is decided over the State the creation staged; a block of
+    /// either creates nothing. The engine's own records written beside it are decided
+    /// under the engine's job, after it.
+    async fn add_entity_with_first_claim_in(
+        &self,
+        new: NewEntity,
+        first: NewFact,
+    ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
+        let Some(log) = &self.log else {
+            return self.memory()?.add_entity_with_first_claim(new, first).await;
+        };
+        Box::pin(async move {
+            memory::owned::refuse_overlay_keys(first.fields.keys())?;
+            if first.subject != new.id {
+                return Err(MemoryError::InvalidFact(format!(
+                    "the first claim is about {}, and the thing being made is {}",
+                    first.subject, new.id
+                )));
+            }
+            let mut first = first;
+            let also = std::mem::take(&mut first.also_written);
+            log.port.settle().await?;
+            let kinds = log.kinds()?;
+            for record in &also {
+                if record.subject != new.id {
+                    return Err(MemoryError::InvalidFact(format!(
+                        "a record written with the first claim is about {}, and the thing being made is {}",
+                        record.subject, new.id
+                    )));
+                }
+                memory::validate_new_fact_in(&kinds, record)?;
+            }
+            memory::validate_new_fact_in(&kinds, &first)?;
+            let (first, known) = match Box::pin(mention::prepare_fact(log, first)).await? {
+                Guarded::Written(prepared) => prepared,
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+            };
+            let key = log.free_key()?;
+            let (events, entity) = match log.read(|state| prepare_add_entity(state, &new, &key))? {
+                Ok(decided) => decided,
+                Err(EntityRefusal::Blocked {
+                    attempted,
+                    candidates,
+                }) => {
+                    return Ok(Guarded::Blocked {
+                        attempted: EntityId(attempted),
+                        candidates,
+                    });
+                }
+                Err(refused) => return Err(refused.error()),
+            };
+            let at = log.clock.now();
+            let mut batch = log.begin(events, at, new.session.as_deref())?;
+            let job = job::current().unwrap_or_else(|| log.jobless_for(&first));
+            let engine = jobless_job(&crate::actor::Actor::System("first_claim".into()));
+            let mut landed = None;
+            for (position, record) in std::iter::once(&first).chain(&also).enumerate() {
+                let under = if position == 0 { &job } else { &engine };
+                match Box::pin(batch.admit(record, under)).await? {
+                    Ok(made) if position == 0 => landed = Some(made),
+                    Ok(_) => {}
+                    Err(Declined::Blocked {
+                        attempted,
+                        candidates,
+                    }) => {
+                        return Ok(Guarded::Blocked {
+                            attempted,
+                            candidates,
+                        });
+                    }
+                    Err(Declined::Refused(error)) => return Err(error),
+                }
+            }
+            let record = landed
+                .ok_or_else(|| MemoryError::Store("an admitted first claim is not held".into()))?;
+            let mut fact = batch.fact(&record)?;
+            let landed = format!(
+                "{{\"handle\":{},\"address\":{}}}",
+                crate::request::json_text(entity.id.as_str()),
+                crate::request::json_text(&fact.address().to_string()),
+            );
+            log.finish(&batch, landed).await?;
+            Box::pin(mention::rendered_fact_in(log, &mut fact, &known)).await?;
+            Ok(Guarded::Written((entity, fact)))
+        })
+        .await
     }
 
     /// **update_entity, entered through the writer's queue when the handle holds one**; the body is
@@ -537,15 +716,120 @@ impl Writes {
         Ok(Guarded::Written(entity))
     }
 
+    /// **update_entity_with_claim, entered through the writer's queue when the handle
+    /// holds one**; the body is [`Self::update_entity_with_claim_in`].
     pub async fn update_entity_with_claim(
         &self,
         handle: &EntityId,
         patch: EntityPatch,
         claim: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        self.memory()?
-            .update_entity_with_claim(handle, patch, claim)
-            .await
+        if self.runs_serially() {
+            let (me, handle) = (self.clone(), handle.clone());
+            return self
+                .serially(Box::pin(async move {
+                    me.update_entity_with_claim_in(&handle, patch, claim).await
+                }))
+                .await;
+        }
+        Box::pin(self.update_entity_with_claim_in(handle, patch, claim)).await
+    }
+
+    /// **An edit of a thing and a claim about it, decided over the claims State and
+    /// committed as one append.** The claim is decided over the State the edit staged; a
+    /// block of either writes neither. An edit of a record the build supplies is a claim
+    /// write of its own and goes to the `Memory` port.
+    // TEMPORARY(9.3.5): the supplied record's edit joins this batch when the overlay moves.
+    async fn update_entity_with_claim_in(
+        &self,
+        handle: &EntityId,
+        patch: EntityPatch,
+        claim: NewFact,
+    ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
+        let Some(log) = &self.log else {
+            return self
+                .memory()?
+                .update_entity_with_claim(handle, patch, claim)
+                .await;
+        };
+        Box::pin(async move {
+            memory::owned::refuse_overlay_keys(claim.fields.keys())?;
+            log.port.settle().await?;
+            let kinds = log.kinds()?;
+            memory::validate_write_subject_in(&kinds, handle)?;
+            if claim.subject != *handle {
+                return Err(MemoryError::InvalidFact(format!(
+                    "the claim is about {}, and the thing being edited is {handle}",
+                    claim.subject
+                )));
+            }
+            memory::validate_new_fact_in(&kinds, &claim)?;
+            if log.read(|state| is_supplied_handle(state, handle.as_str()))? {
+                return self
+                    .memory()?
+                    .update_entity_with_claim(handle, patch, claim)
+                    .await;
+            }
+            let (claim, known) = match Box::pin(mention::prepare_fact(log, claim)).await? {
+                Guarded::Written(prepared) => prepared,
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+            };
+            let session = patch.session.clone();
+            let (events, entity) = if patch == EntityPatch::default() {
+                // A call that names no change to the thing writes nothing of its own:
+                // the claim is the whole of it.
+                let entity = log
+                    .read(|state| entity_named(state, handle.as_str()))?
+                    .map_err(EntityRefusal::error)?;
+                (Vec::new(), entity)
+            } else {
+                match log.read(|state| {
+                    prepare_update_entity(state, handle.as_str(), &patch, &job::current_actor())
+                })? {
+                    Ok(decided) => decided,
+                    Err(EntityRefusal::Blocked {
+                        attempted,
+                        candidates,
+                    }) => {
+                        return Ok(Guarded::Blocked {
+                            attempted: EntityId(attempted),
+                            candidates,
+                        });
+                    }
+                    Err(refused) => return Err(refused.error()),
+                }
+            };
+            let at = log.clock.now();
+            let mut batch = log.begin(events, at, session.as_deref())?;
+            let job = job::current().unwrap_or_else(|| log.jobless_for(&claim));
+            let record = match Box::pin(batch.admit(&claim, &job)).await? {
+                Ok(record) => record,
+                Err(Declined::Blocked {
+                    attempted,
+                    candidates,
+                }) => {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+                Err(Declined::Refused(error)) => return Err(error),
+            };
+            let mut fact = batch.fact(&record)?;
+            log.finish(&batch, crate::request::entity_claim_landed(&entity, &fact))
+                .await?;
+            Box::pin(mention::rendered_fact_in(log, &mut fact, &known)).await?;
+            Ok(Guarded::Written((entity, fact)))
+        })
+        .await
     }
 
     /// **rename_entity, entered through the writer's queue when the handle holds one**; the body is
@@ -593,15 +877,6 @@ impl Writes {
                 .rename_entity(from, to, parent, date, resemblance, session)
                 .await;
         };
-        // The reason a rename was let through is kept as a claim decided over the
-        // State the rename staged, which the claims verbs' staging function does.
-        // TEMPORARY(9.3.5): goes with that function.
-        if resemblance.kept_reason().is_some() {
-            return self
-                .memory()?
-                .rename_entity(from, to, parent, date, resemblance, session)
-                .await;
-        }
         log.port.settle().await?;
         let request = RenameRequest {
             inputs: RenameInputs::current(),
@@ -626,8 +901,42 @@ impl Writes {
                 }
                 Err(Declined::Refused(error)) => return Err(error),
             };
-        log.commit(events, log.clock.now(), session, handle_landed(to))
-            .await?;
+        let object = events.iter().find_map(|event| match event {
+            ClaimEvent::ObjectRevised { object, .. } => Some(object.clone()),
+            _ => None,
+        });
+        let at = log.clock.now();
+        let mut batch = log.begin(events, at, session)?;
+        // The reason a rename was let through is kept as a claim, decided over the State
+        // the rename staged: made from the thing as it stands and the reasons it holds.
+        if let Some(reason) = resemblance.kept_reason() {
+            let object = object.ok_or_else(|| {
+                MemoryError::Store("a rename was admitted for a handle nothing holds".into())
+            })?;
+            let declared = batch.working.declared_types();
+            let name = batch.working.entity(to).map(|entity| entity.name);
+            let held = batch
+                .working
+                .fields_served(&object, &declared)
+                .get(memory::guard::TOLD_APART_BY)
+                .cloned();
+            let name = name.ok_or_else(|| {
+                MemoryError::Store("the renamed thing is not in the State".into())
+            })?;
+            let claim =
+                memory::rename_reason::claim(to, &name, held.as_deref(), reason, date, session);
+            let job = log.jobless_for(&claim);
+            match Box::pin(batch.admit(&claim, &job)).await? {
+                Ok(_) => {}
+                Err(Declined::Blocked { .. }) => {
+                    return Err(MemoryError::InvalidFact(
+                        "the claim that keeps the reason was blocked".into(),
+                    ));
+                }
+                Err(Declined::Refused(error)) => return Err(error),
+            }
+        }
+        log.finish(&batch, handle_landed(to)).await?;
         log.read(|state| entity_named(state, to.as_str()))?
             .map(Guarded::Written)
             .map_err(EntityRefusal::error)
@@ -720,14 +1029,9 @@ impl Writes {
         let Some(log) = &self.log else {
             return self.memory()?.restore_entity(id, history, session).await;
         };
-        // The claim that records a restore is decided over the State the restore
-        // staged, which the claims verbs' staging function does.
-        // TEMPORARY(9.3.5): goes with that function.
-        if history.is_some() {
-            return self.memory()?.restore_entity(id, history, session).await;
-        }
         log.port.settle().await?;
-        memory::validate_write_subject_in(&log.kinds()?, id)?;
+        let kinds = log.kinds()?;
+        memory::validate_write_subject_in(&kinds, id)?;
         let ((events, was), handle) = log
             .read(|state| {
                 prepare_restore(state, id.as_str(), &job::current_actor()).map(|decided| {
@@ -737,13 +1041,44 @@ impl Writes {
             })?
             .map_err(EntityRefusal::error)?;
         let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
-        let landed = format!(
-            "{{\"handle\":{},\"archived_at\":{},\"archived_reason\":{}}}",
+        let claim = history.map(|history| history.claim(&handle, &was, session));
+        if let Some(claim) = &claim {
+            memory::validate_new_fact_in(&kinds, claim)?;
+        }
+        let at = log.clock.now();
+        let mut batch = log.begin(events, at, session)?;
+        let made = match &claim {
+            None => None,
+            Some(claim) => {
+                let job = log.jobless_for(claim);
+                match Box::pin(batch.admit(claim, &job)).await? {
+                    Ok(record) => Some(record),
+                    Err(Declined::Blocked { attempted, .. }) => {
+                        return Err(MemoryError::InvalidFact(format!(
+                            "the claim that records the restore of {attempted} was blocked"
+                        )));
+                    }
+                    Err(Declined::Refused(error)) => return Err(error),
+                }
+            }
+        };
+        let fact = made.as_ref().map(|record| batch.fact(record)).transpose()?;
+        // What the restore cleared is part of what it returned, because the claim that
+        // records the restore needs it and a repeat of the call is answered with it.
+        let mut landed = format!(
+            "{{\"handle\":{},\"archived_at\":{},\"archived_reason\":{}",
             crate::request::json_text(handle.as_str()),
             crate::request::json_text(&was.at.to_string()),
             crate::request::json_text(&was.reason),
         );
-        log.commit(events, log.clock.now(), session, landed).await?;
+        if let Some(fact) = &fact {
+            landed.push_str(&format!(
+                ",\"address\":{}",
+                crate::request::json_text(&fact.address().to_string())
+            ));
+        }
+        landed.push('}');
+        log.finish(&batch, landed).await?;
         let entity = log
             .read(|state| entity_named(state, handle.as_str()))?
             .map_err(EntityRefusal::error)?;
@@ -751,7 +1086,7 @@ impl Writes {
             reason: mention::rendered_reason_in(log, &was.reason).await?,
             ..was
         };
-        Ok((entity, was, None))
+        Ok((entity, was, fact))
     }
 
     /// **merge, entered through the writer's queue when the handle holds one**; the body is
