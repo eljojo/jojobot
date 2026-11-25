@@ -330,6 +330,10 @@ impl NameSource for LogPath {
         self.read(|state| state.names_read(wanted))
     }
 
+    async fn kind_set(&self) -> Result<memory::kinds::KindSet, MemoryError> {
+        self.kinds()
+    }
+
     async fn declared_types(&self) -> Result<Vec<types::DeclaredType>, MemoryError> {
         self.read(|state| state.declared_types_shared().as_ref().clone())
     }
@@ -1556,7 +1560,7 @@ impl Writes {
             .submit(receipt, Vec::new(), events.clone(), at)
             .await?;
         log.after_the_append(&call, &events, None).await;
-        Ok(mention::rendered(&stored, &known))
+        Ok(mention::rendered(&known.kinds, &stored, &known))
     }
 
     // ── claims ────────────────────────────────────────────────────────────

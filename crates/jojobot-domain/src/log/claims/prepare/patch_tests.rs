@@ -637,7 +637,6 @@ fn an_edit_of_a_moved_claim_at_the_survivors_address_revises_its_own_record() {
 /// A promise whose day an inference claim holds, and a thing whose price an inference
 /// claim holds. Both claims are the caller's own to edit.
 fn a_promise_and_a_priced_thing() -> State {
-    crate::memory::kinds::load_shipped();
     let own = |home: &str| ClaimBody {
         provenance: Provenance::Inference,
         standing: Standing::Open,

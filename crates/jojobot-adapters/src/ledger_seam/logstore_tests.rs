@@ -64,7 +64,13 @@ fn after_the_import() -> Position {
 
 /// A seam over a log that already holds the completed claims import.
 pub(super) async fn booted(log: &InMemoryLog) -> Arc<Seam> {
-    with_import(log).await;
+    booted_declaring(log, &jojobot_domain::memory::kinds::SHIPPED).await
+}
+
+/// [`booted`], with the kinds the boot declares named: none is a State no reconcile has
+/// filled, which a kind declared afterwards fills first.
+pub(super) async fn booted_declaring(log: &InMemoryLog, shipped: &[&str]) -> Arc<Seam> {
+    with_import_declaring(log, shipped).await;
     Seam::over(Arc::new(log.clone()), &[])
         .await
         .expect("the seam opens over the log")
@@ -537,7 +543,6 @@ async fn set_prose_through_the_writes_handle_commits_one_append_and_reads_back()
     use jojobot_domain::clock::Clock;
     use jojobot_domain::log::claims::Writes;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -574,7 +579,6 @@ async fn set_prose_through_the_writes_handle_refuses_an_unknown_thing_and_append
     use jojobot_domain::clock::Clock;
     use jojobot_domain::log::claims::Writes;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let writes = Writes::over_log(
@@ -610,7 +614,6 @@ async fn set_prose_spends_the_id_of_its_call_in_the_batch_of_the_write() {
     use jojobot_domain::log::claims::Writes;
     use jojobot_domain::request;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     seam.submit(vec![], creating(&seam, "bot:homer", "badge-b"), at(1))
@@ -677,7 +680,6 @@ async fn a_write_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat()
     use jojobot_domain::log::claims::Writes;
     use jojobot_domain::request;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     seam.submit(vec![], creating(&seam, "bot:homer", "badge-b"), at(1))
@@ -740,7 +742,6 @@ async fn writes_over_a_log_holding_homer() -> (
     use jojobot_domain::clock::Clock;
     use jojobot_domain::log::claims::Writes;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let homer = EntityId("person:homer".into());
@@ -951,7 +952,6 @@ async fn update_fact_tells_the_reporter_once_for_each_edit() {
     use jojobot_domain::clock::Clock;
     use jojobot_domain::log::claims::Writes;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(1))
@@ -1014,7 +1014,6 @@ async fn update_fact_spends_the_id_of_its_call_in_the_batch_of_the_edit() {
     use jojobot_domain::log::claims::Writes;
     use jojobot_domain::request;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     seam.submit(vec![], creating(&seam, "bot:homer", "badge-b"), at(1))
@@ -1084,7 +1083,6 @@ async fn capture_spends_the_id_of_its_call_in_the_batch_of_the_claim() {
     use jojobot_domain::log::claims::Writes;
     use jojobot_domain::request;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     seam.submit(vec![], creating(&seam, "bot:homer", "badge-b"), at(1))
@@ -1160,7 +1158,6 @@ pub(super) async fn writes_with_a_bot_and_homer() -> (
     use jojobot_domain::clock::Clock;
     use jojobot_domain::log::claims::Writes;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     seam.submit(vec![], creating(&seam, "bot:homer", "badge-b"), at(1))
@@ -1495,7 +1492,6 @@ async fn writes_over_a_role() -> (
     use jojobot_domain::clock::Clock;
     use jojobot_domain::log::claims::Writes;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     seam.submit(vec![], creating(&seam, "bot:homer", "badge-b"), at(1))
@@ -1713,7 +1709,6 @@ async fn merge_through_the_writes_handle_folds_one_thing_into_another_and_reads_
     use jojobot_domain::clock::Clock;
     use jojobot_domain::log::claims::Writes;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -1773,7 +1768,6 @@ async fn merge_spends_the_id_of_its_call_in_the_batch_of_the_write() {
     use jojobot_domain::log::claims::Writes;
     use jojobot_domain::request;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     for (handle, badge) in [
@@ -1928,7 +1922,6 @@ async fn batches_in(log: &InMemoryLog) -> usize {
 /// committed as one append, and read back; the handle reached the log and nothing else.
 #[tokio::test]
 async fn add_entity_through_the_writes_handle_commits_one_append_and_reads_back() {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -1963,7 +1956,6 @@ async fn add_entity_through_the_writes_handle_commits_one_append_and_reads_back(
 /// the handle takes the next, so the new thing never revises an old one.
 #[tokio::test]
 async fn add_entity_through_the_writes_handle_redraws_a_key_the_state_holds() {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     seam.submit(vec![], creating(&seam, "person:homer", "taken"), at(1))
@@ -2000,7 +1992,6 @@ async fn add_entity_through_the_writes_handle_redraws_a_key_the_state_holds() {
 /// **A name the guard blocks is a block and appends nothing.**
 #[tokio::test]
 async fn add_entity_through_the_writes_handle_blocks_a_near_name_and_appends_nothing() {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let writes = writes_over(&seam);
@@ -2034,7 +2025,6 @@ async fn add_entity_through_the_writes_handle_blocks_a_near_name_and_appends_not
 /// one append; a thing the State does not hold is refused and appends nothing.
 #[tokio::test]
 async fn update_entity_through_the_writes_handle_edits_the_labels_and_reads_back() {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -2084,7 +2074,6 @@ async fn update_entity_through_the_writes_handle_edits_the_labels_and_reads_back
 /// as one append.
 #[tokio::test]
 async fn archive_entity_through_the_writes_handle_archives_and_reads_back() {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -2119,7 +2108,6 @@ async fn archive_entity_through_the_writes_handle_archives_and_reads_back() {
 /// reads back live, the answer names what was cleared, and no claim is written.
 #[tokio::test]
 async fn restore_entity_through_the_writes_handle_restores_and_reads_back() {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -2166,7 +2154,6 @@ async fn restore_entity_through_the_writes_handle_restores_and_reads_back() {
 /// and appends nothing.
 #[tokio::test]
 async fn rename_entity_through_the_writes_handle_moves_the_handle_and_reads_back() {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -2207,7 +2194,6 @@ async fn rename_entity_through_the_writes_handle_moves_the_handle_and_reads_back
 /// **A rename onto a name the guard blocks is a block and appends nothing.**
 #[tokio::test]
 async fn rename_entity_through_the_writes_handle_blocks_a_near_name_and_appends_nothing() {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let writes = writes_over(&seam);
@@ -2250,7 +2236,6 @@ async fn merge_into_a_bot_request_numbers_the_generation_in_its_own_batch() {
     use jojobot_domain::log::claims::Writes;
     use jojobot_domain::memory::bot_request::{DESIRED, GENERATION, MODEL, TARGET_BOT};
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -2362,7 +2347,6 @@ async fn merge_of_two_lists_keeps_each_order_through_the_writes_handle() {
     use jojobot_domain::log::claims::Writes;
     use jojobot_domain::memory::{Provenance, document, entries};
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -2431,7 +2415,6 @@ async fn merge_asks_the_run_lookup_for_the_runs_behind_the_duplicate() {
     use jojobot_domain::log::RunId;
     use jojobot_domain::log::claims::Writes;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     for (handle, badge) in [("person:lisa", "badge-1"), ("person:marge", "badge-2")] {
@@ -2494,7 +2477,6 @@ async fn merge_of_a_role_clears_the_heartbeat_home_of_the_folded_role() {
     use jojobot_domain::clock::Clock;
     use jojobot_domain::log::claims::Writes;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     for (handle, badge) in [
@@ -2535,7 +2517,6 @@ async fn a_refused_merge_of_a_role_tells_the_heartbeat_home_nothing() {
     use jojobot_domain::clock::Clock;
     use jojobot_domain::log::claims::Writes;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     seam.submit(vec![], creating(&seam, "role:alpha", "badge-1"), at(1))
@@ -2620,7 +2601,6 @@ async fn a_merge_numbers_the_generation_on_its_account_dated_by_the_callers_day(
     use jojobot_domain::log::claims::Writes;
     use jojobot_domain::memory::bot_request::{DESIRED, GENERATION, MODEL, TARGET_BOT};
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);

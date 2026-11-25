@@ -668,7 +668,6 @@ fn a_refused_chart_write_names_the_bots_that_may_make_it() {
 #[test]
 fn a_walk_up_the_chart_stops_at_the_top_a_loop_a_non_handle_and_the_depth_bound() {
     // Reading a handle needs the kinds a booted store loads.
-    crate::memory::kinds::load_shipped();
     let walk = |start: &str, managers: &dyn Fn(&str) -> Option<String>| {
         let mut walk = ChainWalk::from(&handle(start));
         let mut reads = 0;
@@ -1163,7 +1162,6 @@ fn a_frontmatter_field_past_the_limit_is_told_the_limit() {
 /// alone; one that answered none would pass on the second.
 #[test]
 fn resolve_handle_follows_a_rename_and_a_never_existed_handle_still_misses() {
-    crate::memory::kinds::load_shipped();
     let survivor = thing("person:milhouse-2", Some("k7h2mn"));
     let known = [survivor.clone()];
     let former = [FormerHandle {
@@ -1788,7 +1786,6 @@ fn an_id_splits_into_its_kind_and_slug() {
 fn a_session_is_refused_by_the_write_gate_and_allowed_by_the_read_gate() {
     // A handle is parsed against the kinds this process loaded, so the
     // set arrives the way a boot delivers it.
-    crate::memory::kinds::load_shipped();
     let run = EntityId("session:contract-gamma-run".into());
     let ordinary = EntityId::person("person:milhouse");
 
@@ -1810,7 +1807,6 @@ fn a_session_is_refused_by_the_write_gate_and_allowed_by_the_read_gate() {
 /// read gate accepts its handle and the write gate refuses it, naming the read.
 #[test]
 fn a_week_of_usage_is_refused_by_the_write_gate_and_allowed_by_the_read_gate() {
-    crate::memory::kinds::load_shipped();
     let week = EntityId("usage:contract-gamma-2026-w42".into());
 
     let refused = validate_write_subject(&week).expect_err("nothing is written to a week");
@@ -1863,7 +1859,6 @@ fn a_fact_address_round_trips_through_its_wire_form() {
     // **This case runs in a booted process.** It parses a handle and asserts
     // about something else, so the set is setup — and setup comes from
     // standing a store up, filled from what that store holds.
-    crate::memory::kinds::load_shipped();
     let addr = FactAddress::new(EntityId::person("person:alpha"), FactId("f3".into()));
     assert_eq!(addr.to_string(), "person:alpha#f3");
     assert_eq!(FactAddress::parse("person:alpha#f3").unwrap(), addr);
@@ -1966,7 +1961,6 @@ fn the_untyped_shape_is_its_own_shape_and_never_about() {
     // **This case runs in a booted process.** It parses a handle and asserts
     // about something else, so the set is setup — and setup comes from
     // standing a store up, filled from what that store holds.
-    crate::memory::kinds::load_shipped();
     assert_eq!(EdgeShape::Connection.as_token(), "connection");
     assert_eq!(
         EdgeShape::from_token("connection"),

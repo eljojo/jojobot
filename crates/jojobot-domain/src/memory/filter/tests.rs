@@ -338,7 +338,6 @@ fn contains_on_a_key_not_declared_a_list_is_refused_by_name() {
 #[test]
 fn a_kind_named_declaration_belongs_to_its_kind() {
     // Which names are kinds is what a booted process knows.
-    crate::memory::kinds::load_shipped();
     let greater = Filter::comparing("cost", Compare::Greater, "10");
     let tracked = [declaring("cost", ValueType::Number)];
     assert!(
@@ -612,7 +611,6 @@ fn a_key_declared_two_ways_orders_as_text() {
 /// vocabulary and reads the key as declared for every kind.
 #[test]
 fn the_kind_a_selection_names_decides_how_a_key_is_ordered() {
-    crate::memory::kinds::load_shipped();
     let items = [("ten", Some("10")), ("two", Some("2"))];
     let under = |declared: &[DeclaredType], kind: Option<&str>| {
         let mut rows: Vec<(&str, BTreeMap<String, String>)> = items

@@ -22,6 +22,10 @@ pub trait NameSource: Sync {
         wanted: &crate::memory::Wanted,
     ) -> Result<Option<crate::memory::Names>, crate::memory::MemoryError>;
 
+    /// **The kinds this source's store declares**, the set a mention's handle is read
+    /// against.
+    async fn kind_set(&self) -> Result<crate::memory::kinds::KindSet, crate::memory::MemoryError>;
+
     /// The declarations that say which keys hold an expression.
     async fn declared_types(
         &self,
@@ -42,6 +46,12 @@ impl<'a> NameSource for dyn crate::memory::Memory + 'a {
         wanted: &crate::memory::Wanted,
     ) -> Result<Option<crate::memory::Names>, crate::memory::MemoryError> {
         crate::memory::Memory::names(self, wanted).await
+    }
+
+    async fn kind_set(&self) -> Result<crate::memory::kinds::KindSet, crate::memory::MemoryError> {
+        Ok(crate::memory::kinds::KindSet::new(
+            crate::memory::Memory::declared_kinds(self).await?,
+        ))
     }
 
     async fn declared_types(
@@ -65,6 +75,10 @@ impl NameSource for crate::log::claims::Reads {
         wanted: &crate::memory::Wanted,
     ) -> Result<Option<crate::memory::Names>, crate::memory::MemoryError> {
         crate::log::claims::Reads::names(self, wanted).await
+    }
+
+    async fn kind_set(&self) -> Result<crate::memory::kinds::KindSet, crate::memory::MemoryError> {
+        crate::log::claims::Reads::kind_set(self).await
     }
 
     async fn declared_types(
@@ -153,9 +167,11 @@ pub(super) async fn bind_where_in<S: NameSource + ?Sized>(
         .filter(|(key, _)| super::holds_an_expression(key, &declared))
         .flat_map(|(_, value)| expression_member_mentions(value))
         .collect();
+    let kinds = source.kind_set().await?;
     let mut roster = Roster {
         known: known.to_vec(),
         offers: Offers::new(),
+        kinds,
     };
     // **The handles a saved expression writes bare**, which no text names: the roster
     // a write started from holds what its words name, so the expressions' own are
@@ -163,7 +179,7 @@ pub(super) async fn bind_where_in<S: NameSource + ?Sized>(
     let mut wanted = crate::memory::Wanted::default();
     for (key, value) in fields.iter() {
         if super::holds_an_expression(key, &declared) {
-            wanted.extend(wanted_in_expression(value));
+            wanted.extend(wanted_in_expression(&roster.kinds, value));
         }
     }
     if !wanted.is_empty() {
@@ -252,7 +268,8 @@ pub async fn roster_from<S: NameSource + ?Sized>(
     texts: &[&str],
     extra: crate::memory::Wanted,
 ) -> Result<Roster, crate::memory::MemoryError> {
-    let mut wanted = wanted_by(texts);
+    let kinds = source.kind_set().await?;
+    let mut wanted = wanted_by(&kinds, texts);
     wanted.extend(extra);
     if wanted.is_empty() {
         return Ok(Roster {
@@ -260,7 +277,7 @@ pub async fn roster_from<S: NameSource + ?Sized>(
             ..Roster::default()
         });
     }
-    roster_of(source.names(&wanted).await?)
+    roster_of(kinds, source.names(&wanted).await?)
 }
 
 /// **[`roster_for`] over the claims State**, for a verb that reads through the handle.
@@ -302,7 +319,8 @@ pub async fn known_from<S: NameSource + ?Sized>(
     source: &S,
     texts: &[&str],
 ) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    let wanted = wanted_by(texts);
+    let kinds = source.kind_set().await?;
+    let wanted = wanted_by(&kinds, texts);
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
@@ -641,7 +659,6 @@ mod tests {
     /// so a read over the plain list cannot pass for the one that knows.
     #[test]
     fn an_unheld_number_renders_unresolved_only_after_a_collection_that_numbers() {
-        crate::memory::kinds::load_shipped();
         let collection = thing("topic:contract-ordinances-story", Some("k7h2mn"));
         let plain = vec![collection.clone()];
         let mut numbering = plain.clone();

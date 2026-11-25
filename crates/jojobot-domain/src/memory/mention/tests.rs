@@ -45,7 +45,6 @@ fn thing(handle: &str, badge: Option<&str>) -> Entity {
 /// is not a mention at all.
 #[test]
 fn text_is_screened_for_the_mark_and_for_handles_that_name_nothing() {
-    crate::memory::kinds::load_shipped();
     let known = Roster::from([thing("person:milhouse", Some("k7h2mn"))]);
     assert!(refusal_for_text(&["saw @person:milhouse"], &known).is_none());
     assert!(refusal_for_text(&["`@person:ralph` in code"], &known).is_none());
@@ -71,7 +70,6 @@ fn text_is_screened_for_the_mark_and_for_handles_that_name_nothing() {
 /// move with the constant and pin nothing.
 #[test]
 fn a_stored_mention_is_an_at_sign_and_a_hash_and_the_badge() {
-    crate::memory::kinds::load_shipped();
     let known = [thing("person:milhouse", Some("k7h2mn"))];
     assert_eq!(
         resolved("ask @person:milhouse about it", &known),
@@ -84,7 +82,6 @@ fn a_stored_mention_is_an_at_sign_and_a_hash_and_the_badge() {
 /// loaded — so a mention is a handle and nothing else has to be escaped.
 #[test]
 fn text_that_names_no_kind_is_left_alone() {
-    crate::memory::kinds::load_shipped();
     let known = [thing("person:milhouse", Some("k7h2mn"))];
     let plain = "mail me @ home, or @sandwich:cheese, or @person";
     assert_eq!(resolved(plain, &known), Ok(plain.to_string()));
@@ -96,7 +93,6 @@ fn text_that_names_no_kind_is_left_alone() {
 /// reads the same in both directions.
 #[test]
 fn a_mention_ends_where_the_sentence_does() {
-    crate::memory::kinds::load_shipped();
     let known = [thing("person:milhouse", Some("k7h2mn"))];
     assert_eq!(
         resolved("saw @person:milhouse, then @person:milhouse.", &known),
@@ -113,7 +109,6 @@ fn a_mention_ends_where_the_sentence_does() {
 /// permanent as anything here.
 #[test]
 fn a_mention_of_something_wearing_no_badge_is_kept_as_written() {
-    crate::memory::kinds::load_shipped();
     let known = [thing("view:loops", None)];
     assert_eq!(
         resolved("run @view:loops again", &known),
@@ -130,7 +125,6 @@ fn a_mention_of_something_wearing_no_badge_is_kept_as_written() {
 /// rename changes what the saved expression says and nothing is rewritten.
 #[test]
 fn a_handle_in_a_saved_expression_follows_the_thing_it_names() {
-    crate::memory::kinds::load_shipped();
     let known = Roster::from([thing("person:milhouse", Some("k7h2mn"))]);
     let saved = bound_expression(
         r#"owner = person:milhouse && status in (now, "person:milhouse") && due < 2026-11-01"#,
@@ -159,7 +153,6 @@ fn a_handle_in_a_saved_expression_follows_the_thing_it_names() {
 #[test]
 fn a_saved_expression_binds_only_what_exists() {
     use super::super::MemoryError;
-    crate::memory::kinds::load_shipped();
     let known = Roster::from([
         thing("person:milhouse", Some("k7h2mn")),
         thing("view:loops", None),
@@ -190,7 +183,6 @@ fn a_saved_expression_binds_only_what_exists() {
 /// whole of what a mention buys.
 #[test]
 fn one_stored_mention_reads_as_whichever_handle_wears_the_badge() {
-    crate::memory::kinds::load_shipped();
     let stored = "the survey went out on @#k7h2mn";
     assert_eq!(
         rendered(stored, &[thing("thing:handcart", Some("k7h2mn"))]),
@@ -208,7 +200,6 @@ fn one_stored_mention_reads_as_whichever_handle_wears_the_badge() {
 /// halves alone.
 #[test]
 fn followable_finds_a_genuine_mention_and_leaves_the_two_dead_shapes_out() {
-    crate::memory::kinds::load_shipped();
     let known = [thing("person:milhouse", Some("k7h2mn"))];
     let served = rendered(
         "ask @#k7h2mn about @person:contract-zzz and about @#dead1",
@@ -242,7 +233,6 @@ fn names_in(text: &str) -> Vec<String> {
 /// passes the first half.
 #[test]
 fn a_handle_inside_an_inline_code_span_is_not_a_mention() {
-    crate::memory::kinds::load_shipped();
     assert!(names_in("write `@person:contract-zzz` to link").is_empty());
     assert!(names_in("write ``@person:contract-zzz`` to link").is_empty());
     assert_eq!(
@@ -260,7 +250,6 @@ fn a_handle_inside_an_inline_code_span_is_not_a_mention() {
 /// it closes only on a fence at least as long as the one that opened it.**
 #[test]
 fn a_handle_inside_a_fenced_block_is_not_a_mention() {
-    crate::memory::kinds::load_shipped();
     for text in [
         "before\n```\n@person:contract-zzz\n```\nafter",
         "before\n~~~\n@person:contract-zzz\n~~~\nafter",
@@ -283,7 +272,6 @@ fn a_handle_inside_a_fenced_block_is_not_a_mention() {
 /// the handle.
 #[test]
 fn resolving_and_rendering_leave_code_alone_and_the_rest_a_link() {
-    crate::memory::kinds::load_shipped();
     let known = [thing("person:milhouse", Some("k7h2mn"))];
     let written = "`@person:milhouse` and @person:milhouse\n```\n@person:milhouse\n```\n";
     let stored = resolved(written, &known).expect("kinds are loaded");
@@ -310,7 +298,6 @@ fn resolving_and_rendering_leave_code_alone_and_the_rest_a_link() {
 /// wherever it sits; a handle a caller typed is what code leaves alone.
 #[test]
 fn a_mark_stored_inside_code_renders_as_its_handle() {
-    crate::memory::kinds::load_shipped();
     let known = [thing("person:milhouse", Some("k7h2mn"))];
     assert_eq!(
         rendered("see `@#k7h2mn` and\n```\n@#k7h2mn\n```\n", &known),
@@ -322,7 +309,6 @@ fn a_mark_stored_inside_code_renders_as_its_handle() {
 /// the render above reads it wherever it sits.
 #[test]
 fn a_stored_mark_is_a_forgery_inside_code_too() {
-    crate::memory::kinds::load_shipped();
     assert!(forged_mark("`@#k7h2mn`"));
     assert!(forged_mark("```\n@#k7h2mn\n```"));
     assert!(forged_mark("@#k7h2mn"));
@@ -332,7 +318,6 @@ fn a_stored_mark_is_a_forgery_inside_code_too() {
 /// **`followable` draws no link out of code.**
 #[test]
 fn followable_finds_nothing_inside_code() {
-    crate::memory::kinds::load_shipped();
     assert!(followable("`@person:milhouse`").is_empty());
     assert!(followable("```\n@person:milhouse\n```").is_empty());
     assert_eq!(followable("@person:milhouse").len(), 1);
@@ -345,7 +330,6 @@ fn followable_finds_nothing_inside_code() {
 /// details' own text.
 #[test]
 fn followable_words_reads_a_fence_across_content_and_details() {
-    crate::memory::kinds::load_shipped();
     let fenced = followable_words("```text", Some("run @person:milhouse here\n```"));
     assert!(fenced.0.is_empty() && fenced.1.is_empty(), "{fenced:?}");
 
@@ -366,7 +350,6 @@ fn followable_words_reads_a_fence_across_content_and_details() {
 /// mention, which a write guard then answers loudly if it names nothing.
 #[test]
 fn an_unclosed_fence_or_span_is_not_code() {
-    crate::memory::kinds::load_shipped();
     assert_eq!(
         names_in("```\n@person:contract-zzz"),
         ["person:contract-zzz"]
@@ -388,7 +371,6 @@ fn an_unclosed_fence_or_span_is_not_code() {
 /// tick in the next paragraph and hide what lies between them.
 #[test]
 fn an_inline_span_does_not_cross_a_paragraph() {
-    crate::memory::kinds::load_shipped();
     assert_eq!(
         names_in("a `tick\n\n@person:contract-zzz then another` tick"),
         ["person:contract-zzz"],
@@ -400,7 +382,6 @@ fn an_inline_span_does_not_cross_a_paragraph() {
 /// continuation of a list item, and skipping it would hide a real mention.
 #[test]
 fn an_indented_line_is_not_code() {
-    crate::memory::kinds::load_shipped();
     assert_eq!(
         names_in("a list:\n\n    @person:contract-zzz"),
         ["person:contract-zzz"],

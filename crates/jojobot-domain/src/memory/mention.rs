@@ -1055,7 +1055,7 @@ impl Mentioning {
         known: &Roster,
         facts: &[&super::Fact],
         declared: &[super::types::DeclaredType],
-    ) -> Result<Vec<Entity>, super::MemoryError> {
+    ) -> Result<Roster, super::MemoryError> {
         known_beside_in(&*self.beneath, known, facts, declared).await
     }
 
@@ -1355,7 +1355,7 @@ pub async fn prepared_reason<S: roster::NameSource + ?Sized>(
         return Err(err);
     }
     let stored = reason
-        .map(|reason| resolved(reason, &known))
+        .map(|reason| resolved(&known.kinds, reason, &known))
         .transpose()
         .map_err(unloaded)?;
     Ok((stored, known))
@@ -1369,7 +1369,7 @@ pub async fn known_beside_in<S: roster::NameSource + ?Sized>(
     known: &Roster,
     facts: &[&super::Fact],
     declared: &[super::types::DeclaredType],
-) -> Result<Vec<Entity>, super::MemoryError> {
+) -> Result<Roster, super::MemoryError> {
     let texts: Vec<&str> = facts
         .iter()
         .flat_map(|fact| fact_texts(fact, declared))
@@ -1380,7 +1380,11 @@ pub async fn known_beside_in<S: roster::NameSource + ?Sized>(
             all.push(entity);
         }
     }
-    Ok(all)
+    Ok(Roster {
+        known: all,
+        kinds: known.kinds.clone(),
+        ..Roster::default()
+    })
 }
 
 /// **A reason an answer carries, rendered as a reader is served it.** Reads the roster
@@ -1392,8 +1396,9 @@ pub async fn rendered_reason_in<S: roster::NameSource + ?Sized>(
     if !reason.contains(MARK) {
         return Ok(reason.to_string());
     }
+    let kinds = source.kind_set().await?;
     let known = roster::known_from(source, &[reason]).await?;
-    Ok(rendered(reason, &known))
+    Ok(rendered(&kinds, reason, &known))
 }
 
 /// **Claims a write hands back, rendered as a reader is served them**, over any source
@@ -1410,9 +1415,10 @@ pub async fn rendered_facts_in<S: roster::NameSource + ?Sized>(
         .iter()
         .flat_map(|fact| fact_texts(fact, &declared))
         .collect();
+    let kinds = source.kind_set().await?;
     let known = roster::known_from(source, &texts).await?;
     for fact in facts {
-        render_fact_for_reader(fact, &known, &declared);
+        render_fact_for_reader(&kinds, fact, &known, &declared);
     }
     Ok(())
 }
@@ -1424,7 +1430,7 @@ pub async fn rendered_fact_in<S: roster::NameSource + ?Sized>(
     known: &Roster,
 ) -> Result<(), super::MemoryError> {
     let declared = source.declared_types().await?;
-    render_fact_for_reader(fact, known, &declared);
+    render_fact_for_reader(&known.kinds, fact, &known.known, &declared);
     Ok(())
 }
 
@@ -1527,7 +1533,9 @@ pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
     let mut fields = patch.fields.clone();
     roster::bind_where_in(source, &mut fields, &known, &address.home).await?;
     let resolved_in_words = match &words {
-        Some((c, d)) => Some(resolved_words(c, d.as_deref(), &known).map_err(unloaded)?),
+        Some((c, d)) => {
+            Some(resolved_words(&known.kinds, c, d.as_deref(), &known).map_err(unloaded)?)
+        }
         None => None,
     };
     let mut content = sent_content
@@ -1581,7 +1589,7 @@ pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
         // **The replacement is read where it will sit**, in the served text after the
         // edit and beside the other field as stored, so a handle outside code only
         // there is named too. A refusal of the edit itself is raised below.
-        let (served, _) = rendered_mapped_beside(current, beside, &known);
+        let (served, _) = rendered_mapped_beside(&known.kinds, current, beside, &known);
         if let Ok((after, _)) = super::text_edit::apply_text_edit(address, &served, edit) {
             let after_words = match edit.field {
                 TextField::Content => words_text(&after, newest.details.as_deref()),
@@ -1594,7 +1602,7 @@ pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
                 }
             }
         }
-        let text = match edited_stored(address, current, beside, edit, &known)? {
+        let text = match edited_stored(&known.kinds, address, current, beside, edit, &known)? {
             Ok(text) => text,
             Err(handle) => {
                 let candidates = roster::screened(&handle, &known, &known.offers);
@@ -1630,7 +1638,7 @@ pub async fn rendered_edit_in<S: roster::NameSource + ?Sized>(
 ) -> Result<(), super::MemoryError> {
     let declared = source.declared_types().await?;
     let all = known_beside_in(source, known, &[&*fact], &declared).await?;
-    render_fact_for_reader(fact, &all, &declared);
+    render_fact_for_reader(&all.kinds, fact, &all.known, &declared);
     Ok(())
 }
 

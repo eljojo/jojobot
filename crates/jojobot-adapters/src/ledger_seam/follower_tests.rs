@@ -18,7 +18,6 @@ use crate::writer::Writer;
 
 /// A stack over an in-memory log: the writes handle, the index and the follower.
 async fn stack(follow: bool) -> (Writes, Arc<IndexedMemory>, Follower) {
-    jojobot_domain::memory::kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let writer = Writer::default();
@@ -98,7 +97,6 @@ async fn without_the_follower_the_write_is_not_found() {
 async fn a_gated_follower_holds_its_reads_until_the_gate_allows() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    jojobot_domain::memory::kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let open = Arc::new(AtomicBool::new(false));

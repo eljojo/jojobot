@@ -213,9 +213,7 @@ async fn two_writers(
 ) {
     use jojobot_domain::clock::Clock;
     use jojobot_domain::log::claims::Writes;
-    use jojobot_domain::memory::kinds;
 
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let own = super::logstore_tests::booted(&log).await;
     let other = super::Seam::over(std::sync::Arc::new(log.clone()), &[])

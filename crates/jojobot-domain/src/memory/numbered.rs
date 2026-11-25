@@ -1182,7 +1182,6 @@ mod tests {
     fn a_numbered_handle_is_a_handle_to_take_and_never_one_to_make() {
         use crate::memory::{validate_entity, validate_new_handle, validate_subject};
         // A booted store is what loads the kinds a handle's kind is asked of.
-        crate::memory::kinds::load_shipped();
         for taken in [
             "topic:contract-ordinances/2",
             "topic:contract-ordinances/2/3",

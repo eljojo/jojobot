@@ -760,7 +760,6 @@ fn a_batch_check_agrees_with_applying_the_batch_to_a_copy() {
 
 /// A claims State that holds one thing, worn under `handle` and filed under `badge`.
 fn claims_holding(handle: &str, badge: &str) -> crate::log::claims::State {
-    crate::memory::kinds::load_shipped();
     let mut claims = crate::log::claims::State::default();
     let new =
         crate::memory::NewEntity::new(crate::memory::EntityId(handle.into()), handle, "fixture");

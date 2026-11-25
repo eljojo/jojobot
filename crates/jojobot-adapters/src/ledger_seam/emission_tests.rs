@@ -14,9 +14,9 @@ use crate::dolt::requests;
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::{Writer, sql};
 
-/// The batches a store holds before a case writes: the import, and the supply reconcile
-/// that follows it.
-const OPENED: usize = 2;
+/// The batches a store holds before a case writes: the import, the kinds the boot
+/// declares, and the supply reconcile that follows them.
+const OPENED: usize = 3;
 
 /// The thing a transaction creates beside its commit. The caller of the request, homer,
 /// is held by the claims State before any of it, as a bot of a booted store is.

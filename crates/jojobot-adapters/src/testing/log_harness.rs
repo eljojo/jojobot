@@ -126,10 +126,6 @@ impl LogHarness {
                 .await
                 .expect("the import marker appends");
         }
-        // TEMPORARY(9.3.6): a handle is parsed against the process kind set at this base, so
-        // the harness fills it as every case did; the interner of the S3 chain holds the
-        // shipped kinds and this line goes with the call it makes.
-        kinds::load_shipped();
         let seam = Seam::over(store, &[])
             .await
             .expect("the seam opens over the log");

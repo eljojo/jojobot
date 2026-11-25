@@ -1123,8 +1123,14 @@ pub async fn migrate_permanent_ids(
     if PASSES.iter().all(|name| !owed(name)) {
         return PASSES.iter().copied().map(settle).collect();
     }
-    let known = match reads.list_entities(None).await {
-        Ok(known) => known,
+    let read = async {
+        let known = reads.list_entities(None).await?;
+        let kinds = reads.kind_set().await?;
+        Ok::<_, jojobot_domain::memory::MemoryError>((known, kinds))
+    }
+    .await;
+    let (known, kinds) = match read {
+        Ok(read) => read,
         Err(e) => {
             let reason = e.to_string();
             return PASSES

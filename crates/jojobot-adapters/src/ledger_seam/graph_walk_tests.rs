@@ -12,7 +12,6 @@ use jojobot_domain::memory::graph::{
     Follow, GraphQuery, Object, Selected, Selection, Window, walk, walk_in_window,
 };
 use jojobot_domain::memory::guard::override_token;
-use jojobot_domain::memory::kinds;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::search::DocScan;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
@@ -25,7 +24,6 @@ use crate::testing::log_harness::LogHarness;
 
 /// A seam with no things, and a handle over its port.
 async fn an_empty_seam() -> (Arc<Seam>, Writes) {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let writes = Writes::over_log(Arc::new(SeamPort(seam.clone())), Clock::Real);
@@ -356,7 +354,6 @@ async fn a_windowed_browse_reads_what_fits_and_counts_what_it_did_not() {
 /// for a room that runs past the head and for an offset that starts beyond it.
 #[tokio::test]
 async fn an_ordered_window_is_served_from_the_head_of_the_order_and_never_past_it() {
-    kinds::load_shipped();
     let harness = LogHarness::boot(
         &Provisions::default(),
         &[DeclaredType::new(

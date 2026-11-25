@@ -205,23 +205,31 @@ fn an_empty_store_set_turns_a_mention_into_a_refusal_rather_than_leaving_it_as_w
 /// the one a write over the log reads: nothing in it names a kind.
 #[test]
 fn an_unloaded_set_refuses_a_reason_that_names_a_mention_rather_than_keeping_its_words() {
-    use jojobot_domain::log::claims::{Reads, State};
+    use jojobot_domain::log::claims::{Reads, State, import};
     use jojobot_domain::memory::MemoryError;
     use std::sync::{Arc, Mutex};
 
-    let _turn = in_turn();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("a runtime for this one case");
-    let reads = Reads::new(
-        Arc::new(Mutex::new(State::default())),
-        Arc::new(|| Ok::<(), MemoryError>(())),
-    );
+    let reads_over = |state: State| {
+        Reads::new(
+            Arc::new(Mutex::new(state)),
+            Arc::new(|| Ok::<(), MemoryError>(())),
+        )
+    };
     let reason = "because @person:milhouse said so";
 
-    kinds::load_shipped();
+    let mut declaring = State::default();
+    for event in import::reconcile_kinds(&declaring, &kinds::SHIPPED, &[]) {
+        declaring.apply(&event);
+    }
     let loaded = runtime
-        .block_on(mention::prepared_reason(&reads, Some(reason), false))
+        .block_on(mention::prepared_reason(
+            &reads_over(declaring),
+            Some(reason),
+            false,
+        ))
         .expect("over a loaded set a reason that names nothing known is kept as written");
     assert_eq!(
         loaded.0.as_deref(),
@@ -229,11 +237,13 @@ fn an_unloaded_set_refuses_a_reason_that_names_a_mention_rather_than_keeping_its
         "the control: a handle the State does not hold stays the words typed"
     );
 
-    kinds::load::<[&str; 0], &str>([]);
     let refused = runtime
-        .block_on(mention::prepared_reason(&reads, Some(reason), false))
+        .block_on(mention::prepared_reason(
+            &reads_over(State::default()),
+            Some(reason),
+            false,
+        ))
         .map(|(stored, _)| stored);
-    kinds::load_shipped();
     assert!(
         matches!(
             refused,

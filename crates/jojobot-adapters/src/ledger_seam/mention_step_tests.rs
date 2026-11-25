@@ -7,7 +7,6 @@ use std::sync::Arc;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::{Writes, job};
 use jojobot_domain::log::testing::InMemoryLog;
-use jojobot_domain::memory::kinds;
 use jojobot_domain::memory::mention::MARK;
 use jojobot_domain::memory::{EntityId, Guarded, NewFact};
 
@@ -17,7 +16,6 @@ use crate::ledger_seam::fixtures::at;
 
 /// A seam holding `person:homer` and `person:marge`, and a handle over its port alone.
 pub(super) async fn two_people() -> (Arc<Seam>, Writes, EntityId, EntityId) {
-    kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     for (handle, badge) in [
