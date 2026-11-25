@@ -6,7 +6,7 @@ mod kind_admission;
 mod reference_kinds;
 mod thought_cap_rule;
 
-use super::testing::{InMemoryMemory, WithoutBuiltOn, contract};
+use super::testing::{InMemoryMemory, contract};
 use super::*;
 
 mod fake_cases;
@@ -674,7 +674,7 @@ fn a_refused_chart_write_names_the_bots_that_may_make_it() {
 #[test]
 fn a_walk_up_the_chart_stops_at_the_top_a_loop_a_non_handle_and_the_depth_bound() {
     // Reading a handle needs the kinds a booted store loads.
-    let _booted = InMemoryMemory::booted();
+    crate::memory::kinds::load_shipped();
     let walk = |start: &str, managers: &dyn Fn(&str) -> Option<String>| {
         let mut walk = ChainWalk::from(&handle(start));
         let mut reads = 0;
@@ -1169,7 +1169,7 @@ fn a_frontmatter_field_past_the_limit_is_told_the_limit() {
 /// alone; one that answered none would pass on the second.
 #[test]
 fn resolve_handle_follows_a_rename_and_a_never_existed_handle_still_misses() {
-    let _booted = InMemoryMemory::booted();
+    crate::memory::kinds::load_shipped();
     let survivor = thing("person:milhouse-2", Some("k7h2mn"));
     let known = [survivor.clone()];
     let former = [FormerHandle {
@@ -1594,62 +1594,6 @@ fn a_counter_passes_over_a_write_whose_record_no_longer_counts() {
     );
 }
 
-/// The invariant, red→green, in milliseconds against the fake: a capture
-/// succeeds only if a subsequent recall returns the fact.
-#[tokio::test]
-async fn capture_reads_back_against_the_fake() {
-    contract::capture_reads_back(&InMemoryMemory::booted()).await;
-}
-
-/// The session rule for rewriting testimony, in milliseconds against the fake.
-#[tokio::test]
-async fn a_rewrite_of_testimony_belongs_to_its_session_against_the_fake() {
-    contract::a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it(&InMemoryMemory::booted())
-        .await;
-}
-
-/// The setting bag and the one-class rule, in milliseconds against the fake.
-#[tokio::test]
-async fn a_setting_bag_reaches_the_thing_against_the_fake() {
-    contract::a_setting_bag_reaches_the_thing_and_a_key_stays_in_its_bag(&InMemoryMemory::booted())
-        .await;
-}
-
-/// Own fields staying and computed keys reaching, against the fake built so they do.
-#[tokio::test]
-async fn own_fields_stay_and_computed_keys_reach_against_the_fake() {
-    contract::own_fields_stay_while_settings_and_computed_keys_reach(&InMemoryMemory::booted())
-        .await;
-}
-
-/// **The review stamp is not a later change than its own write**, over the fake.
-/// The real store runs the same case (`dolt_store`).
-#[tokio::test]
-async fn a_review_stamp_is_not_a_later_change_than_its_own_write() {
-    contract::a_review_stamp_is_not_a_later_change_than_the_write_that_carries_it(
-        &InMemoryMemory::booted(),
-    )
-    .await;
-}
-
-/// Own fields reaching their thing, against the fake built in the old mode.
-#[tokio::test]
-async fn own_fields_reach_their_thing_against_the_fake_in_the_old_mode() {
-    contract::own_fields_reach_their_thing_on_a_store_from_before_the_change(
-        &InMemoryMemory::booted().with_own_fields_reaching(),
-    )
-    .await;
-}
-
-/// A relation walk on a store from before own fields stayed, against the fake.
-#[tokio::test]
-async fn a_relation_walk_reads_older_own_fields_by_what_the_thing_holds_against_the_fake() {
-    contract::a_relation_walk_reads_what_a_thing_holds_now_on_a_store_from_before_the_change(
-        &InMemoryMemory::booted().with_own_fields_reaching(),
-    )
-    .await;
-}
-
 /// 🚨 **The four class tokens, pinned as literals.** They are stored in a column
 /// and nothing outside this process declares them, so an assertion built from the
 /// constants would move with them and pin nothing.
@@ -1799,502 +1743,6 @@ fn a_renewal_marked_as_computed_is_still_a_plain_renewal() {
     );
 }
 
-/// An edit and its claim in one act, in milliseconds against the fake.
-#[tokio::test]
-async fn an_entity_edited_with_a_claim_is_whole_against_the_fake() {
-    contract::an_entity_edited_with_a_claim_is_made_whole_or_not_at_all(&InMemoryMemory::booted())
-        .await;
-}
-
-/// An entity's history, in milliseconds against the fake.
-#[tokio::test]
-async fn an_entity_history_is_whole_against_the_fake() {
-    contract::an_entity_history_returns_each_earlier_value_in_order_naming_its_session(
-        &InMemoryMemory::booted(),
-    )
-    .await;
-}
-
-/// **A chain of sixty-five merges loses no claim on the fake.** It stands outside
-/// the contract's list because a real store takes minutes to make that many
-/// merges, and the list runs on every flavour of every store; the real store
-/// runs it once, in its own test.
-#[tokio::test]
-async fn the_fake_loses_no_claim_down_a_chain_of_sixty_five_merges() {
-    contract::a_chain_of_sixty_five_merges_loses_no_claim(&InMemoryMemory::booted()).await;
-}
-
-/// **A chain of replacements is followed to its bound and no further on the
-/// fake.** Outside the contract's list for the cost of writing that many
-/// decisions in a real store, which runs it once in its own test.
-#[tokio::test]
-async fn the_fake_follows_a_chain_of_replacements_to_its_bound_and_no_further() {
-    contract::a_chain_of_replacements_is_followed_to_its_bound_and_no_further(
-        &InMemoryMemory::booted(),
-    )
-    .await;
-}
-
-/// **A manager folded through thirty-three merges is the bot it became on the
-/// fake.** Outside the contract's list for the cost of making that many merges
-/// in a real store, which runs it once in its own test.
-#[tokio::test]
-async fn the_fake_serves_a_manager_folded_through_a_long_chain_as_the_bot_it_became() {
-    contract::a_manager_folded_through_a_long_chain_is_the_bot_it_became(&InMemoryMemory::booted())
-        .await;
-}
-
-/// **Every case of the contract holds alone, on a store of its own.** A part is
-/// a run of neighbouring cases on a fresh store, so a case that leans on a
-/// record some other case wrote passes the run of the whole list and fails as
-/// soon as a part is cut between the two. Running each case by itself is the
-/// strictest cut there is: every case held here holds in any part.
-#[tokio::test]
-async fn every_case_of_the_contract_holds_alone_on_a_store_of_its_own() {
-    let total = contract::case_count();
-    let mut failing = Vec::new();
-    for case in 0..total {
-        let ran = tokio::spawn(async move {
-            contract::run_part(&InMemoryMemory::booted(), case, total).await
-        })
-        .await;
-        match ran {
-            Ok(1) => {}
-            Ok(other) => failing.push(format!("case {case}: ran {other} cases, not one")),
-            Err(panic) => failing.push(format!("case {case}: {panic}")),
-        }
-    }
-    assert!(
-        failing.is_empty(),
-        "cases that need another case: {failing:#?}"
-    );
-}
-
-/// **A handle stored as plain text under a key nobody declared, from before ids
-/// were kept, is served as written and follows no rename in the fake**, as the
-/// real store's reads serve it: text that wears no mark was never decided to be a
-/// link, and a read does not decide it.
-#[tokio::test]
-async fn a_plain_text_handle_under_an_undeclared_key_is_served_as_written_in_the_fake() {
-    let memory = InMemoryMemory::booted();
-    let was = EntityId("work:contract-follows-was".into());
-    let now = EntityId("work:contract-follows-relocated".into());
-    let holder = EntityId("thing:contract-follows-holder".into());
-    for (id, name) in [(&was, "Original"), (&holder, "Holder")] {
-        memory
-            .add_entity(NewEntity::new(id.clone(), name, "test"))
-            .await
-            .expect("add ok")
-            .written()
-            .expect("nothing collides");
-    }
-    memory.fields_past_the_guard(&holder, &[("blocks", was.as_str())]);
-    memory
-        .rename_entity(
-            &was,
-            &now,
-            None,
-            jiff::civil::date(2026, 8, 2),
-            crate::memory::Override::none(),
-            None,
-        )
-        .await
-        .expect("the rename lands")
-        .written()
-        .expect("nothing collides");
-
-    let fields = memory.fields(&holder).await.expect("fields reads");
-    assert_eq!(fields["blocks"], was.to_string(), "{fields:?}");
-    assert_ne!(fields["blocks"], now.to_string(), "{fields:?}");
-}
-
-#[tokio::test]
-async fn fake_lease_renewals_of_an_unknown_role_are_empty() {
-    let memory = InMemoryMemory::booted();
-    contract::a_renewal_writes_the_lease_to_its_heartbeat_home(&memory, &memory).await;
-    let all = memory.lease_renewals(None).await.expect("all renewals");
-    assert_eq!(all.len(), 1);
-    let known = memory
-        .lease_renewals(Some(&all[0].role))
-        .await
-        .expect("known role");
-    assert_eq!(known.len(), 1);
-    assert_eq!(known[0].moment, all[0].moment);
-    let unknown = memory
-        .lease_renewals(Some(&EntityId("role:gamma".into())))
-        .await
-        .expect("unknown role");
-    assert!(unknown.is_empty(), "{unknown:?}");
-}
-
-/// A role's exclusivity against the fake — the same suite the gated
-/// integration test runs against real Dolt.
-#[tokio::test]
-async fn fake_satisfies_the_role_claim_contract() {
-    contract::run_all_role_claims(&InMemoryMemory::booted()).await;
-    let fake = InMemoryMemory::booted();
-    contract::a_renewal_writes_the_lease_to_its_heartbeat_home(&fake, &fake).await;
-    let turns = InMemoryMemory::booted();
-    contract::the_heartbeat_home_follows_a_noted_renewal_a_release_and_a_new_claim(&turns, &turns)
-        .await;
-    let released = InMemoryMemory::booted();
-    contract::a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal(
-        &released, &released,
-    )
-    .await;
-    let kept = InMemoryMemory::booted();
-    contract::a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles(&kept, &kept).await;
-    let refused = InMemoryMemory::booted();
-    contract::a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was(&refused, &refused)
-        .await;
-    let companion = InMemoryMemory::booted();
-    contract::a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was(&companion, &companion)
-        .await;
-}
-
-/// **A deadline on a claim about a person does not make the person owed**,
-/// against the fake. The real store runs the same case.
-#[tokio::test]
-async fn fake_does_not_owe_a_person_for_a_deadline_on_one_claim() {
-    contract::a_deadline_on_a_claim_about_a_person_does_not_make_the_person_owed(
-        &InMemoryMemory::booted(),
-    )
-    .await;
-}
-
-/// **Numbered collections**, against the fake, one test to a spec so a break
-/// names the rule it broke. The real store and the fold run the same specs.
-#[tokio::test]
-async fn fake_names_a_numbered_member_by_its_number_and_says_the_next() {
-    contract::a_member_is_named_by_its_number_and_the_collection_says_the_next(
-        &InMemoryMemory::booted(),
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn fake_scopes_a_number_to_the_whole_numbered_subtree_and_no_further() {
-    contract::the_whole_subtree_is_the_scope_and_a_thing_outside_is_not(&InMemoryMemory::booted())
-        .await;
-}
-
-#[tokio::test]
-async fn fake_refuses_a_blank_number_in_an_edit_as_in_a_capture() {
-    contract::an_edit_that_sets_a_blank_number_is_refused_like_a_capture(&InMemoryMemory::booted())
-        .await;
-}
-
-#[tokio::test]
-async fn fake_leaves_a_next_number_above_the_highest_a_member_can_hold() {
-    contract::the_highest_number_a_member_can_hold_still_leaves_a_next(&InMemoryMemory::booted())
-        .await;
-}
-
-#[tokio::test]
-async fn fake_holds_every_write_path_to_every_numbering_guard() {
-    contract::no_write_path_skips_a_numbering_guard_except_a_retraction_by_design(
-        &InMemoryMemory::booted(),
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn fake_lets_a_write_that_keeps_every_number_land() {
-    contract::a_write_that_keeps_every_number_with_one_holder_still_lands(&InMemoryMemory::booted())
-        .await;
-}
-
-#[tokio::test]
-async fn fake_founds_a_collection_only_over_members_that_keep_its_promise() {
-    contract::a_collection_is_founded_only_over_members_that_already_keep_its_promise(
-        &InMemoryMemory::booted(),
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn fake_gives_a_numbered_handle_to_no_new_numbered_thing() {
-    contract::a_numbered_handle_is_never_given_to_a_new_thing(&InMemoryMemory::booted()).await;
-}
-
-#[tokio::test]
-async fn fake_offers_the_numbers_held_by_a_numbered_collection_when_a_number_is_nobodys() {
-    contract::a_number_nobody_holds_is_unknown_and_offers_the_numbers_held(
-        &InMemoryMemory::booted(),
-    )
-    .await;
-}
-
-/// The mark's own contract against the fake — the same suite the gated
-/// integration test runs against real Dolt.
-#[tokio::test]
-async fn fake_satisfies_the_stands_for_contract() {
-    contract::run_all_stands_for(&InMemoryMemory::booted()).await;
-}
-
-/// The receipt's own contract against the fake — the same suite the gated
-/// integration test runs against real Dolt.
-#[tokio::test]
-async fn fake_satisfies_the_receipt_contract() {
-    contract::run_all_receipt(&InMemoryMemory::booted()).await;
-}
-
-/// The app contract against the fake — the same suite the gated integration
-/// test runs against real Dolt.
-#[tokio::test]
-async fn fake_satisfies_the_app_contract() {
-    contract::run_all_app(&InMemoryMemory::booted()).await;
-}
-
-#[tokio::test]
-async fn fake_names_the_writer_and_run_of_each_key_write() {
-    let sessions = std::sync::Arc::new(crate::session::testing::InMemorySessions::new());
-    let memory = InMemoryMemory::booted().with_run_bots(sessions.clone());
-    contract::a_keys_history_names_the_writer_and_run_with_sessions(&memory, sessions.as_ref())
-        .await;
-}
-
-#[tokio::test]
-async fn fake_keeps_an_emptied_list_key_and_takes_a_blank_single_valued_key_off() {
-    contract::a_blank_keeps_a_list_key_and_takes_a_single_valued_key_off(&InMemoryMemory::booted())
-        .await;
-}
-
-#[tokio::test]
-async fn fake_reads_an_empty_columns_list_as_the_default_and_refuses_a_short_one() {
-    contract::an_empty_columns_list_is_the_default_and_a_short_one_is_refused(
-        &InMemoryMemory::booted(),
-    )
-    .await;
-}
-
-/// **The mention contract against the fake**, over the layer that resolves
-/// and renders and over the same store read bare.
-///
-/// The two handles address one store: the claim is that what is KEPT and
-/// what is SERVED differ, and a case holding only one of them cannot make
-/// it.
-#[tokio::test]
-async fn the_fake_stores_a_mention_as_a_badge_and_serves_it_as_a_handle() {
-    let store = std::sync::Arc::new(InMemoryMemory::booted());
-    let bare: std::sync::Arc<dyn Memory> = store.clone();
-    contract::run_all_mentioning(
-        &mention::Mentioning::new(bare.clone()),
-        &*bare,
-        &contract::FakeRehandles(store),
-    )
-    .await;
-}
-
-/// **The port's own `built_on` finds what was built on a claim through an
-/// address written under a handle the thing no longer wears.** Run against a
-/// store that forwards the required methods and overrides nothing else, so the
-/// body that answers is the default's.
-#[tokio::test]
-async fn the_default_built_on_resolves_a_former_handle() {
-    let store = std::sync::Arc::new(InMemoryMemory::booted());
-    contract::built_on_through_a_stale_address_finds_what_was_built_on_the_claim(
-        &WithoutBuiltOn(store.clone()),
-        &contract::FakeRehandles(store),
-    )
-    .await;
-}
-
-/// **A store holding a thing of a kind it no longer declares**, behind a port that
-/// overrides nothing: the bodies that answer are the defaults'. The kind was declared,
-/// a thing was stored under it, and the declaration then left the store's kinds
-/// (rule 677: the thing still reads).
-async fn a_store_holding_a_thing_of_a_dropped_kind() -> (WithoutBuiltOn, EntityId) {
-    use crate::memory::types::Origin;
-    let store = std::sync::Arc::new(InMemoryMemory::booted());
-    Memory::declare_kind(&*store, "retired-walrus-four", Origin::Declared, Vec::new())
-        .await
-        .expect("the kind is declared");
-    crate::memory::kinds::intern_declared(["retired-walrus-four"]);
-    let thing = EntityId("retired-walrus-four:morsel".into());
-    store
-        .add_entity(NewEntity::new(thing.clone(), "Morsel", "fixture"))
-        .await
-        .expect("the entity is added")
-        .written()
-        .expect("the entity is not blocked");
-    store.set_kinds(
-        crate::memory::kinds::SHIPPED
-            .iter()
-            .map(|token| (token.to_string(), Origin::Shipped))
-            .collect(),
-    );
-    (WithoutBuiltOn(store), thing)
-}
-
-/// **A default read of an existing thing succeeds.** The thing is stored and its kind
-/// is no longer declared, so any refusal is a failure.
-fn reads_ok<T: std::fmt::Debug>(read: &str, answer: Result<T, MemoryError>) {
-    assert!(
-        answer.is_ok(),
-        "{read} of a thing of a dropped kind did not succeed: {answer:?}"
-    );
-}
-
-#[tokio::test]
-async fn the_default_built_on_reads_a_thing_of_a_dropped_kind() {
-    let (store, thing) = a_store_holding_a_thing_of_a_dropped_kind().await;
-    let source = FactAddress::new(thing, FactId("f1".into()));
-    reads_ok("built_on", store.built_on(&source).await);
-}
-
-#[tokio::test]
-async fn the_default_thought_writers_read_a_thing_of_a_dropped_kind() {
-    let (store, thing) = a_store_holding_a_thing_of_a_dropped_kind().await;
-    reads_ok("thought_writers", store.thought_writers(&thing).await);
-}
-
-#[tokio::test]
-async fn the_default_referring_to_reads_a_thing_of_a_dropped_kind() {
-    let (store, thing) = a_store_holding_a_thing_of_a_dropped_kind().await;
-    reads_ok("referring_to", store.referring_to(&thing).await);
-}
-
-#[tokio::test]
-async fn the_default_children_read_a_thing_of_a_dropped_kind() {
-    let (store, thing) = a_store_holding_a_thing_of_a_dropped_kind().await;
-    reads_ok("children", store.children(&thing).await);
-}
-
-/// **Asking who points at a thing costs the same however many entities and
-/// however many claims the store holds, in the reads it repeats.** The trait's
-/// default asks `recall` of every entity, and the fake's `recall` rebuilds the
-/// whole row list each time, so a recall of a whole kind, which asks this once
-/// per object, cost the cube of the store: 150 things took seconds and 400 took
-/// more than half a minute. Serving each claim then cloned every declared type
-/// and passed over every write, once per claim, so the cost still moved with
-/// the claims.
-///
-/// **The reads counted are the ones that rebuild or clone the whole of
-/// something**: the entity rows, the declared types and the list of writes.
-/// They are asked of stores that differ in one thing at a time, entities and
-/// then claims, so a repeat that moves with either fails. The positive comes
-/// first: the one record that names the target is the one that comes back, and
-/// a claim naming something else does not, so a fake that read less because it
-/// answered nothing, or everything, does not pass.
-#[tokio::test]
-async fn the_fake_answers_who_points_at_a_thing_without_repeating_whole_reads_per_entity_or_claim()
-{
-    /// What one question over a store of this size cost, as repeated whole reads.
-    async fn reads_for_one_question(fillers: usize, extra_claims: usize) -> (usize, usize, usize) {
-        let store = InMemoryMemory::booted();
-        let target = EntityId("event:contract-krusty-fest".into());
-        let holder = EntityId("person:contract-milhouse".into());
-        for (id, name) in [
-            (&target, "Contract Krusty Fest"),
-            (&holder, "Contract Milhouse"),
-        ] {
-            store
-                .add_entity(NewEntity::new(id.clone(), name, "fixture"))
-                .await
-                .expect("the fixture is written");
-        }
-        // Unrelated words, because the creation guard refuses a name that
-        // contains or nearly matches another, and a refused fixture would
-        // shrink the store without a word.
-        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
-        for _ in 0..fillers {
-            let word: String = (0..10)
-                .map(|_| {
-                    seed = seed
-                        .wrapping_mul(6_364_136_223_846_793_005)
-                        .wrapping_add(1_442_695_040_888_963_407);
-                    (b'a' + ((seed >> 33) % 26) as u8) as char
-                })
-                .collect();
-            store
-                .add_entity(NewEntity::new(
-                    EntityId(format!("thing:{word}")),
-                    word,
-                    "fixture",
-                ))
-                .await
-                .expect("the fixture is written")
-                .written()
-                .expect("the guard did not refuse the fixture");
-        }
-        assert_eq!(
-            store.list_entities(None).await.expect("a listing").len(),
-            2 + fillers,
-            "the store holds every entity the case wrote"
-        );
-        let held = store
-            .capture(NewFact {
-                fields: [("admits".to_string(), target.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(
-                    holder.clone(),
-                    "holds a full pass",
-                    jiff::civil::date(2026, 8, 1),
-                )
-            })
-            .await
-            .expect("a capture")
-            .written()
-            .expect("nothing blocks it");
-        // Claims naming something else, which must not come back. Each names the
-        // holder itself, a handle, so serving one has a handle to resolve.
-        for n in 0..extra_claims {
-            store
-                .capture(NewFact {
-                    fields: [("admits".to_string(), holder.to_string())]
-                        .into_iter()
-                        .collect(),
-                    ..NewFact::about(
-                        holder.clone(),
-                        format!("holds pass number {n} to itself"),
-                        jiff::civil::date(2026, 8, 2),
-                    )
-                })
-                .await
-                .expect("a capture")
-                .written()
-                .expect("nothing blocks it");
-        }
-
-        let (rows, declared, scans) = (
-            store.index_reads(),
-            store.declaration_reads(),
-            store.write_scans(),
-        );
-        let pointing = store.referring_to(&target).await.expect("who points here");
-        assert_eq!(
-            pointing
-                .iter()
-                .map(|f| f.address().to_string())
-                .collect::<Vec<_>>(),
-            vec![held.address().to_string()],
-            "the record naming the target comes back, and the ones naming something else do not"
-        );
-        (
-            store.index_reads() - rows,
-            store.declaration_reads() - declared,
-            store.write_scans() - scans,
-        )
-    }
-
-    let few_entities = reads_for_one_question(20, 2).await;
-    let many_entities = reads_for_one_question(60, 2).await;
-    assert_eq!(
-        few_entities, many_entities,
-        "(rows rebuilt, declared types cloned, write passes) over 22 entities and over 62: the \
-         cost of one question moves with the entities"
-    );
-    let few_claims = reads_for_one_question(20, 2).await;
-    let many_claims = reads_for_one_question(20, 12).await;
-    assert_eq!(
-        few_claims, many_claims,
-        "(rows rebuilt, declared types cloned, write passes) over 3 claims and over 13: the cost \
-         of one question moves with the claims"
-    );
-}
-
 /// A store wired with a supplied record, for the two creation-guard specs
 /// below that need one — `run_all` above never wires one, so these run on
 /// their own.
@@ -2316,101 +1764,6 @@ fn fake_knowing_a_supplied_view() -> InMemoryMemory {
         },
         BTreeMap::new(),
     )]))
-}
-
-#[tokio::test]
-async fn add_entity_guards_hold_for_stored_and_supplied_against_the_fake() {
-    contract::add_entity_guards_hold_for_stored_and_supplied(
-        &InMemoryMemory::booted(),
-        &fake_knowing_a_supplied_view(),
-    )
-    .await;
-}
-
-/// **The companion claim of an edit, for a supplied record, against the fake.**
-#[tokio::test]
-async fn a_companion_claim_for_a_supplied_record_is_written_against_the_fake() {
-    let fake = fake_knowing_a_supplied_view();
-    contract::a_companion_claim_for_a_supplied_record_is_written_and_no_row_appears(&fake).await;
-    contract::a_public_capture_of_the_engine_label_is_refused_in_a_verbs_job(&fake).await;
-}
-
-/// **Every entity read, counted in one place, against the fake.**
-#[tokio::test]
-async fn every_entity_read_answers_for_a_supplied_record_against_the_fake() {
-    contract::every_entity_read_answers_for_a_supplied_record(&fake_knowing_a_supplied_view())
-        .await;
-}
-
-/// **Every existence-gated read answers alike, stored and supplied, against
-/// the fake.**
-#[tokio::test]
-async fn a_captured_claim_reads_through_every_gated_read_stored_and_supplied_against_the_fake() {
-    contract::a_captured_claim_reads_through_every_gated_read_stored_and_supplied(
-        &InMemoryMemory::booted(),
-        &fake_knowing_a_supplied_view(),
-    )
-    .await;
-}
-
-/// **An edit on a claim lands alike, stored and supplied, against the
-/// fake.**
-#[tokio::test]
-async fn an_edit_on_a_captured_claim_lands_stored_and_supplied_against_the_fake() {
-    contract::an_edit_on_a_captured_claim_lands_stored_and_supplied(
-        &InMemoryMemory::booted(),
-        &fake_knowing_a_supplied_view(),
-    )
-    .await;
-}
-
-/// **A retraction on a claim lands alike, stored and supplied, against
-/// the fake.**
-#[tokio::test]
-async fn a_retraction_on_a_captured_claim_lands_stored_and_supplied_against_the_fake() {
-    contract::a_retraction_on_a_captured_claim_lands_stored_and_supplied(
-        &InMemoryMemory::booted(),
-        &fake_knowing_a_supplied_view(),
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_rename_of_a_supplied_handle_is_refused_against_the_fake() {
-    contract::a_rename_of_a_supplied_handle_is_refused_not_a_silent_no_op(
-        &fake_knowing_a_supplied_view(),
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn an_archive_of_a_supplied_handle_is_refused_against_the_fake() {
-    contract::an_archive_of_a_supplied_handle_is_refused_not_a_silent_no_op(
-        &fake_knowing_a_supplied_view(),
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_merge_naming_a_supplied_handle_is_refused_against_the_fake() {
-    contract::a_merge_naming_a_supplied_handle_is_refused_not_a_silent_no_op(
-        &fake_knowing_a_supplied_view(),
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_stored_row_at_a_supplied_handle_is_named_and_left_alone_against_the_fake() {
-    contract::a_stored_row_at_a_supplied_handle_is_named_and_left_alone(&InMemoryMemory::booted())
-        .await;
-}
-
-/// **On its own instance, not the shared `run_all` mount** — a fold's
-/// renumbering is exactly the kind of state a case sharing a database
-/// with dozens of others should not have to reason about.
-#[tokio::test]
-async fn a_stale_address_after_a_fold_says_where_it_went_against_the_fake() {
-    contract::a_stale_address_after_a_fold_says_where_it_went(&InMemoryMemory::booted()).await;
 }
 
 /// **A bot is an entity like any other.** Its handle validates by the same
@@ -2464,7 +1817,7 @@ fn an_id_splits_into_its_kind_and_slug() {
 fn a_session_is_refused_by_the_write_gate_and_allowed_by_the_read_gate() {
     // A handle is parsed against the kinds this process loaded, so the
     // set arrives the way a boot delivers it.
-    let _booted = testing::InMemoryMemory::booted();
+    crate::memory::kinds::load_shipped();
     let run = EntityId("session:contract-gamma-run".into());
     let ordinary = EntityId::person("person:milhouse");
 
@@ -2486,7 +1839,7 @@ fn a_session_is_refused_by_the_write_gate_and_allowed_by_the_read_gate() {
 /// read gate accepts its handle and the write gate refuses it, naming the read.
 #[test]
 fn a_week_of_usage_is_refused_by_the_write_gate_and_allowed_by_the_read_gate() {
-    let _booted = testing::InMemoryMemory::booted();
+    crate::memory::kinds::load_shipped();
     let week = EntityId("usage:contract-gamma-2026-w42".into());
 
     let refused = validate_write_subject(&week).expect_err("nothing is written to a week");
@@ -2539,7 +1892,7 @@ fn a_fact_address_round_trips_through_its_wire_form() {
     // **This case runs in a booted process.** It parses a handle and asserts
     // about something else, so the set is setup — and setup comes from
     // standing a store up, filled from what that store holds.
-    let _booted = crate::memory::testing::InMemoryMemory::booted();
+    crate::memory::kinds::load_shipped();
     let addr = FactAddress::new(EntityId::person("person:alpha"), FactId("f3".into()));
     assert_eq!(addr.to_string(), "person:alpha#f3");
     assert_eq!(FactAddress::parse("person:alpha#f3").unwrap(), addr);
@@ -2642,7 +1995,7 @@ fn the_untyped_shape_is_its_own_shape_and_never_about() {
     // **This case runs in a booted process.** It parses a handle and asserts
     // about something else, so the set is setup — and setup comes from
     // standing a store up, filled from what that store holds.
-    let _booted = crate::memory::testing::InMemoryMemory::booted();
+    crate::memory::kinds::load_shipped();
     assert_eq!(EdgeShape::Connection.as_token(), "connection");
     assert_eq!(
         EdgeShape::from_token("connection"),
@@ -3293,12 +2646,6 @@ fn the_supplied_record_refusal_does_not_speak_of_rows() {
             .any(|word| word == "row"),
         "the rename refusal speaks of a row: {moved}"
     );
-}
-
-/// **The record ceiling's contract, in milliseconds against the fake.**
-#[tokio::test]
-async fn the_record_ceiling_contract_holds_against_the_fake() {
-    contract::run_all_record_capacity(&InMemoryMemory::booted()).await;
 }
 
 /// **A value that is empty or only whitespace takes its key off the thing.**
