@@ -56,6 +56,32 @@ pub fn request_of(
     }
 }
 
+/// **The key the rows file a State object under.** A stored thing is filed under its
+/// own id. A record the build supplies has no row, so the rows file it by the handle
+/// it answers to; the State names it by its permanent supply identity, which no row
+/// reader looks for.
+pub fn storage_key_in(state: &super::State, object: &crate::log::ObjectId) -> EntityId {
+    match object.0.strip_prefix(super::import::SUPPLY_PREFIX) {
+        Some(first_handle) => state
+            .handle(object)
+            .unwrap_or_else(|| EntityId(first_handle.to_string())),
+        None => EntityId(object.0.clone()),
+    }
+}
+
+/// **What an edit landed**, as the receipt of its call keeps it: the address of the
+/// claim and the key its thing is filed under.
+pub fn landed_of(state: &super::State, address: &FactAddress, record: &RecordId) -> String {
+    let home = state
+        .record(record)
+        .map(|held| storage_key_in(state, &held.claim.home));
+    crate::request::claim_landed(
+        &address.to_string(),
+        home.as_ref().map_or("", |home| home.as_str()),
+        None,
+    )
+}
+
 /// **The record an edit revises**, and the day a claim the batch must write is dated.
 fn revised(admitted: &[ClaimEvent]) -> Option<(&RecordId, Date)> {
     admitted.iter().find_map(|event| match event {

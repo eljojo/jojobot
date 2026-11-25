@@ -6,7 +6,6 @@
 
 use std::sync::Arc;
 
-use jojobot_domain::log::claims::import::SUPPLY_PREFIX;
 use jojobot_domain::log::claims::{ClaimEvent, FieldValue, State};
 use jojobot_domain::log::{Event, ObjectId};
 
@@ -18,12 +17,7 @@ use crate::ledger_seam::Seam;
 /// handle it answers to; the State names it by its permanent supply identity,
 /// which no row reader looks for.
 pub(super) fn storage_key_in(state: &State, object: &ObjectId) -> EntityId {
-    match object.0.strip_prefix(SUPPLY_PREFIX) {
-        Some(first_handle) => state
-            .handle(object)
-            .unwrap_or_else(|| EntityId(first_handle.to_string())),
-        None => EntityId(object.0.clone()),
-    }
+    jojobot_domain::log::claims::patch_write::storage_key_in(state, object)
 }
 
 impl DoltMemory {

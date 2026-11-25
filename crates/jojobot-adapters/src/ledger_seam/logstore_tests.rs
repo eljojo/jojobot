@@ -869,6 +869,170 @@ async fn capture_many_through_the_writes_handle_commits_nothing_when_one_is_refu
     assert_eq!(batches.len(), 2, "the import and the thing: nothing more");
 }
 
+/// **`update_fact` through `Writes` over the seam's port**: the edit is decided over
+/// the State, committed as one append and read back through `Reads`.
+#[tokio::test]
+async fn update_fact_through_the_writes_handle_commits_one_append_and_reads_back() {
+    let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
+    let day = jiff::civil::date(2026, 11, 1);
+    let claim = writes
+        .capture(NewFact::about(homer.clone(), "likes donuts", day))
+        .await
+        .expect("the capture answers")
+        .written()
+        .expect("nothing blocks it");
+
+    let edited = writes
+        .update_fact(
+            &claim.address(),
+            jojobot_domain::memory::FactPatch {
+                content: Some("likes pearls".into()),
+                ..Default::default()
+            },
+            &EntityId("bot:homer".into()),
+        )
+        .await
+        .expect("the edit answers")
+        .written()
+        .expect("nothing blocks it");
+
+    assert_eq!(edited.content, "likes pearls");
+    let held = reads.recall(&homer).await.expect("the State reads");
+    assert!(
+        held.iter()
+            .any(|fact| fact.id == claim.id && fact.content == "likes pearls"),
+        "the State serves the claim as the edit left it: {held:?}"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(
+        batches.len(),
+        4,
+        "the import, the thing, the claim, the edit"
+    );
+}
+
+/// **An edit of a claim the State does not hold is refused and appends nothing.**
+#[tokio::test]
+async fn update_fact_through_the_writes_handle_refuses_an_unknown_claim_and_appends_nothing() {
+    let (writes, _reads, log, homer) = writes_over_a_log_holding_homer().await;
+
+    let outcome = writes
+        .update_fact(
+            &jojobot_domain::memory::FactAddress::new(
+                homer,
+                jojobot_domain::memory::FactId("f99".into()),
+            ),
+            jojobot_domain::memory::FactPatch {
+                content: Some("nothing".into()),
+                ..Default::default()
+            },
+            &EntityId("bot:homer".into()),
+        )
+        .await;
+
+    assert!(
+        !matches!(outcome, Ok(jojobot_domain::memory::Guarded::Written(_))),
+        "{outcome:?}"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 2, "the import and the thing: nothing more");
+}
+
+/// **An edit of a role's claim is not on the log path yet**: the lease lives in the
+/// heartbeat home, so the handle sends it to the `Memory` port, and a handle with none
+/// answers a store error and appends nothing.
+#[tokio::test]
+async fn update_fact_of_a_role_goes_to_the_memory_port_not_the_log() {
+    let (writes, _reads, log, _homer) = writes_over_a_log_holding_homer().await;
+
+    let outcome = writes
+        .update_fact(
+            &jojobot_domain::memory::FactAddress::new(
+                EntityId("role:alpha".into()),
+                jojobot_domain::memory::FactId("f1".into()),
+            ),
+            jojobot_domain::memory::FactPatch {
+                content: Some("held".into()),
+                ..Default::default()
+            },
+            &EntityId("bot:homer".into()),
+        )
+        .await;
+
+    assert!(matches!(outcome, Err(MemoryError::Store(_))), "{outcome:?}");
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 2, "nothing was appended");
+}
+
+/// **An edit that carries an id spends it in the batch of the edit**: the ledger holds
+/// the id with the address and key the claim is filed under.
+#[tokio::test]
+async fn update_fact_spends_the_id_of_its_call_in_the_batch_of_the_edit() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+    use jojobot_domain::request;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    seam.submit(vec![], creating(&seam, "bot:homer", "badge-b"), at(1))
+        .await
+        .expect("the bot commits");
+    seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(2))
+        .await
+        .expect("the thing commits");
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    );
+    let homer = EntityId("person:homer".into());
+    let claim = writes
+        .capture(NewFact::about(
+            homer.clone(),
+            "likes donuts",
+            jiff::civil::date(2026, 11, 1),
+        ))
+        .await
+        .expect("the capture answers")
+        .written()
+        .expect("nothing blocks it");
+
+    let scope = a_call("alpha");
+    request::within(
+        scope.clone(),
+        request::armed(async {
+            writes
+                .update_fact(
+                    &claim.address(),
+                    jojobot_domain::memory::FactPatch {
+                        content: Some("likes pearls".into()),
+                        ..Default::default()
+                    },
+                    &EntityId("bot:homer".into()),
+                )
+                .await
+        }),
+    )
+    .await
+    .expect("the edit answers");
+
+    assert!(scope.was_spent(), "the call's id is spent");
+    let held = seam.read(|ledger| {
+        ledger
+            .lookup(
+                &ObjectId("badge-b".into()),
+                &jojobot_domain::log::RequestId("alpha".into()),
+                jiff::Timestamp::now(),
+            )
+            .map(|commit| commit.landed.clone())
+    });
+    assert!(
+        held.as_deref()
+            .is_some_and(|landed| landed.contains(&claim.address().to_string())),
+        "the ledger holds the address the edit landed under: {held:?}"
+    );
+}
+
 /// **A capture that carries an id spends it in the batch of the claim**: the ledger
 /// holds the id under the bot's key with the address the claim landed under, and a
 /// second capture under the same id is a conflict that appends nothing.

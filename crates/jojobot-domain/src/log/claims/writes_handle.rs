@@ -18,8 +18,10 @@ use jiff::civil::Date;
 use super::capture_write::{Lent, StateView, admit_fact, jobless_actor, jobless_job};
 use super::entity_write::{EntityRefusal, ProseRequest, prepare_set_prose};
 use super::import::live;
+use super::patch_write;
 use super::{Declined, State, WritePort, job};
 use crate::clock::Clock;
+use crate::memory::must::MustVerdict;
 use crate::memory::{
     self as memory, Archived, Entity, EntityId, EntityPatch, Fact, FactAddress, FactPatch, Guarded,
     Memory, MemoryError, Merge, NewEntity, NewFact, Retraction, types,
@@ -43,6 +45,11 @@ struct LogPath {
     /// Which bot each run belongs to, for a capture that carries no job.
     // TEMPORARY(9.3.7): sessions reach the log then, and the door reads the State.
     run_bots: Option<Arc<job::RunBotsMeasure>>,
+    /// Where what the rules of the declared types found besides a refusal goes: the
+    /// domain logs nothing, so the layer that can log tells the handle where.
+    // TEMPORARY: retires when the verdict is written as an event beside the claim and
+    // no layer has to log it; no release carries that yet.
+    must_reporter: Option<Arc<dyn Fn(MustVerdict) + Send + Sync>>,
 }
 
 impl LogPath {
@@ -104,6 +111,7 @@ impl Writes {
                 port,
                 clock,
                 run_bots: None,
+                must_reporter: None,
             }),
         }
     }
@@ -115,6 +123,7 @@ impl Writes {
             port,
             clock,
             run_bots: None,
+            must_reporter: None,
         });
         self
     }
@@ -125,6 +134,15 @@ impl Writes {
     pub fn with_run_bots(mut self, run_bots: Arc<job::RunBotsMeasure>) -> Writes {
         if let Some(log) = &mut self.log {
             log.run_bots = Some(run_bots);
+        }
+        self
+    }
+
+    /// **Tell the log path where the findings of the declared types' rules go**: a
+    /// rule that cannot be read, and a claim a written reason lifted (rule 545).
+    pub fn with_must_reporter(mut self, report: Arc<dyn Fn(MustVerdict) + Send + Sync>) -> Writes {
+        if let Some(log) = &mut self.log {
+            log.must_reporter = Some(report);
         }
         self
     }
@@ -405,13 +423,77 @@ impl Writes {
         self.memory()?.capture_companion(claim).await
     }
 
+    /// **A claim edited, decided over the claims State and committed as one append
+    /// through the log port.** The bot each run belongs to is asked of the run lookup
+    /// the handle holds, and what the rules of the declared types found besides a
+    /// refusal goes to the reporter it holds.
+    // TEMPORARY(9.3.6): a role's lease is kept in the heartbeat home, a row the log
+    // does not carry, so an edit of a role's claim, and any edit that moves the lease,
+    // still goes to the `Memory` port; it moves with the sessions.
     pub async fn update_fact(
         &self,
         address: &FactAddress,
         patch: FactPatch,
         caller: &EntityId,
     ) -> Result<Guarded<Fact>, MemoryError> {
-        self.memory()?.update_fact(address, patch, caller).await
+        let Some(log) = &self.log else {
+            return self.memory()?.update_fact(address, patch, caller).await;
+        };
+        memory::owned::refuse_overlay_keys_in_patch(&patch)?;
+        if memory::role_named_by(&address.home).is_some()
+            || patch.fields.contains_key(crate::session::ROLE_CLAIMED_AT)
+        {
+            return self.memory()?.update_fact(address, patch, caller).await;
+        }
+        // Boxed: the decision's future is large, and every caller of the verb holds it.
+        Box::pin(async move {
+            log.port.settle().await?;
+            let at = log.clock.now();
+            let mut asked = log.read(|state| state.first_runs_on(address.home.as_str()))?;
+            asked.extend(patch.session.clone().map(crate::log::RunId));
+            let runs = match (&log.run_bots, asked.is_empty()) {
+                (Some(run_bots), false) => run_bots(asked.into_iter().collect()).await?,
+                _ => Default::default(),
+            };
+            let request = patch_write::request_of(
+                address,
+                patch,
+                caller,
+                runs,
+                None,
+                log.clock.today_in(&jiff::tz::TimeZone::UTC),
+            );
+            let patched = match patch_write::admit_patch(&Lent(log.port.as_ref()), request, at)? {
+                Ok(patched) => patched,
+                Err(Declined::Blocked {
+                    attempted,
+                    candidates,
+                }) => {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+                Err(Declined::Refused(error)) => return Err(error),
+            };
+            if let Some(report) = &log.must_reporter {
+                report(patched.verdict);
+            }
+            // The id of the call is spent in the batch of the write, once the write is
+            // decided: a refusal or a block before this point leaves the id unspent.
+            let landed =
+                log.read(|state| patch_write::landed_of(state, address, &patched.edited))?;
+            let receipt = crate::request::take().map(|reservation| (reservation, landed));
+            log.port
+                .submit(receipt, Vec::new(), patched.staged.events, at)
+                .await?;
+            log.read(|state| state.fact(&patched.edited))?
+                .map(Guarded::Written)
+                .ok_or_else(|| {
+                    MemoryError::Store("the edit committed and its claim is not held".to_string())
+                })
+        })
+        .await
     }
 
     pub async fn update_fact_with_claim(

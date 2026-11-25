@@ -1731,16 +1731,9 @@ impl DoltMemory {
         address: &FactAddress,
         record: &jojobot_domain::log::RecordId,
     ) -> String {
-        let home = seam.read_claims(|state| {
-            state
-                .record(record)
-                .map(|held| lease_note::storage_key_in(state, &held.claim.home))
-        });
-        jojobot_domain::request::claim_landed(
-            &address.to_string(),
-            home.as_ref().map_or("", |home| home.as_str()),
-            None,
-        )
+        seam.read_claims(|state| {
+            jojobot_domain::log::claims::patch_write::landed_of(state, address, record)
+        })
     }
 
     /// **An edit decided over the claims State the writer holds.** `prepare_patch`
