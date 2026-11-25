@@ -813,30 +813,13 @@ impl Sessions for Yielding {
     }
 }
 
-/// [`age_role_lease`] over a world the harness holds.
-pub(crate) fn age_role_lease_in(served: &Served, role: &str, minutes: i64) {
+/// **A role's lease moment as it would stand `minutes` after its last renewal**, written the
+/// way time would have left it, on the role's own object. A write inside the renewal age
+/// renews nothing, so a case about a renewal ages the lease first.
+pub(crate) fn age_role_lease(served: &Served, role: &str, minutes: i64) {
     let moment = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(minutes);
     served.fields_past_the_guard(
         &format!("role:{role}"),
-        &[(
-            jojobot_domain::session::ROLE_CLAIMED_AT,
-            &moment.to_string(),
-        )],
-    );
-}
-
-/// **A role's lease moment as it would stand `minutes` after its last
-/// renewal**, written the way time would have left it, on the role's own
-/// object. A write inside the renewal age renews nothing, so a case about a
-/// renewal ages the lease first.
-pub(crate) fn age_role_lease(
-    memory: &jojobot_domain::memory::testing::InMemoryMemory,
-    role: &str,
-    minutes: i64,
-) {
-    let moment = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(minutes);
-    memory.fields_past_the_guard(
-        &jojobot_domain::memory::EntityId(format!("role:{role}")),
         &[(
             jojobot_domain::session::ROLE_CLAIMED_AT,
             &moment.to_string(),

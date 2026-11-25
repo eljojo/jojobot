@@ -2,6 +2,14 @@
 //! mailbox renews the caller's role claim, and a due renewal is a memory write.
 //! These cases hold that write the way a long merge holds the gate, and ask
 //! whether the read still answers.
+//!
+//! **What they prove and what they do not.** The renewal appends nothing: it is a row of the
+//! heartbeat home, kept through the one writer, so a write that waits in the writer holds it.
+//! Five of the six cases prove that the lease renews and that one renewal runs at a time; they
+//! stay green when the writer is not held. The case of a hung renewal is the one that depends on
+//! the hold. That a poll never waits for the writer is not proven by a mutation: the registry's
+//! `settled()` is compiled for tests only, so a mutation that makes the poll wait for its
+//! renewal does not build.
 
 use std::sync::Arc;
 

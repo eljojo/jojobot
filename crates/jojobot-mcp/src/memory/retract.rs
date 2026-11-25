@@ -903,8 +903,8 @@ mod tests {
     /// moves the claim after the refusal.
     #[tokio::test]
     async fn retract_refuses_to_archive_a_roles_own_fields() {
-        let memory = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
-        let jojobot = handler_over(memory.clone());
+        let memory = crate::harness::Served::bare();
+        let jojobot = handler_on(&memory);
         make_bot(&jojobot, "gamma").await;
         let booted = json_of(
             &jojobot
