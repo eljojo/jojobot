@@ -763,6 +763,7 @@ async fn keep_ledger(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::Served;
     use jojobot_domain::mailbox::testing::InMemoryMailboxes;
     use jojobot_domain::mailbox::{MailboxName, Message};
     use jojobot_domain::memory::testing::InMemoryMemory;
@@ -773,30 +774,38 @@ mod tests {
     const THREE: &str = "title: Bart sends a note\nfor: every bot\nreach_for_it_when: you send a note nobody reads\nmiss: Notes go unsent.\n\n## What you can now do\n\nSend it.\n\n## Example\n\nBart sends it.\n\n## What to do\n\nRead it.";
 
     /// The handle a pass writes through, over the port the case holds.
-    fn writes_for(memory: &Arc<dyn Memory>) -> Writes {
-        Writes::over(memory.clone())
+    fn writes_for(memory: &Served) -> Writes {
+        memory.writes.clone()
     }
 
     /// The reads a pass makes, over the State the store lends.
-    fn reads_for(memory: &Arc<dyn Memory>) -> Reads {
-        jojobot_domain::memory::testing::reads_of(memory.as_ref())
+    fn reads_for(memory: &Served) -> Reads {
+        memory.reads.clone()
     }
 
-    fn ports() -> (Arc<dyn Memory>, Arc<InMemoryMailboxes>) {
+    /// **A world over a memory port the case holds**, for the one case that makes the
+    /// port's writes fail on cue.
+    // TEMPORARY(9.3.5) `q-935-s6-migrate-mcp`: the case moves to the log world when the
+    // harness serves a world over a port that fails a write on cue, and this goes with it.
+    fn over_the_fake(port: Arc<dyn Memory>) -> Served {
+        Served {
+            reads: jojobot_domain::memory::testing::reads_of(port.as_ref()),
+            writes: Writes::over(port),
+        }
+    }
+
+    fn ports() -> (Served, Arc<InMemoryMailboxes>) {
         (
-            Arc::new(InMemoryMemory::booted()),
+            Served::bare(),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
         )
     }
 
     /// A bot with its box, the two made together as the software makes them.
-    async fn a_bot(
-        memory: &Arc<dyn Memory>,
-        mailboxes: &Arc<dyn Mailboxes>,
-        slug: &str,
-    ) -> EntityId {
+    async fn a_bot(memory: &Served, mailboxes: &Arc<dyn Mailboxes>, slug: &str) -> EntityId {
         let id = EntityId(format!("bot:{slug}"));
         memory
+            .writes
             .add_entity(NewEntity::new(id.clone(), slug, "user-named"))
             .await
             .expect("add ok")
@@ -809,7 +818,7 @@ mod tests {
         id
     }
 
-    async fn reports_to(memory: &Arc<dyn Memory>, bot: &EntityId, manager: &EntityId) {
+    async fn reports_to(memory: &Served, bot: &EntityId, manager: &EntityId) {
         let mut fact = NewFact::about(
             bot.clone(),
             format!("{bot} reports to {manager}"),
@@ -817,14 +826,10 @@ mod tests {
         );
         fact.fields.insert(REPORTS_TO.into(), manager.to_string());
         fact.sets.insert(REPORTS_TO.into());
-        memory.capture(fact).await.expect("capture ok");
+        memory.writes.capture(fact).await.expect("capture ok");
     }
 
-    async fn pass(
-        notes: &[(&str, &str)],
-        memory: &Arc<dyn Memory>,
-        mailboxes: &Arc<dyn Mailboxes>,
-    ) {
+    async fn pass(notes: &[(&str, &str)], memory: &Served, mailboxes: &Arc<dyn Mailboxes>) {
         send_from(
             notes,
             &writes_for(memory),
@@ -873,7 +878,7 @@ mod tests {
             ["history".to_string()].into(),
             "only the note shipped after the bot was told"
         );
-        let fields = memory.fields(&homer).await.expect("the bot reads");
+        let fields = memory.reads.fields(&homer).await.expect("the bot reads");
         assert_eq!(
             ledger_of(&fields),
             Some(["history".to_string(), "tick".to_string()].into())
@@ -888,7 +893,7 @@ mod tests {
     async fn a_note_sent_while_the_ledger_write_failed_is_not_sent_again() {
         use crate::memory::testing::{Down, DownMemory};
         let store = Arc::new(InMemoryMemory::booted());
-        let memory: Arc<dyn Memory> = store.clone();
+        let memory = over_the_fake(store.clone());
         let mailboxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let told: BTreeSet<String> = ["tick".to_string()].into();
@@ -901,11 +906,11 @@ mod tests {
         )
         .await
         .expect("the ledger is written");
-        let failing: Arc<dyn Memory> = Arc::new(DownMemory(Down::Writes, store));
+        let failing = over_the_fake(Arc::new(DownMemory(Down::Writes, store)));
 
         pass(&[("tick", ONE), ("history", TWO)], &failing, &mailboxes).await;
         assert_eq!(from_the_system(&mailboxes, "homer").await.len(), 1);
-        let held = memory.fields(&homer).await.expect("the bot reads");
+        let held = memory.reads.fields(&homer).await.expect("the bot reads");
         assert_eq!(
             ledger_of(&held),
             Some(told.clone()),
@@ -918,7 +923,7 @@ mod tests {
         // The store answers again: nothing is sent, and the ledger catches up.
         pass(&[("tick", ONE), ("history", TWO)], &memory, &mailboxes).await;
         assert_eq!(from_the_system(&mailboxes, "homer").await.len(), 1);
-        let held = memory.fields(&homer).await.expect("the bot reads");
+        let held = memory.reads.fields(&homer).await.expect("the bot reads");
         assert_eq!(
             ledger_of(&held),
             Some(["history".to_string(), "tick".to_string()].into())
@@ -939,6 +944,7 @@ mod tests {
         let bart = a_bot(&memory, &mailboxes, "bart").await;
         reports_to(&memory, &homer, &marge).await;
         memory
+            .writes
             .archive_entity(&bart, "retired", None)
             .await
             .expect("archive ok");
@@ -1044,7 +1050,7 @@ mod tests {
             "every note arrives: {every:?}"
         );
         assert_eq!(every.len(), 3, "and none twice: {every:?}");
-        let fields = memory.fields(&homer).await.expect("the bot reads");
+        let fields = memory.reads.fields(&homer).await.expect("the bot reads");
         assert_eq!(
             ledger_of(&fields),
             Some(BTreeSet::from(["a".into(), "b".into(), "c".into()])),
@@ -1295,6 +1301,7 @@ mod tests {
         let (memory, concrete) = ports();
         let mailboxes: Arc<dyn Mailboxes> = concrete;
         memory
+            .writes
             .add_entity(NewEntity::new(
                 EntityId("bot:moe".into()),
                 "moe",
@@ -1369,7 +1376,7 @@ mod tests {
     /// **A pass whose reads go through these `reads`**, the writes still through `memory`.
     async fn pass_over(
         notes: &[(&str, &str)],
-        memory: &Arc<dyn Memory>,
+        memory: &Served,
         reads: &Reads,
         mailboxes: &Arc<dyn Mailboxes>,
     ) {
@@ -1385,10 +1392,13 @@ mod tests {
 
     /// **Reads that fail the one read numbered `failing`**, the closed gate of one read (counting from the first the
     /// pass makes) and answer every other, so one bot's read can fail and the rest read.
-    fn reads_failing_one(memory: &Arc<dyn Memory>, failing: usize) -> Reads {
+    fn reads_failing_one(memory: &Served, failing: usize) -> Reads {
         let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         Reads::new(
-            memory.claims_lender().expect("the fake lends a State"),
+            memory
+                .reads
+                .claims_lender()
+                .expect("the fake lends a State"),
             Arc::new(move || {
                 match seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == failing {
                     true => Err(MemoryError::Store("that one read failed".into())),
@@ -1444,7 +1454,7 @@ mod tests {
     /// send to the one whose own read still answers.
     #[tokio::test]
     async fn a_pass_that_cannot_list_the_bots_sends_nothing() {
-        let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
+        let memory = Served::bare();
         let mailboxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
         a_bot(&memory, &mailboxes, "homer").await;
         a_bot(&memory, &mailboxes, "marge").await;
@@ -1496,7 +1506,7 @@ mod tests {
     /// again to no one else.
     #[tokio::test]
     async fn a_bot_whose_fields_cannot_be_read_is_skipped_and_the_rest_are_sent() {
-        let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
+        let memory = Served::bare();
         let mailboxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
         a_bot(&memory, &mailboxes, "gamma").await;
         a_bot(&memory, &mailboxes, "marge").await;
@@ -1600,6 +1610,7 @@ mod tests {
         let mailboxes: Arc<dyn Mailboxes> = concrete;
         let moe = EntityId("bot:moe".into());
         memory
+            .writes
             .add_entity(NewEntity::new(moe.clone(), "moe", "user-named"))
             .await
             .expect("add ok")

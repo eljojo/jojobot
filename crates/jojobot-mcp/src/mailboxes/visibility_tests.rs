@@ -18,6 +18,7 @@ async fn chart() -> (Jojobot, [String; 4]) {
         index,
         vec![indexed.clone() as Arc<dyn Refresh>],
     ));
+    let served = Served::bare();
     let jojobot = Jojobot::new(
         Arc::new(InMemoryMemory::booted()),
         retrieval,
@@ -25,7 +26,9 @@ async fn chart() -> (Jojobot, [String; 4]) {
         Arc::new(InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
-    );
+    )
+    .with_reads(served.reads)
+    .with_writes(served.writes);
     let homer = owning(&jojobot, "homer").await;
     let bart = owning(&jojobot, "bart").await;
     let lisa = owning(&jojobot, "lisa").await;
