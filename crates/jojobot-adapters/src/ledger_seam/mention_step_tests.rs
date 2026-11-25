@@ -373,3 +373,74 @@ async fn update_fact_through_the_writes_handle_applies_a_text_edit_over_the_serv
         "the replacement's mention is stored as a mark: {held:?}"
     );
 }
+
+/// **A stored mark the State does not know is refused in every text a caller writes into
+/// a claim, and nothing is appended.** The words, the details, the reason of a drop, the
+/// first claim of a new thing and the claim written with an edit are each held to it.
+#[tokio::test]
+async fn a_forged_mark_is_refused_in_every_text_a_claim_carries() {
+    use jojobot_domain::memory::{FactAddress, FactId, MemoryError, NewEntity};
+    let (seam, writes, homer, _) = two_people().await;
+    let forged = format!("waits on {MARK}nosuchbadge");
+    let refused = |what: &str, outcome: Result<Guarded<()>, MemoryError>| {
+        assert!(
+            matches!(outcome, Err(MemoryError::InvalidFact(_))),
+            "{what} carrying an unknown stored mark is refused: {outcome:?}"
+        );
+    };
+
+    refused(
+        "claim words",
+        writes
+            .capture(about(&homer, &forged))
+            .await
+            .map(|_| Guarded::Written(())),
+    );
+    refused(
+        "claim details",
+        writes
+            .capture(NewFact {
+                details: Some(forged.clone()),
+                ..about(&homer, "waits")
+            })
+            .await
+            .map(|_| Guarded::Written(())),
+    );
+    refused(
+        "a drop reason",
+        writes
+            .capture(NewFact {
+                drop: Some(FactAddress::new(homer.clone(), FactId("f1".to_string()))),
+                drop_because: Some(forged.clone()),
+                ..about(&homer, "a new thought")
+            })
+            .await
+            .map(|_| Guarded::Written(())),
+    );
+    let created = EntityId("person:bart".into());
+    refused(
+        "a first claim",
+        writes
+            .add_entity_with_first_claim(
+                NewEntity::new(created.clone(), "Bart", "test"),
+                about(&created, &forged),
+            )
+            .await
+            .map(|_| Guarded::Written(())),
+    );
+    refused(
+        "a claim written with an edit",
+        writes
+            .update_entity_with_claim(
+                &homer,
+                jojobot_domain::memory::EntityPatch::default(),
+                about(&homer, &forged),
+            )
+            .await
+            .map(|_| Guarded::Written(())),
+    );
+    assert!(
+        stored_claims(&seam, &homer).is_empty(),
+        "nothing was appended"
+    );
+}
