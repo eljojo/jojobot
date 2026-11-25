@@ -49,6 +49,19 @@ async fn a_claim_that_names_a_thing_is_decided_over_the_state_and_reads_back() {
         .as_str()
         .unwrap_or_else(|| panic!("the boot hands back a session: {started}"));
 
+    // **The passes that ran on this fresh store wrote through the log path**: the shipped
+    // identity the boot above used and the instance record are there to read.
+    for seeded in ["bot:assistant", "topic:instance"] {
+        let read = surface
+            .must("recall", json!({"subject": seeded, "sid": sid}))
+            .await
+            .unwrap_or_else(|why| panic!("{seeded} reads after the startup passes: {why}"));
+        assert!(
+            read.to_string().contains(seeded),
+            "the startup pass wrote {seeded}: {read}"
+        );
+    }
+
     for (handle, name) in [("ned-flanders", "Ned Flanders"), ("maude", "Maude")] {
         surface
             .must(
@@ -79,6 +92,17 @@ async fn a_claim_that_names_a_thing_is_decided_over_the_state_and_reads_back() {
     assert!(
         recalled.to_string().contains("Married to @person:maude."),
         "the claim reads back with the handle the caller typed: {recalled}"
+    );
+
+    // **Search follows a write of the log path**: the claim just written is found by one of
+    // its words, which only the index's re-read of the touched thing can have given it.
+    let found = surface
+        .must("search", json!({"query": "Married", "sid": sid}))
+        .await
+        .expect("search answers");
+    assert!(
+        found.to_string().contains("ned-flanders"),
+        "search finds the claim a log-path write made: {found}"
     );
 
     let live = sqlx::mysql::MySqlPoolOptions::new()

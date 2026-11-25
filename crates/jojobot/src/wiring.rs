@@ -915,6 +915,21 @@ pub async fn boot_store_observed(
         );
     }
 
+    // **The ledgers are open before a pass writes through them.** A store whose import was
+    // done opened them above; a fresh store has begun its log now, and the passes below write
+    // over its State through the writer, which the mail rail may not have opened by here.
+    if !import_done {
+        folded
+            .writer()
+            .open_ledgers(store.pool())
+            .await
+            .map_err(|why| {
+                let line = format!("the ledgers could not be opened after the import: {why}");
+                tracing::error!("{line}");
+                anyhow::anyhow!("{line}")
+            })?;
+    }
+
     // **Startup writes use the State of the begun log and emit their own events.**
     // Entity seeds now write through the journal, before the supply reconcile and
     // the final search fill.
@@ -933,7 +948,15 @@ pub async fn boot_store_observed(
         .serialised_by(folded.writer().serial())
         .with_run_bots(bare_memory.run_bots())
         .with_must_reporter(Arc::new(jojobot_adapters::report_must))
-        .with_lease_home(Arc::new(bare_memory.heartbeat_home()));
+        .with_lease_home(Arc::new(bare_memory.heartbeat_home()))
+        // **The layers that followed a write through the stack follow it here**: the fold
+        // publishes what changed, so the search index reads it again, and the observer counts
+        // the call.
+        .with_after_append(folded.clone());
+    let writes = match observation.after_append() {
+        Some(observed) => writes.with_after_append(observed),
+        None => writes,
+    };
 
     let registry = timed(
         "startup-passes",
