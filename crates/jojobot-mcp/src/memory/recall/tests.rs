@@ -4448,7 +4448,7 @@ async fn a_relation_is_walkable_and_a_walk_can_filter_what_it_reaches() {
     .await;
     let kept: Vec<&str> = older["objects"][0]["connected"]
         .as_array()
-        .expect("a filtered walk still answers with a list")
+        .unwrap_or_else(|| panic!("a filtered walk still answers with a list: {older}"))
         .iter()
         .filter_map(|o| o["id"].as_str())
         .collect();

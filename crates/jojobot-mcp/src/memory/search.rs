@@ -1192,7 +1192,7 @@ mod tests {
     async fn a_search_naming_a_displaced_type_names_it_once_in_the_answer() {
         let jojobot = handler_with(Arc::new(SpySearch::default()));
         jojobot
-            .memory
+            .writes
             .declare_type(
                 DeclaredType::new(
                     "roster",
@@ -1203,7 +1203,7 @@ mod tests {
             .await
             .expect("the caller's own declaration lands");
         jojobot
-            .memory
+            .writes
             .declare_type(
                 DeclaredType::shipped("roster", vec![Field::new("starts", ValueType::Date)]),
                 None,
@@ -1237,7 +1237,7 @@ mod tests {
     async fn a_search_naming_a_type_never_displaced_names_nothing() {
         let jojobot = handler_with(Arc::new(SpySearch::default()));
         jojobot
-            .memory
+            .writes
             .declare_type(
                 DeclaredType::shipped(
                     "always-shipped-search",

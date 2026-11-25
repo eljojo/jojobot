@@ -795,7 +795,7 @@ mod tests {
 
     async fn type_names(jojobot: &Jojobot) -> Vec<String> {
         jojobot
-            .memory
+            .reads
             .declared_types()
             .await
             .expect("the types read")
@@ -1270,7 +1270,7 @@ mod tests {
     /// One type out of the store, by name.
     async fn stored(jojobot: &Jojobot, name: &str) -> DeclaredType {
         jojobot
-            .memory
+            .reads
             .declared_types()
             .await
             .expect("the roster reads")
@@ -1298,7 +1298,7 @@ mod tests {
             ],
         );
         jojobot
-            .memory
+            .writes
             .declare_type(shipped.clone(), None)
             .await
             .expect("the software declares its own types");
@@ -1337,7 +1337,7 @@ mod tests {
     /// trace anywhere the served surface reaches. The refusal now names
     /// them.
     ///
-    /// `jojobot.memory.declare_type` stands in for the boot-time seed here,
+    /// `jojobot.writes.declare_type` stands in for the boot-time seed here,
     /// the same way [`declaring_over_a_shipped_type_is_refused_and_writes_nothing`]
     /// stands in for it: the seed is not a tool a caller can invoke, so
     /// nothing on the served surface can trigger a shipped write directly.
@@ -1356,7 +1356,7 @@ mod tests {
             .to_zoned(jiff::tz::TimeZone::UTC)
             .date();
         jojobot
-            .memory
+            .writes
             .declare_type(
                 DeclaredType::shipped("roster", vec![Field::new("starts", ValueType::Date)]),
                 None,
@@ -1392,7 +1392,7 @@ mod tests {
         let jojobot = handler();
         writing_as(&jojobot);
         jojobot
-            .memory
+            .writes
             .declare_type(
                 DeclaredType::shipped(
                     "always-shipped",
@@ -1435,7 +1435,7 @@ mod tests {
         let jojobot = handler();
         writing_as(&jojobot);
         jojobot
-            .memory
+            .writes
             .declare_type(
                 DeclaredType::shipped("rota", vec![Field::new("starts", ValueType::Date)]),
                 None,
