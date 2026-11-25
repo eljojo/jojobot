@@ -666,6 +666,9 @@ pub struct RoleState {
 pub struct LeaseRenewal {
     /// The role object's handle.
     pub role: crate::memory::EntityId,
+    /// The key the row is filed under. After a merge the handle names the survivor, and
+    /// only the key tells a row of the folded role from the survivor's own.
+    pub key: crate::memory::EntityId,
     /// The renewed `claimed_at`.
     pub moment: String,
     /// When the store kept it.

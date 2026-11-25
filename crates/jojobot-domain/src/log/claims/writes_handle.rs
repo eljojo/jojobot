@@ -1368,9 +1368,9 @@ impl Writes {
 
     /// **A merge decided over the claims State and committed as one append through
     /// the log port.** The account of the fold, the places of what it moves and the
-    /// event that says who was folded into whom are one batch. The receipt names what
-    /// the State holds after the commit: the survivor, the account and how many claims
-    /// the survivor serves from the duplicate.
+    /// event that says who was folded into whom are one batch. The receipt names the
+    /// survivor and the account as the State holds them after the commit, and how many
+    /// claims the plan moved from the duplicate.
     async fn merge_in(
         &self,
         folded: &EntityId,
@@ -1455,15 +1455,20 @@ impl Writes {
                 ),
             )
         });
+        // The key the folded role is filed under is taken before the append: a read that
+        // fails after it would answer an error for a merge that landed.
+        let folded_key = match memory::role_named_by(folded).is_some() {
+            true => Some(log.read(|state| patch_write::storage_key_in(state, &plan.folded))?),
+            false => None,
+        };
         log.port
             .submit(receipt, Vec::new(), events.clone(), at)
             .await?;
         // The batch has landed. A claim of a seat it writes clears the home of that role,
         // and so does the fold of a role, whose renewal the survivor does not keep.
         log.kept(&events, None).await;
-        if let (true, Some(home)) = (memory::role_named_by(folded).is_some(), &log.lease_home) {
-            let key = log.read(|state| patch_write::storage_key_in(state, &plan.folded))?;
-            let _ = home.clear(&key).await;
+        if let (Some(key), Some(home)) = (&folded_key, &log.lease_home) {
+            let _ = home.clear(key).await;
         }
         log.landed(&call, &events).await;
         let account = super::import::record_id(&plan.survivor, &plan.account.0);
@@ -2023,8 +2028,6 @@ impl Writes {
 
     /// **A retraction**: the claim archived and a dated account written beside it, as
     /// one append through the log port.
-    // TEMPORARY(9.3.6): a retraction of a role's claim still goes to the `Memory` port,
-    // as an edit of one does.
     async fn retract_in(
         &self,
         address: &FactAddress,
@@ -2033,7 +2036,7 @@ impl Writes {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Retraction, MemoryError> {
-        let Some(log) = self.log_for_a_retraction(address) else {
+        let Some(log) = &self.log else {
             return self
                 .memory()?
                 .retract(address, reason, date, caller, session)
@@ -2101,7 +2104,7 @@ impl Writes {
         session: Option<&str>,
         claim: NewFact,
     ) -> Result<Guarded<(Retraction, Fact)>, MemoryError> {
-        let Some(log) = self.log_for_a_retraction(address) else {
+        let Some(log) = &self.log else {
             return self
                 .memory()?
                 .retract_with_claim(address, reason, date, caller, session, claim)
@@ -2129,14 +2132,6 @@ impl Writes {
                 },
             },
         )
-    }
-
-    /// **The log a retraction goes through**, or none when it goes to the `Memory`
-    /// port: a handle with no log, and a claim of a role.
-    fn log_for_a_retraction(&self, address: &FactAddress) -> Option<&LogPath> {
-        self.log
-            .as_ref()
-            .filter(|_| memory::role_named_by(&address.home).is_none())
     }
 
     // ── the app's events and the declarations ─────────────────────────────

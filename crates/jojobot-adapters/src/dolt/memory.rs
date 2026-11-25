@@ -3683,6 +3683,7 @@ impl Memory for DoltMemory {
             // against them.
             renewals.push(jojobot_domain::session::LeaseRenewal {
                 role: handle,
+                key: role,
                 moment,
                 kept_at,
                 changed_at: Some(kept_at),

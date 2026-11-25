@@ -353,6 +353,7 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
     seam.read_claims(|state| {
         state.load_leases(renewals.iter().map(|renewal| {
             (
+                renewal.key.as_str(),
                 renewal.role.as_str(),
                 renewal.moment.as_str(),
                 renewal.kept_at,

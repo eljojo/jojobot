@@ -2564,6 +2564,230 @@ async fn a_refused_merge_of_a_role_tells_the_heartbeat_home_nothing() {
     assert!(home.told().is_empty());
 }
 
+/// **A merge whose answer was lost leaves the folded role's row in the home, and the
+/// survivor is not served as renewed from it after a reboot.** The row is filed under
+/// the key of the folded role, which a rebuilt State reads as the survivor: the load
+/// drops a row whose key is a folded thing.
+#[tokio::test]
+async fn a_row_of_a_folded_role_is_not_served_as_the_survivors_renewal_after_a_reboot() {
+    let (writes, _reads, seam, log, home) = writes_over_a_role().await;
+    seam.submit(vec![], creating(&seam, "role:beta", "badge-2"), at(3))
+        .await
+        .expect("the folded role commits");
+    writes
+        .capture(a_claim_of_the_role("alpha", "2026-11-25T01:00:00Z"))
+        .await
+        .expect("the claim answers")
+        .written()
+        .expect("nothing blocks it");
+    // The folded role renewed later than the survivor claimed.
+    home.keep_row(&EntityId("badge-2".into()), "2026-11-25T05:00:00Z");
+
+    log.inject(Fault::LostAcknowledgement).await;
+    let lost = writes
+        .merge(
+            &EntityId("role:beta".into()),
+            &EntityId("role:alpha".into()),
+            None,
+            jiff::civil::date(2026, 11, 25),
+            &EntityId("bot:homer".into()),
+            None,
+        )
+        .await;
+    assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
+    assert_eq!(
+        home.rows().len(),
+        1,
+        "the merge told the home nothing, so the row is still there: {:?}",
+        home.told()
+    );
+
+    let after = rebooted(&log, &home).await;
+    assert_eq!(
+        served_moment(&after).await,
+        "2026-11-25T01:00:00Z",
+        "the survivor is served from its own claim, not from the folded role's row"
+    );
+}
+
+/// **The number a merge writes rides on the account of the fold, dated by the day the
+/// caller names.** The caller's day is its own zone's: late in the evening west of UTC it
+/// is not the UTC day of the batch, and the seam makes no claim of its own dated by that
+/// day for the number of a merge.
+#[tokio::test]
+async fn a_merge_numbers_the_generation_on_its_account_dated_by_the_callers_day() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+    use jojobot_domain::memory::bot_request::{DESIRED, GENERATION, MODEL, TARGET_BOT};
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let reads = reads_of(&seam);
+    for (handle, badge) in [
+        ("bot-request:contract-request-ask", "badge-1"),
+        ("topic:contract-docket", "badge-2"),
+        ("bot:homer", "badge-3"),
+        ("bot:marge", "badge-4"),
+    ] {
+        seam.submit(vec![], creating(&seam, handle, badge), at(1))
+            .await
+            .expect("the thing commits");
+    }
+    let (request, note, manager) = (
+        EntityId("bot-request:contract-request-ask".into()),
+        EntityId("topic:contract-docket".into()),
+        EntityId("bot:homer".into()),
+    );
+    // The caller's evening is the 4th in its zone; the batch's moment is the 5th in UTC.
+    let callers_day = jiff::civil::date(2026, 10, 4);
+    let batch_day = jiff::civil::date(2026, 10, 5);
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::stating(batch_day),
+    );
+    let stating = |subject: &EntityId, pairs: &[(&str, &str)], words: &str| {
+        let mut fact = NewFact::about(subject.clone(), words, callers_day);
+        fact.fields = pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect();
+        fact.sets = fact.fields.keys().cloned().collect();
+        fact
+    };
+    let mut reports = NewFact::about(
+        EntityId("bot:marge".into()),
+        "reports to the manager",
+        callers_day,
+    );
+    reports.fields = [(
+        jojobot_domain::memory::REPORTS_TO.to_string(),
+        manager.to_string(),
+    )]
+    .into();
+    reports.sets = reports.fields.keys().cloned().collect();
+    writes
+        .capture(reports)
+        .await
+        .expect("captured")
+        .written()
+        .expect("admitted");
+    let mut spec = stating(
+        &request,
+        &[
+            (TARGET_BOT, "bot:marge"),
+            (DESIRED, "running"),
+            (GENERATION, "1"),
+        ],
+        "a spec",
+    );
+    spec.derived.insert(GENERATION.to_string());
+    writes
+        .capture(spec)
+        .await
+        .expect("captured")
+        .written()
+        .expect("admitted");
+    writes
+        .capture(stating(&note, &[(MODEL, "model-b")], "a model"))
+        .await
+        .expect("captured")
+        .written()
+        .expect("admitted");
+
+    let merged = writes
+        .merge(&note, &request, None, callers_day, &manager, None)
+        .await
+        .expect("the merge commits");
+
+    assert_eq!(merged.record.recorded_at, callers_day, "the account");
+    let served = reads.recall(&request).await.expect("the State reads");
+    let numbered: Vec<_> = served
+        .iter()
+        .filter(|fact| {
+            fact.fields
+                .get(GENERATION)
+                .is_some_and(|number| number == "2")
+        })
+        .collect();
+    assert_eq!(
+        numbered.len(),
+        1,
+        "one claim carries the number: {served:?}"
+    );
+    assert_eq!(numbered[0].id, merged.record.id, "it is the account");
+    assert!(
+        served.iter().all(|fact| fact.recorded_at != batch_day),
+        "no claim is dated by the day of the batch: {served:?}"
+    );
+}
+
+/// **A retraction of a role's claim goes through the log, with no `Memory` port behind
+/// the handle.** A claim of the role that holds no lease lands as one batch and leaves
+/// the heartbeat home as it was. The claim of the seat is refused by the role guard
+/// before anything is appended, so the home is told nothing for it.
+#[tokio::test]
+async fn a_retraction_of_a_role_claim_goes_through_the_log() {
+    let (writes, _reads, _seam, log, home) = writes_over_a_role().await;
+    let seat = writes
+        .capture(a_claim_of_the_role("alpha", "2026-11-25T01:00:00Z"))
+        .await
+        .expect("the claim answers")
+        .written()
+        .expect("nothing blocks it");
+    let day = jiff::civil::date(2026, 11, 25);
+    let note = writes
+        .capture(NewFact::about(
+            EntityId("role:alpha".into()),
+            "was handed over by mail",
+            day,
+        ))
+        .await
+        .expect("the note answers")
+        .written()
+        .expect("nothing blocks it");
+    let batches = || async {
+        log.read_from(Position(0), 50)
+            .await
+            .expect("the log reads")
+            .len()
+    };
+    let (before, told) = (batches().await, home.told());
+
+    writes
+        .retract(
+            &note.address(),
+            Some("it did not happen"),
+            day,
+            &EntityId("bot:homer".into()),
+            None,
+        )
+        .await
+        .expect("the retraction of an ordinary claim of a role lands");
+    assert_eq!(batches().await, before + 1, "one batch of the log");
+    assert_eq!(
+        home.told(),
+        told,
+        "a claim that holds no lease tells the home nothing"
+    );
+
+    let refused = writes
+        .retract(
+            &seat.address(),
+            Some("trying to clear the way"),
+            day,
+            &EntityId("bot:homer".into()),
+            None,
+        )
+        .await;
+    assert!(
+        matches!(refused, Err(MemoryError::RoleFieldGuarded { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(batches().await, before + 1, "the refusal appended nothing");
+    assert_eq!(home.told(), told, "the refusal told the home nothing");
+}
+
 /// A port that gives way before it settles and before it submits, so two verbs started
 /// together both read the State before either one has committed. It is the interleaving
 /// two calls make when a verb waits for the store, made certain.
@@ -2719,8 +2943,14 @@ async fn rebooted(log: &InMemoryLog, home: &HomeDouble) -> Arc<Seam> {
             state.load_leases(
                 rows.iter()
                     .zip(&handles)
-                    .map(|((_, moment, kept_at), handle)| {
-                        (handle.as_str(), moment.as_str(), *kept_at, None)
+                    .map(|((key, moment, kept_at), handle)| {
+                        (
+                            key.as_str(),
+                            handle.as_str(),
+                            moment.as_str(),
+                            *kept_at,
+                            None,
+                        )
                     }),
             )
         }),

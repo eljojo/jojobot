@@ -2574,6 +2574,7 @@ impl Memory for InMemoryMemory {
                     .find(|e| e.badge.as_deref().unwrap_or(e.id.as_str()) == key.as_str())?;
                 Some(crate::session::LeaseRenewal {
                     role: thing.id.clone(),
+                    key: key.clone(),
                     moment,
                     kept_at,
                     changed_at: Some(kept_at),

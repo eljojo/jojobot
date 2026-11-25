@@ -66,7 +66,7 @@ fn a_renewals_signal_marks_the_newest_change() {
     let ages = state.field_ages_of(&object("k1"), &state.declared_types());
     assert_eq!(ages.keys[ROLE_CLAIMED_AT], kept_at);
     assert_eq!(ages.newest, Some(changed_at));
-    state.load_leases([("role:alpha", RENEWED, kept_at, Some(changed_at))]);
+    state.load_leases([("k1", "role:alpha", RENEWED, kept_at, Some(changed_at))]);
     assert_eq!(state.newest_change(&object("k1")), Some(changed_at));
 }
 
@@ -176,7 +176,7 @@ fn the_renewal_is_no_part_of_the_state() {
 fn a_load_replaces_what_was_held_and_skips_a_role_that_is_not_there() {
     let state = a_claimed_role();
     state.note_lease("role:alpha", RENEWED, at(RENEWED), None);
-    state.load_leases([("role:beta", RENEWED, at(RENEWED), None)]);
+    state.load_leases([("k2", "role:beta", RENEWED, at(RENEWED), None)]);
     assert_eq!(claimed_at(&state).as_deref(), Some(CLAIMED));
 }
 
