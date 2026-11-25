@@ -690,8 +690,7 @@ async fn the_history_of_a_key_names_the_writer_and_the_run() {
 /// before the damage and the two it can read whole after it.
 #[tokio::test]
 async fn a_recall_over_a_kind_serves_the_readable_things_and_names_the_unreadable_one() {
-    let memory = Arc::new(InMemoryMemory::booted());
-    let healthy = handler_over(memory.clone());
+    let (healthy, served) = crate::harness::handler_staged();
     let _ = writing_as(&healthy);
     for (slug, status) in [("alpha", "next"), ("gamma", "next"), ("delta", "now")] {
         healthy
@@ -714,7 +713,7 @@ async fn a_recall_over_a_kind_serves_the_readable_things_and_names_the_unreadabl
     assert_eq!(whole["count"], 3, "{whole}");
     assert!(whole.get("unreadable").is_none(), "{whole}");
 
-    memory.damage_the_merge_chain_of(&EntityId("work:gamma".into()));
+    served.damage_the_merge_chain_of("work:gamma");
     let served = recall_json(&healthy, args()).await;
     let mut readable = handles(&served);
     readable.sort();
@@ -750,11 +749,10 @@ async fn a_recall_over_a_kind_serves_the_readable_things_and_names_the_unreadabl
 /// with `fix_by: person`, whatever else the answer serves.
 #[tokio::test]
 async fn a_key_history_over_a_walk_that_reaches_damage_names_the_damaged_thing() {
-    let memory = Arc::new(InMemoryMemory::seeded());
-    let healthy = handler_over(memory.clone());
+    let (healthy, served) = crate::harness::handler_staged();
     crate::memory::testing::ensure(&healthy, "project:atlas").await;
     child_work(&healthy, "sigma", "project:atlas").await;
-    memory.damage_the_merge_chain_of(&EntityId("project:atlas".into()));
+    served.damage_the_merge_chain_of("project:atlas");
 
     let served = recall_json(
         &healthy,
@@ -788,11 +786,10 @@ async fn a_key_history_over_a_walk_that_reaches_damage_names_the_damaged_thing()
 /// what the walk could not read, kept apart from the answer, can name it.
 #[tokio::test]
 async fn a_walk_that_reaches_a_damaged_thing_names_it_as_unreadable() {
-    let memory = Arc::new(InMemoryMemory::seeded());
-    let healthy = handler_over(memory.clone());
+    let (healthy, served) = crate::harness::handler_staged();
     crate::memory::testing::ensure(&healthy, "project:atlas").await;
     child_work(&healthy, "sigma", "project:atlas").await;
-    memory.damage_the_merge_chain_of(&EntityId("project:atlas".into()));
+    served.damage_the_merge_chain_of("project:atlas");
 
     let served = recall_json(
         &healthy,
@@ -825,12 +822,11 @@ async fn a_walk_that_reaches_a_damaged_thing_names_it_as_unreadable() {
 /// tell a caller of damage that is no part of what they asked.
 #[tokio::test]
 async fn a_walk_does_not_name_a_damaged_thing_its_answer_never_points_at() {
-    let memory = Arc::new(InMemoryMemory::seeded());
-    let healthy = handler_over(memory.clone());
+    let (healthy, served) = crate::harness::handler_staged();
     crate::memory::testing::ensure(&healthy, "project:atlas").await;
     child_work(&healthy, "sigma", "project:atlas").await;
     child_work(&healthy, "omega", "project:atlas").await;
-    memory.damage_the_merge_chain_of(&EntityId("work:omega".into()));
+    served.damage_the_merge_chain_of("work:omega");
 
     let served = recall_json(
         &healthy,
@@ -860,11 +856,10 @@ async fn a_walk_does_not_name_a_damaged_thing_its_answer_never_points_at() {
 /// of what the answer points at does not name it again.
 #[tokio::test]
 async fn a_damaged_subject_is_named_once() {
-    let memory = Arc::new(InMemoryMemory::seeded());
-    let healthy = handler_over(memory.clone());
+    let (healthy, served) = crate::harness::handler_staged();
     crate::memory::testing::ensure(&healthy, "project:atlas").await;
     child_work(&healthy, "sigma", "project:atlas").await;
-    memory.damage_the_merge_chain_of(&EntityId("project:atlas".into()));
+    served.damage_the_merge_chain_of("project:atlas");
 
     let served = recall_json(
         &healthy,
@@ -896,11 +891,10 @@ async fn a_damaged_subject_is_named_once() {
 /// recall with a parent, and only there.
 #[tokio::test]
 async fn a_walk_in_does_not_name_a_damaged_tree_child_of_the_subject() {
-    let memory = Arc::new(InMemoryMemory::seeded());
-    let healthy = handler_over(memory.clone());
+    let (healthy, served) = crate::harness::handler_staged();
     crate::memory::testing::ensure(&healthy, "project:atlas").await;
     child_work(&healthy, "sigma", "project:atlas").await;
-    memory.damage_the_merge_chain_of(&EntityId("work:sigma".into()));
+    served.damage_the_merge_chain_of("work:sigma");
 
     let served = recall_json(
         &healthy,
@@ -929,12 +923,11 @@ async fn a_walk_in_does_not_name_a_damaged_tree_child_of_the_subject() {
 /// reaches the children, so a child it cannot read is named and not left out.
 #[tokio::test]
 async fn a_recall_of_the_children_names_a_damaged_child_once() {
-    let memory = Arc::new(InMemoryMemory::seeded());
-    let healthy = handler_over(memory.clone());
+    let (healthy, served) = crate::harness::handler_staged();
     crate::memory::testing::ensure(&healthy, "project:atlas").await;
     child_work(&healthy, "sigma", "project:atlas").await;
     child_work(&healthy, "tau", "project:atlas").await;
-    memory.damage_the_merge_chain_of(&EntityId("work:sigma".into()));
+    served.damage_the_merge_chain_of("work:sigma");
 
     let served = recall_json(
         &healthy,
@@ -957,11 +950,10 @@ async fn a_recall_of_the_children_names_a_damaged_child_once() {
 /// along a shape never reaches, so it could not have been in the answer.
 #[tokio::test]
 async fn a_walk_in_along_a_shape_does_not_name_a_damaged_child_it_cannot_reach() {
-    let memory = Arc::new(InMemoryMemory::seeded());
-    let healthy = handler_over(memory.clone());
+    let (healthy, served) = crate::harness::handler_staged();
     crate::memory::testing::ensure(&healthy, "project:atlas").await;
     child_work(&healthy, "sigma", "project:atlas").await;
-    memory.damage_the_merge_chain_of(&EntityId("work:sigma".into()));
+    served.damage_the_merge_chain_of("work:sigma");
 
     let served = recall_json(
         &healthy,
@@ -990,11 +982,10 @@ async fn a_walk_in_along_a_shape_does_not_name_a_damaged_child_it_cannot_reach()
 /// kind than the one it asks for.** The kind filter would have left it out.
 #[tokio::test]
 async fn a_recall_under_a_parent_does_not_name_a_damaged_child_of_another_kind() {
-    let memory = Arc::new(InMemoryMemory::seeded());
-    let healthy = handler_over(memory.clone());
+    let (healthy, served) = crate::harness::handler_staged();
     crate::memory::testing::ensure(&healthy, "project:atlas").await;
     child_work(&healthy, "sigma", "project:atlas").await;
-    memory.damage_the_merge_chain_of(&EntityId("work:sigma".into()));
+    served.damage_the_merge_chain_of("work:sigma");
 
     let served = recall_json(
         &healthy,
@@ -1106,10 +1097,9 @@ fn an_unreadable_thing_is_told_by_what_failed_to_read_it() {
 /// the thing asked about.
 #[tokio::test]
 async fn a_key_history_of_a_damaged_thing_names_it_as_unreadable() {
-    let memory = Arc::new(InMemoryMemory::seeded());
-    let healthy = handler_over(memory.clone());
+    let (healthy, served) = crate::harness::handler_staged();
     crate::memory::testing::ensure(&healthy, "project:atlas").await;
-    memory.damage_the_merge_chain_of(&EntityId("project:atlas".into()));
+    served.damage_the_merge_chain_of("project:atlas");
 
     let served = recall_json(
         &healthy,

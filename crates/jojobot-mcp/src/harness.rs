@@ -195,6 +195,27 @@ impl Served {
         }
     }
 
+    /// **Damage the merge chain of a thing as a log can hold it**: a merge whose folded and
+    /// surviving objects are one. No verb writes one, so a case that wants a thing the State
+    /// cannot serve stands it up here. A read of the thing is the store's to answer, and
+    /// the State has no store to ask.
+    pub(crate) fn damage_the_merge_chain_of(&self, handle: &str) {
+        let object = self.harness.read_claims(|state| {
+            state
+                .resolve(handle)
+                .unwrap_or_else(|| panic!("the thing to damage is there: {handle}"))
+                .clone()
+        });
+        let event = jojobot_domain::log::claims::emit::merge(
+            object.clone(),
+            object,
+            Vec::new(),
+            Vec::new(),
+            &Default::default(),
+        );
+        on_a_runtime(self.harness.submit_events(vec![event]));
+    }
+
     /// **Keys on a thing that no verb would write**, staged as one claim of the thing with a
     /// write of each key, the way `InMemoryMemory::fields_past_the_guard` stages them. The
     /// claim is an inference, so a case about the keys is not also a case about who may edit
