@@ -153,6 +153,21 @@ async fn picture_and_reads(
             "next"
         };
         match chain.get(at + 1) {
+            // Done is strict over needs, so work cannot be made done over a need that is
+            // open: it is finished first and given the need afterwards, as work finished
+            // before it came to need something is.
+            Some(next) if finished.contains(handle) => {
+                work_with(&jojobot, handle, &[("status", status)]).await;
+                capture_ok(
+                    &jojobot,
+                    CaptureArgs {
+                        provenance: Some("testimony".into()),
+                        sets: Some([("depends_on".to_string(), next.to_string())].into()),
+                        ..capture_args(handle, "needs the next one")
+                    },
+                )
+                .await;
+            }
             Some(next) => {
                 work_with(
                     &jojobot,
