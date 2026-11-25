@@ -745,29 +745,8 @@ impl Reads {
         address: &FactAddress,
     ) -> Result<Vec<ClaimWrite>, MemoryError> {
         self.leased(&address.home).await?;
-        self.served(&address.home, |state, object, declared| {
-            // An address on a thing merged away is moved first, when the merge kept
-            // an event that maps it.
-            let moved = moved_address_in(state, address)?;
-            let local = moved.as_ref().map_or(&address.local, |moved| &moved.local);
-            let mut chain = match state.claim_chain_of(object, local) {
-                Some(chain) if !chain.is_empty() => chain,
-                // A claim a merge left unmapped is named by the address a read lists it
-                // under, and that address reads its wordings.
-                _ if state.unmapped_chains_of(object).contains_key(address) => state
-                    .unmapped_chains_of(object)
-                    .remove(address)
-                    .unwrap_or_default(),
-                _ => {
-                    let scan = state
-                        .document_scan(object, declared)
-                        .ok_or_else(|| declined(&address.home))?;
-                    return Err(MemoryError::UnknownFact {
-                        attempted: address.to_string(),
-                        nearest: scan.facts.iter().map(|f| f.address().to_string()).collect(),
-                    });
-                }
-            };
+        self.at(|state| {
+            let mut chain = stored_chain_in(state, address)?;
             let texts: Vec<&str> = chain
                 .iter()
                 .flat_map(|w| std::iter::once(w.content.as_str()).chain(w.details.as_deref()))
@@ -777,7 +756,17 @@ impl Reads {
                 mention::render_claim_write(&known.kinds, write, &known);
             }
             Ok(chain)
-        })
+        })?
+    }
+
+    /// **Every wording of one claim, as stored**: the marks a mention is kept as are not
+    /// rendered, for a write that edits the words a reader is served.
+    pub(crate) async fn stored_claim_chain(
+        &self,
+        address: &FactAddress,
+    ) -> Result<Vec<ClaimWrite>, MemoryError> {
+        self.leased(&address.home).await?;
+        self.at(|state| stored_chain_in(state, address))?
     }
 
     /// **The versions of one thing's own row**, each page served rendered.
@@ -801,6 +790,43 @@ impl Reads {
             }
             Ok(versions)
         })
+    }
+}
+
+/// **Every wording of one claim, as the State stores it.** An address on a thing merged
+/// away is moved first, when the merge kept an event that maps it; a claim the thing
+/// holds none of is the miss the port gives, naming the claims it does hold.
+pub(super) fn stored_chain_in(
+    state: &State,
+    address: &FactAddress,
+) -> Result<Vec<ClaimWrite>, MemoryError> {
+    let found = state
+        .resolved_entity(&address.home)
+        .ok_or_else(|| state.unknown_entity(&address.home))?;
+    let object = state
+        .resolve(&found.id.0)
+        .ok_or_else(|| declined(&address.home))?;
+    served_object(state, object, &address.home)?;
+    let declared = state.declared_types_shared();
+    let moved = moved_address_in(state, address)?;
+    let local = moved.as_ref().map_or(&address.local, |moved| &moved.local);
+    match state.claim_chain_of(object, local) {
+        Some(chain) if !chain.is_empty() => Ok(chain),
+        // A claim a merge left unmapped is named by the address a read lists it
+        // under, and that address reads its wordings.
+        _ if state.unmapped_chains_of(object).contains_key(address) => Ok(state
+            .unmapped_chains_of(object)
+            .remove(address)
+            .unwrap_or_default()),
+        _ => {
+            let scan = state
+                .document_scan(object, &declared)
+                .ok_or_else(|| declined(&address.home))?;
+            Err(MemoryError::UnknownFact {
+                attempted: address.to_string(),
+                nearest: scan.facts.iter().map(|f| f.address().to_string()).collect(),
+            })
+        }
     }
 }
 

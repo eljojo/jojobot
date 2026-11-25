@@ -20,7 +20,11 @@ async fn two_people() -> (Arc<Seam>, Writes, EntityId, EntityId) {
     kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
-    for (handle, badge) in [("person:homer", "abc111"), ("person:marge", "abc222")] {
+    for (handle, badge) in [
+        ("person:homer", "abc111"),
+        ("person:marge", "abc222"),
+        ("bot:homer", "abc333"),
+    ] {
         seam.submit(vec![], creating(&seam, handle, badge), at(1))
             .await
             .expect("the thing commits");
@@ -245,5 +249,127 @@ async fn archive_through_the_writes_handle_refuses_a_forged_mark_in_the_reason()
             .iter()
             .any(|row| row.id == homer && row.archived.is_none()),
         "the thing was not archived"
+    );
+}
+
+/// A claim about `homer` made through the handle.
+async fn captured(writes: &Writes, homer: &EntityId, words: &str) -> jojobot_domain::memory::Fact {
+    match writes
+        .capture(about(homer, words))
+        .await
+        .expect("the claim commits")
+    {
+        Guarded::Written(fact) => fact,
+        other => panic!("the claim is admitted: {other:?}"),
+    }
+}
+
+async fn edited(
+    writes: &Writes,
+    fact: &jojobot_domain::memory::Fact,
+    patch: jojobot_domain::memory::FactPatch,
+) -> Guarded<jojobot_domain::memory::Fact> {
+    writes
+        .update_fact(&fact.address(), patch, &EntityId("bot:homer".into()))
+        .await
+        .expect("the edit answers")
+}
+
+/// **An edit that names a thing stores the mark the thing wears and answers the handle.**
+#[tokio::test]
+async fn update_fact_through_the_writes_handle_stores_a_mention_as_a_mark_and_answers_the_handle() {
+    let (seam, writes, homer, _) = two_people().await;
+    let fact = captured(&writes, &homer, "Likes donuts.").await;
+
+    let answered = edited(
+        &writes,
+        &fact,
+        jojobot_domain::memory::FactPatch {
+            content: Some("Married to @person:marge.".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+
+    let Guarded::Written(stored) = answered else {
+        panic!("the edit is admitted: {answered:?}");
+    };
+    assert_eq!(stored.content, "Married to @person:marge.");
+    let held = stored_claims(&seam, &homer);
+    assert!(held[0].contains(MARK), "the State holds a mark: {held:?}");
+    assert!(!held[0].contains("@person:marge"), "{held:?}");
+}
+
+/// **An edit that names nothing blocks and leaves the claim as it was.**
+#[tokio::test]
+async fn update_fact_through_the_writes_handle_blocks_a_mention_that_names_nothing() {
+    let (seam, writes, homer, _) = two_people().await;
+    let fact = captured(&writes, &homer, "Likes donuts.").await;
+
+    let answered = edited(
+        &writes,
+        &fact,
+        jojobot_domain::memory::FactPatch {
+            content: Some("Knows @person:zeta.".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+
+    assert!(matches!(answered, Guarded::Blocked { .. }), "{answered:?}");
+    assert_eq!(stored_claims(&seam, &homer), vec!["Likes donuts."]);
+}
+
+/// **A find and replace is made over the words a reader is served and keeps the marks
+/// the claim holds.** A mention the replacement brings is stored as a mark too.
+#[tokio::test]
+async fn update_fact_through_the_writes_handle_applies_a_text_edit_over_the_served_words() {
+    use jojobot_domain::memory::text_edit::{TextEdit, TextField};
+    let (seam, writes, homer, _) = two_people().await;
+    let fact = captured(&writes, &homer, "Married to @person:marge.").await;
+
+    let kept = edited(
+        &writes,
+        &fact,
+        jojobot_domain::memory::FactPatch {
+            text_edit: Some(TextEdit {
+                field: TextField::Content,
+                find: "Married".into(),
+                replace: "Wed".into(),
+            }),
+            ..Default::default()
+        },
+    )
+    .await;
+
+    let Guarded::Written(stored) = kept else {
+        panic!("the edit is admitted: {kept:?}");
+    };
+    assert_eq!(stored.content, "Wed to @person:marge.");
+    let held = stored_claims(&seam, &homer);
+    assert!(
+        held[0].starts_with("Wed to") && held[0].contains(MARK),
+        "{held:?}"
+    );
+
+    let brought = edited(
+        &writes,
+        &stored,
+        jojobot_domain::memory::FactPatch {
+            text_edit: Some(TextEdit {
+                field: TextField::Content,
+                find: "Wed to".into(),
+                replace: "Knows @person:homer, wed to".into(),
+            }),
+            ..Default::default()
+        },
+    )
+    .await;
+
+    assert!(matches!(brought, Guarded::Written(_)), "{brought:?}");
+    let held = stored_claims(&seam, &homer);
+    assert!(
+        !held[0].contains("@person:homer"),
+        "the replacement's mention is stored as a mark: {held:?}"
     );
 }

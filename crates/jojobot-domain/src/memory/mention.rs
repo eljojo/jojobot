@@ -1068,187 +1068,17 @@ impl Mentioning {
         caller: &super::EntityId,
         claim: Option<super::NewFact>,
     ) -> Result<super::Guarded<(super::Fact, Option<super::Fact>)>, super::MemoryError> {
-        use super::text_edit::TextField;
-        // **A find and replace names the text it changes, so that text is not
-        // also sent.** The two together would say the same place twice.
-        let editing = patch.text_edit.as_ref().map(|edit| edit.field);
-        let sent = |field: TextField| match field {
-            TextField::Content => patch.content.is_some(),
-            TextField::Details => patch.details.is_some(),
-        };
-        if editing.is_some_and(sent) {
-            return Err(super::MemoryError::InvalidFact(
-                "a find and replace and the whole text it changes are both sent: send one".into(),
-            ));
-        }
-        // **The text under an edit is never screened or resolved as a whole**:
-        // only the words that replace the find are, in `edited_stored`.
-        let screened = [
-            patch
-                .content
-                .as_deref()
-                .filter(|_| editing != Some(TextField::Content))
-                .unwrap_or(""),
-            patch
-                .details
-                .as_deref()
-                .filter(|_| editing != Some(TextField::Details))
-                .unwrap_or(""),
-        ];
-        // **What is code is decided over the claim's content and details as one
-        // text**, so an edit to one of them is read beside the other as stored:
-        // a details written under a content line that opens a fence is code.
-        // The other one is only read, never rewritten here.
-        let sent_content = patch
-            .content
-            .as_deref()
-            .filter(|_| editing != Some(TextField::Content));
-        let sent_details = patch
-            .details
-            .as_deref()
-            .filter(|_| editing != Some(TextField::Details));
-        let stored_beside = if editing.is_none() && sent_content.is_some() != sent_details.is_some()
-        {
-            self.inner.claim_history(address).await?.open().pop()
-        } else {
-            None
-        };
-        let words: Option<(String, Option<String>)> = match (sent_content, sent_details) {
-            (Some(c), Some(d)) => Some((c.to_string(), Some(d.to_string()))),
-            (Some(c), None) => Some((
-                c.to_string(),
-                stored_beside.as_ref().and_then(|w| w.details.clone()),
-            )),
-            (None, Some(d)) => Some((
-                stored_beside
-                    .as_ref()
-                    .map(|w| w.content.clone())
-                    .unwrap_or_default(),
-                Some(d.to_string()),
-            )),
-            (None, None) => None,
-        };
-        // **Names are gathered over the words as they are read**: the sent text beside
-        // the stored one it pairs with.
-        let paired = words.as_ref().map(|(c, d)| words_text(c, d.as_deref()));
-        let paired: Vec<&str> = paired.iter().flatten().map(String::as_str).collect();
-        let mut known = self
-            .known_for(
-                &[
-                    &[
-                        screened[0],
-                        screened[1],
-                        patch
-                            .text_edit
-                            .as_ref()
-                            .map_or("", |edit| edit.replace.as_str()),
-                    ][..],
-                    &paired[..],
-                ]
-                .concat(),
-            )
-            .await?;
-        refuse_forged(&screened, &known)?;
-        if let Some((c, d)) = &words
-            && let Some(blocked) = Self::screen_words(c, d.as_deref(), &known)
-        {
-            return Ok(blocked);
-        }
-        let mut fields = patch.fields.clone();
-        self.bind_where(&mut fields, &known, &address.home).await?;
-        let resolved_in_words = match &words {
-            Some((c, d)) => {
-                Some(resolved_words(&known.kinds, c, d.as_deref(), &known).map_err(unloaded)?)
+        let (patch, known) = match prepare_edit(&*self.beneath, address, patch).await? {
+            super::Guarded::Written(prepared) => prepared,
+            super::Guarded::Blocked {
+                attempted,
+                candidates,
+            } => {
+                return Ok(super::Guarded::Blocked {
+                    attempted,
+                    candidates,
+                });
             }
-            None => None,
-        };
-        let mut content = sent_content
-            .and(resolved_in_words.as_ref())
-            .map(|(c, _)| c.clone());
-        let mut details = sent_details
-            .and(resolved_in_words.as_ref())
-            .and_then(|(_, d)| d.clone());
-        let mut expected_revision = patch.expected_revision;
-        if let Some(edit) = &patch.text_edit {
-            // **Read as stored**, so the match is made over what the reader is
-            // served and the splice lands in what is kept. The write carries the
-            // revision of this read, so the store refuses it if the claim has
-            // moved since.
-            let chain = self.inner.claim_history(address).await?.open();
-            if let Some(refused) =
-                super::refuses_a_stale_revision(address, expected_revision, chain.len())
-            {
-                return Err(refused);
-            }
-            let newest = chain
-                .last()
-                .ok_or_else(|| super::MemoryError::UnknownFact {
-                    attempted: address.to_string(),
-                    nearest: Vec::new(),
-                })?;
-            // **The text under the edit is matched as a reader is served it**, so the
-            // marks it holds are named too.
-            let stored_words = [
-                newest.content.as_str(),
-                newest.details.as_deref().unwrap_or(""),
-            ];
-            for entity in known_among(&*self.beneath, &stored_words).await? {
-                if !known.iter().any(|held| held.id == entity.id) {
-                    known.push(entity);
-                }
-            }
-            let (current, beside) = match edit.field {
-                TextField::Content => (
-                    newest.content.as_str(),
-                    newest
-                        .details
-                        .as_deref()
-                        .map_or(Beside::Nothing, Beside::After),
-                ),
-                TextField::Details => (
-                    newest.details.as_deref().unwrap_or(""),
-                    Beside::Before(newest.content.as_str()),
-                ),
-            };
-            // **The replacement is read where it will sit**, in the served text after the
-            // edit and beside the other field as stored, so a handle outside code only
-            // there is named too. A refusal of the edit itself is raised below.
-            let (served, _) = rendered_mapped_beside(&known.kinds, current, beside, &known);
-            if let Ok((after, _)) = super::text_edit::apply_text_edit(address, &served, edit) {
-                let after_words = match edit.field {
-                    TextField::Content => words_text(&after, newest.details.as_deref()),
-                    TextField::Details => words_text(newest.content.as_str(), Some(&after)),
-                };
-                let after_words: Vec<&str> = after_words.iter().map(String::as_str).collect();
-                for entity in known_among(&*self.beneath, &after_words).await? {
-                    if !known.iter().any(|held| held.id == entity.id) {
-                        known.push(entity);
-                    }
-                }
-            }
-            let text = match edited_stored(&known.kinds, address, current, beside, edit, &known)? {
-                Ok(text) => text,
-                Err(handle) => {
-                    let candidates = roster::screened(&handle, &known, &known.offers);
-                    return Ok(super::Guarded::Blocked {
-                        attempted: handle,
-                        candidates,
-                    });
-                }
-            };
-            match edit.field {
-                TextField::Content => content = Some(text),
-                TextField::Details => details = Some(text),
-            }
-            expected_revision = Some(chain.len());
-        }
-        let patch = super::FactPatch {
-            fields,
-            content,
-            details,
-            text_edit: None,
-            expected_revision,
-            ..patch
         };
         let written = match claim {
             None => match self.inner.update_fact(address, patch, caller).await?.open() {
@@ -1595,6 +1425,212 @@ pub async fn rendered_fact_in<S: roster::NameSource + ?Sized>(
 ) -> Result<(), super::MemoryError> {
     let declared = source.declared_types().await?;
     render_fact_for_reader(fact, known, &declared);
+    Ok(())
+}
+
+/// **An edit of a claim's words prepared for writing, once, over any source of names.**
+/// The words that replace a find, and the words sent whole, resolve as a capture's do; a
+/// find and replace is made over the words a reader is served and written back with the
+/// marks the claim holds. A mention that names nothing blocks the edit. The patch comes
+/// back with its text decided, and the roster its answer is rendered with.
+pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
+    source: &S,
+    address: &super::FactAddress,
+    patch: super::FactPatch,
+) -> Result<super::Guarded<(super::FactPatch, Roster)>, super::MemoryError> {
+    use super::text_edit::TextField;
+    // **A find and replace names the text it changes, so that text is not
+    // also sent.** The two together would say the same place twice.
+    let editing = patch.text_edit.as_ref().map(|edit| edit.field);
+    let sent = |field: TextField| match field {
+        TextField::Content => patch.content.is_some(),
+        TextField::Details => patch.details.is_some(),
+    };
+    if editing.is_some_and(sent) {
+        return Err(super::MemoryError::InvalidFact(
+            "a find and replace and the whole text it changes are both sent: send one".into(),
+        ));
+    }
+    // **The text under an edit is never screened or resolved as a whole**:
+    // only the words that replace the find are, in `edited_stored`.
+    let screened = [
+        patch
+            .content
+            .as_deref()
+            .filter(|_| editing != Some(TextField::Content))
+            .unwrap_or(""),
+        patch
+            .details
+            .as_deref()
+            .filter(|_| editing != Some(TextField::Details))
+            .unwrap_or(""),
+    ];
+    // **What is code is decided over the claim's content and details as one
+    // text**, so an edit to one of them is read beside the other as stored:
+    // a details written under a content line that opens a fence is code.
+    // The other one is only read, never rewritten here.
+    let sent_content = patch
+        .content
+        .as_deref()
+        .filter(|_| editing != Some(TextField::Content));
+    let sent_details = patch
+        .details
+        .as_deref()
+        .filter(|_| editing != Some(TextField::Details));
+    let stored_beside = if editing.is_none() && sent_content.is_some() != sent_details.is_some() {
+        source.stored_chain(address).await?.pop()
+    } else {
+        None
+    };
+    let words: Option<(String, Option<String>)> = match (sent_content, sent_details) {
+        (Some(c), Some(d)) => Some((c.to_string(), Some(d.to_string()))),
+        (Some(c), None) => Some((
+            c.to_string(),
+            stored_beside.as_ref().and_then(|w| w.details.clone()),
+        )),
+        (None, Some(d)) => Some((
+            stored_beside
+                .as_ref()
+                .map(|w| w.content.clone())
+                .unwrap_or_default(),
+            Some(d.to_string()),
+        )),
+        (None, None) => None,
+    };
+    // **Names are gathered over the words as they are read**: the sent text beside
+    // the stored one it pairs with.
+    let paired = words.as_ref().map(|(c, d)| words_text(c, d.as_deref()));
+    let paired: Vec<&str> = paired.iter().flatten().map(String::as_str).collect();
+    let mut known = roster::roster_from(
+        source,
+        &[
+            &[
+                screened[0],
+                screened[1],
+                patch
+                    .text_edit
+                    .as_ref()
+                    .map_or("", |edit| edit.replace.as_str()),
+            ][..],
+            &paired[..],
+        ]
+        .concat(),
+        super::Wanted::default(),
+    )
+    .await?;
+    refuse_forged(&screened, &known)?;
+    if let Some((c, d)) = &words
+        && let Some(blocked) = Mentioning::screen_words(c, d.as_deref(), &known)
+    {
+        return Ok(blocked);
+    }
+    let mut fields = patch.fields.clone();
+    roster::bind_where_in(source, &mut fields, &known, &address.home).await?;
+    let resolved_in_words = match &words {
+        Some((c, d)) => Some(resolved_words(c, d.as_deref(), &known).map_err(unloaded)?),
+        None => None,
+    };
+    let mut content = sent_content
+        .and(resolved_in_words.as_ref())
+        .map(|(c, _)| c.clone());
+    let mut details = sent_details
+        .and(resolved_in_words.as_ref())
+        .and_then(|(_, d)| d.clone());
+    let mut expected_revision = patch.expected_revision;
+    if let Some(edit) = &patch.text_edit {
+        // **Read as stored**, so the match is made over what the reader is
+        // served and the splice lands in what is kept. The write carries the
+        // revision of this read, so the store refuses it if the claim has
+        // moved since.
+        let chain = source.stored_chain(address).await?;
+        if let Some(refused) =
+            super::refuses_a_stale_revision(address, expected_revision, chain.len())
+        {
+            return Err(refused);
+        }
+        let newest = chain
+            .last()
+            .ok_or_else(|| super::MemoryError::UnknownFact {
+                attempted: address.to_string(),
+                nearest: Vec::new(),
+            })?;
+        // **The text under the edit is matched as a reader is served it**, so the
+        // marks it holds are named too.
+        let stored_words = [
+            newest.content.as_str(),
+            newest.details.as_deref().unwrap_or(""),
+        ];
+        for entity in roster::known_from(source, &stored_words).await? {
+            if !known.iter().any(|held| held.id == entity.id) {
+                known.push(entity);
+            }
+        }
+        let (current, beside) = match edit.field {
+            TextField::Content => (
+                newest.content.as_str(),
+                newest
+                    .details
+                    .as_deref()
+                    .map_or(Beside::Nothing, Beside::After),
+            ),
+            TextField::Details => (
+                newest.details.as_deref().unwrap_or(""),
+                Beside::Before(newest.content.as_str()),
+            ),
+        };
+        // **The replacement is read where it will sit**, in the served text after the
+        // edit and beside the other field as stored, so a handle outside code only
+        // there is named too. A refusal of the edit itself is raised below.
+        let (served, _) = rendered_mapped_beside(current, beside, &known);
+        if let Ok((after, _)) = super::text_edit::apply_text_edit(address, &served, edit) {
+            let after_words = match edit.field {
+                TextField::Content => words_text(&after, newest.details.as_deref()),
+                TextField::Details => words_text(newest.content.as_str(), Some(&after)),
+            };
+            let after_words: Vec<&str> = after_words.iter().map(String::as_str).collect();
+            for entity in roster::known_from(source, &after_words).await? {
+                if !known.iter().any(|held| held.id == entity.id) {
+                    known.push(entity);
+                }
+            }
+        }
+        let text = match edited_stored(address, current, beside, edit, &known)? {
+            Ok(text) => text,
+            Err(handle) => {
+                let candidates = roster::screened(&handle, &known, &known.offers);
+                return Ok(super::Guarded::Blocked {
+                    attempted: handle,
+                    candidates,
+                });
+            }
+        };
+        match edit.field {
+            TextField::Content => content = Some(text),
+            TextField::Details => details = Some(text),
+        }
+        expected_revision = Some(chain.len());
+    }
+    let patch = super::FactPatch {
+        fields,
+        content,
+        details,
+        text_edit: None,
+        expected_revision,
+        ..patch
+    };
+    Ok(super::Guarded::Written((patch, known)))
+}
+
+/// **A claim an edit hands back, rendered as a reader is served it**, with the roster
+/// its words made and the names its stored marks hold.
+pub async fn rendered_edit_in<S: roster::NameSource + ?Sized>(
+    source: &S,
+    fact: &mut super::Fact,
+    known: &Roster,
+) -> Result<(), super::MemoryError> {
+    let declared = source.declared_types().await?;
+    let all = known_beside_in(source, known, &[&*fact], &declared).await?;
+    render_fact_for_reader(fact, &all, &declared);
     Ok(())
 }
 

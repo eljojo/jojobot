@@ -26,6 +26,13 @@ pub trait NameSource: Sync {
     async fn declared_types(
         &self,
     ) -> Result<Vec<crate::memory::types::DeclaredType>, crate::memory::MemoryError>;
+
+    /// **Every wording of one claim, as stored**: the marks a mention is kept as are not
+    /// rendered, so an edit of the words a reader is served can be made over them.
+    async fn stored_chain(
+        &self,
+        address: &crate::memory::FactAddress,
+    ) -> Result<Vec<crate::memory::ClaimWrite>, crate::memory::MemoryError>;
 }
 
 #[async_trait::async_trait]
@@ -42,6 +49,13 @@ impl<'a> NameSource for dyn crate::memory::Memory + 'a {
     ) -> Result<Vec<crate::memory::types::DeclaredType>, crate::memory::MemoryError> {
         crate::memory::Memory::declared_types(self).await
     }
+
+    async fn stored_chain(
+        &self,
+        address: &crate::memory::FactAddress,
+    ) -> Result<Vec<crate::memory::ClaimWrite>, crate::memory::MemoryError> {
+        crate::memory::Memory::claim_history(self, address).await
+    }
 }
 
 #[async_trait::async_trait]
@@ -57,6 +71,13 @@ impl NameSource for crate::log::claims::Reads {
         &self,
     ) -> Result<Vec<crate::memory::types::DeclaredType>, crate::memory::MemoryError> {
         crate::log::claims::Reads::declared_types(self).await
+    }
+
+    async fn stored_chain(
+        &self,
+        address: &crate::memory::FactAddress,
+    ) -> Result<Vec<crate::memory::ClaimWrite>, crate::memory::MemoryError> {
+        crate::log::claims::Reads::stored_claim_chain(self, address).await
     }
 }
 

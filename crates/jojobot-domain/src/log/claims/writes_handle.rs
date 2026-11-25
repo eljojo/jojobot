@@ -248,6 +248,13 @@ impl NameSource for LogPath {
     async fn declared_types(&self) -> Result<Vec<types::DeclaredType>, MemoryError> {
         self.read(|state| state.declared_types_shared().as_ref().clone())
     }
+
+    async fn stored_chain(
+        &self,
+        address: &FactAddress,
+    ) -> Result<Vec<memory::ClaimWrite>, MemoryError> {
+        self.read(|state| super::reads_handle::stored_chain_in(state, address))?
+    }
 }
 
 impl LogPath {
@@ -957,6 +964,18 @@ impl Writes {
             {
                 return Ok(Guarded::Written(renewed));
             }
+            let (patch, known) = match Box::pin(mention::prepare_edit(log, address, patch)).await? {
+                Guarded::Written(prepared) => prepared,
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+            };
             let renewal = renewal_moment(&patch);
             let at = log.clock.now();
             let mut asked = log.read(|state| state.first_runs_on(address.home.as_str()))?;
@@ -998,11 +1017,13 @@ impl Writes {
                 .submit(receipt, Vec::new(), patched.staged.events.clone(), at)
                 .await?;
             log.kept(&patched.staged.events, renewal.as_deref()).await;
-            log.read(|state| state.fact(&patched.edited))?
-                .map(Guarded::Written)
+            let mut stored = log
+                .read(|state| state.fact(&patched.edited))?
                 .ok_or_else(|| {
                     MemoryError::Store("the edit committed and its claim is not held".to_string())
-                })
+                })?;
+            Box::pin(mention::rendered_edit_in(log, &mut stored, &known)).await?;
+            Ok(Guarded::Written(stored))
         })
         .await
     }
