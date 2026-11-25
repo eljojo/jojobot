@@ -222,74 +222,157 @@ impl Served {
     /// the operator's words. Each key is written as a setting on the thing, in the place
     /// after the writes the thing already holds.
     pub(crate) fn fields_past_the_guard(&self, handle: &str, fields: &[(&str, &str)]) {
-        use jojobot_domain::log::RecordId;
-        use jojobot_domain::log::claims::import::live;
-        use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, FieldValue, KeyId};
-        use jojobot_domain::memory::{FactStatus, Provenance, Standing, WriteClass};
+        let events = staged_fields_events(&self.harness, handle, fields);
+        on_a_runtime(self.harness.submit_events(events));
+    }
 
-        let at = jiff::Timestamp::now();
-        let (home, label, held) = self.harness.read_claims(|state| {
-            let home = state
-                .resolve(handle)
-                .unwrap_or_else(|| panic!("the thing to stage keys on is there: {handle}"))
-                .clone();
-            let held: Vec<usize> = fields
-                .iter()
-                .map(|(key, _)| {
-                    state
-                        .write_positions(&home, &KeyId((*key).to_string()))
-                        .len()
-                })
-                .collect();
-            // The label the next claim of the thing wears, so a case addresses it as it
-            // would one a verb wrote.
-            let label = format!("f{}", state.active_records(&home).len() + 1);
-            (home, label, held)
-        });
-        let record = RecordId(format!("staged-{handle}-{}", at.as_nanosecond()));
-        let mut events = vec![live(
-            ClaimEvent::RecordCreated {
+    /// **This world with a write of keys landing in the instant before the next commit**, as
+    /// a second session writing between what a verb read and what it commits. The racing
+    /// write is staged as [`Served::fields_past_the_guard`] stages one, built over the State
+    /// as it stands when the commit comes, and it lands once.
+    pub(crate) fn racing_a_write_before_the_next_commit(
+        &self,
+        handle: &'static str,
+        fields: &'static [(&'static str, &'static str)],
+    ) -> Served {
+        let harness = self.harness.clone();
+        self.over(move |inner| {
+            Arc::new(RacesBeforeTheCommit {
+                inner,
+                harness,
+                handle,
+                fields,
+                armed: std::sync::atomic::AtomicBool::new(true),
+            })
+        })
+    }
+}
+
+/// **The events that stage keys on a thing**: one claim of the thing with a write of each
+/// key, the way `InMemoryMemory::fields_past_the_guard` stages them.
+fn staged_fields_events(
+    harness: &jojobot_adapters::testing::log_harness::LogHarness,
+    handle: &str,
+    fields: &[(&str, &str)],
+) -> Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>> {
+    use jojobot_domain::log::RecordId;
+    use jojobot_domain::log::claims::import::live;
+    use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, FieldValue, KeyId};
+    use jojobot_domain::memory::{FactStatus, Provenance, Standing, WriteClass};
+
+    let at = jiff::Timestamp::now();
+    let (home, label, held) = harness.read_claims(|state| {
+        let home = state
+            .resolve(handle)
+            .unwrap_or_else(|| panic!("the thing to stage keys on is there: {handle}"))
+            .clone();
+        let held: Vec<usize> = fields
+            .iter()
+            .map(|(key, _)| {
+                state
+                    .write_positions(&home, &KeyId((*key).to_string()))
+                    .len()
+            })
+            .collect();
+        // The label the next claim of the thing wears, so a case addresses it as it
+        // would one a verb wrote.
+        let label = format!("f{}", state.active_records(&home).len() + 1);
+        (home, label, held)
+    });
+    let record = RecordId(format!("staged-{handle}-{}", at.as_nanosecond()));
+    let mut events = vec![live(
+        ClaimEvent::RecordCreated {
+            record: record.clone(),
+            claim: ClaimBody {
+                label,
+                home: home.clone(),
+                content: "staged past the guard".into(),
+                details: None,
+                provenance: Provenance::Inference,
+                standing: Standing::Open,
+                status: FactStatus::Active,
+                recorded_at: jiff::civil::date(2026, 8, 1),
+                happened_at: None,
+                happened_through: None,
+                stale_after: None,
+                edge: None,
+                derived_from: None,
+                refs: Vec::new(),
+                stands_for: Vec::new(),
+                receipt: None,
+                app: None,
+                inserted_at: Some(at),
+            },
+        },
+        at,
+        None,
+    )];
+    for ((key, value), held) in fields.iter().zip(held) {
+        events.push(live(
+            ClaimEvent::FieldWritten {
                 record: record.clone(),
-                claim: ClaimBody {
-                    label,
-                    home: home.clone(),
-                    content: "staged past the guard".into(),
-                    details: None,
-                    provenance: Provenance::Inference,
-                    standing: Standing::Open,
-                    status: FactStatus::Active,
-                    recorded_at: jiff::civil::date(2026, 8, 1),
-                    happened_at: None,
-                    happened_through: None,
-                    stale_after: None,
-                    edge: None,
-                    derived_from: None,
-                    refs: Vec::new(),
-                    stands_for: Vec::new(),
-                    receipt: None,
-                    app: None,
-                    inserted_at: Some(at),
-                },
+                subject: home.clone(),
+                key: KeyId((*key).to_string()),
+                ordinal: held as u64 + 1,
+                class: WriteClass::Sets,
+                write: FieldValue::Set((*value).to_string()),
+                targets: Vec::new(),
             },
             at,
             None,
-        )];
-        for ((key, value), held) in fields.iter().zip(held) {
-            events.push(live(
-                ClaimEvent::FieldWritten {
-                    record: record.clone(),
-                    subject: home.clone(),
-                    key: KeyId((*key).to_string()),
-                    ordinal: held as u64 + 1,
-                    class: WriteClass::Sets,
-                    write: FieldValue::Set((*value).to_string()),
-                    targets: Vec::new(),
-                },
-                at,
-                None,
-            ));
+        ));
+    }
+    events
+}
+
+/// **A port whose first commit is met by a write of another writer**: the racing write lands
+/// first, then the commit goes through the inner port.
+struct RacesBeforeTheCommit {
+    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+    harness: Arc<jojobot_adapters::testing::log_harness::LogHarness>,
+    handle: &'static str,
+    fields: &'static [(&'static str, &'static str)],
+    armed: std::sync::atomic::AtomicBool,
+}
+
+impl jojobot_domain::log::claims::ClaimsLender for RacesBeforeTheCommit {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.inner.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::WritePort for RacesBeforeTheCommit {
+    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+        self.inner.settle().await
+    }
+
+    fn needs_the_writer(&self) -> bool {
+        self.inner.needs_the_writer()
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+        if self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            let racing = staged_fields_events(&self.harness, self.handle, self.fields);
+            self.harness.submit_events(racing).await;
         }
-        on_a_runtime(self.harness.submit_events(events));
+        self.inner.submit(receipt, ledger, claims, at).await
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<
+        Option<(String, jojobot_domain::app::AppReceipt)>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        self.inner.app_attempt(key)
     }
 }
 

@@ -815,51 +815,6 @@ pub(crate) use fold_behind::FoldBehindMemory;
 pub(crate) mod must_refusing;
 pub(crate) use must_refusing::MustRefusing;
 
-/// **A store whose `racer` gains a ceiling in the instant before a merge
-/// runs** — a second session of the same bot writing between whatever a caller
-/// checked and the merge the check was for. Every read answers as it did
-/// before the ceiling landed, exactly what a checking caller saw.
-pub(crate) struct RacingMemory {
-    pub(crate) inner: Arc<InMemoryMemory>,
-    pub(crate) racer: EntityId,
-    pub(crate) armed: std::sync::atomic::AtomicBool,
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
-impl Memory for RacingMemory {
-    async fn merge(
-        &self,
-        folded: &EntityId,
-        survivor: &EntityId,
-        reason: Option<&str>,
-        date: jiff::civil::Date,
-        caller: &EntityId,
-        session: Option<&str>,
-    ) -> Result<jojobot_domain::memory::Merge, MemoryError> {
-        if self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            self.inner
-                .capture(NewFact {
-                    fields: std::collections::BTreeMap::from([(
-                        jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                        "5".to_string(),
-                    )]),
-                    sets: [jojobot_domain::memory::THOUGHT_CAPACITY.to_string()]
-                        .into_iter()
-                        .collect(),
-                    ..NewFact::about(
-                        self.racer.clone(),
-                        "a second session raises the ceiling",
-                        jiff::civil::date(2026, 10, 6),
-                    )
-                })
-                .await?;
-        }
-        self.inner
-            .merge(folded, survivor, reason, date, caller, session)
-            .await
-    }
-}
-
 /// **A store where the claim is written again right after a caller READS it**
 /// — a second session editing between the read an edit was computed from and
 /// the write that carries it. Every read answers as it did before the write

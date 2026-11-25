@@ -925,24 +925,21 @@ mod tests {
     /// so the refusal cannot be a merge that never runs.
     #[tokio::test]
     async fn a_ceiling_written_between_the_guard_and_the_merge_does_not_reach_the_callers_bot() {
-        use crate::memory::testing::{InMemoryMemory, RacingMemory, SpySearch, ensure, fields_of};
+        use crate::memory::testing::{ensure, fields_of};
 
-        let inner = Arc::new(InMemoryMemory::booted());
+        let (jojobot, world) = crate::harness::handler_staged();
+        // A second session of the bot writes the ceiling in the instant before the merge
+        // commits; the first commit of the racing handler is the merge's.
         let racing = |armed: bool| {
-            Jojobot::new(
-                Arc::new(RacingMemory {
-                    inner: inner.clone(),
-                    racer: EntityId("bot:milhouse".into()),
-                    armed: std::sync::atomic::AtomicBool::new(armed),
-                }),
-                Arc::new(SpySearch::default()),
-                Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-                Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-                Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-                seeded_registry(),
-            )
+            if armed {
+                crate::harness::handler_on(&world.racing_a_write_before_the_next_commit(
+                    "bot:milhouse",
+                    &[(jojobot_domain::memory::THOUGHT_CAPACITY, "5")],
+                ))
+            } else {
+                crate::harness::handler_on(&world)
+            }
         };
-        let jojobot = racing(true);
         let sid = writing_as(&jojobot);
         // The harness caller is bot:otto.
         for handle in ["bot:otto", "bot:milhouse"] {
@@ -966,7 +963,7 @@ mod tests {
         }
 
         let refused = blocked(
-            &merge(&jojobot, &sid, "bot:milhouse")
+            &merge(&racing(true), &sid, "bot:milhouse")
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
