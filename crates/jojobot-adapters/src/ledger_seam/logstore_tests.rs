@@ -1040,7 +1040,7 @@ async fn update_fact_spends_the_id_of_its_call_in_the_batch_of_the_edit() {
         .expect("nothing blocks it");
 
     let scope = a_call("alpha");
-    request::within(
+    Box::pin(request::within(
         scope.clone(),
         request::armed(async {
             writes
@@ -1054,7 +1054,7 @@ async fn update_fact_spends_the_id_of_its_call_in_the_batch_of_the_edit() {
                 )
                 .await
         }),
-    )
+    ))
     .await
     .expect("the edit answers");
 
@@ -1375,26 +1375,26 @@ async fn an_edit_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat()
 
     log.inject(Fault::LostAcknowledgement).await;
     let scope = a_call("alpha");
-    let lost = request::within(
+    let lost = Box::pin(request::within(
         scope.clone(),
         request::armed(async {
             writes
                 .update_fact(&claim.address(), edit("likes pearls"), &caller)
                 .await
         }),
-    )
+    ))
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
 
-    let resent = request::within(
+    let resent = Box::pin(request::within(
         a_call("alpha"),
         request::armed(async {
             writes
                 .update_fact(&claim.address(), edit("likes pearls"), &caller)
                 .await
         }),
-    )
+    ))
     .await;
     assert!(
         matches!(resent, Err(MemoryError::Conflict)),
@@ -2574,11 +2574,10 @@ impl jojobot_domain::log::claims::WritePort for GivesWay {
 /// settle, decision and append in the writer's queue, so both decide over the State that
 /// holds no holder and both land, and the later one takes the seat from the first.
 ///
-/// IGNORED until the serialisation ruling lands: it fails today, which is the point of
-/// it, and a failing case would turn this branch red. Run it with `--ignored`; the line
-/// that builds the ruling's fix takes the attribute off.
+/// The handle runs its verbs in the queue of a writer. Without that runner this case
+/// fails: both claims land, with one label, and the later one takes the seat from the
+/// first (watched red at 824fe4b02, before the runner existed).
 #[tokio::test]
-#[ignore = "red until the serialisation of Writes on the log path is ruled and built"]
 async fn two_claims_of_one_role_made_at_once_are_decided_one_after_the_other() {
     use jojobot_domain::clock::Clock;
     use jojobot_domain::log::claims::Writes;
@@ -2588,7 +2587,8 @@ async fn two_claims_of_one_role_made_at_once_are_decided_one_after_the_other() {
         Arc::new(GivesWay(crate::ledger_seam::SeamPort(seam.clone()))),
         Clock::Real,
     )
-    .with_lease_home(home);
+    .with_lease_home(home)
+    .serialised_by(crate::writer::Writer::default().serial());
     // Both claims carry the moment of now, so the first one's lease is live when the
     // second is decided.
     let now = jiff::Timestamp::now().to_string();
@@ -2606,4 +2606,60 @@ async fn two_claims_of_one_role_made_at_once_are_decided_one_after_the_other() {
         landed, 1,
         "the second claim sees the first and is refused: alpha {alpha:?}, beta {beta:?}"
     );
+}
+
+/// **A verb run in the writer's queue still carries the call's id**: the queue restores
+/// the task-local request of the caller in the work, so the receipt is spent in the
+/// batch of the write, and a second call under the same id is a conflict.
+#[tokio::test]
+async fn a_verb_run_in_the_writers_queue_spends_the_id_of_its_call() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+    use jojobot_domain::request;
+
+    let (_plain, seam, log, homer) = writes_with_a_bot_and_homer().await;
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    )
+    .serialised_by(crate::writer::Writer::default().serial());
+    let day = jiff::civil::date(2026, 11, 1);
+
+    let scope = a_call("alpha");
+    request::within(
+        scope.clone(),
+        request::armed(async {
+            writes
+                .capture(NewFact::about(homer.clone(), "likes donuts", day))
+                .await
+        }),
+    )
+    .await
+    .expect("the capture answers")
+    .written()
+    .expect("nothing blocks it");
+
+    assert!(
+        scope.was_spent(),
+        "the call's id is spent through the queue"
+    );
+    assert!(
+        landed_under_alpha(&seam).is_some(),
+        "the ledger holds the id"
+    );
+    let again = request::within(
+        a_call("alpha"),
+        request::armed(async {
+            writes
+                .capture(NewFact::about(homer.clone(), "likes pearls", day))
+                .await
+        }),
+    )
+    .await;
+    assert!(
+        matches!(again, Err(MemoryError::Conflict)),
+        "a second capture under a spent id is a conflict: {again:?}"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 4, "the refused capture appended nothing");
 }

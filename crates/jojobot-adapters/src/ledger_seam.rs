@@ -37,7 +37,7 @@ use crate::writer::{Writer, sql};
 mod write_port;
 
 #[allow(unused_imports)]
-pub(crate) use write_port::SeamPort;
+pub(crate) use write_port::{SeamPort, WriterPort};
 
 #[cfg(test)]
 mod claims_tests;

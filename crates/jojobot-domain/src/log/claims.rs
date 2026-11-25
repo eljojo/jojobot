@@ -1979,7 +1979,7 @@ mod reads_handle;
 mod writes_handle;
 mod writes_port;
 pub use reads_handle::{LeaseGate, ReadGate, Reads};
-pub use writes_handle::Writes;
+pub use writes_handle::{Serial, Writes};
 pub use writes_port::WritePort;
 mod rules;
 pub mod supplied;

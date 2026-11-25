@@ -61,3 +61,40 @@ impl WritePort for SeamPort {
             .map_err(memory_error)
     }
 }
+
+/// **The port over a writer's ledgers, found at the call.** The writer opens its seam on
+/// its first job, so a handle built at assembly cannot hold the seam; this holds the
+/// writer and looks the seam up each time. A write that finds none fails and never falls
+/// back to the old tables.
+pub(crate) struct WriterPort(pub(crate) crate::writer::Writer);
+
+impl WriterPort {
+    fn seam(&self) -> Result<SeamPort, MemoryError> {
+        self.0.seam().map(SeamPort).ok_or_else(|| {
+            MemoryError::Store("the event log is not open on this writer".to_string())
+        })
+    }
+}
+
+impl ClaimsLender for WriterPort {
+    fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
+        self.0.seam().is_some_and(|seam| seam.lend(read))
+    }
+}
+
+#[async_trait]
+impl WritePort for WriterPort {
+    async fn settle(&self) -> Result<(), MemoryError> {
+        self.seam()?.settle().await
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(Reservation, String)>,
+        ledger: Vec<LedgerEvent>,
+        claims: Vec<Event<ClaimEvent>>,
+        at: Timestamp,
+    ) -> Result<(), MemoryError> {
+        self.seam()?.submit(receipt, ledger, claims, at).await
+    }
+}

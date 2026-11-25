@@ -65,7 +65,21 @@ struct LogPath {
     /// Where a key for a new thing comes from. A value, so a case can supply a draw
     /// that collides and watch the retry.
     draw: Arc<dyn Fn() -> String + Send + Sync>,
+    /// Where a log-path verb is run, so that its settle, its decision and its append are
+    /// one step of the writer and a second verb sees the first.
+    serial: Option<Serial>,
 }
+
+/// **What enters the writer's queue with an owned piece of work**: it runs the work in
+/// the one writer, which serialises every write, and answers when the work is done.
+/// The store's writer builds it; a case builds one over a queue of its own.
+pub type Serial = Arc<
+    dyn Fn(
+            std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+        + Send
+        + Sync,
+>;
 
 /// The length of a key drawn for a new thing.
 const KEY_LEN: usize = 6;
@@ -81,6 +95,7 @@ impl LogPath {
             must_reporter: None,
             lease_home: None,
             draw: Arc::new(|| crate::handle::draw(KEY_LEN)),
+            serial: None,
         }
     }
 
@@ -370,6 +385,43 @@ impl Writes {
         self
     }
 
+    /// **Run every verb of the log path in `serial`**, the writer's queue, with an owned
+    /// copy of its call. A handle with none runs a verb in the task that called it.
+    pub fn serialised_by(mut self, serial: Serial) -> Writes {
+        if let Some(log) = &mut self.log {
+            log.serial = Some(serial);
+        }
+        self
+    }
+
+    /// Whether a verb of the log path enters the writer's queue.
+    fn runs_serially(&self) -> bool {
+        self.log.as_ref().is_some_and(|log| log.serial.is_some())
+    }
+
+    /// **The one place a log-path verb enters the writer's queue**, with the call it owns.
+    /// The queue captures the task-local context of the caller (the request, the job)
+    /// and restores it in the work, and a verb already inside the queue runs in place.
+    async fn serially<T: Send + 'static>(
+        &self,
+        work: impl std::future::Future<Output = T> + Send + 'static,
+    ) -> T {
+        let Some(serial) = self.log.as_ref().and_then(|log| log.serial.clone()) else {
+            return work.await;
+        };
+        let slot = Arc::new(std::sync::Mutex::new(None));
+        let put = Arc::clone(&slot);
+        serial(Box::pin(async move {
+            let answer = work.await;
+            *put.lock().expect("the answer slot") = Some(answer);
+        }))
+        .await;
+        slot.lock()
+            .expect("the answer slot")
+            .take()
+            .expect("the writer ran the work it was given")
+    }
+
     fn memory(&self) -> Result<&Arc<dyn Memory>, MemoryError> {
         self.submit.as_ref().ok_or_else(|| {
             MemoryError::Store(
@@ -381,10 +433,22 @@ impl Writes {
 
     // ── entities ──────────────────────────────────────────────────────────
 
+    /// **add_entity, entered through the writer's queue when the handle holds one**; the body is
+    /// [`Self::add_entity_in`].
+    pub async fn add_entity(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
+        if self.runs_serially() {
+            let me = self.clone();
+            return self
+                .serially(Box::pin(async move { me.add_entity_in(new).await }))
+                .await;
+        }
+        Box::pin(self.add_entity_in(new)).await
+    }
+
     /// **A creation decided over the claims State and committed as one append.** The
     /// key is drawn free in the State; a name the guard blocks answers the block and
     /// appends nothing.
-    pub async fn add_entity(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
+    async fn add_entity_in(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
         let Some(log) = &self.log else {
             return self.memory()?.add_entity(new).await;
         };
@@ -417,7 +481,25 @@ impl Writes {
         self.memory()?.add_entity_with_first_claim(new, first).await
     }
 
+    /// **update_entity, entered through the writer's queue when the handle holds one**; the body is
+    /// [`Self::update_entity_in`].
     pub async fn update_entity(
+        &self,
+        handle: &EntityId,
+        patch: EntityPatch,
+    ) -> Result<Guarded<Entity>, MemoryError> {
+        if self.runs_serially() {
+            let (me, handle) = (self.clone(), handle.clone());
+            return self
+                .serially(Box::pin(async move {
+                    me.update_entity_in(&handle, patch).await
+                }))
+                .await;
+        }
+        Box::pin(self.update_entity_in(handle, patch)).await
+    }
+
+    async fn update_entity_in(
         &self,
         handle: &EntityId,
         patch: EntityPatch,
@@ -466,7 +548,37 @@ impl Writes {
             .await
     }
 
+    /// **rename_entity, entered through the writer's queue when the handle holds one**; the body is
+    /// [`Self::rename_entity_in`].
     pub async fn rename_entity(
+        &self,
+        from: &EntityId,
+        to: &EntityId,
+        parent: Option<EntityId>,
+        date: Date,
+        resemblance: memory::Override<'_>,
+        session: Option<&str>,
+    ) -> Result<Guarded<Entity>, MemoryError> {
+        if self.runs_serially() {
+            let (me, from, to) = (self.clone(), from.clone(), to.clone());
+            let token = resemblance.token.map(str::to_string);
+            let reason = resemblance.reason.map(str::to_string);
+            let session = session.map(str::to_string);
+            return self
+                .serially(Box::pin(async move {
+                    let resemblance = memory::Override {
+                        token: token.as_deref(),
+                        reason: reason.as_deref(),
+                    };
+                    me.rename_entity_in(&from, &to, parent, date, resemblance, session.as_deref())
+                        .await
+                }))
+                .await;
+        }
+        Box::pin(self.rename_entity_in(from, to, parent, date, resemblance, session)).await
+    }
+
+    async fn rename_entity_in(
         &self,
         from: &EntityId,
         to: &EntityId,
@@ -521,7 +633,27 @@ impl Writes {
             .map_err(EntityRefusal::error)
     }
 
+    /// **archive_entity, entered through the writer's queue when the handle holds one**; the body is
+    /// [`Self::archive_entity_in`].
     pub async fn archive_entity(
+        &self,
+        id: &EntityId,
+        reason: &str,
+        session: Option<&str>,
+    ) -> Result<Entity, MemoryError> {
+        if self.runs_serially() {
+            let (me, id, reason) = (self.clone(), id.clone(), reason.to_string());
+            let session = session.map(str::to_string);
+            return self
+                .serially(
+                    async move { me.archive_entity_in(&id, &reason, session.as_deref()).await },
+                )
+                .await;
+        }
+        Box::pin(self.archive_entity_in(id, reason, session)).await
+    }
+
+    async fn archive_entity_in(
         &self,
         id: &EntityId,
         reason: &str,
@@ -558,7 +690,28 @@ impl Writes {
         Ok(archived)
     }
 
+    /// **restore_entity, entered through the writer's queue when the handle holds one**; the body is
+    /// [`Self::restore_entity_in`].
     pub async fn restore_entity(
+        &self,
+        id: &EntityId,
+        history: Option<&memory::restore_history::RestoreHistory>,
+        session: Option<&str>,
+    ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
+        if self.runs_serially() {
+            let (me, id, history) = (self.clone(), id.clone(), history.cloned());
+            let session = session.map(str::to_string);
+            return self
+                .serially(Box::pin(async move {
+                    me.restore_entity_in(&id, history.as_ref(), session.as_deref())
+                        .await
+                }))
+                .await;
+        }
+        Box::pin(self.restore_entity_in(id, history, session)).await
+    }
+
+    async fn restore_entity_in(
         &self,
         id: &EntityId,
         history: Option<&memory::restore_history::RestoreHistory>,
@@ -601,12 +754,49 @@ impl Writes {
         Ok((entity, was, None))
     }
 
+    /// **merge, entered through the writer's queue when the handle holds one**; the body is
+    /// [`Self::merge_in`].
+    pub async fn merge(
+        &self,
+        folded: &EntityId,
+        survivor: &EntityId,
+        reason: Option<&str>,
+        date: Date,
+        caller: &EntityId,
+        session: Option<&str>,
+    ) -> Result<Merge, MemoryError> {
+        if self.runs_serially() {
+            let (me, folded, survivor, caller) = (
+                self.clone(),
+                folded.clone(),
+                survivor.clone(),
+                caller.clone(),
+            );
+            let reason = reason.map(str::to_string);
+            let session = session.map(str::to_string);
+            return self
+                .serially(Box::pin(async move {
+                    me.merge_in(
+                        &folded,
+                        &survivor,
+                        reason.as_deref(),
+                        date,
+                        &caller,
+                        session.as_deref(),
+                    )
+                    .await
+                }))
+                .await;
+        }
+        Box::pin(self.merge_in(folded, survivor, reason, date, caller, session)).await
+    }
+
     /// **A merge decided over the claims State and committed as one append through
     /// the log port.** The account of the fold, the places of what it moves and the
     /// event that says who was folded into whom are one batch. The receipt names what
     /// the State holds after the commit: the survivor, the account and how many claims
     /// the survivor serves from the duplicate.
-    pub async fn merge(
+    async fn merge_in(
         &self,
         folded: &EntityId,
         survivor: &EntityId,
@@ -719,10 +909,30 @@ impl Writes {
         })
     }
 
+    /// **set_prose, entered through the writer's queue when the handle holds one**; the body is
+    /// [`Self::set_prose_in`].
+    pub async fn set_prose(
+        &self,
+        entity: &EntityId,
+        prose: &str,
+        session: Option<&str>,
+    ) -> Result<String, MemoryError> {
+        if self.runs_serially() {
+            let (me, entity, prose) = (self.clone(), entity.clone(), prose.to_string());
+            let session = session.map(str::to_string);
+            return self
+                .serially(Box::pin(async move {
+                    me.set_prose_in(&entity, &prose, session.as_deref()).await
+                }))
+                .await;
+        }
+        Box::pin(self.set_prose_in(entity, prose, session)).await
+    }
+
     /// **A page replaced, decided over the claims State and committed as one append
     /// through the log port.** The first verb of the body move: it reaches no `Memory`
     /// port when the handle holds a log.
-    pub async fn set_prose(
+    async fn set_prose_in(
         &self,
         entity: &EntityId,
         prose: &str,
@@ -774,10 +984,22 @@ impl Writes {
 
     // ── claims ────────────────────────────────────────────────────────────
 
+    /// **capture, entered through the writer's queue when the handle holds one**; the body is
+    /// [`Self::capture_in`].
+    pub async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
+        if self.runs_serially() {
+            let me = self.clone();
+            return self
+                .serially(Box::pin(async move { me.capture_in(fact).await }))
+                .await;
+        }
+        Box::pin(self.capture_in(fact)).await
+    }
+
     /// **A claim captured, decided over the claims State and committed as one append
     /// through the log port.** A call that carries no job is decided under the job of
     /// its claim.
-    pub async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
+    async fn capture_in(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
         let Some(log) = &self.log else {
             return self.memory()?.capture(fact).await;
         };
@@ -845,11 +1067,29 @@ impl Writes {
         .await
     }
 
+    /// **capture_many, entered through the writer's queue when the handle holds one**; the body is
+    /// [`Self::capture_many_in`].
+    pub async fn capture_many(
+        &self,
+        facts: Vec<NewFact>,
+        continuation_of: std::collections::BTreeMap<usize, usize>,
+    ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
+        if self.runs_serially() {
+            let me = self.clone();
+            return self
+                .serially(Box::pin(async move {
+                    me.capture_many_in(facts, continuation_of).await
+                }))
+                .await;
+        }
+        Box::pin(self.capture_many_in(facts, continuation_of)).await
+    }
+
     /// **A group of claims captured in one append.** Each is decided over the State
     /// with the events of the claims before it applied, so a continuation finds its
     /// heading and a size rule sees the claims already staged; a refusal or a block of
     /// any one commits none.
-    pub async fn capture_many(
+    async fn capture_many_in(
         &self,
         facts: Vec<NewFact>,
         continuation_of: std::collections::BTreeMap<usize, usize>,
@@ -937,6 +1177,25 @@ impl Writes {
         self.memory()?.capture_companion(claim).await
     }
 
+    /// **update_fact, entered through the writer's queue when the handle holds one**; the body is
+    /// [`Self::update_fact_in`].
+    pub async fn update_fact(
+        &self,
+        address: &FactAddress,
+        patch: FactPatch,
+        caller: &EntityId,
+    ) -> Result<Guarded<Fact>, MemoryError> {
+        if self.runs_serially() {
+            let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
+            return self
+                .serially(Box::pin(async move {
+                    me.update_fact_in(&address, patch, &caller).await
+                }))
+                .await;
+        }
+        Box::pin(self.update_fact_in(address, patch, caller)).await
+    }
+
     /// **A claim edited, decided over the claims State and committed as one append
     /// through the log port.** The bot each run belongs to is asked of the run lookup
     /// the handle holds, and what the rules of the declared types found besides a
@@ -945,7 +1204,7 @@ impl Writes {
     /// **A role's lease** is read from the State, which lays the last renewal over the
     /// claim; a renewal that appends nothing is kept in the heartbeat home in place, and
     /// a write that landed and moved a lease tells the home afterwards ([`after_append`]).
-    pub async fn update_fact(
+    async fn update_fact_in(
         &self,
         address: &FactAddress,
         patch: FactPatch,
@@ -1040,11 +1299,41 @@ impl Writes {
             .await
     }
 
+    /// **retract, entered through the writer's queue when the handle holds one**; the body is
+    /// [`Self::retract_in`].
+    pub async fn retract(
+        &self,
+        address: &FactAddress,
+        reason: Option<&str>,
+        date: Date,
+        caller: &EntityId,
+        session: Option<&str>,
+    ) -> Result<Retraction, MemoryError> {
+        if self.runs_serially() {
+            let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
+            let reason = reason.map(str::to_string);
+            let session = session.map(str::to_string);
+            return self
+                .serially(Box::pin(async move {
+                    me.retract_in(
+                        &address,
+                        reason.as_deref(),
+                        date,
+                        &caller,
+                        session.as_deref(),
+                    )
+                    .await
+                }))
+                .await;
+        }
+        Box::pin(self.retract_in(address, reason, date, caller, session)).await
+    }
+
     /// **A retraction**: the claim archived and a dated account written beside it, as
     /// one append through the log port.
     // TEMPORARY(9.3.6): a retraction of a role's claim still goes to the `Memory` port,
     // as an edit of one does.
-    pub async fn retract(
+    async fn retract_in(
         &self,
         address: &FactAddress,
         reason: Option<&str>,
@@ -1069,10 +1358,42 @@ impl Writes {
         }
     }
 
+    /// **retract_with_claim, entered through the writer's queue when the handle holds one**; the body is
+    /// [`Self::retract_with_claim_in`].
+    pub async fn retract_with_claim(
+        &self,
+        address: &FactAddress,
+        reason: Option<&str>,
+        date: Date,
+        caller: &EntityId,
+        session: Option<&str>,
+        claim: NewFact,
+    ) -> Result<Guarded<(Retraction, Fact)>, MemoryError> {
+        if self.runs_serially() {
+            let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
+            let reason = reason.map(str::to_string);
+            let session = session.map(str::to_string);
+            return self
+                .serially(Box::pin(async move {
+                    me.retract_with_claim_in(
+                        &address,
+                        reason.as_deref(),
+                        date,
+                        &caller,
+                        session.as_deref(),
+                        claim,
+                    )
+                    .await
+                }))
+                .await;
+        }
+        Box::pin(self.retract_with_claim_in(address, reason, date, caller, session, claim)).await
+    }
+
     /// **The retraction and its companion claim as one append.** A refusal or a block
     /// of the claim returns before the commit, so the retraction is never stored
     /// without it.
-    pub async fn retract_with_claim(
+    async fn retract_with_claim_in(
         &self,
         address: &FactAddress,
         reason: Option<&str>,

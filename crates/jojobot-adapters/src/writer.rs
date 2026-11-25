@@ -197,6 +197,24 @@ impl Writer {
         self.0.seam.get().cloned()
     }
 
+    /// **What a handle over the log runs its verbs in**: each verb enters this writer's
+    /// queue with an owned copy of its call, so its settle, its decision and its append
+    /// are one step of the one writer and a second verb sees the first. The queue carries
+    /// the task-local context of the caller (the request, the job) into the work.
+    pub fn serial(&self) -> jojobot_domain::log::claims::Serial {
+        let writer = self.clone();
+        Arc::new(move |work| {
+            let writer = writer.clone();
+            Box::pin(async move { writer.run(work).await })
+        })
+    }
+
+    /// **The port a handle over the log commits through**: this writer's ledgers, found
+    /// at the call because they open on the writer's first job.
+    pub fn write_port(&self) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        Arc::new(crate::ledger_seam::WriterPort(self.clone()))
+    }
+
     /// **The claims State the ledgers hold, lent to a reader**, once they are open.
     /// A store that serves through this writer lends no State of its own.
     ///
