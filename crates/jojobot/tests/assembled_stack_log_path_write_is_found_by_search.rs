@@ -21,7 +21,7 @@ use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Writes;
 use jojobot_domain::memory::search::{Hit, SearchQuery};
-use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::memory::{EntityId, FactPatch, NewEntity, NewFact};
 
 /// The handles of the things a text search finds.
 async fn found(
@@ -44,6 +44,23 @@ async fn found(
 /// passes): watched RED on `em-935-step6-r4`'s stack with the index filled first, the
 /// control found and the log-path write not. The line that builds the hook takes the
 /// attribute off.
+/// The words of the claims a text search finds.
+async fn claims_found(
+    search: &Arc<dyn jojobot_domain::memory::search::Search>,
+    text: &str,
+) -> Vec<String> {
+    search
+        .search(&SearchQuery::text(text))
+        .await
+        .expect("search answers")
+        .into_iter()
+        .filter_map(|hit| match hit {
+            Hit::Fact { fact, .. } => Some(fact.content.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn a_write_through_the_log_path_handle_is_found_by_search_as_a_write_through_the_port_is() {
     let path = jojobot_adapters::testing::scratch_path("jojobot-assembled-log-path-search");
@@ -122,6 +139,52 @@ async fn a_write_through_the_log_path_handle_is_found_by_search_as_a_write_throu
             .await
             .contains(&"thing:sigma".to_string()),
         "search finds what the handle over the log wrote"
+    );
+
+    // **A claim captured through the handle, and the same claim edited through it, are
+    // found by what they say now**: the index reads the thing again after each, so the old
+    // words stop answering and the new ones start.
+    let sigma = EntityId("thing:sigma".into());
+    let claim = writes
+        .capture(NewFact::about(
+            sigma.clone(),
+            "Sigma keeps marmalade",
+            jiff::civil::date(2026, 11, 25),
+        ))
+        .await
+        .expect("the claim is captured")
+        .written()
+        .expect("nothing blocks it");
+    assert!(
+        claims_found(&wired.search, "marmalade")
+            .await
+            .contains(&"Sigma keeps marmalade".to_string()),
+        "search finds the claim the handle captured"
+    );
+    writes
+        .update_fact(
+            &claim.address(),
+            FactPatch {
+                content: Some("Sigma keeps quince".into()),
+                ..Default::default()
+            },
+            &EntityId("bot:gamma".into()),
+        )
+        .await
+        .expect("the claim is edited")
+        .written()
+        .expect("nothing blocks it");
+    assert!(
+        claims_found(&wired.search, "quince")
+            .await
+            .contains(&"Sigma keeps quince".to_string()),
+        "search finds the claim as the handle edited it"
+    );
+    assert!(
+        !claims_found(&wired.search, "marmalade")
+            .await
+            .contains(&"Sigma keeps marmalade".to_string()),
+        "the words the edit replaced no longer answer"
     );
     server.stop().await;
 }
