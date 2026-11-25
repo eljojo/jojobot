@@ -185,7 +185,41 @@ pub fn carried_seats_status(in_force: &[Fact], seats: usize) -> Option<CarriedSe
 #[cfg(test)]
 mod unfiled_tests {
     use super::*;
-    use crate::memory::testing::{InMemoryMemory, contract::rules_index_records};
+    use crate::memory::{FactId, FactStatus, Provenance, Standing};
+
+    /// One claim on the fixture bot, as a read of it serves the claim.
+    fn record(id: &str, words: &str, fields: &[(&str, &str)], sets: &[&str]) -> Fact {
+        let bot = EntityId("bot:smithers".into());
+        Fact {
+            app_stamp: None,
+            written_by_another: false,
+            sets: sets.iter().map(|key| key.to_string()).collect(),
+            reaching: Default::default(),
+            field_links: Default::default(),
+            id: FactId(id.into()),
+            home: bot.clone(),
+            subject: bot,
+            content: words.into(),
+            details: None,
+            provenance: Provenance::Inference,
+            standing: Standing::Open,
+            status: FactStatus::Active,
+            recorded_at: jiff::civil::date(2026, 7, 1),
+            happened_at: None,
+            happened_through: None,
+            edge: None,
+            fields: fields
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+            refs: Vec::new(),
+            derived_from: None,
+            stands_for: Vec::new(),
+            inserted_at: None,
+            stale_after: None,
+            receipt: None,
+        }
+    }
 
     fn filed(rule: &Fact, purpose: Option<&str>) -> Fact {
         let mut rule = rule.clone();
@@ -197,16 +231,37 @@ mod unfiled_tests {
     }
 
     /// The fixture bot holds two rules, one starred, and three bookkeeping records.
-    async fn the_rules_in_force() -> (Vec<Fact>, Vec<Fact>) {
-        let records = rules_index_records(&InMemoryMemory::booted()).await;
+    fn the_rules_in_force() -> (Vec<Fact>, Vec<Fact>) {
+        let records = vec![
+            record("f1", "A carried rule", &[("starred", "true")], &[]),
+            record("f2", "An unseated rule", &[], &[]),
+            record(
+                "f3",
+                "Reviewed @bot:smithers.",
+                &[("review_mark", "true")],
+                &[],
+            ),
+            record(
+                "f4",
+                "What this bot is working on now",
+                &[("working_on", "work:delta")],
+                &["working_on"],
+            ),
+            record(
+                "f5",
+                "Set example_mode on @bot:smithers.",
+                &[("example_mode", "on")],
+                &["example_mode"],
+            ),
+        ];
         let rules = crate::memory::rules_in_force(&records);
         assert_eq!((records.len(), rules.len()), (5, 2));
         (records, rules)
     }
 
-    #[tokio::test]
-    async fn the_count_is_the_rules_in_force_that_name_no_purpose() {
-        let (_, rules) = the_rules_in_force().await;
+    #[test]
+    fn the_count_is_the_rules_in_force_that_name_no_purpose() {
+        let (_, rules) = the_rules_in_force();
         let seated = rules.iter().find(|rule| is_starred(rule)).unwrap();
         let unseated = rules.iter().find(|rule| !is_starred(rule)).unwrap();
         assert_eq!(unfiled_rules(&[]), 0);
@@ -224,9 +279,9 @@ mod unfiled_tests {
     }
 
     /// The fixture's bookkeeping records name no purpose either, and are not counted.
-    #[tokio::test]
-    async fn a_bookkeeping_record_is_not_counted() {
-        let (records, rules) = the_rules_in_force().await;
+    #[test]
+    fn a_bookkeeping_record_is_not_counted() {
+        let (records, rules) = the_rules_in_force();
         assert!(records.iter().all(is_unfiled));
         assert_eq!(unfiled_rules(&rules), 2);
     }

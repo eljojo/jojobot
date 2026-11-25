@@ -67,25 +67,3 @@ fn a_claim_on_a_bot_is_its_thought_or_its_rule_or_neither() {
         );
     }
 }
-
-/// **A capture returns the flag it computed**, in the fake, through the
-/// contract case the real store runs too.
-#[tokio::test]
-async fn a_capture_returns_whose_claim_it_wrote() {
-    let store = crate::memory::testing::InMemoryMemory::booted();
-    crate::memory::testing::contract::a_bot_renamed_twice_still_reads_its_own_thought_as_its_own(
-        &store,
-    )
-    .await;
-}
-
-/// **A foreign thought keeps its author through a chain of merges**, in the
-/// fake, through the contract case the real store runs too.
-#[tokio::test]
-async fn a_nested_merge_keeps_a_foreign_thoughts_author() {
-    let store = crate::memory::testing::InMemoryMemory::booted();
-    crate::memory::testing::contract::a_nested_merge_keeps_a_foreign_thoughts_author_when_the_cap_is_judged(
-        &store,
-    )
-    .await;
-}

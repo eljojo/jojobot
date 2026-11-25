@@ -3,50 +3,53 @@
 //! the verbs above refuse it, is a rewrite like any other key: only the session
 //! that wrote the words rewrites them.
 
-use crate::memory::testing::InMemoryMemory;
 use crate::memory::{
-    EntityId, EntityKind, FactPatch, Memory, MemoryError, NewEntity, NewFact, Provenance,
+    EntityId, Fact, FactId, FactPatch, FactStatus, MemoryError, Provenance, Standing,
     settle_rewrite,
 };
 
-/// A testimony section of a document, written by session `a`.
-async fn a_testimony_section() -> (InMemoryMemory, crate::memory::Fact) {
-    a_testimony_section_with(";;\\n\\n;").await
+/// A testimony section of a document, written by session `a`: the claim the gate reads.
+fn a_testimony_section() -> Fact {
+    a_testimony_section_with(";;\\n\\n;")
 }
 
-/// A testimony section whose edges are `edges`, written by session `a`.
-async fn a_testimony_section_with(edges: &str) -> (InMemoryMemory, crate::memory::Fact) {
-    let store = InMemoryMemory::booted();
+/// A testimony section whose edges are `edges`.
+fn a_testimony_section_with(edges: &str) -> Fact {
     let document = EntityId("document:homer".into());
-    store
-        .add_entity(NewEntity::new(
-            document.clone(),
-            "Fryer manual",
-            "user-named",
-        ))
-        .await
-        .expect("the document is made");
-    let written = store
-        .capture(NewFact {
-            provenance: Provenance::Testimony,
-            session: Some("a".into()),
-            fields: [("edges".to_string(), edges.to_string())].into(),
-            ..NewFact::about(document, "## Opening", jiff::civil::date(2026, 10, 21))
-        })
-        .await
-        .expect("the section is written")
-        .written()
-        .expect("nothing blocks it");
-    assert_eq!(written.home.kind(), Some(EntityKind::DOCUMENT));
-    (store, written)
+    Fact {
+        app_stamp: None,
+        written_by_another: false,
+        sets: ["edges".to_string()].into_iter().collect(),
+        reaching: Default::default(),
+        field_links: Default::default(),
+        id: FactId("f1".into()),
+        home: document.clone(),
+        subject: document,
+        content: "## Opening".into(),
+        details: None,
+        provenance: Provenance::Testimony,
+        standing: Standing::Settled,
+        status: FactStatus::Active,
+        recorded_at: jiff::civil::date(2026, 10, 21),
+        happened_at: None,
+        happened_through: None,
+        edge: None,
+        fields: [("edges".to_string(), edges.to_string())].into(),
+        refs: Vec::new(),
+        derived_from: None,
+        stands_for: Vec::new(),
+        inserted_at: None,
+        stale_after: None,
+        receipt: None,
+    }
 }
 
 /// **Another session's `edges` on a testimony section is a rewrite, and refused;
 /// the section's own session may.** The pair is the same patch from session `a`,
 /// which wrote the section, and a patch from `b` that changes nothing in it.
-#[tokio::test]
-async fn another_sessions_edges_on_a_testimony_section_are_a_rewrite() {
-    let (_store, section) = a_testimony_section().await;
+#[test]
+fn another_sessions_edges_on_a_testimony_section_are_a_rewrite() {
+    let section = a_testimony_section();
     let patch_from = |session: &str| FactPatch {
         fields: [("edges".to_string(), ";;\\n\\n\\u{49};".to_string())].into(),
         session: Some(session.into()),
@@ -78,9 +81,9 @@ async fn another_sessions_edges_on_a_testimony_section_are_a_rewrite() {
 /// moves no word and passes the gate; a lead that holds a character, and a change
 /// to the tail, are rewrites like any other key. The first is what a put or a move
 /// writes to join a heading to the section before it.
-#[tokio::test]
-async fn another_sessions_blank_lead_on_a_testimony_section_is_a_seam_and_passes() {
-    let (_store, section) = a_testimony_section().await;
+#[test]
+fn another_sessions_blank_lead_on_a_testimony_section_is_a_seam_and_passes() {
+    let section = a_testimony_section();
     let settled = |edges: &str| {
         settle_rewrite(
             &section.address(),
@@ -118,10 +121,10 @@ async fn another_sessions_blank_lead_on_a_testimony_section_is_a_seam_and_passes
 /// lead with line feeds takes that letter away: a rewrite, though the sent lead is
 /// blank. The pair is the same patch on a section whose held lead is blank, which
 /// passes.
-#[tokio::test]
-async fn another_sessions_patch_over_a_lead_that_holds_a_character_is_a_rewrite() {
-    let patched = |held: &'static str| async move {
-        let (_store, section) = a_testimony_section_with(held).await;
+#[test]
+fn another_sessions_patch_over_a_lead_that_holds_a_character_is_a_rewrite() {
+    let patched = |held: &'static str| {
+        let section = a_testimony_section_with(held);
         settle_rewrite(
             &section.address(),
             &section,
@@ -134,12 +137,10 @@ async fn another_sessions_patch_over_a_lead_that_holds_a_character_is_a_rewrite(
             &[],
         )
     };
-    patched(";;\\n\\n;")
-        .await
-        .expect("a held lead of nothing is the seam");
+    patched(";;\\n\\n;").expect("a held lead of nothing is the seam");
     assert!(
         matches!(
-            patched("\\u{49};;\\n\\n;").await,
+            patched("\\u{49};;\\n\\n;"),
             Err(MemoryError::TestimonyRewritten { .. })
         ),
         "a held lead with a letter in it is rewritten by a blank one"
