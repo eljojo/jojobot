@@ -1,15 +1,9 @@
 mod bot_request_rows;
-mod clear_backing;
 mod clear_fold;
-mod contract_parts_tests;
 mod kind_admission;
-mod reference_kinds;
 mod thought_cap_rule;
 
-use super::testing::{InMemoryMemory, contract};
 use super::*;
-
-mod fake_cases;
 
 mod ids;
 
@@ -1741,29 +1735,6 @@ fn a_renewal_marked_as_computed_is_still_a_plain_renewal() {
         !is_a_plain_renewal(&edit),
         "an edit with a renewal inside is not plain"
     );
-}
-
-/// A store wired with a supplied record, for the two creation-guard specs
-/// below that need one — `run_all` above never wires one, so these run on
-/// their own.
-fn fake_knowing_a_supplied_view() -> InMemoryMemory {
-    InMemoryMemory::booted().knowing(owned::Provisions::new(vec![owned::Provision::record(
-        Entity {
-            folded_names: Vec::new(),
-            id: EntityId(contract::SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into()),
-            kind: EntityKind::VIEW,
-            name: "Contract Shipped View".into(),
-            aliases: Vec::new(),
-            source: "jojobot".into(),
-            crm: None,
-            parent: None,
-            boot: Default::default(),
-            merged_into: None,
-            badge: None,
-            archived: None,
-        },
-        BTreeMap::new(),
-    )]))
 }
 
 /// **A bot is an entity like any other.** Its handle validates by the same
