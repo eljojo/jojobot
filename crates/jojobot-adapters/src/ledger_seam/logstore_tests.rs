@@ -2592,6 +2592,13 @@ impl jojobot_domain::log::claims::WritePort for GivesWay {
         tokio::task::yield_now().await;
         self.0.submit(receipt, ledger, claims, at).await
     }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
+        self.0.app_attempt(key)
+    }
 }
 
 /// **Two claims of one role made at once are decided one after the other**, so the

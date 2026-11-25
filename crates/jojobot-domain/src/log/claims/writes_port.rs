@@ -43,4 +43,12 @@ pub trait WritePort: ClaimsLender {
         claims: Vec<Event<ClaimEvent>>,
         at: Timestamp,
     ) -> Result<(), MemoryError>;
+
+    /// **What an app's attempt was spent on**, when it was: the digest of the body it
+    /// landed with and the receipt of what it wrote. A receipt the ledger holds and
+    /// cannot be read is the store's, not a miss.
+    fn app_attempt(
+        &self,
+        key: &crate::request::events::AppKey,
+    ) -> Result<Option<(String, crate::app::AppReceipt)>, MemoryError>;
 }

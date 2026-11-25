@@ -64,6 +64,8 @@ mod kind_set_tests;
 mod two_families_tests;
 
 #[cfg(test)]
+mod app_event_tests;
+#[cfg(test)]
 mod entity_receipt_tests;
 #[cfg(test)]
 mod logstore_tests;

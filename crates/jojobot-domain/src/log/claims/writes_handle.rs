@@ -81,6 +81,9 @@ pub type Serial = Arc<
         + Sync,
 >;
 
+/// How many passes a race for one app attempt may take before the write gives up.
+const APP_ATTEMPTS: usize = 3;
+
 /// The length of a key drawn for a new thing.
 const KEY_LEN: usize = 6;
 /// How many draws a new key may take before the write gives up.
@@ -1790,11 +1793,138 @@ impl Writes {
 
     // ── the app's events and the declarations ─────────────────────────────
 
+    /// **record_app_event, entered through the writer's queue when the handle holds one**; the
+    /// body is [`Self::record_app_event_in`].
     pub async fn record_app_event(
         &self,
         event: crate::app::AppEvent,
     ) -> Result<crate::app::AppOutcome, MemoryError> {
-        self.memory()?.record_app_event(event).await
+        if self.runs_serially() {
+            let me = self.clone();
+            return self
+                .serially(Box::pin(async move { me.record_app_event_in(event).await }))
+                .await;
+        }
+        Box::pin(self.record_app_event_in(event)).await
+    }
+
+    /// **An app's event, its first claim and the spent attempt, decided over the claims
+    /// State and the ledger and committed as one append.** A race for one attempt is
+    /// settled by the log: a write the log moved under answers a conflict and is decided
+    /// again over what the log holds now, and the winner's attempt is then answered as a
+    /// repeat. The server composed the words of the event from values that cannot spell a
+    /// handle, so nothing is resolved on the way in.
+    async fn record_app_event_in(
+        &self,
+        event: crate::app::AppEvent,
+    ) -> Result<crate::app::AppOutcome, MemoryError> {
+        let Some(log) = &self.log else {
+            return self.memory()?.record_app_event(event).await;
+        };
+        memory::owned::refuse_overlay_keys(event.first.fields.keys())?;
+        if event.first.subject != event.entity.id {
+            return Err(MemoryError::InvalidFact(format!(
+                "the first claim is about {}, and the thing being made is {}",
+                event.first.subject, event.entity.id
+            )));
+        }
+        log.port.settle().await?;
+        memory::validate_new_fact_in(&log.kinds()?, &event.first)?;
+        for _ in 0..APP_ATTEMPTS {
+            match Box::pin(self.record_app_event_once(log, &event)).await {
+                Err(MemoryError::Conflict) => continue,
+                landed => return landed,
+            }
+        }
+        Err(MemoryError::Conflict)
+    }
+
+    /// **One pass of [`Self::record_app_event_in`]**: the attempt's row decides before
+    /// anything is written, and is written in the batch of the event it records.
+    async fn record_app_event_once(
+        &self,
+        log: &LogPath,
+        event: &crate::app::AppEvent,
+    ) -> Result<crate::app::AppOutcome, MemoryError> {
+        use crate::app::{AppOutcome, AppReceipt};
+        use crate::request::events::{AppAttempt, AppKey, LedgerEvent};
+        log.port.settle().await?;
+        let key = AppKey {
+            app_id: event.app.clone(),
+            event_key: event.attempt.clone(),
+        };
+        if let Some((digest, receipt)) = log.port.app_attempt(&key)? {
+            return Ok(if digest != event.digest {
+                AppOutcome::Conflict
+            } else {
+                AppOutcome::Repeat(receipt)
+            });
+        }
+        let job = match job::current() {
+            Some(job) => job,
+            None => {
+                let app = crate::app::AppId::parse(&event.app)
+                    .map_err(|why| MemoryError::InvalidFact(why.to_string()))?;
+                jobless_job(&crate::actor::Actor::App(app))
+            }
+        };
+        let new_key = log.free_key()?;
+        let (events, entity) =
+            match log.read(|state| prepare_add_entity(state, &event.entity, &new_key))? {
+                Ok(decided) => decided,
+                Err(EntityRefusal::Blocked {
+                    attempted,
+                    candidates,
+                }) => {
+                    return Ok(AppOutcome::Landed(Box::new(Guarded::Blocked {
+                        attempted: EntityId(attempted),
+                        candidates,
+                    })));
+                }
+                Err(refused) => return Err(refused.error()),
+            };
+        let at = log.clock.now();
+        let mut batch = log.begin(events, at, event.entity.session.as_deref())?;
+        let record = match Box::pin(batch.admit(&event.first, &job)).await? {
+            Ok(record) => record,
+            Err(Declined::Blocked {
+                attempted,
+                candidates,
+            }) => {
+                return Ok(AppOutcome::Landed(Box::new(Guarded::Blocked {
+                    attempted,
+                    candidates,
+                })));
+            }
+            Err(Declined::Refused(error)) => return Err(error),
+        };
+        let mut fact = batch.fact(&record)?;
+        let receipt = AppReceipt {
+            handle: entity.id.to_string(),
+            address: fact.address().to_string(),
+        };
+        let landed = format!(
+            "{{\"handle\":{},\"address\":{}}}",
+            crate::request::json_text(&receipt.handle),
+            crate::request::json_text(&receipt.address),
+        );
+        let attempt = LedgerEvent::AppAttemptCommitted(AppAttempt {
+            key,
+            digest: event.digest.clone(),
+            landed,
+            written_at: at,
+        });
+        log.port
+            .submit(None, vec![attempt], batch.events.clone(), at)
+            .await?;
+        Box::pin(mention::rendered_facts_in(
+            log,
+            std::slice::from_mut(&mut fact),
+        ))
+        .await?;
+        Ok(AppOutcome::Landed(Box::new(Guarded::Written((
+            entity, fact,
+        )))))
     }
 
     pub async fn declare_type(

@@ -60,6 +60,19 @@ impl WritePort for SeamPort {
             .await
             .map_err(memory_error)
     }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
+        let held = self.0.read(|ledger| ledger.app(key).cloned());
+        held.map(|attempt| {
+            serde_json::from_str(&attempt.landed)
+                .map(|receipt| (attempt.digest, receipt))
+                .map_err(|_| MemoryError::Store("an app write's receipt cannot be read".into()))
+        })
+        .transpose()
+    }
 }
 
 /// **The port over a writer's ledgers, found at the call.** The writer opens its seam on
@@ -100,5 +113,12 @@ impl WritePort for WriterPort {
         at: Timestamp,
     ) -> Result<(), MemoryError> {
         self.seam()?.submit(receipt, ledger, claims, at).await
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
+        self.seam()?.app_attempt(key)
     }
 }
