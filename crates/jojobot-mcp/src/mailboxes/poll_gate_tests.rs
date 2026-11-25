@@ -41,37 +41,6 @@ impl Gate {
     }
 }
 
-/// **A store whose role writes wait for a [`Gate`]**, and that counts how many
-/// reached it. Everything else goes straight to the fake.
-pub(crate) struct HoldsRoleWrites {
-    pub(crate) inner: Arc<InMemoryMemory>,
-    pub(crate) held: Arc<Gate>,
-    pub(crate) entered: Arc<std::sync::atomic::AtomicUsize>,
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
-impl Memory for HoldsRoleWrites {
-    async fn update_fact(
-        &self,
-        address: &FactAddress,
-        patch: FactPatch,
-        caller: &EntityId,
-    ) -> Result<Guarded<Fact>, MemoryError> {
-        // A renewal of a role claim is the one write a poll makes. It counts
-        // here, and waits while a case holds the gate.
-        if patch
-            .role_move
-            .as_ref()
-            .is_some_and(|m| m.kind == jojobot_domain::session::RoleMoveKind::Renew)
-        {
-            self.entered
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            self.held.passes().await;
-        }
-        self.inner.update_fact(address, patch, caller).await
-    }
-}
-
 // --- the cases ---------------------------------------------------------------
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -81,6 +50,7 @@ use crate::harness::{assert_lease_was_held, json_of, make_bot, run_name, sid_of}
 use crate::mailboxes::read_mailbox::ReadMailboxArgs;
 use crate::memory::testing::SpySearch;
 use crate::orientation::OrientArgs;
+use crate::session::testing::{Fault, FaultsAppendsNaming, served_over_store};
 use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::session::testing::InMemorySessions;
 use rmcp::handler::server::wrapper::Parameters;
@@ -88,7 +58,8 @@ use rmcp::handler::server::wrapper::Parameters;
 /// One world: a store whose renewals wait for a gate, and a server for each
 /// moment a case asks about.
 struct World {
-    memory: Arc<InMemoryMemory>,
+    store: Arc<FaultsAppendsNaming>,
+    served: crate::harness::Served,
     gate: Arc<Gate>,
     entered: Arc<AtomicUsize>,
     mailboxes: Arc<InMemoryMailboxes>,
@@ -99,8 +70,10 @@ struct World {
 
 impl World {
     fn new() -> Self {
+        let store = FaultsAppendsNaming::new();
         Self {
-            memory: Arc::new(InMemoryMemory::booted()),
+            served: served_over_store(store.clone()),
+            store,
             gate: Arc::default(),
             entered: Arc::default(),
             mailboxes: Arc::new(InMemoryMailboxes::knowing_any_owner()),
@@ -113,17 +86,15 @@ impl World {
     /// The server `elapsed_secs` after the claim was taken.
     fn at(&self, elapsed_secs: i64) -> Jojobot {
         Jojobot::new(
-            Arc::new(HoldsRoleWrites {
-                inner: self.memory.clone(),
-                held: self.gate.clone(),
-                entered: self.entered.clone(),
-            }),
+            Arc::new(InMemoryMemory::booted()),
             Arc::new(SpySearch::default()),
             self.mailboxes.clone(),
             self.sessions.clone(),
             self.teachings.clone(),
             self.registry.clone(),
         )
+        .with_reads(self.served.reads.clone())
+        .with_writes(self.served.writes.clone())
         .on_clock(jojobot_domain::clock::Clock::Stated {
             day: "2026-06-01".parse().expect("a date"),
             began: jiff::Timestamp::now() - jiff::SignedDuration::from_secs(elapsed_secs),
@@ -140,6 +111,19 @@ impl World {
         .expect("boot arguments");
         let claimed = json_of(&start.start_here(Parameters(args)).await.expect("boot"));
         assert_eq!(claimed["session"]["claim"]["status"], "taken", "{claimed}");
+        // **Armed after the claim**: what waits and is counted is a write to the role from
+        // here on, which is the renewal a poll makes.
+        let gate = self.gate.clone();
+        self.store.arm(
+            "role:dev-dispatch",
+            Fault::Hold {
+                wait: Arc::new(move || {
+                    let gate = gate.clone();
+                    Box::pin(async move { gate.passes().await })
+                }),
+                entered: self.entered.clone(),
+            },
+        );
         sid_of(&claimed).expect("a handle")
     }
 
@@ -313,8 +297,11 @@ async fn a_hung_renewal_is_cut_off_at_its_timeout() {
     .await
     .expect("the hung renewal was never cut off");
     polled(&server, &holder, true).await;
-    until_entered(&world, 2).await;
+    // **The hung append is the writer's, not the renewal's**: cutting the renewal off leaves
+    // the write waiting in the writer's queue, so the new renewal queues behind it and
+    // reaches the store when the gate lets go.
     world.gate.release();
+    until_entered(&world, 2).await;
     server.registry.role_renewals().settled().await;
 }
 

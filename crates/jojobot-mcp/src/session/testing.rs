@@ -830,41 +830,57 @@ pub(crate) fn age_role_lease(
     );
 }
 
-/// **A log store that refuses an append naming one handle, while a case arms it.** Every
+/// **What a [`FaultsAppendsNaming`] store does to an append that names its handle.**
+pub(crate) enum Fault {
+    /// Refuse it.
+    Refuse,
+    /// Count it in `entered`, then wait for `wait` before it goes through: a write that
+    /// waits behind another, as behind a merge.
+    Hold {
+        wait: Arc<
+            dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+                + Send
+                + Sync,
+        >,
+        entered: Arc<std::sync::atomic::AtomicUsize>,
+    },
+}
+
+/// **A log store that faults an append naming one handle, while a case arms it.** Every
 /// other append goes through to the in-memory log beneath. A batch is read back through
-/// the codec, so the refusal is scoped to the writes of one thing: the claim of a role and
-/// the release of a run are batches too, and a refusal of every append would stop them
+/// the codec, so the fault is scoped to the writes of one thing: the claim of a role and
+/// the release of a run are batches too, and a fault on every append would stop them
 /// before the case reached the write it is about. **A thing is named in the log by a badge,
 /// not by its handle**: the store notes each binding of a handle to a badge as the append
-/// passes, and the refusal matches the badge.
-pub(crate) struct RefusesAppendsNaming {
+/// passes, and the fault matches the badge.
+pub(crate) struct FaultsAppendsNaming {
     inner: jojobot_domain::log::testing::InMemoryLog,
-    handle: Mutex<Option<String>>,
+    armed: Mutex<Option<(String, Fault)>>,
     badges: Mutex<std::collections::BTreeMap<String, String>>,
 }
 
-impl RefusesAppendsNaming {
+impl FaultsAppendsNaming {
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             inner: jojobot_domain::log::testing::InMemoryLog::default(),
-            handle: Mutex::new(None),
+            armed: Mutex::new(None),
             badges: Mutex::new(Default::default()),
         })
     }
 
-    /// Refuse every append from now on whose events name `handle`.
-    pub(crate) fn refuse_naming(&self, handle: &str) {
-        *self.handle.lock().expect("the fault is not poisoned") = Some(handle.to_string());
+    /// Fault every append from now on whose events name `handle`.
+    pub(crate) fn arm(&self, handle: &str, fault: Fault) {
+        *self.armed.lock().expect("the fault is not poisoned") = Some((handle.to_string(), fault));
     }
 
     /// Let appends through again.
     pub(crate) fn lift(&self) {
-        *self.handle.lock().expect("the fault is not poisoned") = None;
+        *self.armed.lock().expect("the fault is not poisoned") = None;
     }
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::LogStore for RefusesAppendsNaming {
+impl jojobot_domain::log::LogStore for FaultsAppendsNaming {
     async fn validity(
         &self,
     ) -> Result<jojobot_domain::log::Validity, jojobot_domain::log::LogError> {
@@ -890,27 +906,36 @@ impl jojobot_domain::log::LogStore for RefusesAppendsNaming {
                 }
             }
         }
-        let armed = self
-            .handle
-            .lock()
-            .expect("the fault is not poisoned")
-            .clone();
-        if let Some(handle) = armed {
-            let badge = self
-                .badges
-                .lock()
-                .expect("the badges are not poisoned")
-                .get(&handle)
-                .cloned()
-                .unwrap_or_else(|| panic!("no append bound {handle} to a badge"));
-            let needle = format!("ObjectId({badge:?})");
-            if events
-                .iter()
-                .any(|event| format!("{:?}", event.payload).contains(&needle))
-            {
+        let hit = {
+            let armed = self.armed.lock().expect("the fault is not poisoned");
+            armed.as_ref().and_then(|(handle, fault)| {
+                let badge = self
+                    .badges
+                    .lock()
+                    .expect("the badges are not poisoned")
+                    .get(handle)
+                    .cloned()
+                    .unwrap_or_else(|| panic!("no append bound {handle} to a badge"));
+                let needle = format!("ObjectId({badge:?})");
+                events
+                    .iter()
+                    .any(|event| format!("{:?}", event.payload).contains(&needle))
+                    .then(|| match fault {
+                        Fault::Refuse => None,
+                        Fault::Hold { wait, entered } => Some((wait.clone(), entered.clone())),
+                    })
+            })
+        };
+        match hit {
+            None => {}
+            Some(None) => {
                 return Err(jojobot_domain::log::LogError::Store(
                     "the append was refused".into(),
                 ));
+            }
+            Some(Some((wait, entered))) => {
+                entered.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                wait().await;
             }
         }
         self.inner.append(expected_head, batch).await

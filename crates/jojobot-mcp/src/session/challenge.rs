@@ -925,7 +925,7 @@ mod tests {
     /// active and the challenge is still issued, so the code has displaced nobody.
     #[tokio::test]
     async fn a_code_that_cannot_be_spent_displaces_nobody() {
-        let fault = crate::session::testing::RefusesAppendsNaming::new();
+        let fault = crate::session::testing::FaultsAppendsNaming::new();
         let jojobot =
             instance_over(crate::session::testing::served_over_store(fault.clone())).await;
         let mut plain = boot_with_code("gamma", "none", "none");
@@ -945,7 +945,7 @@ mod tests {
         // **Only the challenge's own write fails**: the role claim and the releases
         // are writes too, and a global failure would stop the claim before any run
         // could be displaced.
-        fault.refuse_naming(handle.as_str());
+        fault.arm(handle.as_str(), crate::session::testing::Fault::Refuse);
         let mut coded = boot_with_code("gamma", handle.as_str(), &code);
         coded.claim = Some("dev-dispatch".into());
         coded.resume = Some("new".into());
