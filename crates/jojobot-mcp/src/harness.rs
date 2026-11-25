@@ -603,21 +603,8 @@ fn shipped_over(store: InMemoryMemory) -> Jojobot {
 /// its carriers, so this is the seam where a supplied record the index never
 /// held would drop out of the answer.
 pub(crate) fn handler_shipped_indexed() -> Jojobot {
-    use jojobot_adapters::search::{IndexedMemory, Retrieval};
-    let supplied = crate::provisions();
-    let indexed = Arc::new(
-        IndexedMemory::new(Arc::new(InMemoryMemory::seeded().knowing(supplied)))
-            .expect("the index opens"),
-    );
-    let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
-    Jojobot::new(
-        indexed.memory(),
-        search,
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(InMemorySessions::new()),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
+    let served = Served::of(served(&crate::provisions()));
+    indexed_over(&served, jojobot_domain::attention::shipped())
 }
 
 /// **A handler wired with `mention::Mentioning` in front of memory**, the
@@ -663,12 +650,49 @@ pub(crate) fn handler_indexed_over(memory: Arc<InMemoryMemory>) -> Jojobot {
     handler_indexed_carrying(memory, jojobot_domain::attention::shipped())
 }
 
-/// [`handler_indexed_over`] over a store of its own.
-pub(crate) fn handler_indexed() -> Jojobot {
-    handler_indexed_over(Arc::new(plain_store()))
+/// [`handler_indexed_over`] over a world of its own, with the world beside it so a case can
+/// stage a state the verbs refuse to write.
+pub(crate) fn handler_indexed_staged() -> (Jojobot, Served) {
+    let served = Served::plain();
+    let jojobot = indexed_over(&served, jojobot_domain::attention::shipped());
+    (jojobot, served)
 }
 
-/// [`handler_indexed_over`] told which carriers answer for a due moment.
+/// [`handler_indexed_staged`] without the world.
+pub(crate) fn handler_indexed() -> Jojobot {
+    handler_indexed_staged().0
+}
+
+/// [`handler_indexed`] told which carriers answer for a due moment.
+pub(crate) fn handler_indexed_with_carriers(
+    carriers: Vec<Box<dyn jojobot_domain::attention::Carrier>>,
+) -> Jojobot {
+    indexed_over(&Served::plain(), carriers)
+}
+
+/// **A handler whose search port is the real index over the State of `served`**: a write of
+/// the world's verbs reaches the index through the writer, as it does in `main`.
+fn indexed_over(
+    served: &Served,
+    carriers: Vec<Box<dyn jojobot_domain::attention::Carrier>>,
+) -> Jojobot {
+    use jojobot_adapters::search::{IndexedMemory, Retrieval};
+    let indexed: Arc<IndexedMemory> = Arc::new(on_a_runtime(served.harness.indexed()));
+    let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
+    Jojobot::carrying(
+        Arc::new(plain_store()),
+        search,
+        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        Arc::new(InMemorySessions::new()),
+        Arc::new(InMemoryTeachings::new()),
+        seeded_registry(),
+        carriers,
+    )
+    .with_reads(served.reads.clone())
+    .with_writes(served.writes.clone())
+}
+
+/// The retired shape of [`handler_indexed_with_carriers`]: an index over a store of the case.
 pub(crate) fn handler_indexed_carrying(
     memory: Arc<InMemoryMemory>,
     carriers: Vec<Box<dyn jojobot_domain::attention::Carrier>>,

@@ -171,7 +171,7 @@ async fn a_carrier_the_read_never_heard_of_answers_in_the_same_read() {
 
     let mut carriers = attention::shipped();
     carriers.push(Box::new(Pledges));
-    let jojobot = crate::harness::handler_indexed_carrying(shared_memory(), carriers);
+    let jojobot = crate::harness::handler_indexed_with_carriers(carriers);
     let sid = writing_as(&jojobot);
 
     // One owed and one not — the whole answer turns on the carrier's own
