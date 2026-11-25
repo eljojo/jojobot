@@ -16,7 +16,7 @@ use super::{Seam, SeamPort};
 use crate::ledger_seam::fixtures::at;
 
 /// A seam holding `person:homer` and `person:marge`, and a handle over its port alone.
-async fn two_people() -> (Arc<Seam>, Writes, EntityId, EntityId) {
+pub(super) async fn two_people() -> (Arc<Seam>, Writes, EntityId, EntityId) {
     kinds::load_shipped();
     let log = InMemoryLog::default();
     let seam = booted(&log).await;

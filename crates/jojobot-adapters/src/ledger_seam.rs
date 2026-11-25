@@ -83,6 +83,8 @@ mod mention_step_tests;
 mod second_claim_tests;
 #[cfg(test)]
 mod supplied_edit_tests;
+#[cfg(test)]
+mod write_result_links_tests;
 
 #[cfg(test)]
 mod rows_submit_tests;
