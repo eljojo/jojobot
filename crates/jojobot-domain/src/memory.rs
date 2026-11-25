@@ -5620,9 +5620,9 @@ pub struct ClaimWrite {
     /// **The app mark the claim carried at this write**, if it carried one.
     pub app_stamp: Option<crate::app::AppStamp>,
     /// **The entities the record pointed at, as this write had them** — see
-    /// [`Fact::refs`]. `None` for a write kept before the store kept them,
-    /// which says nothing was recorded, where `Some` of an empty list says the
-    /// write pointed at nothing.
+    /// [`Fact::refs`]. `None` is "the log does not hold what this write pointed
+    /// at": a write the claims import made with an empty list. `Some` of an empty
+    /// list says the write pointed at nothing.
     pub refs: Option<Vec<EntityId>>,
     /// **The claims the record stood for, as this write had them** — see
     /// [`Fact::stands_for`]. `None` and `Some` of an empty list differ as they

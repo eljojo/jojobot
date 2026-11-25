@@ -36,6 +36,12 @@ fn address_of(state: &State, record: &RecordId) -> Option<FactAddress> {
 
 fn claim_write(state: &State, ordinal: usize, write: &Revision) -> ClaimWrite {
     let claim = &write.claim;
+    // **An imported write's empty list is "not kept"**: the import wrote an empty
+    // list for a write kept before the store recorded them, so the log cannot say it
+    // pointed at nothing. Every other write, and an imported write that holds a
+    // list, reads as kept.
+    let imported = state.made_by_import(write.position);
+    let kept = |list_is_empty: bool| !(imported && list_is_empty);
     ClaimWrite {
         ordinal,
         written_at: write.written_at,
@@ -69,14 +75,15 @@ fn claim_write(state: &State, ordinal: usize, write: &Revision) -> ClaimWrite {
         // By the handle each thing answers to now: the store resolves the mark of a
         // ref through a merge, so a ref to a thing a merge folded reads as its
         // survivor.
-        refs: Some(claim.refs.iter().map(|o| served(state, o)).collect()),
-        stands_for: Some(
+        refs: kept(claim.refs.is_empty())
+            .then(|| claim.refs.iter().map(|o| served(state, o)).collect()),
+        stands_for: kept(claim.stands_for.is_empty()).then(|| {
             claim
                 .stands_for
                 .iter()
                 .filter_map(|record| address_of(state, record))
-                .collect(),
-        ),
+                .collect()
+        }),
     }
 }
 

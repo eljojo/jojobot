@@ -567,3 +567,68 @@ fn merge_versions_keep_each_moved_child_and_its_age() {
         last.written_at
     );
 }
+
+/// **An imported write with an empty list reads as not kept.** The import wrote
+/// the logged lists empty for a write kept before the store recorded them, so
+/// the log cannot say it pointed at nothing. A write made after the import, and
+/// an imported write that holds a list, read as kept.
+#[test]
+fn an_imported_write_with_an_empty_list_reads_as_not_kept() {
+    use crate::log::Position;
+    use crate::log::claims::import::import_completed;
+
+    let mut state = State::default();
+    for event in things() {
+        state.apply(&stamped(None, None, event));
+    }
+    let imported_bare = claim("f1", "work:alpha", "imported bare", 1);
+    let imported_held = ClaimBody {
+        refs: vec![object("work:beta")],
+        stands_for: vec![record("work:beta/f1")],
+        ..claim("f2", "work:alpha", "imported held", 1)
+    };
+    let imported_sources = claim("f3", "work:beta", "the source", 1);
+    state.apply_at(
+        &stamped(None, None, created("work:alpha/f1", imported_bare)),
+        Position(10),
+    );
+    state.apply_at(
+        &stamped(None, None, created("work:alpha/f2", imported_held)),
+        Position(11),
+    );
+    state.apply_at(
+        &stamped(None, None, created("work:beta/f1", imported_sources)),
+        Position(12),
+    );
+    state.apply_at(&import_completed(3), Position(13));
+    state.apply_at(
+        &stamped(
+            None,
+            None,
+            created("work:alpha/f4", claim("f4", "work:alpha", "native", 2)),
+        ),
+        Position(14),
+    );
+
+    let chains = state.claim_chains_of(&object("work:alpha"));
+    let only = |label: &str| chains[&FactId(label.into())].last().unwrap().clone();
+
+    let bare = only("f1");
+    assert_eq!(bare.refs, None, "imported, empty refs");
+    assert_eq!(bare.stands_for, None, "imported, empty mark");
+    let held = only("f2");
+    assert_eq!(
+        held.refs,
+        Some(vec![EntityId("work:beta".into())]),
+        "imported, refs held"
+    );
+    assert!(
+        held.stands_for
+            .as_ref()
+            .is_some_and(|list| !list.is_empty()),
+        "imported, mark held"
+    );
+    let native = only("f4");
+    assert_eq!(native.refs, Some(Vec::new()), "native, empty refs");
+    assert_eq!(native.stands_for, Some(Vec::new()), "native, empty mark");
+}

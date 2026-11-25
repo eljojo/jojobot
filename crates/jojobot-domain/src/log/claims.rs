@@ -639,6 +639,12 @@ pub struct State {
     /// `ImportCompleted` event was applied. It travels with the state, so a state
     /// that starts from a snapshot covering the import still knows.
     import_completed: bool,
+    /// **Where in the log the claims import ends**: the position of its `ImportCompleted`
+    /// event. A write at or before it was made by the import, whose empty lists the log
+    /// cannot tell from a write that pointed at nothing. `None` while no import has
+    /// completed, and in a State serialized before this was kept.
+    #[serde(default)]
+    import_ended_at: Option<Position>,
     /// **What the State serves now, kept as events apply** (see [`Payload`]), so
     /// a reader takes the count without walking the State under its lock.
     payload: Payload,
@@ -822,7 +828,10 @@ impl State {
                 self.merge(folded, survivor, &[], &[], None, position)
             }
             ClaimEvent::MergeNumbersLeftEmpty { count } => self.leave_merge_numbers_empty(*count),
-            ClaimEvent::ImportCompleted { .. } => self.import_completed = true,
+            ClaimEvent::ImportCompleted { .. } => {
+                self.import_completed = true;
+                self.import_ended_at = Some(position);
+            }
             ClaimEvent::RecordCreated { record, claim } => {
                 let before = self.records.get(record).map(|held| held.claim.clone());
                 self.records.insert(
@@ -1092,6 +1101,11 @@ impl State {
     /// import.**
     pub fn import_completed(&self) -> bool {
         self.import_completed
+    }
+
+    /// **Whether the claims import made the write at `position`.**
+    pub(super) fn made_by_import(&self, position: Position) -> bool {
+        self.import_ended_at.is_some_and(|end| position <= end)
     }
 
     /// **The declaration of a kind in force now**: the newest one.
