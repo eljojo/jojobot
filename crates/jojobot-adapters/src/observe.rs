@@ -208,15 +208,23 @@ pub struct ObservedWrites(Arc<dyn Observer>);
 #[async_trait::async_trait]
 impl jojobot_domain::log::claims::AfterAppend for ObservedWrites {
     async fn landed(&self, landed: &jojobot_domain::log::claims::Landed) {
-        if let Some(operation) = MemoryOperation::ALL
-            .iter()
-            .copied()
-            .find(|operation| operation.as_str() == landed.verb)
-        {
+        if let Some(operation) = operation_of(landed.verb) {
             self.0
                 .finished(Operation::Memory(operation), Outcome::Ok, landed.elapsed);
         }
     }
+}
+
+/// **The operation a verb of the log path is counted under.** A group of claims is counted
+/// as a capture, as the observed store counts it. A verb of no operation is not counted.
+fn operation_of(verb: &str) -> Option<MemoryOperation> {
+    if verb == "capture_many" {
+        return Some(MemoryOperation::Capture);
+    }
+    MemoryOperation::ALL
+        .iter()
+        .copied()
+        .find(|operation| operation.as_str() == verb)
 }
 
 #[derive(Clone, Default)]
@@ -420,6 +428,48 @@ mod writes_tests {
                 ),
             ]
         );
+    }
+
+    /// **A group of claims is counted as a capture**, as the observed store counts it.
+    #[tokio::test]
+    async fn a_group_of_claims_is_counted_as_a_capture() {
+        let seen = Arc::new(Seen::default());
+        let hook = Observation::new(seen.clone())
+            .after_append()
+            .expect("an observer is watching");
+
+        hook.landed(&landed("capture_many")).await;
+
+        let told = seen.0.lock().expect("seen").clone();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(told[0].0, Operation::Memory(MemoryOperation::Capture));
+    }
+
+    /// Verbs of the log path that are deliberately not counted: none today.
+    const UNOBSERVED: [&str; 0] = [];
+
+    /// **Every verb the log path names to the layers that follow it is counted, or is
+    /// named here as one that is not.** The verbs are read from the domain's own source,
+    /// so a verb added there without an operation fails here and is not dropped silently.
+    #[test]
+    fn every_verb_of_the_log_path_is_counted_or_named_as_not() {
+        let source = include_str!("../../jojobot-domain/src/log/claims/writes_handle.rs");
+        let mut verbs: Vec<&str> = source
+            .match_indices(".entered(\"")
+            .map(|(at, found)| {
+                let rest = &source[at + found.len()..];
+                &rest[..rest.find('"').expect("a verb name ends")]
+            })
+            .collect();
+        verbs.sort_unstable();
+        verbs.dedup();
+        assert!(verbs.len() >= 14, "the scan finds the verbs: {verbs:?}");
+        for verb in verbs {
+            assert!(
+                operation_of(verb).is_some() || UNOBSERVED.contains(&verb),
+                "the log path names {verb}, which no operation counts"
+            );
+        }
     }
 
     #[test]
