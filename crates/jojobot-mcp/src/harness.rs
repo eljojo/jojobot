@@ -174,6 +174,12 @@ impl Served {
         }
     }
 
+    /// **How many renewals of a role's lease the world has kept in place**: a renewal
+    /// appends nothing to the log, so this is where one is counted.
+    pub(crate) fn lease_renewals(&self) -> usize {
+        self.harness.lease_home().renewals()
+    }
+
     /// **This world with its write verbs committing through a wrapped port**, so a case can
     /// make the commit give way or fail, as a store does. The reads, the State and the
     /// log are the same ones; only the port the verbs commit through changes.

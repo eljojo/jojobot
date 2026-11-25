@@ -32,6 +32,59 @@ use crate::ledger_log::REPRESENTATION_VERSION;
 use crate::ledger_seam::{Seam, SeamPort};
 use crate::writer::Writer;
 
+/// **The heartbeat home of a harness, kept in a map** (rule 743): a renewal of a role's
+/// lease is a row replaced in place, so a renewal appends nothing to the log, as it does in
+/// production, and a claim or a release clears the row. Without it a renewal is an edit that
+/// rewrites every key it carries.
+#[derive(Default)]
+pub struct MapLeaseHome {
+    rows: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+    renewals: std::sync::atomic::AtomicUsize,
+}
+
+impl MapLeaseHome {
+    /// **How many renewals that append nothing the home has kept**: the renewals a poll
+    /// makes, which no event of the log records.
+    pub fn renewals(&self) -> usize {
+        self.renewals.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::lease_home::LeaseHome for MapLeaseHome {
+    async fn keep(
+        &self,
+        role: &jojobot_domain::memory::EntityId,
+        moment: &str,
+    ) -> Result<jiff::Timestamp, jojobot_domain::memory::MemoryError> {
+        self.rows
+            .lock()
+            .expect("the rows")
+            .insert(role.to_string(), moment.to_string());
+        Ok(jiff::Timestamp::now())
+    }
+
+    async fn keep_in_place(
+        &self,
+        role: &jojobot_domain::memory::EntityId,
+        _handle: &jojobot_domain::memory::EntityId,
+        moment: &str,
+        _session: Option<&str>,
+    ) -> Result<jiff::Timestamp, jojobot_domain::memory::MemoryError> {
+        self.renewals
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.keep(role, moment).await
+    }
+
+    async fn clear(
+        &self,
+        role: &jojobot_domain::memory::EntityId,
+    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+        self.rows.lock().expect("the rows").remove(role.as_str());
+        Ok(())
+    }
+}
+
 /// `Writes` and `Reads` over one seam over an in-memory log.
 pub struct LogHarness {
     seam: Arc<Seam>,
@@ -39,6 +92,8 @@ pub struct LogHarness {
     log: Option<InMemoryLog>,
     writer: Writer,
     clock: Clock,
+    /// The heartbeat home the write verbs keep a role's renewals in.
+    lease_home: Arc<MapLeaseHome>,
     /// The layer that follows the log: it counts and publishes each landed write.
     pub follower: Follower,
     /// The write verbs, serialised as the served stack serialises them.
@@ -144,8 +199,10 @@ impl LogHarness {
         // **The layer that follows the log is the follower the served stack uses**: a landed
         // write is counted and published to the writer the index subscribes to.
         let follower = Follower::over_lender(writer.clone(), seam.clone() as Arc<dyn ClaimsLender>);
+        let lease_home = Arc::new(MapLeaseHome::default());
         let writes = Writes::over_log(Arc::new(SeamPort(seam.clone())), clock)
             .serialised_by(writer.serial())
+            .with_lease_home(lease_home.clone())
             .with_after_append(Arc::new(follower.clone()));
         let reads = follower.reads();
         LogHarness {
@@ -153,6 +210,7 @@ impl LogHarness {
             log,
             writer,
             clock,
+            lease_home,
             follower,
             writes,
             reads,
@@ -169,6 +227,11 @@ impl LogHarness {
                 .expect("the index opens");
         indexed.rebuild().await.expect("the index fills");
         indexed
+    }
+
+    /// The heartbeat home the write verbs keep a role's renewals in.
+    pub fn lease_home(&self) -> Arc<MapLeaseHome> {
+        self.lease_home.clone()
     }
 
     /// The writer the write verbs run in and publish into.
@@ -665,7 +728,7 @@ mod tests {
         }
         #[async_trait::async_trait]
         impl WritePort for Counts {
-            async fn settle(&self) -> Result<(), MemoryError> {
+            async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
                 self.0.settle().await
             }
             async fn submit(
@@ -674,7 +737,7 @@ mod tests {
                 ledger: Vec<LedgerEvent>,
                 claims: Vec<jojobot_domain::log::Event<ClaimEvent>>,
                 at: jiff::Timestamp,
-            ) -> Result<(), MemoryError> {
+            ) -> Result<(), jojobot_domain::memory::MemoryError> {
                 self.1.fetch_add(1, Ordering::SeqCst);
                 self.0.submit(receipt, ledger, claims, at).await
             }

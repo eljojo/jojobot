@@ -55,13 +55,14 @@ use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::session::testing::InMemorySessions;
 use rmcp::handler::server::wrapper::Parameters;
 
-/// One world: a store whose renewals wait for a gate, and a server for each
-/// moment a case asks about.
+/// One world: a store whose writes to one thing wait for a gate, which holds the one writer
+/// the way a long merge does, and a server for each moment a case asks about.
 struct World {
     store: Arc<FaultsAppendsNaming>,
     served: crate::harness::Served,
     gate: Arc<Gate>,
     entered: Arc<AtomicUsize>,
+    blocker: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     mailboxes: Arc<InMemoryMailboxes>,
     sessions: Arc<InMemorySessions>,
     teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
@@ -76,6 +77,7 @@ impl World {
             store,
             gate: Arc::default(),
             entered: Arc::default(),
+            blocker: Default::default(),
             mailboxes: Arc::new(InMemoryMailboxes::knowing_any_owner()),
             sessions: Arc::new(InMemorySessions::new()),
             teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
@@ -111,11 +113,12 @@ impl World {
         .expect("boot arguments");
         let claimed = json_of(&start.start_here(Parameters(args)).await.expect("boot"));
         assert_eq!(claimed["session"]["claim"]["status"], "taken", "{claimed}");
-        // **Armed after the claim**: what waits and is counted is a write to the role from
-        // here on, which is the renewal a poll makes.
+        // **The blocker's own thing waits for the gate**: a write to it enters the writer, is
+        // counted and waits, so the renewal a poll makes queues behind it.
+        crate::memory::testing::ensure(&start, "person:homer").await;
         let gate = self.gate.clone();
         self.store.arm(
-            "role:dev-dispatch",
+            "person:homer",
             Fault::Hold {
                 wait: Arc::new(move || {
                     let gate = gate.clone();
@@ -125,6 +128,40 @@ impl World {
             },
         );
         sid_of(&claimed).expect("a handle")
+    }
+
+    /// **Hold the writer**, as a merge holds it: a write enters it and waits for the gate, so
+    /// every write after it, a renewal among them, queues. Returns once the write is in.
+    async fn hold_the_writer(&self) {
+        self.gate.hold();
+        let writes = self.served.writes.clone();
+        let held = tokio::spawn(async move {
+            let blocker = jojobot_domain::memory::EntityId("person:homer".into());
+            let fact = jojobot_domain::memory::NewFact::about(
+                blocker,
+                "a write that holds the writer",
+                jiff::civil::date(2026, 6, 1),
+            );
+            let _ = writes.capture(fact).await;
+        });
+        *self.blocker.lock().expect("the blocker") = Some(held);
+        let before = self.entered.load(Ordering::SeqCst);
+        for _ in 0..1000 {
+            if self.entered.load(Ordering::SeqCst) > before {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("the write that holds the writer never reached the store");
+    }
+
+    /// Let the held write go, and wait until it has landed.
+    async fn release_the_writer(&self) {
+        self.gate.release();
+        let held = self.blocker.lock().expect("the blocker").take();
+        if let Some(held) = held {
+            held.await.expect("the held write ends");
+        }
     }
 
     /// A second session claiming the same role at `secs`: it says whether the
@@ -164,18 +201,17 @@ async fn polled(server: &Jojobot, sid: &str, counts_only: bool) -> serde_json::V
     json_of(&answered)
 }
 
-/// Wait until `count` renewals have reached the store, yielding to the task that
-/// makes them.
-async fn until_entered(world: &World, count: usize) {
+/// Wait until `count` renewals have been kept, yielding to the task that makes them.
+async fn until_renewed(world: &World, count: usize) {
     for _ in 0..1000 {
-        if world.entered.load(Ordering::SeqCst) >= count {
+        if world.served.lease_renewals() >= count {
             return;
         }
         tokio::task::yield_now().await;
     }
     panic!(
-        "{count} renewals never reached the store; {} did",
-        world.entered.load(Ordering::SeqCst)
+        "{count} renewals were never kept; {} were",
+        world.served.lease_renewals()
     );
 }
 
@@ -188,14 +224,14 @@ async fn a_poll_answers_while_the_gate_is_held_and_the_lease_renews_after() {
     for counts_only in [true, false] {
         let world = World::new();
         let holder = world.claimed().await;
-        world.gate.hold();
+        world.hold_the_writer().await;
         let server = world.at(2000);
 
         let body = polled(&server, &holder, counts_only).await;
         assert_ne!(body["status"], "blocked", "{body}");
 
-        until_entered(&world, 1).await;
-        world.gate.release();
+        world.release_the_writer().await;
+        until_renewed(&world, 1).await;
         server.registry.role_renewals().settled().await;
         let rival = world.rival_at(3000).await;
         assert_lease_was_held(&rival, &run_name(&world.at(0), &holder));
@@ -226,7 +262,7 @@ async fn a_poll_renews_again_after_the_renewal_before_it_has_finished() {
 
     let first = world.at(2000);
     polled(&first, &holder, true).await;
-    until_entered(&world, 1).await;
+    until_renewed(&world, 1).await;
     settled_soon(&first).await;
 
     // The renewals running belong to the process (the one registry the world
@@ -234,9 +270,9 @@ async fn a_poll_renews_again_after_the_renewal_before_it_has_finished() {
     // record the first left.
     let second = world.at(4000);
     polled(&second, &holder, true).await;
-    until_entered(&world, 2).await;
+    until_renewed(&world, 2).await;
     settled_soon(&second).await;
-    assert_eq!(world.entered.load(Ordering::SeqCst), 2);
+    assert_eq!(world.served.lease_renewals(), 2);
 
     let rival = world.rival_at(6000).await;
     assert_lease_was_held(&rival, &run_name(&world.at(0), &holder));
@@ -247,18 +283,17 @@ async fn a_poll_renews_again_after_the_renewal_before_it_has_finished() {
 async fn two_polls_in_a_row_start_one_renewal() {
     let world = World::new();
     let holder = world.claimed().await;
-    world.gate.hold();
+    world.hold_the_writer().await;
     let server = world.at(2000);
     for _ in 0..2 {
         polled(&server, &holder, true).await;
     }
-    until_entered(&world, 1).await;
     for _ in 0..50 {
         tokio::task::yield_now().await;
     }
-    world.gate.release();
+    world.release_the_writer().await;
     server.registry.role_renewals().settled().await;
-    assert_eq!(world.entered.load(Ordering::SeqCst), 1);
+    assert_eq!(world.served.lease_renewals(), 1);
 }
 
 /// **Two handlers built from one registry, as production builds one for each
@@ -267,18 +302,17 @@ async fn two_polls_in_a_row_start_one_renewal() {
 async fn polls_from_two_handlers_start_one_renewal() {
     let world = World::new();
     let holder = world.claimed().await;
-    world.gate.hold();
+    world.hold_the_writer().await;
     let first = world.at(2000);
     let second = world.at(2000);
     polled(&first, &holder, true).await;
     polled(&second, &holder, true).await;
-    until_entered(&world, 1).await;
     for _ in 0..50 {
         tokio::task::yield_now().await;
     }
-    world.gate.release();
+    world.release_the_writer().await;
     first.registry.role_renewals().settled().await;
-    assert_eq!(world.entered.load(Ordering::SeqCst), 1);
+    assert_eq!(world.served.lease_renewals(), 1);
 }
 
 /// **A renewal that hangs is cut off**, so the poll after it starts a new one.
@@ -286,10 +320,9 @@ async fn polls_from_two_handlers_start_one_renewal() {
 async fn a_hung_renewal_is_cut_off_at_its_timeout() {
     let world = World::new();
     let holder = world.claimed().await;
-    world.gate.hold();
+    world.hold_the_writer().await;
     let server = world.at(2000);
     polled(&server, &holder, true).await;
-    until_entered(&world, 1).await;
     tokio::time::timeout(
         std::time::Duration::from_secs(5),
         server.registry.role_renewals().settled(),
@@ -300,8 +333,8 @@ async fn a_hung_renewal_is_cut_off_at_its_timeout() {
     // **The hung append is the writer's, not the renewal's**: cutting the renewal off leaves
     // the write waiting in the writer's queue, so the new renewal queues behind it and
     // reaches the store when the gate lets go.
-    world.gate.release();
-    until_entered(&world, 2).await;
+    world.release_the_writer().await;
+    until_renewed(&world, 2).await;
     server.registry.role_renewals().settled().await;
 }
 
@@ -325,7 +358,7 @@ async fn a_delayed_or_skipped_renewal_is_logged_at_debug_and_not_answered() {
     }
     let world = World::new();
     let holder = world.claimed().await;
-    world.gate.hold();
+    world.hold_the_writer().await;
     let server = world.at(2000);
     let lines = Lines::default();
     let writer = lines.clone();
@@ -341,7 +374,7 @@ async fn a_delayed_or_skipped_renewal_is_logged_at_debug_and_not_answered() {
             answers.push(polled(&server, &holder, true).await.to_string());
         }
     }
-    world.gate.release();
+    world.release_the_writer().await;
     server.registry.role_renewals().settled().await;
     let log = String::from_utf8(lines.0.lock().expect("the log lock").clone()).expect("text");
     assert_eq!(
