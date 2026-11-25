@@ -15,7 +15,8 @@
 
 use std::sync::Arc;
 
-use crate::memory::{Entity, EntityId, Memory, entity_wearing, mention};
+use crate::memory::mention::roster::NameSource;
+use crate::memory::{Entity, EntityId, entity_wearing, mention};
 
 use jiff::civil::Date;
 
@@ -72,12 +73,12 @@ pub async fn as_read(
 /// that name.
 pub struct Mentioning {
     inner: Arc<dyn Sessions>,
-    memory: Arc<dyn Memory>,
+    names: Arc<dyn NameSource + Send + Sync>,
 }
 
 impl Mentioning {
-    pub fn new(inner: Arc<dyn Sessions>, memory: Arc<dyn Memory>) -> Self {
-        Mentioning { inner, memory }
+    pub fn new(inner: Arc<dyn Sessions>, names: Arc<dyn NameSource + Send + Sync>) -> Self {
+        Mentioning { inner, names }
     }
 
     /// **What these texts name and what these bots are**, for a mention to render against
@@ -89,9 +90,8 @@ impl Mentioning {
         bots: &[&str],
     ) -> Result<mention::Roster, SessionError> {
         let store = |e: crate::memory::MemoryError| SessionError::Store(e.to_string());
-        let kinds =
-            crate::memory::kinds::KindSet::new(self.memory.declared_kinds().await.map_err(store)?);
-        let known = mention::known_among_with(&*self.memory, texts, bots)
+        let kinds = self.names.kind_set().await.map_err(store)?;
+        let known = mention::known_among_with(&*self.names, texts, bots)
             .await
             .map_err(store)?;
         Ok(mention::Roster {
@@ -103,7 +103,7 @@ impl Mentioning {
 
     /// **The roster a write resolves these texts against**, and the bots it resolves.
     async fn known_for(&self, texts: &[&str]) -> Result<mention::Roster, SessionError> {
-        mention::roster_for(&*self.memory, texts)
+        mention::roster::roster_from(&*self.names, texts, crate::memory::Wanted::default())
             .await
             .map_err(|e| SessionError::Store(e.to_string()))
     }
@@ -114,7 +114,7 @@ impl Mentioning {
         texts: &[&str],
         bot: &EntityId,
     ) -> Result<mention::Roster, SessionError> {
-        mention::roster_for_with(&*self.memory, texts, &[bot.as_str()])
+        mention::roster_for_with(&*self.names, texts, &[bot.as_str()])
             .await
             .map_err(|e| SessionError::Store(e.to_string()))
     }
@@ -661,7 +661,7 @@ impl Sessions for Mentioning {
         by_session: Option<&str>,
     ) -> Result<(), SessionError> {
         let known =
-            mention::roster_for_with(&*self.memory, &[], &[bot.as_str(), change.by.as_str()])
+            mention::roster_for_with(&*self.names, &[], &[bot.as_str(), change.by.as_str()])
                 .await
                 .map_err(|e| SessionError::Store(e.to_string()))?
                 .known;
@@ -695,8 +695,8 @@ mod tests {
     use jiff::civil::date;
 
     use super::*;
-    use crate::memory::NewEntity;
-    use crate::memory::testing::InMemoryMemory;
+    use crate::memory::testing::{InMemoryMemory, reads_of};
+    use crate::memory::{Memory, NewEntity};
     use crate::session::testing::InMemorySessions;
 
     fn epoch() -> Timestamp {
@@ -749,7 +749,7 @@ mod tests {
         add(memory.as_ref(), &was).await;
 
         let bare = Arc::new(InMemorySessions::new());
-        let sessions = Mentioning::new(bare.clone(), memory.clone());
+        let sessions = Mentioning::new(bare.clone(), Arc::new(reads_of(&*memory)));
 
         let bot = crate::memory::EntityId("bot:gamma".into());
         let session = sessions
@@ -848,7 +848,7 @@ mod tests {
         add(memory.as_ref(), &was).await;
 
         let bare = Arc::new(InMemorySessions::new());
-        let sessions = Mentioning::new(bare.clone(), memory.clone());
+        let sessions = Mentioning::new(bare.clone(), Arc::new(reads_of(&*memory)));
 
         let before = sessions
             .begin(new_session(was.clone(), "sd03", "before the rename".into()))
@@ -917,7 +917,10 @@ mod tests {
         let was = crate::memory::EntityId("bot:gamma".into());
         let now = crate::memory::EntityId("bot:sigma".into());
         add(memory.as_ref(), &was).await;
-        let sessions = Mentioning::new(Arc::new(InMemorySessions::new()), memory.clone());
+        let sessions = Mentioning::new(
+            Arc::new(InMemorySessions::new()),
+            Arc::new(reads_of(&*memory)),
+        );
         let begin = |bot: &crate::memory::EntityId, sid: &str| {
             new_session(bot.clone(), sid, "a run".into())
         };
@@ -948,7 +951,7 @@ mod tests {
     async fn a_never_existed_handle_is_marked_but_not_screened() {
         let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
         let bare = Arc::new(InMemorySessions::new());
-        let sessions = Mentioning::new(bare.clone(), memory);
+        let sessions = Mentioning::new(bare.clone(), Arc::new(reads_of(&*memory)));
         let bot = crate::memory::EntityId("bot:delta".into());
         let never = crate::memory::EntityId("thing:contract-journal-mention-never-existed".into());
 
@@ -971,7 +974,10 @@ mod tests {
     #[tokio::test]
     async fn a_caller_cannot_write_the_stored_mark_into_a_session() {
         let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
-        let sessions = Mentioning::new(Arc::new(InMemorySessions::new()), memory);
+        let sessions = Mentioning::new(
+            Arc::new(InMemorySessions::new()),
+            Arc::new(reads_of(&*memory)),
+        );
         let bot = crate::memory::EntityId("bot:delta".into());
         let begin = |sid: &str, focus: &str| new_session(bot.clone(), sid, focus.to_string());
         let refused = |what: &str, outcome: Result<(), SessionError>| {

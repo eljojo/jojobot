@@ -101,6 +101,7 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     let sessions = Arc::new(DoltSessions::open(server.pool().clone()).stamped_by(stamp.clone()));
     let wired = jojobot::wiring::assemble_ports(
         indexed.clone(),
+        Arc::new(folded.reads()),
         mail,
         sessions.clone(),
         stamp,

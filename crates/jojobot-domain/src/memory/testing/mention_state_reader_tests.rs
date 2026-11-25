@@ -1,5 +1,5 @@
 use crate::mailbox::{MailboxName, Mailboxes, NewMessage};
-use crate::memory::testing::InMemoryMemory;
+use crate::memory::testing::{InMemoryMemory, reads_of};
 use crate::memory::*;
 use crate::session::{NewEntry, NewSession, Sessions, Sid};
 use std::sync::Arc;
@@ -137,7 +137,7 @@ async fn mentions_reader_mail_uses_the_same_state_binding_before_and_after_renam
     let rows = Arc::new(crate::mailbox::testing::InMemoryMailboxes::new());
     let owner = EntityId("bot:bart".into());
     rows.know_owner(&owner);
-    let mail = crate::mailbox::mention::Mentioning::new(rows.clone(), memory);
+    let mail = crate::mailbox::mention::Mentioning::new(rows.clone(), Arc::new(reads_of(&*memory)));
     let mailbox = MailboxName("bart".into());
     mail.create_mailbox(&mailbox, &owner, None)
         .await
@@ -188,7 +188,8 @@ async fn mentions_reader_mail_uses_the_same_state_binding_before_and_after_renam
 async fn mentions_reader_sessions_use_the_same_state_binding_before_and_after_rename() {
     let (bare, memory, thing) = fixture().await;
     let rows = Arc::new(crate::session::testing::InMemorySessions::new());
-    let sessions = crate::session::mention::Mentioning::new(rows.clone(), memory);
+    let sessions =
+        crate::session::mention::Mentioning::new(rows.clone(), Arc::new(reads_of(&*memory)));
     let run = sessions
         .begin(NewSession {
             bot: EntityId("bot:bart".into()),

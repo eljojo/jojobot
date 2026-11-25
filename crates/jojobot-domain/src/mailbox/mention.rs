@@ -18,7 +18,8 @@
 
 use std::sync::Arc;
 
-use crate::memory::{Entity, Memory, entity_wearing, mention};
+use crate::memory::mention::roster::NameSource;
+use crate::memory::{Entity, entity_wearing, mention};
 
 use super::{
     Delivered, Delivery, Mailbox, MailboxError, MailboxName, Mailboxes, Message, MessageEvent,
@@ -51,12 +52,12 @@ fn refuse_forged(text: &[&str]) -> Result<(), MailboxError> {
 /// a confident zero standing in for mail that is still there.
 pub struct Mentioning {
     inner: Arc<dyn Mailboxes>,
-    memory: Arc<dyn Memory>,
+    names: Arc<dyn NameSource + Send + Sync>,
 }
 
 impl Mentioning {
-    pub fn new(inner: Arc<dyn Mailboxes>, memory: Arc<dyn Memory>) -> Self {
-        Mentioning { inner, memory }
+    pub fn new(inner: Arc<dyn Mailboxes>, names: Arc<dyn NameSource + Send + Sync>) -> Self {
+        Mentioning { inner, names }
     }
 
     async fn render_delivery(&self, delivery: &mut Delivery) -> Result<(), MailboxError> {
@@ -84,9 +85,8 @@ impl Mentioning {
         senders: &[&str],
     ) -> Result<mention::Roster, MailboxError> {
         let store = |e: crate::memory::MemoryError| MailboxError::Store(e.to_string());
-        let kinds =
-            crate::memory::kinds::KindSet::new(self.memory.declared_kinds().await.map_err(store)?);
-        let known = mention::known_among_with(&*self.memory, texts, senders)
+        let kinds = self.names.kind_set().await.map_err(store)?;
+        let known = mention::known_among_with(&*self.names, texts, senders)
             .await
             .map_err(store)?;
         Ok(mention::Roster {
@@ -100,7 +100,7 @@ impl Mentioning {
     /// numbered address they write answering to its member. One function builds it
     /// for every text-taking write ([`mention::roster_for`]).
     async fn known_for(&self, texts: &[&str]) -> Result<mention::Roster, MailboxError> {
-        mention::roster_for(&*self.memory, texts)
+        mention::roster::roster_from(&*self.names, texts, crate::memory::Wanted::default())
             .await
             .map_err(|e| MailboxError::Store(e.to_string()))
     }
@@ -111,7 +111,7 @@ impl Mentioning {
         texts: &[&str],
         sender: &str,
     ) -> Result<mention::Roster, MailboxError> {
-        mention::roster_for_with(&*self.memory, texts, &[sender])
+        mention::roster_for_with(&*self.names, texts, &[sender])
             .await
             .map_err(|e| MailboxError::Store(e.to_string()))
     }
@@ -254,7 +254,7 @@ impl Mailboxes for Mentioning {
     /// things wear today and kept only when the sender renders as the one
     /// asked about, which is what the whole-board read always meant.
     async fn sent_by(&self, senders: &[&str]) -> Result<Vec<Message>, MailboxError> {
-        let known = mention::roster_for_with(&*self.memory, &[], senders)
+        let known = mention::roster_for_with(&*self.names, &[], senders)
             .await
             .map_err(|e| MailboxError::Store(e.to_string()))?
             .known;
@@ -470,7 +470,8 @@ mod tests {
 
     use super::*;
     use crate::mailbox::testing::InMemoryMailboxes;
-    use crate::memory::testing::InMemoryMemory;
+    use crate::memory::Memory;
+    use crate::memory::testing::{InMemoryMemory, reads_of};
     use crate::memory::{EntityId, NewEntity};
 
     fn epoch() -> Timestamp {
@@ -509,7 +510,7 @@ mod tests {
         let owner = crate::memory::EntityId(format!("bot:{name}"));
         let bare = Arc::new(InMemoryMailboxes::new());
         bare.know_owner(&owner);
-        let mailboxes = Mentioning::new(bare.clone(), memory);
+        let mailboxes = Mentioning::new(bare.clone(), Arc::new(reads_of(&*memory)));
         let mailbox_name = MailboxName(name.to_string());
         mailboxes
             .create_mailbox(&mailbox_name, &owner, None)

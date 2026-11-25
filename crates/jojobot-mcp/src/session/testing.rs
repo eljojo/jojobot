@@ -257,7 +257,9 @@ pub(crate) async fn refusing_close_mentioned()
     // domain's session mention reads through the handles.
     let mentioned = Arc::new(jojobot_domain::session::mention::Mentioning::new(
         store.clone(),
-        Arc::new(InMemoryMemory::booted()),
+        Arc::new(jojobot_domain::memory::testing::reads_of(
+            &InMemoryMemory::booted(),
+        )),
     ));
     let jojobot = Jojobot::new(
         Arc::new(InMemoryMemory::booted()),

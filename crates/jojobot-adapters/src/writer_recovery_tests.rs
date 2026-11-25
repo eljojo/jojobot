@@ -366,7 +366,9 @@ async fn writer_recovery_a_known_mailbox_read_passes_a_pending_write() {
     mail.rebuild().await.expect("load board");
     let mail = jojobot_domain::mailbox::mention::Mentioning::new(
         Arc::new(mail),
-        Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted()),
+        Arc::new(jojobot_domain::memory::testing::reads_of(
+            &jojobot_domain::memory::testing::InMemoryMemory::booted(),
+        )),
     );
     let reloads = writer.submitted_jobs();
     let store = Arc::new(AfterCommit::default());

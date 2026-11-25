@@ -375,24 +375,27 @@ pub fn wanted_names(names: &[&str]) -> crate::memory::Wanted {
 }
 
 /// [`known_among`], and the entities these names read as.
-pub async fn known_among_with(
-    memory: &dyn crate::memory::Memory,
+pub async fn known_among_with<S: NameSource + ?Sized>(
+    source: &S,
     texts: &[&str],
     names: &[&str],
 ) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    let kinds = crate::memory::kinds::KindSet::new(memory.declared_kinds().await?);
+    let kinds = source.kind_set().await?;
     let mut wanted = wanted_by(&kinds, texts);
     wanted.extend(wanted_names(names));
-    known_wanted(memory, wanted).await
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    known_of(source.names(&wanted).await?)
 }
 
 /// [`roster_for`], and the entities these names resolve to.
-pub async fn roster_for_with(
-    memory: &dyn crate::memory::Memory,
+pub async fn roster_for_with<S: NameSource + ?Sized>(
+    source: &S,
     texts: &[&str],
     names: &[&str],
 ) -> Result<Roster, crate::memory::MemoryError> {
-    roster_for_wanted(memory, texts, wanted_names(names)).await
+    roster_from(source, texts, wanted_names(names)).await
 }
 
 /// **Each adjacent pair of texts, joined the way a claim's content and details are.**

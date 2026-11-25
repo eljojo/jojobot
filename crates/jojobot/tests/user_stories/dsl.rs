@@ -1109,6 +1109,7 @@ impl Story {
         let (memory_fold, memory_index) = (folded.clone(), indexed.clone());
         let wired = jojobot::wiring::assemble_ports(
             indexed.clone(),
+            Arc::new(folded.reads()),
             mail_store.clone(),
             runs.clone(),
             runs.write_stamp(),

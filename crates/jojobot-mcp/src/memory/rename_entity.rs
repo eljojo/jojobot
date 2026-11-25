@@ -811,8 +811,10 @@ mod tests {
 
         let memory = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
         let bare_sessions = std::sync::Arc::new(InMemorySessions::new());
-        let sessions: std::sync::Arc<dyn Sessions> =
-            std::sync::Arc::new(Mentioning::new(bare_sessions.clone(), memory.clone()));
+        let sessions: std::sync::Arc<dyn Sessions> = std::sync::Arc::new(Mentioning::new(
+            bare_sessions.clone(),
+            std::sync::Arc::new(jojobot_domain::memory::testing::reads_of(&*memory)),
+        ));
         seed_bot(&memory, "gamma").await;
         let registry = std::sync::Arc::new(sid::SessionRegistry::new());
         let jojobot = Jojobot::new(
@@ -1289,8 +1291,10 @@ mod tests {
 
         let memory = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
         let bare_mail = std::sync::Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let mailboxes: std::sync::Arc<dyn Mailboxes> =
-            std::sync::Arc::new(MailboxMentioning::new(bare_mail.clone(), memory.clone()));
+        let mailboxes: std::sync::Arc<dyn Mailboxes> = std::sync::Arc::new(MailboxMentioning::new(
+            bare_mail.clone(),
+            std::sync::Arc::new(jojobot_domain::memory::testing::reads_of(&*memory)),
+        ));
         let jojobot = Jojobot::new(
             memory.clone(),
             std::sync::Arc::new(SpySearch::default()),

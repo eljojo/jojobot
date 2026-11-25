@@ -91,8 +91,14 @@ async fn a_write_through_the_log_path_handle_is_found_by_search_as_a_write_throu
     let mail = Arc::new(DoltMailboxes::open(server.pool().clone(), owners));
     let stamp = jojobot_domain::session::history::WriteStamp::new();
     let sessions = Arc::new(DoltSessions::open(server.pool().clone()).stamped_by(stamp.clone()));
-    let wired =
-        jojobot::wiring::assemble_ports(indexed.clone(), mail, sessions, stamp, Clock::Real);
+    let wired = jojobot::wiring::assemble_ports(
+        indexed.clone(),
+        Arc::new(folded.reads()),
+        mail,
+        sessions,
+        stamp,
+        Clock::Real,
+    );
 
     // **The index is filled before anything is written, as the boot fills it.** An index
     // that was never filled answers a search with a full fill of its own, which would

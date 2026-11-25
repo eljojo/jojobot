@@ -57,6 +57,7 @@ use jojobot_domain::mailbox::mention as mailbox_mention;
 use jojobot_domain::mailbox::{Mailboxes, OwnerIndex};
 use jojobot_domain::memory::Memory;
 use jojobot_domain::memory::mention;
+use jojobot_domain::memory::mention::roster::NameSource;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::session::Sessions;
@@ -224,6 +225,7 @@ pub struct Wired {
 /// runs one, needs them in.
 pub fn assemble_ports(
     indexed: Arc<IndexedMemory>,
+    names: Arc<dyn NameSource + Send + Sync>,
     bare_mail: Arc<dyn Mailboxes>,
     bare_sessions: Arc<dyn Sessions>,
     stamp: WriteStamp,
@@ -247,14 +249,10 @@ pub fn assemble_ports(
         Arc::new(FoldedSessions::new(bare_sessions, stamp, clock).with_writer(writer));
     let bare_mail: Arc<dyn Mailboxes> = mail_image.clone();
     let bare_sessions: Arc<dyn Sessions> = sessions_image.clone();
-    let mail_mentioned: Arc<dyn Mailboxes> = Arc::new(mailbox_mention::Mentioning::new(
-        bare_mail,
-        indexed.memory(),
-    ));
-    let sessions_mentioned: Arc<dyn Sessions> = Arc::new(session_mention::Mentioning::new(
-        bare_sessions,
-        indexed.memory(),
-    ));
+    let mail_mentioned: Arc<dyn Mailboxes> =
+        Arc::new(mailbox_mention::Mentioning::new(bare_mail, names.clone()));
+    let sessions_mentioned: Arc<dyn Sessions> =
+        Arc::new(session_mention::Mentioning::new(bare_sessions, names));
 
     // Mail goes through the search index too: the index reads each message the
     // writer publishes as changed, and boot loads the board once (the caller's
@@ -810,6 +808,7 @@ pub async fn boot_store_observed(
     // module's own doc.
     let wired = assemble_ports(
         indexed.clone(),
+        Arc::new(folded.reads()),
         observation.mailboxes(bare_mail_store),
         observation.sessions(bare_sessions),
         session_stamp,
@@ -1434,7 +1433,7 @@ mod tests {
         use jojobot_domain::session::{NewEntry, NewSession, Sid};
         use std::future::Future;
 
-        let (_, indexed) = assemble_memory(Arc::new(InMemoryMemory::booted()))
+        let (folded, indexed) = assemble_memory(Arc::new(InMemoryMemory::booted()))
             .await
             .unwrap();
         let writer = indexed.writer();
@@ -1442,6 +1441,7 @@ mod tests {
         let counted = Arc::new(CountedSessions::new(bare.clone()));
         let wired = assemble_ports(
             indexed,
+            Arc::new(folded.reads()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             counted.clone(),
             bare.write_stamp(),
@@ -1855,6 +1855,7 @@ mod tests {
         let runs = Arc::new(InMemorySessions::new());
         let wired = assemble_ports(
             indexed,
+            Arc::new(folded.reads()),
             mail.clone(),
             runs.clone(),
             runs.write_stamp(),
