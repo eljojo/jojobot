@@ -4354,7 +4354,7 @@ async fn a_relation_is_walkable_and_a_walk_can_filter_what_it_reaches() {
             request_id: None,
             override_token: None,
             override_reason: None,
-            name: "pet".into(),
+            name: "creature".into(),
             fields: vec![
                 FieldArgs {
                     key: "born".into(),
