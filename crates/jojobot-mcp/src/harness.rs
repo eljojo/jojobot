@@ -127,11 +127,20 @@ pub(crate) fn handler_reaching() -> Jojobot {
 fn served(
     supplied: &jojobot_domain::memory::owned::Provisions,
 ) -> jojobot_adapters::testing::log_harness::LogHarness {
-    use jojobot_adapters::testing::log_harness::LogHarness;
     let shipped: Vec<_> = jojobot_domain::memory::kinds::shipped_declarations()
         .into_iter()
         .chain(crate::seed::shipped_types())
         .collect();
+    served_declaring(supplied, &shipped)
+}
+
+/// [`served`], declaring `shipped` and nothing else: the shipped kinds are declared by the
+/// boot, and the keys they carry are what `shipped` says.
+fn served_declaring(
+    supplied: &jojobot_domain::memory::owned::Provisions,
+    shipped: &[jojobot_domain::memory::types::DeclaredType],
+) -> jojobot_adapters::testing::log_harness::LogHarness {
+    use jojobot_adapters::testing::log_harness::LogHarness;
     std::thread::scope(|scope| {
         scope
             .spawn(|| {
@@ -139,7 +148,7 @@ fn served(
                     .enable_all()
                     .build()
                     .expect("a runtime for the boot")
-                    .block_on(LogHarness::boot(supplied, &shipped))
+                    .block_on(LogHarness::boot(supplied, shipped))
             })
             .join()
             .expect("the boot of the served stack does not panic")
@@ -165,6 +174,7 @@ pub(crate) fn handler() -> Jojobot {
 /// it is for a case that is not about one and that a seeded store cannot hold
 /// for a stated reason. Name that reason where it is used.
 pub(crate) fn handler_bare() -> Jojobot {
+    let served = served_declaring(&jojobot_domain::memory::owned::Provisions::default(), &[]);
     Jojobot::new(
         Arc::new(InMemoryMemory::booted()),
         Arc::new(SpySearch::default()),
@@ -173,6 +183,8 @@ pub(crate) fn handler_bare() -> Jojobot {
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
+    .with_reads(served.reads)
+    .with_writes(served.writes)
 }
 
 /// **A handler over a store the case holds**, so a case can stage a state the
@@ -193,7 +205,8 @@ pub(crate) fn handler_over(memory: Arc<InMemoryMemory>) -> Jojobot {
 /// no other, so a case about one is built here: over the bare store it would be
 /// handed an edit nothing applies.
 pub(crate) fn handler_with_mentions() -> Jojobot {
-    handler_over_mentions(Arc::new(plain_store()))
+    // The handle over the log runs the mention step itself, so this is the plain handler.
+    handler()
 }
 
 /// [`handler_with_mentions`], over a store the caller keeps a handle to.
@@ -368,17 +381,8 @@ pub(crate) fn handler_shipped_indexed() -> Jojobot {
 /// one, or it is proving the mechanism against a store production never
 /// runs.
 pub(crate) fn handler_mentioning() -> Jojobot {
-    let bare = Arc::new(plain_store());
-    let mentioning: Arc<dyn jojobot_domain::memory::Memory> =
-        Arc::new(jojobot_domain::memory::mention::Mentioning::new(bare));
-    Jojobot::new(
-        mentioning,
-        Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(InMemorySessions::new()),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
+    // The handle over the log runs the mention step itself, so this is the plain handler.
+    handler()
 }
 
 /// **A handler wrapped in one shipped field default of the test's own
@@ -388,6 +392,7 @@ pub(crate) fn handler_field_provisioned(at: EntityId, key: &str, value: &str) ->
     let supplied = jojobot_domain::memory::owned::Provisions::new(vec![
         jojobot_domain::memory::owned::Provision::field(at, key, value),
     ]);
+    let served = served(&supplied);
     Jojobot::new(
         Arc::new(plain_store().knowing(supplied)),
         Arc::new(SpySearch::default()),
@@ -396,6 +401,8 @@ pub(crate) fn handler_field_provisioned(at: EntityId, key: &str, value: &str) ->
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
+    .with_reads(served.reads)
+    .with_writes(served.writes)
 }
 
 /// **A handler over a store the case holds, with the real index in front of
@@ -432,6 +439,7 @@ pub(crate) fn handler_indexed_carrying(
 
 /// A handler whose search port is a spy the test keeps a handle on.
 pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
+    let served = served(&jojobot_domain::memory::owned::Provisions::default());
     Jojobot::new(
         Arc::new(plain_store()),
         spy,
@@ -440,6 +448,8 @@ pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
+    .with_reads(served.reads)
+    .with_writes(served.writes)
 }
 
 /// Pull the single text block out of a tool result.
