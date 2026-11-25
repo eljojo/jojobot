@@ -1060,8 +1060,7 @@ async fn a_view_the_state_does_not_serve_stops_the_lookup_and_is_not_no_such_vie
 /// asks for what points at the subject along it does not ask for the tree children.
 #[tokio::test]
 async fn a_walk_in_along_parent_follows_the_key_and_not_the_tree() {
-    let memory = Arc::new(InMemoryMemory::seeded());
-    let healthy = handler_over(memory.clone());
+    let healthy = handler();
     crate::memory::testing::ensure(&healthy, "project:atlas").await;
     child_work(&healthy, "sigma", "project:atlas").await;
     let served = recall_json(
