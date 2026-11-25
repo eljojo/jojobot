@@ -78,7 +78,8 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     // A clone shares the store's counters, and `open_provisioned` takes the
     // store itself.
     let counted = bare.clone();
-    let resolved = jojobot::wiring::open_provisioned(bare, supplied.clone())
+    let held = jojobot_adapters::dolt::memory::kind_table_rows(server.pool()).await;
+    let resolved = jojobot::wiring::open_provisioned(bare, supplied.clone(), &held)
         .await
         .expect("the build's provisions do not collide with an empty store");
     // The boot imports the claims and then journals the store; an edit is decided over

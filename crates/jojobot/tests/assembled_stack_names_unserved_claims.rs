@@ -83,7 +83,8 @@ async fn the_stack_the_binary_builds_names_the_claim_a_survivor_cannot_serve_and
             .await
             .expect("the stray claim lands");
     }
-    let resolved = jojobot::wiring::open_provisioned(bare, supplied.clone())
+    let held = jojobot_adapters::dolt::memory::kind_table_rows(server.pool()).await;
+    let resolved = jojobot::wiring::open_provisioned(bare, supplied.clone(), &held)
         .await
         .expect("the build's provisions do not collide with an empty store");
     jojobot_adapters::testing::legacy::import_claims_supplying(server.pool(), &supplied).await;

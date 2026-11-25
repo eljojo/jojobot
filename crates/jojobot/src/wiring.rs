@@ -57,6 +57,7 @@ use jojobot_domain::clock::Clock;
 use jojobot_domain::mailbox::mention as mailbox_mention;
 use jojobot_domain::mailbox::{Mailboxes, OwnerIndex};
 use jojobot_domain::memory::Memory;
+use jojobot_domain::memory::MemoryError;
 use jojobot_domain::memory::mention;
 use jojobot_domain::memory::mention::roster::NameSource;
 use jojobot_domain::memory::owned::Provisions;
@@ -102,6 +103,7 @@ async fn timed<T>(step: &'static str, work: impl std::future::Future<Output = T>
 pub async fn open_provisioned<M: Memory + Clone + 'static>(
     bare: M,
     supplied: Provisions,
+    held_kinds: &Result<Vec<(String, jojobot_domain::memory::types::Origin)>, MemoryError>,
 ) -> anyhow::Result<Arc<dyn Memory>> {
     // **The kinds this build ships are the kinds the process knows**, from the build's
     // own list: no store is asked, so a store that cannot be reached cannot leave the
@@ -117,10 +119,10 @@ pub async fn open_provisioned<M: Memory + Clone + 'static>(
     // where those kinds are until the claims State holds them, so it is read here; the
     // State's own kinds load after the reconcile. A table that cannot be read leaves the
     // shipped kinds, which the check then reports as not run.
-    match bare.declared_kinds().await {
-        Ok(held) => {
-            jojobot_domain::memory::kinds::intern_declared(held.into_iter().map(|(token, _)| token))
-        }
+    match held_kinds {
+        Ok(held) => jojobot_domain::memory::kinds::intern_declared(
+            held.iter().map(|(token, _)| token.clone()),
+        ),
         Err(e) => tracing::warn!(
             error = %e,
             "CALLER KINDS NOT LOADED BEFORE THE FIRST READ — the kind table could not be read. \
@@ -682,7 +684,11 @@ pub async fn boot_store_observed(
     let bare_memory = DoltMemory::open(store.pool().clone())
         .knowing(supplied.clone())
         .on_clock(clock);
-    let resolved = open_provisioned(bare_memory.clone(), supplied.clone()).await?;
+    // **The kind table is read once at boot**, here, as the source of the kinds a caller
+    // declared: the first read of a stored row and the reconcile below are both given this
+    // answer, and nothing writes the table.
+    let held_kinds = jojobot_adapters::dolt::memory::kind_table_rows(store.pool()).await;
+    let resolved = open_provisioned(bare_memory.clone(), supplied.clone(), &held_kinds).await?;
 
     // **Wrapped in the decorators the story harness shares too** — see this
     // module's own doc for why this is two stages rather than one. The search

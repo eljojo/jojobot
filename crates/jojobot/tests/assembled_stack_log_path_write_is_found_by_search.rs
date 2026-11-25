@@ -74,7 +74,8 @@ async fn a_write_through_the_log_path_handle_is_found_by_search_as_a_write_throu
     let supplied = jojobot_mcp::provisions();
     let bare = DoltMemory::open(server.pool().clone()).knowing(supplied.clone());
     let counted = bare.clone();
-    let resolved = jojobot::wiring::open_provisioned(bare, supplied.clone())
+    let held = jojobot_adapters::dolt::memory::kind_table_rows(server.pool()).await;
+    let resolved = jojobot::wiring::open_provisioned(bare, supplied.clone(), &held)
         .await
         .expect("the build's provisions do not collide with an empty store");
     jojobot_adapters::testing::legacy::import_claims_supplying(server.pool(), &supplied).await;

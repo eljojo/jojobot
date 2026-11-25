@@ -5108,13 +5108,19 @@ impl Memory for DoltMemory {
     }
 
     async fn declared_kinds(&self) -> Result<Vec<(String, Origin)>, MemoryError> {
-        let rows: Vec<(String, String)> =
-            sqlx::query_as("SELECT token, origin FROM kind ORDER BY token")
-                .fetch_all(&self.pool)
-                .await
-                .map_err(store)?;
-        Ok(rows.into_iter().map(kind_row).collect())
+        kind_table_rows(&self.pool).await
     }
+}
+
+/// **The kind table, read.** The one reader of it: the boot reads it once, as the source
+/// of the kinds a caller declared that the claims State does not hold yet.
+pub async fn kind_table_rows(pool: &MySqlPool) -> Result<Vec<(String, Origin)>, MemoryError> {
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT token, origin FROM kind ORDER BY token")
+            .fetch_all(pool)
+            .await
+            .map_err(store)?;
+    Ok(rows.into_iter().map(kind_row).collect())
 }
 
 /// **A kind row as the port reports it.** A row whose origin names nothing this
