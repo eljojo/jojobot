@@ -2127,41 +2127,38 @@ async fn a_store_holding_a_thing_of_a_dropped_kind() -> (WithoutBuiltOn, EntityI
     (WithoutBuiltOn(store), thing)
 }
 
-/// **No default read of an existing thing is refused for its kind.** Any other answer,
-/// an empty list or an unknown claim, is fine: the case is about the kind.
-fn not_refused_for_its_kind<T>(read: &str, answer: Result<T, MemoryError>) {
-    if let Err(refused) = answer {
-        let said = refused.to_string();
-        assert!(
-            !said.contains("no kind is named") && !said.contains("never loaded"),
-            "{read} refused a thing of a dropped kind for its kind: {said}"
-        );
-    }
+/// **A default read of an existing thing succeeds.** The thing is stored and its kind
+/// is no longer declared, so any refusal is a failure.
+fn reads_ok<T: std::fmt::Debug>(read: &str, answer: Result<T, MemoryError>) {
+    assert!(
+        answer.is_ok(),
+        "{read} of a thing of a dropped kind did not succeed: {answer:?}"
+    );
 }
 
 #[tokio::test]
 async fn the_default_built_on_reads_a_thing_of_a_dropped_kind() {
     let (store, thing) = a_store_holding_a_thing_of_a_dropped_kind().await;
     let source = FactAddress::new(thing, FactId("f1".into()));
-    not_refused_for_its_kind("built_on", store.built_on(&source).await);
+    reads_ok("built_on", store.built_on(&source).await);
 }
 
 #[tokio::test]
 async fn the_default_thought_writers_read_a_thing_of_a_dropped_kind() {
     let (store, thing) = a_store_holding_a_thing_of_a_dropped_kind().await;
-    not_refused_for_its_kind("thought_writers", store.thought_writers(&thing).await);
+    reads_ok("thought_writers", store.thought_writers(&thing).await);
 }
 
 #[tokio::test]
 async fn the_default_referring_to_reads_a_thing_of_a_dropped_kind() {
     let (store, thing) = a_store_holding_a_thing_of_a_dropped_kind().await;
-    not_refused_for_its_kind("referring_to", store.referring_to(&thing).await);
+    reads_ok("referring_to", store.referring_to(&thing).await);
 }
 
 #[tokio::test]
 async fn the_default_children_read_a_thing_of_a_dropped_kind() {
     let (store, thing) = a_store_holding_a_thing_of_a_dropped_kind().await;
-    not_refused_for_its_kind("children", store.children(&thing).await);
+    reads_ok("children", store.children(&thing).await);
 }
 
 /// **Asking who points at a thing costs the same however many entities and

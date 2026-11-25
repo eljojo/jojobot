@@ -808,18 +808,13 @@ async fn a_world_with_an_archived_kind(name: &str) -> World {
 const ARCHIVED_KIND: &str = "retired-walrus-two";
 const ARCHIVED_THING: &str = "retired-walrus-two:alpha";
 
-/// **A read of a thing of an archived kind is not refused for its kind.** Any other
-/// answer, an empty list or an unknown claim, is fine: the case is about the kind.
-fn not_refused_for_its_kind<T: std::fmt::Debug>(read: &str, answer: Result<T, MemoryError>) {
-    if let Err(refused) = answer {
-        let said = refused.to_string();
-        assert!(
-            !said.contains("names no kind")
-                && !said.contains("no kind is named")
-                && !said.contains("never loaded"),
-            "{read} refused a thing of an archived kind for its kind: {said}"
-        );
-    }
+/// **A read of a thing of an archived kind succeeds.** The thing is stored and its kind
+/// is archived, so any refusal, for its kind or for any other reason, is a failure.
+fn reads_ok<T: std::fmt::Debug>(read: &str, answer: Result<T, MemoryError>) {
+    assert!(
+        answer.is_ok(),
+        "{read} of a thing of an archived kind did not succeed: {answer:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -849,7 +844,7 @@ async fn built_on_a_claim_of_an_archived_kind_still_reads() {
     let read = world
         .job(async move { memory.built_on(&source).await })
         .await;
-    not_refused_for_its_kind("built_on", read);
+    reads_ok("built_on", read);
     world.writer.drain().await;
     world.server.stop().await;
 }
@@ -861,7 +856,7 @@ async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
     let read = world
         .job(async move { memory.referring_to(&id(ARCHIVED_THING)).await })
         .await;
-    not_refused_for_its_kind("referring_to", read);
+    reads_ok("referring_to", read);
     world.writer.drain().await;
     world.server.stop().await;
 }
@@ -873,7 +868,39 @@ async fn the_thought_writers_of_a_thing_of_an_archived_kind_still_read() {
     let read = world
         .job(async move { memory.thought_writers(&id(ARCHIVED_THING)).await })
         .await;
-    not_refused_for_its_kind("thought_writers", read);
+    reads_ok("thought_writers", read);
+    world.writer.drain().await;
+    world.server.stop().await;
+}
+
+/// **The adapter refuses a reference to a kind its store does not declare**, with no
+/// verb in front of it: a kind only another store of this process declared parses, and
+/// the declaration is still refused before it is written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_adapter_refuses_a_reference_to_a_kind_its_store_does_not_declare() {
+    use jojobot_domain::memory::types::{DeclaredType, Field};
+    let mut world = world("entity-events-declare-foreign-kind").await;
+    jojobot_domain::memory::kinds::intern_declared(["retired-walrus-seven"]);
+    let kind = jojobot_domain::memory::EntityKind::from_token("retired-walrus-seven")
+        .expect("another store declared the kind, so the process parses it");
+    let memory = world.memory.clone();
+    let refused = world
+        .job(async move {
+            memory
+                .declare_type(
+                    DeclaredType::new("stray", vec![Field::pointing_at("venue", kind)]),
+                    None,
+                )
+                .await
+        })
+        .await;
+    let said = refused
+        .expect_err("a kind this store does not declare is refused")
+        .to_string();
+    assert!(
+        said.contains("retired-walrus-seven"),
+        "the refusal names the kind: {said}"
+    );
     world.writer.drain().await;
     world.server.stop().await;
 }
@@ -896,7 +923,7 @@ async fn the_fold_reads_what_was_built_on_a_claim_of_an_archived_kind() {
         id(ARCHIVED_THING),
         jojobot_domain::memory::FactId("f1".into()),
     );
-    not_refused_for_its_kind("the fold's built_on", folded.built_on(&source).await);
+    reads_ok("the fold's built_on", folded.built_on(&source).await);
     world.writer.drain().await;
     world.server.stop().await;
 }
@@ -905,7 +932,7 @@ async fn the_fold_reads_what_was_built_on_a_claim_of_an_archived_kind() {
 async fn the_fold_reads_who_points_at_a_thing_of_an_archived_kind() {
     let mut world = a_world_with_an_archived_kind("entity-events-fold-referring").await;
     let folded = the_fold_over(&world).await;
-    not_refused_for_its_kind(
+    reads_ok(
         "the fold's referring_to",
         folded.referring_to(&id(ARCHIVED_THING)).await,
     );
@@ -917,7 +944,7 @@ async fn the_fold_reads_who_points_at_a_thing_of_an_archived_kind() {
 async fn the_fold_reads_the_thought_writers_of_a_thing_of_an_archived_kind() {
     let mut world = a_world_with_an_archived_kind("entity-events-fold-writers").await;
     let folded = the_fold_over(&world).await;
-    not_refused_for_its_kind(
+    reads_ok(
         "the fold's thought_writers",
         folded.thought_writers(&id(ARCHIVED_THING)).await,
     );
