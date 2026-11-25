@@ -68,6 +68,8 @@ mod after_append_tests;
 #[cfg(test)]
 mod app_event_tests;
 #[cfg(test)]
+mod declare_type_tests;
+#[cfg(test)]
 mod entity_receipt_tests;
 #[cfg(test)]
 mod logstore_tests;

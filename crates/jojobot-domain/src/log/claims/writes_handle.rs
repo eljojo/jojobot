@@ -2027,12 +2027,58 @@ impl Writes {
         )))))
     }
 
+    /// **declare_type, entered through the writer's queue when the handle holds one**; the
+    /// body is [`Self::declare_type_in`].
     pub async fn declare_type(
         &self,
         declared: types::DeclaredType,
         by_session: Option<&str>,
     ) -> Result<types::DeclaredType, MemoryError> {
-        self.memory()?.declare_type(declared, by_session).await
+        if self.runs_serially()? {
+            let me = self.clone();
+            let session = by_session.map(str::to_string);
+            return self
+                .serially(Box::pin(async move {
+                    me.declare_type_in(declared, session.as_deref()).await
+                }))
+                .await;
+        }
+        Box::pin(self.declare_type_in(declared, by_session)).await
+    }
+
+    /// **A declaration decided over the claims State and committed as one append**: the
+    /// event that declares it, with the id of the call spent in the batch. A declaration
+    /// the State already holds appends nothing and answers as landed.
+    async fn declare_type_in(
+        &self,
+        declared: types::DeclaredType,
+        by_session: Option<&str>,
+    ) -> Result<types::DeclaredType, MemoryError> {
+        let Some(log) = &self.log else {
+            return self.memory()?.declare_type(declared, by_session).await;
+        };
+        let call = log.entered("declare_type").await?;
+        let at = log.clock.now();
+        let (declared, events) = log.read(|state| {
+            super::type_change::prepare_declare_type(
+                state,
+                &declared,
+                at,
+                by_session.map(str::to_string),
+            )
+        })??;
+        let landed = format!("{{\"name\":{}}}", crate::request::json_text(&declared.name));
+        let receipt = crate::request::take().map(|reservation| (reservation, landed));
+        // A declaration the State holds makes no event: with no id to spend there is
+        // nothing to append, and the call answers as landed.
+        if events.is_empty() && receipt.is_none() {
+            return Ok(declared);
+        }
+        log.port
+            .submit(receipt, Vec::new(), events.clone(), at)
+            .await?;
+        log.landed(&call, &events).await;
+        Ok(declared)
     }
 
     pub async fn declare_kind(

@@ -5,10 +5,12 @@
 
 use jiff::Timestamp;
 
-use super::ClaimEvent;
 use super::import::live;
+use super::{ClaimEvent, State};
 use crate::log::{Event, ObjectId};
+use crate::memory::numbered::{Change, Reach};
 use crate::memory::types::{DeclaredType, Field, KindKeysPlan, Origin};
+use crate::memory::{MemoryError, types};
 
 /// The events of declaring `declared` when the State holds `held` for its name:
 /// none when the State already holds exactly this declaration, so a seed run
@@ -31,6 +33,89 @@ pub fn type_declaration_events(
         at,
         run,
     )]
+}
+
+/// **A declaration of a type, decided over the State**: the declaration normalized, and the
+/// event that makes it, or none when the State already holds exactly it.
+///
+/// A caller's declaration over a shipped one is refused with what a caller's own had held,
+/// when the State remembers one. A declaration that would leave a member of a numbered
+/// collection with a number it did not hold is refused, each collection judged under the
+/// declaration being made (a key it leaves out is no longer declared).
+///
+/// **What the State cannot tell is whose keys a declaration holds.** The kind-owned keys a
+/// caller added to a shipped kind sit in the same declaration as the type's own, and no verb
+/// declares a kind any more, so a declaration over a name that is a kind is not refused here
+/// for owning the other half's keys.
+pub fn prepare_declare_type(
+    state: &State,
+    declared: &DeclaredType,
+    at: Timestamp,
+    run: Option<String>,
+) -> Result<(DeclaredType, Vec<Event<ClaimEvent>>), MemoryError> {
+    types::validate_type(declared)?;
+    let declared = declared.normalized();
+    let kind = ObjectId(declared.name.clone());
+    let held = state.declared(&kind).cloned();
+    if let Err(MemoryError::ShippedType { name, .. }) =
+        types::guard_replacement(&declared, held.as_ref().map(|held| held.origin))
+    {
+        let displaced = state.displaced_type(&name);
+        return Err(MemoryError::ShippedType { name, displaced });
+    }
+    // **The collections that number by a key this declaration names or the one it replaces
+    // named, as they stand before it.** A key's fold is part of what its writes come to, so
+    // declaring it a counter changes what every member holds without a write to any member.
+    let named: std::collections::BTreeSet<&str> = declared
+        .fields
+        .iter()
+        .map(|field| field.key.as_str())
+        .chain(
+            held.iter()
+                .flat_map(|held| held.fields.iter().map(|field| field.key.as_str())),
+        )
+        .collect();
+    let all = state.listing();
+    let mut before = Vec::new();
+    for collection in state.collections_numbering_by(&named) {
+        if let Some(scope) =
+            state.numbered_scope_under(&collection, &all, &state.declared_types())?
+        {
+            before.push(scope);
+        }
+    }
+    for scope in before {
+        let mut under = state.declared_types();
+        under.retain(|held| held.name != declared.name);
+        under.push(declared.clone());
+        let Some(after) = state.numbered_scope_under(&scope.collection, &all, &under)? else {
+            continue;
+        };
+        let change = Change {
+            holds: after
+                .members
+                .iter()
+                .map(|member| {
+                    let held = member
+                        .value
+                        .iter()
+                        .map(|value| (scope.key.clone(), value.clone()))
+                        .collect();
+                    (member.handle.clone(), held)
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let reach = Reach {
+            scopes: vec![scope],
+            ..Default::default()
+        };
+        if let Some(refusal) = reach.refuses(&change) {
+            return Err(refusal);
+        }
+    }
+    let events = type_declaration_events(held.as_ref(), &declared, at, run);
+    Ok((declared, events))
 }
 
 /// **The declaration a kind holds once a declaration of its keys has landed**, as the
