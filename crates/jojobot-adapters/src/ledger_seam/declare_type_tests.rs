@@ -4,8 +4,8 @@
 
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{LogStore, Position};
-use jojobot_domain::memory::MemoryError;
 use jojobot_domain::memory::types::{DeclaredType, Field, Origin, ValueType};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact};
 use jojobot_domain::request;
 
 use super::logstore_tests::{a_call, landed_under_alpha, reads_of, writes_with_a_bot_and_homer};
@@ -148,4 +148,61 @@ async fn a_declaration_spends_the_id_of_its_call() {
     assert!(scope.was_spent(), "the call's id is spent");
     let landed = landed_under_alpha(&seam).expect("the ledger holds the id");
     assert!(landed.contains("tally"), "{landed}");
+}
+
+/// A claim that sets `key` to `value` on `about`, as a write of the key.
+fn writing(about: &EntityId, key: &str, value: &str) -> NewFact {
+    let mut fact = NewFact::about(about.clone(), "a number", jiff::civil::date(2026, 11, 1));
+    fact.fields.insert(key.into(), value.into());
+    fact.sets.insert(key.into());
+    fact
+}
+
+/// **A declaration that would change a number a member of a numbered collection holds is
+/// refused.** A collection numbers its members by a key; a member written twice under the key
+/// holds the newest write, and declaring the key a counter would make it the sum, so its
+/// number would move without a write to it.
+#[tokio::test]
+async fn a_declaration_that_moves_a_members_number_is_refused() {
+    let (writes, _seam, log, _) = writes_with_a_bot_and_homer().await;
+    let collection = EntityId("topic:alpha".into());
+    let member = EntityId("topic:beta".into());
+    writes
+        .add_entity(NewEntity::new(collection.clone(), "Alpha", "fixture"))
+        .await
+        .expect("the collection commits");
+    writes
+        .add_entity(NewEntity {
+            parent: Some(collection.clone()),
+            ..NewEntity::new(member.clone(), "Beta", "fixture")
+        })
+        .await
+        .expect("the member commits");
+    writes
+        .capture(writing(&collection, "numbers_by", "number"))
+        .await
+        .expect("the collection is numbered");
+    for _ in 0..2 {
+        writes
+            .capture(writing(&member, "number", "1"))
+            .await
+            .expect("the member is written");
+    }
+    let mut counter = Field::new("number", ValueType::Number);
+    counter.folds = jojobot_domain::memory::types::Fold::Sum;
+    let counting = DeclaredType {
+        name: "topic".into(),
+        fields: vec![counter],
+        origin: Origin::Declared,
+        must: None,
+    };
+    let before = batches(&log).await;
+
+    let refused = writes.declare_type(counting, None).await;
+
+    assert!(
+        refused.is_err(),
+        "the member's number would move: {refused:?}"
+    );
+    assert_eq!(batches(&log).await, before, "a refusal appends nothing");
 }
