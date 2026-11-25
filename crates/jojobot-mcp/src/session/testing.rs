@@ -834,6 +834,12 @@ pub(crate) fn age_role_lease(
 pub(crate) enum Fault {
     /// Refuse it.
     Refuse,
+    /// Let the first `allowed` through, counting them in `seen`, and refuse every one after:
+    /// a store that takes some of a call's writes and stops, as a lost connection leaves it.
+    RefuseAfter {
+        allowed: usize,
+        seen: Arc<std::sync::atomic::AtomicUsize>,
+    },
     /// Count it in `entered`, then wait for `wait` before it goes through: a write that
     /// waits behind another, as behind a merge.
     Hold {
@@ -871,6 +877,18 @@ impl FaultsAppendsNaming {
     /// Fault every append from now on whose events name `handle`.
     pub(crate) fn arm(&self, handle: &str, fault: Fault) {
         *self.armed.lock().expect("the fault is not poisoned") = Some((handle.to_string(), fault));
+    }
+
+    /// Take the first `allowed` appends naming `handle` from now on and refuse every one
+    /// after them.
+    pub(crate) fn refuse_after(&self, handle: &str, allowed: usize) {
+        self.arm(
+            handle,
+            Fault::RefuseAfter {
+                allowed,
+                seen: Default::default(),
+            },
+        );
     }
 
     /// Let appends through again.
@@ -920,9 +938,16 @@ impl jojobot_domain::log::LogStore for FaultsAppendsNaming {
                 events
                     .iter()
                     .any(|event| format!("{:?}", event.payload).contains(&needle))
-                    .then(|| match fault {
-                        Fault::Refuse => None,
-                        Fault::Hold { wait, entered } => Some((wait.clone(), entered.clone())),
+                    .then_some(())
+                    .and_then(|()| match fault {
+                        Fault::Refuse => Some(None),
+                        Fault::RefuseAfter { allowed, seen } => {
+                            let before = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            (before >= *allowed).then_some(None)
+                        }
+                        Fault::Hold { wait, entered } => {
+                            Some(Some((wait.clone(), entered.clone())))
+                        }
                     })
             })
         };
@@ -987,4 +1012,20 @@ pub(crate) fn served_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) -
         reads: harness.reads,
         writes: harness.writes,
     }
+}
+
+/// **The plain handler over a log store the case wraps**: the world declares the shipped
+/// kinds and no keys for them, as [`Served::bare`] does.
+pub(crate) fn handler_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) -> Jojobot {
+    let served = served_over_store(store);
+    Jojobot::new(
+        Arc::new(InMemoryMemory::seeded()),
+        Arc::new(SpySearch::default()),
+        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        Arc::new(InMemorySessions::new()),
+        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+        seeded_registry(),
+    )
+    .with_reads(served.reads)
+    .with_writes(served.writes)
 }

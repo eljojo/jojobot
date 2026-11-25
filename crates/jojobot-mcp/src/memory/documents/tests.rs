@@ -953,27 +953,15 @@ async fn a_move_that_stops_partway_is_finished_by_sending_it_again() {
         big.push_str("\n\n");
     }
     let text = format!("{big}# Last\n\nend\n");
-    let inner = Arc::new(InMemoryMemory::seeded());
-    let healthy = handler_over(inner.clone());
+    let store = crate::session::testing::FaultsAppendsNaming::new();
+    let healthy = crate::session::testing::handler_over_store(store.clone());
     put_ok(&healthy, "document:alpha", &text).await;
     let big_head = address_of(&healthy, "document:alpha", "# Big").await;
     let last = address_of(&healthy, "document:alpha", "# Last").await;
 
-    let failing = Jojobot::new(
-        Arc::new(FailsOnCapture {
-            inner: inner.clone(),
-            fails_from: usize::MAX,
-            seen: Default::default(),
-            edits_fail_from: 2,
-            edits_seen: Default::default(),
-        }),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
-    let stopped = failing
+    // The store takes the section's own place and stops before the rest.
+    store.refuse_after("document:alpha", 1);
+    let stopped = healthy
         .update_fact(Parameters(UpdateFactArgs {
             after: Some(last.clone()),
             ..update_args(&big_head)
@@ -989,6 +977,7 @@ async fn a_move_that_stops_partway_is_finished_by_sending_it_again() {
         stopped.message
     );
 
+    store.lift();
     let finished = move_section(&healthy, &big_head, &last).await;
     assert_ne!(json_of(&finished)["status"], "blocked", "{finished:?}");
     assert_eq!(

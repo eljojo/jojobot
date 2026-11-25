@@ -121,8 +121,7 @@ async fn text_of(jojobot: &Jojobot) -> String {
 /// the part that did not land.
 #[tokio::test]
 async fn a_forward_move_resent_without_an_id_writes_the_leads_the_first_call_planned() {
-    let clean = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::seeded());
-    let clean_handler = handler_over(clean.clone());
+    let clean_handler = handler();
     put_text(&clean_handler, GLUED).await;
     let beta = address_of(&clean_handler, "# Beta").await;
     let gamma = address_of(&clean_handler, "# Gamma").await;
@@ -136,9 +135,18 @@ async fn a_forward_move_resent_without_an_id_writes_the_leads_the_first_call_pla
     let expected = text_of(&clean_handler).await;
     assert_eq!(expected, MOVED, "the clean move reads as the literal does");
 
-    let inner = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::seeded());
-    let healthy = handler_over(inner.clone());
-    assert_eq!(stalled_then_resent(&healthy, inner).await, expected);
+    let store = crate::session::testing::FaultsAppendsNaming::new();
+    let healthy = crate::session::testing::handler_over_store(store.clone());
+    assert_eq!(
+        stalled_then_resent(
+            &healthy,
+            &healthy,
+            || { store.refuse_after("document:alpha", 1) },
+            || store.lift()
+        )
+        .await,
+        expected
+    );
 }
 
 /// The sections of the move cases, written with no blank line between them.
@@ -187,7 +195,11 @@ async fn over_dolt_a_forward_move_resent_without_an_id_writes_the_leads_the_firs
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
     );
-    assert_eq!(stalled_then_resent(&healthy, memory).await, MOVED);
+    let stopped = stops_after_the_first_edit(memory);
+    assert_eq!(
+        stalled_then_resent(&healthy, &stopped, || {}, || {}).await,
+        MOVED
+    );
 }
 
 /// Puts [`GLUED`], moves Beta behind Gamma through a store that stops after the
@@ -195,18 +207,22 @@ async fn over_dolt_a_forward_move_resent_without_an_id_writes_the_leads_the_firs
 /// document.
 async fn stalled_then_resent(
     healthy: &Jojobot,
-    inner: Arc<dyn jojobot_domain::memory::Memory>,
+    stopping: &Jojobot,
+    stop: impl FnOnce(),
+    resume: impl FnOnce(),
 ) -> String {
     put_text(healthy, GLUED).await;
     let beta = address_of(healthy, "# Beta").await;
     let gamma = address_of(healthy, "# Gamma").await;
-    let stopped = stops_after_the_first_edit(inner)
+    stop();
+    let stopped = stopping
         .update_fact(Parameters(UpdateFactArgs {
             after: Some(gamma.clone()),
             ..update_args(&beta)
         }))
         .await;
     assert!(stopped.is_err(), "the store stopped after the heading");
+    resume();
 
     healthy
         .update_fact(Parameters(UpdateFactArgs {

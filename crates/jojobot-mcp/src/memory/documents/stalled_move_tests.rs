@@ -55,8 +55,8 @@ async fn a_move_behind_a_section_whose_move_stopped_after_its_heading_does_not_p
         big.push_str("\n\n");
     }
     let text = format!("# Small\n\nsmall\n\n{big}# Last\n\nend\n");
-    let inner = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::seeded());
-    let healthy = handler_over(inner.clone());
+    let store = crate::session::testing::FaultsAppendsNaming::new();
+    let healthy = crate::session::testing::handler_over_store(store.clone());
     ensure(&healthy, "document:alpha").await;
     let put = json_of(
         &healthy
@@ -82,26 +82,14 @@ async fn a_move_behind_a_section_whose_move_stopped_after_its_heading_does_not_p
     let last = address_of(&healthy, "document:alpha", "# Last").await;
 
     // The section's own place lands, and the store stops before its chunks.
-    let failing = Jojobot::new(
-        Arc::new(FailsOnCapture {
-            inner: inner.clone(),
-            fails_from: usize::MAX,
-            seen: Default::default(),
-            edits_fail_from: 2,
-            edits_seen: Default::default(),
-        }),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
-    let stopped = failing
+    store.refuse_after("document:alpha", 1);
+    let stopped = healthy
         .update_fact(Parameters(moving(&big_head, &last)))
         .await
         .expect_err("a store that stopped is an error");
     let data = stopped.data.clone().expect("the error carries data");
     assert_eq!(data["moved"].as_array().map(Vec::len), Some(1), "{data}");
+    store.lift();
 
     // A move behind the section whose chunks still read before it.
     let answered = tokio::spawn({
