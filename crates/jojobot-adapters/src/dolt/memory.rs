@@ -1843,10 +1843,8 @@ impl DoltMemory {
             return Ok(None);
         }
         Self::set_lease_heartbeat(&mut tx, &key, moment, &self.clock).await?;
-        // The signal `write_summary` reads, so the search index sees the new moment
-        // as a change although no claim write was added. **Not an id's write**: a
-        // renewal overwrites a moment and is its own repeat, so it spends no request id.
-        append_entity_write(&mut tx, &handle, &self.clock, patch.session.as_deref()).await?;
+        // **Not an id's write**: a renewal overwrites a moment and is its own repeat, so it
+        // spends no request id. It appends no version row: the fold counts its own changes.
         super::requests::commit_emitted(tx, &self.clock)
             .await
             .map_err(store)?;

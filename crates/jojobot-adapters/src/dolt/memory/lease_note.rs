@@ -95,15 +95,12 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for HeartbeatHome {
     async fn keep_in_place(
         &self,
         role: &EntityId,
-        handle: &EntityId,
+        _handle: &EntityId,
         moment: &str,
-        session: Option<&str>,
+        _session: Option<&str>,
     ) -> Result<jiff::Timestamp, MemoryError> {
         let mut tx = self.pool.begin().await.map_err(store)?;
         let kept_at = DoltMemory::set_lease_heartbeat(&mut tx, role, moment, &self.clock).await?;
-        // The signal `write_summary` reads, so the search index sees the new moment as
-        // a change although no claim write was added.
-        append_entity_write(&mut tx, handle, &self.clock, session).await?;
         crate::dolt::requests::commit_emitted(tx, &self.clock)
             .await
             .map_err(store)?;

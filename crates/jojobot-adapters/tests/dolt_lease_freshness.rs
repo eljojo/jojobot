@@ -370,3 +370,136 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
         "the change of a renewal is the moment the home kept it"
     );
 }
+
+/// **A renewal writes no `entity_write` row.** The row was the signal the old change
+/// count read; the fold counts its own changes, and the lease read takes the moment
+/// the home kept, so the renewal leaves the version table as it was.
+#[tokio::test]
+async fn a_renewal_leaves_the_version_rows_of_the_role_as_they_were() {
+    let pool = shared_database("leaserowsstop")
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
+    let bot = EntityId("bot:contract-lease-holder".into());
+    memory
+        .add_entity(NewEntity::new(
+            bot.clone(),
+            "Contract Lease Holder",
+            "user-named",
+        ))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let role = EntityId("role:contract-lease-stamp".into());
+    memory
+        .add_entity(NewEntity {
+            parent: Some(bot.clone()),
+            ..NewEntity::new(role.clone(), "lease-stamp", "contract-fixture")
+        })
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let now = jiff::Timestamp::now();
+    let claim = memory
+        .capture(NewFact {
+            fields: fields_at("delta", now - jiff::SignedDuration::from_mins(10)),
+            derived: fields_at("delta", now).into_keys().collect(),
+            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
+        })
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("not blocked");
+    let versions = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM entity_write")
+            .fetch_one(&pool)
+            .await
+            .expect("a count")
+    };
+    let before = versions().await;
+
+    let renewed = memory
+        .update_fact(
+            &claim.address(),
+            RoleWrite::Renew {
+                claimant: "delta",
+                at: now - jiff::SignedDuration::from_mins(2),
+            }
+            .patch("lease-stamp"),
+            &bot,
+        )
+        .await
+        .expect("the renewal lands");
+    assert!(renewed.written().is_some(), "the renewal was blocked");
+
+    assert_eq!(
+        versions().await,
+        before,
+        "a renewal appended a version row of the role"
+    );
+}
+
+/// **The heartbeat home keeps a renewal in place with no version row.** The domain's
+/// write bodies renew through it, and a renewal leaves the version table as it was.
+#[tokio::test]
+async fn the_heartbeat_home_keeps_a_renewal_in_place_without_a_version_row() {
+    use jojobot_domain::log::claims::lease_home::LeaseHome;
+
+    let pool = shared_database("leasehomerows")
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
+        .await
+        .into_folded();
+    let role = EntityId("role:contract-lease-stamp".into());
+    memory
+        .add_entity(NewEntity::new(
+            role.clone(),
+            "lease-stamp",
+            "contract-fixture",
+        ))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let key: String = sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
+        .bind(role.as_str())
+        .fetch_one(&pool)
+        .await
+        .expect("the role is stored");
+    let versions = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM entity_write")
+            .fetch_one(&pool)
+            .await
+            .expect("a count")
+    };
+    let before = versions().await;
+
+    let home = dolt.heartbeat_home();
+    let moment = jiff::Timestamp::now().to_string();
+    home.keep_in_place(&EntityId(key.clone()), &role, &moment, None)
+        .await
+        .expect("the renewal is kept");
+
+    let kept: String = sqlx::query_scalar("SELECT moment FROM role_lease_heartbeat WHERE role = ?")
+        .bind(&key)
+        .fetch_one(&pool)
+        .await
+        .expect("the home holds the renewal");
+    assert_eq!(kept, moment, "the renewal is on the home");
+    assert_eq!(
+        versions().await,
+        before,
+        "the home appended a version row of the role"
+    );
+}
