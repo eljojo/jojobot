@@ -16,9 +16,26 @@ pub(crate) fn mailbox_handler() -> Jojobot {
     with_mailboxes(Arc::new(InMemoryMailboxes::knowing_any_owner()))
 }
 
+/// **A handler whose memory is the in-memory fake, for the two cases that need a record the
+/// guard refuses**: a topic whose `operator` names a bot, the damage the surface cannot make.
+/// The fake takes the write the log world refuses.
+// TEMPORARY(9.3.5) `q-935-s6-migrate-mcp`: the cases move to the log world when the harness can
+// write a field past the guard (the fake's staging seam), and this goes with them.
+pub(crate) fn mailbox_handler_over_the_fake() -> Jojobot {
+    Jojobot::new(
+        Arc::new(InMemoryMemory::booted()),
+        Arc::new(SpySearch::default()),
+        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        Arc::new(InMemorySessions::new()),
+        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+        crate::harness::seeded_registry(),
+    )
+}
+
 /// A handler over a mailbox store the test still holds a typed handle to —
 /// for the states only the store can put itself into.
 pub(crate) fn with_mailboxes(mailboxes: Arc<InMemoryMailboxes>) -> Jojobot {
+    let served = Served::bare();
     Jojobot::new(
         Arc::new(InMemoryMemory::booted()),
         Arc::new(SpySearch::default()),
@@ -27,6 +44,8 @@ pub(crate) fn with_mailboxes(mailboxes: Arc<InMemoryMailboxes>) -> Jojobot {
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
     )
+    .with_reads(served.reads)
+    .with_writes(served.writes)
 }
 
 /// What is waiting in this bot's own box, without taking delivery of any of
@@ -214,15 +233,17 @@ pub(crate) async fn store_counts(jojobot: &Jojobot, name: &MailboxName) -> (usiz
 /// they make the same promise, so they are held to it by the same double.
 pub(crate) struct DownMailboxes;
 
-pub(crate) fn handler_with_mailboxes_down(memory: Arc<InMemoryMemory>) -> Jojobot {
+pub(crate) fn handler_with_mailboxes_down(served: Served) -> Jojobot {
     Jojobot::new(
-        memory,
+        Arc::new(InMemoryMemory::booted()),
         Arc::new(SpySearch::default()),
         Arc::new(DownMailboxes),
         Arc::new(InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
     )
+    .with_reads(served.reads)
+    .with_writes(served.writes)
 }
 
 /// A store that reads fine and refuses every creation — the shape the crash
@@ -358,6 +379,7 @@ pub(crate) fn counting_handler() -> (Jojobot, Arc<CountingMailboxes>) {
         fail_mark: std::sync::atomic::AtomicBool::new(false),
         after_post: AfterPost::default(),
     });
+    let served = Served::bare();
     let jojobot = Jojobot::new(
         Arc::new(InMemoryMemory::booted()),
         Arc::new(SpySearch::default()),
@@ -365,7 +387,9 @@ pub(crate) fn counting_handler() -> (Jojobot, Arc<CountingMailboxes>) {
         Arc::new(InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
-    );
+    )
+    .with_reads(served.reads)
+    .with_writes(served.writes);
     (jojobot, mailboxes)
 }
 
@@ -407,6 +431,7 @@ pub(crate) fn renaming_handler() -> (Jojobot, Arc<RenamingMailboxes>) {
         inner: InMemoryMailboxes::knowing_any_owner(),
         rename: std::sync::Mutex::new(None),
     });
+    let served = Served::bare();
     let jojobot = Jojobot::new(
         Arc::new(InMemoryMemory::booted()),
         Arc::new(SpySearch::default()),
@@ -414,7 +439,9 @@ pub(crate) fn renaming_handler() -> (Jojobot, Arc<RenamingMailboxes>) {
         Arc::new(InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
-    );
+    )
+    .with_reads(served.reads)
+    .with_writes(served.writes);
     (jojobot, mailboxes)
 }
 
@@ -485,6 +512,7 @@ pub(crate) fn superseding_handler() -> (Jojobot, Arc<SupersedingMailboxes>) {
         inner: InMemoryMailboxes::knowing_any_owner(),
         replace: std::sync::Mutex::new(None),
     });
+    let served = Served::bare();
     let jojobot = Jojobot::new(
         Arc::new(InMemoryMemory::booted()),
         Arc::new(SpySearch::default()),
@@ -492,7 +520,9 @@ pub(crate) fn superseding_handler() -> (Jojobot, Arc<SupersedingMailboxes>) {
         Arc::new(InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
-    );
+    )
+    .with_reads(served.reads)
+    .with_writes(served.writes);
     (jojobot, mailboxes)
 }
 

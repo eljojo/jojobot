@@ -2077,7 +2077,7 @@ mod tests {
     /// the operator record and not about bots.
     #[tokio::test]
     async fn a_post_to_an_operator_handle_that_is_not_a_person_is_refused() {
-        let jojobot = mailbox_handler();
+        let jojobot = mailbox_handler_over_the_fake();
         let sender = owning(&jojobot, "epsilon").await;
         owning(&jojobot, "gamma").await;
         let post = || {
@@ -2167,9 +2167,7 @@ mod tests {
             .expect("a refusal is an answer");
         assert_fix_by("a bot holding two boxes", &damaged, "person");
 
-        let down = handler_with_mailboxes_down(std::sync::Arc::new(
-            jojobot_domain::memory::testing::InMemoryMemory::booted(),
-        ));
+        let down = handler_with_mailboxes_down(crate::harness::Served::bare());
         let down_sender = as_bot(&down, "epsilon");
         let unreadable = blocked(
             &post_to(&down, "bot:gamma", &down_sender)
@@ -2190,7 +2188,7 @@ mod tests {
     /// names that person, which lands.
     #[tokio::test]
     async fn a_post_to_a_person_while_the_record_names_a_bot_says_what_the_record_holds() {
-        let jojobot = mailbox_handler();
+        let jojobot = mailbox_handler_over_the_fake();
         let sender = owning(&jojobot, "epsilon").await;
         owning(&jojobot, "gamma").await;
         crate::memory::testing::ensure(&jojobot, "person:milhouse").await;

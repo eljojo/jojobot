@@ -1519,9 +1519,7 @@ mod tests {
         assert!(read.get("fix_by").is_none(), "{read}");
 
         // A board that cannot be read is a storage failure: a retry.
-        let down = handler_with_mailboxes_down(std::sync::Arc::new(
-            jojobot_domain::memory::testing::InMemoryMemory::booted(),
-        ));
+        let down = handler_with_mailboxes_down(crate::harness::Served::bare());
         let unreadable = blocked(
             &ask_box(&down, Some(as_bot(&down, "gamma")))
                 .await

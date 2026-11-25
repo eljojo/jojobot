@@ -3697,15 +3697,17 @@ mod tests {
     async fn a_boot_survives_a_world_that_is_down_exactly_as_an_anonymous_one_does() {
         // Stood up while both worlds are up — a claim that cannot be screened
         // is refused, so this bot could not have been created below.
-        let memory = Arc::new(InMemoryMemory::booted());
+        let world = crate::harness::Served::bare();
         let healthy = Jojobot::new(
-            memory.clone(),
+            Arc::new(InMemoryMemory::booted()),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
-        );
+        )
+        .with_reads(world.reads.clone())
+        .with_writes(world.writes.clone());
         make_bot(&healthy, "gamma").await;
         healthy
             .set_charter(Parameters(SetCharterArgs {
@@ -3717,7 +3719,7 @@ mod tests {
             .await
             .expect("set_charter ok");
 
-        let jojobot = handler_with_mailboxes_down(memory);
+        let jojobot = handler_with_mailboxes_down(world);
         let body = boot(&jojobot, "gamma").await;
         assert_ne!(body["status"], "blocked", "a boot must still land: {body}");
 
