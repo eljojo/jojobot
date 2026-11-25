@@ -1,55 +1,28 @@
 //! **The edit job's admission**, run inside a writer job over the claims State the
-//! writer's seam holds, as [`crate::claims_capture`] runs a capture. The held State
-//! is caught up to the log, the door is filled, and [`prepare_patch_judged`] decides. What
-//! it admits is added to the open transaction's batch and applied to the State when
-//! the commit is acknowledged. Nothing is read from the store before or after.
+//! writer's seam holds, as [`crate::claims_capture`] runs a capture. The decision is
+//! the domain's ([`jojobot_domain::log::claims::patch_write`]); this adds the seam's
+//! settle before it and, after it, the staging of what it admitted in the open
+//! transaction's batch and the report of what the rules found. Nothing is read from
+//! the store before or after.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use jiff::Timestamp;
 use jiff::civil::Date;
-use jojobot_domain::actor::Actor;
-use jojobot_domain::log::claims::job::{self, CaptureJob};
-use jojobot_domain::log::claims::{
-    ClaimEvent, Declined, Door, PatchRequest, Refusal, Route, prepare_account_after_edit,
-    prepare_after_edit, prepare_patch_judged, retraction_account,
-};
-use jojobot_domain::log::{RecordId, RunId};
-use jojobot_domain::memory::{EntityId, FactAddress, FactPatch, MemoryError, NewFact, RETRACTS};
-use jojobot_domain::session::RoleState;
+use jojobot_domain::log::RecordId;
+use jojobot_domain::log::claims::job::CaptureJob;
+use jojobot_domain::log::claims::patch_write;
+use jojobot_domain::log::claims::{Declined, PatchRequest};
+use jojobot_domain::memory::{MemoryError, NewFact};
 
-use crate::claims_capture::{Staged, request_of_fact, stage};
+use crate::claims_capture::{Staged, places_of};
 use crate::ledger_seam::Seam;
+use crate::writer::sql;
 
-/// **The request of an edit**, with its door. `runs` names the bot each run belongs
-/// to, as the sessions say; a run no bot is named for is judged by the bot the first
-/// write of its claims names.
-pub(crate) fn request_of(
-    address: &FactAddress,
-    patch: FactPatch,
-    caller: &EntityId,
-    runs: BTreeMap<RunId, EntityId>,
-    lease: Option<RoleState>,
-    today: jiff::civil::Date,
-) -> PatchRequest {
-    let door = Door {
-        actor: job::current().map_or_else(|| Actor::Bot(caller.clone()), |job| job.actor),
-        owned_keys: Default::default(),
-        owner_revoked: false,
-        measures: Default::default(),
-        runs,
-        run: patch.session.clone().map(RunId),
-        aged_before: patch.aged_before,
-    };
-    PatchRequest {
-        address: address.to_string(),
-        patch,
-        door,
-        lease,
-        today,
-        retraction: false,
-    }
+pub(crate) use jojobot_domain::log::claims::patch_write::request_of;
+
+fn store(why: impl std::fmt::Display) -> MemoryError {
+    MemoryError::Store(why.to_string())
 }
 
 /// **What the rules of the declared types found besides a refusal.** A rule that
@@ -71,11 +44,17 @@ pub(crate) fn report_must(verdict: jojobot_domain::memory::must::MustVerdict) {
     }
 }
 
-/// **The record an edit revises**, and the day a claim the batch must write is dated.
-fn revised(admitted: &[ClaimEvent]) -> Option<(&RecordId, jiff::civil::Date)> {
-    admitted.iter().find_map(|event| match event {
-        ClaimEvent::RecordRevised { record, claim } => Some((record, claim.recorded_at)),
-        _ => None,
+/// The events a decision admitted, staged in the open transaction's batch with the
+/// places the rows take.
+fn staged_in_the_batch(
+    seam: &Arc<Seam>,
+    staged: jojobot_domain::log::claims::capture_write::Staged,
+) -> Result<Staged, MemoryError> {
+    sql::emit(staged.events.clone()).map_err(store)?;
+    let places = places_of(seam, &staged.events);
+    Ok(Staged {
+        events: staged.events,
+        places,
     })
 }
 
@@ -87,25 +66,17 @@ pub(crate) async fn admit_patch(
     request: PatchRequest,
     at: Timestamp,
 ) -> Result<Result<(Staged, RecordId), Declined>, MemoryError> {
-    seam.settle()
-        .await
-        .map_err(|why| MemoryError::Store(why.to_string()))?;
-    seam.settle_claims()
-        .await
-        .map_err(|why| MemoryError::Store(why.to_string()))?;
-    let (actor, run) = (request.door.actor.clone(), request.door.run.clone());
-    let mut edited = None;
-    let staged = stage(seam, &actor, run, at, |state, declared| {
-        let (admitted, verdict) = prepare_patch_judged(state, declared, &request)?;
-        report_must(verdict);
-        let (record, day) = revised(&admitted).map_or_else(
-            || (None, at.to_zoned(jiff::tz::TimeZone::UTC).date()),
-            |(record, day)| (Some(record.clone()), day),
-        );
-        edited = record;
-        Ok((admitted, day))
-    })?;
-    Ok(staged.map(|staged| (staged, edited.expect("an admitted edit revises its claim"))))
+    seam.settle().await.map_err(store)?;
+    seam.settle_claims().await.map_err(store)?;
+    let patched = match patch_write::admit_patch(seam.as_ref(), request, at)? {
+        Ok(patched) => patched,
+        Err(declined) => return Ok(Err(declined)),
+    };
+    report_must(patched.verdict);
+    Ok(Ok((
+        staged_in_the_batch(seam, patched.staged)?,
+        patched.edited,
+    )))
 }
 
 /// **What an act admitted**: the records it wrote, beside the staged events.
@@ -120,124 +91,39 @@ pub(crate) struct Landed {
 }
 
 /// **Decide the edit of the claim at `address` and what is written beside it as one
-/// act**: the account of a retraction when `retraction` names a reason and a day,
-/// and a claim about the same thing when `claim` is given. The edit is decided
-/// first, then each of the others over the State the one before leaves, so a
-/// refusal of any adds nothing.
+/// act**: see [`patch_write::admit_act`].
 pub(crate) async fn admit_act(
     seam: &Arc<Seam>,
-    mut request: PatchRequest,
+    request: PatchRequest,
     retraction: Option<(Option<&str>, Date)>,
     claim: Option<&NewFact>,
     job: &CaptureJob,
     at: Timestamp,
 ) -> Result<Result<Landed, Declined>, MemoryError> {
-    request.retraction = retraction.is_some();
-    let (actor, run) = (request.door.actor.clone(), request.door.run.clone());
-    // Each claim written beside the edit, what it is called in a refusal, and for the
-    // account of a retraction the address of the claim it takes back.
-    let mut beside = Vec::new();
-    if let Some((reason, day)) = retraction {
-        let address = request.address.clone();
-        let mut account = match seam.read_claims(|state| {
-            retraction_account(state, &address, reason, day)
-                .map_err(|refusal| refusal.declined(state))
-        }) {
-            Ok(account) => account,
+    let landed =
+        match patch_write::admit_act(seam.as_ref(), request, retraction, claim, job, at).await? {
+            Ok(landed) => landed,
             Err(declined) => return Ok(Err(declined)),
         };
-        // A capture refuses the key that names the claim taken back: it is written
-        // beside the claim, after the capture is decided.
-        let taken_back = account.fields.remove(RETRACTS);
-        let mut account = request_of_fact(seam, &account, job, at).await?;
-        // The account is the engine's own record, under the writer of the call.
-        account.route = Route::Engine;
-        account.door.actor = actor.clone();
-        account.door.run = run.clone();
-        beside.push((account, "taken back", taken_back));
-    }
-    if let Some(claim) = claim {
-        let capture = request_of_fact(seam, claim, job, at).await?;
-        let edited = if retraction.is_some() {
-            "taken back"
-        } else {
-            "edited"
-        };
-        beside.push((capture, edited, None));
-    }
-    let mut edited = None;
-    let staged = stage(seam, &actor, run.clone(), at, |state, declared| {
-        let (mut admitted, verdict) = prepare_patch_judged(state, declared, &request)?;
-        report_must(verdict);
-        let record = revised(&admitted)
-            .expect("an admitted edit revises its claim")
-            .0
-            .clone();
-        let home = state
-            .record(&record)
-            .map(|held| state.survivor(&held.claim.home).clone());
-        let mut day = None;
-        for (request, what, taken_back) in &beside {
-            // The claim written beside is about the same thing as the one edited.
-            let same_thing = state
-                .resolve(&request.subject)
-                .is_some_and(|subject| Some(state.survivor(subject)) == home.as_ref());
-            if !same_thing {
-                let named = home
-                    .as_ref()
-                    .and_then(|object| state.handle(object))
-                    .map_or_else(String::new, |handle| handle.to_string());
-                return Err(Box::new(Refusal::Invalid(MemoryError::InvalidFact(
-                    format!(
-                        "the claim is about {}, and the claim {what} is about {named}",
-                        request.subject
-                    ),
-                ))));
-            }
-            // **Each is judged over the State the ones before leave**, as separate
-            // calls would be.
-            let next = match taken_back {
-                Some(taken_back) => {
-                    prepare_account_after_edit(state, declared, &admitted, at, request, taken_back)?
-                }
-                None => prepare_after_edit(
-                    state,
-                    declared,
-                    &admitted,
-                    &actor,
-                    run.clone(),
-                    at,
-                    request,
-                )?,
-            };
-            admitted.extend(next);
-            day = Some(request.draft.recorded_at);
-        }
-        edited = Some(record);
-        Ok((
-            admitted,
-            day.unwrap_or_else(|| at.to_zoned(jiff::tz::TimeZone::UTC).date()),
-        ))
-    })?;
-    let mut written = beside.iter().map(|(request, _, _)| request.record.clone());
-    let (account, claimed) = match (retraction.is_some(), claim.is_some()) {
-        (true, true) => (written.next(), written.next()),
-        (true, false) => (written.next(), None),
-        (false, _) => (None, written.next()),
-    };
-    Ok(staged.map(|staged| Landed {
-        staged,
-        edited: edited.expect("an admitted edit revises its claim"),
-        account,
-        claimed,
+    report_must(landed.verdict);
+    Ok(Ok(Landed {
+        staged: staged_in_the_batch(seam, landed.staged)?,
+        edited: landed.edited,
+        account: landed.account,
+        claimed: landed.claimed,
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
+
+    use jojobot_domain::actor::Actor;
+    use jojobot_domain::log::RunId;
+    use jojobot_domain::log::claims::ClaimEvent;
     use jojobot_domain::log::claims::job::{self, within};
-    use jojobot_domain::memory::{FactId, Memory, NewEntity};
+    use jojobot_domain::memory::{EntityId, FactAddress, FactId, Memory, NewEntity};
     use jojobot_domain::session::role_write::RoleWrite;
 
     #[tokio::test]

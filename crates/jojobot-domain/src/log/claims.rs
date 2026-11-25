@@ -1965,6 +1965,7 @@ pub mod job;
 mod lease;
 #[cfg(test)]
 mod lease_tests;
+pub mod patch_write;
 mod prepare;
 mod reads;
 mod reads_handle;
