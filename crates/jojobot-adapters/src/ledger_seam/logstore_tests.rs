@@ -2892,3 +2892,85 @@ async fn a_renewal_that_carries_more_than_the_lease_survives_a_home_that_cannot_
         "the moment is in the log, so a reboot serves it with no row"
     );
 }
+
+/// A port that says it has to run in the writer's queue and counts what a verb asks of it.
+struct NeedsTheWriter {
+    inner: crate::ledger_seam::SeamPort,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl NeedsTheWriter {
+    fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl jojobot_domain::log::claims::ClaimsLender for NeedsTheWriter {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::WritePort for NeedsTheWriter {
+    async fn settle(&self) -> Result<(), MemoryError> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.settle().await
+    }
+
+    fn needs_the_writer(&self) -> bool {
+        true
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        claims: Vec<jojobot_domain::log::Event<ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), MemoryError> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.submit(receipt, ledger, claims, at).await
+    }
+}
+
+/// **A handle over a port that has to run in the writer's queue, built with no runner,
+/// refuses its first verb and asks the port nothing.** Over the real store such a verb
+/// would be refused from inside the store with an error about a job; here it is refused
+/// by the handle that was built wrongly. With the runner the same handle writes.
+#[tokio::test]
+async fn a_handle_that_needs_the_writer_and_has_no_runner_refuses_its_first_verb() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+
+    let (_plain, seam, log, homer) = writes_with_a_bot_and_homer().await;
+    let port = Arc::new(NeedsTheWriter {
+        inner: crate::ledger_seam::SeamPort(seam.clone()),
+        asked: Default::default(),
+    });
+    let day = jiff::civil::date(2026, 11, 1);
+
+    let bare = Writes::over_log(port.clone(), Clock::Real);
+    let refused = bare
+        .capture(NewFact::about(homer.clone(), "likes donuts", day))
+        .await;
+
+    assert!(matches!(refused, Err(MemoryError::Store(_))), "{refused:?}");
+    assert_eq!(port.asked(), 0, "the port was asked nothing");
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(
+        batches.len(),
+        3,
+        "the import, the bot and the thing: nothing more"
+    );
+
+    let run = Writes::over_log(port.clone(), Clock::Real)
+        .serialised_by(crate::writer::Writer::default().serial());
+    run.capture(NewFact::about(homer, "likes donuts", day))
+        .await
+        .expect("the capture answers")
+        .written()
+        .expect("with the runner the handle writes");
+    assert!(port.asked() > 0, "the port was used");
+}

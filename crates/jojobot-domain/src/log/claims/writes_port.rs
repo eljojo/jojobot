@@ -21,6 +21,13 @@ pub trait WritePort: ClaimsLender {
     /// known, so the write is decided over what the log holds.
     async fn settle(&self) -> Result<(), MemoryError>;
 
+    /// **Whether a verb that commits through this port has to run in the writer's
+    /// queue.** A port over the store's own log commits from inside the writer's job
+    /// and refuses a write made outside one; a port over a log of its own does not.
+    fn needs_the_writer(&self) -> bool {
+        false
+    }
+
     /// **Commit one write as one append.** The ledger events, the event that spends
     /// the id of the call and the claims events are one batch: the log holds all of
     /// it or none. `receipt` is the call's reservation and what the write landed; the

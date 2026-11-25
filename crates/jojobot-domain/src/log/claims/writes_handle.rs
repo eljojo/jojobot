@@ -466,9 +466,22 @@ impl Writes {
         self
     }
 
-    /// Whether a verb of the log path enters the writer's queue.
-    fn runs_serially(&self) -> bool {
-        self.log.as_ref().is_some_and(|log| log.serial.is_some())
+    /// **Whether a verb of the log path enters the writer's queue**, and a refusal of a
+    /// handle that was built wrongly: a log whose port has to run in the writer's queue
+    /// and a handle that holds no runner. Such a verb would be refused from inside the
+    /// store, so it is refused here, before the port is asked anything.
+    fn runs_serially(&self) -> Result<bool, MemoryError> {
+        let Some(log) = &self.log else {
+            return Ok(false);
+        };
+        if log.serial.is_none() && log.port.needs_the_writer() {
+            return Err(MemoryError::Store(
+                "this handle commits through the writer's log and holds no runner: build it \
+                 with serialised_by"
+                    .to_string(),
+            ));
+        }
+        Ok(log.serial.is_some())
     }
 
     /// **The one place a log-path verb enters the writer's queue**, with the call it owns.
@@ -508,7 +521,7 @@ impl Writes {
     /// **add_entity, entered through the writer's queue when the handle holds one**; the body is
     /// [`Self::add_entity_in`].
     pub async fn add_entity(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let me = self.clone();
             return self
                 .serially(Box::pin(async move { me.add_entity_in(new).await }))
@@ -552,7 +565,7 @@ impl Writes {
         new: NewEntity,
         first: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let me = self.clone();
             return self
                 .serially(Box::pin(async move {
@@ -667,7 +680,7 @@ impl Writes {
         handle: &EntityId,
         patch: EntityPatch,
     ) -> Result<Guarded<Entity>, MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let (me, handle) = (self.clone(), handle.clone());
             return self
                 .serially(Box::pin(async move {
@@ -724,7 +737,7 @@ impl Writes {
         patch: EntityPatch,
         claim: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let (me, handle) = (self.clone(), handle.clone());
             return self
                 .serially(Box::pin(async move {
@@ -843,7 +856,7 @@ impl Writes {
         resemblance: memory::Override<'_>,
         session: Option<&str>,
     ) -> Result<Guarded<Entity>, MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let (me, from, to) = (self.clone(), from.clone(), to.clone());
             let token = resemblance.token.map(str::to_string);
             let reason = resemblance.reason.map(str::to_string);
@@ -950,7 +963,7 @@ impl Writes {
         reason: &str,
         session: Option<&str>,
     ) -> Result<Entity, MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let (me, id, reason) = (self.clone(), id.clone(), reason.to_string());
             let session = session.map(str::to_string);
             return self
@@ -1007,7 +1020,7 @@ impl Writes {
         history: Option<&memory::restore_history::RestoreHistory>,
         session: Option<&str>,
     ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let (me, id, history) = (self.clone(), id.clone(), history.cloned());
             let session = session.map(str::to_string);
             return self
@@ -1100,7 +1113,7 @@ impl Writes {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Merge, MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let (me, folded, survivor, caller) = (
                 self.clone(),
                 folded.clone(),
@@ -1252,7 +1265,7 @@ impl Writes {
         prose: &str,
         session: Option<&str>,
     ) -> Result<String, MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let (me, entity, prose) = (self.clone(), entity.clone(), prose.to_string());
             let session = session.map(str::to_string);
             return self
@@ -1322,7 +1335,7 @@ impl Writes {
     /// **capture, entered through the writer's queue when the handle holds one**; the body is
     /// [`Self::capture_in`].
     pub async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let me = self.clone();
             return self
                 .serially(Box::pin(async move { me.capture_in(fact).await }))
@@ -1409,7 +1422,7 @@ impl Writes {
         facts: Vec<NewFact>,
         continuation_of: std::collections::BTreeMap<usize, usize>,
     ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let me = self.clone();
             return self
                 .serially(Box::pin(async move {
@@ -1520,7 +1533,7 @@ impl Writes {
         patch: FactPatch,
         caller: &EntityId,
     ) -> Result<Guarded<Fact>, MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
             return self
                 .serially(Box::pin(async move {
@@ -1644,7 +1657,7 @@ impl Writes {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Retraction, MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
             let reason = reason.map(str::to_string);
             let session = session.map(str::to_string);
@@ -1704,7 +1717,7 @@ impl Writes {
         session: Option<&str>,
         claim: NewFact,
     ) -> Result<Guarded<(Retraction, Fact)>, MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
             let reason = reason.map(str::to_string);
             let session = session.map(str::to_string);

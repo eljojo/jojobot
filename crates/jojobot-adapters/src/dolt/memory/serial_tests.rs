@@ -117,3 +117,30 @@ async fn a_verb_called_inside_a_job_runs_in_place_over_the_real_store() {
     writer.drain().await;
     server.stop().await;
 }
+
+/// **A handle over the writer's log built with no runner refuses its first verb**, and the
+/// store is not asked: over the real store the same verb would be refused from inside it.
+#[tokio::test]
+async fn a_handle_over_the_writers_log_with_no_runner_refuses_before_the_store() {
+    let (_scratch, mut server, writer, pool, _writes, homer) = world("serial-bare").await;
+    let bare = Writes::over_log(writer.write_port(), Clock::Real);
+
+    let refused = bare.set_prose(&homer, "Homer keeps bees.", None).await;
+
+    assert!(matches!(refused, Err(MemoryError::Store(_))), "{refused:?}");
+    assert!(
+        !reads_of(&writer)
+            .has_prose(&homer)
+            .await
+            .expect("the State reads"),
+        "nothing was written"
+    );
+    let batches = writer
+        .shared_log(&pool)
+        .read_from(Position(0), 10)
+        .await
+        .expect("the log reads");
+    assert_eq!(batches.len(), 2, "the import and the thing: nothing more");
+    writer.drain().await;
+    server.stop().await;
+}

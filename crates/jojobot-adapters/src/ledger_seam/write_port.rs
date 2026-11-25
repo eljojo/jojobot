@@ -88,6 +88,10 @@ impl WritePort for WriterPort {
         self.seam()?.settle().await
     }
 
+    fn needs_the_writer(&self) -> bool {
+        true
+    }
+
     async fn submit(
         &self,
         receipt: Option<(Reservation, String)>,
