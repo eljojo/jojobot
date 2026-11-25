@@ -157,3 +157,153 @@ async fn a_lost_acknowledgement_is_answered_as_a_repeat_on_the_resend() {
     assert!(matches!(resent, AppOutcome::Repeat(_)), "{resent:?}");
     assert_eq!(batches(&log).await, before, "the resend appends nothing");
 }
+
+/// A port whose commit is beaten: just before it submits, another writer commits through a
+/// second seam over the same log, so the log has moved under the write when it appends.
+struct Beaten {
+    own: crate::ledger_seam::SeamPort,
+    foreign:
+        std::sync::Mutex<Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>>>,
+}
+
+impl jojobot_domain::log::claims::ClaimsLender for Beaten {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.own.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::WritePort for Beaten {
+    async fn settle(&self) -> Result<(), MemoryError> {
+        self.own.settle().await
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), MemoryError> {
+        let foreign = self.foreign.lock().expect("the foreign write").take();
+        if let Some(foreign) = foreign {
+            foreign.await;
+        }
+        self.own.submit(receipt, ledger, claims, at).await
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
+        self.own.app_attempt(key)
+    }
+}
+
+/// Two seams over one log, and a handle whose commit is beaten by `foreign`, which is
+/// given the writes of the second seam.
+async fn two_writers(
+    foreign: impl FnOnce(
+        jojobot_domain::log::claims::Writes,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
+) -> (
+    jojobot_domain::log::claims::Writes,
+    InMemoryLog,
+    std::sync::Arc<super::Seam>,
+) {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+    use jojobot_domain::memory::kinds;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let own = super::logstore_tests::booted(&log).await;
+    let other = super::Seam::over(std::sync::Arc::new(log.clone()), &[])
+        .await
+        .expect("the second seam opens");
+    let rival = Writes::over_log(
+        std::sync::Arc::new(crate::ledger_seam::SeamPort(other)),
+        Clock::Real,
+    );
+    let port = std::sync::Arc::new(Beaten {
+        own: crate::ledger_seam::SeamPort(own.clone()),
+        foreign: std::sync::Mutex::new(Some(foreign(rival))),
+    });
+    (Writes::over_log(port, Clock::Real), log, own)
+}
+
+/// **A write the log moved under is decided again, and a rival that spent the same
+/// attempt first is answered as a repeat.** The first call decides the attempt unspent,
+/// the rival commits the same attempt, the first call's append is a conflict, and the
+/// second pass settles, finds the attempt spent and answers the winner's receipt. The log
+/// holds the event once.
+#[tokio::test]
+async fn a_rival_that_spent_the_same_attempt_is_answered_as_a_repeat() {
+    let (writes, log, seam) = two_writers(|rival| {
+        Box::pin(async move {
+            rival
+                .record_app_event(an_event("event:alpha", "Alpha show", "one", "digest-a"))
+                .await
+                .expect("the rival lands");
+        })
+    })
+    .await;
+    let before = batches(&log).await;
+
+    let outcome = writes
+        .record_app_event(an_event("event:alpha", "Alpha show", "one", "digest-a"))
+        .await
+        .expect("the attempt answers");
+
+    let AppOutcome::Repeat(receipt) = outcome else {
+        panic!("the rival's attempt is answered as a repeat: {outcome:?}");
+    };
+    assert_eq!(receipt.handle, "event:alpha");
+    assert_eq!(
+        batches(&log).await,
+        before + 1,
+        "the event was written once"
+    );
+    let held = seam.read_claims(|state| {
+        state
+            .listing()
+            .iter()
+            .filter(|row| row.id == EntityId("event:alpha".into()))
+            .count()
+    });
+    assert_eq!(held, 1, "the log holds the event once");
+}
+
+/// **A write the log moved under by another write lands on the next pass.**
+#[tokio::test]
+async fn a_rival_write_of_something_else_leaves_the_call_to_land_on_the_next_pass() {
+    let (writes, log, _seam) = two_writers(|rival| {
+        Box::pin(async move {
+            rival
+                .add_entity(NewEntity::new(
+                    EntityId("event:beta".into()),
+                    "Beta show",
+                    "fixture",
+                ))
+                .await
+                .expect("the rival lands");
+        })
+    })
+    .await;
+    let before = batches(&log).await;
+
+    let outcome = writes
+        .record_app_event(an_event("event:alpha", "Alpha show", "one", "digest-a"))
+        .await
+        .expect("the attempt answers");
+
+    assert!(
+        matches!(outcome, AppOutcome::Landed(ref landed) if matches!(**landed, Guarded::Written(_))),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        batches(&log).await,
+        before + 2,
+        "the rival's write and the event, once each"
+    );
+}
