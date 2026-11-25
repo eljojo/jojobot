@@ -20,14 +20,46 @@ fn job(id: u32, attempt: u32, name: &str, status: &str) -> String {
 /// polls. Returns the posts the fake forge received (none are expected), what the
 /// command printed, what the watcher said on stderr, and the exit code.
 fn watched(tag: &str, jobs: &[String], command: &str) -> (String, String, String, i32) {
+    watched_with_tasks(tag, jobs, None, command)
+}
+
+/// One task as the forge's tasks endpoint lists it: a flat object per job, with the
+/// moment the job last changed.
+fn task(run_number: u32, name: &str, status: &str, updated_at: &str) -> String {
+    format!(
+        "{{\"id\":{},\"name\":\"{name}\",\"run_number\":{run_number},\
+         \"status\":\"{status}\",\"updated_at\":\"{updated_at}\"}}",
+        run_number + 20000
+    )
+}
+
+/// [`watched`], with the answer of the tasks endpoint. `None` answers what the jobs
+/// endpoint answers, which holds no task of this run, as a forge that cannot be read
+/// does.
+fn watched_with_tasks(
+    tag: &str,
+    jobs: &[String],
+    tasks: Option<&[String]>,
+    command: &str,
+) -> (String, String, String, i32) {
     let dir: PathBuf = std::env::temp_dir().join(format!("stop-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("bin")).unwrap();
     fs::write(dir.join("jobs.json"), format!("[{}]", jobs.join(","))).unwrap();
+    match tasks {
+        Some(tasks) => fs::write(
+            dir.join("tasks.json"),
+            format!("{{\"workflow_runs\":[{}]}}", tasks.join(",")),
+        )
+        .unwrap(),
+        None => fs::copy(dir.join("jobs.json"), dir.join("tasks.json"))
+            .map(drop)
+            .unwrap(),
+    }
     support::write_executable(
         &dir.join("bin/curl"),
         &format!(
-            "#!/bin/sh\ncase \" $* \" in\n  *\" -X POST \"*) echo \"$*\" >> {0}/posts; sed 's/^/stdin: /' >> {0}/posts ;;\n  *) cat {0}/jobs.json ;;\nesac\n",
+            "#!/bin/sh\ncase \" $* \" in\n  *\" -X POST \"*) echo \"$*\" >> {0}/posts; sed 's/^/stdin: /' >> {0}/posts ;;\n  *actions/tasks*) cat {0}/tasks.json ;;\n  *) cat {0}/jobs.json ;;\nesac\n",
             dir.display()
         ),
     );
@@ -45,6 +77,7 @@ fn watched(tag: &str, jobs: &[String], command: &str) -> (String, String, String
             .env("GITHUB_API_URL", "http://forge.invalid/api/v1")
             .env("GITHUB_REPOSITORY", "homer/jojobot")
             .env("GITHUB_RUN_ID", "1630")
+            .env("GITHUB_RUN_NUMBER", "1630")
             .env("GITHUB_JOB", "rooms")
             .env("STOP_POLL_SECONDS", "1"),
     )
@@ -176,4 +209,39 @@ fn watcher_dies_with_a_terminated_job() {
     let (posts, _, _, code) = watched("term", &jobs, "kill -TERM $PPID; sleep 5");
     assert_eq!(posts, "", "the watcher outlived the job: {posts:?}");
     assert_eq!(code, 143, "a terminated job ends with the signal's status");
+}
+
+/// **A job the watcher stopped reads failed, and a later stopper does not name it.**
+/// The watcher runs in `rooms`. The jobs endpoint lists `check` first, but `check` only
+/// ended because `report` failed before it; the tasks endpoint says when each ended. The
+/// job here names `report`, the root. **Paired**: when the tasks endpoint cannot say, the
+/// first failed job the jobs endpoint lists is named, as it was.
+#[test]
+fn watcher_names_the_job_that_failed_first_and_not_one_that_was_only_stopped() {
+    let jobs = [
+        job(3208, 1, "check", "failure"),
+        job(3209, 1, "report", "failure"),
+        job(3210, 1, "rooms", "running"),
+    ];
+    let tasks = [
+        task(1630, "check", "failure", "2026-11-25T12:41:30-05:00"),
+        task(1630, "report", "failure", "2026-11-25T12:41:10-05:00"),
+        task(1630, "rooms", "running", "2026-11-25T12:41:31-05:00"),
+        // The same names in another run say nothing about this one.
+        task(1629, "check", "failure", "2026-11-25T11:00:00-05:00"),
+    ];
+    let (posts, _, stderr, code) = watched_with_tasks("root", &jobs, Some(&tasks), "sleep 3");
+    assert_eq!(posts, "", "the run was cancelled: {posts:?}");
+    assert_eq!(code, 75, "{stderr:?}");
+    assert!(
+        stderr.contains("stopped: report failed first"),
+        "a job that was only stopped was named: {stderr:?}"
+    );
+
+    let (_, _, stderr, code) = watched("unreadable", &jobs, "sleep 3");
+    assert_eq!(code, 75, "{stderr:?}");
+    assert!(
+        stderr.contains("stopped: check failed first"),
+        "without task times the first listed failure is named: {stderr:?}"
+    );
 }
