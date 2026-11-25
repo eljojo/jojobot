@@ -23,7 +23,6 @@ fn world_mapping(
     statuses: &[(&str, &str)],
     words: &[(&str, &str)],
 ) -> State {
-    crate::memory::kinds::load_shipped();
     let mut events = Vec::new();
     let mut things = vec![
         "project:chi",
@@ -86,7 +85,9 @@ fn world_mapping(
     for (on, needed) in needs {
         hold(&mut events, on, "depends_on", needed);
     }
-    replay(&events)
+    let mut state = replay(&events);
+    crate::log::claims::tests::declare_shipped_kinds(&mut state);
+    state
 }
 
 fn setting(subject: &str, key: &str, value: &str) -> CaptureRequest {
