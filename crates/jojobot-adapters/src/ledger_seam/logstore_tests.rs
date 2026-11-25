@@ -2214,3 +2214,115 @@ async fn rename_entity_through_the_writes_handle_blocks_a_near_name_and_appends_
     );
     assert_eq!(batches_in(&log).await, before, "a block appends nothing");
 }
+
+/// **A merge that changes the spec of a bot request carries its number.** The note
+/// folded into the request holds a spec key, so the merge raises the generation, and
+/// the claim that carries the number is written in the batch of the merge.
+#[tokio::test]
+async fn merge_into_a_bot_request_numbers_the_generation_in_its_own_batch() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+    use jojobot_domain::memory::bot_request::{DESIRED, GENERATION, MODEL, TARGET_BOT};
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let reads = reads_of(&seam);
+    for (handle, badge) in [
+        ("bot-request:contract-request-ask", "badge-1"),
+        ("topic:contract-docket", "badge-2"),
+        ("bot:homer", "badge-3"),
+        ("bot:marge", "badge-4"),
+    ] {
+        seam.submit(vec![], creating(&seam, handle, badge), at(1))
+            .await
+            .expect("the thing commits");
+    }
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    );
+    let (request, note, manager) = (
+        EntityId("bot-request:contract-request-ask".into()),
+        EntityId("topic:contract-docket".into()),
+        EntityId("bot:homer".into()),
+    );
+    let day = jiff::civil::date(2026, 10, 4);
+    let stating = |subject: &EntityId, pairs: &[(&str, &str)], words: &str| {
+        let mut fact = NewFact::about(subject.clone(), words, day);
+        fact.fields = pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect();
+        fact.sets = fact.fields.keys().cloned().collect();
+        fact
+    };
+    let mut reports = NewFact::about(EntityId("bot:marge".into()), "reports to the manager", day);
+    reports.fields = [(
+        jojobot_domain::memory::REPORTS_TO.to_string(),
+        manager.to_string(),
+    )]
+    .into();
+    reports.sets = reports.fields.keys().cloned().collect();
+    writes
+        .capture(reports)
+        .await
+        .expect("captured")
+        .written()
+        .expect("admitted");
+    let mut spec = stating(
+        &request,
+        &[
+            (TARGET_BOT, "bot:marge"),
+            (DESIRED, "running"),
+            (GENERATION, "1"),
+        ],
+        "a spec",
+    );
+    spec.derived.insert(GENERATION.to_string());
+    writes
+        .capture(spec)
+        .await
+        .expect("captured")
+        .written()
+        .expect("admitted");
+    writes
+        .capture(stating(&note, &[(MODEL, "model-b")], "a model"))
+        .await
+        .expect("captured")
+        .written()
+        .expect("admitted");
+    let before = log
+        .read_from(Position(0), 20)
+        .await
+        .expect("the log reads")
+        .len();
+
+    writes
+        .merge(&note, &request, None, day, &manager, None)
+        .await
+        .expect("the merge commits");
+
+    let held = reads.fields(&request).await.expect("the State reads");
+    assert_eq!(
+        held.get(GENERATION).map(String::as_str),
+        Some("2"),
+        "the merge raised the generation: {held:?}"
+    );
+    assert_eq!(held.get(MODEL).map(String::as_str), Some("model-b"));
+    let served = reads.recall(&request).await.expect("the State reads");
+    let numbering = served
+        .iter()
+        .filter(|fact| fact.fields.contains_key(GENERATION))
+        .count();
+    assert_eq!(
+        numbering, 2,
+        "the spec claim and the claim the merge writes to carry the number: {served:?}"
+    );
+    let after = log
+        .read_from(Position(0), 20)
+        .await
+        .expect("the log reads")
+        .len();
+    assert_eq!(after, before + 1, "the merge and its number are one batch");
+}

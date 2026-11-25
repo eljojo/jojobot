@@ -659,24 +659,6 @@ impl Writes {
                 plan.writes.clone(),
                 &origin,
             );
-            // A merge into a bot request that changes its spec makes a number, which
-            // rides on a claim written beside it. That claim is decided by the staging
-            // function of the claims part, which has not landed.
-            // TEMPORARY(9.3.5): `q-935-s6-bodies-claims` lands it; this refusal goes then.
-            let numbered = state
-                .generation_events(
-                    std::slice::from_ref(&merged.payload),
-                    &state.declared_types(),
-                    date,
-                    job::fresh_record,
-                )
-                .into_iter()
-                .any(|event| matches!(event, ClaimEvent::FieldWritten { .. }));
-            if numbered {
-                return Err(MemoryError::Store(
-                    "a merge that numbers a bot request has not moved behind the log port".into(),
-                ));
-            }
             let mut events: Vec<_> = staged
                 .into_iter()
                 .map(|payload| {
