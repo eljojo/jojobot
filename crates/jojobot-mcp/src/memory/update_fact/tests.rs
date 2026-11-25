@@ -3901,10 +3901,9 @@ async fn archiving_a_claim_does_not_list_every_entity_to_resolve_one_handle() {
 /// date.
 #[tokio::test]
 async fn a_status_write_that_is_not_finishing_leaves_a_leftover_due_moment() {
-    let memory = std::sync::Arc::new(InMemoryMemory::booted());
-    let jojobot = handler_over(memory.clone());
+    let (jojobot, served) = crate::harness::handler_staged();
     ensure(&jojobot, "work:phi").await;
-    memory.fields_past_the_guard(&EntityId("work:phi".into()), &[("due_on", "2026-06-01")]);
+    served.fields_past_the_guard("work:phi", &[("due_on", "2026-06-01")]);
     // The status is a setting on the thing, written the way a caller writes one.
     let claim = capture_ok(
         &jojobot,
@@ -4039,13 +4038,9 @@ async fn finishing_work_through_a_second_claim_takes_the_stored_due_moment_off()
 /// clearing it on a loop whose moment IS derived.
 #[tokio::test]
 async fn a_due_moment_no_carrier_derives_can_be_cleared_and_a_derived_one_cannot() {
-    let memory = std::sync::Arc::new(InMemoryMemory::booted());
-    let jojobot = handler_over(memory.clone());
+    let (jojobot, served) = crate::harness::handler_staged();
     ensure(&jojobot, "thing:the-couch").await;
-    memory.fields_past_the_guard(
-        &EntityId("thing:the-couch".into()),
-        &[("due_on", "2026-06-01")],
-    );
+    served.fields_past_the_guard("thing:the-couch", &[("due_on", "2026-06-01")]);
     let stale = "thing:the-couch#f1".to_string();
     assert_eq!(
         fields_of(&jojobot, "thing:the-couch").await["due_on"],
@@ -4148,13 +4143,9 @@ async fn a_due_moment_no_carrier_derives_can_be_cleared_and_a_derived_one_cannot
 /// and ignored a padded `cadence_days` when it moved the stored day.
 #[tokio::test]
 async fn a_padded_key_is_judged_as_the_key_the_store_keeps_for_the_due_moment() {
-    let memory = std::sync::Arc::new(InMemoryMemory::booted());
-    let jojobot = handler_over(memory.clone());
+    let (jojobot, served) = crate::harness::handler_staged();
     ensure(&jojobot, "thing:the-couch").await;
-    memory.fields_past_the_guard(
-        &EntityId("thing:the-couch".into()),
-        &[("due_on", "2026-06-01")],
-    );
+    served.fields_past_the_guard("thing:the-couch", &[("due_on", "2026-06-01")]);
     let stale = "thing:the-couch#f1".to_string();
     let refused_write = blocked(
         &jojobot

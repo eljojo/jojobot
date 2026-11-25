@@ -561,8 +561,7 @@ async fn the_owed_pass_marks_every_object_it_was_asked_of_whether_or_not_it_keep
     use crate::memory::view_run::{self, DueMark};
     use jojobot_domain::attention;
 
-    let memory = Arc::new(InMemoryMemory::booted());
-    let jojobot = handler_over(memory.clone());
+    let (jojobot, served) = crate::harness::handler_staged();
     a_rhythm(&jojobot, "alpha", "7", "2026-08-01").await;
     a_rhythm(&jojobot, "omega", "7", "2026-08-03").await;
     a_rhythm(&jojobot, "sigma", "90", "2026-08-01").await;
@@ -575,10 +574,7 @@ async fn the_owed_pass_marks_every_object_it_was_asked_of_whether_or_not_it_keep
     a_loop_holding(&jojobot, "theta", &[]).await;
     // A schedule half written: no verb writes it now, so it goes past the guard.
     a_loop_holding(&jojobot, "lambda", &[]).await;
-    memory.fields_past_the_guard(
-        &EntityId("rhythm:lambda".into()),
-        &[("advances_from", "due_date")],
-    );
+    served.fields_past_the_guard("rhythm:lambda", &[("advances_from", "due_date")]);
 
     let question = view_run::Question::new(
         jojobot_domain::memory::graph::Selection {
@@ -589,14 +585,9 @@ async fn the_owed_pass_marks_every_object_it_was_asked_of_whether_or_not_it_keep
         None,
         None,
     );
-    let mut selected = view_run::select(
-        &jojobot_domain::memory::testing::reads_of(memory.as_ref()),
-        &[],
-        &question.query,
-        None,
-    )
-    .await
-    .unwrap_or_else(|_| panic!("the rhythms are selected"));
+    let mut selected = view_run::select(&served.reads, &[], &question.query, None)
+        .await
+        .unwrap_or_else(|_| panic!("the rhythms are selected"));
     let carriers = attention::shipped();
     let carriers: Vec<&dyn attention::Carrier> =
         carriers.iter().map(std::convert::AsRef::as_ref).collect();

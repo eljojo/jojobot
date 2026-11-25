@@ -1183,8 +1183,7 @@ async fn a_check_in_carries_the_callers_own_measurement() {
 /// nothing. The policy it advances from defaults beside the cadence.
 #[tokio::test]
 async fn a_rhythm_with_no_cadence_refuses_the_check_in_and_writes_nothing() {
-    let memory = Arc::new(InMemoryMemory::booted());
-    let jojobot = handler_over(memory.clone());
+    let (jojobot, served) = crate::harness::handler_staged();
     ensure(&jojobot, "thing:kettle").await;
     jojobot
         .add_entity(Parameters(AddEntityArgs {
@@ -1195,8 +1194,8 @@ async fn a_rhythm_with_no_cadence_refuses_the_check_in_and_writes_nothing() {
         .expect("add ok");
     // A loop made before the schedule was checked at the making: no verb
     // writes this any more, so it is staged the way it arose.
-    memory.fields_past_the_guard(
-        &EntityId("rhythm:half-made".into()),
+    served.fields_past_the_guard(
+        "rhythm:half-made",
         &[("advances_from", "due_date"), ("counts_from", "2026-08-01")],
     );
 

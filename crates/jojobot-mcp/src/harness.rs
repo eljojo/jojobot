@@ -186,7 +186,7 @@ impl Served {
         use jojobot_domain::memory::{FactStatus, Provenance, Standing, WriteClass};
 
         let at = jiff::Timestamp::now();
-        let (home, held) = self.harness.read_claims(|state| {
+        let (home, label, held) = self.harness.read_claims(|state| {
             let home = state
                 .resolve(handle)
                 .unwrap_or_else(|| panic!("the thing to stage keys on is there: {handle}"))
@@ -199,14 +199,17 @@ impl Served {
                         .len()
                 })
                 .collect();
-            (home, held)
+            // The label the next claim of the thing wears, so a case addresses it as it
+            // would one a verb wrote.
+            let label = format!("f{}", state.active_records(&home).len() + 1);
+            (home, label, held)
         });
         let record = RecordId(format!("staged-{handle}-{}", at.as_nanosecond()));
         let mut events = vec![live(
             ClaimEvent::RecordCreated {
                 record: record.clone(),
                 claim: ClaimBody {
-                    label: "f0".into(),
+                    label,
                     home: home.clone(),
                     content: "staged past the guard".into(),
                     details: None,

@@ -892,8 +892,7 @@ async fn the_owed_read_orders_the_longest_quiet_first() {
 /// this one store's scan order.
 #[tokio::test]
 async fn an_unreadable_schedule_sorts_first_and_carries_no_distance() {
-    let memory = Arc::new(InMemoryMemory::booted());
-    let jojobot = handler_over(memory.clone());
+    let (jojobot, served) = crate::harness::handler_staged();
     a_rhythm(&jojobot, "descale", "7", "2026-08-01").await;
     ensure(&jojobot, "thing:kettle").await;
     jojobot
@@ -905,10 +904,7 @@ async fn an_unreadable_schedule_sorts_first_and_carries_no_distance() {
         .expect("add ok");
     // A loop made before the schedule was checked at the making: no verb
     // writes this any more, so it is staged the way it arose.
-    memory.fields_past_the_guard(
-        &EntityId("rhythm:half-made".into()),
-        &[("advances_from", "due_date")],
-    );
+    served.fields_past_the_guard("rhythm:half-made", &[("advances_from", "due_date")]);
 
     let found = recall_json(
         &jojobot,
@@ -1409,8 +1405,7 @@ async fn one_loop_falls_due_in_one_zone_and_not_yet_in_the_other() {
 
 #[tokio::test]
 async fn a_rhythm_with_half_a_schedule_is_overdue_rather_than_invisible() {
-    let memory = Arc::new(InMemoryMemory::booted());
-    let jojobot = handler_over(memory.clone());
+    let (jojobot, served) = crate::harness::handler_staged();
     a_rhythm(&jojobot, "descale", "7", "2026-08-01").await;
     ensure(&jojobot, "thing:kettle").await;
     jojobot
@@ -1422,10 +1417,7 @@ async fn a_rhythm_with_half_a_schedule_is_overdue_rather_than_invisible() {
         .expect("add ok");
     // A loop made before the schedule was checked at the making: no verb
     // writes this any more, so it is staged the way it arose.
-    memory.fields_past_the_guard(
-        &EntityId("rhythm:half-made".into()),
-        &[("advances_from", "due_date")],
-    );
+    served.fields_past_the_guard("rhythm:half-made", &[("advances_from", "due_date")]);
 
     // A date before the whole loop is due: the only reason the half-made
     // one is here is that nothing can say when it falls due.

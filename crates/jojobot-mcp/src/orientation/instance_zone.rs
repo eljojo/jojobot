@@ -548,8 +548,7 @@ mod tests {
     /// person, which the boot hands over as before.
     #[tokio::test]
     async fn a_record_naming_a_bot_as_operator_is_said_not_to_be_a_person() {
-        let memory = std::sync::Arc::new(InMemoryMemory::seeded());
-        let jojobot = handler_over(memory.clone());
+        let (jojobot, served) = crate::harness::handler_staged();
         make_bot(&jojobot, "otto").await;
         make_bot(&jojobot, "gamma").await;
         let names = |handle: &str| {
@@ -564,10 +563,7 @@ mod tests {
         // was declared holds it, and the boot has to say what it finds: the
         // state is staged past the guard, as the damage it is.
         ensure(&jojobot, INSTANCE_RECORD).await;
-        memory.fields_past_the_guard(
-            &EntityId(INSTANCE_RECORD.into()),
-            &[(INSTANCE_OPERATOR_KEY, "bot:gamma")],
-        );
+        served.fields_past_the_guard(INSTANCE_RECORD, &[(INSTANCE_OPERATOR_KEY, "bot:gamma")]);
         let body = boot_answering_dated(&jojobot, "otto", "new", None, None).await;
         let said = body["operator"].as_str().expect("one operator line");
         assert!(
