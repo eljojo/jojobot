@@ -206,6 +206,7 @@ impl LogPath {
             self.port
                 .submit(receipt, Vec::new(), landed.staged.events.clone(), at)
                 .await?;
+            self.kept(&landed.staged.events, None).await;
             let held = |record: &crate::log::RecordId| {
                 self.read(|state| state.fact(record))?.ok_or_else(|| {
                     MemoryError::Store("the act committed and its claim is not held".to_string())
@@ -682,7 +683,16 @@ impl Writes {
                 ),
             )
         });
-        log.port.submit(receipt, Vec::new(), events, at).await?;
+        log.port
+            .submit(receipt, Vec::new(), events.clone(), at)
+            .await?;
+        // The batch has landed. A claim of a seat it writes clears the home of that role,
+        // and so does the fold of a role, whose renewal the survivor does not keep.
+        log.kept(&events, None).await;
+        if let (true, Some(home)) = (memory::role_named_by(folded).is_some(), &log.lease_home) {
+            let key = log.read(|state| patch_write::storage_key_in(state, &plan.folded))?;
+            let _ = home.clear(&key).await;
+        }
         let account = super::import::record_id(&plan.survivor, &plan.account.0);
         let (survived, record) = log
             .read(|state| {

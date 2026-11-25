@@ -1656,6 +1656,7 @@ async fn an_indeterminate_claim_writes_nothing_to_the_home() {
         "the home is not told of a batch that may not have landed: {:?}",
         home.told()
     );
+}
 
 /// The events that capture `content` about `subject`, decided over the State the seam holds.
 fn capturing(
@@ -2327,106 +2328,6 @@ async fn merge_into_a_bot_request_numbers_the_generation_in_its_own_batch() {
     assert_eq!(after, before + 1, "the merge and its number are one batch");
 }
 
-/// A hook that keeps what it is handed, as the notes a handle writes to the home.
-fn keeping_notes() -> (
-    Arc<jojobot_domain::log::claims::LeaseKeep>,
-    Arc<std::sync::Mutex<Vec<jojobot_domain::log::claims::LeaseNote>>>,
-) {
-    let kept = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let sink = kept.clone();
-    let hook: Arc<jojobot_domain::log::claims::LeaseKeep> = Arc::new(move |notes| {
-        let sink = sink.clone();
-        Box::pin(async move { sink.lock().expect("the sink").extend(notes) })
-    });
-    (hook, kept)
-}
-
-/// **The merge of a role clears the home of the folded role, after the append.** The
-/// survivor does not keep the renewal of the duplicate, so the note names the key of
-/// the folded role and carries no moment.
-#[tokio::test]
-async fn merge_of_a_role_clears_the_heartbeat_home_of_the_folded_role_after_the_append() {
-    use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
-
-    kinds::load_shipped();
-    let log = InMemoryLog::default();
-    let seam = booted(&log).await;
-    for (handle, badge) in [
-        ("bot:homer", "badge-b"),
-        ("role:alpha", "badge-1"),
-        ("role:beta", "badge-2"),
-    ] {
-        seam.submit(vec![], creating(&seam, handle, badge), at(1))
-            .await
-            .expect("the thing commits");
-    }
-    let (keep, kept) = keeping_notes();
-    let writes = Writes::over_log(
-        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
-        Clock::Real,
-    )
-    .with_lease_keep(keep);
-
-    writes
-        .merge(
-            &EntityId("role:beta".into()),
-            &EntityId("role:alpha".into()),
-            None,
-            jiff::civil::date(2026, 11, 2),
-            &EntityId("bot:homer".into()),
-            None,
-        )
-        .await
-        .expect("the merge commits");
-
-    let notes = kept.lock().expect("the sink").clone();
-    assert_eq!(
-        notes,
-        vec![jojobot_domain::log::claims::LeaseNote {
-            role: EntityId("badge-2".into()),
-            moment: None,
-        }],
-        "the home of the folded role is cleared once, under its key"
-    );
-}
-
-/// **A merge the State refuses writes no note**: the home is touched only for a batch
-/// that was appended.
-#[tokio::test]
-async fn a_refused_merge_of_a_role_writes_nothing_to_the_heartbeat_home() {
-    use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
-
-    kinds::load_shipped();
-    let log = InMemoryLog::default();
-    let seam = booted(&log).await;
-    seam.submit(vec![], creating(&seam, "role:alpha", "badge-1"), at(1))
-        .await
-        .expect("the thing commits");
-    let (keep, kept) = keeping_notes();
-    let writes = Writes::over_log(
-        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
-        Clock::Real,
-    )
-    .with_lease_keep(keep);
-    let alpha = EntityId("role:alpha".into());
-
-    let refused = writes
-        .merge(
-            &alpha,
-            &alpha,
-            None,
-            jiff::civil::date(2026, 11, 2),
-            &EntityId("bot:homer".into()),
-            None,
-        )
-        .await;
-
-    assert!(refused.is_err(), "{refused:?}");
-    assert!(kept.lock().expect("the sink").is_empty());
-}
-
 /// **Two lists merge through `Writes` and each keeps its own order.** The entries of
 /// the survivor come first, then the entries of the folded list in theirs, as the
 /// places the merge decides over the State.
@@ -2558,4 +2459,82 @@ async fn merge_asks_the_run_lookup_for_the_runs_behind_the_duplicate() {
         [RunId("run-one".into())],
         "the merge asked for the run that first wrote the claim of the duplicate"
     );
+}
+
+/// **The merge of a role clears the heartbeat home of the folded role, after the
+/// append.** The survivor does not keep the renewal of the duplicate, so the home is
+/// told once to clear the key the folded role is filed under.
+#[tokio::test]
+async fn merge_of_a_role_clears_the_heartbeat_home_of_the_folded_role() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    for (handle, badge) in [
+        ("bot:homer", "badge-b"),
+        ("role:alpha", "badge-1"),
+        ("role:beta", "badge-2"),
+    ] {
+        seam.submit(vec![], creating(&seam, handle, badge), at(1))
+            .await
+            .expect("the thing commits");
+    }
+    let home = Arc::new(HomeDouble::default());
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    )
+    .with_lease_home(home.clone());
+
+    writes
+        .merge(
+            &EntityId("role:beta".into()),
+            &EntityId("role:alpha".into()),
+            None,
+            jiff::civil::date(2026, 11, 2),
+            &EntityId("bot:homer".into()),
+            None,
+        )
+        .await
+        .expect("the merge commits");
+
+    assert_eq!(home.told(), ["clear:badge-2"]);
+}
+
+/// **A merge the State refuses tells the home nothing**: the home is touched only for a
+/// batch that was appended.
+#[tokio::test]
+async fn a_refused_merge_of_a_role_tells_the_heartbeat_home_nothing() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    seam.submit(vec![], creating(&seam, "role:alpha", "badge-1"), at(1))
+        .await
+        .expect("the thing commits");
+    let home = Arc::new(HomeDouble::default());
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    )
+    .with_lease_home(home.clone());
+    let alpha = EntityId("role:alpha".into());
+
+    let refused = writes
+        .merge(
+            &alpha,
+            &alpha,
+            None,
+            jiff::civil::date(2026, 11, 2),
+            &EntityId("bot:homer".into()),
+            None,
+        )
+        .await;
+
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(home.told().is_empty());
 }
