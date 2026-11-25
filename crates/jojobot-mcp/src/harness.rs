@@ -427,9 +427,106 @@ impl jojobot_domain::log::claims::WritePort for FailsFromCommit {
     ) -> Result<(), jojobot_domain::memory::MemoryError> {
         let nth = self.seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         if nth >= self.fails_from {
+            // A port that fails a commit tells the reservation, as the seam's port does: the
+            // id stays unspent and a resend finds the part open.
+            if let Some((reservation, _)) = receipt {
+                reservation.failed();
+            }
             return Err(jojobot_domain::memory::MemoryError::Store(
                 "the store stopped taking writes".into(),
             ));
+        }
+        self.inner.submit(receipt, ledger, claims, at).await
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<
+        Option<(String, jojobot_domain::app::AppReceipt)>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        self.inner.app_attempt(key)
+    }
+}
+
+/// **A port that fails every commit of one named part of a request**, and passes the rest.
+/// With words it refuses by a rule (the store answered and said no); without, it is an
+/// outage. A failed commit tells its reservation, as the seam's port does, so a resend finds
+/// the part open.
+pub(crate) struct FailsPart {
+    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+    part: &'static str,
+    refusal: Option<&'static str>,
+}
+
+impl FailsPart {
+    pub(crate) fn refusing(
+        part: &'static str,
+        words: &'static str,
+    ) -> impl FnOnce(
+        Arc<dyn jojobot_domain::log::claims::WritePort>,
+    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        move |inner| {
+            Arc::new(FailsPart {
+                inner,
+                part,
+                refusal: Some(words),
+            })
+        }
+    }
+
+    pub(crate) fn stopping(
+        part: &'static str,
+    ) -> impl FnOnce(
+        Arc<dyn jojobot_domain::log::claims::WritePort>,
+    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        move |inner| {
+            Arc::new(FailsPart {
+                inner,
+                part,
+                refusal: None,
+            })
+        }
+    }
+}
+
+impl jojobot_domain::log::claims::ClaimsLender for FailsPart {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.inner.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::WritePort for FailsPart {
+    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+        self.inner.settle().await
+    }
+
+    fn needs_the_writer(&self) -> bool {
+        self.inner.needs_the_writer()
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+        if receipt
+            .as_ref()
+            .is_some_and(|(reservation, _)| reservation.part() == Some(self.part))
+        {
+            if let Some((reservation, _)) = receipt {
+                reservation.failed();
+            }
+            return Err(match self.refusal {
+                Some(words) => jojobot_domain::memory::MemoryError::Refused(words.into()),
+                None => jojobot_domain::memory::MemoryError::Store(
+                    "the store stopped taking writes".into(),
+                ),
+            });
         }
         self.inner.submit(receipt, ledger, claims, at).await
     }

@@ -8,7 +8,6 @@ use super::testing::*;
 use super::update_fact::UpdateFactArgs;
 use super::*;
 use crate::harness::*;
-use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::request::testing::InMemoryRequests;
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
@@ -38,38 +37,21 @@ fn the_word_a_claim_part_stores_for_the_mark_is_marks_reviewed() {
     assert!(!note_holds(Some("clears_due_on"), "marks_reviewed"));
 }
 
-/// A handler over `memory`, keeping the ids it is sent in `ledger`.
-fn healthy(memory: Arc<InMemoryMemory>, ledger: &Arc<InMemoryRequests>) -> Jojobot {
-    handler_over(memory).with_requests(ledger.clone())
+/// A handler over `world`, keeping the ids it is sent in `ledger`.
+fn healthy(world: Served, ledger: &Arc<InMemoryRequests>) -> Jojobot {
+    handler_on(&world).with_requests(ledger.clone())
 }
 
 /// **A handler whose store refuses every claim write from the second edit on**:
 /// the archive is the first edit and lands, and the mark that follows is refused.
-fn mark_refusing(memory: Arc<InMemoryMemory>, ledger: &Arc<InMemoryRequests>) -> Jojobot {
-    Jojobot::new(
-        Arc::new(FailsOnCapture {
-            inner: memory,
-            fails_from: 1,
-            seen: Default::default(),
-            edits_fail_from: 2,
-            edits_seen: Default::default(),
-        }),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    )
-    .with_requests(ledger.clone())
+fn mark_refusing(world: Served, ledger: &Arc<InMemoryRequests>) -> Jojobot {
+    handler_on(&world.over(FailsFromCommit::wrapping(2))).with_requests(ledger.clone())
 }
 
 /// A thread holding one claim, and that claim's address, in a store whose writes
 /// are kept in `ledger`.
-async fn a_thread_with_a_claim(
-    memory: &Arc<InMemoryMemory>,
-    ledger: &Arc<InMemoryRequests>,
-) -> String {
-    let writer = healthy(memory.clone(), ledger);
+async fn a_thread_with_a_claim(world: &Served, ledger: &Arc<InMemoryRequests>) -> String {
+    let writer = healthy(world.clone(), ledger);
     make_bot(&writer, "defrag").await;
     ensure(&writer, "thread:alpha").await;
     let landed = capture_ok(
@@ -160,9 +142,9 @@ async fn the_queue_of(jojobot: &Jojobot, subject: &str) -> Vec<String> {
 #[tokio::test]
 async fn an_archive_by_defrag_marks_the_thing_and_the_receipt_says_so() {
     let ledger = InMemoryRequests::new();
-    let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
+    let memory = Served::plain();
     let address = a_thread_with_a_claim(&memory, &ledger).await;
-    let jojobot = healthy(memory, &ledger);
+    let jojobot = healthy(memory.clone(), &ledger);
     assert!(
         the_queue(&jojobot)
             .await
@@ -191,7 +173,7 @@ async fn an_archive_by_defrag_marks_the_thing_and_the_receipt_says_so() {
 #[tokio::test]
 async fn a_refused_mark_leaves_the_archive_landed_and_the_receipt_names_it() {
     let ledger = InMemoryRequests::new();
-    let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
+    let memory = Served::plain();
     let address = a_thread_with_a_claim(&memory, &ledger).await;
     let refusing = mark_refusing(memory.clone(), &ledger);
 
@@ -209,7 +191,7 @@ async fn a_refused_mark_leaves_the_archive_landed_and_the_receipt_names_it() {
     assert!(note.contains("`update_entity`"), "{note}");
     assert!(note.contains("reviewed: true"), "{note}");
 
-    let reading = healthy(memory, &ledger);
+    let reading = healthy(memory.clone(), &ledger);
     assert!(
         the_queue(&reading)
             .await
@@ -238,9 +220,10 @@ async fn a_refused_mark_leaves_the_archive_landed_and_the_receipt_names_it() {
 #[tokio::test]
 async fn a_resend_under_the_same_id_makes_the_mark_once() {
     let ledger = InMemoryRequests::new();
-    let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
+    let memory = Served::plain();
     let address = a_thread_with_a_claim(&memory, &ledger).await;
-    let refusing = mark_refusing(memory.clone(), &ledger);
+    let refusing =
+        handler_on(&memory.over(FailsPart::stopping("review_mark"))).with_requests(ledger.clone());
 
     let first = json_of(
         &defrag_archives(&refusing, &address, Some("archive-1"))
@@ -287,7 +270,7 @@ async fn a_resend_under_the_same_id_makes_the_mark_once() {
 #[tokio::test]
 async fn an_archive_under_an_id_on_a_thing_already_marked_answers_and_marks_once() {
     let ledger = InMemoryRequests::new();
-    let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
+    let memory = Served::plain();
     let address = a_thread_with_a_claim(&memory, &ledger).await;
     let jojobot = healthy(memory.clone(), &ledger);
     let marked = json_of(
@@ -309,8 +292,9 @@ async fn an_archive_under_an_id_on_a_thing_already_marked_answers_and_marks_once
             .expect("the first mark answers"),
     );
     assert_ne!(marked["status"], "blocked", "{marked}");
-    let marks = |memory: Arc<InMemoryMemory>| async move {
+    let marks = |memory: Served| async move {
         memory
+            .reads
             .recall(&EntityId("thread:alpha".into()))
             .await
             .expect("recall ok")
@@ -351,7 +335,7 @@ async fn an_archive_under_an_id_on_a_thing_already_marked_answers_and_marks_once
 #[tokio::test]
 async fn a_resend_makes_the_mark_of_an_archive_that_also_moved_a_section() {
     let ledger = InMemoryRequests::new();
-    let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
+    let memory = Served::plain();
     let writer = healthy(memory.clone(), &ledger);
     make_bot(&writer, "defrag").await;
     ensure(&writer, "document:alpha").await;
@@ -423,10 +407,10 @@ async fn a_resend_makes_the_mark_of_an_archive_that_also_moved_a_section() {
 #[tokio::test]
 async fn a_mark_refused_by_a_rule_is_told_to_change_and_the_resend_meets_it_again() {
     let ledger = InMemoryRequests::new();
-    let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
+    let memory = Served::plain();
     let address = a_thread_with_a_claim(&memory, &ledger).await;
-    let jojobot = healthy(memory.clone(), &ledger);
-    ledger.refuse_every_commit_of("review_mark", "the rule says no");
+    let jojobot = handler_on(&memory.over(FailsPart::refusing("review_mark", "the rule says no")))
+        .with_requests(ledger.clone());
 
     for send in 0..2 {
         let told = json_of(
@@ -438,7 +422,7 @@ async fn a_mark_refused_by_a_rule_is_told_to_change_and_the_resend_meets_it_agai
         assert!(told.to_string().contains("the rule says no"), "{told}");
     }
     // The positive the negative rests on: the archive landed.
-    let reading = healthy(memory, &ledger);
+    let reading = healthy(memory.clone(), &ledger);
     let held = json_of(
         &reading
             .recall(Parameters(RecallArgs {
@@ -463,13 +447,13 @@ async fn a_mark_refused_by_a_rule_is_told_to_change_and_the_resend_meets_it_agai
 #[tokio::test]
 async fn an_archive_by_defrag_of_a_note_on_a_request_finishes_and_marks_it() {
     let ledger = InMemoryRequests::new();
-    let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
+    let memory = Served::plain();
     let writer = healthy(memory.clone(), &ledger);
     make_bot(&writer, "defrag").await;
     ensure(&writer, "bot-request:theta").await;
     let landed = capture_ok(&writer, capture_args("bot-request:theta", "a note")).await;
     let address = address_of(&landed);
-    let jojobot = healthy(memory, &ledger);
+    let jojobot = healthy(memory.clone(), &ledger);
     assert!(
         the_queue_of(&jojobot, "bot-request:theta")
             .await
@@ -503,7 +487,7 @@ async fn an_archive_by_defrag_of_a_note_on_a_request_finishes_and_marks_it() {
 #[tokio::test]
 async fn an_archive_by_defrag_that_adds_a_list_item_to_a_request_finishes_and_marks_it() {
     let ledger = InMemoryRequests::new();
-    let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
+    let memory = Served::plain();
     let writer = healthy(memory.clone(), &ledger);
     make_bot(&writer, "defrag").await;
     ensure(&writer, "bot-request:theta").await;
