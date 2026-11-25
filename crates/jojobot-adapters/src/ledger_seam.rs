@@ -72,6 +72,8 @@ mod declare_type_tests;
 #[cfg(test)]
 mod entity_receipt_tests;
 #[cfg(test)]
+mod follower_tests;
+#[cfg(test)]
 mod logstore_tests;
 #[cfg(test)]
 mod mention_step_tests;

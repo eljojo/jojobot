@@ -1,0 +1,104 @@
+//! **What follows the log, with no memory port under it.** A write of the log path commits
+//! to the claims State and tells the layers that follow it once, after the append
+//! ([`AfterAppend`]). The follower is the one that publishes what the write touched, so the
+//! search index reads those things again, and counts the change in the generation a read of
+//! the write summary serves. It holds a [`Writer`] and a lender of the State and nothing
+//! else: no store and no image of one.
+//!
+//! The fold did this with an image of the store beneath it. A process that serves over the
+//! log needs the State alone, so the follower keeps what a write must tell and leaves the
+//! image to the fold, which goes with the memory port.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use async_trait::async_trait;
+use jojobot_domain::log::claims::{AfterAppend, ClaimsLender, Landed, Reads};
+
+use crate::writer::Writer;
+use crate::writer::publish::Change;
+
+/// The lender of the writer's State, found at each lend because the ledgers open on the
+/// writer's first job: a [`Reads`] made before they open answers once they do.
+struct WriterState(Writer);
+
+impl ClaimsLender for WriterState {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.0
+            .claims_lender()
+            .is_some_and(|lender| lender.lend(read))
+    }
+}
+
+/// **The follower of one writer's log.** Cheap to clone; clones share one generation.
+#[derive(Clone)]
+pub struct Follower {
+    writer: Writer,
+    lender: Arc<dyn ClaimsLender>,
+    generation: Arc<AtomicU64>,
+}
+
+impl Follower {
+    /// The follower of `writer`'s own State, whichever ledgers it opens.
+    pub fn over(writer: Writer) -> Follower {
+        Follower {
+            lender: Arc::new(WriterState(writer.clone())),
+            writer,
+            generation: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    /// The follower of `writer`'s publication over a State `lender` lends, for a case that
+    /// holds its own seam.
+    pub fn over_lender(writer: Writer, lender: Arc<dyn ClaimsLender>) -> Follower {
+        Follower {
+            writer,
+            lender,
+            generation: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    /// The writer this follower publishes through.
+    pub fn writer(&self) -> Writer {
+        self.writer.clone()
+    }
+
+    /// **The reads of the State.** Every read answers from the State the lender lends.
+    pub fn reads(&self) -> Reads {
+        Reads::new(self.lender.clone(), Arc::new(|| Ok(())))
+    }
+
+    /// **How many writes of the log path have landed through this follower.** A read of the
+    /// write summary serves it, so a client can tell that something changed.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl AfterAppend for Follower {
+    /// **A landed write is counted and published.** The things it touched go to every
+    /// subscriber of the writer once the write's job has finished; a write that moved a
+    /// handle also names the things that hold either name, so a document that mentions one
+    /// is read again.
+    async fn landed(&self, landed: &Landed) {
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut touched = landed.touched.clone();
+        if landed.names_changed {
+            for id in &landed.touched {
+                let mut held = Vec::new();
+                self.lender.lend(&mut |state| held = state.holders_of(id));
+                for holder in held {
+                    if !touched.contains(&holder) {
+                        touched.push(holder);
+                    }
+                }
+            }
+        }
+        self.writer.publish(Change::Things {
+            touched,
+            names_changed: landed.names_changed,
+            generation: Some(generation),
+        });
+    }
+}

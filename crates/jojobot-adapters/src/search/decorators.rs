@@ -47,7 +47,7 @@ pub struct IndexedMemory {
     /// **The memory port every caller is served through**, kept for the accessor
     /// [`memory`](IndexedMemory::memory) and nothing else: the index reads no
     /// document from it.
-    served: Arc<dyn Memory>,
+    served: Option<Arc<dyn Memory>>,
     /// How the index reads: the claims State, rendered for a reader.
     reads: jojobot_domain::log::claims::Reads,
     /// Shared with the lender behind `reads`: while on, the State cannot answer.
@@ -74,7 +74,7 @@ impl IndexedMemory {
     pub fn new(store: Arc<dyn Memory>) -> Result<Self, MemoryError> {
         let writer = crate::writer::Writer::default();
         let state = Arc::new(crate::fold::Folded::new(store).with_writer(writer.clone()));
-        let mut indexed = Self::built(state.clone(), writer)?;
+        let mut indexed = Self::with_writer(state.clone(), writer)?;
         indexed.state = Some(state);
         Ok(indexed)
     }
@@ -96,10 +96,6 @@ impl IndexedMemory {
         served: Arc<dyn Memory>,
         writer: crate::writer::Writer,
     ) -> Result<Self, MemoryError> {
-        Self::built(served, writer)
-    }
-
-    fn built(served: Arc<dyn Memory>, writer: crate::writer::Writer) -> Result<Self, MemoryError> {
         #[cfg(test)]
         let blind = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let reads = jojobot_domain::log::claims::Reads::new(
@@ -111,6 +107,39 @@ impl IndexedMemory {
             }),
             Arc::new(|| Ok(())),
         );
+        Self::built(
+            Some(served),
+            reads,
+            writer,
+            #[cfg(test)]
+            blind,
+        )
+    }
+
+    /// **An index over the claims State and nothing else.** It reads every document it
+    /// indexes through `reads` and subscribes to the writer's publication, which is what a
+    /// write of the log path tells it of the things it touched. It names no memory port: the
+    /// accessor [`memory`](IndexedMemory::memory) is for an index made over one, and answers
+    /// nothing here.
+    pub fn over_reads(
+        reads: jojobot_domain::log::claims::Reads,
+        writer: crate::writer::Writer,
+    ) -> Result<Self, MemoryError> {
+        Self::built(
+            None,
+            reads,
+            writer,
+            #[cfg(test)]
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        )
+    }
+
+    fn built(
+        served: Option<Arc<dyn Memory>>,
+        reads: jojobot_domain::log::claims::Reads,
+        writer: crate::writer::Writer,
+        #[cfg(test)] blind: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Self, MemoryError> {
         let indexed = IndexedMemory {
             index: Arc::new(FullTextIndex::with_owner(writer.clone())?),
             writer: writer.clone(),
@@ -136,8 +165,13 @@ impl IndexedMemory {
     }
 
     /// The memory port every caller is served through.
+    ///
+    /// # Panics
+    /// On an index made by [`over_reads`](IndexedMemory::over_reads), which names none.
     pub fn memory(&self) -> Arc<dyn Memory> {
-        self.served.clone()
+        self.served
+            .clone()
+            .expect("an index over reads names no memory port")
     }
 
     /// **Make the State unable to answer the index's reads, or able again.** The
@@ -304,7 +338,10 @@ impl std::ops::Deref for IndexedMemory {
     type Target = dyn Memory;
 
     fn deref(&self) -> &Self::Target {
-        &*self.served
+        &**self
+            .served
+            .as_ref()
+            .expect("an index over reads names no memory port")
     }
 }
 

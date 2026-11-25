@@ -21,6 +21,7 @@ pub mod deferred_counts;
 pub mod dolt;
 pub mod dolt_log;
 pub mod fold;
+pub mod follower;
 pub mod ledger_log;
 pub(crate) mod ledger_seam;
 pub mod log_snapshot;
