@@ -8,7 +8,7 @@
 use jiff::civil::date;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::claims::import::object_body;
-use jojobot_domain::memory::{EntityId, EntityPatch, Memory, NewEntity, Override};
+use jojobot_domain::memory::{EntityId, EntityPatch, Memory, MemoryError, NewEntity, Override};
 
 use super::DoltMemory;
 use crate::dolt::Dolt;
@@ -749,15 +749,14 @@ async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
     world.server.stop().await;
 }
 
-/// **A stored row whose kind the store no longer declares still reads** (rule 677: a
+/// **A world holding a thing of a kind the store no longer declares** (rule 677: a
 /// record's meaning is fixed when it is written). The kind is shipped by an earlier
 /// build, a thing is stored under it, and the build then stops shipping it, so its
 /// kind object is archived and the State's declared kinds leave it out. A read of the
-/// row decodes its handle and does not ask the declarations.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_stored_row_of_an_archived_kind_still_reads() {
+/// thing decodes its handle and does not ask the declarations.
+async fn a_world_with_an_archived_kind(name: &str) -> World {
     use jojobot_domain::memory::kinds;
-    let mut world = world("entity-events-row-archived-kind").await;
+    let world = world(name).await;
     let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
     let seam = {
         let (opener, pool) = (
@@ -774,7 +773,7 @@ async fn a_stored_row_of_an_archived_kind_still_reads() {
     let earlier: Vec<&str> = kinds::SHIPPED
         .iter()
         .copied()
-        .chain(["retired-walrus-two"])
+        .chain([ARCHIVED_KIND])
         .collect();
     let planted = seam.read_claims(|state| {
         jojobot_domain::log::claims::import::reconcile_kinds(state, &earlier, &[])
@@ -785,10 +784,10 @@ async fn a_stored_row_of_an_archived_kind_still_reads() {
         .run(async move { committing.submit(vec![], planted, at).await })
         .await
         .expect("the earlier build's kind commits");
-    kinds::intern_declared(["retired-walrus-two"]);
+    kinds::intern_declared([ARCHIVED_KIND]);
     crate::testing::legacy::seed_entity_rows(
         &world.store,
-        NewEntity::new(id("retired-walrus-two:alpha"), "Alpha", "fixture"),
+        NewEntity::new(id(ARCHIVED_THING), "Alpha", "fixture"),
     )
     .await
     .expect("legacy entity rows");
@@ -800,19 +799,127 @@ async fn a_stored_row_of_an_archived_kind_still_reads() {
         !seam.read_claims(|state| state
             .declared_kinds()
             .iter()
-            .any(|(token, _)| token == "retired-walrus-two")),
+            .any(|(token, _)| token == ARCHIVED_KIND)),
         "the kind is archived, so the State no longer declares it"
     );
+    world
+}
 
+const ARCHIVED_KIND: &str = "retired-walrus-two";
+const ARCHIVED_THING: &str = "retired-walrus-two:alpha";
+
+/// **A read of a thing of an archived kind is not refused for its kind.** Any other
+/// answer, an empty list or an unknown claim, is fine: the case is about the kind.
+fn not_refused_for_its_kind<T: std::fmt::Debug>(read: &str, answer: Result<T, MemoryError>) {
+    if let Err(refused) = answer {
+        let said = refused.to_string();
+        assert!(
+            !said.contains("names no kind")
+                && !said.contains("no kind is named")
+                && !said.contains("never loaded"),
+            "{read} refused a thing of an archived kind for its kind: {said}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stored_row_of_an_archived_kind_still_reads() {
+    let mut world = a_world_with_an_archived_kind("entity-events-row-archived-kind").await;
     let memory = world.memory.clone();
     let read = world
         .job(async move { memory.list_entities(None).await })
         .await;
     assert!(
-        read.as_ref().is_ok_and(|rows| rows
-            .iter()
-            .any(|row| row.id.as_str() == "retired-walrus-two:alpha")),
+        read.as_ref()
+            .is_ok_and(|rows| rows.iter().any(|row| row.id.as_str() == ARCHIVED_THING)),
         "a row of an archived kind reads: {read:?}"
+    );
+    world.writer.drain().await;
+    world.server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn built_on_a_claim_of_an_archived_kind_still_reads() {
+    let mut world = a_world_with_an_archived_kind("entity-events-built-on-archived-kind").await;
+    let memory = world.memory.clone();
+    let source = jojobot_domain::memory::FactAddress::new(
+        id(ARCHIVED_THING),
+        jojobot_domain::memory::FactId("f1".into()),
+    );
+    let read = world
+        .job(async move { memory.built_on(&source).await })
+        .await;
+    not_refused_for_its_kind("built_on", read);
+    world.writer.drain().await;
+    world.server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
+    let mut world = a_world_with_an_archived_kind("entity-events-referring-archived-kind").await;
+    let memory = world.memory.clone();
+    let read = world
+        .job(async move { memory.referring_to(&id(ARCHIVED_THING)).await })
+        .await;
+    not_refused_for_its_kind("referring_to", read);
+    world.writer.drain().await;
+    world.server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_thought_writers_of_a_thing_of_an_archived_kind_still_read() {
+    let mut world = a_world_with_an_archived_kind("entity-events-writers-archived-kind").await;
+    let memory = world.memory.clone();
+    let read = world
+        .job(async move { memory.thought_writers(&id(ARCHIVED_THING)).await })
+        .await;
+    not_refused_for_its_kind("thought_writers", read);
+    world.writer.drain().await;
+    world.server.stop().await;
+}
+
+/// **The fold over the world, with its image loaded**: the State it reads holds the
+/// archived kind's object, and the fold answers a read from it before the store.
+async fn the_fold_over(world: &World) -> crate::fold::Folded {
+    // The world's own writer holds the seam, so the fold shares it.
+    let folded = crate::fold::Folded::new(std::sync::Arc::new(world.memory.clone()))
+        .with_writer(world.writer.clone());
+    folded.rebuild().await.expect("the fold loads");
+    folded
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_fold_reads_what_was_built_on_a_claim_of_an_archived_kind() {
+    let mut world = a_world_with_an_archived_kind("entity-events-fold-built-on").await;
+    let folded = the_fold_over(&world).await;
+    let source = jojobot_domain::memory::FactAddress::new(
+        id(ARCHIVED_THING),
+        jojobot_domain::memory::FactId("f1".into()),
+    );
+    not_refused_for_its_kind("the fold's built_on", folded.built_on(&source).await);
+    world.writer.drain().await;
+    world.server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_fold_reads_who_points_at_a_thing_of_an_archived_kind() {
+    let mut world = a_world_with_an_archived_kind("entity-events-fold-referring").await;
+    let folded = the_fold_over(&world).await;
+    not_refused_for_its_kind(
+        "the fold's referring_to",
+        folded.referring_to(&id(ARCHIVED_THING)).await,
+    );
+    world.writer.drain().await;
+    world.server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_fold_reads_the_thought_writers_of_a_thing_of_an_archived_kind() {
+    let mut world = a_world_with_an_archived_kind("entity-events-fold-writers").await;
+    let folded = the_fold_over(&world).await;
+    not_refused_for_its_kind(
+        "the fold's thought_writers",
+        folded.thought_writers(&id(ARCHIVED_THING)).await,
     );
     world.writer.drain().await;
     world.server.stop().await;

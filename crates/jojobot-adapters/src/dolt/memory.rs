@@ -47,7 +47,7 @@ use jojobot_domain::memory::{
         DeclaredType, Displaced, Field, Fold, HeldKindKey, Origin, ValueType, guard_replacement,
         plan_kind_keys, validate_type,
     },
-    validate_entity, validate_kind_declaration, validate_new_fact_in, validate_subject_in,
+    validate_entity, validate_kind_declaration, validate_new_fact_in, validate_read_subject,
     validate_write_subject_in,
 };
 use sqlx::{AssertSqlSafe, MySql, MySqlPool, Row, Transaction};
@@ -4458,7 +4458,7 @@ impl Memory for DoltMemory {
     /// the pointer lives in carries an index, so the claims standing on one
     /// claim are a query.
     async fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
-        validate_subject_in(&self.own_kinds().await?, &source.home)?;
+        validate_read_subject(&source.home)?;
         self.counted_targeted_read();
         let mut tx = self.pool.begin().await.map_err(store)?;
         let moved = self.moved_in(&mut tx, source).await?;
@@ -4537,7 +4537,7 @@ impl Memory for DoltMemory {
     /// so a key that was written and later overwritten does not come back as a
     /// pointer that is no longer there.
     async fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        validate_subject_in(&self.own_kinds().await?, target)?;
+        validate_read_subject(target)?;
         self.counted_targeted_read();
         let mut tx = self.pool.begin().await.map_err(store)?;
         // **The rows hold the permanent id**, and a caller's handle may be a
@@ -4592,7 +4592,7 @@ impl Memory for DoltMemory {
     /// the write path and the licence agree on who the writers are. The default
     /// lists every bot and recalls each one.
     async fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        validate_subject_in(&self.own_kinds().await?, thread)?;
+        validate_read_subject(thread)?;
         let mut tx = self.pool.begin().await.map_err(store)?;
         let writers = self.thought_writers_in(&mut tx, thread).await?;
         commit_native(tx).await.map_err(store)?;

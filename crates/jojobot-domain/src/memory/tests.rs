@@ -2100,6 +2100,70 @@ async fn the_default_built_on_resolves_a_former_handle() {
     .await;
 }
 
+/// **A store holding a thing of a kind it no longer declares**, behind a port that
+/// overrides nothing: the bodies that answer are the defaults'. The kind was declared,
+/// a thing was stored under it, and the declaration then left the store's kinds
+/// (rule 677: the thing still reads).
+async fn a_store_holding_a_thing_of_a_dropped_kind() -> (WithoutBuiltOn, EntityId) {
+    use crate::memory::types::Origin;
+    let store = std::sync::Arc::new(InMemoryMemory::booted());
+    Memory::declare_kind(&*store, "retired-walrus-four", Origin::Declared, Vec::new())
+        .await
+        .expect("the kind is declared");
+    crate::memory::kinds::intern_declared(["retired-walrus-four"]);
+    let thing = EntityId("retired-walrus-four:morsel".into());
+    store
+        .add_entity(NewEntity::new(thing.clone(), "Morsel", "fixture"))
+        .await
+        .expect("the entity is added")
+        .written()
+        .expect("the entity is not blocked");
+    store.set_kinds(
+        crate::memory::kinds::SHIPPED
+            .iter()
+            .map(|token| (token.to_string(), Origin::Shipped))
+            .collect(),
+    );
+    (WithoutBuiltOn(store), thing)
+}
+
+/// **No default read of an existing thing is refused for its kind.** Any other answer,
+/// an empty list or an unknown claim, is fine: the case is about the kind.
+fn not_refused_for_its_kind<T>(read: &str, answer: Result<T, MemoryError>) {
+    if let Err(refused) = answer {
+        let said = refused.to_string();
+        assert!(
+            !said.contains("no kind is named") && !said.contains("never loaded"),
+            "{read} refused a thing of a dropped kind for its kind: {said}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_default_built_on_reads_a_thing_of_a_dropped_kind() {
+    let (store, thing) = a_store_holding_a_thing_of_a_dropped_kind().await;
+    let source = FactAddress::new(thing, FactId("f1".into()));
+    not_refused_for_its_kind("built_on", store.built_on(&source).await);
+}
+
+#[tokio::test]
+async fn the_default_thought_writers_read_a_thing_of_a_dropped_kind() {
+    let (store, thing) = a_store_holding_a_thing_of_a_dropped_kind().await;
+    not_refused_for_its_kind("thought_writers", store.thought_writers(&thing).await);
+}
+
+#[tokio::test]
+async fn the_default_referring_to_reads_a_thing_of_a_dropped_kind() {
+    let (store, thing) = a_store_holding_a_thing_of_a_dropped_kind().await;
+    not_refused_for_its_kind("referring_to", store.referring_to(&thing).await);
+}
+
+#[tokio::test]
+async fn the_default_children_read_a_thing_of_a_dropped_kind() {
+    let (store, thing) = a_store_holding_a_thing_of_a_dropped_kind().await;
+    not_refused_for_its_kind("children", store.children(&thing).await);
+}
+
 /// **Asking who points at a thing costs the same however many entities and
 /// however many claims the store holds, in the reads it repeats.** The trait's
 /// default asks `recall` of every entity, and the fake's `recall` rebuilds the
