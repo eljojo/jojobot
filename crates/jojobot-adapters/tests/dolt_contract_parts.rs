@@ -94,6 +94,65 @@ jojobot_domain::contract_parts!(tokio::test(flavor = "multi_thread", worker_thre
     dolt_satisfies_the_memory_contract_when_folded_part_15 = 15,
 );
 
+/// **Every case of the contract holds alone, on a database of its own.** A part is a
+/// run of neighbouring cases on one database, so a case that leans on a record an
+/// earlier case wrote passes its part and fails as soon as the parts are cut between
+/// the two. Running each case by itself is the strictest cut there is: a case held
+/// here holds in any part. One test per part, each running its share one case at a
+/// time on its own database of the part's server.
+async fn alone_contract_part(part: usize) {
+    let total = memory::case_count();
+    let (from, to) = memory::part_bounds(total, part, memory::PARTS);
+    let scratch = Scratch::new(&format!("memory_alone-part{part}"));
+    let mut store = Dolt::start(&scratch.0, free_port())
+        .await
+        .expect("the store comes up");
+    let mut failing = Vec::new();
+    for case in from..to {
+        let pool = migrated_database(&store, &format!("alone{case}"))
+            .await
+            .expect("a database of this case's own");
+        migrate::run(&pool).await.expect("the schema");
+        booted(&pool).await;
+        let ran = tokio::spawn(async move {
+            let folded = jojobot_adapters::testing::TestStore::open(&pool)
+                .await
+                .into_folded();
+            memory::run_part(&folded, case, total).await
+        })
+        .await;
+        match ran {
+            Ok(1) => {}
+            Ok(other) => failing.push(format!("case {case}: ran {other} cases, not one")),
+            Err(panic) => failing.push(format!("case {case}: {panic}")),
+        }
+    }
+    store.stop().await;
+    assert!(
+        failing.is_empty(),
+        "cases that need another case: {failing:#?}"
+    );
+}
+
+jojobot_domain::contract_parts!(tokio::test(flavor = "multi_thread", worker_threads = 4), alone_contract_part:
+    dolt_holds_each_contract_case_alone_part_00 = 0,
+    dolt_holds_each_contract_case_alone_part_01 = 1,
+    dolt_holds_each_contract_case_alone_part_02 = 2,
+    dolt_holds_each_contract_case_alone_part_03 = 3,
+    dolt_holds_each_contract_case_alone_part_04 = 4,
+    dolt_holds_each_contract_case_alone_part_05 = 5,
+    dolt_holds_each_contract_case_alone_part_06 = 6,
+    dolt_holds_each_contract_case_alone_part_07 = 7,
+    dolt_holds_each_contract_case_alone_part_08 = 8,
+    dolt_holds_each_contract_case_alone_part_09 = 9,
+    dolt_holds_each_contract_case_alone_part_10 = 10,
+    dolt_holds_each_contract_case_alone_part_11 = 11,
+    dolt_holds_each_contract_case_alone_part_12 = 12,
+    dolt_holds_each_contract_case_alone_part_13 = 13,
+    dolt_holds_each_contract_case_alone_part_14 = 14,
+    dolt_holds_each_contract_case_alone_part_15 = 15,
+);
+
 /// **`scan_entity` must answer exactly what `scan` would answer for the same
 /// row, over a real corpus rather than a hand-picked one.**
 ///

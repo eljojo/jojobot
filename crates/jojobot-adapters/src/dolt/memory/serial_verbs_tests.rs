@@ -349,6 +349,20 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
         renewals[0].role, world.role,
         "the key resolves to the role's handle"
     );
+    // One role asked for answers its own renewal, and a role nobody holds answers none.
+    let known = world
+        .dolt
+        .lease_renewals(Some(&world.role))
+        .await
+        .expect("the known role reads");
+    assert_eq!(known.len(), 1, "{known:?}");
+    assert_eq!(known[0].moment, renewals[0].moment);
+    let unknown = world
+        .dolt
+        .lease_renewals(Some(&EntityId("role:gamma".into())))
+        .await
+        .expect("the unknown role reads");
+    assert!(unknown.is_empty(), "{unknown:?}");
     let seam = world.writer.seam().expect("the ledgers are open");
     seam.read_claims(|state| {
         state.load_leases(renewals.iter().map(|renewal| {
