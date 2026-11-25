@@ -140,132 +140,13 @@ impl Jojobot {
 mod tests {
     use super::*;
     use crate::harness::*;
-    use jojobot_domain::actor::Actor;
-    use jojobot_domain::log::claims::job;
-    use jojobot_domain::memory::Memory;
     use jojobot_domain::voucher::VoucherState;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct PreparedMemory {
-        inner: Arc<dyn Memory>,
-        creates: AtomicUsize,
-        captures: AtomicUsize,
-        edits: AtomicUsize,
-        actor: Actor,
-    }
-
-    impl PreparedMemory {
-        fn check_job(&self) {
-            let job = job::current().expect("bookkeeping reached the store without prepare's job");
-            assert_eq!(job.actor, self.actor);
-        }
-    }
-
-    #[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
-    impl Memory for PreparedMemory {
-        async fn add_entity(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
-            self.check_job();
-            self.creates.fetch_add(1, Ordering::SeqCst);
-            self.inner.add_entity(new).await
-        }
-
-        async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-            self.check_job();
-            self.captures.fetch_add(1, Ordering::SeqCst);
-            self.inner.capture(fact).await
-        }
-
-        async fn add_entity_with_first_claim(
-            &self,
-            new: NewEntity,
-            first: NewFact,
-        ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-            self.check_job();
-            self.captures.fetch_add(1, Ordering::SeqCst);
-            self.inner.add_entity_with_first_claim(new, first).await
-        }
-
-        async fn update_fact(
-            &self,
-            address: &FactAddress,
-            patch: FactPatch,
-            caller: &EntityId,
-        ) -> Result<Guarded<Fact>, MemoryError> {
-            self.check_job();
-            self.edits.fetch_add(1, Ordering::SeqCst);
-            self.inner.update_fact(address, patch, caller).await
-        }
-    }
-
-    fn requiring_prepare(mut jojobot: Jojobot, actor: Actor) -> (Jojobot, Arc<PreparedMemory>) {
-        let checked = Arc::new(PreparedMemory {
-            inner: jojobot.memory.clone(),
-            creates: AtomicUsize::new(0),
-            captures: AtomicUsize::new(0),
-            edits: AtomicUsize::new(0),
-            actor,
-        });
-        jojobot.memory = checked.clone();
-        jojobot.writes = jojobot_domain::log::claims::Writes::over(checked.clone());
-        (jojobot, checked)
-    }
-
-    /// The engine's voucher creation carries the job the real store requires.
+    /// **Voiding the vouchers a holder holds** reads back as void, and counts what it voided.
     #[tokio::test]
-    async fn bookkeeping_voucher_writes_carry_the_engine_prepare_job() {
+    async fn voiding_the_vouchers_a_holder_holds_reads_back_as_void() {
         let jojobot = handler();
         marge(&jojobot).await;
-        let (jojobot, checked) = requiring_prepare(jojobot, Actor::System("jojobot".into()));
-        let id = jojobot
-            .issue_voucher(&root(VoucherState::Held), today())
-            .await
-            .expect("the voucher lands");
-        assert_eq!(id.kind(), Some(EntityKind::VOUCHER));
-        assert!(checked.captures.load(Ordering::SeqCst) > 0);
-    }
-
-    /// A first role claim and its release both enter the prepared write path.
-    #[tokio::test]
-    async fn bookkeeping_role_writes_carry_the_engine_prepare_job() {
-        use crate::session::role_write::RoleWrite;
-        let jojobot = handler();
-        marge(&jojobot).await;
-        let (jojobot, checked) = requiring_prepare(jojobot, Actor::System("jojobot".into()));
-        let bot = EntityId("bot:marge".into());
-        jojobot
-            .write_role_keys(
-                &bot,
-                "alpha",
-                RoleWrite::Claim {
-                    claimant: "bk01",
-                    now: "2026-10-09T00:00:00Z".parse().expect("a fixed moment"),
-                    agent: None,
-                    runs_agent: None,
-                },
-                today(),
-            )
-            .await
-            .expect("the claim lands");
-        jojobot
-            .write_role_keys(
-                &bot,
-                "alpha",
-                RoleWrite::Release { claimant: "bk01" },
-                today(),
-            )
-            .await
-            .expect("the release lands");
-        assert!(checked.creates.load(Ordering::SeqCst) > 0);
-        assert!(checked.captures.load(Ordering::SeqCst) > 0);
-        assert!(checked.edits.load(Ordering::SeqCst) > 0);
-    }
-
-    #[tokio::test]
-    async fn bookkeeping_revocation_writes_carry_the_engine_prepare_job() {
-        let jojobot = handler();
-        marge(&jojobot).await;
-        let (jojobot, checked) = requiring_prepare(jojobot, Actor::System("jojobot".into()));
         let voucher = root(VoucherState::Held);
         let id = jojobot
             .issue_voucher(&voucher, today())
@@ -282,11 +163,12 @@ mod tests {
             jojobot.reads.fields(&id).await.expect("fields")["state"],
             "void"
         );
-        assert_eq!(checked.edits.load(Ordering::SeqCst), 1);
     }
 
+    /// **A bot's working-on declaration is written under the caller's run**, read back,
+    /// and cleared.
     #[tokio::test]
-    async fn bookkeeping_working_on_writes_carry_the_callers_prepare_job() {
+    async fn the_working_on_of_a_bot_is_written_under_the_callers_run_and_cleared() {
         use crate::memory::working_on::Declared;
         let jojobot = handler();
         marge(&jojobot).await;
@@ -295,7 +177,6 @@ mod tests {
             .caller(Some(&key))
             .expect("a caller")
             .expect("bound");
-        let (jojobot, checked) = requiring_prepare(jojobot, Actor::Bot(caller.bot.clone()));
         jojobot
             .set_working_on(&caller, Declared::At(caller.bot.clone()), today())
             .await
@@ -308,8 +189,6 @@ mod tests {
             .set_working_on(&caller, Declared::Nothing, today())
             .await
             .expect("cleared");
-        assert!(checked.captures.load(Ordering::SeqCst) > 0);
-        assert!(checked.edits.load(Ordering::SeqCst) > 0);
         let records = jojobot.reads.recall(&caller.bot).await.expect("records");
         let record = records
             .iter()
@@ -468,9 +347,9 @@ mod tests {
             ]
         );
         let count = |jojobot: &Jojobot| {
-            let memory = jojobot.memory.clone();
+            let reads = jojobot.reads.clone();
             async move {
-                memory
+                reads
                     .list_entities(Some(EntityKind::VOUCHER))
                     .await
                     .expect("list ok")

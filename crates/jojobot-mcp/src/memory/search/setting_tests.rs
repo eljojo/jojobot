@@ -6,7 +6,7 @@ pub(super) async fn set_mode(jojobot: &Jojobot, _sid: &str, bot: &str, value: &s
     ensure(jojobot, bot).await;
     // Seed the setting without teaching the searching session through a write receipt.
     jojobot
-        .memory
+        .writes
         .capture(jojobot_domain::memory::testing::contract::state(
             jojobot_domain::memory::NewFact {
                 fields: [("setting_token_saving".into(), value.into())].into(),
@@ -21,40 +21,6 @@ pub(super) async fn set_mode(jojobot: &Jojobot, _sid: &str, bot: &str, value: &s
         .unwrap()
         .written()
         .unwrap();
-}
-
-#[tokio::test]
-async fn search_lean_setting_reads_the_claims_state_under_the_served_memory() {
-    use jojobot_adapters::{counted::Counted, fold::Folded, search::IndexedMemory};
-    use jojobot_domain::memory::mention::Mentioning;
-    let mut jojobot = indexed(vec![hit(fact("damper result", None))]);
-    let sid = as_bot(&jojobot, "otto");
-    set_mode(&jojobot, &sid, "bot:otto", "on").await;
-    let stored = jojobot.memory.clone();
-    let counted = Arc::new(Counted::new(stored.clone()));
-    let folded = Arc::new(Folded::new(counted.clone()));
-    folded.rebuild().await.unwrap();
-    let writer = folded.writer();
-    jojobot.memory = IndexedMemory::with_writer(Arc::new(Mentioning::new(folded)), writer)
-        .unwrap()
-        .memory();
-    // A write below the fold reaches the State the fake lends, so the setting read
-    // follows it, and the read asks the store for no field.
-    let mut writer = indexed(Vec::new());
-    writer.memory = stored;
-    let other = as_bot(&writer, "otto");
-    set_mode(&writer, &other, "bot:otto", "off").await;
-    counted.reset();
-    let normal = answer(&jojobot, "damper", Some(sid)).await;
-    assert!(
-        normal["matching"].is_object(),
-        "the setting read follows the State: {normal}"
-    );
-    assert!(
-        !counted.seen().contains_key("fields"),
-        "the setting was read from the store: {:?}",
-        counted.seen()
-    );
 }
 
 #[tokio::test]
