@@ -106,20 +106,6 @@ fn plain_store() -> InMemoryMemory {
     InMemoryMemory::seeded()
 }
 
-/// **A handler over a store from before own fields stayed on their record**: a
-/// key sent as an own field reaches its thing, as it did. Only a case that sets
-/// the old shape beside the new one builds this; [`handler`] is the store as it is.
-pub(crate) fn handler_reaching() -> Jojobot {
-    Jojobot::new(
-        Arc::new(plain_store().with_own_fields_reaching()),
-        Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(InMemorySessions::new()),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
-}
-
 /// **The served stack's way of holding a thing, booted where a case has no runtime to
 /// wait on**: `Writes` and `Reads` over one seam over an in-memory log, booted on a
 /// thread of its own so a constructor stays a plain function. Nothing in the boot waits
@@ -235,12 +221,6 @@ pub(crate) fn handler_shipped() -> Jojobot {
     shipped_over(InMemoryMemory::seeded())
         .with_reads(served.reads)
         .with_writes(served.writes)
-}
-
-/// **[`handler_shipped`] over a store from before own fields stayed on their
-/// record**, as [`handler_reaching`] is to [`handler`].
-pub(crate) fn handler_shipped_reaching() -> Jojobot {
-    shipped_over(InMemoryMemory::seeded().with_own_fields_reaching())
 }
 
 /// **[`handler_shipped`] over a store that already holds a row at each of these

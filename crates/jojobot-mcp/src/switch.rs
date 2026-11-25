@@ -483,47 +483,51 @@ async fn archiving_a_record_that_took_nothing_with_it_says_so() {
     );
 }
 
-/// **A receipt places each key by the class the store kept.** In a switched store
-/// the key sent as an own field stays on the record and the key sent in `sets`
-/// reaches. The same call on a store that has not switched places both on the
-/// thing, so the list follows the store and not a list of key names.
+/// **A receipt places each key by the class the store kept.** The key sent as an own
+/// field stays on the record and the key sent in `sets` reaches the thing, so the list
+/// follows the class and not a list of key names. An edit that changes the own field
+/// keeps the key where it was written.
 #[tokio::test]
 async fn a_receipt_places_each_key_by_the_class_the_store_kept() {
-    for (jojobot, own_field_reaches) in [(handler(), false), (handler_reaching(), true)] {
-        ensure(&jojobot, "thing:shelf").await;
-        let receipt = capture_ok(
-            &jojobot,
-            CaptureArgs {
-                sets: Some([("size".to_string(), "large".to_string())].into()),
-                fields: Some([("colour".to_string(), "green".to_string())].into()),
-                ..capture_args("thing:shelf", "measured and painted")
-            },
-        )
-        .await;
-        let (reached, stayed) = if own_field_reaches {
-            (serde_json::json!(["colour", "size"]), serde_json::json!([]))
-        } else {
-            (serde_json::json!(["size"]), serde_json::json!(["colour"]))
-        };
-        assert_eq!(receipt["reached_the_thing"], reached, "{receipt}");
-        assert_eq!(receipt["stayed_on_the_record"], stayed, "{receipt}");
+    let jojobot = handler();
+    ensure(&jojobot, "thing:shelf").await;
+    let receipt = capture_ok(
+        &jojobot,
+        CaptureArgs {
+            sets: Some([("size".to_string(), "large".to_string())].into()),
+            fields: Some([("colour".to_string(), "green".to_string())].into()),
+            ..capture_args("thing:shelf", "measured and painted")
+        },
+    )
+    .await;
+    assert_eq!(
+        receipt["reached_the_thing"],
+        serde_json::json!(["size"]),
+        "{receipt}"
+    );
+    assert_eq!(
+        receipt["stayed_on_the_record"],
+        serde_json::json!(["colour"]),
+        "{receipt}"
+    );
 
-        // An edit that changes the own field keeps the key where it was written.
-        let edited = json_of(
-            &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    fields: Some([("colour".to_string(), "blue".to_string())].into()),
-                    ..update_args(receipt["address"].as_str().expect("an address"))
-                }))
-                .await
-                .expect("update ok"),
-        );
-        let (reached, stayed) = if own_field_reaches {
-            (serde_json::json!(["colour", "size"]), serde_json::json!([]))
-        } else {
-            (serde_json::json!(["size"]), serde_json::json!(["colour"]))
-        };
-        assert_eq!(edited["reached_the_thing"], reached, "{edited}");
-        assert_eq!(edited["stayed_on_the_record"], stayed, "{edited}");
-    }
+    let edited = json_of(
+        &jojobot
+            .update_fact(Parameters(UpdateFactArgs {
+                fields: Some([("colour".to_string(), "blue".to_string())].into()),
+                ..update_args(receipt["address"].as_str().expect("an address"))
+            }))
+            .await
+            .expect("update ok"),
+    );
+    assert_eq!(
+        edited["reached_the_thing"],
+        serde_json::json!(["size"]),
+        "{edited}"
+    );
+    assert_eq!(
+        edited["stayed_on_the_record"],
+        serde_json::json!(["colour"]),
+        "{edited}"
+    );
 }

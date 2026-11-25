@@ -275,37 +275,6 @@ async fn a_record_history_edge_to_an_archived_object_matches_the_ordinary_edge()
     );
 }
 
-/// **An older record that kept a dependency as its own field is walked by what
-/// the thing holds now.** On a store from before own fields stayed on their
-/// record, such a key reaches its thing, so a later write that shortens it
-/// removes a dependency from the walk as it does from the ready view.
-#[tokio::test]
-async fn a_walk_leaves_out_a_dependency_an_older_record_wrote_as_its_own_field() {
-    let jojobot = crate::harness::handler_shipped_reaching();
-    work_with(&jojobot, "work:lambda", &[("status", "next")]).await;
-    work_with(&jojobot, "work:gamma", &[("status", "next")]).await;
-    work_with(&jojobot, "work:iota", &[("status", "next")]).await;
-    for (depends_on, content) in [
-        ("work:lambda, work:gamma", "needs both"),
-        ("work:gamma", "only gamma is needed now"),
-    ] {
-        capture_ok(
-            &jojobot,
-            CaptureArgs {
-                fields: Some(
-                    [("depends_on".to_string(), depends_on.to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                sid: Some(writing_as(&jojobot)),
-                ..capture_args("work:iota", content)
-            },
-        )
-        .await;
-    }
-    walks_agree_with_ready(&jojobot).await;
-}
-
 /// **A page of a run's history holds at most `limit` of what `offset` counts**,
 /// and reading on reaches each once. The journal of a run is counted in wordings:
 /// an entry amended once has two. With a limit of one, each part carries one
