@@ -2288,6 +2288,31 @@ fn recall_names_the_keys_argument_and_what_an_answer_says_it_left_out() {
     }
 }
 
+/// **recall's description says what the dependency picture does when the answer has no room
+/// for it**, in the three ways the code does it: the nodes it cut are counted under `unread`,
+/// a picture with room for a count only comes back as `left_out`, and when not even the count
+/// fits the `dependencies` key is left out altogether. A served sentence cannot describe a
+/// marker the code does not write, so the third is pinned by the one word only it carries.
+#[test]
+fn recall_says_what_becomes_of_the_picture_when_the_answer_has_no_room() {
+    let tools = Jojobot::tool_router().list_all();
+    let recall = tools
+        .iter()
+        .find(|t| t.name == "recall")
+        .expect("recall is a tool");
+    // The picture rides on the `view` argument's own description.
+    let schema = serde_json::Value::Object((*recall.input_schema).clone());
+    let description = schema["properties"]["view"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    for word in ["dependencies", "unread", "left_out", "altogether"] {
+        assert!(
+            description.contains(word),
+            "recall's `view` does not name `{word}`: {description}"
+        );
+    }
+}
+
 /// **`retract` and `update_fact`'s `clear_edge` used to both claim the same
 /// case — a past event that turned out never to have happened.** `retract`
 /// names itself the move for it; `clear_edge`'s own worked example, until

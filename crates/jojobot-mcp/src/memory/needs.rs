@@ -562,6 +562,10 @@ mod tests {
         let how = block["unread"]["how_to_read"]
             .as_str()
             .expect("a way to read");
+        // The partial-list text, and not the one an untrimmed list carries: a caller told the
+        // handles are the way to read on from every piece of work left out would be misled.
+        assert_eq!(how, TRIMMED_HOW_TO_READ, "{block}");
+        assert_ne!(how, PICTURE_HOW_TO_READ, "{block}");
         assert!(how.contains("keys"), "{block}");
     }
 
