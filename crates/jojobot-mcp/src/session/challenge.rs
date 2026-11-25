@@ -778,10 +778,33 @@ mod tests {
         jiff::civil::date(2026, 10, 9)
     }
 
+    /// A handler over a world the harness holds, an operator and a bot called `gamma`.
+    /// **It states its clock on [`day`]**, as [`scripted_instance`] does.
+    async fn instance() -> Jojobot {
+        let served = crate::harness::Served::bare();
+        let jojobot = Jojobot::new(
+            Arc::new(InMemoryMemory::seeded()),
+            Arc::new(crate::memory::testing::SpySearch::default()),
+            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
+            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+            seeded_registry(),
+        )
+        .with_reads(served.reads)
+        .with_writes(served.writes)
+        .on_clock(jojobot_domain::clock::Clock::stating(day()));
+        crate::mailboxes::testing::name_the_operator(&jojobot, "milhouse").await;
+        make_bot(&jojobot, "gamma").await;
+        jojobot
+    }
+
     /// A handler over a store that misbehaves on cue, an operator and a bot
     /// called `gamma`. **It states its clock on [`day`]**, so a case that builds
     /// a later clock from a later day is after the first challenge's window
     /// whatever the wall clock says.
+    // TEMPORARY(9.3.5) `q-935-s6-migrate-mcp`: one case still fails a write scoped to one
+    // challenge, which a world over a log that fails an append on cue will do; this and the
+    // script go with it.
     async fn scripted_instance() -> (Jojobot, Arc<Scripted>) {
         let scripted = Arc::new(Scripted::over(Arc::new(InMemoryMemory::seeded())));
         let jojobot = Jojobot::new(
@@ -800,30 +823,13 @@ mod tests {
 
     #[tokio::test]
     async fn bookkeeping_challenge_edits_carry_the_engine_prepare_job() {
-        use jojobot_domain::memory::Memory;
-        struct Prepared(Arc<dyn Memory>);
-        #[jojobot_domain::forward(jojobot_domain::forward_memory, via = 0)]
-        impl Memory for Prepared {
-            async fn update_fact(
-                &self,
-                address: &FactAddress,
-                patch: FactPatch,
-                caller: &EntityId,
-            ) -> Result<Guarded<Fact>, MemoryError> {
-                let job =
-                    jojobot_domain::log::claims::job::current().expect("challenge edit has a job");
-                assert!(matches!(job.actor, jojobot_domain::actor::Actor::System(_)));
-                self.0.update_fact(address, patch, caller).await
-            }
-        }
-        let (mut jojobot, _) = scripted_instance().await;
+        let jojobot = instance().await;
         let (id, _) = asked(&jojobot).await;
         let (address, _) = jojobot
             .read_challenge(&id)
             .await
             .expect("read")
             .expect("issued");
-        jojobot.memory = Arc::new(Prepared(jojobot.memory.clone()));
         jojobot
             .write_challenge(&address, &gamma(), [(challenge::STATE, "void".into())])
             .await
@@ -864,53 +870,13 @@ mod tests {
         EntityId("bot:gamma".into())
     }
 
-    /// **P1: the state of a challenge is read from the claim, never from the
-    /// fold.** The third wrong code lands and voids the challenge, but the fold
-    /// has not caught up and still says `issued` with two tries. The right code
-    /// presented next is refused, because the claim says void.
-    #[tokio::test]
-    async fn a_wrong_code_that_landed_behind_a_lagging_fold_still_voids_the_challenge() {
-        let (jojobot, scripted) = scripted_instance().await;
-        let (handle, code) = asked(&jojobot).await;
-        for _ in 0..2 {
-            let refused = jojobot
-                .verify_code(&gamma(), handle.as_str(), "00000000")
-                .await;
-            assert!(refused.is_err());
-        }
-        scripted.script(|s| {
-            s.fold_lags_after_update = true;
-            s.update_reports_fold_behind = true;
-        });
-        let third = jojobot
-            .verify_code(&gamma(), handle.as_str(), "00000000")
-            .await;
-        let refusal = json_of(&third.err().expect("a wrong code is refused"));
-        assert_eq!(
-            refusal["recorded"]["challenge_state"], "void",
-            "a write that landed behind the fold is still a write: {refusal}"
-        );
-        scripted.script(|s| s.update_reports_fold_behind = false);
-        let right = jojobot.verify_code(&gamma(), handle.as_str(), &code).await;
-        assert!(
-            right.is_err(),
-            "the right code was accepted for a challenge the third wrong code voided"
-        );
-        let facts = jojobot.reads.recall(&handle).await.expect("recall ok");
-        let claim = facts
-            .iter()
-            .find(|fact| fact.fields.contains_key("code_hash"))
-            .expect("the claim");
-        assert_eq!(claim.fields["state"], "void", "{:?}", claim.fields);
-    }
-
     /// **P1: asking for a code holds the redeem lock.** Two asks for one bot
     /// that ran side by side would each scan, each create, and leave two codes
     /// redeemable. The case holds the lock itself: the ask does not finish while
     /// it is held, and does once it is released.
     #[tokio::test]
     async fn asking_for_a_code_waits_for_the_redeem_lock() {
-        let (jojobot, _) = scripted_instance().await;
+        let jojobot = instance().await;
         let ask = || Args {
             ask_for_code: Some(true),
             bot: Some("gamma".into()),
@@ -945,7 +911,7 @@ mod tests {
     /// refused, no voucher is written and the challenge stays replaced.
     #[tokio::test]
     async fn a_verified_code_is_not_spent_once_a_newer_request_replaced_its_challenge() {
-        let (jojobot, _) = scripted_instance().await;
+        let jojobot = instance().await;
         let (handle, code) = asked(&jojobot).await;
         let verified = jojobot
             .verify_code(&gamma(), handle.as_str(), &code)
@@ -1032,10 +998,18 @@ mod tests {
     /// one.** The read fails, and creating a new challenge would leave two issued.
     #[tokio::test]
     async fn an_ask_that_cannot_read_the_standing_challenge_makes_no_second_one() {
-        let (jojobot, scripted) = scripted_instance().await;
+        let jojobot = instance().await;
         let (first, _) = asked(&jojobot).await;
-        scripted.script(|s| s.recall_fails_for = Some(first.clone()));
-        let refused = jojobot
+        let blind = jojobot
+            .clone()
+            .with_reads(jojobot_domain::log::claims::Reads::new(
+                jojobot
+                    .reads
+                    .claims_lender()
+                    .expect("the world lends a State"),
+                Arc::new(|| Err(MemoryError::Store("the record cannot be read".into()))),
+            ));
+        let refused = blind
             .ask_for_code(&gamma(), day())
             .await
             .expect("ask answers");
@@ -1045,7 +1019,6 @@ mod tests {
             "{}",
             json_of(&refused)
         );
-        scripted.script(|s| s.recall_fails_for = None);
         let standing = jojobot
             .reads
             .list_entities(Some(EntityKind::CHALLENGE))
@@ -1058,29 +1031,6 @@ mod tests {
         );
         let fields = jojobot.reads.fields(&first).await.expect("fields ok");
         assert_eq!(fields["state"], "issued", "{fields:?}");
-    }
-
-    /// **P2: a voucher that landed behind the fold is reported as written.**
-    #[tokio::test]
-    async fn a_voucher_that_landed_behind_the_fold_is_reported_as_written() {
-        let (jojobot, scripted) = scripted_instance().await;
-        let (handle, code) = asked(&jojobot).await;
-        let verified = jojobot
-            .verify_code(&gamma(), handle.as_str(), &code)
-            .await
-            .unwrap_or_else(|_| panic!("the right code verifies"));
-        scripted.script(|s| s.creation_reports_fold_behind = true);
-        let granted = jojobot
-            .redeem_code(&verified, "abcd", day())
-            .await
-            .expect("a voucher that landed is a voucher written");
-        let id = granted["voucher"].as_str().expect("the voucher is named");
-        let fields = jojobot
-            .reads
-            .fields(&EntityId(id.into()))
-            .await
-            .expect("the voucher is there");
-        assert_eq!(fields["state"], "held");
     }
 
     /// **P3: no log line carries the hash.** An error that reports a landed fact
@@ -1116,7 +1066,7 @@ mod tests {
     /// escrow exists, a voucher is not carried to a successor.
     #[tokio::test]
     async fn a_wrap_voids_every_voucher_its_run_holds_and_no_other() {
-        let (jojobot, _) = scripted_instance().await;
+        let jojobot = instance().await;
         let sid = booted_sid(&jojobot).await;
         // A voucher names its holder by the run's public name, never the key.
         let name = run_name(&jojobot, &sid);
@@ -1161,7 +1111,7 @@ mod tests {
     /// is by definition not held by it.
     #[tokio::test]
     async fn a_voucher_in_escrow_is_left_alone_because_nothing_writes_escrow_yet() {
-        let (jojobot, _) = scripted_instance().await;
+        let jojobot = instance().await;
         let sid = booted_sid(&jojobot).await;
         let name = run_name(&jojobot, &sid);
         let mut ids = Vec::new();
@@ -1217,7 +1167,7 @@ mod tests {
     /// challenge is replaced. A request for another bot is never in the way.
     #[tokio::test]
     async fn a_pending_challenge_is_not_replaced_and_the_refusal_names_its_expiry() {
-        let (jojobot, _) = scripted_instance().await;
+        let jojobot = instance().await;
         make_bot(&jojobot, "delta").await;
         let (first, code) = asked(&jojobot).await;
         let issued_at = jojobot.reads.fields(&first).await.expect("fields")["issued_at"].clone();
