@@ -206,37 +206,62 @@ pub(crate) fn handler_shipped_reaching() -> Jojobot {
 /// told what the build supplies, the order a new build meets a row an earlier one
 /// left.
 pub(crate) async fn handler_shipped_over_stored_rows(handles: &[&str]) -> Jojobot {
-    use jojobot_domain::memory::{Memory as _, NewEntity};
-    let store = InMemoryMemory::seeded();
+    use jojobot_adapters::testing::log_harness::LogHarness;
+    use jojobot_domain::memory::{NewEntity, NewFact};
+    // **The served stack's own way of holding a thing: the log.** The rows go in through
+    // the write verbs of a first boot that supplies nothing, and a second boot over the
+    // same log is told what the build supplies, in the order a new build meets a row an
+    // earlier one left.
+    let shipped: Vec<_> = jojobot_domain::memory::kinds::shipped_declarations()
+        .into_iter()
+        .chain(crate::seed::shipped_types())
+        .collect();
+    let first = LogHarness::boot(
+        &jojobot_domain::memory::owned::Provisions::default(),
+        &shipped,
+    )
+    .await;
     for handle in handles {
         let id = jojobot_domain::memory::EntityId((*handle).to_string());
         let supplied = crate::provisions();
-        let (entity, shipped) = supplied
+        let (entity, kept) = supplied
             .record_for(&id)
             .expect("the build supplies a record at the handle");
-        store
+        first
+            .writes
             .add_entity(NewEntity::new(id.clone(), entity.name.clone(), "the boot"))
             .await
-            .expect("the store takes the entity")
+            .expect("the log takes the entity")
             .written()
             .expect("the entity is not blocked");
         // **A row reads back only its own keys** (rule 508), so the row the boot
         // leaves holds the keys the build ships.
-        let mut keys = jojobot_domain::memory::NewFact::about(
+        let mut keys = NewFact::about(
             id,
             "Shipped with the build.",
             jiff::civil::date(2026, 11, 9),
         );
-        keys.sets = shipped.keys().cloned().collect();
-        keys.fields = shipped.clone();
-        store
+        keys.sets = kept.keys().cloned().collect();
+        keys.fields = kept.clone();
+        first
+            .writes
             .capture(keys)
             .await
             .expect("the shipped keys are written")
             .written()
             .expect("the shipped keys are not blocked");
     }
-    shipped_over(store)
+    let harness = LogHarness::boot_over(first.log().clone(), &crate::provisions(), &shipped).await;
+    Jojobot::new(
+        Arc::new(InMemoryMemory::seeded().knowing(crate::provisions())),
+        Arc::new(SpySearch::default()),
+        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        Arc::new(InMemorySessions::new()),
+        Arc::new(InMemoryTeachings::new()),
+        seeded_registry(),
+    )
+    .with_reads(harness.reads)
+    .with_writes(harness.writes)
 }
 
 fn shipped_over(store: InMemoryMemory) -> Jojobot {

@@ -1432,4 +1432,5 @@ mod tests {
     }
 }
 
+pub mod log_harness;
 pub mod overlay_contract;
