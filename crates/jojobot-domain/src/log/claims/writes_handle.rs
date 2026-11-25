@@ -18,12 +18,14 @@ use jiff::civil::Date;
 use super::capture_write::{Lent, StateView, admit_fact, jobless_actor, jobless_job};
 use super::entity_write::{
     ArchiveRequest, EntityRefusal, ProseRequest, entity_named, is_supplied_handle,
-    prepare_add_entity, prepare_archive, prepare_set_prose, prepare_update_entity,
+    prepare_add_entity, prepare_archive, prepare_restore, prepare_set_prose, prepare_update_entity,
 };
 use super::import::live;
 use super::lease_home::{LeaseHome, after_append, renew_in_place, renewal_moment};
 use super::patch_write;
-use super::{ClaimEvent, Declined, State, WritePort, job};
+use super::{
+    ClaimEvent, Declined, RenameInputs, RenameRequest, State, WritePort, job, prepare_rename,
+};
 use crate::clock::Clock;
 use crate::log::{Event, ObjectId};
 use crate::memory::mention::{self, roster::NameSource};
@@ -140,29 +142,6 @@ impl NameSource for LogPath {
 }
 
 impl LogPath {
-    /// **The kinds a write is judged by**: the ones the State holds; a State no
-    /// reconcile has filled with kinds is judged by the kinds this process loaded.
-    fn kinds(&self) -> Result<memory::kinds::KindSet, MemoryError> {
-        let held = self.read(|state| state.declared_kinds())?;
-        Ok(if held.is_empty() {
-            memory::kinds::KindSet::new(
-                memory::kinds::all()
-                    .into_iter()
-                    .map(|token| {
-                        let origin = if memory::kinds::SHIPPED.contains(&token.as_str()) {
-                            types::Origin::Shipped
-                        } else {
-                            types::Origin::Declared
-                        };
-                        (token, origin)
-                    })
-                    .collect(),
-            )
-        } else {
-            memory::kinds::KindSet::new(held)
-        })
-    }
-
     /// **Commit what a decision admitted as one append.** The id of the call is spent
     /// in the same batch, with `landed` as the answer a repeat of the call is given: a
     /// refusal before this point leaves the id unspent.
@@ -380,9 +359,50 @@ impl Writes {
         resemblance: memory::Override<'_>,
         session: Option<&str>,
     ) -> Result<Guarded<Entity>, MemoryError> {
-        self.memory()?
-            .rename_entity(from, to, parent, date, resemblance, session)
-            .await
+        let Some(log) = &self.log else {
+            return self
+                .memory()?
+                .rename_entity(from, to, parent, date, resemblance, session)
+                .await;
+        };
+        // The reason a rename was let through is kept as a claim decided over the
+        // State the rename staged, which the claims verbs' staging function does.
+        // TEMPORARY(9.3.5): goes with that function.
+        if resemblance.kept_reason().is_some() {
+            return self
+                .memory()?
+                .rename_entity(from, to, parent, date, resemblance, session)
+                .await;
+        }
+        log.port.settle().await?;
+        let request = RenameRequest {
+            inputs: RenameInputs::current(),
+            from: from.clone(),
+            to: to.clone(),
+            parent,
+            day: date,
+            token: resemblance.token.map(str::to_string),
+            reason: resemblance.reason.map(str::to_string),
+        };
+        let events =
+            match log.read(|state| prepare_rename(state, &state.declared_types(), &request))? {
+                Ok(events) => events,
+                Err(Declined::Blocked {
+                    attempted,
+                    candidates,
+                }) => {
+                    return Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    });
+                }
+                Err(Declined::Refused(error)) => return Err(error),
+            };
+        log.commit(events, log.clock.now(), session, handle_landed(to))
+            .await?;
+        log.read(|state| entity_named(state, to.as_str()))?
+            .map(Guarded::Written)
+            .map_err(EntityRefusal::error)
     }
 
     pub async fn archive_entity(
@@ -421,7 +441,37 @@ impl Writes {
         history: Option<&memory::restore_history::RestoreHistory>,
         session: Option<&str>,
     ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
-        self.memory()?.restore_entity(id, history, session).await
+        let Some(log) = &self.log else {
+            return self.memory()?.restore_entity(id, history, session).await;
+        };
+        // The claim that records a restore is decided over the State the restore
+        // staged, which the claims verbs' staging function does.
+        // TEMPORARY(9.3.5): goes with that function.
+        if history.is_some() {
+            return self.memory()?.restore_entity(id, history, session).await;
+        }
+        log.port.settle().await?;
+        memory::validate_write_subject_in(&log.kinds()?, id)?;
+        let ((events, was), handle) = log
+            .read(|state| {
+                prepare_restore(state, id.as_str(), &job::current_actor()).map(|decided| {
+                    let handle = handle_of_revision(state, &decided.0);
+                    (decided, handle)
+                })
+            })?
+            .map_err(EntityRefusal::error)?;
+        let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
+        let landed = format!(
+            "{{\"handle\":{},\"archived_at\":{},\"archived_reason\":{}}}",
+            crate::request::json_text(handle.as_str()),
+            crate::request::json_text(&was.at.to_string()),
+            crate::request::json_text(&was.reason),
+        );
+        log.commit(events, log.clock.now(), session, landed).await?;
+        let entity = log
+            .read(|state| entity_named(state, handle.as_str()))?
+            .map_err(EntityRefusal::error)?;
+        Ok((entity, was, None))
     }
 
     pub async fn merge(

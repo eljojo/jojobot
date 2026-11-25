@@ -1863,3 +1863,129 @@ async fn archive_entity_through_the_writes_handle_archives_and_reads_back() {
     );
     assert_eq!(batches_in(&log).await, before + 1);
 }
+
+/// **`restore_entity` with no history claim through `Writes`**: the archived thing
+/// reads back live, the answer names what was cleared, and no claim is written.
+#[tokio::test]
+async fn restore_entity_through_the_writes_handle_restores_and_reads_back() {
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let reads = reads_of(&seam);
+    let writes = writes_over(&seam);
+    let homer = EntityId("person:homer".into());
+    writes
+        .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
+        .await
+        .expect("the thing commits");
+    writes
+        .archive_entity(&homer, "a duplicate", None)
+        .await
+        .expect("the archive commits");
+    let before = batches_in(&log).await;
+
+    let (entity, was, fact) = writes
+        .restore_entity(&homer, None, None)
+        .await
+        .expect("the restore commits");
+
+    assert!(entity.archived.is_none(), "{entity:?}");
+    assert_eq!(was.reason, "a duplicate");
+    assert!(fact.is_none(), "no history asked, no claim written");
+    let listed = reads.list_entities(None).await.expect("the State reads");
+    assert!(
+        listed
+            .iter()
+            .any(|row| row.id == homer && row.archived.is_none()),
+        "the State serves the thing live"
+    );
+    assert_eq!(batches_in(&log).await, before + 1);
+
+    let again = writes.restore_entity(&homer, None, None).await;
+    assert!(again.is_err(), "a live thing is not restored: {again:?}");
+    assert_eq!(
+        batches_in(&log).await,
+        before + 1,
+        "a refusal appends nothing"
+    );
+}
+
+/// **`rename_entity` with no reason claim through `Writes`**: the thing answers to its
+/// new handle in the State, as one append; a name the guard blocks answers the block
+/// and appends nothing.
+#[tokio::test]
+async fn rename_entity_through_the_writes_handle_moves_the_handle_and_reads_back() {
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let reads = reads_of(&seam);
+    let writes = writes_over(&seam);
+    let krusty = EntityId("person:krusty".into());
+    let bart = EntityId("person:bart".into());
+    writes
+        .add_entity(NewEntity::new(krusty.clone(), "Krusty", "fixture"))
+        .await
+        .expect("the thing commits");
+    let before = batches_in(&log).await;
+
+    let moved = writes
+        .rename_entity(
+            &krusty,
+            &bart,
+            None,
+            jiff::civil::date(2026, 11, 1),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .expect("the rename commits");
+
+    let jojobot_domain::memory::Guarded::Written(entity) = moved else {
+        panic!("the rename is admitted: {moved:?}");
+    };
+    assert_eq!(entity.id, bart);
+    let listed = reads.list_entities(None).await.expect("the State reads");
+    assert!(listed.iter().any(|row| row.id == bart));
+    assert!(
+        !listed.iter().any(|row| row.id == krusty),
+        "the thing no longer wears the old handle"
+    );
+    assert_eq!(batches_in(&log).await, before + 1);
+}
+
+/// **A rename onto a name the guard blocks is a block and appends nothing.**
+#[tokio::test]
+async fn rename_entity_through_the_writes_handle_blocks_a_near_name_and_appends_nothing() {
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let writes = writes_over(&seam);
+    for (handle, name) in [
+        ("person:homer-simpson", "Homer Simpson"),
+        ("person:krusty", "Krusty"),
+    ] {
+        writes
+            .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
+            .await
+            .expect("the thing commits");
+    }
+    let before = batches_in(&log).await;
+
+    let moved = writes
+        .rename_entity(
+            &EntityId("person:krusty".into()),
+            &EntityId("person:homer".into()),
+            None,
+            jiff::civil::date(2026, 11, 1),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .expect("a block is an answer");
+
+    assert!(
+        matches!(moved, jojobot_domain::memory::Guarded::Blocked { .. }),
+        "{moved:?}"
+    );
+    assert_eq!(batches_in(&log).await, before, "a block appends nothing");
+}
