@@ -19,7 +19,7 @@ use jojobot_domain::log::claims::import::{
     import_completed, reconcile_kinds, reconcile_shipped_declarations,
 };
 use jojobot_domain::log::claims::{
-    AfterAppend, ClaimEvent, ClaimsLender, Landed, Reads, State, Writes, supplied,
+    AfterAppend, ClaimEvent, ClaimsLender, Landed, Reads, State, WritePort, Writes, supplied,
 };
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{BatchId, Event, LogStore, Position, SealedBatch};
@@ -179,6 +179,13 @@ impl LogHarness {
     /// The log under the seam, for a case that reads it back.
     pub fn log(&self) -> &InMemoryLog {
         &self.log
+    }
+
+    /// **The port the write verbs commit through**, so a case can wrap it, as a port that
+    /// gives way or fails is, and build its own `Writes::over_log(wrapper(port), clock)`
+    /// over the State this harness's `reads` answer from.
+    pub fn port(&self) -> Arc<dyn WritePort> {
+        Arc::new(SeamPort(self.seam.clone()))
     }
 
     /// Read the State the seam holds.
@@ -352,6 +359,93 @@ mod tests {
                 .date(),
             day,
             "a batch is sealed at the stated clock"
+        );
+    }
+
+    /// **A case wraps the harness's port and builds its own `Writes`.** The wrapper sees
+    /// every commit, the write lands in the State the harness's `reads` answer from, and a
+    /// fault injected on the log the caller kept is the log's own.
+    #[tokio::test]
+    async fn a_case_wraps_the_port_and_keeps_the_harness_reads() {
+        use jojobot_domain::log::claims::ClaimsLender;
+        use jojobot_domain::log::testing::{Fault, FaultLog};
+        use jojobot_domain::request::Reservation;
+        use jojobot_domain::request::events::LedgerEvent;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Counts(Arc<dyn WritePort>, Arc<AtomicUsize>);
+        impl ClaimsLender for Counts {
+            fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
+                self.0.lend(read)
+            }
+        }
+        #[async_trait::async_trait]
+        impl WritePort for Counts {
+            async fn settle(&self) -> Result<(), MemoryError> {
+                self.0.settle().await
+            }
+            async fn submit(
+                &self,
+                receipt: Option<(Reservation, String)>,
+                ledger: Vec<LedgerEvent>,
+                claims: Vec<jojobot_domain::log::Event<ClaimEvent>>,
+                at: jiff::Timestamp,
+            ) -> Result<(), MemoryError> {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                self.0.submit(receipt, ledger, claims, at).await
+            }
+
+            fn app_attempt(
+                &self,
+                key: &jojobot_domain::request::events::AppKey,
+            ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError>
+            {
+                self.0.app_attempt(key)
+            }
+        }
+
+        let log = InMemoryLog::default();
+        let harness = LogHarness::boot_over(log.clone(), &Provisions::default(), &[]).await;
+        let commits = Arc::new(AtomicUsize::new(0));
+        let writes = Writes::over_log(
+            Arc::new(Counts(harness.port(), commits.clone())),
+            Clock::Real,
+        );
+        let marge = EntityId("person:marge".into());
+        writes
+            .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
+            .await
+            .expect("the entity is added")
+            .written()
+            .expect("the entity is not blocked");
+        assert_eq!(
+            commits.load(Ordering::SeqCst),
+            1,
+            "the wrapper saw the commit"
+        );
+        assert!(
+            harness
+                .reads
+                .list_entities(None)
+                .await
+                .expect("the list answers")
+                .iter()
+                .any(|entity| entity.id == marge),
+            "the harness's reads see what the wrapped writes landed"
+        );
+
+        // The log the caller kept is the log under the seam: a fault injected on it is felt.
+        log.inject(Fault::LostAcknowledgement).await;
+        let lost = writes
+            .add_entity(NewEntity::new(
+                EntityId("person:lisa".into()),
+                "Lisa",
+                "fixture",
+            ))
+            .await;
+        assert!(
+            matches!(lost, Err(MemoryError::Indeterminate)),
+            "a lost acknowledgement is an indeterminate commit: {lost:?}"
         );
     }
 
