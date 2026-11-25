@@ -1204,6 +1204,12 @@ impl State {
             .map(|body| (body.name.as_str(), body))
     }
 
+    /// Whether the State holds this object, archived or not: a key drawn for a new
+    /// thing is free when this answers no.
+    pub fn holds_object(&self, object: &ObjectId) -> bool {
+        self.objects.contains_key(object)
+    }
+
     /// Whether any object, archived or not, is of this kind.
     pub fn holds_object_of_kind(&self, kind: &ObjectId) -> bool {
         self.objects.values().any(|object| object.kind.0 == kind.0)

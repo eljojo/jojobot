@@ -16,12 +16,16 @@ use std::sync::Arc;
 use jiff::civil::Date;
 
 use super::capture_write::{Lent, StateView, admit_fact, jobless_actor, jobless_job};
-use super::entity_write::{EntityRefusal, ProseRequest, prepare_set_prose};
+use super::entity_write::{
+    ArchiveRequest, EntityRefusal, ProseRequest, entity_named, is_supplied_handle,
+    prepare_add_entity, prepare_archive, prepare_set_prose, prepare_update_entity,
+};
 use super::import::live;
 use super::lease_home::{LeaseHome, after_append, renew_in_place, renewal_moment};
 use super::patch_write;
-use super::{Declined, State, WritePort, job};
+use super::{ClaimEvent, Declined, State, WritePort, job};
 use crate::clock::Clock;
+use crate::log::{Event, ObjectId};
 use crate::memory::mention::{self, roster::NameSource};
 use crate::memory::must::MustVerdict;
 use crate::memory::{
@@ -55,9 +59,28 @@ struct LogPath {
     /// HEARTBEAT (rule 743): where a role's renewals are kept, which a write that
     /// moves a lease tells after its batch has landed.
     lease_home: Option<Arc<dyn LeaseHome>>,
+    /// Where a key for a new thing comes from. A value, so a case can supply a draw
+    /// that collides and watch the retry.
+    draw: Arc<dyn Fn() -> String + Send + Sync>,
 }
 
+/// The length of a key drawn for a new thing.
+const KEY_LEN: usize = 6;
+/// How many draws a new key may take before the write gives up.
+const KEY_ATTEMPTS: usize = 64;
+
 impl LogPath {
+    fn new(port: Arc<dyn WritePort>, clock: Clock) -> LogPath {
+        LogPath {
+            port,
+            clock,
+            run_bots: None,
+            must_reporter: None,
+            lease_home: None,
+            draw: Arc::new(|| crate::handle::draw(KEY_LEN)),
+        }
+    }
+
     /// Run `read` over the State the log holds, or say the State cannot answer.
     fn read<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
         Lent(self.port.as_ref()).view(read)
@@ -116,6 +139,78 @@ impl NameSource for LogPath {
     }
 }
 
+impl LogPath {
+    /// **The kinds a write is judged by**: the ones the State holds; a State no
+    /// reconcile has filled with kinds is judged by the kinds this process loaded.
+    fn kinds(&self) -> Result<memory::kinds::KindSet, MemoryError> {
+        let held = self.read(|state| state.declared_kinds())?;
+        Ok(if held.is_empty() {
+            memory::kinds::KindSet::new(
+                memory::kinds::all()
+                    .into_iter()
+                    .map(|token| {
+                        let origin = if memory::kinds::SHIPPED.contains(&token.as_str()) {
+                            types::Origin::Shipped
+                        } else {
+                            types::Origin::Declared
+                        };
+                        (token, origin)
+                    })
+                    .collect(),
+            )
+        } else {
+            memory::kinds::KindSet::new(held)
+        })
+    }
+
+    /// **Commit what a decision admitted as one append.** The id of the call is spent
+    /// in the same batch, with `landed` as the answer a repeat of the call is given: a
+    /// refusal before this point leaves the id unspent.
+    async fn commit(
+        &self,
+        events: Vec<ClaimEvent>,
+        at: jiff::Timestamp,
+        session: Option<&str>,
+        landed: String,
+    ) -> Result<(), MemoryError> {
+        let events: Vec<Event<ClaimEvent>> = events
+            .into_iter()
+            .map(|payload| live(payload, at, session.map(str::to_string)))
+            .collect();
+        let receipt = crate::request::take().map(|reservation| (reservation, landed));
+        self.port.submit(receipt, Vec::new(), events, at).await
+    }
+
+    /// **A key no object holds**, drawn until the State says it is free.
+    fn free_key(&self) -> Result<ObjectId, MemoryError> {
+        for _ in 0..KEY_ATTEMPTS {
+            let key = ObjectId((self.draw)());
+            if !self.read(|state| state.holds_object(&key))? {
+                return Ok(key);
+            }
+        }
+        Err(MemoryError::Store(
+            "no free entity key could be drawn".into(),
+        ))
+    }
+}
+
+/// **What a repeat of a call that wrote one thing is answered**: the handle it wrote.
+fn handle_landed(handle: &EntityId) -> String {
+    format!(
+        "{{\"handle\":{}}}",
+        crate::request::json_text(handle.as_str())
+    )
+}
+
+/// The handle the object an admitted decision revised wears now.
+fn handle_of_revision(state: &State, events: &[ClaimEvent]) -> Option<EntityId> {
+    events.iter().find_map(|event| match event {
+        ClaimEvent::ObjectRevised { object, .. } => state.handle(object),
+        _ => None,
+    })
+}
+
 impl Writes {
     /// The handle over the write path of `memory`: the stack the process serves
     /// through, so a write through the handle is the write the port makes.
@@ -132,26 +227,14 @@ impl Writes {
     pub fn over_log(port: Arc<dyn WritePort>, clock: Clock) -> Writes {
         Writes {
             submit: None,
-            log: Some(LogPath {
-                port,
-                clock,
-                run_bots: None,
-                must_reporter: None,
-                lease_home: None,
-            }),
+            log: Some(LogPath::new(port, clock)),
         }
     }
 
     /// This handle with the log a moved verb commits to. A verb that has not moved
     /// still goes to the `Memory` port the handle was made over.
     pub fn through(mut self, port: Arc<dyn WritePort>, clock: Clock) -> Writes {
-        self.log = Some(LogPath {
-            port,
-            clock,
-            run_bots: None,
-            must_reporter: None,
-            lease_home: None,
-        });
+        self.log = Some(LogPath::new(port, clock));
         self
     }
 
@@ -183,6 +266,15 @@ impl Writes {
         self
     }
 
+    /// This handle with another source of keys for new things. A no-op for a handle
+    /// that holds no log.
+    pub fn drawing(mut self, draw: Arc<dyn Fn() -> String + Send + Sync>) -> Writes {
+        if let Some(log) = &mut self.log {
+            log.draw = draw;
+        }
+        self
+    }
+
     fn memory(&self) -> Result<&Arc<dyn Memory>, MemoryError> {
         self.submit.as_ref().ok_or_else(|| {
             MemoryError::Store(
@@ -194,8 +286,32 @@ impl Writes {
 
     // ── entities ──────────────────────────────────────────────────────────
 
+    /// **A creation decided over the claims State and committed as one append.** The
+    /// key is drawn free in the State; a name the guard blocks answers the block and
+    /// appends nothing.
     pub async fn add_entity(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
-        self.memory()?.add_entity(new).await
+        let Some(log) = &self.log else {
+            return self.memory()?.add_entity(new).await;
+        };
+        log.port.settle().await?;
+        let key = log.free_key()?;
+        let (events, entity) = match log.read(|state| prepare_add_entity(state, &new, &key))? {
+            Ok(decided) => decided,
+            Err(EntityRefusal::Blocked {
+                attempted,
+                candidates,
+            }) => {
+                return Ok(Guarded::Blocked {
+                    attempted: EntityId(attempted),
+                    candidates,
+                });
+            }
+            Err(refused) => return Err(refused.error()),
+        };
+        let landed = handle_landed(&entity.id);
+        log.commit(events, log.clock.now(), new.session.as_deref(), landed)
+            .await?;
+        Ok(Guarded::Written(entity))
     }
 
     pub async fn add_entity_with_first_claim(
@@ -211,7 +327,37 @@ impl Writes {
         handle: &EntityId,
         patch: EntityPatch,
     ) -> Result<Guarded<Entity>, MemoryError> {
-        self.memory()?.update_entity(handle, patch).await
+        let Some(log) = &self.log else {
+            return self.memory()?.update_entity(handle, patch).await;
+        };
+        log.port.settle().await?;
+        memory::validate_write_subject_in(&log.kinds()?, handle)?;
+        // A record the build supplies is edited as one claim's settings (rule 508),
+        // which is a claim write.
+        // TEMPORARY(9.3.5): goes with the claims verbs, which the edit's claim needs.
+        if log.read(|state| is_supplied_handle(state, handle.as_str()))? {
+            return self.memory()?.update_entity(handle, patch).await;
+        }
+        let at = log.clock.now();
+        let session = patch.session.clone();
+        let (events, entity) = match log.read(|state| {
+            prepare_update_entity(state, handle.as_str(), &patch, &job::current_actor())
+        })? {
+            Ok(decided) => decided,
+            Err(EntityRefusal::Blocked {
+                attempted,
+                candidates,
+            }) => {
+                return Ok(Guarded::Blocked {
+                    attempted: EntityId(attempted),
+                    candidates,
+                });
+            }
+            Err(refused) => return Err(refused.error()),
+        };
+        let landed = handle_landed(&entity.id);
+        log.commit(events, at, session.as_deref(), landed).await?;
+        Ok(Guarded::Written(entity))
     }
 
     pub async fn update_entity_with_claim(
@@ -245,7 +391,28 @@ impl Writes {
         reason: &str,
         session: Option<&str>,
     ) -> Result<Entity, MemoryError> {
-        self.memory()?.archive_entity(id, reason, session).await
+        let Some(log) = &self.log else {
+            return self.memory()?.archive_entity(id, reason, session).await;
+        };
+        log.port.settle().await?;
+        memory::validate_write_subject_in(&log.kinds()?, id)?;
+        let at = log.clock.now();
+        let request = ArchiveRequest {
+            handle: id.to_string(),
+            reason: reason.to_string(),
+            actor: job::current_actor(),
+        };
+        let (handle, events) = log
+            .read(|state| {
+                prepare_archive(state, &request, at)
+                    .map(|events| (handle_of_revision(state, &events), events))
+            })?
+            .map_err(EntityRefusal::error)?;
+        let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
+        log.commit(events, at, session, handle_landed(&handle))
+            .await?;
+        log.read(|state| entity_named(state, handle.as_str()))?
+            .map_err(EntityRefusal::error)
     }
 
     pub async fn restore_entity(

@@ -1657,3 +1657,209 @@ async fn an_indeterminate_claim_writes_nothing_to_the_home() {
         home.told()
     );
 }
+/// A handle over the seam's port alone: no `Memory` stands behind it, so a verb that
+/// has not moved answers a store error and one that has moved reaches the log.
+fn writes_over(seam: &Arc<Seam>) -> jojobot_domain::log::claims::Writes {
+    jojobot_domain::log::claims::Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        jojobot_domain::clock::Clock::Real,
+    )
+}
+
+async fn batches_in(log: &InMemoryLog) -> usize {
+    log.read_from(Position(0), 100)
+        .await
+        .expect("the log reads")
+        .len()
+}
+
+/// **`add_entity` through `Writes` over the port**: the thing is decided over the State,
+/// committed as one append, and read back; the handle reached the log and nothing else.
+#[tokio::test]
+async fn add_entity_through_the_writes_handle_commits_one_append_and_reads_back() {
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let reads = reads_of(&seam);
+    let writes = writes_over(&seam);
+
+    let made = writes
+        .add_entity(NewEntity::new(
+            EntityId("person:homer".into()),
+            "Homer",
+            "fixture",
+        ))
+        .await
+        .expect("the thing commits");
+
+    let jojobot_domain::memory::Guarded::Written(entity) = made else {
+        panic!("a new name is admitted: {made:?}");
+    };
+    assert_eq!(entity.id, EntityId("person:homer".into()));
+    assert!(
+        entity.badge.is_some(),
+        "the thing wears the key the handle minted"
+    );
+    let listed = reads.list_entities(None).await.expect("the State reads");
+    assert!(
+        listed.iter().any(|row| row.id == entity.id),
+        "the State serves what the write committed"
+    );
+    assert_eq!(batches_in(&log).await, 2, "the import and the thing");
+}
+
+/// **A key already held is drawn again.** The first draw names a thing the State holds;
+/// the handle takes the next, so the new thing never revises an old one.
+#[tokio::test]
+async fn add_entity_through_the_writes_handle_redraws_a_key_the_state_holds() {
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    seam.submit(vec![], creating(&seam, "person:homer", "taken"), at(1))
+        .await
+        .expect("the first thing commits");
+    let draws = Arc::new(std::sync::Mutex::new(vec!["fresh", "taken"]));
+    let writes = writes_over(&seam).drawing(Arc::new({
+        let draws = draws.clone();
+        move || {
+            draws
+                .lock()
+                .expect("draws")
+                .pop()
+                .expect("a draw")
+                .to_string()
+        }
+    }));
+
+    let made = writes
+        .add_entity(NewEntity::new(
+            EntityId("person:marge".into()),
+            "Marge",
+            "fixture",
+        ))
+        .await
+        .expect("the thing commits");
+
+    let jojobot_domain::memory::Guarded::Written(entity) = made else {
+        panic!("a new name is admitted: {made:?}");
+    };
+    assert_eq!(entity.badge.as_deref(), Some("fresh"));
+}
+
+/// **A name the guard blocks is a block and appends nothing.**
+#[tokio::test]
+async fn add_entity_through_the_writes_handle_blocks_a_near_name_and_appends_nothing() {
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let writes = writes_over(&seam);
+    writes
+        .add_entity(NewEntity::new(
+            EntityId("person:homer-simpson".into()),
+            "Homer Simpson",
+            "fixture",
+        ))
+        .await
+        .expect("the first commits");
+    let before = batches_in(&log).await;
+
+    let made = writes
+        .add_entity(NewEntity::new(
+            EntityId("person:homer".into()),
+            "Homer",
+            "fixture",
+        ))
+        .await
+        .expect("a block is an answer");
+
+    assert!(
+        matches!(made, jojobot_domain::memory::Guarded::Blocked { .. }),
+        "{made:?}"
+    );
+    assert_eq!(batches_in(&log).await, before, "a block appends nothing");
+}
+
+/// **`update_entity` through `Writes`**: the labels change in the State and the edit is
+/// one append; a thing the State does not hold is refused and appends nothing.
+#[tokio::test]
+async fn update_entity_through_the_writes_handle_edits_the_labels_and_reads_back() {
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let reads = reads_of(&seam);
+    let writes = writes_over(&seam);
+    let homer = EntityId("person:homer".into());
+    writes
+        .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
+        .await
+        .expect("the thing commits");
+    let before = batches_in(&log).await;
+
+    let patch = jojobot_domain::memory::EntityPatch {
+        name: Some("Homer J".into()),
+        ..Default::default()
+    };
+    let edited = writes
+        .update_entity(&homer, patch.clone())
+        .await
+        .expect("the edit commits");
+
+    let jojobot_domain::memory::Guarded::Written(entity) = edited else {
+        panic!("the edit is admitted: {edited:?}");
+    };
+    assert_eq!(entity.name, "Homer J");
+    let listed = reads.list_entities(None).await.expect("the State reads");
+    assert_eq!(
+        listed
+            .iter()
+            .find(|row| row.id == homer)
+            .map(|row| row.name.as_str()),
+        Some("Homer J")
+    );
+    assert_eq!(batches_in(&log).await, before + 1);
+
+    let refused = writes
+        .update_entity(&EntityId("person:marge".into()), patch)
+        .await;
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(
+        batches_in(&log).await,
+        before + 1,
+        "a refusal appends nothing"
+    );
+}
+
+/// **`archive_entity` through `Writes`**: the thing reads back archived with the reason,
+/// as one append.
+#[tokio::test]
+async fn archive_entity_through_the_writes_handle_archives_and_reads_back() {
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let reads = reads_of(&seam);
+    let writes = writes_over(&seam);
+    let homer = EntityId("person:homer".into());
+    writes
+        .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
+        .await
+        .expect("the thing commits");
+    let before = batches_in(&log).await;
+
+    let entity = writes
+        .archive_entity(&homer, "a duplicate", None)
+        .await
+        .expect("the archive commits");
+
+    assert_eq!(
+        entity.archived.as_ref().map(|a| a.reason.as_str()),
+        Some("a duplicate")
+    );
+    let listed = reads.list_entities(None).await.expect("the State reads");
+    assert!(
+        listed
+            .iter()
+            .any(|row| row.id == homer && row.archived.is_some()),
+        "the State serves the thing archived"
+    );
+    assert_eq!(batches_in(&log).await, before + 1);
+}
