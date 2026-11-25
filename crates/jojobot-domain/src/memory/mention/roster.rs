@@ -12,6 +12,54 @@ mod reference;
 #[cfg(any(test, feature = "testing"))]
 pub use reference::{render_roster, roster_for_whole};
 
+/// **Where a write reads the names its text mentions**: a store, or the claims State.
+/// One step resolves a write's words whichever it reads (rule 498).
+#[async_trait::async_trait]
+pub trait NameSource: Sync {
+    /// The things the wanted marks and handles name.
+    async fn names(
+        &self,
+        wanted: &crate::memory::Wanted,
+    ) -> Result<Option<crate::memory::Names>, crate::memory::MemoryError>;
+
+    /// The declarations that say which keys hold an expression.
+    async fn declared_types(
+        &self,
+    ) -> Result<Vec<crate::memory::types::DeclaredType>, crate::memory::MemoryError>;
+}
+
+#[async_trait::async_trait]
+impl<'a> NameSource for dyn crate::memory::Memory + 'a {
+    async fn names(
+        &self,
+        wanted: &crate::memory::Wanted,
+    ) -> Result<Option<crate::memory::Names>, crate::memory::MemoryError> {
+        crate::memory::Memory::names(self, wanted).await
+    }
+
+    async fn declared_types(
+        &self,
+    ) -> Result<Vec<crate::memory::types::DeclaredType>, crate::memory::MemoryError> {
+        crate::memory::Memory::declared_types(self).await
+    }
+}
+
+#[async_trait::async_trait]
+impl NameSource for crate::log::claims::Reads {
+    async fn names(
+        &self,
+        wanted: &crate::memory::Wanted,
+    ) -> Result<Option<crate::memory::Names>, crate::memory::MemoryError> {
+        crate::log::claims::Reads::names(self, wanted).await
+    }
+
+    async fn declared_types(
+        &self,
+    ) -> Result<Vec<crate::memory::types::DeclaredType>, crate::memory::MemoryError> {
+        crate::log::claims::Reads::declared_types(self).await
+    }
+}
+
 /// **The numbered segments after a slug, and where they end.** A numbered
 /// member's address ends in a slash and its number (`recall` takes
 /// `<collection>/<N>` as a subject), and a member that numbers its own members
@@ -59,50 +107,58 @@ pub fn expression_member_mentions(text: &str) -> Vec<String> {
 }
 
 impl super::Mentioning {
-    /// **[`bind_expression_fields`](super::bind_expression_fields) over a roster
-    /// that holds the member addresses the expressions name**, so a saved `where`
-    /// binds a member by its number as it binds a thing by its handle.
     pub(super) async fn bind_where(
         &self,
         fields: &mut std::collections::BTreeMap<String, String>,
         known: &[Entity],
         owner: &EntityId,
     ) -> Result<(), crate::memory::MemoryError> {
-        let declared = self.declared().await?;
-        let mentions: Vec<String> = fields
-            .iter()
-            .filter(|(key, _)| super::holds_an_expression(key, &declared))
-            .flat_map(|(_, value)| expression_member_mentions(value))
-            .collect();
-        let mut roster = Roster {
-            known: known.to_vec(),
-            offers: Offers::new(),
-            kinds: self.kind_set().await?,
-        };
-        // **The handles a saved expression writes bare**, which no text names: the roster
-        // a write started from holds what its words name, so the expressions' own are
-        // asked for here.
-        let mut wanted = crate::memory::Wanted::default();
-        for (key, value) in fields.iter() {
-            if super::holds_an_expression(key, &declared) {
-                wanted.extend(wanted_in_expression(&roster.kinds, value));
-            }
-        }
-        if !wanted.is_empty() {
-            for entity in known_wanted(&*self.beneath, wanted).await? {
-                if !roster.known.iter().any(|held| held.id == entity.id) {
-                    roster.known.push(entity);
-                }
-            }
-        }
-        if !mentions.is_empty() {
-            let texts: Vec<&str> = mentions.iter().map(String::as_str).collect();
-            let named = roster_for(&*self.beneath, &texts).await?;
-            roster.known.extend(named.known);
-            roster.offers = named.offers;
-        }
-        super::bind_expression_fields(fields, &declared, &roster, owner)
+        bind_where_in(&*self.beneath, fields, known, owner).await
     }
+}
+
+/// **[`bind_expression_fields`](super::bind_expression_fields) over a roster
+/// that holds the member addresses the expressions name**, so a saved `where`
+/// binds a member by its number as it binds a thing by its handle.
+pub(super) async fn bind_where_in<S: NameSource + ?Sized>(
+    source: &S,
+    fields: &mut std::collections::BTreeMap<String, String>,
+    known: &[Entity],
+    owner: &EntityId,
+) -> Result<(), crate::memory::MemoryError> {
+    let declared = source.declared_types().await?;
+    let mentions: Vec<String> = fields
+        .iter()
+        .filter(|(key, _)| super::holds_an_expression(key, &declared))
+        .flat_map(|(_, value)| expression_member_mentions(value))
+        .collect();
+    let mut roster = Roster {
+        known: known.to_vec(),
+        offers: Offers::new(),
+    };
+    // **The handles a saved expression writes bare**, which no text names: the roster
+    // a write started from holds what its words name, so the expressions' own are
+    // asked for here.
+    let mut wanted = crate::memory::Wanted::default();
+    for (key, value) in fields.iter() {
+        if super::holds_an_expression(key, &declared) {
+            wanted.extend(wanted_in_expression(value));
+        }
+    }
+    if !wanted.is_empty() {
+        for entity in known_of(source.names(&wanted).await?)? {
+            if !roster.known.iter().any(|held| held.id == entity.id) {
+                roster.known.push(entity);
+            }
+        }
+    }
+    if !mentions.is_empty() {
+        let texts: Vec<&str> = mentions.iter().map(String::as_str).collect();
+        let named = roster_from(source, &texts, crate::memory::Wanted::default()).await?;
+        roster.known.extend(named.known);
+        roster.offers = named.offers;
+    }
+    super::bind_expression_fields(fields, &declared, &roster, owner)
 }
 
 /// **A saved expression with each member's address in a value written as the
@@ -165,8 +221,17 @@ pub async fn roster_for_wanted(
     texts: &[&str],
     extra: crate::memory::Wanted,
 ) -> Result<Roster, crate::memory::MemoryError> {
-    let kinds = crate::memory::kinds::KindSet::new(memory.declared_kinds().await?);
-    let mut wanted = wanted_by(&kinds, texts);
+    roster_from(memory, texts, extra).await
+}
+
+/// **[`roster_for_wanted`] over any source of names**: the one read a write's roster is
+/// made by, whether it reads a store or the claims State.
+pub async fn roster_from<S: NameSource + ?Sized>(
+    source: &S,
+    texts: &[&str],
+    extra: crate::memory::Wanted,
+) -> Result<Roster, crate::memory::MemoryError> {
+    let mut wanted = wanted_by(texts);
     wanted.extend(extra);
     if wanted.is_empty() {
         return Ok(Roster {
@@ -174,7 +239,7 @@ pub async fn roster_for_wanted(
             ..Roster::default()
         });
     }
-    roster_of(kinds, memory.names(&wanted).await?)
+    roster_of(source.names(&wanted).await?)
 }
 
 /// **[`roster_for`] over the claims State**, for a verb that reads through the handle.
@@ -182,15 +247,7 @@ pub async fn roster_for_reads(
     reads: &crate::log::claims::Reads,
     texts: &[&str],
 ) -> Result<Roster, crate::memory::MemoryError> {
-    let kinds = reads.kind_set().await?;
-    let wanted = wanted_by(&kinds, texts);
-    if wanted.is_empty() {
-        return Ok(Roster {
-            kinds,
-            ..Roster::default()
-        });
-    }
-    roster_of(kinds, reads.names(&wanted).await?)
+    roster_from(reads, texts, crate::memory::Wanted::default()).await
 }
 
 /// The one place a read of names becomes a roster.

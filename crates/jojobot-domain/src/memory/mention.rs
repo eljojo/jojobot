@@ -1483,54 +1483,68 @@ impl Mentioning {
         &self,
         fact: super::NewFact,
     ) -> Result<super::Guarded<(super::NewFact, Roster)>, super::MemoryError> {
-        let known = self
-            .known_for(&[
-                fact.content.as_str(),
-                fact.details.as_deref().unwrap_or(""),
-                fact.drop_because.as_deref().unwrap_or(""),
-            ])
-            .await?;
-        refuse_forged(
-            &[
-                fact.content.as_str(),
-                fact.details.as_deref().unwrap_or(""),
-                // A store keeps the reason a thought is dropped as the details of the
-                // claim it archives.
-                fact.drop_because.as_deref().unwrap_or(""),
-            ],
-            &known,
-        )?;
-        if let Some(blocked) = Self::screen_words(&fact.content, fact.details.as_deref(), &known) {
-            return Ok(blocked);
-        }
-        let mut fields = fact.fields.clone();
-        self.bind_where(&mut fields, &known, &fact.subject).await?;
-        let (content, details) =
-            resolved_words(&known.kinds, &fact.content, fact.details.as_deref(), &known)
-                .map_err(unloaded)?;
-        // **A new list entry that names one thing is about it**: the edge is drawn
-        // from the words the author wrote, and an object the caller sent wins.
-        let edge = match (&fact.edge, super::entries::is_new_entry(&fact)) {
-            (None, true) => {
-                match super::entries::named_in(&known.kinds, &fact.content, &fact.subject) {
-                    super::entries::Named::One(object) => {
-                        Some(super::Edge::new(super::EdgeShape::Connection, object))
-                    }
-                    _ => None,
-                }
-            }
-            _ => fact.edge.clone(),
-        };
-        let fact = super::NewFact {
-            fields,
-            content,
-            details,
-            edge,
-            drop_because: roster::resolved_reason(fact.drop_because.as_deref(), &known)?,
-            ..fact
-        };
-        Ok(super::Guarded::Written((fact, known)))
+        prepare_fact(&*self.beneath, fact).await
     }
+}
+
+/// **A claim's words resolved for writing, once, over any source of names.** Every
+/// handle an author wrote becomes the badge its row wears; a stored mark that names
+/// nothing is refused; a mention that names nothing blocks the write. The roster
+/// comes back so the claim the write hands back is rendered with it.
+pub async fn prepare_fact<S: roster::NameSource + ?Sized>(
+    source: &S,
+    fact: super::NewFact,
+) -> Result<super::Guarded<(super::NewFact, Roster)>, super::MemoryError> {
+    let said = [
+        fact.content.as_str(),
+        fact.details.as_deref().unwrap_or(""),
+        fact.drop_because.as_deref().unwrap_or(""),
+    ];
+    let known = roster::roster_from(source, &said, super::Wanted::default()).await?;
+    refuse_forged(&said, &known)?;
+    if let Some(blocked) = Mentioning::screen_words(&fact.content, fact.details.as_deref(), &known)
+    {
+        return Ok(blocked);
+    }
+    let mut fields = fact.fields.clone();
+    roster::bind_where_in(source, &mut fields, &known, &fact.subject).await?;
+    let (content, details) =
+        resolved_words(&known.kinds, &fact.content, fact.details.as_deref(), &known)
+            .map_err(unloaded)?;
+    // **A new list entry that names one thing is about it**: the edge is drawn
+    // from the words the author wrote, and an object the caller sent wins.
+    let edge = match (&fact.edge, super::entries::is_new_entry(&fact)) {
+        (None, true) => {
+            match super::entries::named_in(&known.kinds, &fact.content, &fact.subject) {
+                super::entries::Named::One(object) => {
+                    Some(super::Edge::new(super::EdgeShape::Connection, object))
+                }
+                _ => None,
+            }
+        }
+        _ => fact.edge.clone(),
+    };
+    let fact = super::NewFact {
+        fields,
+        content,
+        details,
+        edge,
+        drop_because: roster::resolved_reason(fact.drop_because.as_deref(), &known)?,
+        ..fact
+    };
+    Ok(super::Guarded::Written((fact, known)))
+}
+
+/// **A page resolved for writing, once, over any source of names**: the text to store,
+/// and the roster the answer is rendered with.
+pub async fn resolved_page<S: roster::NameSource + ?Sized>(
+    source: &S,
+    prose: &str,
+) -> Result<(String, Roster), super::MemoryError> {
+    let known = roster::roster_from(source, &[prose], super::Wanted::default()).await?;
+    refuse_forged(&[prose], &known)?;
+    let stored = resolved(&known.kinds, prose, &known).map_err(unloaded)?;
+    Ok((stored, known))
 }
 
 #[async_trait::async_trait]
@@ -2192,17 +2206,8 @@ impl super::Memory for Mentioning {
         prose: &str,
         session: Option<&str>,
     ) -> Result<String, super::MemoryError> {
-        let known = self.known_for(&[prose]).await?;
-        refuse_forged(&[prose], &known)?;
-        let stored = self
-            .inner
-            .set_prose(
-                entity,
-                &resolved(&known.kinds, prose, &known).map_err(unloaded)?,
-                session,
-            )
-            .await?
-            .open();
+        let (text, known) = resolved_page(&*self.beneath, prose).await?;
+        let stored = self.inner.set_prose(entity, &text, session).await?.open();
         Ok(rendered(&known.kinds, &stored, &known))
     }
     /// **The index scans through here**, so what search holds is what a reader

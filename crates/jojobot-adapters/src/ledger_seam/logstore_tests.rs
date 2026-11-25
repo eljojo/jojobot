@@ -63,14 +63,14 @@ fn after_the_import() -> Position {
 }
 
 /// A seam over a log that already holds the completed claims import.
-async fn booted(log: &InMemoryLog) -> Arc<Seam> {
+pub(super) async fn booted(log: &InMemoryLog) -> Arc<Seam> {
     with_import(log).await;
     Seam::over(Arc::new(log.clone()), &[])
         .await
         .expect("the seam opens over the log")
 }
 
-fn reads_of(seam: &Arc<Seam>) -> Reads {
+pub(super) fn reads_of(seam: &Arc<Seam>) -> Reads {
     Reads::new(
         seam.clone() as Arc<dyn ClaimsLender>,
         Arc::new(|| Ok::<(), MemoryError>(())),
@@ -78,7 +78,11 @@ fn reads_of(seam: &Arc<Seam>) -> Reads {
 }
 
 /// The events that create `handle`, decided over the State the seam holds.
-fn creating(seam: &Seam, handle: &str, badge: &str) -> Vec<jojobot_domain::log::Event<ClaimEvent>> {
+pub(super) fn creating(
+    seam: &Seam,
+    handle: &str,
+    badge: &str,
+) -> Vec<jojobot_domain::log::Event<ClaimEvent>> {
     let new = NewEntity::new(EntityId(handle.into()), handle, "fixture");
     let (events, _) = seam
         .read_claims(|state| {

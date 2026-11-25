@@ -22,6 +22,7 @@ use super::lease_home::{LeaseHome, after_append, renew_in_place, renewal_moment}
 use super::patch_write;
 use super::{Declined, State, WritePort, job};
 use crate::clock::Clock;
+use crate::memory::mention::{self, roster::NameSource};
 use crate::memory::must::MustVerdict;
 use crate::memory::{
     self as memory, Archived, Entity, EntityId, EntityPatch, Fact, FactAddress, FactPatch, Guarded,
@@ -100,6 +101,18 @@ impl LogPath {
             job.run_bots = Arc::clone(run_bots);
         }
         job
+    }
+}
+
+/// The names a write's text mentions are read from the State the log holds.
+#[async_trait::async_trait]
+impl NameSource for LogPath {
+    async fn names(&self, wanted: &memory::Wanted) -> Result<Option<memory::Names>, MemoryError> {
+        self.read(|state| state.names_read(wanted))
+    }
+
+    async fn declared_types(&self) -> Result<Vec<types::DeclaredType>, MemoryError> {
+        self.read(|state| state.declared_types_shared().as_ref().clone())
     }
 }
 
@@ -272,9 +285,10 @@ impl Writes {
         };
         log.port.settle().await?;
         memory::validate_write_subject_in(&log.kinds()?, entity)?;
+        let (text, known) = mention::resolved_page(log, prose).await?;
         let request = ProseRequest {
             handle: entity.to_string(),
-            prose: prose.to_string(),
+            prose: text,
             actor: job::current_actor(),
         };
         let (events, stored, handle) = log
@@ -307,7 +321,7 @@ impl Writes {
             )
         });
         log.port.submit(receipt, Vec::new(), events, at).await?;
-        Ok(stored)
+        Ok(mention::rendered(&stored, &known))
     }
 
     // ── claims ────────────────────────────────────────────────────────────
