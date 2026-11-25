@@ -92,6 +92,14 @@ pub async fn picture_of(
     Ok(Some(dependencies::picture(&root.0, &loaded, bound)))
 }
 
+/// How a caller reads on past the nodes of a picture the bound or the room left out.
+const PICTURE_HOW_TO_READ: &str = "recall the ready view with subject set to one of these \
+                                   handles; `frees` counts only inside the nodes listed here, \
+                                   so it is a lower bound while this key is present";
+
+/// How a caller reads on past the dependants of an `unblocks` block that were left out.
+const UNBLOCKS_HOW_TO_READ: &str = "recall the ready view with subject set to one of these handles";
+
 /// **The picture as an answer carries it**: each node's handle, whether it is ready, how many
 /// pieces of work finishing it frees and what it still needs; the leaves nothing else holds up;
 /// the loops; and, when the bound cut the walk, the handles it did not enter with the way to read
@@ -125,9 +133,7 @@ pub fn render(picture: &Picture) -> serde_json::Value {
         block["unread"] = serde_json::json!({
             "count": picture.unread.len(),
             "handles": picture.unread,
-            "how_to_read": "recall the ready view with subject set to one of these handles; \
-                            `frees` counts only inside the nodes listed here, so it is a lower \
-                            bound while this key is present",
+            "how_to_read": PICTURE_HOW_TO_READ,
         });
     }
     block
@@ -248,10 +254,108 @@ pub fn render_unblocks(found: &Unblocks) -> serde_json::Value {
         block["unread"] = serde_json::json!({
             "count": found.unread.len(),
             "handles": found.unread,
-            "how_to_read": "recall the ready view with subject set to one of these handles",
+            "how_to_read": UNBLOCKS_HOW_TO_READ,
         });
     }
     block
+}
+
+/// **Take the last entry of a list in a block and count it under `unread`**, which is made the
+/// way the block makes it when the bound cuts the walk. `false` when the list holds no more than
+/// `keep` entries.
+fn cut_last(
+    block: &mut serde_json::Value,
+    list: &str,
+    keep: usize,
+    how_to_read: &'static str,
+) -> bool {
+    let Some(entries) = block[list].as_array_mut() else {
+        return false;
+    };
+    if entries.len() <= keep {
+        return false;
+    }
+    let cut = entries
+        .pop()
+        .expect("a list longer than keep holds an entry");
+    let handle = cut["handle"].as_str().unwrap_or_default().to_string();
+    let mut handles: Vec<serde_json::Value> = block["unread"]["handles"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    handles.push(handle.into());
+    let count = block["unread"]["count"].as_u64().unwrap_or(0) + 1;
+    block["unread"] = serde_json::json!({
+        "count": count,
+        "handles": handles,
+        "how_to_read": how_to_read,
+    });
+    true
+}
+
+/// **Take the last handle off an `unread` list**, keeping its count and at least one handle, so
+/// the call that reads on still has a handle to name. `false` when only one is left.
+fn trim_unread(block: &mut serde_json::Value) -> bool {
+    let Some(handles) = block["unread"]["handles"].as_array_mut() else {
+        return false;
+    };
+    if handles.len() <= 1 {
+        return false;
+    }
+    handles.pop();
+    true
+}
+
+/// **Cut a `dependencies` block into `room` characters, as it is served under its key.** What
+/// finishing the work unblocks goes first, then the nodes of the picture from the end, each
+/// counted under `unread` with the call that reads on, as the bound counts them. The root stays.
+/// A picture that fits is left as it is.
+pub fn fit_into_room(block: &mut serde_json::Value, room: usize) {
+    let size = |block: &serde_json::Value| crate::answer::under_key("dependencies", block);
+    if size(block) <= room {
+        return;
+    }
+    while size(block) > room
+        && block
+            .get_mut("unblocks")
+            .is_some_and(|unblocks| cut_last(unblocks, "nodes", 0, UNBLOCKS_HOW_TO_READ))
+    {
+        let freed: Vec<serde_json::Value> = block["unblocks"]["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|node| node["freed"] == true)
+            .map(|node| node["handle"].clone())
+            .collect();
+        block["unblocks"]["freed"] = freed.into();
+    }
+    while size(block) > room && cut_last(block, "nodes", 1, PICTURE_HOW_TO_READ) {}
+    // The handles an `unread` lists are the way to read on, and one is enough to name the
+    // call; the count says how many there are.
+    while size(block) > room && block.get_mut("unblocks").is_some_and(trim_unread) {}
+    while size(block) > room && trim_unread(block) {}
+    if size(block) > room {
+        // **A row that fills the answer leaves no room for the root's own needs.** The block
+        // then says only that the picture was left out and how many pieces of work it holds.
+        let held = block["nodes"].as_array().map_or(0, Vec::len)
+            + block["unread"]["count"].as_u64().unwrap_or(0) as usize;
+        *block = serde_json::json!({
+            "left_out": {
+                "count": held,
+                "how_to_read": "what this answer holds of the thing fills it: send the same \
+                                call narrowed with `keys`, so the picture has room",
+            },
+        });
+        return;
+    }
+    let leaves: Vec<serde_json::Value> = block["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|node| node["needs"].as_array().is_none_or(Vec::is_empty))
+        .map(|node| node["handle"].clone())
+        .collect();
+    block["leaves"] = leaves.into();
 }
 
 /// **The `dependencies` block for a question about one named piece of work**, or `None` when the
@@ -269,4 +373,131 @@ pub async fn block_of(
         block["unblocks"] = render_unblocks(&found);
     }
     Ok(Some(block))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NAMES: [&str; 10] = [
+        "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
+    ];
+
+    /// A chain of ten pieces of work, each needing the next, with two dependants of the root.
+    fn chain() -> serde_json::Value {
+        let handle = |at: usize| format!("work:{}", NAMES[at]);
+        let nodes: Vec<serde_json::Value> = (0..NAMES.len())
+            .map(|at| {
+                let needs: Vec<String> = if at + 1 < NAMES.len() {
+                    vec![handle(at + 1)]
+                } else {
+                    Vec::new()
+                };
+                serde_json::json!({
+                    "handle": handle(at), "ready": false, "frees": 0, "needs": needs,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "root": handle(0),
+            "nodes": nodes,
+            "leaves": [handle(NAMES.len() - 1)],
+            "cycles": [],
+            "unblocks": {
+                "nodes": (0..NAMES.len())
+                    .map(|at| serde_json::json!({
+                        "handle": handle(at), "depth": 1, "freed": at % 2 == 0,
+                    }))
+                    .collect::<Vec<_>>(),
+                "freed": (0..NAMES.len()).step_by(2).map(handle).collect::<Vec<_>>(),
+            },
+        })
+    }
+
+    fn size(block: &serde_json::Value) -> usize {
+        crate::answer::under_key("dependencies", block)
+    }
+
+    /// **A picture that fits is left as it is.**
+    #[test]
+    fn a_picture_that_fits_is_not_cut() {
+        let mut block = chain();
+        let before = block.clone();
+        fit_into_room(&mut block, size(&before));
+        assert_eq!(block, before);
+    }
+
+    /// **What finishing the work unblocks is cut before the picture, and counted.** The room is
+    /// a little under the whole block, so cutting dependants is enough and no node of the
+    /// picture goes. Every dependant is either kept or counted, and `freed` names only those
+    /// that remain.
+    #[test]
+    fn the_unblocked_dependants_go_before_the_nodes_of_the_picture() {
+        let mut block = chain();
+        let room = size(&block) - 100;
+        fit_into_room(&mut block, room);
+        assert!(size(&block) <= room, "{block}");
+        assert_eq!(block["nodes"].as_array().map(Vec::len), Some(NAMES.len()));
+        assert!(block.get("unread").is_none(), "{block}");
+        let unblocks = &block["unblocks"];
+        let kept = unblocks["nodes"].as_array().expect("nodes").len();
+        assert_eq!(
+            kept as u64 + unblocks["unread"]["count"].as_u64().expect("a count"),
+            NAMES.len() as u64,
+            "{unblocks}"
+        );
+        for freed in unblocks["freed"].as_array().expect("freed") {
+            assert!(
+                unblocks["nodes"]
+                    .as_array()
+                    .expect("nodes")
+                    .iter()
+                    .any(|node| node["handle"] == *freed && node["freed"] == true),
+                "{freed} is freed and shown: {unblocks}"
+            );
+        }
+    }
+
+    /// **A picture cut to a room keeps its root, counts every node it left out, and names a
+    /// handle to read on from.** The leaves are those of the nodes that remain.
+    #[test]
+    fn a_picture_cut_to_its_room_counts_each_node_it_left_out() {
+        let mut block = chain();
+        let room = size(&block) * 3 / 4;
+        fit_into_room(&mut block, room);
+        assert!(size(&block) <= room, "{block}");
+        let kept = block["nodes"].as_array().expect("nodes").len();
+        assert!((1..NAMES.len()).contains(&kept), "{block}");
+        assert_eq!(block["nodes"][0]["handle"], "work:alpha", "{block}");
+        assert_eq!(
+            kept as u64 + block["unread"]["count"].as_u64().expect("a count"),
+            NAMES.len() as u64,
+            "{block}"
+        );
+        assert!(
+            block["unread"]["handles"]
+                .as_array()
+                .is_some_and(|handles| !handles.is_empty()),
+            "{block}"
+        );
+        let leaves = block["leaves"].as_array().expect("leaves");
+        for leaf in leaves {
+            let node = block["nodes"]
+                .as_array()
+                .and_then(|nodes| nodes.iter().find(|node| node["handle"] == *leaf))
+                .expect("a leaf is a node that remains");
+            assert!(node["needs"].as_array().is_none_or(Vec::is_empty));
+        }
+    }
+
+    /// **A row that leaves no room at all leaves the picture out and says how many pieces of
+    /// work it holds.**
+    #[test]
+    fn a_picture_with_no_room_is_left_out_and_counted() {
+        let mut block = chain();
+        fit_into_room(&mut block, 60);
+        assert!(block.get("nodes").is_none(), "{block}");
+        assert_eq!(block["left_out"]["count"], NAMES.len(), "{block}");
+        assert!(block["left_out"]["how_to_read"].is_string(), "{block}");
+    }
 }

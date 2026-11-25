@@ -177,6 +177,29 @@ pub fn render(rendered: &mut serde_json::Value, verdict: &Verdict) {
 /// is added to what [`render`] already left out.
 pub fn fit_under_ceiling(body: &mut serde_json::Value) {
     use jojobot_domain::text::ANSWER_CEILING;
+    // **The dependency picture takes what the row and its blockers leave.** It is taken
+    // out while they are fitted, so they keep the room they had before a picture rode on
+    // the answer, and it is cut into the rest and counts what it left out.
+    let picture = body
+        .as_object_mut()
+        .and_then(|fields| fields.remove("dependencies"));
+    fit_objects(body);
+    if let Some(mut picture) = picture {
+        let room = ANSWER_CEILING.saturating_sub(
+            crate::answer::served_len(body)
+                + crate::answer::STATUS_BAR_ROOM
+                + crate::answer::widest_not_shown("objects")
+                + crate::answer::under_key("dependencies", &serde_json::json!({})),
+        );
+        crate::memory::needs::fit_into_room(&mut picture, room);
+        body["dependencies"] = picture;
+    }
+}
+
+/// [`fit_under_ceiling`] for the objects: each one's blockers into what the rest of the
+/// answer and the object's own row leave.
+fn fit_objects(body: &mut serde_json::Value) {
+    use jojobot_domain::text::ANSWER_CEILING;
     let Some(mut objects) = body
         .get_mut("objects")
         .and_then(|objects| objects.as_array_mut())

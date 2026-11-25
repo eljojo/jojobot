@@ -3529,7 +3529,10 @@ set to one piece of work and it comes back with `ready: false` and
 that work that is not finished, each piece once, with `ready`, what it still `needs`
 and `frees` (how many other pieces in the picture would be ready if it were finished
 now), the `leaves` nothing else holds up, the `cycles`, and, when the picture is cut,
-`unread` naming the handles it did not enter (`frees` is then a lower bound). A view's
+`unread` naming the handles it did not enter (`frees` is then a lower bound). The
+object and its blockers keep the room they need, and the picture is cut into what is
+left of the answer: when no room is left it comes back as `left_out`, with the count,
+and the same call narrowed with `keys` gives it room. A view's
 answer can be narrowed with `where`: `view: "ready"`
 with `where` set to your board's not-started status, for example
 `where: "status = next"`, lists the ready work not yet started. On a
