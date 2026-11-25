@@ -1,7 +1,5 @@
 use super::*;
-use jojobot_domain::request::testing::InMemoryRequests;
-use jojobot_domain::request::{RequestId, Requests};
-use std::sync::Arc;
+use jojobot_domain::request::RequestId;
 
 /// The same request boundary the dispatch uses: its ledger remains open until
 /// both records land, and a spent request answers with its stored receipt.
@@ -35,11 +33,18 @@ async fn capture_under_id(jojobot: &Jojobot, mut args: CaptureArgs) -> serde_jso
 
 #[tokio::test]
 async fn a_check_in_resumes_its_saved_schedule_without_a_second_source_claim() {
-    let ledger = InMemoryRequests::new();
-    let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
-    let jojobot = handler_over(memory.clone()).with_requests(ledger.clone());
+    let (_plain, world) = crate::harness::handler_staged();
+    let ledger = world.requests();
+    let jojobot = crate::harness::handler_on(
+        &world.over(FailsPart::failing_once("check_in_schedule", Cause::Outage)),
+    )
+    .with_requests(ledger.clone());
+    ensure(&jojobot, "bot:otto").await;
     a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "due_date").await;
-    ledger.fail_the_next_commit_of("check_in_schedule");
+    let bot = EntityId::person("bot:otto");
+    let id = RequestId::parse("check-in-1").unwrap();
+    let spent = || async { ledger.lookup(&bot, &id).await.unwrap().is_some() };
+    let parts_held = || async { ledger.parts(&bot, &id).await.unwrap().len() };
     let args = CaptureArgs {
         request_id: Some("check-in-1".into()),
         check_in: Some("ran".into()),
@@ -52,15 +57,9 @@ async fn a_check_in_resumes_its_saved_schedule_without_a_second_source_claim() {
     assert!(first["schedule_not_written"].is_string(), "{first}");
     assert_eq!(first["fix_by"], "retry", "{first}");
     assert_ne!(first["wrote"], false, "{first}");
-    assert!(ledger.is_empty(), "the whole id is not spent");
-    assert_eq!(ledger.parts_held(), 1, "only the source landed");
-    let parts = ledger
-        .parts(
-            &EntityId::person("bot:otto"),
-            &RequestId::parse("check-in-1").unwrap(),
-        )
-        .await
-        .unwrap();
+    assert!(!spent().await, "the whole id is not spent");
+    assert_eq!(parts_held().await, 1, "only the source landed");
+    let parts = ledger.parts(&bot, &id).await.unwrap();
     assert!(
         parts[0]
             .recorded
@@ -88,15 +87,16 @@ async fn a_check_in_resumes_its_saved_schedule_without_a_second_source_claim() {
         resumed["parts_already_written"],
         serde_json::json!(["claim"])
     );
-    assert_eq!(ledger.len(), 1);
-    assert_eq!(ledger.parts_held(), 2);
+    assert!(spent().await, "the resumed call spends the id");
+    assert_eq!(parts_held().await, 2);
     let held = fields_of(&jojobot, "rhythm:descale").await;
     assert_eq!(held["counts_from"], "2026-08-08", "{held}");
     assert_eq!(held["due_on"], "2026-08-15", "{held}");
 
     let repeated = capture_under_id(&jojobot, args).await;
     assert_eq!(repeated["address"], first["address"], "{repeated}");
-    let facts = memory
+    let facts = world
+        .reads
         .recall(&EntityId::person("rhythm:descale"))
         .await
         .unwrap();
@@ -230,20 +230,12 @@ async fn a_check_in_schedule_takes_no_extra_slot_but_the_next_caller_claim_is_re
 }
 
 async fn a_schedule_write_keeps_its_cause(cause: Cause, word: &str) {
-    let ledger = InMemoryRequests::new();
-    let memory = Arc::new(InMemoryMemory::seeded().with_requests(ledger.clone()));
-    let healthy = handler_over(memory.clone()).with_requests(ledger.clone());
+    let (healthy, world) = crate::harness::handler_staged();
+    ensure(&healthy, "bot:otto").await;
     a_weekly_rhythm(&healthy, "descale", "2026-08-01", "check_in_date").await;
-    let refusing = Jojobot::new(
-        Arc::new(DownMemory(
-            Down::WritesAfter(1, Default::default(), cause),
-            memory,
-        )),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
+    let ledger = world.requests();
+    let refusing = crate::harness::handler_on(
+        &world.over(FailsPart::failing_once("check_in_schedule", cause)),
     )
     .with_requests(ledger.clone());
     let body = capture_under_id(
@@ -259,8 +251,10 @@ async fn a_schedule_write_keeps_its_cause(cause: Cause, word: &str) {
     assert!(body["schedule_not_written"].is_string(), "{body}");
     assert_eq!(body["fix_by"], word, "{body}");
     assert_ne!(body["wrote"], false, "{body}");
-    assert!(ledger.is_empty());
-    assert_eq!(ledger.parts_held(), 1);
+    let bot = EntityId::person("bot:otto");
+    let id = RequestId::parse("check-in-1").unwrap();
+    assert!(ledger.lookup(&bot, &id).await.unwrap().is_none());
+    assert_eq!(ledger.parts(&bot, &id).await.unwrap().len(), 1);
 }
 
 #[tokio::test]

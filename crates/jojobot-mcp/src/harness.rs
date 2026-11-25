@@ -456,44 +456,63 @@ impl jojobot_domain::log::claims::WritePort for FailsFromCommit {
     }
 }
 
-/// **A port that fails every commit of one named part of a request**, and passes the rest.
-/// With words it refuses by a rule (the store answered and said no); without, it is an
-/// outage. A failed commit tells its reservation, as the seam's port does, so a resend finds
-/// the part open.
+/// **A port that fails the commits of one named part of a request**, and passes the rest. The
+/// failure is an outage, stored damage or a refusal by a rule, as the case says; it hits every
+/// commit of the part, or the next one only. A failed commit tells its reservation, as the
+/// seam's port does, so a resend finds the part open.
 pub(crate) struct FailsPart {
     inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
     part: &'static str,
-    refusal: Option<&'static str>,
+    cause: crate::memory::testing::Cause,
+    /// Set for a failure that happens once; cleared by the commit it hits.
+    once: Option<std::sync::atomic::AtomicBool>,
 }
 
 impl FailsPart {
+    fn wrapping(
+        part: &'static str,
+        cause: crate::memory::testing::Cause,
+        once: bool,
+    ) -> impl FnOnce(
+        Arc<dyn jojobot_domain::log::claims::WritePort>,
+    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        move |inner| {
+            Arc::new(FailsPart {
+                inner,
+                part,
+                cause,
+                once: once.then(|| std::sync::atomic::AtomicBool::new(true)),
+            })
+        }
+    }
+
+    /// Every commit of `part` is refused by a rule, with `words`.
     pub(crate) fn refusing(
         part: &'static str,
         words: &'static str,
     ) -> impl FnOnce(
         Arc<dyn jojobot_domain::log::claims::WritePort>,
     ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
-        move |inner| {
-            Arc::new(FailsPart {
-                inner,
-                part,
-                refusal: Some(words),
-            })
-        }
+        FailsPart::wrapping(part, crate::memory::testing::Cause::Refusal(words), false)
     }
 
+    /// Every commit of `part` fails as an outage.
     pub(crate) fn stopping(
         part: &'static str,
     ) -> impl FnOnce(
         Arc<dyn jojobot_domain::log::claims::WritePort>,
     ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
-        move |inner| {
-            Arc::new(FailsPart {
-                inner,
-                part,
-                refusal: None,
-            })
-        }
+        FailsPart::wrapping(part, crate::memory::testing::Cause::Outage, false)
+    }
+
+    /// The next commit of `part` fails, for `cause`, and stores nothing.
+    pub(crate) fn failing_once(
+        part: &'static str,
+        cause: crate::memory::testing::Cause,
+    ) -> impl FnOnce(
+        Arc<dyn jojobot_domain::log::claims::WritePort>,
+    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        FailsPart::wrapping(part, cause, true)
     }
 }
 
@@ -523,15 +542,29 @@ impl jojobot_domain::log::claims::WritePort for FailsPart {
         if receipt
             .as_ref()
             .is_some_and(|(reservation, _)| reservation.part() == Some(self.part))
+            && self
+                .once
+                .as_ref()
+                .is_none_or(|armed| armed.swap(false, std::sync::atomic::Ordering::SeqCst))
         {
             if let Some((reservation, _)) = receipt {
                 reservation.failed();
             }
-            return Err(match self.refusal {
-                Some(words) => jojobot_domain::memory::MemoryError::Refused(words.into()),
-                None => jojobot_domain::memory::MemoryError::Store(
-                    "the store stopped taking writes".into(),
-                ),
+            return Err(match self.cause {
+                crate::memory::testing::Cause::Outage => {
+                    jojobot_domain::memory::MemoryError::Store(
+                        "the store stopped taking writes".into(),
+                    )
+                }
+                crate::memory::testing::Cause::Damage(what) => {
+                    jojobot_domain::memory::MemoryError::StoredDamage {
+                        what: what.into(),
+                        things: Vec::new(),
+                    }
+                }
+                crate::memory::testing::Cause::Refusal(what) => {
+                    jojobot_domain::memory::MemoryError::Refused(what.into())
+                }
             });
         }
         self.inner.submit(receipt, ledger, claims, at).await
