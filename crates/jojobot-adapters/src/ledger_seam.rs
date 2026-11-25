@@ -76,6 +76,8 @@ mod entity_receipt_tests;
 #[cfg(test)]
 mod follower_tests;
 #[cfg(test)]
+mod graph_walk_tests;
+#[cfg(test)]
 mod logstore_tests;
 #[cfg(test)]
 mod mention_step_tests;
