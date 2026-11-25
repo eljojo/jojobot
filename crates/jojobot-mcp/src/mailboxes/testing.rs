@@ -16,22 +16,6 @@ pub(crate) fn mailbox_handler() -> Jojobot {
     with_mailboxes(Arc::new(InMemoryMailboxes::knowing_any_owner()))
 }
 
-/// **A handler whose memory is the in-memory fake, for the two cases that need a record the
-/// guard refuses**: a topic whose `operator` names a bot, the damage the surface cannot make.
-/// The fake takes the write the log world refuses.
-// TEMPORARY(9.3.5) `q-935-s6-migrate-mcp`: the cases move to the log world when the harness can
-// write a field past the guard (the fake's staging seam), and this goes with them.
-pub(crate) fn mailbox_handler_over_the_fake() -> Jojobot {
-    Jojobot::new(
-        Arc::new(InMemoryMemory::booted()),
-        Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        crate::harness::seeded_registry(),
-    )
-}
-
 /// A handler over a mailbox store the test still holds a typed handle to —
 /// for the states only the store can put itself into.
 pub(crate) fn with_mailboxes(mailboxes: Arc<InMemoryMailboxes>) -> Jojobot {

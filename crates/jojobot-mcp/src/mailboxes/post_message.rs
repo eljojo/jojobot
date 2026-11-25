@@ -2077,7 +2077,7 @@ mod tests {
     /// the operator record and not about bots.
     #[tokio::test]
     async fn a_post_to_an_operator_handle_that_is_not_a_person_is_refused() {
-        let jojobot = mailbox_handler_over_the_fake();
+        let (jojobot, served) = crate::harness::handler_staged();
         let sender = owning(&jojobot, "epsilon").await;
         owning(&jojobot, "gamma").await;
         let post = || {
@@ -2096,16 +2096,10 @@ mod tests {
         let landed = json_of(&post().await.expect("post ok"));
         assert_ne!(landed["status"], "blocked", "{landed}");
 
-        // The instance's record now names that bot as operator.
-        crate::memory::testing::capture_ok(
-            &jojobot,
-            CaptureArgs {
-                sets: Some([("operator".to_string(), "bot:gamma".to_string())].into()),
-                provenance: Some("testimony".into()),
-                ..crate::memory::testing::capture_args("topic:instance", "who the operator is")
-            },
-        )
-        .await;
+        // The instance's record now names that bot as operator: staged past the guard, as
+        // the damage it is.
+        crate::memory::testing::ensure(&jojobot, "topic:instance").await;
+        served.fields_past_the_guard("topic:instance", &[("operator", "bot:gamma")]);
         let refused = json_of(&post().await.expect("a refusal is an answer"));
         assert_eq!(refused["status"], "blocked", "{refused}");
         assert_eq!(refused["wrote"], false, "{refused}");
@@ -2188,7 +2182,7 @@ mod tests {
     /// names that person, which lands.
     #[tokio::test]
     async fn a_post_to_a_person_while_the_record_names_a_bot_says_what_the_record_holds() {
-        let jojobot = mailbox_handler_over_the_fake();
+        let (jojobot, served) = crate::harness::handler_staged();
         let sender = owning(&jojobot, "epsilon").await;
         owning(&jojobot, "gamma").await;
         crate::memory::testing::ensure(&jojobot, "person:milhouse").await;
@@ -2198,7 +2192,8 @@ mod tests {
             ..crate::memory::testing::capture_args("topic:instance", "who the operator is")
         };
 
-        crate::memory::testing::capture_ok(&jojobot, names("bot:gamma")).await;
+        crate::memory::testing::ensure(&jojobot, "topic:instance").await;
+        served.fields_past_the_guard("topic:instance", &[("operator", "bot:gamma")]);
         let refused = blocked(
             &post_to(&jojobot, "person:milhouse", &sender)
                 .await

@@ -795,7 +795,6 @@ mod tests {
     use crate::harness::*;
     use crate::memory::testing::*;
     use crate::session::testing::*;
-    use jojobot_domain::memory::testing::InMemoryMemory;
     use jojobot_domain::session::Sid;
 
     /// **A beat names the entry it added, the focus it moved and the record it
@@ -1698,9 +1697,9 @@ mod tests {
     /// **The role a case holds, claimed through the door, and the handler's
     /// memory beside it** so the case can age the lease by writing its moment
     /// the way time would have left it.
-    async fn holding_dev_dispatch() -> (Jojobot, Arc<InMemoryMemory>, String) {
-        let memory = Arc::new(InMemoryMemory::booted());
-        let jojobot = handler_over(memory.clone());
+    async fn holding_dev_dispatch() -> (Jojobot, crate::harness::Served, String) {
+        let memory = crate::harness::Served::bare();
+        let jojobot = handler_on(&memory);
         make_bot(&jojobot, "gamma").await;
         let booted = json_of(
             &jojobot
@@ -1738,7 +1737,7 @@ mod tests {
     #[tokio::test]
     async fn a_beat_renews_the_session_s_own_role_claim() {
         let (jojobot, memory, sid) = holding_dev_dispatch().await;
-        age_role_lease(&memory, "dev-dispatch", 10);
+        age_role_lease_in(&memory, "dev-dispatch", 10);
 
         let before = jojobot
             .reads
@@ -1828,7 +1827,7 @@ mod tests {
         let role = EntityId("role:dev-dispatch".into());
         let mut seen = Vec::new();
         for n in 0..5 {
-            age_role_lease(&memory, "dev-dispatch", 10);
+            age_role_lease_in(&memory, "dev-dispatch", 10);
             journal_entry(&jojobot, &sid, &format!("aged beat number {n}")).await;
             let fields = jojobot.reads.fields(&role).await.expect("fields ok");
             seen.push(fields.get("claimed_at").cloned().expect("a moment"));
@@ -1888,12 +1887,12 @@ mod tests {
 
         let (jojobot, memory, sid) = holding_dev_dispatch().await;
         journal_entry(&jojobot, &sid, "a write inside the renewal age").await;
-        age_role_lease(&memory, "dev-dispatch", 44);
+        age_role_lease_in(&memory, "dev-dispatch", 44);
         let inside = claim_as_rival(&jojobot).await;
         // A lease 44 minutes old is still held.
         assert_eq!(inside["session"]["claim"]["status"], "refused", "{inside}");
 
-        age_role_lease(&memory, "dev-dispatch", 46);
+        age_role_lease_in(&memory, "dev-dispatch", 46);
         let past = claim_as_rival(&jojobot).await;
         // A lease 46 minutes old with no renewal has lapsed.
         crate::harness::assert_lease_had_lapsed(&past);
