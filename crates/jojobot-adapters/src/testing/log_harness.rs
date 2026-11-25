@@ -204,6 +204,211 @@ impl LogHarness {
     pub fn read_claims<T>(&self, read: impl FnOnce(&State) -> T) -> T {
         self.seam.read_claims(read)
     }
+
+    /// **The ledger of spent request ids over this harness's State**, the port a handler
+    /// is built with (`with_requests`) so a call sent again under an id finds the parts and
+    /// the spent id the log holds. The write verbs spend ids into the same State.
+    pub fn requests(&self) -> Arc<dyn jojobot_domain::request::Requests> {
+        Arc::new(SeamRequests {
+            seam: self.seam.clone(),
+            writer: self.writer.clone(),
+            clock: self.clock,
+        })
+    }
+}
+
+/// **The request ledger over the State a seam holds**, as production's ledger reads it
+/// (`dolt::requests`): a lookup and the parts of an id are answered from the State, and a
+/// receipt or a finish is one batch of ledger events appended through the writer. Nothing
+/// goes to a store but the log under the seam.
+struct SeamRequests {
+    seam: Arc<Seam>,
+    writer: Writer,
+    clock: Clock,
+}
+
+fn ledger_failed(e: crate::ledger_log::LedgerError) -> jojobot_domain::request::RequestError {
+    use crate::ledger_log::LedgerError;
+    use jojobot_domain::request::RequestError;
+    match e {
+        LedgerError::Indeterminate => RequestError::Indeterminate,
+        other => RequestError::Store(other.to_string()),
+    }
+}
+
+impl SeamRequests {
+    /// The identity a handle answers to now, else the newest one that wore it.
+    fn actor(
+        &self,
+        bot: &jojobot_domain::memory::EntityId,
+    ) -> Result<Option<jojobot_domain::log::ObjectId>, jojobot_domain::request::RequestError> {
+        let mut answered = None;
+        let readable = self.seam.read_claims_served(&mut |claims| {
+            answered = claims
+                .wearer_of(bot.as_str())
+                .map(|object| jojobot_domain::log::ObjectId(object.0.clone()));
+        });
+        if !readable {
+            return Err(jojobot_domain::request::RequestError::Store(
+                "the claims state is not readable, so a bot's identity cannot be served".into(),
+            ));
+        }
+        Ok(answered)
+    }
+
+    /// Append ledger events as a batch of their own, in a job of the writer.
+    async fn append(
+        &self,
+        events: Vec<jojobot_domain::request::events::LedgerEvent>,
+    ) -> Result<(), jojobot_domain::request::RequestError> {
+        let (seam, now) = (self.seam.clone(), self.clock.now());
+        self.writer
+            .run(async move {
+                seam.settle().await?;
+                seam.submit(events, Vec::new(), now).await
+            })
+            .await
+            .map_err(ledger_failed)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::request::Requests for SeamRequests {
+    async fn lookup(
+        &self,
+        bot: &jojobot_domain::memory::EntityId,
+        id: &jojobot_domain::request::RequestId,
+    ) -> Result<Option<jojobot_domain::request::Stored>, jojobot_domain::request::RequestError>
+    {
+        let Some(actor) = self.actor(bot)? else {
+            return Ok(None);
+        };
+        let id = jojobot_domain::log::RequestId(id.as_str().to_string());
+        let now = self.clock.now();
+        Ok(self.seam.read(|state| {
+            state
+                .lookup(&actor, &id, now)
+                .map(|commit| jojobot_domain::request::Stored {
+                    verb: commit.request.verb.clone(),
+                    digest: commit.request.digest.clone(),
+                    landed: commit.landed.clone(),
+                    receipt: commit.receipt.clone(),
+                })
+        }))
+    }
+
+    async fn fill(
+        &self,
+        request: &jojobot_domain::request::Receipt,
+        receipt: &str,
+    ) -> Result<(), jojobot_domain::request::RequestError> {
+        let Some(key) = request.key.clone() else {
+            return Ok(());
+        };
+        // Filling an id nobody spent changes nothing, and appends nothing.
+        if !self.seam.read(|state| {
+            state
+                .request(&key)
+                .is_some_and(|held| held.committed.is_some())
+        }) {
+            return Ok(());
+        }
+        self.append(vec![
+            jojobot_domain::request::events::LedgerEvent::RequestReceiptRecorded {
+                key,
+                receipt: receipt.to_string(),
+            },
+        ])
+        .await
+    }
+
+    async fn parts(
+        &self,
+        bot: &jojobot_domain::memory::EntityId,
+        id: &jojobot_domain::request::RequestId,
+    ) -> Result<Vec<jojobot_domain::request::PartRow>, jojobot_domain::request::RequestError> {
+        let Some(actor) = self.actor(bot)? else {
+            return Ok(Vec::new());
+        };
+        let id = jojobot_domain::log::RequestId(id.as_str().to_string());
+        let now = self.clock.now();
+        // Oldest first, in the order the parts were written.
+        Ok(self.seam.read(|state| {
+            state
+                .parts(&actor, &id, now)
+                .into_iter()
+                .map(|part| jojobot_domain::request::PartRow {
+                    key: Some(part.request.key.clone()),
+                    part: part.name.clone(),
+                    verb: part.request.verb.clone(),
+                    digest: part.request.digest.clone(),
+                    recorded: part.recorded.clone(),
+                })
+                .collect()
+        }))
+    }
+
+    async fn finish(
+        &self,
+        request: &jojobot_domain::request::Receipt,
+        receipt: &str,
+    ) -> Result<(), jojobot_domain::request::RequestError> {
+        use jojobot_domain::request::events::{self, LedgerEvent};
+        let Some(key) = request.key.clone() else {
+            return Ok(());
+        };
+        let now = self.clock.now();
+        let Some((parts, spent)) = self.seam.read(|state| {
+            let held = state.request(&key)?;
+            let mut parts: Vec<_> = held
+                .parts
+                .values()
+                .filter(|part| part.expires_at >= now)
+                .collect();
+            parts.sort_by(|a, b| (a.written_at, &a.name).cmp(&(b.written_at, &b.name)));
+            Some((
+                parts
+                    .into_iter()
+                    .map(|part| part.name.clone())
+                    .collect::<Vec<_>>(),
+                held.committed.is_some(),
+            ))
+        }) else {
+            return Ok(());
+        };
+        if !spent && parts.is_empty() {
+            return Ok(());
+        }
+        // One row for one id: a second finish keeps the row and takes the newer receipt.
+        if spent {
+            return self
+                .append(vec![LedgerEvent::RequestReceiptRecorded {
+                    key,
+                    receipt: receipt.to_string(),
+                }])
+                .await;
+        }
+        let names = parts
+            .iter()
+            .map(|name| format!("{name:?}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        self.append(vec![LedgerEvent::RequestCompleted {
+            commit: events::Commit {
+                request: events::Request {
+                    key,
+                    verb: request.request.verb.clone(),
+                    digest: request.request.digest.clone(),
+                },
+                landed: format!("{{\"parts\":[{names}]}}"),
+                receipt: Some(receipt.to_string()),
+                written_at: now,
+                expires_at: now + jojobot_domain::request::KEPT_FOR,
+            },
+            required_parts: parts,
+        }])
+        .await
+    }
 }
 
 /// Append `events` as one batch, or nothing when there are none.
@@ -645,5 +850,84 @@ mod tests {
             "a boot over a log that holds the list appends nothing"
         );
         let _: Option<ClaimEvent> = None;
+    }
+
+    /// **The ledger the harness serves reads the ids its writes spend.** A write under an
+    /// id spends it in its own batch; the ledger answers a lookup of the id under the
+    /// bot, says what the write landed, takes the receipt a `fill` records and answers a
+    /// repeat from it. An id nobody spent is not found.
+    #[tokio::test]
+    async fn the_ledger_of_the_harness_reads_the_ids_its_writes_spend() {
+        use jojobot_domain::request::{self, RequestId};
+
+        let harness = LogHarness::boot(&Provisions::default(), &[]).await;
+        let homer_bot = EntityId("bot:gamma".into());
+        let homer = EntityId("person:homer".into());
+        for (handle, name) in [(&homer_bot, "Gamma"), (&homer, "Homer")] {
+            harness
+                .writes
+                .add_entity(NewEntity::new(handle.clone(), name, "fixture"))
+                .await
+                .expect("the entity is added")
+                .written()
+                .expect("the entity is not blocked");
+        }
+        let ledger = harness.requests();
+        let id = RequestId::parse("alpha").expect("a good id");
+        assert!(
+            ledger
+                .lookup(&homer_bot, &id)
+                .await
+                .expect("the ledger reads")
+                .is_none(),
+            "an id nobody spent is not found"
+        );
+
+        let scope = request::Scope::new(request::Request {
+            bot: homer_bot.clone(),
+            id: id.clone(),
+            verb: "set_prose".into(),
+            digest: "digest-alpha".into(),
+        });
+        request::within(
+            scope.clone(),
+            request::armed(async {
+                harness
+                    .writes
+                    .set_prose(&homer, "Homer keeps bees.", None)
+                    .await
+            }),
+        )
+        .await
+        .expect("the page commits");
+        assert!(scope.was_spent(), "the write spent its id");
+
+        let stored = ledger
+            .lookup(&homer_bot, &id)
+            .await
+            .expect("the ledger reads")
+            .expect("the spent id is found");
+        assert_eq!(stored.verb, "set_prose");
+        assert_eq!(stored.landed, r#"{"handle":"person:homer"}"#);
+        assert!(stored.receipt.is_none(), "no answer is filled yet");
+
+        ledger
+            .fill(&scope.receipt(), "the answer")
+            .await
+            .expect("the receipt is recorded");
+        let filled = ledger
+            .lookup(&homer_bot, &id)
+            .await
+            .expect("the ledger reads")
+            .expect("the spent id is found");
+        assert_eq!(filled.receipt.as_deref(), Some("the answer"));
+        assert!(
+            ledger
+                .parts(&homer_bot, &id)
+                .await
+                .expect("the ledger reads")
+                .is_empty(),
+            "a whole write has no parts"
+        );
     }
 }
