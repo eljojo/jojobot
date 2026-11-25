@@ -2940,6 +2940,13 @@ impl jojobot_domain::log::claims::WritePort for NeedsTheWriter {
         self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.inner.submit(receipt, ledger, claims, at).await
     }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
+        self.inner.app_attempt(key)
+    }
 }
 
 /// **A handle over a port that has to run in the writer's queue, built with no runner,

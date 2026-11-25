@@ -1799,7 +1799,7 @@ impl Writes {
         &self,
         event: crate::app::AppEvent,
     ) -> Result<crate::app::AppOutcome, MemoryError> {
-        if self.runs_serially() {
+        if self.runs_serially()? {
             let me = self.clone();
             return self
                 .serially(Box::pin(async move { me.record_app_event_in(event).await }))
