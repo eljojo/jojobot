@@ -292,12 +292,16 @@ impl Writes {
     /// **A claim captured, decided over the claims State and committed as one append
     /// through the log port.** A call that carries no job is decided under the job of
     /// its claim.
-    // TEMPORARY(9.3.5): the role-claim notes and the request receipt of the store's
-    // capture still take a SQL transaction; they join this batch when the receipt moves.
+    // TEMPORARY(9.3.6): a claim that sets `claimed_at` clears the heartbeat home of a
+    // role, a row the log batch does not carry, so it still goes to the `Memory` port;
+    // it moves with the sessions.
     pub async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
         let Some(log) = &self.log else {
             return self.memory()?.capture(fact).await;
         };
+        if fact.fields.contains_key(crate::session::ROLE_CLAIMED_AT) {
+            return self.memory()?.capture(fact).await;
+        }
         // Boxed: the decision's future is large, and every caller of the verb holds it.
         Box::pin(async move {
             memory::owned::refuse_overlay_keys(fact.fields.keys())?;
@@ -359,6 +363,13 @@ impl Writes {
         let Some(log) = &self.log else {
             return self.memory()?.capture_many(facts, continuation_of).await;
         };
+        // TEMPORARY(9.3.6): as `capture`, a group with a claim that sets `claimed_at`.
+        if facts
+            .iter()
+            .any(|fact| fact.fields.contains_key(crate::session::ROLE_CLAIMED_AT))
+        {
+            return self.memory()?.capture_many(facts, continuation_of).await;
+        }
         for fact in &facts {
             memory::owned::refuse_overlay_keys(fact.fields.keys())?;
         }

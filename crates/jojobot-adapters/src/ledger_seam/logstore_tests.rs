@@ -1170,3 +1170,295 @@ async fn capture_spends_the_id_of_its_call_in_the_batch_of_the_claim() {
     let batches = log.read_from(Position(0), 10).await.expect("the log reads");
     assert_eq!(batches.len(), 4, "the refused capture appended nothing");
 }
+
+/// The bot `bot:homer` that the call's id is filed under, the thing `person:homer`, a
+/// handle over the seam's port, and the seam and log it commits to.
+async fn writes_with_a_bot_and_homer() -> (
+    jojobot_domain::log::claims::Writes,
+    Arc<Seam>,
+    InMemoryLog,
+    EntityId,
+) {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+
+    kinds::load_shipped();
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    seam.submit(vec![], creating(&seam, "bot:homer", "badge-b"), at(1))
+        .await
+        .expect("the bot commits");
+    seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(2))
+        .await
+        .expect("the thing commits");
+    let writes = Writes::over_log(
+        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
+        Clock::Real,
+    );
+    (writes, seam, log, EntityId("person:homer".into()))
+}
+
+/// What the ledger holds for the id `alpha` under the key of `bot:homer`.
+fn landed_under_alpha(seam: &Seam) -> Option<String> {
+    seam.read(|ledger| {
+        ledger
+            .lookup(
+                &ObjectId("badge-b".into()),
+                &jojobot_domain::log::RequestId("alpha".into()),
+                jiff::Timestamp::now(),
+            )
+            .map(|commit| commit.landed.clone())
+    })
+}
+
+fn a_job() -> job::CaptureJob {
+    jojobot_domain::log::claims::capture_write::jobless_job(&jojobot_domain::actor::Actor::Operator)
+}
+
+/// **A group of captures that carries an id spends it in the batch of the group**: the
+/// ledger holds every address the group landed under, and a second group under the same
+/// id is a conflict that appends nothing.
+#[tokio::test]
+async fn capture_many_spends_the_id_of_its_call_in_the_batch_of_the_group() {
+    use jojobot_domain::request;
+
+    let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
+    let day = jiff::civil::date(2026, 11, 1);
+    let group = |first: &str, second: &str| {
+        vec![
+            NewFact::about(homer.clone(), first, day),
+            NewFact::about(homer.clone(), second, day),
+        ]
+    };
+
+    let scope = a_call("alpha");
+    let written = Box::pin(job::within(
+        a_job(),
+        request::within(
+            scope.clone(),
+            request::armed(async {
+                writes
+                    .capture_many(group("a heading", "a second claim"), Default::default())
+                    .await
+            }),
+        ),
+    ))
+    .await
+    .expect("the group answers")
+    .written()
+    .expect("nothing blocks it");
+
+    assert!(scope.was_spent(), "the call's id is spent");
+    let landed = landed_under_alpha(&seam).expect("the ledger holds the id");
+    for fact in &written {
+        assert!(
+            landed.contains(&fact.address().to_string()),
+            "the receipt names {}: {landed}",
+            fact.address()
+        );
+    }
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 4, "the group and its receipt are one batch");
+
+    let again = Box::pin(job::within(
+        a_job(),
+        request::within(
+            a_call("alpha"),
+            request::armed(async {
+                writes
+                    .capture_many(group("another", "and another"), Default::default())
+                    .await
+            }),
+        ),
+    ))
+    .await;
+    assert!(
+        matches!(again, Err(MemoryError::Conflict)),
+        "a second group under a spent id is a conflict: {again:?}"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 4, "the refused group appended nothing");
+}
+
+/// **A capture whose acknowledgement was lost answers its resend as a repeat**: the
+/// log took the write, the id is unspent for the first call and the seam is behind,
+/// and the resend settles first and finds the id spent.
+#[tokio::test]
+async fn a_capture_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat() {
+    use jojobot_domain::request;
+
+    let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
+    let day = jiff::civil::date(2026, 11, 1);
+
+    log.inject(Fault::LostAcknowledgement).await;
+    let scope = a_call("alpha");
+    let lost = request::within(
+        scope.clone(),
+        request::armed(async {
+            writes
+                .capture(NewFact::about(homer.clone(), "likes donuts", day))
+                .await
+        }),
+    )
+    .await;
+    assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
+    assert!(!scope.was_spent(), "the id stays unspent for this call");
+    assert!(seam.behind(), "the seam does not know the log's head");
+
+    let resent = request::within(
+        a_call("alpha"),
+        request::armed(async {
+            writes
+                .capture(NewFact::about(homer.clone(), "likes donuts", day))
+                .await
+        }),
+    )
+    .await;
+    assert!(
+        matches!(resent, Err(MemoryError::Conflict)),
+        "the resend finds the id spent: {resent:?}"
+    );
+    assert!(
+        landed_under_alpha(&seam).is_some_and(|landed| landed.contains("person:homer#")),
+        "the ledger holds what the first write landed"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 4, "the claim was written once");
+}
+
+/// **The same for a group of captures.**
+#[tokio::test]
+async fn a_capture_group_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat() {
+    use jojobot_domain::request;
+
+    let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
+    let day = jiff::civil::date(2026, 11, 1);
+    let group = || {
+        vec![
+            NewFact::about(homer.clone(), "a heading", day),
+            NewFact::about(homer.clone(), "a second claim", day),
+        ]
+    };
+
+    log.inject(Fault::LostAcknowledgement).await;
+    let scope = a_call("alpha");
+    let lost = Box::pin(job::within(
+        a_job(),
+        request::within(
+            scope.clone(),
+            request::armed(async { writes.capture_many(group(), Default::default()).await }),
+        ),
+    ))
+    .await;
+    assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
+    assert!(!scope.was_spent(), "the id stays unspent for this call");
+
+    let resent = Box::pin(job::within(
+        a_job(),
+        request::within(
+            a_call("alpha"),
+            request::armed(async { writes.capture_many(group(), Default::default()).await }),
+        ),
+    ))
+    .await;
+    assert!(
+        matches!(resent, Err(MemoryError::Conflict)),
+        "the resend finds the id spent: {resent:?}"
+    );
+    assert!(
+        landed_under_alpha(&seam).is_some(),
+        "the ledger holds the id"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 4, "the group was written once");
+}
+
+/// **An edit whose acknowledgement was lost answers its resend as a repeat.**
+#[tokio::test]
+async fn an_edit_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat() {
+    use jojobot_domain::request;
+
+    let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
+    let claim = writes
+        .capture(NewFact::about(
+            homer.clone(),
+            "likes donuts",
+            jiff::civil::date(2026, 11, 1),
+        ))
+        .await
+        .expect("the capture answers")
+        .written()
+        .expect("nothing blocks it");
+    let edit = |content: &str| jojobot_domain::memory::FactPatch {
+        content: Some(content.into()),
+        ..Default::default()
+    };
+    let caller = EntityId("bot:homer".into());
+
+    log.inject(Fault::LostAcknowledgement).await;
+    let scope = a_call("alpha");
+    let lost = request::within(
+        scope.clone(),
+        request::armed(async {
+            writes
+                .update_fact(&claim.address(), edit("likes pearls"), &caller)
+                .await
+        }),
+    )
+    .await;
+    assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
+    assert!(!scope.was_spent(), "the id stays unspent for this call");
+
+    let resent = request::within(
+        a_call("alpha"),
+        request::armed(async {
+            writes
+                .update_fact(&claim.address(), edit("likes pearls"), &caller)
+                .await
+        }),
+    )
+    .await;
+    assert!(
+        matches!(resent, Err(MemoryError::Conflict)),
+        "the resend finds the id spent: {resent:?}"
+    );
+    assert!(
+        landed_under_alpha(&seam).is_some(),
+        "the ledger holds the id"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 5, "the edit was written once");
+}
+
+/// **A claim that sets `claimed_at` is not on the log path yet**: it clears the
+/// heartbeat home of a role, which the log batch does not carry, so the handle sends it,
+/// alone or in a group, to the `Memory` port, and a handle with none appends nothing.
+#[tokio::test]
+async fn a_capture_that_sets_claimed_at_goes_to_the_memory_port_not_the_log() {
+    let (writes, _seam, log, homer) = writes_with_a_bot_and_homer().await;
+    let day = jiff::civil::date(2026, 11, 1);
+    let mut claim = NewFact::about(homer.clone(), "claims the seat", day);
+    claim.fields.insert(
+        jojobot_domain::session::ROLE_CLAIMED_AT.to_string(),
+        "2026-11-25T00:00:00Z".to_string(),
+    );
+
+    let alone = writes.capture(claim.clone()).await;
+    let grouped = Box::pin(job::within(
+        a_job(),
+        writes.capture_many(
+            vec![NewFact::about(homer.clone(), "a heading", day), claim],
+            Default::default(),
+        ),
+    ))
+    .await;
+
+    assert!(matches!(alone, Err(MemoryError::Store(_))), "{alone:?}");
+    assert!(matches!(grouped, Err(MemoryError::Store(_))), "{grouped:?}");
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(
+        batches.len(),
+        3,
+        "the import, the bot and the thing: nothing more"
+    );
+}
