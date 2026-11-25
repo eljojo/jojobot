@@ -641,7 +641,7 @@ mod tests {
     /// so a read over the plain list cannot pass for the one that knows.
     #[test]
     fn an_unheld_number_renders_unresolved_only_after_a_collection_that_numbers() {
-        let _booted = crate::memory::testing::InMemoryMemory::booted();
+        crate::memory::kinds::load_shipped();
         let collection = thing("topic:contract-ordinances-story", Some("k7h2mn"));
         let plain = vec![collection.clone()];
         let mut numbering = plain.clone();

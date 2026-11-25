@@ -2312,7 +2312,7 @@ mod projection_tests {
     /// out of the fields would be visibility a caller controls.
     #[test]
     fn a_run_projects_as_an_object_its_own_bot_owns() {
-        let _booted = crate::memory::testing::InMemoryMemory::booted();
+        crate::memory::kinds::load_shipped();
         let bot = EntityId("bot:gamma".into());
         let session = Session {
             agent: None,

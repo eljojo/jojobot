@@ -4,14 +4,13 @@
 //! `/3` left behind.
 
 use super::*;
-use crate::memory::testing::InMemoryMemory;
 
 /// The collection the cases write, a numbered topic of decisions.
 const ROOT: &str = "topic:rules-springfield";
 
 /// The tails of the handles a text names after [`ROOT`], with the root cut off.
 fn tails(written: &str) -> Vec<String> {
-    let _booted = InMemoryMemory::booted();
+    crate::memory::kinds::load_shipped();
     let text = format!("see @{ROOT}{written} then");
     named(&crate::memory::kinds::KindSet::shipped(), &text)
         .iter()
@@ -44,7 +43,7 @@ fn digits_that_end_the_segment_are_a_number_and_a_chain_is_one_address() {
 /// What is code is not read, whatever follows the slash.
 #[test]
 fn a_handle_in_code_is_not_read() {
-    let _booted = InMemoryMemory::booted();
+    crate::memory::kinds::load_shipped();
     let text = format!("code `@{ROOT}/2abc` and `@{ROOT}/2/3`");
     assert!(named(&crate::memory::kinds::KindSet::shipped(), &text).is_empty());
 }
@@ -53,7 +52,7 @@ fn a_handle_in_code_is_not_read() {
 /// does not say the address holds, and keeps a held nested address whole.
 #[test]
 fn a_held_nested_address_is_one_mention_and_an_unheld_one_ends_at_the_slash() {
-    let _booted = InMemoryMemory::booted();
+    crate::memory::kinds::load_shipped();
     let text = format!("see @{ROOT}/2/3 now");
     let at = text.find('@').expect("a mention");
     let nested = format!("{ROOT}/2/3");

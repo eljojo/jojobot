@@ -1912,7 +1912,7 @@ mod tests {
         // **This case runs in a booted process.** It parses a handle and asserts
         // about something else, so the set is setup — and setup comes from
         // standing a store up, filled from what that store holds.
-        let _booted = crate::memory::testing::InMemoryMemory::booted();
+        crate::memory::kinds::load_shipped();
         let carried = record(&[
             ("starts", "2026-08-10"),
             ("seats", "4"),
@@ -1968,7 +1968,7 @@ mod tests {
         // **This case runs in a booted process.** It parses a handle and asserts
         // about something else, so the set is setup — and setup comes from
         // standing a store up, filled from what that store holds.
-        let _booted = crate::memory::testing::InMemoryMemory::booted();
+        crate::memory::kinds::load_shipped();
         let found = booking()
             .matched_by(&record(&[
                 ("starts", "next tuesday"),
@@ -2323,7 +2323,7 @@ mod tests {
         // **This case runs in a booted process.** It parses a handle and asserts
         // about something else, so the set is setup — and setup comes from
         // standing a store up, filled from what that store holds.
-        let _booted = crate::memory::testing::InMemoryMemory::booted();
+        crate::memory::kinds::load_shipped();
         // **Required is not in the token and must not be**: it is a property of
         // the key beside what the key holds, kept in its own column, so a
         // fixture claiming it here would be asserting that the token carries

@@ -795,7 +795,7 @@ mod tests {
         // **This case runs in a booted process.** It parses a handle and asserts
         // about something else, so the set is setup — and setup comes from
         // standing a store up, filled from what that store holds.
-        let _booted = crate::memory::testing::InMemoryMemory::booted();
+        crate::memory::kinds::load_shipped();
         let archived = SearchQuery {
             status: Some(FactStatus::Archived),
             ..Default::default()

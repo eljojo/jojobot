@@ -882,7 +882,7 @@ mod tests {
         // Reading a handle asks the kinds this process loaded, and no case
         // behind this fixture asserts anything about the set — so the set
         // arrives the way a boot delivers it, from what a store holds.
-        let _booted = crate::memory::testing::InMemoryMemory::booted();
+        crate::memory::kinds::load_shipped();
         let id = EntityId(id.into());
         Entity {
             folded_names: Vec::new(),
@@ -1334,7 +1334,7 @@ mod tests {
         // **This case runs in a booted process.** It parses a handle and asserts
         // about something else, so the set is setup — and setup comes from
         // standing a store up, filled from what that store holds.
-        let _booted = crate::memory::testing::InMemoryMemory::booted();
+        crate::memory::kinds::load_shipped();
         // (existing handle, its name, incoming handle, its name, blocked)
         const CASES: &[(&str, &str, &str, &str, bool)] = &[
             // Typos inside the budget: caught, which is what it is for.

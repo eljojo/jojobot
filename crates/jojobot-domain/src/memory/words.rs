@@ -289,7 +289,7 @@ mod tests {
     const LETTERS: [&str; 4] = ["alpha", "omega", "kappa", "sigma"];
 
     fn entity(id: &str, name: &str) -> Entity {
-        let _booted = crate::memory::testing::InMemoryMemory::booted();
+        crate::memory::kinds::load_shipped();
         let id = EntityId(id.into());
         Entity {
             folded_names: Vec::new(),
