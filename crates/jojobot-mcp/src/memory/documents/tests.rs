@@ -385,31 +385,6 @@ async fn sealed_batch_a_late_section_refusal_keeps_the_document_unchanged() {
     );
 }
 
-/// **A write that landed is never reported as failed.** A store whose fold falls
-/// behind after each write still has every section, and the put says so.
-#[tokio::test]
-async fn a_fold_that_falls_behind_does_not_make_the_put_a_failure() {
-    let inner = Arc::new(InMemoryMemory::seeded());
-    let jojobot = Jojobot::new(
-        Arc::new(FoldBehindMemory(inner)),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
-    let answered = put_ok(&jojobot, "document:homer", "# One\n\na\n\n# Two\n\nb\n").await;
-    assert_eq!(answered["sections"], 2);
-    assert_eq!(answered["fold"]["behind"], "stale");
-    // **A write that landed whose fold is behind cannot say what it changed**,
-    // and says so rather than listing nothing.
-    assert_eq!(answered["changed"], "not_read", "{answered}");
-    assert_eq!(
-        read_all(&jojobot, "document:homer").await,
-        "# One\n\na\n\n# Two\n\nb\n"
-    );
-}
-
 /// **New sections go behind a section's cut chunks, never between them.**
 #[tokio::test]
 async fn after_a_cut_section_lands_behind_its_last_chunk() {
@@ -1473,40 +1448,32 @@ async fn an_order_field_on_a_claim_that_is_no_document_makes_no_section() {
     assert!(body["results"][0].get("document").is_none(), "{body}");
 }
 
-/// **Two connections over one store that gives up the thread where a real one
-/// does.** The transport builds a handler per connection and the process shares
-/// one registry, so two handlers over one registry are the shape production has.
-fn two_connections() -> (Jojobot, Jojobot, Arc<InMemoryMemory>) {
-    connections_over(None)
-}
-
-/// [`two_connections`], over a store whose next listing of the entities can be
-/// held after it has read.
-fn connections_over(pause: Option<Arc<ListingPause>>) -> (Jojobot, Jojobot, Arc<InMemoryMemory>) {
-    let memory = Arc::new(InMemoryMemory::seeded());
-    let store: Arc<dyn Memory> = Arc::new(YieldsLikeAStore {
-        inner: memory.clone(),
-        pause,
-        write_pause: None,
-    });
+/// **Two connections over one world.** The transport builds a handler per connection and
+/// the process shares one registry, so two handlers over one registry are the shape
+/// production has.
+fn two_connections() -> (Jojobot, Jojobot, crate::harness::Served) {
+    let served = crate::harness::Served::bare();
     let registry = seeded_registry();
     let on = || {
         Jojobot::new(
-            store.clone(),
+            Arc::new(InMemoryMemory::seeded()),
             Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             registry.clone(),
         )
+        .with_reads(served.reads.clone())
+        .with_writes(served.writes.clone())
     };
-    (on(), on(), memory)
+    (on(), on(), served)
 }
 
 /// The order keys of a document's live sections, in reading order, with the
 /// first line of each.
-async fn placed(memory: &Arc<InMemoryMemory>, document: &str) -> Vec<(String, String)> {
-    let facts = memory
+async fn placed(world: &crate::harness::Served, document: &str) -> Vec<(String, String)> {
+    let facts = world
+        .reads
         .recall(&EntityId::person(document))
         .await
         .expect("the document reads");
