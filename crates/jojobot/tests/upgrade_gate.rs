@@ -626,13 +626,7 @@ async fn restore_a_fixture_as(
     // store a case receives keeps the recorded shape, and its rows hold NULL there, as
     // every row written before the column does (rule 677). A column that stayed would
     // make the migration's own interrupted-start cases test a store that already has it.
-    let column_added_for_the_writer = !has_column(restoring.pool(), "event_log", "checksum").await;
-    if column_added_for_the_writer {
-        sqlx::query("ALTER TABLE event_log ADD COLUMN checksum CHAR(64) NULL")
-            .execute(restoring.pool())
-            .await
-            .expect("the checksum column stands for the head's writer");
-    }
+    let column_added_for_the_writer = give_the_writer_its_column(restoring.pool()).await;
     // **The recording is aged before the gate pins anything.** The moments a case
     // compares against the clock are the three the edits below set, each to a
     // moment of its own choosing, so the age the recording was given changes
@@ -659,12 +653,7 @@ async fn restore_a_fixture_as(
     // **Seeded through the log after the ageing**, so these marks keep their
     // fixed test times while the recording's rows and log have moved earlier.
     seed_the_teaching_marks_through_the_log(restoring.pool()).await;
-    if column_added_for_the_writer {
-        sqlx::query("ALTER TABLE event_log DROP COLUMN checksum")
-            .execute(restoring.pool())
-            .await
-            .expect("the checksum column goes again, so the store keeps its recorded shape");
-    }
+    take_the_writers_column_away(restoring.pool(), column_added_for_the_writer).await;
     // **The old claim is moved to ten minutes ago, as the store of a deploy a
     // little while ago holds it.** The recording is hours old and its lease has
     // lapsed by the time this runs, and a lapsed lease proves nothing about a
@@ -1938,9 +1927,11 @@ async fn read_the_ledger_the_log_holds(
     // **One LIVE receipt, appended through the log's own write path before the boot**, so the
     // check after it has a receipt that must answer: the recording's own receipts may all be
     // outside the keep window, and a lookup that answered nothing would pass over them.
+    let column_added_for_the_writer = give_the_writer_its_column(store.pool()).await;
     let stored =
         jojobot_adapters::testing::plant_a_live_receipt(store.pool(), &badge, PLANTED_RECEIPT_ID)
             .await;
+    take_the_writers_column_away(store.pool(), column_added_for_the_writer).await;
     let events = jojobot_adapters::testing::ledger_events(store.pool()).await;
     let lines = events.iter().map(|event| format!("{event:?}")).collect();
     let receipts = events
@@ -2169,6 +2160,31 @@ async fn assert_a_claim_shaped_lease_renews_in_place(
 /// **Whether the old store's table has the column.** An older recording lacks the
 /// columns a later build added, and a query that names one fails there instead of
 /// answering for the shape the store has.
+/// **Give the head's log writer the column it fills**, when the store has none, and say
+/// whether this call added it. A write through the head on the recorded store needs it;
+/// the caller hands the answer to [`take_the_writers_column_away`] after the write.
+async fn give_the_writer_its_column(pool: &sqlx::MySqlPool) -> bool {
+    if has_column(pool, "event_log", "checksum").await {
+        return false;
+    }
+    sqlx::query("ALTER TABLE event_log ADD COLUMN checksum CHAR(64) NULL")
+        .execute(pool)
+        .await
+        .expect("the checksum column stands for the head's writer");
+    true
+}
+
+/// **Put the store back in the recorded shape** when [`give_the_writer_its_column`] added
+/// the column, so the migration that adds it still has its work to do.
+async fn take_the_writers_column_away(pool: &sqlx::MySqlPool, added: bool) {
+    if added {
+        sqlx::query("ALTER TABLE event_log DROP COLUMN checksum")
+            .execute(pool)
+            .await
+            .expect("the checksum column goes again, so the store keeps its recorded shape");
+    }
+}
+
 async fn has_column(pool: &sqlx::MySqlPool, table: &str, column: &str) -> bool {
     let found: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM information_schema.columns \
