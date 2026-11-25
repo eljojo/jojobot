@@ -249,10 +249,18 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
         "the writes of an unmapped claim reached the store: {:?}",
         counted.seen()
     );
+    // **An imported write's empty lists read as not kept in the image.** The row holds
+    // `[]` for each list, and the import carries a row's list as the log's list: the
+    // log cannot tell it from a write kept before the store recorded lists, so the
+    // image serves it as `None`, where the rows serve `Some` of an empty list.
+    let mut from_store = store.claim_history(&stray).await.expect("the store reads");
+    for write in &mut from_store {
+        write.refs = write.refs.take().filter(|list| !list.is_empty());
+        write.stands_for = write.stands_for.take().filter(|list| !list.is_empty());
+    }
     assert_eq!(
-        from_image,
-        store.claim_history(&stray).await.expect("the store reads"),
-        "the image answers what the store answers"
+        from_image, from_store,
+        "the image answers what the store answers, an imported empty list read as not kept"
     );
     assert_eq!(from_image.len(), 1, "the claim has its one write");
 

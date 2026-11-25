@@ -2293,17 +2293,16 @@ async fn a_write_with_no_kept_references_imports_and_a_damaged_one_is_named() {
         .expect("the writes read");
     assert_eq!(older.len(), 1, "{older:?}");
     assert_eq!(older[0].content, "points at someone");
-    // **The State holds no "not recorded".** The rows read a write with no cell
-    // for its references or marks as `None`; the State serves `Some` of a list
-    // for every write, so that distinction is not provable here. What is proven
-    // is what the import does with the NULL cell: the write takes the pointers
-    // the claim holds now (the pointer table), and the marks it holds now, which
-    // are none. The import names a cell it cannot read (above) and reads none
-    // from a NULL.
+    // **An imported write's empty list reads as not kept.** A NULL cell is a write
+    // kept before the store recorded its references or marks, and the import writes
+    // the list the claim holds now: the pointers its pointer table holds, and no
+    // marks. The log cannot tell that empty list from a write that pointed at
+    // nothing, so the State serves the empty list as `None`, and the list the import
+    // filled as `Some`.
     assert_eq!(
         (older[0].refs.clone(), older[0].stands_for.clone()),
-        (Some(vec![pointed.clone()]), Some(Vec::new())),
-        "a NULL cell takes what the claim holds now: {older:?}"
+        (Some(vec![pointed.clone()]), None),
+        "a NULL cell reads as the pointers the claim holds now, and as no marks kept: {older:?}"
     );
 
     store.stop().await;
