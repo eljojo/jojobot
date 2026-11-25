@@ -133,27 +133,13 @@ impl LogPath {
         Lent(self.port.as_ref()).view(read)
     }
 
-    /// **The kinds the State holds**; a State no reconcile has filled with kinds is
-    /// judged by the kinds this process loaded, which an empty set refuses.
+    /// **The kinds the State holds**, and no others. A State no reconcile has filled with
+    /// kinds declares none, and an empty set refuses every write as an unseeded store:
+    /// the kinds this process has seen declared are not a stand-in for them.
     fn kinds(&self) -> Result<memory::kinds::KindSet, MemoryError> {
-        let kinds = self.read(|state| state.declared_kinds())?;
-        Ok(if kinds.is_empty() {
-            memory::kinds::KindSet::new(
-                memory::kinds::all()
-                    .into_iter()
-                    .map(|token| {
-                        let origin = if memory::kinds::SHIPPED.contains(&token.as_str()) {
-                            types::Origin::Shipped
-                        } else {
-                            types::Origin::Declared
-                        };
-                        (token, origin)
-                    })
-                    .collect(),
-            )
-        } else {
-            memory::kinds::KindSet::new(kinds)
-        })
+        Ok(memory::kinds::KindSet::new(
+            self.read(|state| state.declared_kinds())?,
+        ))
     }
 
     /// **Begin a call on the log path**: settle the State, and note the moment the verb
