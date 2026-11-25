@@ -1128,9 +1128,8 @@ pub async fn run_startup_passes(
     // with the software, before anything serves — which is what makes the
     // write gate shippable at all: an identity IS a bot, so a server with none
     // could never create the first one through its own surface.
-    for (bot, seeded) in
-        jojobot_mcp::seed::ensure_shipped_identities(writes, reads, mailboxes, clock).await
-    {
+    let seeds = jojobot_mcp::seed::startup_seeds(writes, reads, mailboxes, clock).await;
+    for (bot, seeded) in seeds.identities {
         match seeded {
             jojobot_mcp::seed::Seeded::Created => {
                 tracing::info!(bot, "seeded a shipped identity")
@@ -1154,7 +1153,7 @@ pub async fn run_startup_passes(
     // the zone and every setting the instance holds are keys on it, so a first
     // write onto it must not need a step that only makes it. Created only when
     // no row exists: an instance that already holds one is left as it is.
-    match jojobot_mcp::seed::ensure_instance_record(writes, reads).await {
+    match seeds.instance {
         jojobot_mcp::seed::Seeded::Created => {
             tracing::info!(
                 record = jojobot_domain::memory::INSTANCE_RECORD,
@@ -1174,7 +1173,7 @@ pub async fn run_startup_passes(
     // unconditionally: a shipped name is closed to callers, so the only
     // declaration this replaces is a previous build's, and that is how a key
     // this build added reaches an instance that is already running.
-    match jojobot_mcp::seed::ensure_shipped_types(writes).await {
+    match seeds.types {
         Ok(types) => tracing::info!(types, "declared the types this build ships"),
         Err(e) => tracing::warn!(
             error = %e,

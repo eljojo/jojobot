@@ -255,6 +255,34 @@ pub enum Seeded {
     Unreachable(String),
 }
 
+/// **What the seeding passes of a boot did.**
+#[derive(Debug)]
+pub struct StartupSeeds {
+    /// One answer per shipped bot, in the order of [`SHIPPED_BOTS`].
+    pub identities: Vec<(&'static str, Seeded)>,
+    /// The instance's own record.
+    pub instance: Seeded,
+    /// How many shipped types were declared, or why none were.
+    pub types: Result<usize, MemoryError>,
+}
+
+/// **The seeding passes a boot runs once the stores are wired**, as one call: the
+/// shipped identities with their boxes, the instance record, and the shipped types.
+/// The binary's boot and the test harness both call it, so a pass that breaks here
+/// reddens the boot and every case that boots a stack.
+pub async fn startup_seeds(
+    writes: &Writes,
+    reads: &Reads,
+    mailboxes: &Arc<dyn Mailboxes>,
+    clock: &Clock,
+) -> StartupSeeds {
+    StartupSeeds {
+        identities: ensure_shipped_identities(writes, reads, mailboxes, clock).await,
+        instance: ensure_instance_record(writes, reads).await,
+        types: ensure_shipped_types(writes).await,
+    }
+}
+
 /// Make sure every shipped bot exists, with its mailbox. One answer per bot,
 /// in the order of [`SHIPPED_BOTS`].
 pub async fn ensure_shipped_identities(

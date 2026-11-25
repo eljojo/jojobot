@@ -264,6 +264,29 @@ pub(crate) async fn handler_shipped_over_stored_rows(handles: &[&str]) -> Jojobo
     .with_writes(harness.writes)
 }
 
+/// **A stack booted on the log the way the binary boots one**: the shipped kinds and
+/// declarations, the records the build supplies, and then the startup seeding passes
+/// (the shipped identities with their boxes, the instance record, the shipped types),
+/// so a case that expects `bot:assistant` or `topic:instance` finds them. The
+/// mailboxes are the ones the identities' boxes open in.
+pub(crate) async fn log_booted(
+    mailboxes: &Arc<dyn Mailboxes>,
+    clock: jojobot_domain::clock::Clock,
+) -> jojobot_adapters::testing::log_harness::LogHarness {
+    let shipped: Vec<_> = jojobot_domain::memory::kinds::shipped_declarations()
+        .into_iter()
+        .chain(crate::seed::shipped_types())
+        .collect();
+    let harness = jojobot_adapters::testing::log_harness::LogHarness::boot_at(
+        clock,
+        &crate::provisions(),
+        &shipped,
+    )
+    .await;
+    crate::seed::startup_seeds(&harness.writes, &harness.reads, mailboxes, &clock).await;
+    harness
+}
+
 fn shipped_over(store: InMemoryMemory) -> Jojobot {
     let supplied = crate::provisions();
     // **The store is told what the build supplies**: the fake binds each supplied
@@ -791,6 +814,62 @@ pub(crate) async fn booted_in(
             .expect("the boot call is ok"),
     );
     sid_of(&body).unwrap_or_else(|| panic!("{name} booted in {zone} without a handle: {body}"))
+}
+
+#[cfg(test)]
+mod log_boot_tests {
+    use super::*;
+
+    /// **A stack booted on the log holds what the startup passes seed.** The default
+    /// identity, the defrag bot and the instance record are in the State, the shipped
+    /// types are declared, and a second boot over the same seeds adds nothing.
+    #[tokio::test]
+    async fn a_stack_booted_on_the_log_holds_what_the_startup_passes_seed() {
+        let mailboxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
+        let harness = log_booted(&mailboxes, jojobot_domain::clock::Clock::Real).await;
+        let held: Vec<String> = harness
+            .reads
+            .list_entities(None)
+            .await
+            .expect("the list answers")
+            .into_iter()
+            .map(|entity| entity.id.to_string())
+            .collect();
+        for wanted in ["bot:assistant", "bot:defrag", "topic:instance"] {
+            assert!(
+                held.iter().any(|handle| handle == wanted),
+                "{wanted} is seeded: {held:?}"
+            );
+        }
+        let declared = harness
+            .reads
+            .declared_types()
+            .await
+            .expect("the types answer");
+        for shipped in crate::seed::shipped_types() {
+            assert!(
+                declared.iter().any(|held| held.name == shipped.name),
+                "{} is declared",
+                shipped.name
+            );
+        }
+
+        let again = crate::seed::startup_seeds(
+            &harness.writes,
+            &harness.reads,
+            &mailboxes,
+            &jojobot_domain::clock::Clock::Real,
+        )
+        .await;
+        assert!(
+            again
+                .identities
+                .iter()
+                .all(|(_, seeded)| *seeded == crate::seed::Seeded::AlreadyThere),
+            "a second pass leaves the identities as they are: {again:?}"
+        );
+        assert_eq!(again.instance, crate::seed::Seeded::AlreadyThere);
+    }
 }
 
 #[cfg(test)]
