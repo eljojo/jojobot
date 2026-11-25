@@ -35,7 +35,8 @@ use crate::writer::Writer;
 /// `Writes` and `Reads` over one seam over an in-memory log.
 pub struct LogHarness {
     seam: Arc<Seam>,
-    log: InMemoryLog,
+    /// The in-memory log under the seam, when the harness was booted over one.
+    log: Option<InMemoryLog>,
     writer: Writer,
     clock: Clock,
     /// The layer that follows the log: it counts and publishes each landed write.
@@ -82,7 +83,31 @@ impl LogHarness {
         supplied: &Provisions,
         shipped: &[DeclaredType],
     ) -> LogHarness {
-        if log
+        Self::boot_store_at(clock, Arc::new(log.clone()), Some(log), supplied, shipped).await
+    }
+
+    /// **[`LogHarness::boot_at`] over whatever the seam wraps.** A case that fails an append,
+    /// or delays one, hands a [`LogStore`] of its own that forwards to an in-memory log and
+    /// misbehaves where it wants; the seam reads and appends through it, and the boot's own
+    /// batches go through it too. The harness holds no in-memory log of its own then, and
+    /// [`LogHarness::log`] refuses: the case keeps the log it wrapped.
+    pub async fn boot_over_store_at(
+        clock: Clock,
+        store: Arc<dyn LogStore>,
+        supplied: &Provisions,
+        shipped: &[DeclaredType],
+    ) -> LogHarness {
+        Self::boot_store_at(clock, store, None, supplied, shipped).await
+    }
+
+    async fn boot_store_at(
+        clock: Clock,
+        store: Arc<dyn LogStore>,
+        log: Option<InMemoryLog>,
+        supplied: &Provisions,
+        shipped: &[DeclaredType],
+    ) -> LogHarness {
+        if store
             .read_from(Position(0), 1)
             .await
             .expect("the log reads")
@@ -96,7 +121,8 @@ impl LogHarness {
                 vec![crate::claims_log::codec::encode(&import_completed(0))],
             )
             .expect("a batch");
-            log.append(Position(0), &marker)
+            store
+                .append(Position(0), &marker)
                 .await
                 .expect("the import marker appends");
         }
@@ -104,7 +130,7 @@ impl LogHarness {
         // the harness fills it as every case did; the interner of the S3 chain holds the
         // shipped kinds and this line goes with the call it makes.
         kinds::load_shipped();
-        let seam = Seam::over(Arc::new(log.clone()), &[])
+        let seam = Seam::over(store, &[])
             .await
             .expect("the seam opens over the log");
         let at = clock.now();
@@ -166,7 +192,9 @@ impl LogHarness {
 
     /// The log under the seam, for a case that reads it back.
     pub fn log(&self) -> &InMemoryLog {
-        &self.log
+        self.log
+            .as_ref()
+            .expect("this harness was booted over a store the caller wrapped")
     }
 
     /// **The port the write verbs commit through**, so a case can wrap it, as a port that
@@ -435,6 +463,81 @@ mod tests {
         assert!(
             matches!(lost, Err(MemoryError::Indeterminate)),
             "a lost acknowledgement is an indeterminate commit: {lost:?}"
+        );
+    }
+
+    /// **A case wraps the store under the seam and fails an append.** The boot goes through
+    /// the wrapper, a write through it is refused while the fault is on, and once it is off
+    /// the same write lands: the failed append left nothing behind.
+    #[tokio::test]
+    async fn a_case_fails_an_append_through_a_store_it_wrapped() {
+        use jojobot_domain::log::{Append, LogError, ValidatedSnapshot, Validity};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct Failing(InMemoryLog, Arc<AtomicBool>);
+        #[async_trait::async_trait]
+        impl LogStore for Failing {
+            async fn validity(&self) -> Result<Validity, LogError> {
+                self.0.validity().await
+            }
+            async fn append(
+                &self,
+                expected_head: Position,
+                batch: &SealedBatch,
+            ) -> Result<Append, LogError> {
+                if self.1.load(Ordering::SeqCst) {
+                    return Err(LogError::Store("the append was refused".into()));
+                }
+                self.0.append(expected_head, batch).await
+            }
+            async fn read_from(
+                &self,
+                position: Position,
+                bound: usize,
+            ) -> Result<Vec<SealedBatch>, LogError> {
+                self.0.read_from(position, bound).await
+            }
+            async fn load_snapshot(&self) -> Result<Option<ValidatedSnapshot>, LogError> {
+                self.0.load_snapshot().await
+            }
+            async fn store_snapshot(&self, snapshot: &ValidatedSnapshot) -> Result<(), LogError> {
+                self.0.store_snapshot(snapshot).await
+            }
+        }
+
+        let log = InMemoryLog::default();
+        let failing = Arc::new(AtomicBool::new(false));
+        let harness = LogHarness::boot_over_store_at(
+            Clock::Real,
+            Arc::new(Failing(log.clone(), failing.clone())),
+            &Provisions::default(),
+            &[],
+        )
+        .await;
+        let marge = EntityId("person:marge".into());
+        failing.store(true, Ordering::SeqCst);
+        let refused = harness
+            .writes
+            .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
+            .await;
+        assert!(refused.is_err(), "the append fails: {refused:?}");
+        failing.store(false, Ordering::SeqCst);
+        harness
+            .writes
+            .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
+            .await
+            .expect("the entity is added once the fault is off")
+            .written()
+            .expect("the entity is not blocked");
+        assert!(
+            harness
+                .reads
+                .list_entities(None)
+                .await
+                .expect("the list answers")
+                .iter()
+                .any(|entity| entity.id == marge),
+            "the write that followed the failed one landed"
         );
     }
 
