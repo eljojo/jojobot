@@ -21,6 +21,7 @@ test-argument_coverage
 test-artifact_sweep
 test-asking_room
 test-assembled_stack_forwards_defaults
+test-assembled_stack_log_path_write_is_found_by_search
 test-assembled_stack_names_unserved_claims
 test-bar_call
 test-benchmark_replay
