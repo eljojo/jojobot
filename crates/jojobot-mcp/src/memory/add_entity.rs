@@ -2055,16 +2055,12 @@ mod tests {
     /// neighbouring case holds.
     #[tokio::test]
     async fn a_creation_under_a_handle_a_stored_report_names_is_refused_as_a_chart_head() {
-        let memory = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
-        let jojobot = crate::harness::handler_over(memory.clone());
+        let (jojobot, served) = crate::harness::handler_staged();
         ensure(&jojobot, "bot:omega").await;
         ensure(&jojobot, "bot:alpha").await;
         // The legacy row: alpha's manager is text naming `bot:sigma`, which does
         // not exist. The guard refuses this write, so it is staged past it.
-        memory.fields_past_the_guard(
-            &EntityId("bot:alpha".into()),
-            &[("reports_to", "bot:sigma")],
-        );
+        served.fields_past_the_guard("bot:alpha", &[("reports_to", "bot:sigma")]);
         let placing = |sid: String| AddEntityArgs {
             sid: Some(sid),
             sets: Some(

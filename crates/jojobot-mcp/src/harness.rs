@@ -148,17 +148,138 @@ fn served_declaring(
 pub(crate) struct Served {
     pub(crate) reads: jojobot_domain::log::claims::Reads,
     pub(crate) writes: jojobot_domain::log::claims::Writes,
+    harness: Arc<jojobot_adapters::testing::log_harness::LogHarness>,
 }
 
 impl Served {
     /// A world that declares the shipped kinds and no keys for them, as [`handler_bare`].
     pub(crate) fn bare() -> Served {
-        let served = served_declaring(&jojobot_domain::memory::owned::Provisions::default(), &[]);
+        Served::of(served_declaring(
+            &jojobot_domain::memory::owned::Provisions::default(),
+            &[],
+        ))
+    }
+
+    /// The world the plain handler runs over: the shipped kinds with their keys and the
+    /// shipped types.
+    pub(crate) fn plain() -> Served {
+        Served::of(served(&jojobot_domain::memory::owned::Provisions::default()))
+    }
+
+    fn of(harness: jojobot_adapters::testing::log_harness::LogHarness) -> Served {
         Served {
-            reads: served.reads,
-            writes: served.writes,
+            reads: harness.reads.clone(),
+            writes: harness.writes.clone(),
+            harness: Arc::new(harness),
         }
     }
+
+    /// **Keys on a thing that no verb would write**, staged as one claim of the thing with a
+    /// write of each key, the way `InMemoryMemory::fields_past_the_guard` stages them. The
+    /// claim is an inference, so a case about the keys is not also a case about who may edit
+    /// the operator's words. Each key is written as a setting on the thing, in the place
+    /// after the writes the thing already holds.
+    pub(crate) fn fields_past_the_guard(&self, handle: &str, fields: &[(&str, &str)]) {
+        use jojobot_domain::log::RecordId;
+        use jojobot_domain::log::claims::import::live;
+        use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, FieldValue, KeyId};
+        use jojobot_domain::memory::{FactStatus, Provenance, Standing, WriteClass};
+
+        let at = jiff::Timestamp::now();
+        let (home, held) = self.harness.read_claims(|state| {
+            let home = state
+                .resolve(handle)
+                .unwrap_or_else(|| panic!("the thing to stage keys on is there: {handle}"))
+                .clone();
+            let held: Vec<usize> = fields
+                .iter()
+                .map(|(key, _)| {
+                    state
+                        .write_positions(&home, &KeyId((*key).to_string()))
+                        .len()
+                })
+                .collect();
+            (home, held)
+        });
+        let record = RecordId(format!("staged-{handle}-{}", at.as_nanosecond()));
+        let mut events = vec![live(
+            ClaimEvent::RecordCreated {
+                record: record.clone(),
+                claim: ClaimBody {
+                    label: "f0".into(),
+                    home: home.clone(),
+                    content: "staged past the guard".into(),
+                    details: None,
+                    provenance: Provenance::Inference,
+                    standing: Standing::Open,
+                    status: FactStatus::Active,
+                    recorded_at: jiff::civil::date(2026, 8, 1),
+                    happened_at: None,
+                    happened_through: None,
+                    stale_after: None,
+                    edge: None,
+                    derived_from: None,
+                    refs: Vec::new(),
+                    stands_for: Vec::new(),
+                    receipt: None,
+                    app: None,
+                    inserted_at: Some(at),
+                },
+            },
+            at,
+            None,
+        )];
+        for ((key, value), held) in fields.iter().zip(held) {
+            events.push(live(
+                ClaimEvent::FieldWritten {
+                    record: record.clone(),
+                    subject: home.clone(),
+                    key: KeyId((*key).to_string()),
+                    ordinal: held as u64 + 1,
+                    class: WriteClass::Sets,
+                    write: FieldValue::Set((*value).to_string()),
+                    targets: Vec::new(),
+                },
+                at,
+                None,
+            ));
+        }
+        on_a_runtime(self.harness.submit_events(events));
+    }
+}
+
+/// Run `future` to its end on a thread of its own, so a synchronous test constructor can
+/// call an async harness verb inside or outside a runtime.
+fn on_a_runtime<T: Send>(future: impl std::future::Future<Output = T> + Send) -> T {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("a runtime for the staging")
+                    .block_on(future)
+            })
+            .join()
+            .expect("the staging does not panic")
+    })
+}
+
+/// **The plain handler and the world it runs over**, so a case can stage a state the verbs
+/// refuse to write ([`Served::fields_past_the_guard`]) and read it back through the handler.
+pub(crate) fn handler_staged() -> (Jojobot, Served) {
+    let served = Served::plain();
+    let jojobot = Jojobot::new(
+        Arc::new(plain_store()),
+        Arc::new(SpySearch::default()),
+        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        Arc::new(InMemorySessions::new()),
+        Arc::new(InMemoryTeachings::new()),
+        seeded_registry(),
+    )
+    .with_reads(served.reads.clone())
+    .with_writes(served.writes.clone());
+    (jojobot, served)
 }
 
 pub(crate) fn handler() -> Jojobot {
