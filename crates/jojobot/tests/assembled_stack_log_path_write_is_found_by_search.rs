@@ -45,7 +45,6 @@ async fn found(
 /// control found and the log-path write not. The line that builds the hook takes the
 /// attribute off.
 #[tokio::test]
-#[ignore = "red until a moved verb publishes its change to the search index"]
 async fn a_write_through_the_log_path_handle_is_found_by_search_as_a_write_through_the_port_is() {
     let path = jojobot_adapters::testing::scratch_path("jojobot-assembled-log-path-search");
     std::fs::create_dir_all(&path).expect("a scratch directory");
@@ -98,7 +97,9 @@ async fn a_write_through_the_log_path_handle_is_found_by_search_as_a_write_throu
     // The subject: a thing made through the handle over the writer's log, with the
     // runner the log path requires.
     let writer = folded.writer();
-    let writes = Writes::over_log(writer.write_port(), Clock::Real).serialised_by(writer.serial());
+    let writes = Writes::over_log(writer.write_port(), Clock::Real)
+        .serialised_by(writer.serial())
+        .with_after_append(folded.clone());
     writes
         .add_entity(NewEntity::new(
             EntityId("thing:sigma".into()),

@@ -151,7 +151,14 @@ mod tests {
     #[test]
     fn every_public_domain_trait_is_forbidden_to_a_page_or_named_as_no_store() {
         // A trait that sends or helps and holds no store. TEMPORARY(9.3.6) with the list.
-        const NO_STORE: [&str; 5] = ["Carrier", "Nudge", "Notifier", "Lookup", "ServedWrite"];
+        const NO_STORE: [&str; 6] = [
+            "Carrier",
+            "Nudge",
+            "Notifier",
+            "Lookup",
+            "ServedWrite",
+            "AfterAppend",
+        ];
         fn traits_in(dir: &std::path::Path, found: &mut Vec<String>) {
             for entry in std::fs::read_dir(dir).expect("the domain source reads") {
                 let path = entry.expect("an entry").path();
