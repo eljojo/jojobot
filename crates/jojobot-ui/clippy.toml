@@ -21,4 +21,8 @@ disallowed-types = [
     { path = "jojobot_domain::push::Outbox", reason = "a page reads through jojobot_query_api::MailHandle, never the store" },
     { path = "jojobot_domain::log::LogStore", reason = "a page reads through jojobot_query_api::QueryHandle, never the store" },
     { path = "jojobot_domain::log::claims::ClaimsLender", reason = "it lends the claims State, which is the memory itself; a page reads through jojobot_query_api::QueryHandle" },
+    { path = "jojobot_domain::log::claims::WritePort", reason = "it appends to the event log, which is the store; a page reads through jojobot_query_api::QueryHandle" },
+    { path = "jojobot_domain::log::claims::lease_home::LeaseHome", reason = "it keeps the rows of the heartbeat home, which is a store; a page reads through jojobot_query_api::QueryHandle" },
+    { path = "jojobot_domain::log::claims::capture_write::StateView", reason = "it reads the claims State, which is the memory itself; a page reads through jojobot_query_api::QueryHandle" },
+    { path = "jojobot_domain::memory::mention::roster::NameSource", reason = "it reads the names the memory holds, from a store or the claims State; a page reads through jojobot_query_api::QueryHandle" },
 ]
