@@ -955,6 +955,8 @@ pub async fn boot_store_observed(
     // and a log begun or imported without them refuses every seed. The same step the
     // supply reconcile below takes, with the same inputs, so a log that holds the
     // kinds appends nothing.
+    // TEMPORARY(9.3.5): the kind table's reader, a port call that goes with the table in
+    // the 9.3.5 kinds card's G2b steps c and d.
     let stored_kinds = bare_memory.declared_kinds().await?;
     match timed(
         "declare-kinds",
@@ -1286,11 +1288,7 @@ pub async fn reconcile_claims_supply(
     reads: &jojobot_domain::log::claims::Reads,
     clock: &Clock,
 ) -> Result<usize, jojobot_adapters::claims_import::ClaimsImportError> {
-    let stored_kinds = memory
-        .declared_kinds()
-        .await
-        .map_err(|e| jojobot_adapters::claims_import::ClaimsImportError::Store(e.to_string()))?;
-    let appended = jojobot_adapters::claims_import::reconcile_with_kind_table(
+    let appended = jojobot_adapters::claims_import::reconcile_supply_list_once(
         writer,
         store.pool(),
         supplied,
@@ -1298,7 +1296,6 @@ pub async fn reconcile_claims_supply(
             jojobot_adapters::claims_import::ClaimsImportError::Store(e.to_string())
         })?,
         &shipped_names(),
-        &stored_kinds,
         clock.now(),
         the_day_of_this_boot(reads, clock).await,
     )
@@ -1747,8 +1744,10 @@ mod tests {
         )
         .await
         .expect("the import runs");
+        let writer = Writer::default();
+        jojobot_adapters::testing::open_seam(&writer, store.pool()).await;
         reconcile_claims_supply(
-            &Writer::default(),
+            &writer,
             &store,
             &view("view:board", Some("view:loops")),
             &memory,

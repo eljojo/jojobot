@@ -485,13 +485,18 @@ async fn settle_supply(
     )
     .await
     .expect("the kinds read");
-    crate::claims_import::reconcile_with_kind_table(
-        &crate::writer::Writer::default(),
+    // The seam is what the reconcile plans over and commits through.
+    let writer = crate::writer::Writer::default();
+    open_seam(&writer, pool).await;
+    crate::claims_import::declare_the_kinds_once(&writer, pool, &stored_kinds, now)
+        .await
+        .expect("the shipped kinds reach the State");
+    crate::claims_import::reconcile_supply_list_once(
+        &writer,
         pool,
         supplied,
         &shipped,
         &names,
-        &stored_kinds,
         now,
         now.to_zoned(jiff::tz::TimeZone::UTC).date(),
     )

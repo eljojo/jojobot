@@ -8,8 +8,8 @@
 //! The importer of stored rows lives in the gated [`importer`] module.
 
 use jiff::Timestamp;
+use jojobot_domain::log::Position;
 use jojobot_domain::log::claims::import::import_completed;
-use jojobot_domain::log::{BatchId, Position, SealedBatch};
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::types::DeclaredType;
 use sqlx::MySqlPool;
@@ -17,10 +17,6 @@ use sqlx::MySqlPool;
 use crate::claims_log::codec;
 use crate::ledger_log::READ_BOUND;
 use crate::writer::{Writer, sql};
-
-/// The representation version of a claims batch, the one the claims family's own
-/// appends use.
-const REPRESENTATION_VERSION: u32 = 1;
 
 /// What one call did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -284,25 +280,14 @@ pub async fn begin_a_fresh_log_of_an_empty_store(
     begin_a_fresh_log(writer, pool, supplied, at).await
 }
 
-/// **A seam opened before this append takes the batch into its state.** The mail
-/// rail opens the writer's seam during the startup passes, before the import runs,
-/// and a state that never reads the import's batch cannot tell a capture that an
-/// imported thing exists.
-async fn seam_follows(writer: &Writer) -> Result<(), ClaimsImportError> {
-    match writer.seam() {
-        Some(seam) => seam
-            .catch_up()
-            .await
-            .map_err(|e| ClaimsImportError::Store(e.to_string())),
-        None => Ok(()),
-    }
-}
-
 /// **Reconcile the build's supply list with the log, every boot.** The import made
 /// the supply identity of every record the build supplied at its boot. A later
-/// build can supply more, and no import runs for it: this reads the claims the log
-/// holds, replays them, and appends in one batch only the records the log does not
-/// hold. A list the log already holds appends nothing, and no batch.
+/// build can supply more, and no import runs for it: this plans over the claims State
+/// the seam holds and appends in one batch only the records and declarations the log
+/// does not hold. A list the log already holds appends nothing, and no batch.
+///
+/// **The kinds are not declared here.** [`declare_the_kinds_once`] does that once per
+/// boot, before the startup passes, so the State this plans over already holds them.
 pub async fn reconcile_supply_list_once(
     writer: &Writer,
     pool: &MySqlPool,
@@ -312,23 +297,6 @@ pub async fn reconcile_supply_list_once(
     at: Timestamp,
     day: jiff::civil::Date,
 ) -> Result<usize, ClaimsImportError> {
-    reconcile_with_kind_table(writer, pool, supplied, shipped, ships, &[], at, day).await
-}
-
-/// **[`reconcile_supply_list_once`], given the kind table's rows.** The rows are
-/// read once by the caller and count only while the State holds no kind object.
-#[allow(clippy::too_many_arguments)]
-pub async fn reconcile_with_kind_table(
-    writer: &Writer,
-    pool: &MySqlPool,
-    supplied: &Provisions,
-    shipped: &[DeclaredType],
-    ships: &[String],
-    stored_kinds: &[(String, jojobot_domain::memory::types::Origin)],
-    at: Timestamp,
-    day: jiff::civil::Date,
-) -> Result<usize, ClaimsImportError> {
-    let stored_kinds = stored_kinds.to_vec();
     refuse_two_records_with_one_first_handle(supplied)?;
     let (shipped, ships) = (shipped.to_vec(), ships.to_vec());
     let pool = sql::Pool::from(pool.clone());
@@ -336,71 +304,39 @@ pub async fn reconcile_with_kind_table(
     let supplied = supplied.clone();
     writer
         .run(async move {
-            reconcile_in_job(
-                &owner,
-                &pool,
-                supplied,
-                shipped,
-                ships,
-                stored_kinds,
-                at,
-                day,
-            )
+            append_over_the_seam(&owner, &pool, at, |state| {
+                // **One step**: the records the build supplies, and the types it ships.
+                let mut events =
+                    jojobot_domain::log::claims::supplied::reconcile(state, &supplied, day);
+                events.extend(
+                    jojobot_domain::log::claims::import::reconcile_shipped_declarations(
+                        state, &shipped, at,
+                    ),
+                );
+                let removed = jojobot_domain::log::claims::import::reconcile_removed_declarations(
+                    state, &ships,
+                );
+                // Info, not warn: a kind an object wears stays declared on every boot, and
+                // the upgrade gate fails a boot on any warning.
+                for kind in &removed.held_back {
+                    tracing::info!(
+                        kind = %kind.0,
+                        "the build no longer ships this kind and objects still wear it, so its declaration stays"
+                    );
+                }
+                events.extend(removed.events);
+                events
+            })
             .await
         })
         .await
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn reconcile_in_job(
-    writer: &Writer,
-    pool: &sql::Pool,
-    supplied: Provisions,
-    shipped: Vec<DeclaredType>,
-    ships: Vec<String>,
-    stored_kinds: Vec<(String, jojobot_domain::memory::types::Origin)>,
-    at: Timestamp,
-    day: jiff::civil::Date,
-) -> Result<usize, ClaimsImportError> {
-    append_over_the_log(writer, pool, at, |state| {
-        // **One step**: the records the build supplies, and the kinds and types it ships.
-        let mut events = jojobot_domain::log::claims::supplied::reconcile(state, &supplied, day);
-        events.extend(
-            jojobot_domain::log::claims::import::reconcile_shipped_declarations(
-                state, &shipped, at,
-            ),
-        );
-        let removed =
-            jojobot_domain::log::claims::import::reconcile_removed_declarations(state, &ships);
-        // Info, not warn: a kind an object wears stays declared on every boot, and the
-        // upgrade gate fails a boot on any warning.
-        for kind in &removed.held_back {
-            tracing::info!(
-                kind = %kind.0,
-                "the build no longer ships this kind and objects still wear it, so its declaration stays"
-            );
-        }
-        events.extend(removed.events);
-        let shipped_kinds: Vec<&str> = jojobot_domain::memory::kinds::SHIPPED
-            .into_iter()
-            .filter(|token| ships.iter().any(|name| name == token))
-            .collect();
-        events.extend(jojobot_domain::log::claims::import::reconcile_kinds(
-            state,
-            &shipped_kinds,
-            &stored_kinds,
-        ));
-        events
-    })
-    .await
-}
-
 /// **Declare the kinds this build ships in the log, and nothing else.** The startup
 /// passes create entities over the State, and an entity is admitted against the kinds
-/// that State declares, so this runs before them. It is the kind step of
-/// [`reconcile_with_kind_table`] with the same inputs, and it appends nothing to a
-/// log that already holds the kinds. `stored_kinds` count only while the State holds
-/// no kind object.
+/// that State declares, so this runs before them, once per boot. It appends nothing
+/// to a log that already holds the kinds. `stored_kinds` count only while the State
+/// holds no kind object.
 pub async fn declare_the_kinds_once(
     writer: &Writer,
     pool: &MySqlPool,
@@ -412,7 +348,7 @@ pub async fn declare_the_kinds_once(
     let owner = writer.clone();
     writer
         .run(async move {
-            append_over_the_log(&owner, &pool, at, |state| {
+            append_over_the_seam(&owner, &pool, at, |state| {
                 jojobot_domain::log::claims::import::reconcile_kinds(
                     state,
                     &jojobot_domain::memory::kinds::SHIPPED,
@@ -424,9 +360,11 @@ pub async fn declare_the_kinds_once(
         .await
 }
 
-/// Replay the log, append the events `plan` makes over the State it holds, and
-/// answer how many. An empty plan appends no batch.
-async fn append_over_the_log(
+/// **Append the events `plan` makes over the claims State the seam holds**, and answer
+/// how many. The plan reads the State the startup passes are admitted against, so what
+/// it appends is in that State when this returns, and the log is not read again. The
+/// batch commits through the seam's own staging. An empty plan appends no batch.
+async fn append_over_the_seam(
     writer: &Writer,
     pool: &sql::Pool,
     at: Timestamp,
@@ -434,69 +372,33 @@ async fn append_over_the_log(
         &jojobot_domain::log::claims::State,
     ) -> Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
 ) -> Result<usize, ClaimsImportError> {
-    let log = writer.shared_log(pool);
-    let mut tx = pool
-        .writer()
-        .begin()
+    let seam = writer.seam().ok_or_else(|| {
+        ClaimsImportError::Store("the event log is not open on this writer".into())
+    })?;
+    seam.catch_up()
         .await
-        .map_err(|e| ClaimsImportError::Store(sql::why(&e)))?;
-    let settled = log.settle_on(&mut tx).await;
-    let _ = tx.rollback().await;
-    settled.map_err(log_failed)?;
-
-    let mut held = Vec::new();
-    let mut from = Position::default();
-    loop {
-        let batches = log.read_from(from, READ_BOUND).await.map_err(log_failed)?;
-        let Some(last) = batches.last().map(|batch| batch.range().last) else {
-            break;
-        };
-        for batch in &batches {
-            for member in batch.members() {
-                if let Some(event) =
-                    codec::decode_own(member).map_err(|e| ClaimsImportError::Log(e.to_string()))?
-                {
-                    held.push(event);
-                }
-            }
-        }
-        from = last;
-    }
-    let state = jojobot_domain::log::claims::State::replay(held.iter());
-    let events = plan(&state);
+        .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
+    let events = seam.read_claims(plan);
     if events.is_empty() {
         return Ok(0);
     }
-    state
-        .check(&events)
-        .map_err(|error| ClaimsImportError::Refused(error.to_string()))?;
-    let members: Vec<Vec<u8>> = events.iter().map(codec::encode).collect();
+    let count = events.len();
     let mut tx = pool
         .writer()
         .begin()
         .await
         .map_err(|e| ClaimsImportError::Store(sql::why(&e)))?;
-    let head = log.head_in(&mut tx).await.map_err(log_failed)?;
-    let batch = SealedBatch::seal(
-        BatchId(format!("claims-reconcile:{head}")),
-        Position(head),
-        at,
-        REPRESENTATION_VERSION,
-        members,
-    )
-    .map_err(log_failed)?;
-    let staged = log
-        .stage(&mut tx, Position(head), &batch)
+    let pending = seam
+        .stage_with(&mut tx, Vec::new(), events, at)
         .await
-        .map_err(log_failed)?;
+        .map_err(|e| ClaimsImportError::Refused(e.to_string()))?;
     match sql::commit(tx).await {
         Ok(()) => {
-            staged.committed();
-            seam_follows(writer).await?;
-            Ok(events.len())
+            pending.committed();
+            Ok(count)
         }
         Err(error) => {
-            staged.unknown();
+            pending.unknown();
             Err(sql::store_error::<ClaimsImportError>(error))
         }
     }

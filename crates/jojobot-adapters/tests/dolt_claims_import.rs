@@ -11,7 +11,7 @@ use jojobot_adapters::claims_import::{ClaimsImportError, Imported, import_claims
 use jojobot_adapters::claims_log::codec;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::testing::shared_database;
+use jojobot_adapters::testing::{open_seam, shared_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::Event;
 use jojobot_domain::log::claims::import::import;
@@ -42,6 +42,14 @@ async fn say(memory: &DoltMemory, about: &EntityId, what: &str) {
         .expect("capture")
         .written()
         .expect("not blocked");
+}
+
+/// **A writer whose seam holds the log the import filled**: the reconcile plans over
+/// the State the seam holds and commits through it, and a writer with no seam has none.
+async fn seamed(pool: &sqlx::MySqlPool) -> Writer {
+    let writer = Writer::default();
+    open_seam(&writer, pool).await;
+    writer
 }
 
 /// A migrated store of this case's own, with the shipped kinds.
@@ -763,18 +771,34 @@ async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
     // The import takes the supplied records from the same reconcile: the identity, the
     // binding, the page and the defaults are in the log, so the first reconcile adds nothing.
     assert_eq!(
-        reconcile_supply_list_once(&Writer::default(), &pool, &first, &[], &[], at(), the_day())
-            .await
-            .expect("reconcile runs"),
+        reconcile_supply_list_once(
+            &seamed(&pool).await,
+            &pool,
+            &first,
+            &[],
+            &[],
+            at(),
+            the_day()
+        )
+        .await
+        .expect("reconcile runs"),
         0,
         "the import already holds the build's values"
     );
     let after_values = batches(pool.clone()).await;
     assert_eq!(after_values, after_import, "no batch");
     assert_eq!(
-        reconcile_supply_list_once(&Writer::default(), &pool, &first, &[], &[], at(), the_day())
-            .await
-            .expect("reconcile runs"),
+        reconcile_supply_list_once(
+            &seamed(&pool).await,
+            &pool,
+            &first,
+            &[],
+            &[],
+            at(),
+            the_day()
+        )
+        .await
+        .expect("reconcile runs"),
         0,
         "the list the log holds appends nothing"
     );
@@ -782,9 +806,17 @@ async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
 
     let later = supplied_views(&["view:loops", "view:board"]);
     assert!(
-        reconcile_supply_list_once(&Writer::default(), &pool, &later, &[], &[], at(), the_day())
-            .await
-            .expect("reconcile runs")
+        reconcile_supply_list_once(
+            &seamed(&pool).await,
+            &pool,
+            &later,
+            &[],
+            &[],
+            at(),
+            the_day()
+        )
+        .await
+        .expect("reconcile runs")
             >= 2,
         "the new record's creation and binding, and its values"
     );
@@ -794,9 +826,17 @@ async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
         "in one batch"
     );
     assert_eq!(
-        reconcile_supply_list_once(&Writer::default(), &pool, &later, &[], &[], at(), the_day())
-            .await
-            .expect("reconcile runs"),
+        reconcile_supply_list_once(
+            &seamed(&pool).await,
+            &pool,
+            &later,
+            &[],
+            &[],
+            at(),
+            the_day()
+        )
+        .await
+        .expect("reconcile runs"),
         0,
         "the same list again appends nothing"
     );
@@ -1123,7 +1163,7 @@ async fn claims_reconcile_moves_a_renamed_record_and_refuses_two_with_one_first_
             .collect(),
     );
     reconcile_supply_list_once(
-        &Writer::default(),
+        &seamed(&pool).await,
         &pool,
         &renamed,
         &[],
@@ -1167,10 +1207,17 @@ async fn claims_reconcile_moves_a_renamed_record_and_refuses_two_with_one_first_
             })
             .collect(),
     );
-    let refused =
-        reconcile_supply_list_once(&Writer::default(), &pool, &twice, &[], &[], at(), the_day())
-            .await
-            .expect_err("two records with one first handle are refused");
+    let refused = reconcile_supply_list_once(
+        &seamed(&pool).await,
+        &pool,
+        &twice,
+        &[],
+        &[],
+        at(),
+        the_day(),
+    )
+    .await
+    .expect_err("two records with one first handle are refused");
     assert!(
         matches!(&refused, ClaimsImportError::Unmappable(why) if why.contains("first supplied under")),
         "{refused:?}"
@@ -1317,7 +1364,7 @@ async fn claims_reconcile_declares_a_shipped_kind_the_build_changed() {
         let pool = pool.clone();
         async move {
             reconcile_supply_list_once(
-                &Writer::default(),
+                &seamed(&pool).await,
                 &pool,
                 &Provisions::default(),
                 &list,
@@ -1330,9 +1377,21 @@ async fn claims_reconcile_declares_a_shipped_kind_the_build_changed() {
         }
     };
     assert_eq!(
+        jojobot_adapters::claims_import::declare_the_kinds_once(
+            &seamed(&pool).await,
+            &pool,
+            &[],
+            at()
+        )
+        .await
+        .expect("the kinds are declared"),
+        build.len(),
+        "the kind step makes the kind object of every shipped kind"
+    );
+    assert_eq!(
         run(earlier.clone()).await,
-        2 * build.len(),
-        "the first boot declares every shipped kind and makes its kind object"
+        build.len(),
+        "the first boot declares every shipped kind"
     );
     assert_eq!(run(earlier).await, 0, "the same list appends nothing");
     assert_eq!(
@@ -1733,7 +1792,7 @@ async fn claims_reconcile_withdraws_a_shipped_kind_the_build_stopped_shipping() 
         let pool = pool.clone();
         async move {
             reconcile_supply_list_once(
-                &Writer::default(),
+                &seamed(&pool).await,
                 &pool,
                 &Provisions::default(),
                 &list,
@@ -1747,24 +1806,8 @@ async fn claims_reconcile_withdraws_a_shipped_kind_the_build_stopped_shipping() 
     };
     run(earlier).await;
     let withdrawn = run(now.clone()).await;
-    assert_eq!(
-        withdrawn, 2,
-        "the kind nothing wears is withdrawn, and the dropped shipped kind's object is archived"
-    );
+    assert_eq!(withdrawn, 1, "the kind nothing wears is withdrawn");
     let state = State::replay(logged(&pool).await.iter());
-    assert!(
-        state
-            .kind_objects()
-            .any(|(token, body)| token == "person" && body.archived),
-        "a kind the build stopped shipping keeps its object, archived (rule 508)"
-    );
-    assert!(
-        !state
-            .declared_kinds()
-            .iter()
-            .any(|(token, _)| token == "person"),
-        "an archived kind object is not a declared kind"
-    );
     assert_eq!(
         state.declared(&ObjectId("dobro".into())),
         None,
@@ -1800,7 +1843,7 @@ async fn claims_reconcile_keeps_a_shipped_name_the_compared_list_leaves_out() {
         let pool = pool.clone();
         async move {
             reconcile_supply_list_once(
-                &Writer::default(),
+                &seamed(&pool).await,
                 &pool,
                 &Provisions::default(),
                 &compared,
