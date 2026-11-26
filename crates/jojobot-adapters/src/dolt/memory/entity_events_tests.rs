@@ -579,7 +579,7 @@ async fn a_stored_row_of_an_archived_kind_still_reads() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn built_on_a_claim_of_an_archived_kind_still_reads() {
     let mut world = a_world_with_an_archived_kind("entity-events-built-on-archived-kind").await;
-    let memory = world.memory.clone();
+    let memory = the_fold_over(&world).await.reads();
     let source = jojobot_domain::memory::FactAddress::new(
         id(ARCHIVED_THING),
         jojobot_domain::memory::FactId("f1".into()),
@@ -595,7 +595,7 @@ async fn built_on_a_claim_of_an_archived_kind_still_reads() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
     let mut world = a_world_with_an_archived_kind("entity-events-referring-archived-kind").await;
-    let memory = world.memory.clone();
+    let memory = the_fold_over(&world).await.reads();
     let read = world
         .job(async move { memory.referring_to(&id(ARCHIVED_THING)).await })
         .await;
@@ -607,7 +607,7 @@ async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_thought_writers_of_a_thing_of_an_archived_kind_still_read() {
     let mut world = a_world_with_an_archived_kind("entity-events-writers-archived-kind").await;
-    let memory = world.memory.clone();
+    let memory = the_fold_over(&world).await.reads();
     let read = world
         .job(async move { memory.thought_writers(&id(ARCHIVED_THING)).await })
         .await;
