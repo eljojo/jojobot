@@ -2626,8 +2626,7 @@ async fn signed_in() -> (SocketAddr, CancellationToken, reqwest::Client, String)
     (addr, ct, client, cookie)
 }
 
-/// **What a fixture writes through**: the memory of the fake board, or the writes of the log.
-/// Both answer the two verbs a fixture needs, with the same answers.
+/// The two log writes a UI fixture needs.
 trait Sink {
     async fn add_entity(
         &self,

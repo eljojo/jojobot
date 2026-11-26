@@ -120,7 +120,7 @@ async fn a_view_with_a_day_that_is_no_day_is_refused_on_its_page() {
             .written()
             .expect("nothing on this board collides with it");
         memory
-            .capture(jojobot_domain::memory::testing::contract::state(NewFact {
+            .capture(set_on(NewFact {
                 fields: [
                     ("selects".to_string(), "rhythm".to_string()),
                     ("asks".to_string(), "overdue".to_string()),
