@@ -78,23 +78,30 @@ async fn the_race() {
 
     let writer = Writer::default();
     let door = Arc::new(Rendezvous {
-        inner: Arc::new(DoltMemory::open(pool).journaled()),
+        inner: Arc::new(DoltMemory::open(pool.clone()).journaled()),
         armed: AtomicBool::new(false),
         meet: Barrier::new(2),
         inside: AtomicUsize::new(0),
         peak: AtomicUsize::new(0),
     });
     let served = Folded::new(door.clone()).with_writer(writer.clone());
+    jojobot_adapters::testing::open_seam(&writer, &pool).await;
     served.rebuild().await.expect("the image fills");
 
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
+    let reads = served.reads();
     let thread = EntityId("thread:record-capacity-race".into());
-    served
+    writes
         .add_entity(NewEntity::new(thread.clone(), "Race", "contract-fixture"))
         .await
         .expect("add_entity ok")
         .written()
         .expect("nothing collides");
-    served
+    writes
         .capture(memory::state(NewFact {
             fields: [("record_capacity".to_string(), "2".to_string())]
                 .into_iter()
@@ -106,8 +113,8 @@ async fn the_race() {
 
     door.armed.store(true, Ordering::SeqCst);
     let before = writer.submitted_jobs();
-    let a = served.capture(NewFact::about(thread.clone(), "racer A", date(2026, 10, 2)));
-    let b = served.capture(NewFact::about(thread.clone(), "racer B", date(2026, 10, 2)));
+    let a = writes.capture(NewFact::about(thread.clone(), "racer A", date(2026, 10, 2)));
+    let b = writes.capture(NewFact::about(thread.clone(), "racer B", date(2026, 10, 2)));
     let (ra, rb) = tokio::join!(a, b);
 
     assert_eq!(
@@ -134,7 +141,7 @@ async fn the_race() {
         "the loser is told the thread is full, not to retry: {loser:?}"
     );
     // Read from the claims State, which the writes decided, and not from the rows.
-    let live = served
+    let live = reads
         .recall(&thread)
         .await
         .expect("recall ok")
