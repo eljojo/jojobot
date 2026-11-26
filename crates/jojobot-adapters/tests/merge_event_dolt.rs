@@ -127,6 +127,7 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
     // The merge made now: an address that resolves.
     assert!(
         folded
+            .reads()
             .moved_address(&new_claim)
             .await
             .expect("reads")
@@ -139,7 +140,7 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
     );
 
     // The merge made before: no claim placed, and the old answer.
-    assert_eq!(folded.moved_address(&old_claim).await.expect("reads"), None);
+    assert_eq!(folded.reads().moved_address(&old_claim).await.expect("reads"), None);
     assert!(
         matches!(
             folded.reads().claim_history(&old_claim).await,
@@ -234,6 +235,7 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
 
     counted.reset();
     let from_image = folded
+        .reads()
         .claim_history(&stray)
         .await
         .expect("the address reads");
@@ -260,7 +262,7 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
 
     // The positive half: the claim the event maps still reads through the fold.
     assert!(
-        folded.claim_history(&mapped).await.is_ok(),
+        folded.reads().claim_history(&mapped).await.is_ok(),
         "a claim the event maps is unaffected"
     );
     server.stop().await;
