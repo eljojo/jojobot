@@ -16,7 +16,7 @@ async fn a_calls_fill_does_not_fill_a_newer_attempt() {
         .await
         .into_folded();
     let bot = EntityId("bot:alpha".into());
-    memory
+    jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
         .add_entity(NewEntity::new(bot.clone(), "Alpha", "fixture"))
         .await
         .unwrap()
@@ -32,7 +32,7 @@ async fn a_calls_fill_does_not_fill_a_newer_attempt() {
     });
     within(
         scope.clone(),
-        armed(memory.capture(NewFact::about(
+        armed(jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial()).capture(NewFact::about(
             scope.request().bot.clone(),
             "the first attempt wrote this",
             jiff::civil::date(2026, 11, 5),
@@ -139,7 +139,7 @@ async fn a_late_finish_does_not_complete_an_expired_part() {
     let bot = EntityId("bot:alpha".into());
     let subject = EntityId("thing:beta".into());
     for (id, name) in [(&bot, "Alpha"), (&subject, "Beta")] {
-        memory
+        jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
             .add_entity(NewEntity::new(id.clone(), name, "fixture"))
             .await
             .unwrap()
@@ -161,7 +161,7 @@ async fn a_late_finish_does_not_complete_an_expired_part() {
         armed_part(
             "one",
             None,
-            memory.capture(NewFact::about(subject, "one part", written_on)),
+            jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial()).capture(NewFact::about(subject, "one part", written_on)),
         ),
     )
     .await
@@ -232,7 +232,7 @@ async fn a_bots_identity_is_served_from_the_state_with_the_entity_tables_unreach
         .await
         .into_folded();
     let bot = EntityId("bot:alpha".into());
-    memory
+    jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
         .add_entity(NewEntity::new(bot.clone(), "Alpha", "fixture"))
         .await
         .unwrap()
@@ -275,7 +275,7 @@ async fn a_folded_thing_keeps_its_own_identity_in_the_ledger() {
         .into_folded();
     let handles = ["person:lisa", "person:nelson", "bot:sigma"];
     for (handle, name) in handles.into_iter().zip(["Lisa", "Nelson", "Sigma"]) {
-        memory
+        jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
             .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
             .await
             .unwrap()
