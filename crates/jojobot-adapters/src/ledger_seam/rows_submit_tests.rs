@@ -228,21 +228,22 @@ async fn a_submitted_commit_whose_answer_is_lost_is_settled_by_the_next_write() 
 async fn set_prose_through_the_writes_handle_commits_through_the_rows_log() {
     use jojobot_domain::clock::Clock;
     use jojobot_domain::log::claims::Writes;
-    use jojobot_domain::memory::{EntityId, Memory, NewEntity};
+    use jojobot_domain::memory::{EntityId, NewEntity};
 
     let scratch = Scratch::new("writes-port-set-prose");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
     let store = crate::testing::TestStore::open(&pool).await;
     let homer = EntityId("person:homer".into());
-    store
-        .folded
+    let writer = store.folded.writer();
+    let adding = Writes::over_log(writer.write_port(), Clock::Real)
+        .serialised_by(writer.serial());
+    adding
         .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
         .await
         .expect("add ok")
         .written()
         .expect("not blocked");
-    let writer = store.folded.writer();
     let seam = writer.seam().expect("the ledgers are open");
     let writes = Writes::over_log(Arc::new(crate::ledger_seam::SeamPort(seam)), Clock::Real);
 
