@@ -13,15 +13,12 @@ use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact};
 use jojobot_domain::session::testing::contract as sessions;
 use jojobot_domain::session::{NewSession, Sessions, Sid};
 
-/// **What a handle's row is stored under**, for a session row that names the bot
-/// by the key its entity is filed under.
-async fn badge_of(pool: &sqlx::MySqlPool, handle: &str) -> String {
-    sqlx::query_scalar::<_, Option<String>>("SELECT badge FROM entity WHERE id = ?")
-        .bind(handle)
-        .fetch_one(pool)
-        .await
-        .expect("the entity row is readable")
-        .expect("a created entity is given a badge")
+/// The stable key the log holds for the bot named by a session row.
+async fn badge_of(reads: &jojobot_domain::log::claims::Reads, handle: &str) -> String {
+    reads.at(|state| {
+        let object = state.resolve(handle).expect("the bot is held");
+        jojobot_domain::log::claims::patch_write::storage_key_in(state, object).to_string()
+    }).expect("the claims State answers")
 }
 
 /// **lisa wrote a note on one duplicate and not on the other**: the merge refusal
@@ -38,6 +35,7 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
     let folded = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
+    let reads = folded.reads();
     let writer = folded.writer();
     let memory = jojobot_domain::log::claims::Writes::over_log(
         writer.write_port(),
@@ -64,7 +62,7 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
     let milhouse = EntityId("bot:milhouse".into());
     let lisa = EntityId("bot:lisa".into());
     let survivor = EntityId("thread:milhouse-moves".into());
-    let lisa_key = EntityId(badge_of(&pool, "bot:lisa").await);
+    let lisa_key = EntityId(badge_of(&reads, "bot:lisa").await);
     for (bot, run) in [(milhouse.clone(), "sa01"), (lisa_key, "sb01")] {
         sessions
             .begin(NewSession {
