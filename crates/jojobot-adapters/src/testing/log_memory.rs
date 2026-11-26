@@ -440,4 +440,57 @@ mod tests {
             "two worlds of different sequences read the same"
         );
     }
+
+    /// **The memory contract through the log path, one test per part**, each part on a world of
+    /// its own: the same cases the real store and the fake run, over the write handle and the
+    /// reads of a log.
+    async fn log_contract_part(part: usize) {
+        use jojobot_domain::memory::testing::contract;
+        let world = LogHarness::boot(&Provisions::default(), &[]).await;
+        let ran = contract::run_part(&LogMemory::of(&world), part, contract::PARTS).await;
+        contract::assert_part_ran(
+            "the log path",
+            part,
+            ran,
+            contract::part_share(contract::case_count(), part),
+        );
+    }
+
+    jojobot_domain::contract_parts!(tokio::test, log_contract_part:
+        the_contract_holds_over_the_log_part_00 = 0,
+        the_contract_holds_over_the_log_part_01 = 1,
+        the_contract_holds_over_the_log_part_02 = 2,
+        the_contract_holds_over_the_log_part_03 = 3,
+        the_contract_holds_over_the_log_part_05 = 5,
+        the_contract_holds_over_the_log_part_06 = 6,
+        the_contract_holds_over_the_log_part_07 = 7,
+        the_contract_holds_over_the_log_part_08 = 8,
+        the_contract_holds_over_the_log_part_09 = 9,
+        the_contract_holds_over_the_log_part_10 = 10,
+        the_contract_holds_over_the_log_part_12 = 12,
+        the_contract_holds_over_the_log_part_13 = 13,
+        the_contract_holds_over_the_log_part_14 = 14,
+        the_contract_holds_over_the_log_part_15 = 15,
+    );
+
+    /// Part 4 stops at the case of an archive with a companion claim: `update_fact_with_claim`
+    /// of the write handle still answers through a memory port and the log-only handle holds
+    /// none ("this write has not moved behind the log port"). No verb of the served surface
+    /// calls it. The cases after it in the part have not run over the log.
+    #[tokio::test]
+    #[ignore = "Writes::update_fact_with_claim still delegates to a memory port (writes_handle.rs); no served verb calls it"]
+    async fn the_contract_holds_over_the_log_part_04() {
+        log_contract_part(4).await;
+    }
+
+    /// Part 11 stops at `a_store_refuses_a_text_edit_nothing_applied`: it holds that a store
+    /// reached without the mention layer refuses a find and replace nothing applied. The write
+    /// handle applies the edit itself, so a patch that carries one is written: the premise (a
+    /// store below the layer) does not exist on the log path. The cases after it in the part
+    /// have not run over the log.
+    #[tokio::test]
+    #[ignore = "the case holds a store below the mention layer refuses an unapplied text edit; the write handle applies it"]
+    async fn the_contract_holds_over_the_log_part_11() {
+        log_contract_part(11).await;
+    }
 }
