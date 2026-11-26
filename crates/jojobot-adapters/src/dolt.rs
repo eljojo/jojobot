@@ -2804,7 +2804,7 @@ pub(crate) mod tests {
     /// rests on, so that test cannot pass on a build where nothing ever runs.
     #[tokio::test]
     async fn migrate_permanent_ids_reports_the_real_count_when_the_read_succeeds() {
-        use jojobot_domain::memory::{Memory, NewEntity};
+        use jojobot_domain::memory::NewEntity;
         use jojobot_domain::session::{NewEntry, NewSession, Sessions, Sid};
 
         let scratch = Scratch::new("migrate-permanent-ids-run");
@@ -2815,7 +2815,13 @@ pub(crate) mod tests {
         migrate::run(store.pool()).await.expect("the schema");
 
         let held = crate::testing::TestStore::open(store.pool()).await;
-        held.folded
+        let writer = held.folded.writer();
+        let writes = jojobot_domain::log::claims::Writes::over_log(
+            writer.write_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(writer.serial());
+        writes
             .add_entity(NewEntity::new(
                 jojobot_domain::memory::EntityId(
                     "thing:contract-migrate-permanent-ids-run".to_string(),
@@ -2923,7 +2929,13 @@ pub(crate) mod tests {
         migrate::run(store.pool()).await.expect("the schema");
         let held = crate::testing::TestStore::open(store.pool()).await;
         let handle = LEGACY_HANDLE.to_string();
-        held.folded
+        let writer = held.folded.writer();
+        let writes = jojobot_domain::log::claims::Writes::over_log(
+            writer.write_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(writer.serial());
+        writes
             .add_entity(NewEntity::new(
                 jojobot_domain::memory::EntityId(handle.clone()),
                 "was",
