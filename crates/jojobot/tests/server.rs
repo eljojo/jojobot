@@ -9,11 +9,8 @@ use std::sync::Arc;
 
 use jojobot::auth::Validator;
 use jojobot::{AppState, build_app};
-use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_domain::mailbox::Mailboxes;
-use jojobot_domain::memory::Memory;
 use jojobot_domain::memory::search::Search;
-use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::session::Sessions;
 use tokio_util::sync::CancellationToken;
 
@@ -34,37 +31,46 @@ use support::{event_stream_error, event_stream_result, open_with, request_meta};
 ///
 /// The four ports a served app needs, as the transport/auth tests want them.
 type TestPorts = (
-    Arc<dyn Memory>,
+    jojobot_domain::log::claims::Reads,
+    jojobot_domain::log::claims::Writes,
     Arc<dyn Search>,
     Arc<dyn Mailboxes>,
     Arc<dyn Sessions>,
     Arc<dyn jojobot_domain::teaching::Teachings>,
 );
 
-fn test_ports() -> TestPorts {
-    let store: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
-    let indexed = Arc::new(IndexedMemory::new(store).expect("the search index opens"));
-    let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
+async fn test_ports() -> TestPorts {
+    let mailboxes: Arc<dyn Mailboxes> =
+        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
+    let sessions: Arc<dyn Sessions> =
+        Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
+    let stack = support::log_stack::LogStack::boot(
+        jojobot_domain::clock::Clock::default(),
+        &sessions,
+        &mailboxes,
+    )
+    .await;
     (
-        indexed.memory(),
-        search,
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
+        stack.harness.reads.clone(),
+        stack.harness.writes.clone(),
+        stack.search.clone(),
+        mailboxes,
+        sessions,
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
     )
 }
 
 /// Bind an ephemeral port, build the app from `make_state`, and serve it on a
 /// background task. Returns the bound address and a token that stops the server.
-async fn spawn_server(
-    make_state: impl FnOnce(SocketAddr) -> AppState,
+async fn spawn_server<Fut: std::future::Future<Output = AppState>>(
+    make_state: impl FnOnce(SocketAddr) -> Fut,
 ) -> (SocketAddr, CancellationToken) {
     spawn_server_with(make_state, build_app).await
 }
 
 /// [`spawn_server`] on a server that ends every listen after `budget`.
-async fn spawn_server_listening(
-    make_state: impl FnOnce(SocketAddr) -> AppState,
+async fn spawn_server_listening<Fut: std::future::Future<Output = AppState>>(
+    make_state: impl FnOnce(SocketAddr) -> Fut,
     budget: std::time::Duration,
 ) -> (SocketAddr, CancellationToken) {
     spawn_server_with(make_state, move |state, ct| {
@@ -73,13 +79,13 @@ async fn spawn_server_listening(
     .await
 }
 
-async fn spawn_server_with(
-    make_state: impl FnOnce(SocketAddr) -> AppState,
+async fn spawn_server_with<Fut: std::future::Future<Output = AppState>>(
+    make_state: impl FnOnce(SocketAddr) -> Fut,
     build: impl FnOnce(AppState, CancellationToken) -> axum::Router,
 ) -> (SocketAddr, CancellationToken) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let state = make_state(addr);
+    let state = make_state(addr).await;
     // **Every served jojobot arrives with its default identity**, exactly as
     // the composition root does it — before anything can connect. A memory
     // write needs an identity now, so a server without one could not be
@@ -102,8 +108,8 @@ async fn spawn_server_with(
     (addr, ct)
 }
 
-fn no_auth_state(addr: SocketAddr) -> AppState {
-    let (memory, search, mailboxes, sessions, teachings) = test_ports();
+async fn no_auth_state(addr: SocketAddr) -> AppState {
+    let (reads, writes, search, mailboxes, sessions, teachings) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -111,8 +117,8 @@ fn no_auth_state(addr: SocketAddr) -> AppState {
         issuer: None,
         validator: None,
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
-        reads: jojobot_domain::memory::testing::reads_of(memory.as_ref()),
-        writes: jojobot_domain::log::claims::Writes::over(memory),
+        reads,
+        writes,
         search,
         mailboxes,
         sessions,
@@ -128,8 +134,8 @@ fn no_auth_state(addr: SocketAddr) -> AppState {
 /// Auth-enabled state whose validator holds no keys — enough to prove the guard
 /// mounts and rejects unauthenticated requests. Token *acceptance* is covered by
 /// the unit golden tests in `auth.rs`.
-fn auth_state(addr: SocketAddr) -> AppState {
-    let (memory, search, mailboxes, sessions, teachings) = test_ports();
+async fn auth_state(addr: SocketAddr) -> AppState {
+    let (reads, writes, search, mailboxes, sessions, teachings) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -141,8 +147,8 @@ fn auth_state(addr: SocketAddr) -> AppState {
             HashMap::new(),
         ))),
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
-        reads: jojobot_domain::memory::testing::reads_of(memory.as_ref()),
-        writes: jojobot_domain::log::claims::Writes::over(memory),
+        reads,
+        writes,
         search,
         mailboxes,
         sessions,
@@ -268,28 +274,32 @@ async fn an_unmounted_path_is_not_found_rather_than_unauthorized() {
 /// Build auth-enabled state around a validator that already carries a subject
 /// allowlist. Consumes the validator (it is not `Clone`), so each test builds
 /// its own.
-fn allowlist_state(validator: Validator) -> impl FnOnce(SocketAddr) -> AppState {
+fn allowlist_state(
+    validator: Validator,
+) -> impl FnOnce(SocketAddr) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppState>>> {
     move |addr| {
-        let (memory, search, mailboxes, sessions, teachings) = test_ports();
-        AppState {
-            apps: Default::default(),
-            metrics: None,
-            resource: format!("http://{addr}/mcp"),
-            issuer: Some(support::ISS.to_string()),
-            validator: Some(Arc::new(validator)),
-            metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
-            reads: jojobot_domain::memory::testing::reads_of(memory.as_ref()),
-            writes: jojobot_domain::log::claims::Writes::over(memory),
-            search,
-            mailboxes,
-            sessions,
-            teachings,
-            requests: None,
-            registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
-            ui: None,
-            clock: jojobot_domain::clock::Clock::default(),
-            quiet_after: None,
-        }
+        Box::pin(async move {
+            let (reads, writes, search, mailboxes, sessions, teachings) = test_ports().await;
+            AppState {
+                apps: Default::default(),
+                metrics: None,
+                resource: format!("http://{addr}/mcp"),
+                issuer: Some(support::ISS.to_string()),
+                validator: Some(Arc::new(validator)),
+                metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
+                reads,
+                writes,
+                search,
+                mailboxes,
+                sessions,
+                teachings,
+                requests: None,
+                registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
+                ui: None,
+                clock: jojobot_domain::clock::Clock::default(),
+                quiet_after: None,
+            }
+        })
     }
 }
 
@@ -360,8 +370,8 @@ async fn mcp_is_open_when_auth_disabled() {
 
 /// Auth-off state whose resource is a *public* URL, so the transport's Host
 /// allowlist must accept that hostname rather than only loopback.
-fn public_no_auth_state(_addr: SocketAddr) -> AppState {
-    let (memory, search, mailboxes, sessions, teachings) = test_ports();
+async fn public_no_auth_state(_addr: SocketAddr) -> AppState {
+    let (reads, writes, search, mailboxes, sessions, teachings) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -369,8 +379,8 @@ fn public_no_auth_state(_addr: SocketAddr) -> AppState {
         issuer: None,
         validator: None,
         metadata_url: "https://jojobot.example/.well-known/oauth-protected-resource".to_string(),
-        reads: jojobot_domain::memory::testing::reads_of(memory.as_ref()),
-        writes: jojobot_domain::log::claims::Writes::over(memory),
+        reads,
+        writes,
         search,
         mailboxes,
         sessions,
@@ -435,11 +445,9 @@ async fn mcp_accepts_public_host_but_still_guards_dns_rebinding() {
 /// does, not because the assertion below wants it. The half-wired shape
 /// is a legitimate scenario and it is `no_auth_state`'s, where losing
 /// writes is the correct behaviour rather than a gap.
-fn searchable_state(addr: SocketAddr) -> AppState {
-    let indexed = Arc::new(
-        IndexedMemory::new(Arc::new(InMemoryMemory::booted())).expect("the search index opens"),
-    );
-    support::app_state::app_state(addr, &indexed)
+async fn searchable_state(addr: SocketAddr) -> AppState {
+    let (reads, writes, search, mailboxes, sessions, _) = test_ports().await;
+    support::app_state::app_state(addr, reads, writes, search, mailboxes, sessions)
 }
 
 /// **The front door, over the wire.** A fact captured through the `capture` tool
@@ -1685,8 +1693,8 @@ async fn a_closed_connection_leaves_only_the_request_logs_error_in_the_process_l
         stalled: std::sync::atomic::AtomicBool::new(false),
     });
     let held = teachings.clone();
-    let (addr, ct) = spawn_server(move |addr| {
-        let mut state = searchable_state(addr);
+    let (addr, ct) = spawn_server(move |addr| async move {
+        let mut state = searchable_state(addr).await;
         state.teachings = held;
         state
     })
@@ -1836,7 +1844,8 @@ async fn a_post_with_no_bearer_is_refused_logged_and_never_read_and_an_admitted_
     let (log, _guard) = capture_process_log();
     let idp = support::TestIdp::new();
     let token = idp.token("sub-allowed");
-    let state = allowlist_state(idp.validator(&["sub-allowed"]))("127.0.0.1:0".parse().unwrap());
+    let state =
+        allowlist_state(idp.validator(&["sub-allowed"]))("127.0.0.1:0".parse().unwrap()).await;
     let app = build_app(state, CancellationToken::new());
 
     // ── no bearer ───────────────────────────────────────────────────────────

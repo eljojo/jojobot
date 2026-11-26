@@ -20,9 +20,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use jojobot::build_app;
-use jojobot_adapters::search::IndexedMemory;
-use jojobot_domain::memory::testing::InMemoryMemory;
 use tokio_util::sync::CancellationToken;
+
+#[path = "support/log_stack.rs"]
+mod log_stack;
 
 #[path = "support/app_state.rs"]
 mod app_state;
@@ -35,9 +36,24 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
     // write that parses a handle, so it needs the set — the state this case is
     // about is a process that LOST the set, not one that never had it while
     // its store was being filled.
-    let store = Arc::new(InMemoryMemory::booted());
-    let indexed = Arc::new(IndexedMemory::new(store.clone()).expect("the search index opens"));
-    let state = app_state::app_state(addr, &indexed);
+    let mailboxes: Arc<dyn jojobot_domain::mailbox::Mailboxes> =
+        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
+    let sessions: Arc<dyn jojobot_domain::session::Sessions> =
+        Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
+    let stack = log_stack::LogStack::boot(
+        jojobot_domain::clock::Clock::default(),
+        &sessions,
+        &mailboxes,
+    )
+    .await;
+    let state = app_state::app_state(
+        addr,
+        stack.harness.reads.clone(),
+        stack.harness.writes.clone(),
+        stack.search.clone(),
+        mailboxes,
+        sessions,
+    );
     // **A store with its records, and a process that loses the set.** That is the
     // state `main` tolerates and logs: the kinds could not be reached, and it serves
     // anyway rather than refusing to start. The identity is seeded while the set is
@@ -56,7 +72,7 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
             .unwrap();
     });
 
-    let listed = verbs_that_name_a_kind(addr, &store).await;
+    let listed = verbs_that_name_a_kind(addr, &stack.harness).await;
     // **The store's own set is what refuses.** A value type that names a kind
     // (`reference:place`) parses against the kinds this process has seen declared,
     // which a store losing its set does not change, so only the verb that asks the
@@ -123,7 +139,10 @@ async fn ask(http: &reqwest::Client, url: &str, session: &Option<String>, body: 
 /// makes and it needs no session of its own: a write is refused for having no
 /// `sid` before it ever reaches a kind, so the door is where an unseeded
 /// process actually meets a caller.
-async fn verbs_that_name_a_kind(addr: SocketAddr, store: &InMemoryMemory) -> String {
+async fn verbs_that_name_a_kind(
+    addr: SocketAddr,
+    harness: &jojobot_adapters::testing::log_harness::LogHarness,
+) -> String {
     let http = reqwest::Client::new();
     let url = format!("http://{addr}/mcp");
     let opened = http
@@ -159,7 +178,7 @@ async fn verbs_that_name_a_kind(addr: SocketAddr, store: &InMemoryMemory) -> Str
         .to_string();
 
     // The store's kinds are lost after the door has opened a session.
-    store.set_kinds(Vec::new());
+    harness.declare_only_these_kinds(&[]).await;
     ask(
         &http,
         &url,

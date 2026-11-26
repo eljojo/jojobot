@@ -16,9 +16,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use jojobot::build_app;
-use jojobot_adapters::search::IndexedMemory;
-use jojobot_domain::memory::testing::InMemoryMemory;
 use tokio_util::sync::CancellationToken;
+
+#[path = "support/log_stack.rs"]
+mod log_stack;
 
 #[path = "support/app_state.rs"]
 mod app_state;
@@ -32,9 +33,24 @@ async fn the_never_loaded_refusal_does_not_send_the_caller_back_into_the_same_ca
     // exists to find missing. Seeding an identity is a write that parses a
     // handle, so the store is booted for it — and the set is emptied before
     // the call under test, which is the state this case is about.
-    let store = Arc::new(InMemoryMemory::booted());
-    let indexed = Arc::new(IndexedMemory::new(store.clone()).expect("the search index opens"));
-    let state = app_state::app_state(addr, &indexed);
+    let mailboxes: Arc<dyn jojobot_domain::mailbox::Mailboxes> =
+        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
+    let sessions: Arc<dyn jojobot_domain::session::Sessions> =
+        Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
+    let stack = log_stack::LogStack::boot(
+        jojobot_domain::clock::Clock::default(),
+        &sessions,
+        &mailboxes,
+    )
+    .await;
+    let state = app_state::app_state(
+        addr,
+        stack.harness.reads.clone(),
+        stack.harness.writes.clone(),
+        stack.search.clone(),
+        mailboxes,
+        sessions,
+    );
     // The store is fine and the set is not loaded — what `main` tolerates when
     // the store was unreachable at startup, and serves anyway.
     jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads, &state.mailboxes).await;
@@ -55,31 +71,27 @@ async fn the_never_loaded_refusal_does_not_send_the_caller_back_into_the_same_ca
     let sid = boot(&http, &url, &session).await;
 
     // **The store's own set is emptied**, which is what admission asks.
-    let declared: Vec<(String, jojobot_domain::memory::types::Origin)> =
-        jojobot_domain::memory::kinds::all()
-            .into_iter()
-            .map(|token| (token, jojobot_domain::memory::types::Origin::Shipped))
-            .collect();
-    store.set_kinds(Vec::new());
+    let declared: Vec<&str> = jojobot_domain::memory::kinds::SHIPPED.to_vec();
+    stack.harness.declare_only_these_kinds(&[]).await;
     let never_loaded = advice(&ask(&http, &url, &session, &capture(&sid, "a claim")).await);
     // **A claim whose name is well spelled, on a set that holds every kind but
     // `role`.** The store refuses the role handle for its kind, and no spelling of
     // the name mends that.
-    let without_role: Vec<_> = declared
+    let without_role: Vec<&str> = declared
         .iter()
-        .filter(|(name, _)| name != "role")
-        .cloned()
+        .copied()
+        .filter(|name| *name != "role")
         .collect();
-    store.set_kinds(without_role);
+    stack.harness.declare_only_these_kinds(&without_role).await;
     let unheld_claim = claim_outcome(&ask(&http, &url, &session, &claim(&sid, "reader")).await);
-    store.set_kinds(Vec::new());
+    stack.harness.declare_only_these_kinds(&[]).await;
 
     // **The control, taken from the same verb on the same server.** With the
     // set loaded, the same call carrying an empty claim is refused for a
     // mistake the caller really can fix, and that answer NAMES THE VERB
     // because it is telling the caller to send it again. Without this half,
     // the assertion below passes on a build where no answer ever names a verb.
-    store.set_kinds(declared.clone());
+    stack.harness.declare_only_these_kinds(&declared).await;
     let ordinary = advice(&ask(&http, &url, &session, &capture(&sid, "   ")).await);
     // **The control of the claim: a name that is the fault.** With the set loaded, a
     // name that builds no role handle is refused for the caller to change.
