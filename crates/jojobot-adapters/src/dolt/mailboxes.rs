@@ -2472,7 +2472,6 @@ mod tests {
         migrate::run(&pool).await.expect("the schema");
 
         let begun = crate::testing::TestStore::open(&pool).await;
-        let direct = (*begun.store).clone();
         let memory = begun.into_folded();
         let writer = memory.writer();
         let writes = jojobot_domain::log::claims::Writes::over_log(
@@ -2546,12 +2545,22 @@ mod tests {
             .expect("rename_entity should succeed")
             .written()
             .expect("the guard must not block the second rename");
+        // **The stale row is planted as the old receiver left it**: a rename through the log
+        // reaches the row's column on its own, so the handle the sender wrote before any move
+        // is written back directly, as a row written before resolution existed holds it.
+        sqlx::query("UPDATE message SET sender = ? WHERE id = ?")
+            .bind("bot:contract-migrate-sender-column-gamma")
+            .bind(posted.id.as_str())
+            .execute(&pool)
+            .await
+            .expect("the stale row is planted");
 
-        let known = direct
+        let reads = memory.reads();
+        let known = reads
             .list_entities(None)
             .await
             .expect("list_entities should succeed");
-        let former = direct
+        let former = reads
             .former_handles()
             .await
             .expect("former_handles should succeed");
