@@ -1005,10 +1005,149 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
     migrate::run(&pool).await.expect("the schema");
     let memory = crate::testing::TestStore::open(&pool).await.into_folded();
 
-    jojobot_domain::memory::testing::contract::a_nested_merge_keeps_a_foreign_thoughts_author_when_the_cap_is_judged(
-        &memory,
+    use jojobot_domain::memory::{Edge, EdgeShape, MemoryError, THOUGHT_BODY_CAP};
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        memory.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(memory.writer().serial());
+    async fn add(
+        store: &jojobot_domain::log::claims::Writes,
+        new: NewEntity,
+    ) -> jojobot_domain::memory::Entity {
+        let id = new.id.clone();
+        let first = store
+            .add_entity(new.clone())
+            .await
+            .expect("add_entity should succeed");
+        let written = match first {
+            jojobot_domain::memory::Guarded::Blocked {
+                attempted,
+                candidates,
+            } if candidates
+                .iter()
+                .all(|m| m.reason == jojobot_domain::memory::guard::MatchReason::SharedWord) =>
+            {
+                store
+                    .add_entity(NewEntity {
+                        override_token: Some(jojobot_domain::memory::guard::override_token(
+                            &attempted,
+                            &candidates,
+                        )),
+                        override_reason: Some("a fixture of the same family".into()),
+                        ..new
+                    })
+                    .await
+                    .expect("add_entity should succeed")
+                    .written()
+            }
+            other => other.written(),
+        };
+        written.unwrap_or_else(|| panic!("the guard must not block {id}"))
+    }
+
+    fn state(mut fact: NewFact) -> NewFact {
+        fact.sets = fact.fields.keys().cloned().collect();
+        fact
+    }
+    async fn capture(
+        writes: &jojobot_domain::log::claims::Writes,
+        fact: NewFact,
+    ) -> jojobot_domain::memory::Fact {
+        writes
+            .capture(fact)
+            .await
+            .expect("capture should succeed")
+            .written()
+            .expect("the guard must not block the fixture")
+    }
+    let author = EntityId("bot:contract-nested-author".into());
+    let middle = EntityId("bot:contract-nested-middle".into());
+    let direct = EntityId("bot:contract-nested-direct".into());
+    let survivor = EntityId("bot:contract-nested-survivor".into());
+    let object = EntityId("thing:contract-nested-object".into());
+    let own = EntityId("thing:contract-nested-own".into());
+    for id in [&author, &middle, &direct, &survivor, &object, &own] {
+        add(
+            &writes,
+            NewEntity::new(id.clone(), id.slug(), "contract-fixture"),
+        )
+        .await;
+    }
+    capture(
+        &writes,
+        state(NewFact {
+            fields: [(THOUGHT_BODY_CAP.to_string(), "5".to_string())]
+                .into_iter()
+                .collect(),
+            ..NewFact::about(survivor.clone(), "cap is five", date(2026, 10, 10))
+        }),
     )
     .await;
+    let thought = |home: &EntityId, writer: &EntityId| NewFact {
+        edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
+        written_by_bot: Some(writer.clone()),
+        ..NewFact::about(home.clone(), "abcdefgh", date(2026, 10, 10))
+    };
+    capture(&writes, thought(&author, &author)).await;
+    capture(&writes, thought(&direct, &direct)).await;
+    capture(&writes, thought(&own, &survivor)).await;
+
+    // The pair: a foreign thought of eight characters lands directly, and lands
+    // after it was merged into a second thing first.
+    writes
+        .merge(
+            &direct,
+            &survivor,
+            None,
+            date(2026, 10, 11),
+            &EntityId("bot:sigma".into()),
+            None,
+        )
+        .await
+        .expect("a foreign thought is ordinary on the survivor, whatever its length");
+    writes
+        .merge(
+            &author,
+            &middle,
+            None,
+            date(2026, 10, 12),
+            &EntityId("bot:sigma".into()),
+            None,
+        )
+        .await
+        .expect("the first merge lands");
+    writes
+        .merge(
+            &middle,
+            &survivor,
+            None,
+            date(2026, 10, 13),
+            &EntityId("bot:sigma".into()),
+            None,
+        )
+        .await
+        .expect("a foreign thought merged in earlier is still ordinary on the survivor");
+
+    // The control: a thought the survivor wrote itself is still judged by the cap.
+    let refused = writes
+        .merge(
+            &own,
+            &survivor,
+            None,
+            date(2026, 10, 14),
+            &EntityId("bot:sigma".into()),
+            None,
+        )
+        .await
+        .expect_err("a thought the survivor wrote is held to its cap");
+    assert!(
+        matches!(
+            refused,
+            MemoryError::MergeThoughtTooLong { len: 8, cap: 5, .. }
+        ),
+        "expected MergeThoughtTooLong, got {refused:?}"
+    );
 }
 
 /// **A bot folded into another reads as the survivor in a claim's history**,
