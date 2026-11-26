@@ -5,25 +5,22 @@
 //! orderings, and the order of an answer) to the store, which keeps its values by
 //! key. A routed answer reads only the page that fits under the answer ceiling.
 //! These cases hold both halves: every routed shape answers exactly as the read
-//! of everyone does, page after page, and the Memory-port calls a query makes
+//! of everyone does, page after page, and the reads of the State a query makes
 //! follow what it returns and not the size of the store.
 
 use std::sync::Arc;
 
-use jojobot_adapters::counted::Counted;
-use jojobot_adapters::fold::Folded;
-use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-use jojobot_domain::memory::mention::Mentioning;
-use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{EntityId, EntityKind, Memory, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{Value, json};
 
-use crate::harness::{TEST_SID, handler_indexed_over, json_of, seeded_registry};
+use crate::harness::{
+    Served, TEST_SID, handler_indexed_on, handler_indexed_reading, json_of, seeded_registry,
+};
 use crate::memory::testing::SpySearch;
 use crate::{Jojobot, memory::recall::RecallArgs};
 use jojobot_domain::memory::search::Coverage;
@@ -47,9 +44,9 @@ fn handle(kind: &str, n: u64) -> EntityId {
 /// Every thirteenth thing that is `now` is archived, and every eleventh that is
 /// `waiting` too, so a routed browse and the read of everyone have archived
 /// matches to count and shapes with none.
-async fn tracked(n: usize) -> Arc<InMemoryMemory> {
-    let store = Arc::new(InMemoryMemory::seeded());
-    let writes = jojobot_domain::log::claims::Writes::over(store.clone());
+async fn tracked(n: usize) -> Served {
+    let store = Served::plain();
+    let writes = store.writes.clone();
     writes
         .declare_type(
             DeclaredType::new(
@@ -256,9 +253,9 @@ fn shapes() -> Vec<(&'static str, Value)> {
 
 /// **The read of everyone**: the same store behind an index that has not read it,
 /// whose candidates are never believed, so every thing is read and asked.
-fn reference(store: Arc<InMemoryMemory>) -> Jojobot {
+fn reference(store: &Served) -> Jojobot {
     Jojobot::new(
-        crate::MemoryPorts::over(store),
+        store.ports(),
         Arc::new(SpySearch::over_memory(Coverage::Unread, Vec::new())),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -280,19 +277,14 @@ fn reference(store: Arc<InMemoryMemory>) -> Jojobot {
 async fn one_routed_shape_answers_as_the_read_of_everyone_does(index: usize) {
     let (name, shape) = shapes().swap_remove(index);
     let store = tracked(160).await;
-    let reference = reference(store.clone());
+    let reference = reference(&store);
     let selected_in_all = |answer: &Value, offset: u64| {
         offset
             + answer["count"].as_u64().unwrap_or(0)
             + answer["not_shown"]["count"].as_u64().unwrap_or(0)
     };
-    // **Two stacks answer: the index over the store, whose port answers by the
-    // full read, and the index over the fold, whose port answers from the values
-    // it keeps by key.** Both are held to the read of everyone.
-    for (stack, routed) in [
-        ("over the store", handler_indexed_over(store.clone())),
-        ("over the fold", folded_over(store.clone()).await),
-    ] {
+    // **The index over the State answers**, and is held to the read of everyone.
+    for (stack, routed) in [("over the State", handler_indexed_on(&store))] {
         let mut offset = 0;
         for page in 0..2 {
             let mut args = shape.clone();
@@ -376,7 +368,7 @@ fn every_routed_shape_has_a_test_of_its_own() {
 /// read of everyone decides where a page is cut, so it is asked alone.
 #[tokio::test]
 async fn some_routed_shape_is_cut_at_the_ceiling() {
-    let reference = reference(tracked(160).await);
+    let reference = reference(&tracked(160).await);
     let mut cut_somewhere = false;
     for (_, shape) in shapes() {
         let answer = asked(&reference, shape).await;
@@ -388,57 +380,22 @@ async fn some_routed_shape_is_cut_at_the_ceiling() {
     );
 }
 
-/// **The handler over the index over the mention layer over the fold over the
-/// store**, in the order the binary stacks them.
-async fn folded_over(store: Arc<InMemoryMemory>) -> Jojobot {
-    let below: Arc<dyn Memory> = store;
-    let folded = Arc::new(Folded::new(below));
-    folded.rebuild().await.expect("the fold loads");
-    let writer = folded.writer();
-    let mentioning = Arc::new(Mentioning::new(folded));
-    let indexed =
-        Arc::new(IndexedMemory::with_writer(mentioning, writer).expect("the index opens"));
-    let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
-    Jojobot::new(
-        crate::MemoryPorts::over(indexed.memory()),
-        search,
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(InMemorySessions::new()),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
-}
-
-/// **A stack that counts what the query layer asks the Memory port.** The store,
-/// the fold over it, a counter above the fold, the real index, and the handler.
-async fn counted_stack(n: usize) -> (Jojobot, Arc<Counted>) {
-    let store = tracked(n).await;
-    let below: Arc<dyn Memory> = store;
-    let folded = Arc::new(Folded::new(below));
-    folded.rebuild().await.expect("the fold loads");
-    let writer = folded.writer();
-    let above = Arc::new(Counted::new(folded));
-    let indexed =
-        Arc::new(IndexedMemory::with_writer(above.clone(), writer).expect("the index opens"));
-    let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
-    let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(indexed.memory()),
-        search,
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(InMemorySessions::new()),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    );
-    (jojobot, above)
-}
-
-/// **A routed query makes about as many port calls as it shows objects**, and the
+/// **A routed query makes about as many reads of the State as it shows objects**, and the
 /// number does not follow the size of the store or of the candidate set. Read
 /// twice: the first read of a fresh stack pays for the index and is not the cost
 /// of the query.
 #[tokio::test]
 async fn a_routed_query_reads_about_what_it_returns() {
-    let (jojobot, above) = counted_stack(400).await;
+    let world = tracked(400).await;
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = reads.clone();
+    let jojobot = handler_indexed_reading(
+        &world,
+        world.reads.clone().with_read_fault(move |_| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }),
+    );
     for (name, shape) in [
         ("an equality", json!({"where": "status = now"})),
         (
@@ -475,10 +432,10 @@ async fn a_routed_query_reads_about_what_it_returns() {
         ("a type", json!({"answers_type": "ticket"})),
     ] {
         asked(&jojobot, shape.clone()).await;
-        above.reset();
+        let before = reads.load(std::sync::atomic::Ordering::SeqCst);
         let answer = asked(&jojobot, shape).await;
         let shown = listed(&answer).len();
-        let calls = above.calls();
+        let calls = reads.load(std::sync::atomic::Ordering::SeqCst) - before;
         assert!(
             shown >= 20,
             "{name}: only {shown} shown, so the bound is loose"
@@ -487,8 +444,7 @@ async fn a_routed_query_reads_about_what_it_returns() {
         // nothing for the candidates behind it.
         assert!(
             calls <= 8 * shown + 80,
-            "{name}: {calls} port calls for {shown} objects shown: {:?}",
-            above.seen()
+            "{name}: {calls} reads for {shown} objects shown"
         );
     }
 }
@@ -501,11 +457,8 @@ async fn a_routed_query_reads_about_what_it_returns() {
 #[tokio::test]
 async fn a_leaf_the_store_answers_is_refused_when_no_declaration_licenses_it() {
     let store = tracked(40).await;
-    let reference = reference(store.clone());
-    for (name, routed) in [
-        ("over the store", handler_indexed_over(store.clone())),
-        ("over the fold", folded_over(store.clone()).await),
-    ] {
+    let reference = reference(&store);
+    for (name, routed) in [("over the State", handler_indexed_on(&store))] {
         for (leaf, shape) in [
             (
                 "a contains of a key that is no list",
@@ -524,69 +477,4 @@ async fn a_leaf_the_store_answers_is_refused_when_no_declaration_licenses_it() {
             assert_eq!(got["wrote"], false, "{name}, {leaf}: {got}");
         }
     }
-}
-
-/// **The two calls reach the fold through every layer the binary puts above it.**
-/// The store, the fold, a counter, the mention layer and the index, in that
-/// order: the counter sees one call and nothing the default bodies would make
-/// (a listing, a read of fields for every thing).
-#[tokio::test]
-async fn the_layers_above_the_fold_forward_the_two_calls() {
-    use jojobot_domain::memory::filter::{Direction, Test};
-    let store = tracked(40).await;
-    let below: Arc<dyn Memory> = store.clone();
-    let folded = Arc::new(Folded::new(below));
-    folded.rebuild().await.expect("the fold loads");
-    let writer = folded.writer();
-    let above = Arc::new(Counted::new(folded));
-    let mentioning = Arc::new(Mentioning::new(above.clone()));
-    let indexed = IndexedMemory::with_writer(mentioning, writer).expect("the index opens");
-
-    above.reset();
-    let kitchen = indexed
-        .keys_holding("tags", &Test::Contains("kitchen".into()), None)
-        .await
-        .expect("keys_holding answers");
-    let by_reading = jojobot_domain::memory::holders::holding_by_reading(
-        store.as_ref(),
-        "tags",
-        &Test::Contains("kitchen".into()),
-        None,
-    )
-    .await
-    .expect("the full read answers");
-    assert!(
-        !kitchen.is_empty() && kitchen.len() < 8,
-        "some of the 8 that hold the item are archived: {kitchen:?}"
-    );
-    assert_eq!(
-        kitchen, by_reading,
-        "the fold answers as the full read does"
-    );
-    assert_eq!(
-        above.seen(),
-        [("keys_holding", 1)].into(),
-        "{:?}",
-        above.seen()
-    );
-
-    above.reset();
-    let head = indexed
-        .ordered_first_k(
-            "due",
-            ValueType::Date,
-            Direction::Ascending,
-            Some(EntityKind::THING),
-            None,
-            5,
-        )
-        .await
-        .expect("ordered_first_k answers");
-    assert!(head.head.len() >= 5 && head.cut);
-    assert_eq!(
-        above.seen(),
-        [("ordered_first_k", 1)].into(),
-        "{:?}",
-        above.seen()
-    );
 }

@@ -960,6 +960,20 @@ pub(crate) fn handler_indexed_over(memory: Arc<InMemoryMemory>) -> Jojobot {
     handler_indexed_carrying(memory, jojobot_domain::attention::shipped())
 }
 
+/// [`handler_indexed_on`] reading through `reads`, a wrapped copy of the world's reads.
+pub(crate) fn handler_indexed_reading(
+    served: &Served,
+    reads: jojobot_domain::log::claims::Reads,
+) -> Jojobot {
+    indexed_over_reads(served, reads, jojobot_domain::attention::shipped())
+}
+
+/// **The indexed handler over a world a case holds**: the search port is the real index over the
+/// State of `served`, and a write through the world reaches it.
+pub(crate) fn handler_indexed_on(served: &Served) -> Jojobot {
+    indexed_over(served, jojobot_domain::attention::shipped())
+}
+
 /// [`handler_indexed_over`] over a world of its own, with the world beside it so a case can
 /// stage a state the verbs refuse to write.
 pub(crate) fn handler_indexed_staged() -> (Jojobot, Served) {
@@ -986,12 +1000,25 @@ fn indexed_over(
     served: &Served,
     carriers: Vec<Box<dyn jojobot_domain::attention::Carrier>>,
 ) -> Jojobot {
+    indexed_over_reads(served, served.reads.clone(), carriers)
+}
+
+/// [`indexed_over`], with the index and the handler reading the State through `reads`, so a
+/// case can wrap the reads and see every read the query layer makes.
+fn indexed_over_reads(
+    served: &Served,
+    reads: jojobot_domain::log::claims::Reads,
+    carriers: Vec<Box<dyn jojobot_domain::attention::Carrier>>,
+) -> Jojobot {
     use jojobot_adapters::search::{IndexedMemory, Retrieval};
-    let indexed: Arc<IndexedMemory> = Arc::new(on_a_runtime(served.harness.indexed()));
+    let indexed = Arc::new(
+        IndexedMemory::over_reads(reads.clone(), served.harness.writer()).expect("the index opens"),
+    );
+    on_a_runtime(indexed.rebuild()).expect("the index fills");
     let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
     Jojobot::carrying(
         crate::MemoryPorts {
-            reads: served.reads.clone(),
+            reads,
             writes: served.writes.clone(),
         },
         search,
