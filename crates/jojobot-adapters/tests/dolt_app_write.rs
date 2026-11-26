@@ -19,6 +19,29 @@ use jojobot_domain::app::{
 use jojobot_domain::memory::testing::contract as memory;
 use jojobot_domain::memory::{EntityId, EntityKind, Memory, NewEntity};
 
+#[derive(Clone)]
+struct Store {
+    _folded: Arc<Folded>,
+    writes: jojobot_domain::log::claims::Writes,
+    reads: jojobot_domain::log::claims::Reads,
+}
+
+impl Store {
+    fn of(folded: impl Into<Arc<Folded>>) -> Self {
+        let folded = folded.into();
+        let writer = folded.writer();
+        Self {
+            writes: jojobot_domain::log::claims::Writes::over_log(
+                writer.write_port(),
+                jojobot_domain::clock::Clock::Real,
+            )
+            .serialised_by(writer.serial()),
+            reads: folded.reads(),
+            _folded: folded,
+        }
+    }
+}
+
 /// **The app contract, through the fold.** An app write runs only as a job of
 /// the writer, which the fold owns: the attempt is decided from the ledger the
 /// writer opened, never from a plain store.
@@ -88,14 +111,23 @@ async fn an_attempt_sent_again_after_a_restart_writes_once() {
     jojobot_adapters::testing::TestStore::open(&pool).await;
     let thread = EntityId("thread:deploys-alpha".into());
     let first_receipt = {
-        let memory = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
+        let memory = Store::of(
+            jojobot_adapters::testing::TestStore::over(
+                &pool,
+                Arc::new(DoltMemory::open(pool.clone()).journaled()),
+            )
+            .await
+            .into_folded(),
+        );
         memory
+            .writes
             .add_entity(NewEntity::new(thread.clone(), "Deploys Alpha", "fixture"))
             .await
             .expect("add")
             .written()
             .expect("not blocked");
         let (entity, fact) = memory
+            .writes
             .record_app_event(event_for("restart-1"))
             .await
             .expect("answered")
@@ -105,8 +137,16 @@ async fn an_attempt_sent_again_after_a_restart_writes_once() {
     };
 
     // A new writer is a new process: it holds nothing and replays the log.
-    let memory = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::over(
+            &pool,
+            Arc::new(DoltMemory::open(pool.clone()).journaled()),
+        )
+        .await
+        .into_folded(),
+    );
     let again = memory
+        .writes
         .record_app_event(event_for("restart-1"))
         .await
         .expect("answered");
@@ -115,12 +155,14 @@ async fn an_attempt_sent_again_after_a_restart_writes_once() {
     };
     assert_eq!((receipt.handle, receipt.address), first_receipt);
     let events = memory
+        .reads
         .list_entities(Some(EntityKind::EVENT))
         .await
         .expect("lists");
     assert_eq!(events.len(), 1, "the repeat wrote no second event");
 
     memory
+        .writes
         .record_app_event(event_for("restart-2"))
         .await
         .expect("answered")
@@ -128,6 +170,7 @@ async fn an_attempt_sent_again_after_a_restart_writes_once() {
         .expect("a new attempt lands through the new writer");
     assert_eq!(
         memory
+            .reads
             .list_entities(Some(EntityKind::EVENT))
             .await
             .expect("lists")
@@ -147,11 +190,17 @@ async fn calls_racing_on_one_attempt_land_one_event() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     jojobot_adapters::testing::TestStore::open(&pool).await;
-    let memory = Arc::new(Folded::new(Arc::new(
-        DoltMemory::open(pool.clone()).journaled(),
-    )));
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::over(
+            &pool,
+            Arc::new(DoltMemory::open(pool.clone()).journaled()),
+        )
+        .await
+        .into_folded(),
+    );
     let thread = EntityId("thread:deploys-alpha".into());
     memory
+        .writes
         .add_entity(NewEntity::new(thread.clone(), "Deploys Alpha", "fixture"))
         .await
         .expect("add")
@@ -162,9 +211,9 @@ async fn calls_racing_on_one_attempt_land_one_event() {
     for round in 0..6 {
         let attempt = format!("race-{round}");
         let calls = (0..4).map(|_| {
-            let memory = Arc::clone(&memory);
+            let memory = memory.clone();
             let event = event_for(&attempt);
-            tokio::spawn(async move { memory.record_app_event(event).await })
+            tokio::spawn(async move { memory.writes.record_app_event(event).await })
         });
         let mut landed = 0;
         let mut receipts = Vec::new();
@@ -189,6 +238,7 @@ async fn calls_racing_on_one_attempt_land_one_event() {
             "round {round}: every call got the one receipt: {receipts:?}"
         );
         let events = memory
+            .reads
             .list_entities(Some(EntityKind::EVENT))
             .await
             .expect("lists");
@@ -322,10 +372,13 @@ async fn an_app_events_first_claim_may_name_the_event_it_creates() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     memory
+        .writes
         .add_entity(NewEntity::new(
             EntityId("thread:deploys-alpha".into()),
             "Deploys Alpha",
@@ -342,12 +395,13 @@ async fn an_app_events_first_claim_may_name_the_event_it_creates() {
     });
     event.first.refs = vec![event.entity.id.clone()];
     let (entity, fact) = memory
+        .writes
         .record_app_event(event)
         .await
         .expect("answered")
         .landed()
         .expect("a claim naming its own event lands");
-    let recalled = memory.recall(&entity.id).await.expect("recalls");
+    let recalled = memory.reads.recall(&entity.id).await.expect("recalls");
     let held = recalled
         .iter()
         .find(|held| held.id == fact.id)
