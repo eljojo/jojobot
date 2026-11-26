@@ -684,6 +684,65 @@ mod tests {
         );
     }
 
+    /// **A rename and a merge reach the next listing.** The listing, the rename history and
+    /// the merge events are read from the claims State over a log world: the renamed thing is
+    /// listed and its old handle is not, the merged thing is still listed and forwards to its
+    /// survivor, and the rename history names the old handle.
+    #[tokio::test]
+    async fn a_rename_and_a_merge_reach_the_next_listing_over_the_log() {
+        use jojobot_domain::memory::{Memory, NewEntity, Override};
+        let world = LogHarness::boot(&Provisions::default(), &[]).await;
+        let port = LogMemory::of(&world);
+        let person = |slug: &str| EntityId::person(format!("person:{slug}"));
+        let (alpha, homer, marge, lisa) = (
+            person("alpha"),
+            person("homer"),
+            person("marge"),
+            person("lisa"),
+        );
+        for id in [&alpha, &homer, &marge] {
+            port.add_entity(NewEntity::new(id.clone(), &id.0, "user-named"))
+                .await
+                .expect("add ok")
+                .written()
+                .expect("not blocked");
+        }
+        port.rename_entity(
+            &alpha,
+            &lisa,
+            None,
+            jiff::civil::date(2026, 9, 2),
+            Override::none(),
+            None,
+        )
+        .await
+        .expect("renamed")
+        .written()
+        .expect("not blocked");
+        port.merge(
+            &homer,
+            &marge,
+            Some("filed twice"),
+            jiff::civil::date(2026, 9, 3),
+            &EntityId("bot:sigma".into()),
+            None,
+        )
+        .await
+        .expect("merged");
+
+        let listed = port.list_entities(None).await.expect("lists");
+        let ids: Vec<&EntityId> = listed.iter().map(|row| &row.id).collect();
+        assert!(ids.contains(&&lisa), "the renamed thing is listed: {ids:?}");
+        assert!(!ids.contains(&&alpha), "the old handle is not: {ids:?}");
+        let folded_row = listed.iter().find(|row| row.id == homer).expect("kept");
+        assert_eq!(folded_row.merged_into.as_ref(), Some(&marge));
+        let former = port.former_handles().await.expect("history");
+        assert!(
+            former.iter().any(|f| f.former == alpha),
+            "the rename history names the old handle: {former:?}"
+        );
+    }
+
     /// An archive and the claim beside it use `update_fact_with_claim`, which the write handle
     /// still answers through a memory port the log-only handle does not hold (the cause that
     /// stops part 04).
