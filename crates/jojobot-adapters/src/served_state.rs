@@ -15,7 +15,6 @@ use jojobot_domain::log::claims::{ClaimsLender, LeaseGate, Reads};
 use jojobot_domain::memory::MemoryError;
 use jojobot_domain::session::LeaseRenewal;
 
-use crate::dolt::memory::DoltMemory;
 use crate::follower::{Follower, WriterState};
 use crate::writer::Writer;
 use crate::writer::publish::Change;
