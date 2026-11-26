@@ -9,7 +9,7 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt::sessions::DoltSessions;
 use jojobot_adapters::testing::{booted, shared_database};
-use jojobot_domain::memory::{Edge, EdgeShape, EntityId, Memory, NewEntity, NewFact};
+use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact};
 use jojobot_domain::session::testing::contract as sessions;
 use jojobot_domain::session::{NewSession, Sessions, Sid};
 
@@ -35,9 +35,15 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+    let folded = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
+    let writer = folded.writer();
+    let memory = jojobot_domain::log::claims::Writes::over_log(
+        writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
     let sessions = DoltSessions::open(pool.clone());
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
