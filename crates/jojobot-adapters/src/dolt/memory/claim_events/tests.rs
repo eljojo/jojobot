@@ -382,6 +382,10 @@ async fn agrees(
             state.backing(&key, &declared),
         )
     });
+    let served = memory.reads.field_ages(thing).await.expect("the served ages");
+    assert_eq!(ages, served.keys, "the moment each key's value was taken in");
+    assert_eq!(backing, memory.reads.backing(thing).await.expect("the served backing"),
+        "who backs each key");
     // **The State is the only holder**: the store writes no row of a claim, so no
     // second answer is asked. A key the State holds has an age and a backing.
     for key in held.keys() {
@@ -399,7 +403,7 @@ async fn agrees(
 /// move on, and a write made after the merge, to a claim of either side, lands
 /// where the survivor serves it. The claim the merge moved wears its new id.
 #[tokio::test]
-async fn a_merge_and_the_writes_after_it_are_held_by_the_state() {
+async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_holds_them() {
     let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-merge").await;
     let homer = EntityId("person:homer".into());
     let marge = EntityId("person:marge".into());
@@ -1015,7 +1019,7 @@ async fn the_events_of_an_entity_write_carry_the_decisions_moment_and_not_the_ve
 /// that holds the key it takes the key off the thing, and the older claim's value
 /// does not return. The State is the only holder of the values, ages and backing.
 #[tokio::test]
-async fn a_clear_is_held_by_the_state() {
+async fn a_clear_is_held_by_the_state_as_the_store_holds_it() {
     let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-clear").await;
     let homer = EntityId("person:homer".into());
 
