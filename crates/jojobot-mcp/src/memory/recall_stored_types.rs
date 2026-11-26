@@ -4,18 +4,13 @@
 
 use crate::harness::*;
 use crate::memory::testing::*;
-use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::memory::types::{DESCRIBING_KEYS, DeclaredType, Field, Fold, ValueType};
 use rmcp::handler::server::wrapper::Parameters;
 use serde_json::json;
 use std::sync::Arc;
 
 use super::RecallArgs;
-use crate::Jojobot;
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::memory::search::Hit;
-use jojobot_domain::session::testing::InMemorySessions;
-use jojobot_domain::teaching::testing::InMemoryTeachings;
 
 /// A pantry as an older build kept it: the describing `key` with a fold of its
 /// own, and `donuts`.
@@ -41,8 +36,7 @@ fn recall_args(value: serde_json::Value) -> RecallArgs {
 #[tokio::test]
 async fn a_stored_type_with_a_describing_key_answers_recall_by_type() {
     for key in DESCRIBING_KEYS {
-        let memory = Arc::new(InMemoryMemory::booted());
-        let jojobot = handler_over(memory.clone());
+        let (jojobot, world) = handler_staged();
         ensure(&jojobot, "thing:tau").await;
         jojobot
             .capture(Parameters(crate::memory::CaptureArgs {
@@ -55,7 +49,8 @@ async fn a_stored_type_with_a_describing_key_answers_recall_by_type() {
             }))
             .await
             .expect("capture ok");
-        let tau = jojobot_domain::memory::testing::reads_of(&*memory)
+        let tau = world
+            .reads
             .list_entities(None)
             .await
             .expect("list ok")
@@ -64,21 +59,17 @@ async fn a_stored_type_with_a_describing_key_answers_recall_by_type() {
             .expect("tau was captured");
         // A type-only question is routed to the search port, so the port answers
         // with the thing it would find.
-        let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(memory.clone()),
+        let jojobot = handler_on_searching(
+            &world,
             Arc::new(SpySearch::answering(vec![Hit::Entity {
                 entity: tau,
                 doc_id: "doc-tau".into(),
                 edges: vec![],
                 answers: None,
             }])),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
-            Arc::new(InMemorySessions::new()),
-            Arc::new(InMemoryTeachings::new()),
-            seeded_registry(),
         );
-        memory.stored_type_past_the_guard(stored_pantry(key));
-        memory.stored_type_past_the_guard(DeclaredType::new(
+        world.stored_type_past_the_guard(stored_pantry(key));
+        world.stored_type_past_the_guard(DeclaredType::new(
             "legacy-clean",
             vec![Field::new("donuts", ValueType::Number)],
         ));

@@ -208,6 +208,22 @@ impl Served {
         }
     }
 
+    /// **A type held as an older build kept it**, which no verb can declare now: the
+    /// declaration enters the log as the event a declaration is, without the guard of the verb.
+    /// **It is for standing up damage, never for convenience.**
+    pub(crate) fn stored_type_past_the_guard(
+        &self,
+        declared: jojobot_domain::memory::types::DeclaredType,
+    ) {
+        let events = jojobot_domain::log::claims::type_change::type_declaration_events(
+            None,
+            &declared.normalized(),
+            jiff::Timestamp::now(),
+            None,
+        );
+        on_a_runtime(self.harness.submit_events(events));
+    }
+
     /// **The run each declaration of the type `name` was written under**, oldest first, as the
     /// event envelopes of the log say: `None` for a declaration with no run behind it. A
     /// declaration the State already held appends nothing, so it is not listed twice.
@@ -615,6 +631,21 @@ pub(crate) fn handler_on(served: &Served) -> Jojobot {
     Jojobot::new(
         crate::MemoryPorts::over(Arc::new(plain_store())),
         Arc::new(SpySearch::default()),
+        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        Arc::new(InMemorySessions::new()),
+        Arc::new(InMemoryTeachings::new()),
+        seeded_registry(),
+    )
+    .with_reads(served.reads.clone())
+    .with_writes(served.writes.clone())
+}
+
+/// [`handler_on`] with the search port a case gives it, so a type-only question is answered
+/// by the port with the hits the case chose.
+pub(crate) fn handler_on_searching(served: &Served, search: Arc<SpySearch>) -> Jojobot {
+    Jojobot::new(
+        crate::MemoryPorts::over(Arc::new(plain_store())),
+        search,
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
