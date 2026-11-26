@@ -365,7 +365,7 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
     ));
     mail_index.subscribe();
     let nudge = crate::nudge::NudgeOnPost::subscribe(&first, mail.clone(), Arc::new(Quiet));
-    indexed
+    jojobot_domain::log::claims::Writes::over_log(first.write_port(), jojobot_domain::clock::Clock::Real).serialised_by(first.serial())
         .add_entity(NewEntity::new(id.clone(), "alpha", "fence"))
         .await
         .expect("entity")
@@ -380,11 +380,11 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
 
     let second = crate::writer::Writer::default();
     crate::testing::open_seam(&second, &pool).await;
-    let fresh = Folded::new(native.clone()).with_writer(second);
+    let fresh = Folded::new(native.clone()).with_writer(second.clone());
     fresh.rebuild().await.expect("published rail");
     let mut taken = false;
     for _ in 0..20 {
-        let landed = fresh
+        let landed = jojobot_domain::log::claims::Writes::over_log(second.write_port(), jojobot_domain::clock::Clock::Real).serialised_by(second.serial())
             .capture(state(NewFact::about(id.clone(), "alpha, again", date)))
             .await
             .map(|guarded| guarded.written().is_some());
