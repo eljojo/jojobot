@@ -345,12 +345,17 @@ impl FullTextIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jojobot_domain::memory::Boot;
     use jojobot_domain::memory::types::{Field as Key, ValueType};
-    use jojobot_domain::memory::{Boot, testing::InMemoryMemory};
 
-    #[test]
-    fn strict_type_count_checks_every_key_present_candidate() {
-        let _booted = InMemoryMemory::booted();
+    #[tokio::test]
+    async fn strict_type_count_checks_every_key_present_candidate() {
+        // The kinds this process parses handles against arrive as a boot delivers them.
+        let _booted = crate::testing::log_harness::LogHarness::boot(
+            &jojobot_domain::memory::owned::Provisions::default(),
+            &jojobot_domain::memory::kinds::shipped_declarations(),
+        )
+        .await;
         let handles: std::collections::BTreeSet<_> = jojobot_roster::ORDINARY
             .iter()
             .copied()

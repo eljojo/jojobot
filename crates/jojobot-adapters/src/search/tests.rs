@@ -252,7 +252,7 @@ async fn the_fakes_write_summary_moves_under_every_write_and_holds_under_reads()
 /// index is read.
 pub(super) struct LogIndexWorld {
     pub harness: crate::testing::log_harness::LogHarness,
-    _indexed: Arc<IndexedMemory>,
+    pub indexed: Arc<IndexedMemory>,
 }
 
 /// **An index the writer's delivery has updated is current, so a search with nothing
@@ -295,14 +295,7 @@ async fn an_index_over_the_log_in_front_of(
     };
     let retrieval = Retrieval::new(indexed.index(), halves);
     let port = crate::testing::log_memory::LogMemory::of(&harness);
-    (
-        LogIndexWorld {
-            harness,
-            _indexed: indexed,
-        },
-        port,
-        retrieval,
-    )
+    (LogIndexWorld { harness, indexed }, port, retrieval)
 }
 
 fn a_hit_names(hits: &[Hit], who: &EntityId) -> bool {
@@ -1453,6 +1446,82 @@ async fn a_rename_reaches_a_hit_whose_own_doc_was_never_reindexed() {
     );
 }
 
+/// **The same rule over a log world.** A rename changes every hit that names the entity, not
+/// only the hits whose own doc was re-indexed since: a fact homed on another page is not read
+/// again by the rename, so a name stored at ingest would go on answering with the old one.
+#[tokio::test]
+async fn a_rename_reaches_a_hit_whose_own_doc_was_never_reindexed_over_the_log() {
+    let renamed = entity("person:milhouse", "Milhouse Van Houten");
+    let guest = Fact {
+        subject: renamed.id.clone(),
+        ..fact(
+            "person:alpha",
+            "f1",
+            "brought the sourdough",
+            date(2026, 1, 1),
+        )
+    };
+    let (world, port, retrieval) = an_index_over_the_log().await;
+    port.add_entity(NewEntity::new(
+        renamed.id.clone(),
+        "Milhouse Van Houten",
+        "user-named",
+    ))
+    .await
+    .expect("adds")
+    .written()
+    .expect("lands");
+    // A page the State holds nothing for, whose row is about someone else: the shape a hand
+    // edit leaves, which no write makes.
+    world
+        .indexed
+        .index()
+        .ingest_doc(
+            &scan(
+                "doc-alpha",
+                Some(entity("person:alpha", "Alpha")),
+                "",
+                vec![guest],
+            ),
+            &Default::default(),
+        )
+        .expect("the page is indexed");
+
+    // Asked for by the fact's own content: a row about someone else, sitting on this page, is
+    // not indexed under their labels.
+    async fn named(retrieval: &Retrieval, who: &EntityId) -> Option<String> {
+        retrieval
+            .search(&SearchQuery::text("sourdough"))
+            .await
+            .expect("search ok")
+            .iter()
+            .find_map(|h| match h {
+                Hit::Fact { subject, .. } if &subject.id == who => subject.name.clone(),
+                _ => None,
+            })
+    }
+    assert_eq!(
+        named(&retrieval, &renamed.id).await.as_deref(),
+        Some("Milhouse Van Houten")
+    );
+    port.update_entity(
+        &renamed.id,
+        EntityPatch {
+            name: Some("Thrillhouse".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("rename ok")
+    .written()
+    .expect("not blocked");
+    assert_eq!(
+        named(&retrieval, &renamed.id).await.as_deref(),
+        Some("Thrillhouse"),
+        "the row on the OTHER doc still names them, and must name them correctly"
+    );
+}
+
 /// A `kind:slug` handle is an ordinary query, not query syntax. tantivy's own
 /// parser reads `person:` as a field name and errors — which would make the
 /// most natural query in this system a hard failure.
@@ -2526,6 +2595,60 @@ async fn rebuild_indexes_a_store_that_was_already_full() {
     assert_eq!(
         store
             .search_via_port(&SearchQuery::text("before"))
+            .await
+            .expect("search ok")
+            .len(),
+        1
+    );
+}
+
+/// **The boot path over a log world**: a State already holding a thing and a claim is indexed by
+/// one full scan, and an index nobody has refreshed still answers what the State holds.
+#[tokio::test]
+async fn rebuild_indexes_a_store_that_was_already_full_over_the_log() {
+    let harness = crate::testing::log_harness::LogHarness::boot(
+        &jojobot_domain::memory::owned::Provisions::default(),
+        &[],
+    )
+    .await;
+    let port = crate::testing::log_memory::LogMemory::of(&harness);
+    port.add_entity(NewEntity::new(
+        EntityId::person("person:alpha"),
+        "Alpha",
+        "user-named",
+    ))
+    .await
+    .expect("add ok");
+    port.capture(NewFact::about(
+        EntityId::person("person:alpha"),
+        "was here before the server started",
+        date(2026, 7, 1),
+    ))
+    .await
+    .expect("capture ok")
+    .written()
+    .expect("not blocked");
+
+    // The index is built after the writes, as a boot builds it over a State that is full.
+    let indexed = Arc::new(harness.indexed().await);
+    let retrieval = Retrieval::new(indexed.index(), vec![]);
+    assert_eq!(
+        retrieval
+            .search(&SearchQuery::text("before"))
+            .await
+            .expect("search ok")
+            .len(),
+        1,
+        "the State holds it, so a read finds it"
+    );
+    assert_eq!(
+        indexed.rebuild().await.expect("rebuild"),
+        1,
+        "one doc scanned"
+    );
+    assert_eq!(
+        retrieval
+            .search(&SearchQuery::text("before"))
             .await
             .expect("search ok")
             .len(),
