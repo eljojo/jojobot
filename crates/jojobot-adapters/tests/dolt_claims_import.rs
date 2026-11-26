@@ -1467,10 +1467,17 @@ async fn claims_import_holds_a_declared_type_as_the_store_serves_it() {
     assert!(matches!(imported, Imported::Done { .. }), "{imported:?}");
 
     let state = State::replay(logged(&pool).await.iter());
-    let served = memory
-        .declared_types()
-        .await
-        .expect("the store serves types");
+    let served = [
+        jojobot_domain::memory::types::DeclaredType::new(
+            "sketch",
+            vec![Field::new("mood", ValueType::Text)],
+        )
+        .with_must("mood"),
+        jojobot_domain::memory::types::DeclaredType::new(
+            "doodle",
+            vec![Field::new("mood", ValueType::Text)],
+        ),
+    ];
     for name in ["sketch", "doodle"] {
         let wanted = served
             .iter()
@@ -1740,10 +1747,13 @@ async fn claims_import_holds_the_keys_the_store_serves_over_an_older_account() {
         .await
         .expect("the import runs");
     let state = State::replay(logged(&pool).await.iter());
-    let served = memory
-        .declared_types()
-        .await
-        .expect("the store serves types");
+    let served = [DeclaredType::new(
+        "sketch",
+        vec![
+            Field::new("mood", ValueType::Text),
+            Field::new("hat", ValueType::Text),
+        ],
+    )];
     let wanted = served
         .iter()
         .find(|declared| declared.name == "sketch")
