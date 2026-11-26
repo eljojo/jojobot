@@ -1123,3 +1123,45 @@ fn a_merge_is_refused_for_a_missing_side_for_itself_and_for_a_document_against_a
     );
     folding(&state, "thing:alpha", "thing:beta").expect("the control: two things merge");
 }
+
+/// **A duplicate that holds a ceiling is not folded into the bot that asks for the merge.** The
+/// ceiling on a bot's room is written by the bot above it, never by the bot itself, and a merge
+/// carries every key the duplicate holds. The decision reads the duplicate's keys from the State
+/// it decides over, so a ceiling written before the decision is refused, and a duplicate that
+/// holds none merges.
+#[test]
+fn a_duplicates_ceiling_is_refused_when_the_survivor_is_the_callers_own_bot() {
+    let own = EntityId("bot:beta".into());
+    let merging_into_own = |state: &State, duplicate: &str| {
+        prepare_merge(
+            state,
+            &[],
+            &MergeRequest {
+                folded: EntityId(format!("bot:{duplicate}")),
+                survivor: own.clone(),
+                reason: None,
+                day: date(2026, 4, 10),
+                caller: own.clone(),
+                runs: Default::default(),
+            },
+        )
+    };
+    let mut state = replay(&[bot("beta"), bot("eta"), bot("lisa")].concat());
+    merging_into_own(&state, "eta").expect("the control: a duplicate with no ceiling merges");
+
+    apply(
+        &mut state,
+        &created("r-ceiling", claim("f1", "bot:eta", "a ceiling", 1)),
+    );
+    apply(
+        &mut state,
+        &write("r-ceiling", "bot:eta", "thought_capacity", 1, "5"),
+    );
+    match refused(merging_into_own(&state, "eta")) {
+        MemoryError::MergeCarriesGuardedKeys { keys, .. } => {
+            assert!(keys.to_string().contains("thought_capacity"), "{keys}")
+        }
+        other => panic!("a ceiling reached the caller's own bot: {other:?}"),
+    }
+    merging_into_own(&state, "lisa").expect("a duplicate that holds none still merges");
+}
