@@ -3,20 +3,20 @@
 
 use crate::support;
 
-use std::sync::Arc;
-
 use jiff::civil::Date;
-use jojobot_domain::memory::mention;
-use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::memory::{EntityId, FactPatch, Memory, NewEntity, NewFact};
-use support::ui_board::{CLIENT_ID, READER, read, seeded_board_over, spawn_jojobot_over};
+use jojobot_domain::clock::Clock;
+use jojobot_domain::log::claims::Writes;
+use jojobot_domain::memory::{EntityId, FactPatch, NewEntity, NewFact};
+use support::ui_board::{
+    CLIENT_ID, LogBoard, READER, read, seeded_log_board_at, spawn_log_jojobot_clocked,
+};
 use support::{browser, log_in, spawn_idp};
 
 const OLD: &str = "thing:kappa";
 const NEW: &str = "thing:omega";
 
-async fn claim_on(memory: &Arc<dyn Memory>, handle: &str, words: &str) -> NewFact {
-    memory
+async fn claim_on(writes: &Writes, handle: &str, words: &str) -> NewFact {
+    writes
         .add_entity(NewEntity::new(
             EntityId(handle.into()),
             handle,
@@ -27,12 +27,21 @@ async fn claim_on(memory: &Arc<dyn Memory>, handle: &str, words: &str) -> NewFac
     NewFact::about(EntityId(handle.into()), words, Date::constant(2026, 4, 1))
 }
 
-/// The page at `path` over `memory`.
-async fn page(memory: Arc<dyn Memory>, path: &str) -> String {
+/// The page at `path` over `board`.
+async fn page(board: &LogBoard, path: &str) -> String {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_board_over(memory).await;
-    let (addr, ct, _board) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        board,
+        "http",
+        None,
+        "",
+        Clock::Real,
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
     let body = read(&client, addr, path, &cookie)
@@ -51,23 +60,22 @@ fn place(page: &str, handle: &str) -> usize {
 
 /// Two things: `NEW` was taken in first and its key written last, `OLD` was taken
 /// in second. By handle `OLD` comes first; by last write `NEW` does.
-async fn memory_where_the_key_write_is_the_newest() -> Arc<dyn Memory> {
-    let raw = InMemoryMemory::booted();
-    let clock = raw.clock_handle();
-    let memory: Arc<dyn Memory> = Arc::new(mention::Mentioning::new(Arc::new(raw)));
-    clock.stating(Date::constant(2026, 4, 2));
-    let first = claim_on(&memory, NEW, "taken in first").await;
-    let taken = memory
+async fn board_where_the_key_write_is_the_newest() -> LogBoard {
+    let board = seeded_log_board_at(Clock::stating(Date::constant(2026, 4, 1))).await;
+    let harness = &board.stack.harness;
+    let on = |day: i8| harness.writes_at(Clock::stating(Date::constant(2026, 4, day)));
+    let writes = on(2);
+    let first = claim_on(&writes, NEW, "taken in first").await;
+    let taken = writes
         .capture(first)
         .await
         .expect("the claim is written")
         .written()
         .expect("the guard lets it through");
-    clock.stating(Date::constant(2026, 4, 3));
-    let second = claim_on(&memory, OLD, "taken in second").await;
-    memory.capture(second).await.expect("the claim is written");
-    clock.stating(Date::constant(2026, 4, 4));
-    memory
+    let writes = on(3);
+    let second = claim_on(&writes, OLD, "taken in second").await;
+    writes.capture(second).await.expect("the claim is written");
+    on(4)
         .update_fact(
             &taken.address(),
             FactPatch {
@@ -78,7 +86,7 @@ async fn memory_where_the_key_write_is_the_newest() -> Arc<dyn Memory> {
         )
         .await
         .expect("the key is written on the old claim");
-    memory
+    board
 }
 
 /// **A field written on an old claim is a newer write than a claim that was taken
@@ -87,9 +95,9 @@ async fn memory_where_the_key_write_is_the_newest() -> Arc<dyn Memory> {
 /// only when each claim was taken in puts the other one first.
 #[tokio::test]
 async fn a_field_only_write_makes_a_thing_the_one_written_last() {
-    let memory = memory_where_the_key_write_is_the_newest().await;
+    let board = board_where_the_key_write_is_the_newest().await;
 
-    let by_write = page(memory, "/?sort=written").await;
+    let by_write = page(&board, "/?sort=written").await;
     assert!(
         place(&by_write, NEW) < place(&by_write, OLD),
         "the key written on {NEW}'s claim is the newest write: {by_write}"
@@ -113,16 +121,16 @@ fn top_box(page: &str) -> &str {
 /// it second.
 #[tokio::test]
 async fn the_home_table_sorts_by_write_inside_the_top_box() {
-    let memory = memory_where_the_key_write_is_the_newest().await;
+    let board = board_where_the_key_write_is_the_newest().await;
 
-    let by_write = page(memory.clone(), "/?sort=written").await;
+    let by_write = page(&board, "/?sort=written").await;
     let top = top_box(&by_write);
     assert!(
         place(top, NEW) < place(top, OLD),
         "by last write the roots table lists {NEW} first: {top}"
     );
 
-    let by_name = page(memory, "/?sort=name").await;
+    let by_name = page(&board, "/?sort=name").await;
     let top = top_box(&by_name);
     assert!(
         place(top, OLD) < place(top, NEW),

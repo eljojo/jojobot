@@ -263,6 +263,16 @@ impl LogHarness {
         Arc::new(SeamPort(self.seam.clone()))
     }
 
+    /// **The write verbs of this harness at another clock**: the same seam, writer, lease home
+    /// and follower, and a stamp of the clock given. A case that needs writes made on different
+    /// days takes one handle for each.
+    pub fn writes_at(&self, clock: Clock) -> Writes {
+        Writes::over_log(self.port(), clock)
+            .serialised_by(self.writer.serial())
+            .with_lease_home(self.lease_home.clone())
+            .with_after_append(Arc::new(self.follower.clone()))
+    }
+
     /// Read the State the seam holds.
     pub fn read_claims<T>(&self, read: impl FnOnce(&State) -> T) -> T {
         self.seam.read_claims(read)

@@ -28,9 +28,10 @@ async fn the_handle_answers_a_search_with_the_hit_and_the_loose_matching_note_on
     assert!(
         answer.hits.iter().any(|hit| matches!(
             hit,
-            Hit::Entity { entity, .. } if entity.id.as_str() == "bot:otto"
+            Hit::Entity { entity, .. }
+                if entity.id.as_str() == "bot:otto" && entity.name == "Otto"
         )),
-        "the entity named in the words is a hit"
+        "the entity named in the words is a hit, under the name the board wrote"
     );
     assert!(
         answer.matching_note.is_some(),

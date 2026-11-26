@@ -558,9 +558,13 @@ impl LogBoard {
 /// **The seeded board over the log**: the roster of [`seed`] written through the writes of a
 /// booted log stack, then the bot with its box, its messages and its run.
 pub async fn seeded_log_board() -> LogBoard {
+    seeded_log_board_at(jojobot_domain::clock::Clock::Real).await
+}
+
+/// [`seeded_log_board`] on a stated clock, for a case whose pages order by the day of a write.
+pub async fn seeded_log_board_at(clock: jojobot_domain::clock::Clock) -> LogBoard {
     let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
     let sessions = Arc::new(InMemorySessions::new());
-    let clock = jojobot_domain::clock::Clock::Real;
     let stack = support::log_stack::LogStack::boot(
         clock,
         &(sessions.clone() as Arc<dyn Sessions>),
@@ -928,10 +932,14 @@ pub async fn with_an_operators_mail(board: &Board) -> OperatorMail {
         .await
         .expect("the operator is named");
 
-    let box_name = MailboxName::named_for(&operator);
-    board
-        .mailboxes
-        .create_mailbox(&box_name, &operator, None)
+    operator_mail(&board.mailboxes, &operator).await
+}
+
+/// **The operator's box and two messages**: one to the operator and one to a bot.
+async fn operator_mail(mailboxes: &InMemoryMailboxes, operator: &EntityId) -> OperatorMail {
+    let box_name = MailboxName::named_for(operator);
+    mailboxes
+        .create_mailbox(&box_name, operator, None)
         .await
         .expect("the operator's box opens");
     let post = |mailbox: MailboxName, subject: &str, body: &str| NewMessage {
@@ -945,16 +953,14 @@ pub async fn with_an_operators_mail(board: &Board) -> OperatorMail {
         posted_by_session: None,
         supersedes: None,
     };
-    let to_the_operator = board
-        .mailboxes
+    let to_the_operator = mailboxes
         .post_message(post(box_name, OPERATOR_SUBJECT, OPERATOR_BODY))
         .await
         .expect("posted")
         .written()
         .expect("the post landed")
         .id;
-    let to_a_bot = board
-        .mailboxes
+    let to_a_bot = mailboxes
         .post_message(post(
             MailboxName("otto".to_string()),
             "A note for a bot",
@@ -969,6 +975,40 @@ pub async fn with_an_operators_mail(board: &Board) -> OperatorMail {
         to_the_operator,
         to_a_bot,
     }
+}
+
+/// [`with_an_operators_mail`] over the log: the operator and the instance record are written
+/// through the writes of the stack.
+pub async fn with_an_operators_mail_over_the_log(board: &LogBoard) -> OperatorMail {
+    let operator = EntityId("person:lisa".into());
+    let writes = &board.stack.harness.writes;
+    for new in [
+        NewEntity::new(operator.clone(), "Lisa", "the fixture roster"),
+        NewEntity::new(
+            EntityId("person:milhouse".into()),
+            "Milhouse",
+            "the fixture roster",
+        ),
+        NewEntity::new(
+            EntityId("topic:instance".into()),
+            "This instance",
+            "the fixture roster",
+        ),
+    ] {
+        writes.add_entity(new).await.expect("written");
+    }
+    let mut naming = NewFact::about(
+        EntityId("topic:instance".into()),
+        "who the operator is",
+        Date::constant(2026, 3, 4),
+    );
+    naming.provenance = Provenance::Testimony;
+    naming
+        .fields
+        .insert("operator".to_string(), "person:lisa".to_string());
+    naming.sets.insert("operator".to_string());
+    writes.capture(naming).await.expect("the operator is named");
+    operator_mail(&board.mailboxes, &operator).await
 }
 
 /// The Open button's POST the way the page's own form sends it.

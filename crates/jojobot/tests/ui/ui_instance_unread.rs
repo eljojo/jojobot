@@ -11,8 +11,8 @@ use std::sync::atomic::Ordering;
 
 use crate::support;
 use support::ui_board::{
-    CLIENT_ID, READER, open_in_the_ui, seeded_board_over, seeded_memory, spawn_jojobot_over,
-    with_an_operators_mail,
+    CLIENT_ID, READER, open_in_the_ui, seeded_log_board, spawn_log_jojobot_clocked,
+    with_an_operators_mail_over_the_log,
 };
 use support::{browser, log_in, spawn_idp};
 
@@ -20,8 +20,18 @@ use support::{browser, log_in, spawn_idp};
 async fn an_unreadable_instance_record_is_not_an_instance_with_no_operator() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_board_over(seeded_memory().await).await;
-    let (addr, ct, board) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let board = seeded_log_board().await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
     let origin = format!("http://{addr}");
@@ -42,7 +52,7 @@ async fn an_unreadable_instance_record_is_not_an_instance_with_no_operator() {
 
     // An operator recorded and the State answering: the same action lands.
     board.state_down.store(false, Ordering::SeqCst);
-    let mail = with_an_operators_mail(&board).await;
+    let mail = with_an_operators_mail_over_the_log(&board).await;
     let opened = open_in_the_ui(addr, &cookie, mail.to_the_operator.as_str(), Some(&origin)).await;
     assert!(opened.status().is_redirection(), "{}", opened.status());
     ct.cancel();
