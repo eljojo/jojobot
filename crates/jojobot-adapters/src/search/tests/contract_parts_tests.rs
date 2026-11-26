@@ -92,6 +92,54 @@ async fn the_contract_holds_over_the_log_index_part_11() {
     log_searchable_contract_part(11).await;
 }
 
+/// **Every case of the searchable contract, alone on a log world and its index.** A part stops
+/// at its first failing memory case, so the retrieval cases of parts 04 and 11 never ran over
+/// the log index. Each position runs by itself on a world of its own, but the two memory cases
+/// that cannot hold over the log (positions 78 and 191 of the memory list, named in the log
+/// partitions above), and every other case holds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_searchable_case_holds_alone_over_the_log_but_two() {
+    use crate::testing::{log_harness::LogHarness, log_memory::LogMemory};
+    let total = contract::case_count();
+    let names = contract::case_names();
+    let skipped: Vec<usize> = names
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| {
+            name.starts_with("an_archive_and_its_generation_claim_land_as_one_act")
+                || name.starts_with("a_store_refuses_a_text_edit_nothing_applied")
+        })
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(
+        skipped.len(),
+        2,
+        "the two cases that cannot hold over the log"
+    );
+    let mut ran = 0usize;
+    for i in (0..total).filter(|i| !skipped.contains(i)) {
+        ran += tokio::spawn(async move {
+            let world =
+                LogHarness::boot(&jojobot_domain::memory::owned::Provisions::default(), &[]).await;
+            let indexed = Arc::new(world.indexed().await);
+            contract::run_part_searchable(
+                &LogMemory::of(&world),
+                &Retrieval::new(indexed.index(), vec![]),
+                i,
+                total,
+            )
+            .await
+        })
+        .await
+        .unwrap_or_else(|_| panic!("position {i}: {} fails alone over the log", names[i]));
+    }
+    assert_eq!(
+        ran,
+        contract::searchable_case_count() - 2,
+        "every searchable case but the two ran, once"
+    );
+}
+
 /// **The searchable contract's parts cover every case once**, retrieval
 /// included.
 #[test]
