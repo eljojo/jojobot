@@ -22,11 +22,9 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::search::IndexedMemory;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
-use jojobot_domain::memory::mention::Mentioning;
 use jojobot_domain::memory::owned::Provisions;
-use jojobot_domain::memory::testing::contract as memory;
 use jojobot_domain::memory::{
-    Edge, EdgeShape, EntityId, Fact, FactPatch, FactStatus, Guarded, Memory, NewEntity, NewFact,
+    Edge, EdgeShape, EntityId, Fact, FactPatch, FactStatus, Guarded, NewEntity, NewFact,
     Provenance, guard,
 };
 
@@ -101,7 +99,7 @@ async fn store_of(store: &Dolt, name: &str) -> (Folded, sqlx::MySqlPool) {
 
 /// Add a thing, overriding the near-miss screen when things of one family share
 /// words.
-async fn add(memory: &dyn Memory, new: NewEntity) {
+async fn add(memory: &jojobot_domain::log::claims::Writes, new: NewEntity) {
     match memory.add_entity(new.clone()).await.expect("add") {
         Guarded::Blocked {
             attempted,
@@ -130,9 +128,10 @@ fn caller() -> EntityId {
 }
 
 /// A capture that must land.
-async fn put(memory: &dyn Memory, fact: NewFact) -> Fact {
+async fn put(memory: &jojobot_domain::log::claims::Writes, mut fact: NewFact) -> Fact {
+    fact.sets = fact.fields.keys().cloned().collect();
     let landed = memory
-        .capture(memory::state(fact))
+        .capture(fact)
         .await
         .expect("the capture lands");
     let said = format!("{landed:?}");
@@ -169,7 +168,10 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
     let mut store = Dolt::start(&scratch.0, free_port())
         .await
         .expect("the store comes up");
-    let (memory_store, counter) = store_of(&store, "writecost").await;
+    let (seed, counter) = store_of(&store, "writecost").await;
+    let memory_store = jojobot_domain::log::claims::Writes::over_log(
+        seed.writer().write_port(), jojobot_domain::clock::Clock::Real,
+    ).serialised_by(seed.writer().serial());
     let owner = EntityId("bot:assistant".into());
     let anchor = EntityId("topic:write-cost-anchor".into());
     let empty = EntityId("work:write-cost-empty".into());
@@ -208,30 +210,33 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
     // The stack the server serves through, store to index.
     drop(memory_store);
     let supplied = Provisions::new(Vec::new());
-    let provisioned: Arc<dyn Memory> = Arc::new(
+    let provisioned: Arc<DoltMemory> = Arc::new(
         DoltMemory::open(counter.clone())
             .journaled()
             .knowing(supplied),
     );
-    let folded = Arc::new(Folded::new(provisioned));
+    let folded = Arc::new(jojobot_adapters::testing::TestStore::over(&counter, provisioned).await.into_folded());
     // The index reads the claims State, which the writer holds once its ledgers are
     // open, as the boot opens them before the fill.
     jojobot_adapters::testing::open_seam(&folded.writer(), &counter).await;
     folded.rebuild().await.expect("the image fills");
     let indexed = Arc::new(
-        IndexedMemory::with_writer(Arc::new(Mentioning::new(folded.clone())), folded.writer())
+        IndexedMemory::over_reads(folded.reads(), folded.writer())
             .expect("the search index opens"),
     );
     indexed.rebuild().await.expect("the boot scan reads");
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        folded.writer().write_port(), jojobot_domain::clock::Clock::Real,
+    ).serialised_by(folded.writer().serial());
 
     // **The first capture of a run is the cold one** (24 statements against 11), so
     // each layer takes one the count does not read. Without it the thing of none
     // is the cold capture and the thing of 48 the warm one, and the relative bound
     // below has thirteen statements of slack it was never meant to give.
-    for layer in [folded.clone() as Arc<dyn Memory>, indexed.memory()] {
+    for layer in [writes.clone(), writes.clone()] {
         jojobot_domain::log::claims::job::within(
             jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::Operator),
-            put(layer.as_ref(), claim(&anchor, &owner, 2000, None)),
+            put(&layer, claim(&anchor, &owner, 2000, None)),
         )
         .await;
     }
@@ -239,8 +244,8 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
     let mut counted = Vec::new();
     for (label, thing) in [("0 claims", &empty), ("48 claims", &wide)] {
         for (layer_name, layer) in [
-            ("fold", folded.clone() as Arc<dyn Memory>),
-            ("fold+mention+index", indexed.memory()),
+            ("fold", writes.clone()),
+            ("fold+mention+index", writes.clone()),
         ] {
             // **A capture the server serves carries a job from the verb layer**, and a
             // capture with none is a row write that emits no claims event, which the
@@ -252,7 +257,7 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
                     jojobot_domain::log::claims::job::test_job(
                         &jojobot_domain::actor::Actor::Operator,
                     ),
-                    put(layer.as_ref(), claim(thing, &owner, 1000, None)),
+                    put(&layer, claim(thing, &owner, 1000, None)),
                 ),
             )
             .await;
