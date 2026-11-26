@@ -31,6 +31,24 @@ impl jojobot_domain::log::claims::ClaimsLender for LateLender {
     }
 }
 
+/// A State a case can make unable to answer: it lends what `inner` lends until the case turns
+/// the flag on.
+#[cfg(test)]
+struct BlindableLender {
+    inner: Arc<dyn jojobot_domain::log::claims::ClaimsLender>,
+    blind: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(test)]
+impl jojobot_domain::log::claims::ClaimsLender for BlindableLender {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        if self.blind.load(std::sync::atomic::Ordering::SeqCst) {
+            return false;
+        }
+        self.inner.lend(read)
+    }
+}
+
 /// The memory half of the search projection.
 ///
 /// It reads the changes the writer publishes after the State applies a write,
@@ -132,6 +150,28 @@ impl IndexedMemory {
             #[cfg(test)]
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
         )
+    }
+
+    /// **An index over the claims State of `reads` that a case can make unable to answer**
+    /// ([`blind_reads`](IndexedMemory::blind_reads)): the reads it indexes from lend what
+    /// `reads` lends until the case turns the flag on. The gate of `reads` is not carried.
+    #[cfg(test)]
+    pub(crate) fn over_reads_that_can_go_blind(
+        reads: jojobot_domain::log::claims::Reads,
+        writer: crate::writer::Writer,
+    ) -> Result<Self, MemoryError> {
+        let blind = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let lender = reads
+            .claims_lender()
+            .expect("a reads handle lends its State");
+        let reads = jojobot_domain::log::claims::Reads::new(
+            Arc::new(BlindableLender {
+                inner: lender,
+                blind: blind.clone(),
+            }),
+            Arc::new(|| Ok(())),
+        );
+        Self::built(None, reads, writer, blind)
     }
 
     fn built(

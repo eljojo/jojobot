@@ -3,14 +3,15 @@
 //! answer (`blind_reads`).
 
 use super::*;
+use crate::testing::log_harness::LogHarness;
 
-/// One entity, Alpha, in a fake store the index reads through the State: the
-/// fold is loaded, the index is filled.
-async fn an_index_over_one_page() -> (Arc<InMemoryMemory>, Arc<IndexedMemory>) {
-    let fake = Arc::new(InMemoryMemory::booted());
-    let store = Arc::new(IndexedMemory::new(fake.clone()).expect("index opens"));
-    store.state().rebuild().await.expect("the fold loads");
-    store
+/// A log world holding one entity, Alpha, and the index over its State, filled. A write goes
+/// through the harness's write handle, which publishes what it touches to the index.
+async fn an_index_over_one_page() -> (LogHarness, Arc<IndexedMemory>) {
+    let harness =
+        LogHarness::boot(&jojobot_domain::memory::owned::Provisions::default(), &[]).await;
+    harness
+        .writes
         .add_entity(NewEntity::new(
             EntityId::person("person:alpha"),
             "Alpha",
@@ -20,8 +21,12 @@ async fn an_index_over_one_page() -> (Arc<InMemoryMemory>, Arc<IndexedMemory>) {
         .expect("adds")
         .written()
         .expect("lands");
-    store.rebuild().await.expect("rebuild");
-    (fake, store)
+    let store = Arc::new(
+        IndexedMemory::over_reads_that_can_go_blind(harness.reads.clone(), harness.writer())
+            .expect("index opens"),
+    );
+    store.rebuild().await.expect("the fill reads the State");
+    (harness, store)
 }
 
 /// One row to write onto Alpha's page.
@@ -41,10 +46,11 @@ fn a_ferret() -> NewFact {
 /// an index that could not refresh is a stale projection, not a failed write.
 #[tokio::test]
 async fn a_write_the_store_took_is_not_failed_by_a_refresh_that_could_not_run() {
-    let (_fake, store) = an_index_over_one_page().await;
+    let (harness, store) = an_index_over_one_page().await;
 
     store.blind_reads(true);
-    let written = store
+    let written = harness
+        .writes
         .capture(a_ferret())
         .await
         .expect("the store took the write, so the verb reports it");
@@ -54,8 +60,8 @@ async fn a_write_the_store_took_is_not_failed_by_a_refresh_that_could_not_run() 
     // verb that returned an empty answer.
     let fact = written.written().expect("nothing blocks it");
     assert_eq!(fact.content, "keeps a ferret");
-    let held = store
-        .state()
+    let held = harness
+        .reads
         .recall(&EntityId::person("person:alpha"))
         .await
         .expect("the claims read");
@@ -74,7 +80,7 @@ async fn a_write_the_store_took_is_not_failed_by_a_refresh_that_could_not_run() 
 /// it has to be said.
 #[tokio::test]
 async fn a_doc_the_index_could_not_re_read_makes_the_memory_half_partial() {
-    let (_fake, store) = an_index_over_one_page().await;
+    let (harness, store) = an_index_over_one_page().await;
     assert_eq!(
         store.memory_coverage_via_port(),
         Coverage::Loaded,
@@ -82,7 +88,8 @@ async fn a_doc_the_index_could_not_re_read_makes_the_memory_half_partial() {
     );
 
     store.blind_reads(true);
-    store
+    harness
+        .writes
         .capture(a_ferret())
         .await
         .expect("the store took the write");
@@ -123,17 +130,22 @@ async fn a_doc_the_index_could_not_re_read_makes_the_memory_half_partial() {
 /// it up clears it, and the answers stop hedging.
 #[tokio::test]
 async fn a_refresh_that_runs_clears_the_mark_and_the_hedge() {
-    let (_fake, store) = an_index_over_one_page().await;
+    let (harness, store) = an_index_over_one_page().await;
 
     store.blind_reads(true);
-    store.capture(a_ferret()).await.expect("the store took it");
+    harness
+        .writes
+        .capture(a_ferret())
+        .await
+        .expect("the store took it");
     assert_eq!(
         store.memory_coverage_via_port(),
         Coverage::Partial(Behind::Stale)
     );
 
     store.blind_reads(false);
-    store
+    harness
+        .writes
         .capture(NewFact {
             content: "plays the sousaphone".into(),
             ..a_ferret()
@@ -174,25 +186,33 @@ async fn a_refresh_that_runs_clears_the_mark_and_the_hedge() {
 async fn a_boot_scan_that_never_ran_is_partial_for_the_other_reason() {
     // The store holds both pages before the server starts: nothing has been written
     // through the index.
-    let fake = Arc::new(InMemoryMemory::booted());
+    let harness =
+        LogHarness::boot(&jojobot_domain::memory::owned::Provisions::default(), &[]).await;
     for (handle, name) in [("person:alpha", "Alpha"), ("person:beta", "Beta")] {
-        fake.add_entity(NewEntity::new(EntityId::person(handle), name, "user-named"))
+        harness
+            .writes
+            .add_entity(NewEntity::new(EntityId::person(handle), name, "user-named"))
             .await
             .expect("adds")
             .written()
             .expect("lands");
     }
-    fake.capture(NewFact::about(
-        EntityId::person("person:beta"),
-        "restrings the harp",
-        date(2026, 1, 1),
-    ))
-    .await
-    .expect("captures")
-    .written()
-    .expect("lands");
-    let store = Arc::new(IndexedMemory::new(fake).expect("index opens"));
-    store.state().rebuild().await.expect("the fold loads");
+    harness
+        .writes
+        .capture(NewFact::about(
+            EntityId::person("person:beta"),
+            "restrings the harp",
+            date(2026, 1, 1),
+        ))
+        .await
+        .expect("captures")
+        .written()
+        .expect("lands");
+    // An index over the State that nothing has filled.
+    let store = Arc::new(
+        IndexedMemory::over_reads_that_can_go_blind(harness.reads.clone(), harness.writer())
+            .expect("index opens"),
+    );
 
     store.blind_reads(true);
     store
@@ -206,7 +226,8 @@ async fn a_boot_scan_that_never_ran_is_partial_for_the_other_reason() {
     );
 
     store.blind_reads(false);
-    store
+    harness
+        .writes
         .capture(a_ferret())
         .await
         .expect("the store took the write");
@@ -275,7 +296,7 @@ async fn a_boot_scan_that_never_ran_is_partial_for_the_other_reason() {
 /// this.
 #[tokio::test]
 async fn a_fill_in_flight_does_not_clear_a_mark_its_snapshot_predates() {
-    let (_fake, store) = an_index_over_one_page().await;
+    let (harness, store) = an_index_over_one_page().await;
     assert_eq!(store.memory_coverage_via_port(), Coverage::Loaded);
 
     // A fill begins and takes its snapshot…
@@ -284,7 +305,11 @@ async fn a_fill_in_flight_does_not_clear_a_mark_its_snapshot_predates() {
 
     // …underneath it a write commits and its re-read cannot run…
     store.blind_reads(true);
-    store.capture(a_ferret()).await.expect("the store took it");
+    harness
+        .writes
+        .capture(a_ferret())
+        .await
+        .expect("the store took it");
     assert_eq!(
         store.memory_coverage_via_port(),
         Coverage::Partial(Behind::Stale),
@@ -309,7 +334,7 @@ async fn a_fill_in_flight_does_not_clear_a_mark_its_snapshot_predates() {
 /// sibling of the mark race above, on the flag rather than on the set.
 #[tokio::test]
 async fn a_fill_in_flight_does_not_clear_a_corpus_failure_it_predates() {
-    let (_fake, store) = an_index_over_one_page().await;
+    let (_harness, store) = an_index_over_one_page().await;
     assert_eq!(store.memory_coverage_via_port(), Coverage::Loaded);
 
     let began = store.index().reading_begins();
@@ -342,7 +367,7 @@ async fn a_fill_in_flight_does_not_clear_a_corpus_failure_it_predates() {
 /// was still being served, forever, from the last scan.
 #[tokio::test]
 async fn reindexing_a_vanished_doc_evicts_every_hit_it_had() {
-    let (_fake, store) = an_index_over_one_page().await;
+    let (_harness, store) = an_index_over_one_page().await;
     // A doc the State holds nothing for, under an id that is not its handle.
     let kenny = EntityId::person("person:kenny");
     store
@@ -411,7 +436,7 @@ async fn reindexing_a_vanished_doc_evicts_every_hit_it_had() {
 /// error) and say they hold an older version, until a fill reads the State.
 #[tokio::test]
 async fn coverage_stops_claiming_loaded_when_a_fill_cannot_reach_the_state() {
-    let (_fake, store) = an_index_over_one_page().await;
+    let (_harness, store) = an_index_over_one_page().await;
     assert_eq!(
         store.memory_coverage_via_port(),
         Coverage::Loaded,
@@ -469,7 +494,7 @@ async fn coverage_stops_claiming_loaded_when_a_fill_cannot_reach_the_state() {
 /// the search: only the refresh of the owing search can put one there.
 #[tokio::test]
 async fn a_search_that_owes_a_reload_marks_the_index_stale_when_its_fill_cannot_read_the_state() {
-    let (_fake, store) = an_index_over_one_page().await;
+    let (_harness, store) = an_index_over_one_page().await;
     let index = store.index();
     index.fail_next_reload();
     index
