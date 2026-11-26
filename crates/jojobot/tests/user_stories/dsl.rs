@@ -864,12 +864,10 @@ impl Story {
         // store that already holds runs from an earlier spawn, so the registry
         // must be filled as a real restart fills it. Run before anything serves,
         // as the binary does.
-        let stack = Some(
-            opened
-                .start(clock, &sessions_mentioned, &boxes_for_seed)
-                .await,
-        );
-        let served_stack = stack.as_ref().expect("the story serves the log");
+        let stack = opened
+            .start(clock, &sessions_mentioned, &boxes_for_seed)
+            .await;
+        let served_stack = &stack;
         let seed_writes = served_stack.harness.writes.clone();
         let seed_reads = served_stack.harness.reads.clone();
         let registry = served_stack.registry.clone();
@@ -913,15 +911,11 @@ impl Story {
             jojobot_adapters::nudge::NudgeOnPost::subscribe(&writer, boxes.clone(), runner)
         });
         let faults = Arc::new(commit_faults::CommitFaults::default());
-        let log_requests = stack.as_ref().map(|stack| {
-            stack
-                .harness
-                .requests_over(faults.over(stack.harness.port()))
-        });
-        if let Some(requests) = &log_requests {
-            mail_store.attach_requests(requests.clone());
-            runs.attach_requests(requests.clone());
-        }
+        let log_requests = stack
+            .harness
+            .requests_over(faults.over(stack.harness.port()));
+        mail_store.attach_requests(log_requests.clone());
+        runs.attach_requests(log_requests.clone());
         let (reads, writes, search, ledger): (_, _, _, Arc<dyn jojobot_domain::request::Requests>) = {
             let stack = served_stack;
             (
@@ -940,7 +934,7 @@ impl Story {
                     }
                 },
                 search,
-                log_requests.clone().expect("the log stack has its ledger"),
+                log_requests.clone(),
             )
         };
         let state = AppState {
@@ -991,8 +985,8 @@ impl Story {
             mail_image,
             runs_image,
             faults,
-            log_ledger: log_requests,
-            stack: stack.map(Arc::new),
+            log_ledger: Some(log_requests),
+            stack: Some(Arc::new(stack)),
             reads,
             writes,
             writer,
