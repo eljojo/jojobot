@@ -12,9 +12,7 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database, start_unhurried};
-use jojobot_domain::memory::{
-    EntityId, FactPatch, FactStatus, Guarded, Memory, NewEntity, NewFact,
-};
+use jojobot_domain::memory::{EntityId, FactPatch, FactStatus, Guarded, NewEntity, NewFact};
 use jojobot_domain::text::ANSWER_CEILING;
 use jojobot_mcp::memory::claim_room::stored_records_over_the_ceiling;
 
