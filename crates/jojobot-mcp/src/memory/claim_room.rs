@@ -666,8 +666,7 @@ fn passes_unmeasured(thing: &EntityId, error: &MemoryError) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jojobot_domain::memory::testing::InMemoryMemory;
-    use jojobot_domain::memory::{Memory, NewEntity};
+    use jojobot_domain::memory::NewEntity;
 
     /// **The guard keeps back room for every note a read adds about what it left
     /// out, at the width the note can grow to.** A note a read of one thing can
@@ -713,7 +712,7 @@ mod tests {
     /// carried would show as a different size.
     #[tokio::test]
     async fn the_merged_row_measured_is_the_merged_row_served() {
-        let memory = InMemoryMemory::booted();
+        let memory = crate::harness::Served::bare();
         let handle = |slug: &str| EntityId(format!("org:{slug}"));
         let (kept, spare, older) = (handle("kept"), handle("spare"), handle("older"));
         for (id, name, aliases) in [
@@ -726,6 +725,7 @@ mod tests {
             (&older, "Older", vec!["Ancient".to_string()]),
         ] {
             memory
+                .writes
                 .add_entity(NewEntity {
                     aliases,
                     ..NewEntity::new(id.clone(), name, "the roster")
@@ -738,11 +738,13 @@ mod tests {
         let caller = EntityId("bot:sigma".into());
         let date = jiff::civil::date(2026, 10, 14);
         memory
+            .writes
             .merge(&older, &spare, None, date, &caller, None)
             .await
             .expect("the first fold lands");
-        async fn roster(memory: &InMemoryMemory, id: &EntityId) -> Entity {
+        async fn roster(memory: &crate::harness::Served, id: &EntityId) -> Entity {
             memory
+                .reads
                 .list_entities(None)
                 .await
                 .expect("the roster reads")
@@ -754,6 +756,7 @@ mod tests {
         let spare_before = roster(&memory, &spare).await;
         let estimate = survivor_after_a_merge(&kept_before, &spare_before);
         memory
+            .writes
             .merge(&spare, &kept, None, date, &caller, None)
             .await
             .expect("the second fold lands");

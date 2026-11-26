@@ -94,8 +94,7 @@ async fn a_cut_fact_rewrite_with_a_legacy_receipt_requires_a_person() {
 /// which only a read of the things can turn back into the thing.
 #[tokio::test]
 async fn finishing_a_cut_edit_over_a_state_that_cannot_answer_is_refused() {
-    let store = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::seeded());
-    let healthy = handler_over_mentions(store.clone());
+    let (healthy, store) = handler_staged();
     let sid = writing_as(&healthy);
     let captured = capture_ok(
         &healthy,
@@ -111,7 +110,7 @@ async fn finishing_a_cut_edit_over_a_state_that_cannot_answer_is_refused() {
         .entity_now(&EntityId("work:handcart".into()))
         .await
         .expect("the thing reads");
-    let blind = handler_over_mentions(store).with_reads(blind_reads(&healthy));
+    let blind = handler_on(&store).with_reads(blind_reads(&healthy));
     assert!(
         blind
             .entity_now(&EntityId("work:handcart".into()))
