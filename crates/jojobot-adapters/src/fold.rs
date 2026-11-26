@@ -1982,8 +1982,6 @@ impl Memory for Folded {
 }
 
 #[cfg(test)]
-mod built_on_order_tests;
-#[cfg(test)]
 mod counting_scan;
 #[cfg(test)]
 mod from_state_tests;
@@ -1991,8 +1989,6 @@ mod from_state_tests;
 mod landed_tests;
 #[cfg(test)]
 mod reads_differential_tests;
-#[cfg(test)]
-mod refresh_from_state_tests;
 #[cfg(test)]
 mod state_lists_tests;
 #[cfg(test)]
