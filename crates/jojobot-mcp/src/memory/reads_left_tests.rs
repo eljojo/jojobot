@@ -358,12 +358,15 @@ async fn an_over_seat_star_lands(
     (landed, said)
 }
 
-/// **The star check refuses a star when a read it made failed, and lets it pass when
-/// the State does not serve the read.** Whichever of its reads fails, a star over full
-/// seats never lands over an outage; and a read the State does not serve, as of a merged
-/// or supplied thing, leaves the star as the port left it. At the read where the two
-/// differ, the outage refuses as a Store error, the read's own kind. (A refusal carries
-/// its code and not the text of the error, so the code is what can be asserted.)
+/// **A read the star check cannot make refuses the star only when it failed** (rule 130), over
+/// full seats (rule 591). Whichever of its reads fails, a star over full seats does not land over
+/// an outage. A read the State does not serve, as of a merged or supplied thing, is no failed
+/// read, so the verb's own check lets the star on. A captured star is then judged again by the
+/// write's decision, over the State it decides on, and refused there for the seats; an edit
+/// that stars a rule has no decision of its own for the seats, so it lands, and the pass is
+/// logged. At the read where the two differ, the outage refuses as a Store error, the read's own
+/// kind. (A refusal carries its code and not the text of the error, so the code is what can be
+/// asserted.)
 async fn a_star_over_full_seats_meets_an_outage_and_a_declined_read(by_edit: bool) {
     fn outage() -> MemoryError {
         MemoryError::Store("the rail turned uncertain".into())
@@ -381,18 +384,31 @@ async fn a_star_over_full_seats_meets_an_outage_and_a_declined_read(by_edit: boo
             !landed,
             "a star over full seats landed over an outage at read {at}: {said}"
         );
-        let (passed, _) = an_over_seat_star_lands(at, declined, by_edit).await;
-        if passed {
-            differ = true;
+        let (passed, said_declined) = an_over_seat_star_lands(at, declined, by_edit).await;
+        let store_error = said.contains("refusal_code") && said.contains("Store");
+        if by_edit {
+            if passed {
+                differ = true;
+                assert!(
+                    store_error,
+                    "the outage at read {at} did not refuse as the read's own Store error: {said}"
+                );
+            }
+        } else {
             assert!(
-                said.contains("refusal_code") && said.contains("Store"),
-                "the outage at read {at} did not refuse as the read's own Store error: {said}"
+                !passed,
+                "a captured star over full seats landed over a declined read at read {at}: \
+                 {said_declined}"
             );
+            if store_error && said_declined.contains("seats") {
+                differ = true;
+            }
         }
     }
     assert!(
         differ,
-        "no read of the star check lets a star pass when the State does not serve it"
+        "no read of the star check is refused as an outage and passed or refused for the seats \
+         when the State does not serve it"
     );
 }
 

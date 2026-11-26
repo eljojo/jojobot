@@ -639,9 +639,7 @@ pub(crate) fn healthy_and_failing_at(
     reads: usize,
     fault: fn() -> MemoryError,
 ) -> (Jojobot, Jojobot) {
-    // Over the double of a store: the cases that sweep the read at which the State declines to
-    // serve a thing find, over the log, no read at which a declined read lets a write pass.
-    let (healthy, blind) = healthy_and_down_over_the_double(Down::Nothing);
+    let (healthy, blind) = healthy_and_down(Down::Nothing);
     let gated = reads_failing_read_with(&healthy, reads, fault);
     (healthy, blind.with_reads(gated))
 }
