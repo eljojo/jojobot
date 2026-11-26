@@ -745,7 +745,8 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
             writer
                 .run(async move {
                     memory
-                        .writes.add_entity(NewEntity::new(
+                        .writes
+                        .add_entity(NewEntity::new(
                             role.clone(),
                             role.as_str().trim_start_matches("role:"),
                             "fixture",
@@ -755,7 +756,8 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                         .written()
                         .expect("written");
                     memory
-                        .writes.capture(NewFact::about(role, "a note", date(2026, 4, 20)))
+                        .writes
+                        .capture(NewFact::about(role, "a note", date(2026, 4, 20)))
                         .await
                         .expect("capture")
                         .written()
@@ -764,9 +766,12 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                 })
                 .await
         };
-        let filed = writer.seam().expect("the open seam")
+        let filed = writer
+            .seam()
+            .expect("the open seam")
             .read_claims(|state| state.resolve(role.as_str()).cloned())
-            .expect("the role is filed").0;
+            .expect("the role is filed")
+            .0;
         sqlx::query("INSERT INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)")
             .bind(&filed)
             .bind("2026-04-21T10:00:00Z")
@@ -800,7 +805,8 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                             fact.sets = sets.clone();
                             fact.derived = sets;
                             memory
-                                .writes.capture_many(vec![fact], Default::default())
+                                .writes
+                                .capture_many(vec![fact], Default::default())
                                 .await
                                 .expect("the batch")
                                 .written()
@@ -808,7 +814,8 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                         }
                         "a patch of a claim" => {
                             memory
-                                .writes.update_fact(
+                                .writes
+                                .update_fact(
                                     &note,
                                     FactPatch {
                                         fields: claimed,
@@ -830,7 +837,8 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                             claim.sets = sets.clone();
                             claim.derived = sets;
                             memory
-                                .writes.update_fact_with_claim(
+                                .writes
+                                .update_fact_with_claim(
                                     &note,
                                     FactPatch {
                                         content: Some("a note, edited".into()),
@@ -1396,13 +1404,15 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
         writer
             .run(async move {
                 memory
-                    .writes.add_entity(NewEntity::new(bot.clone(), "Sigma", "user-named"))
+                    .writes
+                    .add_entity(NewEntity::new(bot.clone(), "Sigma", "user-named"))
                     .await
                     .expect("add")
                     .written()
                     .expect("written");
                 memory
-                    .writes.add_entity(NewEntity {
+                    .writes
+                    .add_entity(NewEntity {
                         parent: Some(bot),
                         ..NewEntity::new(role.clone(), "lease-version", "fixture")
                     })
@@ -1414,7 +1424,8 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
                 fact.derived = fields.keys().cloned().collect();
                 fact.fields = fields;
                 memory
-                    .writes.capture(fact)
+                    .writes
+                    .capture(fact)
                     .await
                     .expect("capture")
                     .written()

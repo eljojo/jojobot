@@ -505,8 +505,14 @@ async fn a_world_with_an_archived_kind(name: &str) -> World {
     use jojobot_domain::memory::kinds;
     let world = world_over(name, false).await;
     let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
-    crate::testing::legacy::seed_kind_row(&world.store, ARCHIVED_KIND,
-        jojobot_domain::memory::types::Origin::Shipped, &[]).await.expect("the earlier shipped kind");
+    crate::testing::legacy::seed_kind_row(
+        &world.store,
+        ARCHIVED_KIND,
+        jojobot_domain::memory::types::Origin::Shipped,
+        &[],
+    )
+    .await
+    .expect("the earlier shipped kind");
     kinds::intern_declared([ARCHIVED_KIND]);
     crate::testing::legacy::seed_entity_rows(
         &world.store,

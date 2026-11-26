@@ -15,10 +15,12 @@ use jojobot_domain::session::{NewSession, Sessions, Sid};
 
 /// The stable key the log holds for the bot named by a session row.
 async fn badge_of(reads: &jojobot_domain::log::claims::Reads, handle: &str) -> String {
-    reads.at(|state| {
-        let object = state.resolve(handle).expect("the bot is held");
-        jojobot_domain::log::claims::patch_write::storage_key_in(state, object).to_string()
-    }).expect("the claims State answers")
+    reads
+        .at(|state| {
+            let object = state.resolve(handle).expect("the bot is held");
+            jojobot_domain::log::claims::patch_write::storage_key_in(state, object).to_string()
+        })
+        .expect("the claims State answers")
 }
 
 /// **lisa wrote a note on one duplicate and not on the other**: the merge refusal
