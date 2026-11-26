@@ -10,6 +10,8 @@
 //! Sending one of the two writes around the writer, to the store directly,
 //! lets the two transactions overlap, and the cases go red.
 
+use std::sync::Arc;
+
 use std::time::Duration;
 
 use jiff::civil::date;
@@ -20,7 +22,7 @@ use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::testing::contract as memory;
 use jojobot_domain::memory::{
-    EntityId, FactAddress, FactPatch, Memory, MemoryError, NewEntity, NewFact, Provenance,
+    EntityId, FactAddress, FactPatch, MemoryError, NewEntity, NewFact, Provenance,
 };
 use tokio::time::timeout;
 
@@ -28,7 +30,7 @@ use tokio::time::timeout;
 /// overlaps its writes; a handful of fresh runs cannot all do so.
 const ROUNDS: usize = 8;
 
-async fn store_and_writer(name: &str, database: &str) -> (Scratch, Dolt, Folded, Writer) {
+async fn store_and_writer(name: &str, database: &str) -> (Scratch, Dolt, Store, Writer) {
     let scratch = Scratch::new(name);
     let store = Dolt::start(&scratch.0, free_port())
         .await
@@ -37,18 +39,19 @@ async fn store_and_writer(name: &str, database: &str) -> (Scratch, Dolt, Folded,
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let direct = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .store;
-    let writer = Writer::default();
-    let served = Folded::new(direct).with_writer(writer.clone());
-    served.rebuild().await.expect("the image fills");
+    let served = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
+    let writer = served.writer();
     (scratch, store, served, writer)
 }
 
-async fn make(memory: &impl Memory, handle: &str) -> EntityId {
+async fn make(memory: &Store, handle: &str) -> EntityId {
     let id = EntityId(handle.to_string());
     let answer = memory
+        .writes
         .add_entity(NewEntity::new(id.clone(), handle, "contract-fixture"))
         .await
         .expect("add_entity ok");
@@ -57,6 +60,34 @@ async fn make(memory: &impl Memory, handle: &str) -> EntityId {
         .written()
         .unwrap_or_else(|| panic!("{handle} collides with a name already held: {said}"));
     id
+}
+
+#[derive(Clone)]
+struct Store {
+    folded: Arc<Folded>,
+    writes: jojobot_domain::log::claims::Writes,
+    reads: jojobot_domain::log::claims::Reads,
+}
+
+impl Store {
+    fn of(folded: impl Into<Arc<Folded>>) -> Store {
+        Store::at(folded, jojobot_domain::clock::Clock::Real)
+    }
+
+    fn at(folded: impl Into<Arc<Folded>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<Folded> = folded.into();
+        let writer = folded.writer();
+        Store {
+            writes: jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+                .serialised_by(writer.serial()),
+            reads: folded.reads(),
+            folded,
+        }
+    }
+
+    fn writer(&self) -> jojobot_adapters::writer::Writer {
+        self.folded.writer()
+    }
 }
 
 fn edit(content: &str, revision: usize) -> FactPatch {
@@ -84,6 +115,7 @@ async fn stale_revision() {
 
     for round in 0..ROUNDS {
         let captured = served
+            .writes
             .capture(NewFact::about(
                 thing.clone(),
                 format!("works at the old place {round}"),
@@ -98,8 +130,8 @@ async fn stale_revision() {
         let second = edit("the second edit", 1);
 
         let before = writer.submitted_jobs();
-        let a = served.update_fact(&address, first, &caller);
-        let b = served.update_fact(&address, second, &caller);
+        let a = served.writes.update_fact(&address, first, &caller);
+        let b = served.writes.update_fact(&address, second, &caller);
         let (ra, rb) = tokio::join!(a, b);
         let jobs = writer.submitted_jobs() - before;
 
@@ -125,7 +157,7 @@ async fn stale_revision() {
         );
         // Read last, so a write sent around the writer fails on the outcome first.
         assert_eq!(jobs, 2, "both edits were accepted by the writer's queue");
-        let held = served.reads().recall(&thing).await.expect("recall ok");
+        let held = served.reads.recall(&thing).await.expect("recall ok");
         let claim = held
             .iter()
             .find(|fact| fact.id == captured.id)
@@ -161,6 +193,7 @@ async fn chain_change() {
         async move {
             let bot = make(served, handle).await;
             let claim = served
+                .writes
                 .capture(memory::state(NewFact {
                     fields: [("reports_to".to_string(), sigma.to_string())]
                         .into_iter()
@@ -178,6 +211,7 @@ async fn chain_change() {
         }
     };
     served
+        .writes
         .capture(memory::state(NewFact {
             fields: [("reports_to".to_string(), otto.to_string())]
                 .into_iter()
@@ -193,6 +227,7 @@ async fn chain_change() {
     // report back**, so the refusal below is the chain and not the write.
     let (_, kept) = report("bot:delta").await;
     served
+        .writes
         .retract(&kept, Some("moved on"), date(2026, 8, 2), &sigma, None)
         .await
         .expect("sigma is above the report, so the retraction lands");
@@ -220,8 +255,11 @@ async fn chain_change() {
         let change = memory::state_patch(change);
 
         let before = writer.submitted_jobs();
-        let moved = served.update_fact(&address, change, &otto);
-        let retracted = served.retract(&address, Some("moved on"), date(2026, 8, 2), &sigma, None);
+        let moved = served.writes.update_fact(&address, change, &otto);
+        let retracted =
+            served
+                .writes
+                .retract(&address, Some("moved on"), date(2026, 8, 2), &sigma, None);
         let (moved, retracted) = tokio::join!(moved, retracted);
         let jobs = writer.submitted_jobs() - before;
         assert!(
@@ -232,7 +270,7 @@ async fn chain_change() {
             matches!(retracted, Err(MemoryError::KeyNotYours { .. })),
             "round {round}: the retraction is judged against the new chain: {retracted:?}"
         );
-        let fields = served.reads().fields(&bot).await.expect("the fields read");
+        let fields = served.reads.fields(&bot).await.expect("the fields read");
         assert_eq!(
             fields.get("reports_to").map(String::as_str),
             Some(otto.as_str()),
