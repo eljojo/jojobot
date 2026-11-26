@@ -7,13 +7,13 @@
 
 use std::sync::Arc;
 
+use jiff::civil::date;
+use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
-use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
-use jiff::civil::date;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact, FactPatch, Guarded};
+use jojobot_domain::memory::{EntityId, FactPatch, Guarded, NewEntity, NewFact};
 
 /// **A fold over the real store, loaded from its log.**
 async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Folded) {
@@ -67,15 +67,23 @@ async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Folded) {
 #[tokio::test]
 async fn a_renewals_ages_match_the_native_store_after_fill() {
     let scratch = Scratch::new("renewalages");
-    let mut server = Dolt::start(&scratch.0, free_port()).await.expect("the store comes up");
-    let pool = migrated_database(&server, "renewalages").await.expect("a database");
+    let mut server = Dolt::start(&scratch.0, free_port())
+        .await
+        .expect("the store comes up");
+    let pool = migrated_database(&server, "renewalages")
+        .await
+        .expect("a database");
     migrate::run(&pool).await.expect("the schema");
     let (_store, folded) = loaded(pool.clone()).await;
     let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
         "jojobot".into(),
     ));
     let writer = folded.writer();
-    let writes = jojobot_domain::log::claims::Writes::over_log(writer.write_port(), jojobot_domain::clock::Clock::Real).serialised_by(writer.serial());
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
     Box::pin(jojobot_domain::log::claims::job::within(
         job,
         renewal(&writes, &folded.reads()),
@@ -92,7 +100,11 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
         live.newest.expect("the signal") >= live.keys[jojobot_domain::session::ROLE_CLAIMED_AT],
         "the signal follows the heartbeat: {live:?}"
     );
-    assert_eq!(answered(&pool).await - before - 1, 0, "the live age read uses the image");
+    assert_eq!(
+        answered(&pool).await - before - 1,
+        0,
+        "the live age read uses the image"
+    );
     drop(writes);
     drop(writer);
     drop(folded);
@@ -103,30 +115,60 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
         live,
         "after fill"
     );
-    assert_eq!(answered(&pool).await - before - 1, 0, "the filled age read uses the image");
+    assert_eq!(
+        answered(&pool).await - before - 1,
+        0,
+        "the filled age read uses the image"
+    );
     server.stop().await;
 }
 
-async fn renewal(writes: &jojobot_domain::log::claims::Writes, reads: &jojobot_domain::log::claims::Reads) {
+async fn renewal(
+    writes: &jojobot_domain::log::claims::Writes,
+    reads: &jojobot_domain::log::claims::Reads,
+) {
     let bot = EntityId("bot:contract-role-renew-whole".into());
     let role = EntityId("role:contract-renew-whole".into());
     for entity in [
         NewEntity::new(bot.clone(), bot.slug(), "contract-fixture"),
-        NewEntity { parent: Some(bot.clone()), ..NewEntity::new(role.clone(), role.slug(), "contract-fixture") },
+        NewEntity {
+            parent: Some(bot.clone()),
+            ..NewEntity::new(role.clone(), role.slug(), "contract-fixture")
+        },
     ] {
-        writes.add_entity(entity).await.expect("add").written().expect("not blocked");
+        writes
+            .add_entity(entity)
+            .await
+            .expect("add")
+            .written()
+            .expect("not blocked");
     }
-    let role_fields = |claimant: &str, at: jiff::Timestamp| -> std::collections::BTreeMap<String, String> {
-        [(jojobot_domain::session::ROLE_HOLDER.to_string(), claimant.to_string()),
-         (jojobot_domain::session::ROLE_CLAIMED_AT.to_string(), at.to_string())].into_iter().collect()
-    };
-    let t0 = jojobot_domain::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
-    let claimed = writes.capture(
-        computed(NewFact {
+    let role_fields =
+        |claimant: &str, at: jiff::Timestamp| -> std::collections::BTreeMap<String, String> {
+            [
+                (
+                    jojobot_domain::session::ROLE_HOLDER.to_string(),
+                    claimant.to_string(),
+                ),
+                (
+                    jojobot_domain::session::ROLE_CLAIMED_AT.to_string(),
+                    at.to_string(),
+                ),
+            ]
+            .into_iter()
+            .collect()
+        };
+    let t0 =
+        jojobot_domain::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let claimed = writes
+        .capture(computed(NewFact {
             fields: role_fields("delta", t0),
             ..NewFact::about(role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
-    ).await.expect("capture").written().expect("not blocked");
+        }))
+        .await
+        .expect("capture")
+        .written()
+        .expect("not blocked");
     let renewing = |at, extra: FactPatch| {
         computed_patch(FactPatch {
             fields: role_fields("delta", at)
