@@ -163,9 +163,12 @@ fn a_run_read_from_the_runs_is_found_straight_after() {
 /// not there, and after the catch-up it is found.
 #[tokio::test]
 async fn an_unchanged_store_still_retries_a_reload_another_half_left_owed() {
-    use jojobot_domain::memory::testing::InMemoryMemory;
-
-    let store = IndexedMemory::new(Arc::new(InMemoryMemory::booted())).expect("index opens");
+    let world = crate::testing::log_harness::LogHarness::boot(
+        &jojobot_domain::memory::owned::Provisions::default(),
+        &[],
+    )
+    .await;
+    let store = world.indexed().await;
     Refresh::refresh(&store).await;
     let index = store.index();
     let seen = || {

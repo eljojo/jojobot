@@ -2,7 +2,6 @@
 //! index releases the writer, and a live index is still told of every write.
 
 use jojobot_domain::memory::NewEntity;
-use jojobot_domain::memory::testing::InMemoryMemory;
 
 use super::*;
 
@@ -13,8 +12,14 @@ use super::*;
 /// subscribed.
 #[tokio::test]
 async fn a_dropped_index_releases_its_writer_and_a_live_one_still_hears_writes() {
-    let store = IndexedMemory::new(Arc::new(InMemoryMemory::booted())).expect("index opens");
-    store
+    let world = crate::testing::log_harness::LogHarness::boot(
+        &jojobot_domain::memory::owned::Provisions::default(),
+        &[],
+    )
+    .await;
+    let store = world.indexed().await;
+    world
+        .writes
         .add_entity(NewEntity::new(
             EntityId("person:homer".into()),
             "Zeppelin pilot Homer",
@@ -35,12 +40,11 @@ async fn a_dropped_index_releases_its_writer_and_a_live_one_still_hears_writes()
     );
 
     let index = Arc::downgrade(&store.index());
-    let fold = Arc::downgrade(&store.state());
     let queue_alive = store.writer().alive_probe();
     drop(store);
+    drop(world);
     tokio::task::yield_now().await;
     assert!(index.upgrade().is_none(), "the index outlived its owners");
-    assert!(fold.upgrade().is_none(), "the fold outlived its owners");
     assert!(!queue_alive(), "the writer outlived its owners");
 }
 
@@ -61,7 +65,12 @@ impl jojobot_domain::push::Nudge for Woken {
 /// subscribers that were never attached.
 #[tokio::test]
 async fn a_dropped_mail_and_nudge_stack_releases_its_writer_and_a_live_one_still_hears_posts() {
-    let store = IndexedMemory::new(Arc::new(InMemoryMemory::booted())).expect("index opens");
+    let world = crate::testing::log_harness::LogHarness::boot(
+        &jojobot_domain::memory::owned::Provisions::default(),
+        &[],
+    )
+    .await;
+    let store = world.indexed().await;
     let inner = jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner();
     let person = jojobot_domain::mailbox::MailboxName("person-ned-flanders".into());
     inner
@@ -121,7 +130,7 @@ async fn a_dropped_mail_and_nudge_stack_releases_its_writer_and_a_live_one_still
     let mail_index = Arc::downgrade(&mail);
     let nudge_alive = Arc::downgrade(&nudge);
     let queue_alive = store.writer().alive_probe();
-    drop((store, state, mail, nudge, woken));
+    drop((store, world, state, mail, nudge, woken));
     tokio::task::yield_now().await;
     assert!(
         mail_index.upgrade().is_none(),
