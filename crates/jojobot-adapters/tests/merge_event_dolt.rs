@@ -8,15 +8,21 @@
 use std::sync::Arc;
 
 use jiff::civil::date;
-use jojobot_adapters::counted::Counted;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{free_port, migrated_database};
 use jojobot_domain::memory::{EntityId, FactAddress, MemoryError, NewEntity, NewFact, Provenance};
 
 use jojobot_adapters::testing::Scratch;
+
+async fn answered(pool: &sqlx::MySqlPool) -> i64 {
+    let (_, count): (String, String) = sqlx::query_as("SHOW GLOBAL STATUS LIKE 'Questions'")
+        .fetch_one(pool)
+        .await
+        .expect("the server counts its statements");
+    count.parse().expect("a count")
+}
 
 async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
@@ -100,9 +106,9 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
     // The start imports the rows and fills the fold, as a boot does.
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let counted = Arc::new(Counted::new(store.clone()));
-    let folded = Folded::new(counted.clone());
-    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
+    let folded = jojobot_adapters::testing::TestStore::over(&pool, store.clone())
+        .await
+        .into_folded();
     folded.rebuild().await.expect("the fold loads");
 
     // **The import writes an event for each merge**, so the merge made before events
@@ -227,9 +233,9 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
     // The start imports the rows and fills the fold, as a boot does.
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let counted = Arc::new(Counted::new(store.clone()));
-    let folded = Folded::new(counted.clone());
-    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
+    let folded = jojobot_adapters::testing::TestStore::over(&pool, store.clone())
+        .await
+        .into_folded();
     folded.rebuild().await.expect("the fold loads");
     assert_eq!(
         folded
@@ -244,17 +250,16 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
         "the survivor names the stray claim, so the case reaches the branch"
     );
 
-    counted.reset();
+    let before = answered(&pool).await;
     let from_image = folded
         .reads()
         .claim_history(&stray)
         .await
         .expect("the address reads");
+    let statements = answered(&pool).await - before - 1;
     assert_eq!(
-        counted.calls(),
-        0,
-        "the writes of an unmapped claim reached the store: {:?}",
-        counted.seen()
+        statements, 0,
+        "the writes of an unmapped claim reached the store: {statements} statements"
     );
     // **An imported write's empty lists read as not kept in the image.** The row holds
     // `[]` for each list, and the import carries a row's list as the log's list: the
