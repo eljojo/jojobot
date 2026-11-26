@@ -699,22 +699,50 @@ impl Story {
     /// before it serves, so the retired kind is one this process could parse
     /// until the boot reconciles it away.
     pub async fn begin_on_an_instance_an_older_build_left(bot: &str, retired: &str) -> Self {
-        let store = InMemoryMemory::new();
-        // The kinds an older build left: the ones this build ships and the retired one.
-        store.set_kinds(
-            jojobot_domain::memory::kinds::SHIPPED
+        // The log an older build left: it declared the kinds that build shipped, which are the
+        // ones this build ships and the retired one.
+        let (log, earlier) = Self::the_log_an_earlier_boot_left().await;
+        let kinds: Vec<&str> = jojobot_domain::memory::kinds::SHIPPED
+            .iter()
+            .copied()
+            .chain([retired])
+            .collect();
+        let events = earlier.read_claims(|state| {
+            jojobot_domain::log::claims::import::reconcile_kinds(state, &kinds, &[])
+        });
+        earlier.submit_events(events).await;
+        // **The double is what it says it is**: the older build's log holds the retired kind,
+        // so the story that follows is about a boot that finds it.
+        assert!(
+            earlier
+                .read_claims(|state| state.declared_kinds())
                 .iter()
-                .chain([&retired])
-                .map(|token| {
-                    (
-                        token.to_string(),
-                        jojobot_domain::memory::types::Origin::Shipped,
-                    )
-                })
-                .collect(),
+                .any(|(token, _)| token == retired),
+            "the log the older build left declares {retired}"
         );
-        store.boot();
-        Self::serve(bot, World::Fake(Self::wired(store))).await
+        drop(earlier);
+        Self::serve(bot, World::Log(log)).await
+    }
+
+    /// **A log an earlier boot left**, with the kinds and the types this build ships declared
+    /// and nothing supplied: the next boot is the one that supplies the records and reconciles
+    /// the kinds, and what a story asks is what that boot does about what it finds.
+    async fn the_log_an_earlier_boot_left() -> (
+        jojobot_domain::log::testing::InMemoryLog,
+        jojobot_adapters::testing::log_harness::LogHarness,
+    ) {
+        let shipped: Vec<_> = jojobot_domain::memory::kinds::shipped_declarations()
+            .into_iter()
+            .chain(jojobot_mcp::seed::shipped_types())
+            .collect();
+        let log = jojobot_domain::log::testing::InMemoryLog::default();
+        let earlier = jojobot_adapters::testing::log_harness::LogHarness::boot_over(
+            log.clone(),
+            &jojobot_domain::memory::owned::Provisions::default(),
+            &shipped,
+        )
+        .await;
+        (log, earlier)
     }
 
     /// **Serve a jojobot over a store that already holds things**, the state of an
@@ -726,15 +754,18 @@ impl Story {
         bot: &str,
         prefill: Vec<jojobot_domain::memory::NewEntity>,
     ) -> Self {
-        let store = InMemoryMemory::seeded();
+        let (log, earlier) = Self::the_log_an_earlier_boot_left().await;
         for entity in prefill {
-            jojobot_domain::memory::Memory::add_entity(&store, entity)
+            earlier
+                .writes
+                .add_entity(entity)
                 .await
-                .expect("the store takes what it was prefilled with")
+                .expect("the log takes what it was prefilled with")
                 .written()
                 .expect("nothing in the prefill collides");
         }
-        Self::serve(bot, World::Fake(Self::wired(store))).await
+        drop(earlier);
+        Self::serve(bot, World::Log(log)).await
     }
 
     /// **Serve a jojobot that is acting out a day**, the way an operator does
