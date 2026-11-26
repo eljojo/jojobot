@@ -838,17 +838,23 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                             claim.derived = sets;
                             memory
                                 .writes
-                                .update_fact_with_claim(
+                                .update_fact(
                                     &note,
                                     FactPatch {
                                         content: Some("a note, edited".into()),
                                         ..Default::default()
                                     },
                                     &EntityId("bot:sigma".into()),
-                                    claim,
                                 )
                                 .await
-                                .expect("the act")
+                                .expect("the edit")
+                                .written()
+                                .expect("not blocked");
+                            memory
+                                .writes
+                                .capture(claim)
+                                .await
+                                .expect("the claim beside it")
                                 .written()
                                 .expect("not blocked");
                         }
@@ -1386,7 +1392,7 @@ async fn a_journaled_store_refuses_a_claim_write_with_no_writer_job() {
 #[tokio::test]
 async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
     use jojobot_domain::memory::Guarded;
-    use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
+    use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
     let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-renewal").await;
     let bot = EntityId("bot:sigma".into());
@@ -1455,28 +1461,28 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
         );
         writer
             .run(async move {
-                let mut patch = FactPatch {
-                    fields,
-                    role_move: Some(RoleMove {
-                        kind: RoleMoveKind::Renew,
-                        role: "lease-version".into(),
-                        claimant: "delta".into(),
-                    }),
-                    ..Default::default()
-                };
-                patch.derived = patch.fields.keys().cloned().collect();
+                let renewed_at: jiff::Timestamp = fields[ROLE_CLAIMED_AT]
+                    .parse()
+                    .expect("the renewed moment parses");
+                let patch = jojobot_domain::session::role_write::RoleWrite::Renew {
+                    claimant: "delta",
+                    at: renewed_at,
+                }
+                .patch("lease-version");
                 let job = jojobot_domain::log::claims::job::test_job(
                     &jojobot_domain::actor::Actor::System("jojobot".into()),
                 );
-                jojobot_domain::log::claims::job::within(
-                    job,
-                    memory.writes.update_fact_with_claim(
-                        &claimed,
-                        patch,
-                        &bot,
-                        NewFact::about(role, "delta renews the role", date(2026, 9, 1)),
-                    ),
-                )
+                jojobot_domain::log::claims::job::within(job, async {
+                    memory.writes.update_fact(&claimed, patch, &bot).await?;
+                    memory
+                        .writes
+                        .capture(NewFact::about(
+                            role,
+                            "delta renews the role",
+                            date(2026, 9, 1),
+                        ))
+                        .await
+                })
                 .await
             })
             .await
