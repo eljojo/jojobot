@@ -2738,7 +2738,7 @@ mod tests {
     /// consulted and not just accepted as a parameter.
     #[tokio::test]
     async fn migrate_bot_column_rewrites_a_handle_stored_before_resolution_existed() {
-        use jojobot_domain::memory::{Memory, NewEntity};
+        use jojobot_domain::memory::NewEntity;
 
         let pool = shared_database("migrate-bot-column-sessions")
             .await
