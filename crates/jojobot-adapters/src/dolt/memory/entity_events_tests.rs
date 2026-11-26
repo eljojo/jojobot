@@ -736,7 +736,11 @@ async fn a_write_after_a_merge_leaves_the_held_fields_what_a_fold_makes() {
     use std::collections::BTreeMap;
 
     let mut world = world("folded-write-newest").await;
-    let (memory, alpha, beta) = (world.memory.clone(), id("person:alpha"), id("person:beta"));
+    crate::testing::open_seam(&world.writer, &world.store).await;
+    let memory = jojobot_domain::log::claims::Writes::over_log(
+        world.writer.write_port(), jojobot_domain::clock::Clock::Real,
+    ).serialised_by(world.writer.serial());
+    let (memory, alpha, beta) = (memory, id("person:alpha"), id("person:beta"));
     for handle in [&alpha, &beta] {
         let (memory, new) = (
             memory.clone(),
@@ -924,7 +928,10 @@ async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor()
 
     const MERGES: usize = 65;
     let mut world = world("folded-write-chain").await;
-    let memory = world.memory.clone();
+    crate::testing::open_seam(&world.writer, &world.store).await;
+    let memory = jojobot_domain::log::claims::Writes::over_log(
+        world.writer.write_port(), jojobot_domain::clock::Clock::Real,
+    ).serialised_by(world.writer.serial());
     let letters = |n: usize| {
         format!(
             "{}{}",
