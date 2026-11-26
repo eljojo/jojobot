@@ -120,7 +120,7 @@ fn id(handle: &str) -> EntityId {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
     let mut world = world("entity-events-writers").await;
-    let (memory, homer) = (world.writes().await, id("person:homer"));
+    let (memory, homer) = (world.memory.clone(), id("person:homer"));
 
     let made = {
         let memory = memory.clone();
@@ -197,7 +197,7 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
 async fn a_rename_moves_the_spelling_and_keeps_the_object() {
     let mut world = world("entity-events-rename").await;
     let (memory, from, to) = (
-        world.writes().await,
+        world.memory.clone(),
         id("person:homer"),
         id("person:homer-simpson"),
     );
@@ -479,13 +479,12 @@ async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
     .await
     .expect("legacy entity rows");
 
-    let reads = the_fold_over(&world).await.reads();
-    let memory = reads.clone();
+    let memory = world.memory.clone();
     let inside = world
         .job(async move { memory.list_entities(None).await })
         .await;
     assert!(inside.is_ok(), "the State's kinds read the row: {inside:?}");
-    let outside = reads.list_entities(None).await;
+    let outside = world.memory.list_entities(None).await;
     assert!(
         outside.is_ok(),
         "a shipped kind reads outside a job too: {outside:?}"
@@ -565,7 +564,7 @@ fn reads_ok<T: std::fmt::Debug>(read: &str, answer: Result<T, MemoryError>) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stored_row_of_an_archived_kind_still_reads() {
     let mut world = a_world_with_an_archived_kind("entity-events-row-archived-kind").await;
-    let memory = the_fold_over(&world).await.reads();
+    let memory = world.memory.clone();
     let read = world
         .job(async move { memory.list_entities(None).await })
         .await;
@@ -989,6 +988,14 @@ async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor()
             }
         }
     }
+    // The object the first thing is filed under, read before any merge folds it away.
+    let first_key = world
+        .writer
+        .seam()
+        .expect("the seam opened")
+        .read_claims(|state| state.resolve(things[0].as_str()).cloned())
+        .expect("the State holds the first thing")
+        .0;
     let held = {
         let (memory, fact) = (
             memory.clone(),
@@ -1048,21 +1055,13 @@ async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor()
     // revision names**: the walk of where a claim is served follows the chain of merges to its
     // end, and the revision's claim body carries what it found. A walk that stopped early
     // names a thing that was itself folded away.
-    let badge_of = |handle: EntityId| {
-        let store = world.store.clone();
-        async move {
-            sqlx::query_scalar::<_, String>("SELECT badge FROM entity WHERE id = ?")
-                .bind(handle.as_str())
-                .fetch_one(&store)
-                .await
-                .expect("the thing wears a badge")
-        }
-    };
-    let (first_key, last_key) = (
-        badge_of(things[0].clone()).await,
-        badge_of(things[MERGES].clone()).await,
-    );
     let seam = world.writer.seam().expect("the seam opened");
+    let badge_of = |handle: EntityId| {
+        seam.read_claims(|state| state.resolve(handle.as_str()).cloned())
+            .expect("the State holds the thing")
+            .0
+    };
+    let last_key = badge_of(things[MERGES].clone());
     let held_claim = seam.read_claims(|state| {
         let record = state.record_at_origin(&jojobot_domain::log::ObjectId(first_key), "f1")?;
         state
