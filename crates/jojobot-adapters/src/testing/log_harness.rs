@@ -1155,4 +1155,356 @@ mod tests {
             "a whole write has no parts"
         );
     }
+
+    /// A person with a bot to write as.
+    async fn a_person_and_a_writer(harness: &LogHarness, person: &str, name: &str) -> EntityId {
+        for (handle, name) in [("bot:gamma", "Gamma"), (person, name)] {
+            if harness.reads.fields(&EntityId(handle.into())).await.is_ok() {
+                continue;
+            }
+            harness
+                .writes
+                .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
+                .await
+                .expect("the entity is added")
+                .written()
+                .expect("the entity is not blocked");
+        }
+        EntityId(person.into())
+    }
+
+    /// **Taking back the newer write of a key brings the older one back.** The key is held by
+    /// the newest write of it that still stands, so a retraction of the newest leaves the
+    /// older write as what the thing holds.
+    #[tokio::test]
+    async fn retracting_the_newer_write_of_a_key_brings_the_older_back() {
+        let harness = LogHarness::boot(&Provisions::default(), &[]).await;
+        let lisa = a_person_and_a_writer(&harness, "person:lisa", "Lisa").await;
+        let nickname = |value: &str| NewFact {
+            sets: ["nickname".to_string()].into(),
+            fields: [("nickname".to_string(), value.to_string())].into(),
+            ..NewFact::about(
+                lisa.clone(),
+                format!("called {value}"),
+                jiff::civil::date(2026, 9, 1),
+            )
+        };
+        harness
+            .writes
+            .capture(nickname("Lis"))
+            .await
+            .expect("captured")
+            .written()
+            .expect("not blocked");
+        let newer = harness
+            .writes
+            .capture(nickname("Lise"))
+            .await
+            .expect("captured")
+            .written()
+            .expect("not blocked");
+        let held = |harness: &LogHarness| {
+            let reads = harness.reads.clone();
+            let lisa = lisa.clone();
+            async move { reads.fields(&lisa).await.expect("the thing reads")["nickname"].clone() }
+        };
+        assert_eq!(
+            held(&harness).await,
+            "Lise",
+            "the newest write is what the thing holds"
+        );
+
+        harness
+            .writes
+            .retract(
+                &newer.address(),
+                Some("never said"),
+                jiff::civil::date(2026, 9, 2),
+                &EntityId("bot:gamma".into()),
+                None,
+            )
+            .await
+            .expect("the claim is taken back");
+        assert_eq!(
+            held(&harness).await,
+            "Lis",
+            "the older write stands again once the newer is taken back"
+        );
+    }
+
+    /// **A write whose caller is dropped after the commit is still served and still told to the
+    /// index.** The write's work is owned by the writer: a caller that stops waiting once the
+    /// batch is on the log cannot cut what follows the commit, and a search finds the write.
+    #[tokio::test]
+    async fn a_write_whose_caller_was_dropped_after_the_commit_still_reaches_the_index() {
+        use jojobot_domain::log::claims::{ClaimsLender, WritePort};
+        use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        /// A port that holds every commit after it landed, until the case lets it go.
+        struct HoldsAfterTheCommit {
+            inner: Arc<dyn WritePort>,
+            landed: Arc<AtomicUsize>,
+            held: Arc<tokio::sync::Semaphore>,
+        }
+        impl ClaimsLender for HoldsAfterTheCommit {
+            fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
+                self.inner.lend(read)
+            }
+        }
+        #[async_trait::async_trait]
+        impl WritePort for HoldsAfterTheCommit {
+            async fn settle(&self) -> Result<(), MemoryError> {
+                self.inner.settle().await
+            }
+            fn needs_the_writer(&self) -> bool {
+                self.inner.needs_the_writer()
+            }
+            async fn submit(
+                &self,
+                receipt: Option<(jojobot_domain::request::Reservation, String)>,
+                ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+                claims: Vec<Event<ClaimEvent>>,
+                at: jiff::Timestamp,
+            ) -> Result<(), MemoryError> {
+                self.inner.submit(receipt, ledger, claims, at).await?;
+                self.landed.fetch_add(1, Ordering::SeqCst);
+                self.held
+                    .acquire()
+                    .await
+                    .expect("the hold is never closed")
+                    .forget();
+                Ok(())
+            }
+            fn app_attempt(
+                &self,
+                key: &jojobot_domain::request::events::AppKey,
+            ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError>
+            {
+                self.inner.app_attempt(key)
+            }
+        }
+
+        let harness = LogHarness::boot(&Provisions::default(), &[]).await;
+        let indexed = harness.indexed().await;
+        let retrieval = crate::search::Retrieval::new(indexed.index(), Vec::new());
+        let landed = Arc::new(AtomicUsize::new(0));
+        let held = Arc::new(tokio::sync::Semaphore::new(0));
+        let hanging = Writes::over_log(
+            Arc::new(HoldsAfterTheCommit {
+                inner: harness.port(),
+                landed: landed.clone(),
+                held: held.clone(),
+            }),
+            Clock::Real,
+        )
+        .serialised_by(harness.writer().serial())
+        .with_after_append(Arc::new(harness.follower.clone()));
+
+        let marge = EntityId("person:marge".into());
+        let call = {
+            let (hanging, marge) = (hanging.clone(), marge.clone());
+            tokio::spawn(async move {
+                hanging
+                    .add_entity(NewEntity::new(marge, "Marge", "fixture"))
+                    .await
+            })
+        };
+        for _ in 0..1000 {
+            if landed.load(Ordering::SeqCst) >= 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(landed.load(Ordering::SeqCst), 1, "the batch is on the log");
+        call.abort();
+        let _ = call.await;
+        held.add_permits(1);
+        harness.writer().run(async {}).await;
+
+        let found = |hits: &[Hit]| {
+            hits.iter().any(
+                |hit| matches!(hit, Hit::Entity { entity, .. } if entity.id.as_str() == "person:marge"),
+            )
+        };
+        let mut hits = Vec::new();
+        for _ in 0..50 {
+            hits = retrieval
+                .search(&SearchQuery::text("Marge"))
+                .await
+                .expect("search ok");
+            if found(&hits) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            found(&hits),
+            "the write whose caller was dropped is told to the index: {hits:?}"
+        );
+        assert!(
+            harness.reads.fields(&marge).await.is_ok(),
+            "and is served by the reads"
+        );
+    }
+
+    /// **A rename and a merge publish both things they touch, that a handle moved, and the things
+    /// that hold either name.** A subscriber of the writer hears it once the write's job has
+    /// finished, with the count of landed writes moving by one.
+    #[tokio::test]
+    async fn a_rename_and_a_merge_publish_what_they_touched_and_that_a_handle_moved() {
+        use crate::writer::publish::{Change, Subscriber};
+        #[derive(Default)]
+        struct Records(std::sync::Mutex<Vec<Change>>);
+        #[async_trait::async_trait]
+        impl Subscriber for Records {
+            async fn changed(&self, changes: &[Change]) {
+                self.0.lock().expect("the list").extend_from_slice(changes);
+            }
+        }
+        // The changes of the things a write touched, in order.
+        let things = |records: &Records| {
+            records
+                .0
+                .lock()
+                .expect("the list")
+                .iter()
+                .filter_map(|change| match change {
+                    Change::Things {
+                        touched,
+                        names_changed,
+                        generation,
+                    } => Some((touched.clone(), *names_changed, *generation)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let harness = LogHarness::boot(&Provisions::default(), &[]).await;
+        let lisa = a_person_and_a_writer(&harness, "person:lisa", "Lisa").await;
+        let bart = a_person_and_a_writer(&harness, "person:bart", "Bart").await;
+        let ralph = a_person_and_a_writer(&harness, "person:ralph", "Ralph").await;
+        // Ralph holds a field whose value is Lisa's handle, so he holds her name.
+        harness
+            .writes
+            .capture(NewFact {
+                sets: ["likes".to_string()].into(),
+                fields: [("likes".to_string(), lisa.to_string())].into(),
+                ..NewFact::about(ralph.clone(), "likes her", jiff::civil::date(2026, 9, 1))
+            })
+            .await
+            .expect("captured")
+            .written()
+            .expect("not blocked");
+
+        let records = Arc::new(Records::default());
+        harness
+            .writer()
+            .subscribe_borrowed(Arc::downgrade(&records) as std::sync::Weak<dyn Subscriber>);
+        let before = things(&records).len();
+
+        harness
+            .writes
+            .rename_entity(
+                &lisa,
+                &EntityId("person:milhouse".into()),
+                None,
+                jiff::civil::date(2026, 9, 2),
+                jojobot_domain::memory::Override::none(),
+                None,
+            )
+            .await
+            .expect("the rename lands")
+            .written()
+            .expect("not blocked");
+        let renamed = things(&records);
+        assert_eq!(renamed.len(), before + 1, "one publication for the rename");
+        let (touched, names_changed, generation) = renamed.last().cloned().expect("a change");
+        assert!(names_changed, "a rename says a handle moved");
+        assert!(
+            touched.contains(&EntityId("person:milhouse".into())) && touched.contains(&ralph),
+            "the renamed thing and the thing that holds its name are published: {touched:?}"
+        );
+
+        harness
+            .writes
+            .merge(
+                &bart,
+                &EntityId("person:milhouse".into()),
+                Some("filed twice"),
+                jiff::civil::date(2026, 9, 3),
+                &EntityId("bot:gamma".into()),
+                None,
+            )
+            .await
+            .expect("the merge lands");
+        let merged = things(&records);
+        assert_eq!(
+            merged.len(),
+            renamed.len() + 1,
+            "one publication for the merge"
+        );
+        let (touched, names_changed, later) = merged.last().cloned().expect("a change");
+        assert!(names_changed, "a merge says a handle moved");
+        assert!(
+            touched.contains(&EntityId("person:milhouse".into())),
+            "the survivor of the merge is published: {touched:?}"
+        );
+        assert!(
+            later > generation,
+            "the count of landed writes moves with each"
+        );
+    }
+
+    /// **A merge takes the folded thing out of the index.** The write publishes the things it
+    /// touched; the folded thing is one of them, so the index reads it again, finds it served
+    /// as the survivor and drops the document it held under the folded name.
+    // The proof is red: `touched_by` (after_append.rs) names the object of a merge by
+    // `State::handle`, which answers the survivor's handle for the folded object once the merge
+    // is applied, so the folded handle is never published and the index keeps its document. The
+    // fold published both things (fold/landed_tests, a merge the image cannot follow publishes
+    // both things and a moved handle). It turns green with the fix of that function.
+    #[tokio::test]
+    #[ignore = "touched_by publishes the survivor for the folded object, so the index keeps the folded thing's document (after_append.rs)"]
+    async fn a_merge_takes_the_folded_thing_out_of_the_index() {
+        use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
+
+        let harness = LogHarness::boot(&Provisions::default(), &[]).await;
+        let lisa = a_person_and_a_writer(&harness, "person:lisa", "Lisa").await;
+        let bart = a_person_and_a_writer(&harness, "person:bart", "Bart").await;
+        let indexed = harness.indexed().await;
+        let retrieval = crate::search::Retrieval::new(indexed.index(), Vec::new());
+        harness
+            .writes
+            .merge(
+                &bart,
+                &lisa,
+                Some("filed twice"),
+                jiff::civil::date(2026, 9, 3),
+                &EntityId("bot:gamma".into()),
+                None,
+            )
+            .await
+            .expect("the merge lands");
+
+        let folded_hit = |hits: &[Hit]| {
+            hits.iter()
+                .any(|hit| matches!(hit, Hit::Entity { entity, .. } if entity.id == bart))
+        };
+        let mut hits = Vec::new();
+        for _ in 0..50 {
+            hits = retrieval
+                .search(&SearchQuery::text("Bart"))
+                .await
+                .expect("search ok");
+            if !folded_hit(&hits) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            !folded_hit(&hits),
+            "the folded thing is not a hit of its own after the merge: {hits:?}"
+        );
+    }
 }
