@@ -456,8 +456,6 @@ struct Merged {
     writer: crate::writer::Writer,
     survivor: EntityId,
     folded: EntityId,
-    survivor_key: EntityId,
-    folded_key: EntityId,
     /// For each claim the merge moved: the id it had and the id it was given.
     moved: Vec<(String, String)>,
 }
@@ -636,35 +634,11 @@ impl Merged {
             .expect("update_fact ok")
             .written()
             .expect("the guard waves it through");
-        let reads = crate::fold::Folded::new(std::sync::Arc::new(memory.clone()))
-            .with_writer(writer.clone())
-            .reads();
-        let known = reads.list_entities(None).await.expect("the roster reads");
-        let survivor_key = EntityId(
-            known
-                .iter()
-                .find(|entity| entity.id == survivor)
-                .expect("the survivor exists")
-                .badge
-                .clone()
-                .expect("the survivor has an identity"),
-        );
-        let folded_key = EntityId(
-            known
-                .iter()
-                .find(|entity| entity.id == folded)
-                .expect("the folded thing exists")
-                .badge
-                .clone()
-                .expect("the folded thing has an identity"),
-        );
         Merged {
             memory,
             writer,
             survivor,
             folded,
-            survivor_key,
-            folded_key,
             moved: Vec::new(),
         }
     }
@@ -737,15 +711,62 @@ async fn events_that_lead_back_to_where_they_began_are_an_error_and_not_an_answe
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let mut merged = Merged::before(pool.clone()).await;
-    merged.fold().await;
-    let (first_was, first_now) = merged.moved[0].clone();
-    let (second_was, _) = merged.moved[1].clone();
+    // **The merge is planted as rows**, as a deployed build wrote it: the loop below is
+    // edited into the event rows of the table, and the log refuses to close such a loop.
+    let memory = DoltMemory::open(pool.clone());
+    let survivor = EntityId::person("person:homer");
+    let folded = EntityId::person("person:apu");
+    let survivor_key = EntityId(
+        crate::testing::legacy::seed_entity_rows(
+            &pool,
+            NewEntity::new(survivor.clone(), "Homer", "fixture"),
+        )
+        .await
+        .expect("the survivor row")
+        .badge
+        .expect("the survivor has an identity"),
+    );
+    let folded_key = EntityId(
+        crate::testing::legacy::seed_entity_rows(
+            &pool,
+            NewEntity::new(folded.clone(), "Apu", "fixture"),
+        )
+        .await
+        .expect("the folded row")
+        .badge
+        .expect("the folded thing has an identity"),
+    );
+    for what in ["runs the store", "closes at night"] {
+        memory
+            .seed_capture(NewFact::about(folded.clone(), what, date(2026, 9, 1)))
+            .await
+            .expect("capture")
+            .written()
+            .expect("allowed");
+    }
+    memory
+        .seed_merge(
+            &folded,
+            &survivor,
+            Some("filed twice"),
+            date(2026, 9, 3),
+            &EntityId("bot:sigma".into()),
+            Some("run-a"),
+        )
+        .await
+        .expect("the fold lands");
+    let moved = memory
+        .merge_events(Some(&survivor))
+        .await
+        .expect("events read")[0]
+        .claims
+        .clone();
+    let (first_was, first_now) = moved[0].clone();
+    let (second_was, _) = moved[1].clone();
 
     // A later event that gives the claim its old address back.
-    let at = merged
-        .memory
-        .merge_events(Some(&merged.survivor))
+    let at = memory
+        .merge_events(Some(&survivor))
         .await
         .expect("events read")[0]
         .merged_at
@@ -765,8 +786,8 @@ async fn events_that_lead_back_to_where_they_began_are_an_error_and_not_an_answe
         )
         .bind(first_no + 1)
         .bind(ordinal)
-        .bind(merged.survivor_key.as_str())
-        .bind(merged.folded_key.as_str())
+        .bind(survivor_key.as_str())
+        .bind(folded_key.as_str())
         .bind(&at)
         .bind(folded_id)
         .bind(survivor_id)
@@ -775,22 +796,22 @@ async fn events_that_lead_back_to_where_they_began_are_an_error_and_not_an_answe
         .expect("the loop's event lands");
     }
 
-    let old = FactAddress::new(merged.folded.clone(), FactId(first_was.clone()));
-    let looped = merged.memory.moved_address(&old).await;
+    let old = FactAddress::new(folded.clone(), first_was.clone());
+    let looped = memory.moved_address(&old).await;
     let what = damage_of(looped, "a loop is damage");
     // **The things in the loop are named by their handles**, and the keys the
     // store files them under are told to nobody.
     assert!(
-        what.contains(merged.folded.as_str()) && what.contains(merged.survivor.as_str()),
+        what.contains(folded.as_str()) && what.contains(survivor.as_str()),
         "the loop names its things: {what}"
     );
     assert!(
-        !what.contains(merged.folded_key.as_str()) && !what.contains(merged.survivor_key.as_str()),
+        !what.contains(folded_key.as_str()) && !what.contains(survivor_key.as_str()),
         "a key the store files them under reached the answer: {what}"
     );
-    let untouched = FactAddress::new(merged.folded.clone(), FactId(second_was.clone()));
+    let untouched = FactAddress::new(folded.clone(), second_was.clone());
     assert!(
-        merged.memory.moved_address(&untouched).await.is_ok(),
+        memory.moved_address(&untouched).await.is_ok(),
         "an address the loop does not touch still reads"
     );
 }
