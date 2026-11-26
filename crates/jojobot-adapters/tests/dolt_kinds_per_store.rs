@@ -27,10 +27,15 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
     let warm = jojobot_adapters::testing::TestStore::open(&warm_pool)
         .await
         .into_folded();
+    let warm_writes = jojobot_domain::log::claims::Writes::over_log(
+        warm.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(warm.writer().serial());
     let homer = EntityId("person:homer".to_string());
     let marge = EntityId("person:marge".to_string());
     for handle in [&homer, &marge] {
-        warm.add_entity(NewEntity::new(handle.clone(), handle.as_str(), "fixture"))
+        warm_writes.add_entity(NewEntity::new(handle.clone(), handle.as_str(), "fixture"))
             .await
             .expect("add")
             .written()
@@ -38,6 +43,7 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
     }
 
     // The first writer lets go of the log before the second takes it.
+    drop(warm_writes);
     drop(warm);
     // The same database, a store that has read nothing, one connection, and the
     // writer the merge is decided over.
@@ -45,13 +51,18 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
         .database_with("kindscold", 1)
         .await
         .expect("a pool of one connection");
-    let writer = jojobot_adapters::fold::Folded::new(std::sync::Arc::new(
-        DoltMemory::open(cold).journaled(),
-    ));
+    let writer = jojobot_adapters::testing::TestStore::over(
+        &cold,
+        std::sync::Arc::new(DoltMemory::open(cold.clone()).journaled()),
+    ).await.into_folded();
     writer.rebuild().await.expect("the image fills");
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        writer.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    ).serialised_by(writer.writer().serial());
     let merged = tokio::time::timeout(
         Duration::from_secs(60),
-        writer.merge(
+        writes.merge(
             &homer,
             &marge,
             Some("filed twice"),
