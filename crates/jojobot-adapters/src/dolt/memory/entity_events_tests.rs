@@ -471,7 +471,7 @@ async fn a_journaled_store_refuses_an_entity_write_with_no_writer_job() {
 /// process has seen declared answer, and a shipped kind is always among them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
-    let mut world = world("entity-events-row-kinds").await;
+    let mut world = world_over("entity-events-row-kinds", false).await;
     crate::testing::legacy::seed_entity_rows(
         &world.store,
         NewEntity::new(id("thing:alpha"), "Alpha", "fixture"),
@@ -479,12 +479,15 @@ async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
     .await
     .expect("legacy entity rows");
 
-    let memory = world.memory.clone();
+    crate::testing::legacy::import_claims_now(&world.store).await;
+    crate::testing::open_seam(&world.writer, &world.store).await;
+    let reads = the_fold_over(&world).await.reads();
+    let memory = reads.clone();
     let inside = world
         .job(async move { memory.list_entities(None).await })
         .await;
     assert!(inside.is_ok(), "the State's kinds read the row: {inside:?}");
-    let outside = world.memory.list_entities(None).await;
+    let outside = reads.list_entities(None).await;
     assert!(
         outside.is_ok(),
         "a shipped kind reads outside a job too: {outside:?}"
@@ -500,34 +503,10 @@ async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
 /// thing decodes its handle and does not ask the declarations.
 async fn a_world_with_an_archived_kind(name: &str) -> World {
     use jojobot_domain::memory::kinds;
-    let world = world(name).await;
+    let world = world_over(name, false).await;
     let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
-    let seam = {
-        let (opener, pool) = (
-            world.writer.clone(),
-            crate::writer::sql::Pool::from(world.store.clone()),
-        );
-        world
-            .writer
-            .run(async move { opener.ensure_seam(&pool).await })
-            .await
-            .expect("the seam opens")
-    };
-    // An earlier build shipped `retired-walrus-two` as well: its object is in the log.
-    let earlier: Vec<&str> = kinds::SHIPPED
-        .iter()
-        .copied()
-        .chain([ARCHIVED_KIND])
-        .collect();
-    let planted = seam.read_claims(|state| {
-        jojobot_domain::log::claims::import::reconcile_kinds(state, &earlier, &[])
-    });
-    let committing = std::sync::Arc::clone(&seam);
-    world
-        .writer
-        .run(async move { committing.submit(vec![], planted, at).await })
-        .await
-        .expect("the earlier build's kind commits");
+    crate::testing::legacy::seed_kind_row(&world.store, ARCHIVED_KIND,
+        jojobot_domain::memory::types::Origin::Shipped, &[]).await.expect("the earlier shipped kind");
     kinds::intern_declared([ARCHIVED_KIND]);
     crate::testing::legacy::seed_entity_rows(
         &world.store,
@@ -535,6 +514,9 @@ async fn a_world_with_an_archived_kind(name: &str) -> World {
     )
     .await
     .expect("legacy entity rows");
+    crate::testing::legacy::import_claims_now(&world.store).await;
+    crate::testing::open_seam(&world.writer, &world.store).await;
+    let seam = world.writer.seam().expect("the imported seam");
     // The build stops shipping it: the kind step archives the object.
     crate::claims_import::declare_the_kinds_once(&world.writer, &world.store, &[], at)
         .await
@@ -564,7 +546,7 @@ fn reads_ok<T: std::fmt::Debug>(read: &str, answer: Result<T, MemoryError>) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stored_row_of_an_archived_kind_still_reads() {
     let mut world = a_world_with_an_archived_kind("entity-events-row-archived-kind").await;
-    let memory = world.memory.clone();
+    let memory = the_fold_over(&world).await.reads();
     let read = world
         .job(async move { memory.list_entities(None).await })
         .await;
