@@ -112,6 +112,15 @@ pub fn touched_by(state: &State, events: &[Event<ClaimEvent>]) -> (Vec<EntityId>
                     add(handle);
                 }
             }
+            // **A declaration folds again the things that hold the keys it names**, and what
+            // they hold may be what the declaration changed (a key that becomes a counter holds
+            // the sum of its writes), so each holder is read again. A withdrawal happens at the
+            // boot's reconcile, before anything reads, and is not published.
+            ClaimEvent::TypeDeclared { kind, declaration } => {
+                for handle in state.holders_of_declared_keys(kind, declaration) {
+                    add(handle);
+                }
+            }
             _ => {}
         }
     }

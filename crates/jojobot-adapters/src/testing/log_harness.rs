@@ -1456,6 +1456,82 @@ mod tests {
         );
     }
 
+    /// **A declaration that makes a key a counter refreshes the document of each thing that
+    /// holds the key.** The key was held by its newest write, and a summing declaration folds
+    /// it again to the sum of its writes, so the document the index holds for the thing says
+    /// a value the thing no longer holds until the declaration publishes the holders.
+    #[tokio::test]
+    async fn declaring_a_key_a_counter_refreshes_the_documents_of_its_holders() {
+        use jojobot_domain::memory::search::{HeldField, Search, SearchQuery};
+        use jojobot_domain::memory::types::{DeclaredType, Field};
+
+        let harness = LogHarness::boot(&Provisions::default(), &[]).await;
+        let lisa = a_person_and_a_writer(&harness, "person:lisa", "Lisa").await;
+        for (count, said) in [("1", "one donut"), ("2", "two donuts")] {
+            harness
+                .writes
+                .capture(NewFact {
+                    sets: ["donuts".to_string()].into(),
+                    fields: [("donuts".to_string(), count.to_string())].into(),
+                    ..NewFact::about(lisa.clone(), said, jiff::civil::date(2026, 9, 1))
+                })
+                .await
+                .expect("the claim lands");
+        }
+        let indexed = harness.indexed().await;
+        let retrieval = crate::search::Retrieval::new(indexed.index(), Vec::new());
+        let holding = |value: &str| SearchQuery {
+            holding: vec![HeldField {
+                key: "donuts".to_string(),
+                value: Some(value.to_string()),
+            }],
+            ..SearchQuery::default()
+        };
+        let found = |hits: &[jojobot_domain::memory::search::Hit]| {
+            hits.iter().any(|hit| {
+                matches!(hit, jojobot_domain::memory::search::Hit::Entity { entity, .. } if entity.id == lisa)
+            })
+        };
+        let before = retrieval.search(&holding("2")).await.expect("search ok");
+        assert!(
+            found(&before),
+            "the newest write is what she holds: {before:?}"
+        );
+
+        harness
+            .writes
+            .declare_type(
+                DeclaredType::new("donut-eaten", vec![Field::summing("donuts")]),
+                None,
+            )
+            .await
+            .expect("the declaration lands");
+        assert_eq!(
+            harness
+                .reads
+                .fields(&lisa)
+                .await
+                .expect("the State reads")
+                .get("donuts")
+                .map(String::as_str),
+            Some("3"),
+            "the State folds the key to the sum of its writes"
+        );
+
+        let mut hits = Vec::new();
+        for _ in 0..50 {
+            hits = retrieval.search(&holding("3")).await.expect("search ok");
+            if found(&hits) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            found(&hits),
+            "she holds the sum once the key is a counter, and the index says so: {hits:?}"
+        );
+    }
+
     /// **A merge takes the folded thing out of the index.** The write publishes the things it
     /// touched; the folded thing is one of them, so the index reads it again, finds it served
     /// as the survivor and drops the document it held under the folded name.

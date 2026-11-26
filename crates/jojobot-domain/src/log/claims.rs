@@ -1097,6 +1097,34 @@ impl State {
         self.handle_of(object)
     }
 
+    /// **The things whose folded fields a declaration of `kind` moved**: those that hold a key
+    /// the kind named before or names now. The State folds them again when it applies the
+    /// declaration, so a layer that holds a copy of what they hold reads them again.
+    pub fn holders_of_declared_keys(
+        &self,
+        kind: &ObjectId,
+        declared: &DeclaredType,
+    ) -> Vec<crate::memory::EntityId> {
+        let mut keys: BTreeSet<String> = declared
+            .fields
+            .iter()
+            .map(|field| field.key.clone())
+            .collect();
+        for held in self.declarations.get(kind).into_iter().flatten() {
+            keys.extend(held.fields.iter().map(|field| field.key.clone()));
+        }
+        let subjects: BTreeSet<&ObjectId> = self
+            .streams
+            .keys()
+            .filter(|(_, key)| keys.contains(&key.0))
+            .map(|(subject, _)| subject)
+            .collect();
+        subjects
+            .into_iter()
+            .filter_map(|subject| self.handle(subject))
+            .collect()
+    }
+
     /// **The handle an object wears itself**, and not the survivor's it was merged into:
     /// [`handle`](State::handle) follows a merge, so a folded object answers the survivor's.
     /// A merge names both objects, and the folded one's own handle is the name the index
