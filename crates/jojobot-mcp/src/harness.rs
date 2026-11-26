@@ -788,6 +788,124 @@ impl jojobot_domain::log::claims::WritePort for FailsFromCommit {
     }
 }
 
+/// **Which role releases a [`FailsRoleRelease`] port refuses.**
+#[derive(Clone, Copy)]
+pub(crate) enum ReleasesRefused {
+    /// Every release of a role.
+    All,
+    /// Every release but the one of the role named.
+    Except(&'static str),
+    /// Only the release of the role named.
+    Only(&'static str),
+}
+
+/// **A port that fails the commit that releases a role**, and passes the rest. A release is
+/// the write that blanks the holder of a role; the role it frees is the one the commit's
+/// subject answers to, so a holder of two roles can lose one and keep the other. A refused
+/// commit tells its reservation, as the seam's port does.
+pub(crate) struct FailsRoleRelease {
+    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+    refused: ReleasesRefused,
+}
+
+impl FailsRoleRelease {
+    pub(crate) fn wrapping(
+        refused: ReleasesRefused,
+    ) -> impl FnOnce(
+        Arc<dyn jojobot_domain::log::claims::WritePort>,
+    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        move |inner| Arc::new(FailsRoleRelease { inner, refused })
+    }
+
+    /// The slug of each role the commit's events release.
+    fn released_by(
+        &self,
+        claims: &[jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>],
+    ) -> Vec<String> {
+        use jojobot_domain::log::claims::{ClaimEvent, FieldValue};
+        let mut released = Vec::new();
+        for event in claims {
+            if let ClaimEvent::FieldWritten {
+                subject,
+                key,
+                write,
+                ..
+            } = &event.payload
+                && key.0 == jojobot_domain::session::ROLE_HOLDER
+                && match write {
+                    FieldValue::Clear => true,
+                    FieldValue::Set(value) => value.is_empty(),
+                    FieldValue::Removed => false,
+                }
+            {
+                self.inner.lend(&mut |state| {
+                    if let Some(handle) = state.handle(subject) {
+                        released.push(handle.slug().to_string());
+                    }
+                });
+            }
+        }
+        released
+    }
+
+    fn refuses(&self, role: &str) -> bool {
+        match self.refused {
+            ReleasesRefused::All => true,
+            ReleasesRefused::Except(kept) => role != kept,
+            ReleasesRefused::Only(held) => role == held,
+        }
+    }
+}
+
+impl jojobot_domain::log::claims::ClaimsLender for FailsRoleRelease {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.inner.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::WritePort for FailsRoleRelease {
+    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+        self.inner.settle().await
+    }
+
+    fn needs_the_writer(&self) -> bool {
+        self.inner.needs_the_writer()
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+        if self
+            .released_by(&claims)
+            .iter()
+            .any(|role| self.refuses(role))
+        {
+            if let Some((reservation, _)) = receipt {
+                reservation.failed();
+            }
+            return Err(jojobot_domain::memory::MemoryError::Store(
+                "a role cannot be released".into(),
+            ));
+        }
+        self.inner.submit(receipt, ledger, claims, at).await
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<
+        Option<(String, jojobot_domain::app::AppReceipt)>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        self.inner.app_attempt(key)
+    }
+}
+
 /// **A port that fails the commits of one named part of a request**, and passes the rest. The
 /// failure is an outage, stored damage or a refusal by a rule, as the case says; it hits every
 /// commit of the part, or the next one only. A failed commit tells its reservation, as the

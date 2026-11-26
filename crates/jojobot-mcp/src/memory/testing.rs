@@ -508,7 +508,7 @@ pub(crate) fn healthy_and_down_over_the_double(down: Down) -> (Jojobot, Jojobot)
 }
 
 pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
-    use crate::harness::{FailsFromCommit, Served};
+    use crate::harness::{FailsFromCommit, FailsRoleRelease, ReleasesRefused, Served};
     // The faults a log commit can express run over a world: nothing down is a second
     // connection to the same world, every write failing is a port that refuses every commit,
     // and writes failing after some number of claims is a port that refuses the commits after.
@@ -527,6 +527,15 @@ pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
         Down::WritesAfter(allowed, _, cause) => over_a_world(Some(Box::new(
             FailsFromCommit::wrapping_for(allowed + 1, cause),
         ))),
+        Down::RoleRelease => over_a_world(Some(Box::new(FailsRoleRelease::wrapping(
+            ReleasesRefused::All,
+        )))),
+        Down::RoleReleaseExcept(kept) => over_a_world(Some(Box::new(FailsRoleRelease::wrapping(
+            ReleasesRefused::Except(kept),
+        )))),
+        Down::RoleReleaseOnly(held) => over_a_world(Some(Box::new(FailsRoleRelease::wrapping(
+            ReleasesRefused::Only(held),
+        )))),
         down => healthy_and_down_over_the_double(down),
     }
 }
