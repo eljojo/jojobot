@@ -307,17 +307,24 @@ async fn unmarked_handle_text_is_served_as_written_and_follows_no_rename() {
 #[tokio::test]
 async fn the_link_contract_runs_on_the_real_store() {
     let (pool, _, _) = shared_world("links-by-mark-contract").await;
-    // The contract archives, which is decided over the claims State a writer holds.
-    let writer = jojobot_adapters::testing::legacy::writer_over(&pool).await;
-    memory::run_all_link_at_write(&writer).await;
-    let former: Vec<String> = sqlx::query_scalar(
-        "SELECT f.former_handle FROM entity_former_handle f \
-         JOIN entity e ON f.badge = e.badge WHERE e.id = ? ORDER BY f.former_handle",
-    )
-    .bind("person:contract-typed-renamed-again")
-    .fetch_all(&pool)
-    .await
-    .unwrap();
+    // All logical leaves share one real log, preserving the original fixture order.
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let world = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let store = typed_log::Store {
+        writes: world.at(jojobot_domain::clock::Clock::Real),
+        reads: world.reads.clone(),
+    };
+    typed_log::run_all_typed_kinds(&store).await;
+    typed_log::a_numbered_reference_keeps_both_existence_gates(&store).await;
+    typed_log::run_all_links(&store).await;
+    let mut former: Vec<String> = store.reads.at(|state| {
+        let member = state.resolve("person:contract-typed-renamed-again")
+            .expect("the renamed member is held");
+        state.former_handles().into_iter()
+            .filter(|former| former.badge == member.0)
+            .map(|former| former.former.to_string()).collect()
+    }).expect("the historical handles read");
+    former.sort();
     assert_eq!(
         former,
         [
