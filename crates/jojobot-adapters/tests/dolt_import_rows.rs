@@ -17,10 +17,9 @@ use jojobot_domain::log::claims::FieldValue;
 use jojobot_domain::log::claims::State;
 use jojobot_domain::log::claims::import;
 use jojobot_domain::memory::WriteClass;
-use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
+use jojobot_domain::memory::types::{Field, ValueType};
 use jojobot_domain::memory::{
-    Edge, EdgeShape, EntityId, EntityPatch, FactAddress, Guarded, Memory, NewEntity, NewFact,
-    Override, Provenance, guard,
+    Edge, EdgeShape, EntityId, FactAddress, NewEntity, NewFact, Provenance,
 };
 
 async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
@@ -34,32 +33,6 @@ async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     id
 }
 
-async fn current_thing(memory: &dyn Memory, handle: &str, name: &str) -> EntityId {
-    let id = EntityId(handle.to_string());
-    let new = NewEntity::new(id.clone(), name, "fixture");
-    match memory.add_entity(new.clone()).await.expect("add") {
-        // Things of one family share words, and the guard asks to be told apart.
-        Guarded::Blocked {
-            attempted,
-            candidates,
-        } => {
-            memory
-                .add_entity(NewEntity {
-                    override_token: Some(guard::override_token(&attempted, &candidates)),
-                    override_reason: Some("a fixture of the same family".into()),
-                    ..new
-                })
-                .await
-                .expect("add again")
-                .written()
-                .expect("not blocked twice");
-        }
-        other => {
-            other.written().expect("written");
-        }
-    }
-    id
-}
 
 fn claim(about: &EntityId, what: &str, fields: &[(&str, &str)], day: i8) -> NewFact {
     let mut fact = NewFact::about(about.clone(), what, date(2026, 9, day));
@@ -283,7 +256,7 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
 
     // The entity writes pass through a writer. The claims are planted as rows, as a
     // deployed build wrote them: no store route writes them any more.
-    let (memory, store) = jojobot_adapters::testing::legacy::through_a_writer(&pool).await;
+    let store = DoltMemory::open(pool.clone());
 
     let eats = say_rows(&store, &homer, "eats donuts", &[("mood", "happy")], 1).await;
     // A key whose value names another thing writes a link.
@@ -337,16 +310,8 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
     say_rows(&store, &krusty, "hosts a show", &[], 1).await;
     // **An alias, so the table the count below compares is not empty**, written as the
     // port writes one.
-    memory
-        .update_entity(
-            &homer,
-            EntityPatch {
-                aliases: Some(vec!["Homie".to_string()]),
-                ..Default::default()
-            },
-        )
-        .await
-        .expect("the alias is written");
+    sqlx::query("INSERT INTO entity_alias (entity, ordinal, alias) SELECT badge, 1, 'Homie' FROM entity WHERE id = 'person:homer'")
+        .execute(&pool).await.expect("the alias is written");
 
     // A merge: Lisa is folded into Bart.
     store
@@ -362,47 +327,15 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
         .expect("the fold lands");
     // A rename: Nelson now wears another handle.
     let renamed = EntityId("person:ralph".into());
-    let rename = |token: Option<String>| {
-        let (memory, nelson, renamed) = (&memory, &nelson, &renamed);
-        async move {
-            memory
-                .rename_entity(
-                    nelson,
-                    renamed,
-                    None,
-                    date(2026, 9, 4),
-                    Override::new(
-                        token.as_deref(),
-                        token.as_ref().map(|_| "a fixture of one family"),
-                    ),
-                    None,
-                )
-                .await
-                .expect("the rename answers")
-        }
-    };
-    if let Guarded::Blocked {
-        attempted,
-        candidates,
-    } = rename(None).await
-    {
-        rename(Some(guard::override_token(&attempted, &candidates)))
-            .await
-            .written()
-            .expect("the rename lands");
-    }
-    memory
-        .archive_entity(&krusty, "off the air", None)
-        .await
-        .expect("the archive lands");
-    // A declaration, whose account `type_write` keeps.
-    memory
-        .declare_type(
-            DeclaredType::new("sketch", vec![Field::new("mood", ValueType::Text)]),
-            None,
-        )
-        .await
-        .expect("the declaration lands");
+    rename_rows(&pool, nelson.as_str(), renamed.as_str()).await;
+    sqlx::query("UPDATE entity SET archived_reason = 'off the air', archived_at = '2026-09-04T00:00:00Z' WHERE id = ?")
+        .bind(krusty.as_str()).execute(&pool).await.expect("the archive lands");
+    jojobot_adapters::testing::legacy::seed_kind_row(&pool, "sketch",
+        jojobot_domain::memory::types::Origin::Declared, &[Field::new("mood", ValueType::Text)])
+        .await.expect("the declaration lands");
+    sqlx::query("INSERT INTO type_write (name, ordinal, written_at, by_session, fields) VALUES ('sketch', 1, '2026-09-04T00:00:00Z', NULL, ?)")
+        .bind(r#"[{"key":"mood","holds":"text","folds":"","required":false}]"#)
+        .execute(&pool).await.expect("the declaration history");
 
     // Claims and later changes went through the writer; the checks read the store itself.
     let memory = store;
@@ -506,6 +439,12 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
     // the store's and not an unguarded table; the next case reads a row of it.
     assert_eq!(stored(&pool, "fact_event_metadata").await, 0);
     import::import(rows).expect("the rows map through the import with no error");
+
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let folded = jojobot_adapters::testing::legacy::writer_over_store(&pool, std::sync::Arc::new(memory.clone())).await;
+    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
+    let served = folded.reads().list_entities(None).await.expect("the imported roster reads");
+    assert_eq!(served.iter().find(|entity| entity.id == homer).expect("Homer is imported").aliases, ["Homie"]);
 
     // ── what the counts cannot see: a fold, a declaration and a reference ──
     let key_of = |rows: &import::Rows, handle: &str| {
