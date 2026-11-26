@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use jiff::civil::Date;
 use jojobot::auth::IssuerEndpoints;
+use jojobot_domain::clock::Clock;
 use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
-use jojobot_domain::memory::mention;
 use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, Memory, NewEntity, NewFact, Provenance};
@@ -29,6 +29,27 @@ mod test_quality_views;
 use support::{browser, location, log_in, log_in_raw, query_of, session_pair, spawn_idp};
 
 use support::ui_board::*;
+
+/// **A server over a board over the log**, on the ordinary terms: the configured origin is
+/// plain http, `/mcp` is open and the pages are served at the root.
+async fn serve_over(
+    endpoints: IssuerEndpoints,
+    allowed: &[&str],
+    idp: &support::TestIdp,
+    board: &LogBoard,
+) -> (SocketAddr, CancellationToken) {
+    spawn_log_jojobot_clocked(
+        endpoints,
+        allowed,
+        idp,
+        board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await
+}
 
 // --- the tests -------------------------------------------------------------
 
@@ -268,8 +289,17 @@ async fn the_session_cookie_is_closed_to_script_and_to_another_site() {
     // handler. What is under test is the cookie that handler writes.
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _board) =
-        spawn_jojobot_at(endpoints, &[READER], &idp, seeded_board().await, "https").await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &seeded_log_board().await,
+        "https",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
 
     let turned_away = client.get(format!("http://{addr}/")).send().await.unwrap();
@@ -412,8 +442,8 @@ async fn a_node_page_shows_the_facts_held_there_and_who_backs_them() {
 async fn a_node_page_leaves_a_review_mark_out_of_its_records() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, board) =
-        spawn_jojobot_over(endpoints, &[READER], &idp, seeded_board().await).await;
+    let board = seeded_log_board().await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
     let mut mark = NewFact::about(
         EntityId("topic:widgets".into()),
         "Perused whole by the tidier.",
@@ -426,7 +456,9 @@ async fn a_node_page_leaves_a_review_mark_out_of_its_records() {
     .into_iter()
     .collect();
     board
-        .memory
+        .stack
+        .harness
+        .writes
         .capture(mark)
         .await
         .expect("the review mark is written");
@@ -471,11 +503,11 @@ async fn a_node_page_leaves_a_review_mark_out_of_its_records() {
 async fn a_mention_in_served_text_becomes_a_followable_link() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, board) =
-        spawn_jojobot_over(endpoints, &[READER], &idp, seeded_board().await).await;
+    let board = seeded_log_board().await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
+    let memory = &board.stack.harness.writes;
 
-    let written = board
-        .memory
+    let written = memory
         .add_entity(NewEntity::new(
             EntityId("thing:handcart".into()),
             "Handcart",
@@ -487,8 +519,7 @@ async fn a_mention_in_served_text_becomes_a_followable_link() {
         matches!(written, jojobot_domain::memory::Guarded::Written(_)),
         "thing:handcart was blocked rather than written: {written:?}",
     );
-    board
-        .memory
+    memory
         .capture(NewFact::about(
             EntityId("topic:widgets".into()),
             "@person:alpha rode @thing:handcart",
@@ -496,8 +527,7 @@ async fn a_mention_in_served_text_becomes_a_followable_link() {
         ))
         .await
         .expect("the mention-bearing claim is written");
-    board
-        .memory
+    memory
         .set_prose(
             &EntityId("topic:widgets".into()),
             "it is kept near @place:shelbyville",
@@ -526,8 +556,7 @@ async fn a_mention_in_served_text_becomes_a_followable_link() {
 
     // **The rename case.** Nothing about the claim above is rewritten — what
     // changes is what a read of its stored mention renders back.
-    board
-        .memory
+    memory
         .rename_entity(
             &EntityId("thing:handcart".into()),
             &EntityId("thing:handcart-2".into()),
@@ -750,13 +779,15 @@ async fn what_a_bot_holds_does_not_open_a_page_and_a_real_session_does() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
     let mcp = Arc::new(idp.validator(&[BOT]));
-    let (addr, ct, _) = spawn_jojobot_guarding(
+    let (addr, ct) = spawn_log_jojobot_clocked(
         endpoints,
         &[READER],
         &idp,
-        seeded_board().await,
+        &seeded_log_board().await,
         "http",
         Some(mcp),
+        "",
+        jojobot_domain::clock::Clock::Real,
     )
     .await;
     let bot_token = idp.token(BOT);
@@ -971,11 +1002,11 @@ async fn a_path_that_could_never_be_a_handle_is_not_found_rather_than_a_login() 
 async fn an_entity_whose_parent_is_missing_is_shown_as_damaged_rather_than_hidden() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _board) = spawn_jojobot_over(
+    let (addr, ct) = serve_over(
         endpoints,
         &[READER],
         &idp,
-        seeded_board_over(memory_with_an_orphan().await).await,
+        &seeded_log_board().await.with_an_orphan().await,
     )
     .await;
     let client = browser();
@@ -1008,11 +1039,11 @@ async fn an_entity_whose_parent_is_missing_is_shown_as_damaged_rather_than_hidde
 async fn an_archived_entity_is_excluded_from_every_browse_but_still_serves_its_own_page() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _board) = spawn_jojobot_over(
+    let (addr, ct) = serve_over(
         endpoints,
         &[READER],
         &idp,
-        seeded_board_over(memory_with_an_archived_entity().await).await,
+        &seeded_log_board().await.with_an_archived_entity().await,
     )
     .await;
     let client = browser();
@@ -1070,8 +1101,7 @@ async fn a_bot_page_shows_the_mailbox_it_owns_and_the_mail_in_it() {
 
 // --- a page holds the newest of what it lists, and says what it left out ------
 
-/// A page of the browser as a logged-in reader sees it, over a board a case
-/// built, and nothing else.
+/// [`page_over_the_log`] over a board of the memory port, for the cases not yet over the log.
 async fn page_over(board: Board, path: &str) -> String {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
@@ -1105,27 +1135,7 @@ async fn page_over_the_log(board: &LogBoard, path: &str) -> String {
     body
 }
 
-/// The count a page says it left out under `id`, or `None` when it says nothing.
-/// Read off the element's own attribute: the sentence around it is the page's
-/// wording and not what a case holds it to.
-fn left_out(body: &str, id: &str) -> Option<usize> {
-    let anchor = format!("id=\"{id}\" data-left-out=\"");
-    let rest = body.split_once(&anchor)?.1;
-    Some(
-        rest.split_once('"')
-            .expect("the attribute closes")
-            .0
-            .parse()
-            .expect("a count"),
-    )
-}
-
-/// `n` moments one minute apart, the first at the fixed instant.
-fn minute(n: usize) -> jiff::Timestamp {
-    FIXED_INSTANT + jiff::SignedDuration::from_secs(60 * n as i64)
-}
-
-/// Otto and the box it owns, with no mail in it and no run.
+/// [`otto_bare_over_the_log`] over the memory port, for the cases not yet over the log.
 async fn otto_with_nothing_yet() -> Board {
     let memory = seeded_memory().await;
     let bot = EntityId("bot:otto".into());
@@ -1147,9 +1157,44 @@ async fn otto_with_nothing_yet() -> Board {
     }
 }
 
+/// The count a page says it left out under `id`, or `None` when it says nothing.
+/// Read off the element's own attribute: the sentence around it is the page's
+/// wording and not what a case holds it to.
+fn left_out(body: &str, id: &str) -> Option<usize> {
+    let anchor = format!("id=\"{id}\" data-left-out=\"");
+    let rest = body.split_once(&anchor)?.1;
+    Some(
+        rest.split_once('"')
+            .expect("the attribute closes")
+            .0
+            .parse()
+            .expect("a count"),
+    )
+}
+
+/// `n` moments one minute apart, the first at the fixed instant.
+fn minute(n: usize) -> jiff::Timestamp {
+    FIXED_INSTANT + jiff::SignedDuration::from_secs(60 * n as i64)
+}
+
+/// Otto and the box it owns, with no mail in it and no run.
+async fn otto_bare_over_the_log() -> LogBoard {
+    let board = otto_without_mail_over_the_log_at(jojobot_domain::clock::Clock::Real).await;
+    board
+        .mailboxes
+        .create_mailbox(
+            &MailboxName("otto".to_string()),
+            &EntityId("bot:otto".into()),
+            None,
+        )
+        .await
+        .expect("the box opens");
+    board
+}
+
 /// The page of a bot holding `n` messages, the first sent earliest.
 async fn otto_page_with_mail(n: usize) -> String {
-    let board = otto_with_nothing_yet().await;
+    let board = otto_bare_over_the_log().await;
     for i in 1..=n {
         board
             .mailboxes
@@ -1167,7 +1212,7 @@ async fn otto_page_with_mail(n: usize) -> String {
             .await
             .expect("the message is posted");
     }
-    page_over(board, "/bot:otto/").await
+    page_over_the_log(&board, "/bot:otto/").await
 }
 
 /// **A bot's page holds the newest twenty messages, newest first, and says how
@@ -1212,7 +1257,7 @@ async fn a_bot_page_holds_the_newest_twenty_messages_and_counts_the_rest() {
 
 /// The page of a bot holding `n` runs, each with one beat, the first earliest.
 async fn otto_page_with_runs(n: usize) -> String {
-    let board = otto_with_nothing_yet().await;
+    let board = otto_bare_over_the_log().await;
     for i in 1..=n {
         let run = board
             .sessions
@@ -1237,7 +1282,7 @@ async fn otto_page_with_runs(n: usize) -> String {
             .await
             .expect("the beat is recorded");
     }
-    page_over(board, "/bot:otto/").await
+    page_over_the_log(&board, "/bot:otto/").await
 }
 
 /// **A bot's page lists every run and writes out the chronologies of the newest
@@ -1284,12 +1329,10 @@ async fn a_bot_page_writes_out_the_newest_twenty_chronologies_and_counts_the_res
 /// The page of `person:alpha` holding `n` keys, written one day apart, the
 /// first earliest.
 async fn alpha_page_with_keys(n: usize) -> String {
-    let raw = InMemoryMemory::booted();
-    let clock = raw.clock_handle();
-    let memory: Arc<dyn Memory> = Arc::new(mention::Mentioning::new(Arc::new(raw)));
-    seed(memory.as_ref()).await;
+    let board = seeded_log_board_at(Clock::stating(Date::constant(2026, 4, 1))).await;
     for i in 1..=n {
-        clock.stating(Date::constant(2026, 4, 1) + jiff::Span::new().days(i as i64));
+        let day = Date::constant(2026, 4, 1) + jiff::Span::new().days(i as i64);
+        let memory = board.stack.harness.writes_at(Clock::stating(day));
         let mut piece = NewFact::about(
             EntityId("person:alpha".into()),
             format!("wrote key {i}"),
@@ -1301,7 +1344,7 @@ async fn alpha_page_with_keys(n: usize) -> String {
         piece.sets = piece.fields.keys().cloned().collect();
         memory.capture(piece).await.expect("the field is written");
     }
-    page_over(seeded_board_over(memory).await, "/person:alpha/").await
+    page_over_the_log(&board, "/person:alpha/").await
 }
 
 /// **A page shows the forty keys written most recently, newest first, and says
@@ -1357,7 +1400,8 @@ fn row_of<'a>(page: &'a str, class: &str) -> Option<&'a str> {
 /// that set nothing has no settings line.
 #[tokio::test]
 async fn a_record_shows_its_own_fields_and_its_settings_on_separate_lines() {
-    let memory = seeded_memory().await;
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     let mut both = NewFact::about(
         EntityId("person:alpha".into()),
         "a claim with one of each",
@@ -1372,7 +1416,7 @@ async fn a_record_shows_its_own_fields_and_its_settings_on_separate_lines() {
     both.sets = ["status".to_string()].into_iter().collect();
     memory.capture(both).await.expect("the claim is written");
 
-    let page = page_over(seeded_board_over(memory.clone()).await, "/person:alpha/").await;
+    let page = page_over_the_log(&board, "/person:alpha/").await;
     let own = row_of(&page, "fields").unwrap_or_else(|| panic!("no fields line: {page}"));
     let set = row_of(&page, "sets").unwrap_or_else(|| panic!("no sets line: {page}"));
     assert!(own.contains("note = kept on the claim"), "{own}");
@@ -1387,7 +1431,8 @@ async fn a_record_shows_its_own_fields_and_its_settings_on_separate_lines() {
     );
 
     // A claim that set nothing has no settings line.
-    let memory = seeded_memory().await;
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     let mut label = NewFact::about(
         EntityId("person:alpha".into()),
         "a claim that only labels itself",
@@ -1397,7 +1442,7 @@ async fn a_record_shows_its_own_fields_and_its_settings_on_separate_lines() {
         .into_iter()
         .collect();
     memory.capture(label).await.expect("the claim is written");
-    let page = page_over(seeded_board_over(memory).await, "/person:alpha/").await;
+    let page = page_over_the_log(&board, "/person:alpha/").await;
     assert!(row_of(&page, "fields").is_some(), "{page}");
     assert!(row_of(&page, "sets").is_none(), "{page}");
 }
@@ -1453,9 +1498,9 @@ async fn state_in_the_store(
 async fn the_operators_mail_is_on_the_operators_page_and_no_other() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_board().await;
-    let mail = with_an_operators_mail(&board).await;
-    let (addr, ct, _board) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let board = seeded_log_board().await;
+    let mail = with_an_operators_mail_over_the_log(&board).await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
 
@@ -1507,8 +1552,8 @@ async fn the_operators_mail_is_on_the_operators_page_and_no_other() {
 async fn a_replaced_message_shows_as_replaced_on_the_operators_page_and_names_its_replacement() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_board().await;
-    let mail = with_an_operators_mail(&board).await;
+    let board = seeded_log_board().await;
+    let mail = with_an_operators_mail_over_the_log(&board).await;
     let replacement = board
         .mailboxes
         .post_message(NewMessage {
@@ -1527,7 +1572,7 @@ async fn a_replaced_message_shows_as_replaced_on_the_operators_page_and_names_it
         .written()
         .expect("the replacement landed")
         .id;
-    let (addr, ct, _board) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
 
@@ -1574,10 +1619,10 @@ async fn a_replaced_message_shows_as_replaced_on_the_operators_page_and_names_it
 async fn opening_the_operators_page_leaves_new_mail_new() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_board().await;
-    let mail = with_an_operators_mail(&board).await;
+    let board = seeded_log_board().await;
+    let mail = with_an_operators_mail_over_the_log(&board).await;
     let mailboxes = board.mailboxes.clone();
-    let (addr, ct, _board) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
     assert_eq!(
@@ -1614,8 +1659,8 @@ async fn opening_the_operators_page_leaves_new_mail_new() {
 async fn the_open_button_takes_delivery_of_one_message_only() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_board().await;
-    let mail = with_an_operators_mail(&board).await;
+    let board = seeded_log_board().await;
+    let mail = with_an_operators_mail_over_the_log(&board).await;
     let mailboxes = board.mailboxes.clone();
     let second = mailboxes
         .post_message(NewMessage {
@@ -1634,7 +1679,7 @@ async fn the_open_button_takes_delivery_of_one_message_only() {
         .written()
         .expect("the post landed")
         .id;
-    let (addr, ct, _board) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
     let origin = format!("http://{addr}");
@@ -1681,10 +1726,10 @@ async fn the_open_button_takes_delivery_of_one_message_only() {
 async fn the_open_action_refuses_another_origin_no_session_and_a_bots_message() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_board().await;
-    let mail = with_an_operators_mail(&board).await;
+    let board = seeded_log_board().await;
+    let mail = with_an_operators_mail_over_the_log(&board).await;
     let mailboxes = board.mailboxes.clone();
-    let (addr, ct, _board) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
     let origin = format!("http://{addr}");
@@ -1747,10 +1792,10 @@ async fn the_operators_mail_is_withheld_unless_the_allowlist_is_one_person() {
     ] {
         let idp = support::TestIdp::new();
         let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-        let board = seeded_board().await;
-        let mail = with_an_operators_mail(&board).await;
+        let board = seeded_log_board().await;
+        let mail = with_an_operators_mail_over_the_log(&board).await;
         let mailboxes = board.mailboxes.clone();
-        let (addr, ct, _board) = spawn_jojobot_over(endpoints, &allowed, &idp, board).await;
+        let (addr, ct) = serve_over(endpoints, &allowed, &idp, &board).await;
         let client = browser();
         let cookie = log_in(&client, addr, "/").await;
         let origin = format!("http://{addr}");
@@ -1825,11 +1870,20 @@ async fn the_operators_mail_is_withheld_unless_the_allowlist_is_one_person() {
 async fn a_base_url_with_a_path_still_accepts_the_browsers_origin() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_board().await;
-    let mail = with_an_operators_mail(&board).await;
+    let board = seeded_log_board().await;
+    let mail = with_an_operators_mail_over_the_log(&board).await;
     let mailboxes = board.mailboxes.clone();
-    let (addr, ct, _board) =
-        spawn_jojobot_serving(endpoints, &[READER], &idp, board, "http", None, "/jojobot").await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "/jojobot",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
     let cookie = log_in_behind_a_path(&client, addr, "/jojobot").await;
     let origin = format!("http://{addr}");
@@ -1934,10 +1988,10 @@ async fn one_person_listed_twice_still_gets_the_operators_mail() {
     ] {
         let idp = support::TestIdp::new();
         let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-        let board = seeded_board().await;
-        let mail = with_an_operators_mail(&board).await;
+        let board = seeded_log_board().await;
+        let mail = with_an_operators_mail_over_the_log(&board).await;
         let mailboxes = board.mailboxes.clone();
-        let (addr, ct, _board) = spawn_jojobot_over(endpoints, &allowed, &idp, board).await;
+        let (addr, ct) = serve_over(endpoints, &allowed, &idp, &board).await;
         let client = browser();
         let cookie = log_in(&client, addr, "/").await;
         let origin = format!("http://{addr}");
@@ -1970,10 +2024,10 @@ async fn one_person_listed_twice_still_gets_the_operators_mail() {
 async fn the_operator_marks_a_message_processed_with_a_note() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_board().await;
-    let mail = with_an_operators_mail(&board).await;
+    let board = seeded_log_board().await;
+    let mail = with_an_operators_mail_over_the_log(&board).await;
     let mailboxes = board.mailboxes.clone();
-    let (addr, ct, _board) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
     let origin = format!("http://{addr}");
@@ -2050,10 +2104,10 @@ async fn the_operator_marks_a_message_processed_with_a_note() {
 async fn the_action_refuses_a_post_from_another_origin_and_one_with_no_session() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_board().await;
-    let mail = with_an_operators_mail(&board).await;
+    let board = seeded_log_board().await;
+    let mail = with_an_operators_mail_over_the_log(&board).await;
     let mailboxes = board.mailboxes.clone();
-    let (addr, ct, _board) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
     let id = mail.to_the_operator.as_str();
@@ -2149,14 +2203,17 @@ struct Rails {
     runs: Vec<String>,
 }
 
-async fn rails(board: &Board) -> Rails {
+async fn rails(board: &LogBoard) -> Rails {
+    use jojobot_domain::log::{LogStore, Position};
     let mut memory: Vec<String> = board
-        .memory
-        .scan()
+        .stack
+        .harness
+        .log()
+        .read_from(Position::default(), usize::MAX)
         .await
-        .expect("the store is readable")
+        .expect("the log is readable")
         .iter()
-        .map(|doc| format!("{doc:?}"))
+        .map(|batch| format!("{batch:?}"))
         .collect();
     let mut mail: Vec<String> = board
         .mailboxes
@@ -2195,8 +2252,8 @@ async fn rails(board: &Board) -> Rails {
 async fn looking_through_the_listing_writes_to_no_rail() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, board) =
-        spawn_jojobot_over(endpoints, &[READER], &idp, seeded_board().await).await;
+    let board = seeded_log_board().await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
 

@@ -554,6 +554,49 @@ impl LogBoard {
         self.stack.harness.submit_events(vec![event]).await;
     }
 
+    /// **The seeded roster plus one thing whose parent names nothing.** It is staged as events
+    /// because that is the only way this state arises: `add_entity` refuses a parent that is
+    /// not there, so a record holding one came from a hand edit outside jojobot rather than
+    /// from a verb.
+    pub async fn with_an_orphan(self) -> Self {
+        use jojobot_domain::log::ObjectId;
+        use jojobot_domain::log::claims::entity_change::{EntityChange, entity_change_events};
+        use jojobot_domain::log::claims::import::EntityRow;
+        let row = EntityRow {
+            key: ObjectId("key-sigma".into()),
+            handle: "thing:sigma".into(),
+            kind: "thing".into(),
+            name: "Sigma".into(),
+            source: "the fixture roster".into(),
+            boot: None,
+            parent: Some(ObjectId("key-contract-ghost".into())),
+            aliases: Vec::new(),
+            crm: None,
+            prose: String::new(),
+            badge: Some("key-sigma".into()),
+            archived: None,
+            merged_into: None,
+            taken_in: None,
+        };
+        let events = entity_change_events(&row, EntityChange::Created, FIXED_INSTANT, None);
+        self.stack.harness.submit_events(events).await;
+        self
+    }
+
+    /// **The seeded roster with one root and one child archived**, through the real verb:
+    /// archiving is a write, not a shape this store would otherwise produce.
+    pub async fn with_an_archived_entity(self) -> Self {
+        for handle in ["place:shelbyville", "topic:widgets"] {
+            self.stack
+                .harness
+                .writes
+                .archive_entity(&EntityId(handle.into()), "a mistaken write", None)
+                .await
+                .expect("archive_entity ok");
+        }
+        self
+    }
+
     /// The reads of the State, held while `state_down` is set.
     pub fn reads(&self) -> jojobot_domain::log::claims::Reads {
         let down = self.state_down.clone();
@@ -582,6 +625,19 @@ pub async fn seeded_log_board() -> LogBoard {
 
 /// [`seeded_log_board`] on a stated clock, for a case whose pages order by the day of a write.
 pub async fn seeded_log_board_at(clock: jojobot_domain::clock::Clock) -> LogBoard {
+    let board = otto_without_mail_over_the_log_at(clock).await;
+    seed_mail_and_runs(
+        &EntityId("bot:otto".into()),
+        &board.mailboxes,
+        &board.sessions,
+    )
+    .await;
+    board
+}
+
+/// **Otto without a box**: the seeded roster and the bot, with no mailbox, no message and no
+/// run, for a case that builds the bot's box up from nothing.
+pub async fn otto_without_mail_over_the_log_at(clock: jojobot_domain::clock::Clock) -> LogBoard {
     let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
     let sessions = Arc::new(InMemorySessions::new());
     let stack = support::log_stack::LogStack::boot(
@@ -598,7 +654,6 @@ pub async fn seeded_log_board_at(clock: jojobot_domain::clock::Clock) -> LogBoar
         .add_entity(NewEntity::new(bot.clone(), "Otto", "the fixture roster"))
         .await
         .expect("the bot is written");
-    seed_mail_and_runs(&bot, &mailboxes, &sessions).await;
     LogBoard {
         stack,
         mailboxes,
