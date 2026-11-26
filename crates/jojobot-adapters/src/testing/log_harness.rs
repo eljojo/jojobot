@@ -249,6 +249,15 @@ impl LogHarness {
             .expect("the events commit");
     }
 
+    /// **Declare exactly these kinds, as a store does that loses its set**: each kind named is
+    /// declared (or declared again if it was archived) and every other shipped kind is
+    /// archived, so a write is judged against `held` alone and an empty list is a store that
+    /// holds no kind. Called again with the full list, it is the store with its set back.
+    pub async fn declare_only_these_kinds(&self, held: &[&str]) {
+        let events = self.read_claims(|state| reconcile_kinds(state, held, &[]));
+        self.submit_events(events).await;
+    }
+
     /// **Plant a claim that sets one key to a value its kind refuses**, as raw events past the
     /// type check: the claim is created at the thing and one write of `key` follows it,
     /// pointing at `points_at` when the value names a thing. Nothing is decided over the
@@ -696,6 +705,47 @@ mod tests {
             again[0].content, "likes pretzels",
             "the next read holds the write the hook made"
         );
+    }
+
+    /// **A store that loses its set refuses a write as unseeded, and holds it again when the
+    /// set is back.** The helper archives every kind not named and declares the ones named, so
+    /// an empty list is the store with no kind and the full list is the store as booted.
+    #[tokio::test]
+    async fn a_store_that_loses_its_kinds_refuses_a_write_and_takes_it_when_they_are_back() {
+        let harness = LogHarness::boot(&Provisions::default(), &[]).await;
+        let homer = EntityId("person:homer".into());
+        harness
+            .writes
+            .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
+            .await
+            .expect("the entity is added")
+            .written()
+            .expect("the entity is not blocked");
+        let claim = || {
+            NewFact::about(
+                homer.clone(),
+                "likes donuts",
+                jiff::civil::date(2026, 11, 25),
+            )
+        };
+
+        harness.declare_only_these_kinds(&[]).await;
+        let refused = harness.writes.capture(claim()).await;
+        assert!(
+            matches!(refused, Err(MemoryError::KindsNeverLoaded { .. })),
+            "a store that holds no kind refuses the write as unseeded: {refused:?}"
+        );
+
+        harness
+            .declare_only_these_kinds(&jojobot_domain::memory::kinds::SHIPPED)
+            .await;
+        harness
+            .writes
+            .capture(claim())
+            .await
+            .expect("the capture answers once the set is back")
+            .written()
+            .expect("the claim is not blocked");
     }
 
     /// **A claim planted past the kind is held as written, and the verbs still refuse it.**
