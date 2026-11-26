@@ -1985,3 +1985,6 @@ mod tests;
 
 #[cfg(test)]
 mod supplied_over_the_fold_tests;
+
+#[cfg(test)]
+mod kind_tests;
