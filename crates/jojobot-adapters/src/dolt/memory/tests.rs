@@ -641,18 +641,28 @@ impl Merged {
             .expect("update_fact ok")
             .written()
             .expect("the guard waves it through");
-        let mut tx = pool.begin().await.expect("a transaction");
-        let (survivor_key, _) = memory
-            .resolve(&mut tx, &survivor)
-            .await
-            .expect("resolve ok")
-            .expect("the survivor exists");
-        let (folded_key, _) = memory
-            .resolve(&mut tx, &folded)
-            .await
-            .expect("resolve ok")
-            .expect("the folded thing exists");
-        tx.commit().await.expect("the read commits");
+        let reads = crate::fold::Folded::new(std::sync::Arc::new(memory.clone()))
+            .with_writer(writer.clone())
+            .reads();
+        let known = reads.list_entities(None).await.expect("the roster reads");
+        let survivor_key = EntityId(
+            known
+                .iter()
+                .find(|entity| entity.id == survivor)
+                .expect("the survivor exists")
+                .badge
+                .clone()
+                .expect("the survivor has an identity"),
+        );
+        let folded_key = EntityId(
+            known
+                .iter()
+                .find(|entity| entity.id == folded)
+                .expect("the folded thing exists")
+                .badge
+                .clone()
+                .expect("the folded thing has an identity"),
+        );
         Merged {
             memory,
             writer,
@@ -676,6 +686,9 @@ impl Merged {
             self.folded.clone(),
             self.survivor.clone(),
         );
+        let reads = crate::fold::Folded::new(std::sync::Arc::new(memory.clone()))
+            .with_writer(self.writer.clone())
+            .reads();
         self.moved = self
             .writer
             .run(async move {
@@ -692,7 +705,7 @@ impl Merged {
                     )
                     .await
                     .expect("the fold lands");
-                let event = memory
+                let event = reads
                     .merge_events(Some(&survivor))
                     .await
                     .expect("events read")
