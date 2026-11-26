@@ -33,7 +33,10 @@ async fn world(name: &str) -> (Scratch, Dolt, DoltMemory, Writer, sqlx::MySqlPoo
     // over the State and finds nothing a bare add left behind.
     let memory = memory.journaled();
     let writer = Writer::default();
-    let adding = memory.clone();
+    crate::testing::open_seam(&writer, &pool).await;
+    let adding = jojobot_domain::log::claims::Writes::over_log(
+        writer.write_port(), jojobot_domain::clock::Clock::Real,
+    ).serialised_by(writer.serial());
     writer
         .run(async move {
             adding
@@ -49,6 +52,28 @@ async fn world(name: &str) -> (Scratch, Dolt, DoltMemory, Writer, sqlx::MySqlPoo
         })
         .await;
     (scratch, server, memory, writer, pool)
+}
+
+#[derive(Clone)]
+struct Store {
+    folded: std::sync::Arc<crate::fold::Folded>,
+    writes: jojobot_domain::log::claims::Writes,
+    reads: jojobot_domain::log::claims::Reads,
+}
+
+async fn store_world(name: &str) -> (Scratch, Dolt, Store, Writer, sqlx::MySqlPool) {
+    let (scratch, server, memory, writer, pool) = world(name).await;
+    let folded = std::sync::Arc::new(
+        crate::fold::Folded::new(std::sync::Arc::new(memory)).with_writer(writer.clone()),
+    );
+    let store = Store {
+        writes: jojobot_domain::log::claims::Writes::over_log(
+            writer.write_port(), jojobot_domain::clock::Clock::Real,
+        ).serialised_by(writer.serial()),
+        reads: folded.reads(),
+        folded,
+    };
+    (scratch, server, store, writer, pool)
 }
 
 async fn as_request<T: Send + 'static>(
@@ -67,7 +92,7 @@ async fn as_request<T: Send + 'static>(
 /// there, so the seats it held are free to a capture decided over the State.
 #[tokio::test]
 async fn a_label_changed_by_a_rewrite_is_changed_in_the_state() {
-    let (_scratch, mut server, memory, writer, pool) = world("claim-events-label").await;
+    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-label").await;
     let homer = EntityId("person:homer".into());
 
     let made = {
@@ -75,7 +100,7 @@ async fn a_label_changed_by_a_rewrite_is_changed_in_the_state() {
         as_request(&writer, "alpha", async move {
             let mut fact = NewFact::about(homer, "keep every reply short", date(2026, 9, 1));
             fact.fields = [("starred".to_string(), "true".to_string())].into();
-            memory
+            memory.writes
                 .capture(fact)
                 .await
                 .expect("capture")
@@ -101,7 +126,7 @@ async fn a_label_changed_by_a_rewrite_is_changed_in_the_state() {
     {
         let (memory, made) = (memory.clone(), made.clone());
         as_request(&writer, "beta", async move {
-            memory
+            memory.writes
                 .update_fact(
                     &made,
                     FactPatch {
@@ -127,7 +152,7 @@ async fn a_label_changed_by_a_rewrite_is_changed_in_the_state() {
 /// revises it.
 #[tokio::test]
 async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
-    let (_scratch, mut server, memory, writer, pool) = world("claim-events-revised").await;
+    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-revised").await;
     let homer = EntityId("person:homer".into());
 
     let made = {
@@ -135,7 +160,7 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
         as_request(&writer, "alpha", async move {
             let mut fact = NewFact::about(homer, "eats donuts", date(2026, 9, 1));
             fact.provenance = Provenance::Inference;
-            memory
+            memory.writes
                 .capture(fact)
                 .await
                 .expect("capture")
@@ -148,7 +173,7 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
     {
         let (memory, made) = (memory.clone(), made.clone());
         as_request(&writer, "beta", async move {
-            memory
+            memory.writes
                 .update_fact(
                     &made,
                     FactPatch {
@@ -196,7 +221,7 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
 /// an age and a backing.
 #[tokio::test]
 async fn the_keys_a_claim_sets_are_held_by_the_state() {
-    let (_scratch, mut server, memory, writer, pool) = world("claim-events-keys").await;
+    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-keys").await;
     let homer = EntityId("person:homer".into());
 
     let made = {
@@ -209,7 +234,7 @@ async fn the_keys_a_claim_sets_are_held_by_the_state() {
                 .map(|(key, value)| (key.to_string(), value.to_string()))
                 .collect();
             fact.sets = fact.fields.keys().cloned().collect();
-            memory
+            memory.writes
                 .capture(fact)
                 .await
                 .expect("capture")
@@ -222,7 +247,7 @@ async fn the_keys_a_claim_sets_are_held_by_the_state() {
     {
         let (memory, made) = (memory.clone(), made.clone());
         as_request(&writer, "beta", async move {
-            memory
+            memory.writes
                 .update_fact(
                     &made,
                     FactPatch {
@@ -251,7 +276,7 @@ async fn the_keys_a_claim_sets_are_held_by_the_state() {
             .expect("the entity row")
             .unwrap_or_else(|| homer.to_string()),
     );
-    let declared = memory.declared_types().await.expect("declarations");
+    let declared = memory.reads.declared_types().await.expect("declarations");
     let seam = writer.seam().expect("the seam opened with the first begin");
     let (held, ages, backing) = seam.read_claims(|state| {
         (
@@ -274,7 +299,7 @@ async fn the_keys_a_claim_sets_are_held_by_the_state() {
 /// holds**: the moment each key's value was taken in and who backs each key.
 /// Returns the values the State holds.
 async fn agrees(
-    memory: &DoltMemory,
+    memory: &Store,
     writer: &Writer,
     pool: &sqlx::MySqlPool,
     thing: &EntityId,
@@ -287,7 +312,7 @@ async fn agrees(
             .expect("the entity row")
             .unwrap_or_else(|| thing.to_string()),
     );
-    let declared = memory.declared_types().await.expect("declarations");
+    let declared = memory.reads.declared_types().await.expect("declarations");
     let seam = writer.seam().expect("the seam opened with the first begin");
     let (held, ages, backing) = seam.read_claims(|state| {
         (
@@ -314,7 +339,7 @@ async fn agrees(
 /// where the survivor serves it. The claim the merge moved wears its new id.
 #[tokio::test]
 async fn a_merge_and_the_writes_after_it_are_held_by_the_state() {
-    let (_scratch, mut server, memory, writer, pool) = world("claim-events-merge").await;
+    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-merge").await;
     let homer = EntityId("person:homer".into());
     let marge = EntityId("person:marge".into());
     let (adding, new) = (
@@ -322,7 +347,7 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state() {
         NewEntity::new(marge.clone(), "Marge", "fixture"),
     );
     writer
-        .run(async move { adding.add_entity(new).await })
+        .run(async move { adding.writes.add_entity(new).await })
         .await
         .expect("add")
         .written()
@@ -341,7 +366,7 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state() {
                     .map(|(key, value)| (key.to_string(), value.to_string()))
                     .collect();
                 fact.sets = fact.fields.keys().cloned().collect();
-                memory
+                memory.writes
                     .capture(fact)
                     .await
                     .expect("capture")
@@ -375,7 +400,7 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state() {
     {
         let (memory, marge, homer) = (memory.clone(), marge.clone(), homer.clone());
         as_request(&writer, "delta", async move {
-            memory
+            memory.writes
                 .merge(
                     &marge,
                     &homer,
@@ -424,7 +449,7 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state() {
     );
     // Both sides' claims are written again after the merge. The moved claim is
     // named by the id the merge gave it.
-    let moved = memory
+    let moved = memory.folded
         .merge_events(None)
         .await
         .expect("the merge events")
@@ -436,7 +461,7 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state() {
     let rewrite = |at: jojobot_domain::memory::FactAddress, mood: &'static str| {
         let memory = memory.clone();
         async move {
-            memory
+            memory.writes
                 .update_fact(
                     &at,
                     FactPatch {
@@ -475,7 +500,7 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state() {
 /// identity, so a pointer to the served id would name a record that is not there.
 #[tokio::test]
 async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
-    let (_scratch, mut server, memory, writer, _pool) = world("claim-events-pointer").await;
+    let (_scratch, mut server, memory, writer, _pool) = store_world("claim-events-pointer").await;
     let homer = EntityId("person:homer".into());
     let marge = EntityId("person:marge".into());
     let (adding, new) = (
@@ -483,7 +508,7 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
         NewEntity::new(marge.clone(), "Marge", "fixture"),
     );
     writer
-        .run(async move { adding.add_entity(new).await })
+        .run(async move { adding.writes.add_entity(new).await })
         .await
         .expect("add")
         .written()
@@ -494,7 +519,7 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
         as_request(&writer, "alpha", async move {
             let mut fact = NewFact::about(marge, "keeps the house", date(2026, 9, 1));
             fact.provenance = Provenance::Inference;
-            memory
+            memory.writes
                 .capture(fact)
                 .await
                 .expect("capture")
@@ -507,7 +532,7 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
     {
         let (memory, marge, homer) = (memory.clone(), marge.clone(), homer.clone());
         as_request(&writer, "beta", async move {
-            memory
+            memory.writes
                 .merge(
                     &marge,
                     &homer,
@@ -522,7 +547,7 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
         .await;
     }
     // The claim now wears an id on Homer; a new claim cites it by that id.
-    let served = memory
+    let served = memory.folded
         .merge_events(None)
         .await
         .expect("the merge events")
@@ -538,7 +563,7 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
             let mut fact = NewFact::about(homer, "is reminded of the house", date(2026, 9, 4));
             fact.provenance = Provenance::Inference;
             fact.derived_from = Some(served);
-            memory
+            memory.writes
                 .capture(fact)
                 .await
                 .expect("capture")
@@ -551,7 +576,7 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
     {
         let (memory, citing, served) = (memory.clone(), citing.clone(), served.clone());
         as_request(&writer, "delta", async move {
-            memory
+            memory.writes
                 .update_fact(
                     &citing,
                     FactPatch {
@@ -610,7 +635,7 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
 async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and_an_act() {
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
-    let (_scratch, mut server, memory, writer, pool) = world("claim-events-lease-paths").await;
+    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-lease-paths").await;
     let seat = |at: &str| -> std::collections::BTreeMap<String, String> {
         [
             (ROLE_HOLDER.to_string(), "delta".to_string()),
@@ -628,7 +653,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
             let (memory, role) = (memory.clone(), role.clone());
             writer
                 .run(async move {
-                    memory
+                    memory.writes
                         .add_entity(NewEntity::new(
                             role.clone(),
                             role.as_str().trim_start_matches("role:"),
@@ -638,7 +663,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                         .expect("add")
                         .written()
                         .expect("written");
-                    memory
+                    memory.writes
                         .capture(NewFact::about(role, "a note", date(2026, 4, 20)))
                         .await
                         .expect("capture")
@@ -686,7 +711,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                             fact.fields = claimed;
                             fact.sets = sets.clone();
                             fact.derived = sets;
-                            memory
+                            memory.writes
                                 .capture_many(vec![fact], Default::default())
                                 .await
                                 .expect("the batch")
@@ -694,7 +719,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                                 .expect("not blocked");
                         }
                         "a patch of a claim" => {
-                            memory
+                            memory.writes
                                 .update_fact(
                                     &note,
                                     FactPatch {
@@ -716,7 +741,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                             claim.fields = claimed;
                             claim.sets = sets.clone();
                             claim.derived = sets;
-                            memory
+                            memory.writes
                                 .update_fact_with_claim(
                                     &note,
                                     FactPatch {
@@ -749,13 +774,13 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
 async fn a_claim_of_a_seat_through_the_job_clears_the_heartbeat_home_of_the_role() {
     use jojobot_domain::session::ROLE_CLAIMED_AT;
 
-    let (_scratch, mut server, memory, writer, pool) = world("claim-events-lease-note").await;
+    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-lease-note").await;
     let role = EntityId("role:delta".into());
     {
         let (memory, role) = (memory.clone(), role.clone());
         writer
             .run(async move {
-                memory
+                memory.writes
                     .add_entity(NewEntity::new(role, "Delta", "fixture"))
                     .await
                     .expect("add")
@@ -801,7 +826,7 @@ async fn a_claim_of_a_seat_through_the_job_clears_the_heartbeat_home_of_the_role
     writer
         .run(async move {
             Box::pin(jojobot_domain::log::claims::job::within(job, async move {
-                capturing
+                capturing.writes
                     .capture(claimed)
                     .await
                     .expect("capture")
@@ -825,13 +850,13 @@ async fn a_claim_of_a_seat_through_the_job_clears_the_heartbeat_home_of_the_role
 /// differ, and the event is the one that is the decision's.
 #[tokio::test]
 async fn the_events_of_an_entity_write_carry_the_decisions_moment_and_not_the_version_rows() {
-    let (_scratch, mut server, memory, writer, pool) = world("claim-events-entity-moment").await;
+    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-entity-moment").await;
     let marge = EntityId("person:marge".into());
     {
         let (memory, marge) = (memory.clone(), marge.clone());
         writer
             .run(async move {
-                memory
+                memory.writes
                     .add_entity(NewEntity::new(marge, "Marge", "fixture"))
                     .await
                     .expect("add")
@@ -885,7 +910,7 @@ async fn the_events_of_an_entity_write_carry_the_decisions_moment_and_not_the_ve
 /// does not return. The State is the only holder of the values, ages and backing.
 #[tokio::test]
 async fn a_clear_is_held_by_the_state() {
-    let (_scratch, mut server, memory, writer, pool) = world("claim-events-clear").await;
+    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-clear").await;
     let homer = EntityId("person:homer".into());
 
     let said = |what: &'static str, mood: &'static str| {
@@ -895,7 +920,7 @@ async fn a_clear_is_held_by_the_state() {
             fact.provenance = Provenance::Inference;
             fact.fields = [("mood".to_string(), mood.to_string())].into();
             fact.sets = fact.fields.keys().cloned().collect();
-            memory
+            memory.writes
                 .capture(fact)
                 .await
                 .expect("capture")
@@ -907,7 +932,7 @@ async fn a_clear_is_held_by_the_state() {
     let clear = |at: jojobot_domain::memory::FactAddress| {
         let memory = memory.clone();
         async move {
-            memory
+            memory.writes
                 .update_fact(
                     &at,
                     FactPatch {
@@ -947,7 +972,7 @@ async fn a_clear_is_held_by_the_state() {
 /// so the key it held leaves the thing.
 #[tokio::test]
 async fn a_retraction_is_held_by_the_state() {
-    let (_scratch, mut server, memory, writer, pool) = world("claim-events-retract").await;
+    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-retract").await;
     let homer = EntityId("person:homer".into());
 
     let made = {
@@ -957,7 +982,7 @@ async fn a_retraction_is_held_by_the_state() {
             fact.provenance = Provenance::Inference;
             fact.fields = [("mood".to_string(), "giddy".to_string())].into();
             fact.sets = fact.fields.keys().cloned().collect();
-            memory
+            memory.writes
                 .capture(fact)
                 .await
                 .expect("capture")
@@ -973,7 +998,7 @@ async fn a_retraction_is_held_by_the_state() {
     {
         let memory = memory.clone();
         as_request(&writer, "beta", async move {
-            memory
+            memory.writes
                 .retract(
                     &made,
                     Some("a mistake"),
@@ -1000,7 +1025,7 @@ async fn a_retraction_is_held_by_the_state() {
 /// record a write creates is first written by it.
 #[tokio::test]
 async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
-    let (_scratch, mut server, memory, writer, pool) = world("claim-events-actor").await;
+    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-actor").await;
     let homer = EntityId("person:homer".into());
     let sigma = EntityId("bot:sigma".into());
 
@@ -1010,7 +1035,7 @@ async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
             let mut fact = NewFact::about(homer, "felt giddy", date(2026, 9, 1));
             fact.provenance = Provenance::Inference;
             fact.written_by_bot = Some(sigma);
-            memory
+            memory.writes
                 .capture(fact)
                 .await
                 .expect("capture")
@@ -1023,7 +1048,7 @@ async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
     {
         let (memory, made, sigma) = (memory.clone(), made.clone(), sigma.clone());
         as_request(&writer, "beta", async move {
-            memory
+            memory.writes
                 .update_fact(
                     &made,
                     FactPatch {
@@ -1043,7 +1068,7 @@ async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
     {
         let (memory, made, sigma) = (memory.clone(), made.clone(), sigma.clone());
         as_request(&writer, "gamma", async move {
-            memory
+            memory.writes
                 .retract(&made, Some("a mistake"), date(2026, 9, 5), &sigma, None)
                 .await
                 .expect("the claim is retracted");
@@ -1100,7 +1125,7 @@ async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
 /// write of every record on the survivor names it.
 #[tokio::test]
 async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
-    let (_scratch, mut server, memory, writer, pool) = world("claim-events-merge-actor").await;
+    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-merge-actor").await;
     let homer = EntityId("person:homer".into());
     let marge = EntityId("person:marge".into());
     let sigma = EntityId("bot:sigma".into());
@@ -1109,7 +1134,7 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
         NewEntity::new(marge.clone(), "Marge", "fixture"),
     );
     writer
-        .run(async move { adding.add_entity(new).await })
+        .run(async move { adding.writes.add_entity(new).await })
         .await
         .expect("add")
         .written()
@@ -1124,7 +1149,7 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
             let mut fact = NewFact::about(about, what, date(2026, 9, 1));
             fact.provenance = Provenance::Inference;
             fact.written_by_bot = Some(sigma);
-            memory
+            memory.writes
                 .capture(fact)
                 .await
                 .expect("capture")
@@ -1137,7 +1162,7 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
         let (memory, homer, marge, sigma) =
             (memory.clone(), homer.clone(), marge.clone(), sigma.clone());
         as_request(&writer, "gamma", async move {
-            memory
+            memory.writes
                 .merge(
                     &marge,
                     &homer,
@@ -1225,7 +1250,7 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
     use jojobot_domain::memory::Guarded;
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
 
-    let (_scratch, mut server, memory, writer, pool) = world("claim-events-renewal").await;
+    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-renewal").await;
     let bot = EntityId("bot:sigma".into());
     let role = EntityId("role:contract-lease-version".into());
     let t0 = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10);
@@ -1240,13 +1265,13 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
             (memory.clone(), bot.clone(), role.clone(), fields_at(t0));
         writer
             .run(async move {
-                memory
+                memory.writes
                     .add_entity(NewEntity::new(bot.clone(), "Sigma", "user-named"))
                     .await
                     .expect("add")
                     .written()
                     .expect("written");
-                memory
+                memory.writes
                     .add_entity(NewEntity {
                         parent: Some(bot),
                         ..NewEntity::new(role.clone(), "lease-version", "fixture")
@@ -1258,7 +1283,7 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
                 let mut fact = NewFact::about(role, "delta claims the role", date(2026, 9, 1));
                 fact.derived = fields.keys().cloned().collect();
                 fact.fields = fields;
-                memory
+                memory.writes
                     .capture(fact)
                     .await
                     .expect("capture")
@@ -1304,7 +1329,7 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
                 );
                 jojobot_domain::log::claims::job::within(
                     job,
-                    memory.update_fact_with_claim(
+                    memory.writes.update_fact_with_claim(
                         &claimed,
                         patch,
                         &bot,
