@@ -17,7 +17,7 @@ use jojobot_domain::log::claims::{
 };
 use jojobot_domain::log::{Event, ObjectId, Position, RecordId, RunId};
 use jojobot_domain::memory::{
-    EntityId, FactStatus, Guarded, Memory, MemoryError, NewFact, Provenance, Standing,
+    EntityId, FactStatus, Guarded, MemoryError, NewFact, Provenance, Standing,
 };
 
 use super::{Admission, admit};
@@ -379,9 +379,10 @@ async fn a_capture_through_a_former_handle_is_written_under_the_current_one() {
             })
             .await;
     }
-    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
-        store.clone(),
-    )))
+    let memory = declared(
+        &writer,
+        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
+    )
     .await;
     let fact = NewFact::about(
         EntityId("person:homer".into()),
@@ -406,9 +407,10 @@ async fn a_capture_through_a_former_handle_is_written_under_the_current_one() {
 #[tokio::test]
 async fn a_capture_with_no_job_is_refused_when_the_bot_of_its_run_cannot_be_read() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-jobless-run-unread").await;
-    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
-        store.clone(),
-    )))
+    let memory = declared(
+        &writer,
+        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
+    )
     .await;
     sqlx::query("DROP TABLE session")
         .execute(&store)
@@ -437,9 +439,10 @@ async fn a_capture_with_a_job_is_refused_when_the_sessions_cannot_name_its_run()
     use jojobot_domain::session::Sessions;
 
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-sessions-down").await;
-    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
-        store.clone(),
-    )))
+    let memory = declared(
+        &writer,
+        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
+    )
     .await;
     // The sessions are the real ones over a store whose session table is gone, so
     // the read of a run fails as a store's read does.
@@ -487,9 +490,10 @@ async fn a_capture_with_a_job_is_refused_when_the_sessions_cannot_name_its_run()
 #[tokio::test]
 async fn a_bots_write_is_filed_under_its_id_and_not_its_handle() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-actor-id").await;
-    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
-        store.clone(),
-    )))
+    let memory = declared(
+        &writer,
+        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
+    )
     .await;
     let fact = NewFact::about(
         EntityId("person:homer".into()),
@@ -527,9 +531,10 @@ async fn a_bots_write_is_filed_under_its_id_and_not_its_handle() {
 #[tokio::test]
 async fn a_write_made_in_a_bots_run_is_filed_under_the_bot() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-bot").await;
-    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
-        store.clone(),
-    )))
+    let memory = declared(
+        &writer,
+        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
+    )
     .await;
     let mut fact = NewFact::about(
         EntityId("person:homer".into()),
@@ -562,9 +567,10 @@ async fn a_write_made_in_a_bots_run_is_filed_under_the_bot() {
 #[tokio::test]
 async fn an_engine_record_made_in_a_bots_run_stays_the_engines() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-engine").await;
-    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
-        store.clone(),
-    )))
+    let memory = declared(
+        &writer,
+        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
+    )
     .await;
     let mut fact = NewFact::about(
         EntityId("person:homer".into()),
@@ -583,7 +589,7 @@ async fn an_engine_record_made_in_a_bots_run_stays_the_engines() {
 /// `person:homer`.
 async fn filed_in_a_run_of_homer(
     writer: &Writer,
-    memory: Arc<crate::dolt::memory::DoltMemory>,
+    memory: Arc<jojobot_domain::log::claims::Writes>,
     fact: NewFact,
     actor: Actor,
 ) -> Option<Actor> {
@@ -754,9 +760,10 @@ fn job_with_boot(floor: Option<BootFloor>, asked: Arc<AtomicUsize>) -> CaptureJo
 #[tokio::test]
 async fn the_ports_capture_with_a_job_is_decided_over_the_state() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-port").await;
-    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
-        store.clone(),
-    )))
+    let memory = declared(
+        &writer,
+        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
+    )
     .await;
     let written = {
         let memory = Arc::clone(&memory);
@@ -830,9 +837,10 @@ fn starred(subject: &str) -> NewFact {
 #[tokio::test]
 async fn a_key_jojobot_writes_is_admitted_for_the_engine_and_refused_for_a_verb() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-engine").await;
-    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
-        store.clone(),
-    )))
+    let memory = declared(
+        &writer,
+        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
+    )
     .await;
     let record = || {
         let mut fact = NewFact::about(
@@ -909,9 +917,10 @@ async fn a_capture_of_a_request_spec_through_the_port_is_numbered_once() {
             })
             .await;
     }
-    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
-        store.clone(),
-    )))
+    let memory = declared(
+        &writer,
+        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
+    )
     .await;
     for desired in ["running", "stopped", "stopped"] {
         let memory = Arc::clone(&memory);
@@ -960,9 +969,10 @@ async fn a_capture_of_a_request_spec_through_the_port_is_numbered_once() {
 #[tokio::test]
 async fn a_star_that_makes_the_boot_too_heavy_is_refused_and_writes_nothing() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-boot-heavy").await;
-    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
-        store.clone(),
-    )))
+    let memory = declared(
+        &writer,
+        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
+    )
     .await;
     let asked = Arc::new(AtomicUsize::new(0));
     let heavy = BootFloor {
@@ -1002,9 +1012,10 @@ async fn a_star_that_makes_the_boot_too_heavy_is_refused_and_writes_nothing() {
 #[tokio::test]
 async fn the_boot_is_asked_only_of_a_write_that_could_grow_it() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-boot-asked").await;
-    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
-        store.clone(),
-    )))
+    let memory = declared(
+        &writer,
+        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
+    )
     .await;
     let asked = Arc::new(AtomicUsize::new(0));
     let capture = |fact: NewFact| {
@@ -1034,9 +1045,10 @@ async fn the_boot_is_asked_only_of_a_write_that_could_grow_it() {
 #[tokio::test]
 async fn the_runs_of_a_subject_are_asked_of_a_write_that_could_be_a_thought() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-bots").await;
-    let memory = declared(Arc::new(crate::dolt::memory::DoltMemory::open(
-        store.clone(),
-    )))
+    let memory = declared(
+        &writer,
+        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
+    )
     .await;
     let asked: Arc<Mutex<Vec<Vec<RunId>>>> = Arc::default();
     let job = {
@@ -1141,7 +1153,12 @@ async fn the_bots_a_callback_names_for_runs_reach_the_door() {
 /// holds them: admission asks the store's own kinds, so a case that opens a bare
 /// store would be refused for want of them.
 async fn declared(
+    writer: &Writer,
     memory: Arc<crate::dolt::memory::DoltMemory>,
-) -> Arc<crate::dolt::memory::DoltMemory> {
-    memory
+) -> Arc<jojobot_domain::log::claims::Writes> {
+    Arc::new(
+        jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
+            .serialised_by(writer.serial())
+            .with_run_bots(memory.run_bots()),
+    )
 }
