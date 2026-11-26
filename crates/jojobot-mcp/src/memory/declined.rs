@@ -3019,7 +3019,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_store_that_cannot_list_types_is_a_failure_rather_than_the_callers_mistake() {
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+            crate::harness::Served::bare().ports(),
             Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),

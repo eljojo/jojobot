@@ -13,7 +13,6 @@
 
 use std::sync::Arc;
 
-use jojobot_domain::memory::testing::InMemoryMemory;
 #[allow(unused_imports)]
 use jojobot_domain::memory::*;
 
@@ -96,7 +95,7 @@ impl World {
     /// The server `elapsed_secs` after the claim was taken.
     fn at(&self, elapsed_secs: i64) -> Jojobot {
         Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+            crate::harness::Served::bare().ports(),
             Arc::new(SpySearch::default()),
             self.mailboxes.clone(),
             self.sessions.clone(),

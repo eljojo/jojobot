@@ -2489,7 +2489,7 @@ mod tests {
         let served = crate::harness::Served::bare();
         let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let reading = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+            crate::harness::Served::bare().ports(),
             Arc::new(SpySearch::default()),
             boxes.clone(),
             Arc::new(InMemorySessions::new()),
@@ -2513,7 +2513,7 @@ mod tests {
 
         // The State cannot answer for the second handler: its gate is closed.
         let blind = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+            crate::harness::Served::bare().ports(),
             Arc::new(SpySearch::default()),
             boxes,
             Arc::new(InMemorySessions::new()),
@@ -2557,7 +2557,7 @@ mod tests {
     #[tokio::test]
     async fn a_state_that_never_loaded_its_kinds_says_the_vocabulary_is_unreadable() {
         let unloaded = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+            crate::harness::Served::bare().ports(),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -2616,7 +2616,7 @@ mod tests {
         let served = crate::harness::Served::bare();
         let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let seeded = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+            crate::harness::Served::bare().ports(),
             Arc::new(SpySearch::default()),
             boxes.clone(),
             Arc::new(InMemorySessions::new()),
@@ -3687,7 +3687,7 @@ mod tests {
         // is refused, so this bot could not have been created below.
         let world = crate::harness::Served::bare();
         let healthy = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+            crate::harness::Served::bare().ports(),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),

@@ -33,7 +33,7 @@ async fn search_lean_part2_counts_and_pages_distinct_session_passages() {
     let index = Arc::new(FullTextIndex::open().expect("index"));
     let refresh = Arc::new(IndexedSessions::new(sessions.clone(), index.clone()));
     let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(Retrieval::new(index, vec![refresh])),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         sessions,

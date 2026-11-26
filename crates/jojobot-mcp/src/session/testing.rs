@@ -91,7 +91,7 @@ pub(crate) fn with_sessions_port_and_memory(
 ) -> (Jojobot, crate::harness::Served) {
     let served = crate::harness::Served::bare();
     let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         sessions,
@@ -127,7 +127,7 @@ pub(crate) fn connection_sharing(
     registry: Arc<sid::SessionRegistry>,
 ) -> Jojobot {
     Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         sessions,
@@ -228,7 +228,7 @@ pub(crate) async fn refusing_close() -> (Jojobot, Arc<RefusingClose>, crate::har
     let store = Arc::new(RefusingClose::new());
     let served = crate::harness::Served::bare();
     let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         store.clone(),
@@ -262,7 +262,7 @@ pub(crate) async fn refusing_close_mentioned()
         )),
     ));
     let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         mentioned,
@@ -638,7 +638,7 @@ pub(crate) struct Yielding(pub(crate) Arc<InMemorySessions>);
 pub(crate) fn racing(store: Arc<InMemorySessions>) -> Jojobot {
     let served = crate::harness::Served::bare();
     Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(Yielding(store)),
@@ -668,7 +668,7 @@ impl NoAffinity {
     /// One tool call, on a connection that has never seen another.
     pub(crate) fn call(&self) -> Jojobot {
         Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+            crate::harness::Served::bare().ports(),
             Arc::new(SpySearch::default()),
             self.mailboxes.clone(),
             self.sessions.clone(),
@@ -1013,7 +1013,7 @@ pub(crate) fn served_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) -
 pub(crate) fn handler_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) -> Jojobot {
     let served = served_over_store(store);
     Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::seeded())),
+        crate::harness::Served::plain().ports(),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),

@@ -3932,7 +3932,7 @@ mod tests {
     #[tokio::test]
     async fn rekey_refuses_a_name_the_registry_does_not_hold() {
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::seeded())),
+            crate::harness::Served::plain().ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -3964,7 +3964,7 @@ mod tests {
 
         let store = Arc::new(InMemorySessions::new());
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::seeded())),
+            crate::harness::Served::plain().ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             store.clone(),
@@ -4119,7 +4119,7 @@ mod tests {
         }
 
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::seeded())),
+            crate::harness::Served::plain().ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -4177,7 +4177,7 @@ mod tests {
             }
         }
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::seeded())),
+            crate::harness::Served::plain().ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),

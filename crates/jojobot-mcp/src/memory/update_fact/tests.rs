@@ -3495,7 +3495,7 @@ async fn an_over_capacity_refusal_says_how_many_to_archive_and_that_many_is_enou
 async fn an_edit_into_a_room_counts_a_thought_that_aged_out_the_way_capture_does() {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
     let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         sessions.clone(),
@@ -3552,7 +3552,7 @@ async fn an_edit_into_a_room_counts_a_thought_that_aged_out_the_way_capture_does
 async fn an_edit_ages_a_thought_on_the_bots_own_ageing_setting() {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
     let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         sessions.clone(),

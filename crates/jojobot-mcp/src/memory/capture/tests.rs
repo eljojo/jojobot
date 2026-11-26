@@ -2888,7 +2888,7 @@ async fn a_capture_whose_fold_could_not_refresh_answers_landed_not_failed() {
 async fn an_aged_thought_frees_the_room_and_the_refusal_still_counts_it() {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
     let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         sessions.clone(),
@@ -3030,7 +3030,7 @@ async fn a_full_room_of_one_old_thought(
 ) {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
     let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         sessions.clone(),

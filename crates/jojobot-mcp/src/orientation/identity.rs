@@ -1662,7 +1662,7 @@ mod tests {
     async fn a_heal_that_fails_is_reported_rather_than_spun_on() {
         let served = crate::harness::Served::bare();
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+            crate::harness::Served::bare().ports(),
             Arc::new(SpySearch::default()),
             Arc::new(UnopenableMailboxes(InMemoryMailboxes::knowing_any_owner())),
             Arc::new(InMemorySessions::new()),

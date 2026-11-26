@@ -771,7 +771,6 @@ mod tests {
     use crate::orientation::start_here::OrientArgs as Args;
     use crate::session::WrapSessionArgs;
     use crate::session::scripted::UnreachableRuns;
-    use jojobot_domain::memory::testing::InMemoryMemory;
     use jojobot_domain::session::SessionState;
 
     fn day() -> Date {
@@ -787,7 +786,7 @@ mod tests {
     /// [`instance`] over a world the case holds.
     async fn instance_over(served: crate::harness::Served) -> Jojobot {
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::seeded())),
+            crate::harness::Served::plain().ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
@@ -1211,7 +1210,7 @@ mod tests {
     async fn a_coded_boot_names_an_unavailable_session_store() {
         let served = crate::harness::Served::bare();
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::seeded())),
+            crate::harness::Served::plain().ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(UnreachableRuns(

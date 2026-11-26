@@ -1445,7 +1445,7 @@ fn two_connections() -> (Jojobot, Jojobot, crate::harness::Served) {
     let registry = seeded_registry();
     let on = || {
         Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::seeded())),
+            crate::harness::Served::plain().ports(),
             Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),

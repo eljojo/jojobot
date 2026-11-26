@@ -3187,7 +3187,7 @@ mod tests {
         ));
 
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+            crate::harness::Served::bare().ports(),
             retrieval,
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             sessions as Arc<dyn jojobot_domain::session::Sessions>,

@@ -6,7 +6,6 @@ use crate::mailboxes::testing::*;
 use crate::memory::search::SearchArgs;
 use crate::memory::testing::{capture_args, capture_as, search_args};
 use jojobot_adapters::search::{FullTextIndex, IndexedMailboxes, Refresh, Retrieval};
-use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::session::testing::InMemorySessions;
 use std::collections::BTreeSet;
 
@@ -20,7 +19,7 @@ async fn chart() -> (Jojobot, [String; 4]) {
     ));
     let served = Served::bare();
     let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         retrieval,
         boxes,
         Arc::new(InMemorySessions::new()),

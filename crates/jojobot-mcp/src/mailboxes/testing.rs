@@ -9,7 +9,6 @@ use super::*;
 use crate::harness::*;
 use crate::memory::testing::SpySearch;
 pub(crate) use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::session::testing::InMemorySessions;
 
 pub(crate) fn mailbox_handler() -> Jojobot {
@@ -21,7 +20,7 @@ pub(crate) fn mailbox_handler() -> Jojobot {
 pub(crate) fn with_mailboxes(mailboxes: Arc<InMemoryMailboxes>) -> Jojobot {
     let served = Served::bare();
     Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
         mailboxes,
         Arc::new(InMemorySessions::new()),
@@ -219,7 +218,7 @@ pub(crate) struct DownMailboxes;
 
 pub(crate) fn handler_with_mailboxes_down(served: Served) -> Jojobot {
     Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
         Arc::new(DownMailboxes),
         Arc::new(InMemorySessions::new()),
@@ -365,7 +364,7 @@ pub(crate) fn counting_handler() -> (Jojobot, Arc<CountingMailboxes>) {
     });
     let served = Served::bare();
     let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
         mailboxes.clone(),
         Arc::new(InMemorySessions::new()),
@@ -417,7 +416,7 @@ pub(crate) fn renaming_handler() -> (Jojobot, Arc<RenamingMailboxes>) {
     });
     let served = Served::bare();
     let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
         mailboxes.clone(),
         Arc::new(InMemorySessions::new()),
@@ -498,7 +497,7 @@ pub(crate) fn superseding_handler() -> (Jojobot, Arc<SupersedingMailboxes>) {
     });
     let served = Served::bare();
     let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
         mailboxes.clone(),
         Arc::new(InMemorySessions::new()),
