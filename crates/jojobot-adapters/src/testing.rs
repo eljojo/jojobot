@@ -369,6 +369,7 @@ async fn begin_the_log(
 /// opens one**: the log begins fresh, the ledgers open, and a fold reads the claims
 /// State from its first read. A case seeds it by writing through
 /// [`folded`](Self::folded), so every write is an event and no row is imported.
+#[derive(Clone)]
 pub struct TestStore {
     /// The fold over the journaled store; the writes of a case go through it.
     pub folded: std::sync::Arc<crate::fold::Folded>,
@@ -383,6 +384,11 @@ pub struct TestStore {
 }
 
 impl TestStore {
+    /// The writer of the fold's log.
+    pub fn writer(&self) -> crate::writer::Writer {
+        self.folded.writer()
+    }
+
     /// The handle a case writes through when the server acts out `clock`'s day.
     pub fn at(&self, clock: jojobot_domain::clock::Clock) -> jojobot_domain::log::claims::Writes {
         crate::follower::served_writes(&self.folded.writer(), clock, &self.store)
@@ -432,6 +438,15 @@ impl TestStore {
             settle_supply(pool, supplied).await > 0,
             "the State holds no shipped kind: the kind tables were never seeded"
         );
+        Self::over_begun_log(pool, store).await
+    }
+
+    /// A store over a log that is already begun, as a restart finds it: the caller
+    /// imported or began the log, and this opens the seam on a new fold over `store`.
+    pub async fn over_begun_log(
+        pool: &sqlx::MySqlPool,
+        store: std::sync::Arc<crate::dolt::memory::DoltMemory>,
+    ) -> TestStore {
         let folded = std::sync::Arc::new(crate::fold::Folded::new(store.clone()));
         open_seam(&folded.writer(), pool).await;
         folded.rebuild().await.expect("the image fills");
@@ -461,6 +476,13 @@ impl TestStore {
     pub fn into_folded(self) -> crate::fold::Folded {
         std::sync::Arc::try_unwrap(self.folded)
             .unwrap_or_else(|_| panic!("nothing else holds the fold of a fresh store"))
+    }
+}
+
+impl std::ops::Deref for TestStore {
+    type Target = crate::fold::Folded;
+    fn deref(&self) -> &crate::fold::Folded {
+        &self.folded
     }
 }
 
