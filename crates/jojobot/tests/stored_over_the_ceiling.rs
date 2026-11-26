@@ -89,7 +89,10 @@ async fn the_scan_names_exactly_the_record_over_the_ceiling(
 }
 
 /// The pair: a store holding none reports none, and says it measured.
-async fn a_store_holding_none_reports_none(memory: &dyn Memory, writer: &dyn Memory) {
+async fn a_store_holding_none_reports_none(
+    memory: &jojobot_domain::log::claims::Reads,
+    writer: &jojobot_domain::log::claims::Writes,
+) {
     let today = date(2026, 10, 1);
     let id = EntityId("thing:jukebox".to_string());
     let added = writer
@@ -169,8 +172,10 @@ async fn the_scan_names_only_the_active_record_over_the_ceiling() {
 
 #[tokio::test]
 async fn over_the_fake_a_store_holding_none_reports_none() {
-    let memory = InMemoryMemory::booted();
-    a_store_holding_none_reports_none(&memory, &memory).await;
+    let memory = std::sync::Arc::new(InMemoryMemory::booted());
+    let reads = jojobot_domain::memory::testing::reads_of(memory.as_ref());
+    let writes = jojobot_domain::log::claims::Writes::over(memory);
+    a_store_holding_none_reports_none(&reads, &writes).await;
 }
 
 /// A real store of this case's own, migrated and seeded with the kinds.
@@ -209,7 +214,13 @@ async fn over_the_real_store_the_scan_names_exactly_the_record_over_the_ceiling(
 #[tokio::test]
 async fn over_the_real_store_a_store_holding_none_reports_none() {
     let (mut store, _rows, writer, dir) = a_real_store("none").await;
-    a_store_holding_none_reports_none(&writer, &writer).await;
+    let rail = writer.writer();
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        rail.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(rail.serial());
+    a_store_holding_none_reports_none(&writer.reads(), &writes).await;
     store.stop().await;
     let _ = std::fs::remove_dir_all(dir);
 }
