@@ -5745,21 +5745,19 @@ async fn as_an_older_build_left_it(pool: &sqlx::MySqlPool, folded: &EntityId, ke
 async fn children_of_folds_that_name_a_worn_handle(
     pool: &sqlx::MySqlPool,
 ) -> Vec<(&'static str, EntityId, EntityId)> {
-    let writer = jojobot_adapters::testing::TestStore::open(pool)
-        .await
-        .into_folded();
-    let before = legacy_fold_then_rename(&writer, "before", "Before", 2).await;
-    legacy_take_the_freed_handle(&writer, &before.kept, "Before Heir").await;
+    let before = seed_heir_fold_then_rename(pool, "before", "Before", 2).await;
+    seed_heir_thing(pool, &before.kept, "Before Heir", None).await;
     as_an_older_build_left_it(pool, &before.folded, &before.kept).await;
 
-    let after = legacy_fold_then_rename(&writer, "after", "After", 4).await;
-    legacy_take_the_freed_handle(&writer, &after.kept, "After Heir").await;
+    let after = seed_heir_fold_then_rename(pool, "after", "After", 4).await;
+    seed_heir_thing(pool, &after.kept, "After Heir", None).await;
     let late = heir_handle("after", "late");
     let late_child = heir_handle("after", "latekid");
-    legacy_add_heir_thing(&writer, &late, "After Late", None).await;
-    legacy_add_heir_thing(&writer, &late_child, "After Latekid", Some(&late)).await;
-    writer
-        .merge(
+    seed_heir_thing(pool, &late, "After Late", None).await;
+    seed_heir_thing(pool, &late_child, "After Latekid", Some(&late)).await;
+    DoltMemory::open(pool.clone())
+        .on_clock(jojobot_domain::clock::Clock::stating(date(2026, 9, 6)))
+        .seed_merge(
             &late,
             &after.kept,
             None,
@@ -5771,8 +5769,8 @@ async fn children_of_folds_that_name_a_worn_handle(
         .expect("the fold lands");
     as_an_older_build_left_it(pool, &late, &after.kept).await;
 
-    let tied = legacy_fold_then_rename(&writer, "tied", "Tied", 8).await;
-    legacy_take_the_freed_handle(&writer, &tied.kept, "Tied Heir").await;
+    let tied = seed_heir_fold_then_rename(pool, "tied", "Tied", 8).await;
+    seed_heir_thing(pool, &tied.kept, "Tied Heir", None).await;
     as_an_older_build_left_it(pool, &tied.folded, &tied.kept).await;
     let one_moment = "2026-09-09T00:00:00Z";
     stamp_writes(pool, &tied.folded, one_moment).await;
@@ -5783,6 +5781,90 @@ async fn children_of_folds_that_name_a_worn_handle(
         ("after the new thing took it", late_child, after.kept),
         ("at one moment", tied.child, tied.folded),
     ]
+}
+
+/// The legacy entity and its first version, before any log has been opened.
+async fn seed_heir_thing(
+    pool: &sqlx::MySqlPool,
+    handle: &EntityId,
+    name: &str,
+    parent: Option<&EntityId>,
+) {
+    jojobot_adapters::testing::legacy::seed_entity_rows(
+        pool,
+        NewEntity {
+            parent: parent.cloned(),
+            ..NewEntity::new(handle.clone(), name, "contract-fixture")
+        },
+    )
+    .await
+    .expect("the legacy thing is seeded");
+    stamp_writes(pool, handle, "2026-09-01T00:00:00Z").await;
+}
+
+/// A rename's row, former handle and complete version, as the old writer stored them.
+async fn seed_heir_rename(
+    pool: &sqlx::MySqlPool,
+    from: &EntityId,
+    to: &EntityId,
+    day: i8,
+) {
+    let badge = badge_of(pool, from.as_str()).await;
+    sqlx::query("UPDATE entity SET id = ? WHERE id = ?")
+        .bind(to.as_str())
+        .bind(from.as_str())
+        .execute(pool)
+        .await
+        .expect("the legacy handle moves");
+    sqlx::query("INSERT INTO entity_former_handle (former_handle, badge, changed_at, ordinal) VALUES (?, ?, ?, 1)")
+        .bind(from.as_str())
+        .bind(&badge)
+        .bind(date(2026, 9, day).to_string())
+        .execute(pool)
+        .await
+        .expect("the legacy former handle is recorded");
+    sqlx::query("INSERT INTO entity_write (entity, ordinal, written_at, kind, name, source, crm, parent, boot, aliases, prose, badge, session) SELECT id, 1, ?, kind, name, source, crm, parent, boot, '[]', prose, badge, NULL FROM entity WHERE id = ?")
+        .bind(jojobot_domain::clock::Clock::stating(date(2026, 9, day)).now().to_string())
+        .bind(to.as_str())
+        .execute(pool)
+        .await
+        .expect("the legacy rename version is recorded");
+}
+
+async fn seed_heir_fold_then_rename(
+    pool: &sqlx::MySqlPool,
+    scene: &str,
+    title: &str,
+    day: i8,
+) -> HeirScene {
+    let scene = HeirScene {
+        folded: heir_handle(scene, "folded"),
+        kept: heir_handle(scene, "kept"),
+        moved: heir_handle(scene, "moved"),
+        child: heir_handle(scene, "child"),
+    };
+    seed_heir_thing(pool, &scene.folded, &format!("{title} Folded"), None).await;
+    seed_heir_thing(pool, &scene.kept, &format!("{title} Kept"), None).await;
+    seed_heir_thing(pool, &scene.child, &format!("{title} Child"), Some(&scene.folded)).await;
+    DoltMemory::open(pool.clone())
+        .on_clock(jojobot_domain::clock::Clock::stating(date(2026, 9, day)))
+        .seed_merge(&scene.folded, &scene.kept, None, date(2026, 9, day), &EntityId("bot:sigma".into()), None)
+        .await
+        .expect("the legacy fold is seeded");
+    seed_heir_rename(pool, &scene.kept, &scene.moved, day + 1).await;
+    scene
+}
+
+/// Reimport each snapshot: a one-time log import would hide subsequent row repairs.
+async fn imported_heir_reads(memory: &DoltMemory) -> jojobot_domain::log::claims::Reads {
+    let rows = memory.import_rows().await.expect("the legacy rows read");
+    let events = jojobot_domain::log::claims::import::import(&rows.rows)
+        .expect("the legacy rows map to events");
+    let state = jojobot_domain::log::claims::State::replay(events.iter());
+    jojobot_domain::log::claims::Reads::new(
+        Arc::new(std::sync::Mutex::new(state)),
+        Arc::new(|| Ok(())),
+    )
 }
 
 /// **A pointer at a folded thing, read for one document, is served as the thing
@@ -5799,8 +5881,10 @@ async fn dolt_serves_a_child_of_a_folded_row_under_the_thing_the_fold_meant_in_a
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let memory = DoltMemory::open(pool.clone());
-    for (when, child, expected) in children_of_folds_that_name_a_worn_handle(&pool).await {
-        let document = memory
+    let cases = children_of_folds_that_name_a_worn_handle(&pool).await;
+    let reads = imported_heir_reads(&memory).await;
+    for (when, child, expected) in cases {
+        let document = reads
             .scan_entity(&child)
             .await
             .expect("the document reads")
@@ -5827,7 +5911,8 @@ async fn dolt_lists_a_child_of_a_folded_row_under_the_thing_the_fold_meant() {
     booted(&pool).await;
     let memory = DoltMemory::open(pool.clone());
     let cases = children_of_folds_that_name_a_worn_handle(&pool).await;
-    let listed = memory
+    let reads = imported_heir_reads(&memory).await;
+    let listed = reads
         .list_entities(None)
         .await
         .expect("the entities are listed");
@@ -5870,7 +5955,7 @@ async fn dolt_orders_a_fold_by_moments_and_leaves_an_unreadable_moment_alone() {
         heir_handle("before", "child"),
     );
     let parent_of_child = || async {
-        memory
+        imported_heir_reads(&memory).await
             .scan_entity(&child)
             .await
             .expect("the document reads")
@@ -5931,8 +6016,8 @@ async fn dolt_orders_a_fold_by_moments_and_leaves_an_unreadable_moment_alone() {
 
 /// **A forwarding row the store cannot place is warned about once per process,
 /// whichever path meets it.** The row is the "at one moment" shape: a fold and a
-/// rename the stamps cannot order. The listing, a document read and a rename sweep
-/// each meet it; the log carries one line for it. The first line is the positive
+/// rename the stamps cannot order. Repeated imports before listings and document
+/// reads each meet it; the log carries one line for it. The first line is the positive
 /// the count rests on.
 #[tokio::test]
 async fn dolt_warns_once_about_a_forwarding_row_it_cannot_place() {
@@ -5941,11 +6026,9 @@ async fn dolt_warns_once_about_a_forwarding_row_it_cannot_place() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let raw_memory = (*begun.store).clone();
-    let writer = begun.into_folded();
-    let scene = legacy_fold_then_rename(&writer, "once", "Once", 12).await;
-    legacy_take_the_freed_handle(&writer, &scene.kept, "Once Heir").await;
+    let raw_memory = DoltMemory::open(pool.clone());
+    let scene = seed_heir_fold_then_rename(&pool, "once", "Once", 12).await;
+    seed_heir_thing(&pool, &scene.kept, "Once Heir", None).await;
     as_an_older_build_left_it(&pool, &scene.folded, &scene.kept).await;
     let one_moment = "2026-09-12T00:00:00Z";
     stamp_writes(&pool, &scene.folded, one_moment).await;
@@ -5957,7 +6040,7 @@ async fn dolt_warns_once_about_a_forwarding_row_it_cannot_place() {
             .filter(|line| line.contains(scene.folded.as_str()) && line.contains("forwards to"))
             .count()
     };
-    raw_memory
+    imported_heir_reads(&raw_memory).await
         .list_entities(None)
         .await
         .expect("the entities are listed");
@@ -5967,28 +6050,20 @@ async fn dolt_warns_once_about_a_forwarding_row_it_cannot_place() {
         "the listing warns about the row it cannot place"
     );
     for _ in 0..3 {
-        raw_memory
+        imported_heir_reads(&raw_memory).await
             .list_entities(None)
             .await
             .expect("the entities are listed");
-        raw_memory
+        imported_heir_reads(&raw_memory).await
             .scan_entity(&scene.child)
             .await
             .expect("the document reads");
     }
-    writer
-        .rename_entity(
-            &scene.kept,
-            &heir_handle("once", "away"),
-            None,
-            date(2026, 9, 14),
-            jojobot_domain::memory::Override::none(),
-            None,
-        )
+    seed_heir_rename(&pool, &scene.kept, &heir_handle("once", "away"), 14).await;
+    imported_heir_reads(&raw_memory).await
+        .list_entities(None)
         .await
-        .expect("the rename answers")
-        .written()
-        .expect("the rename lands");
+        .expect("the entities are listed after the rename");
     assert_eq!(
         warned_about_the_row(),
         1,
