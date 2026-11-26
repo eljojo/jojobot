@@ -12,6 +12,7 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
+use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::{EntityId, FactAddress, FactId, NewEntity, NewFact};
 
 use jojobot_adapters::testing::Scratch;
@@ -31,10 +32,9 @@ async fn created(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
 async fn the_stack_the_binary_builds_names_the_claim_a_survivor_cannot_serve_and_reads_it() {
     let path = jojobot_adapters::testing::scratch_path("jojobot-assembled-unserved");
     std::fs::create_dir_all(&path).expect("a scratch directory");
-    let _scratch = Scratch(path.clone());
-    let mut server = Dolt::start(&path, free_port())
-        .await
-        .expect("the store comes up");
+    let scratch = Scratch(path.clone());
+    let port = free_port();
+    let mut server = Dolt::start(&path, port).await.expect("the store comes up");
     migrate::run(server.pool()).await.expect("the schema");
 
     let supplied = jojobot_mcp::provisions();
@@ -80,53 +80,41 @@ async fn the_stack_the_binary_builds_names_the_claim_a_survivor_cannot_serve_and
             .await
             .expect("the stray claim lands");
     }
-    let held = jojobot_adapters::dolt::memory::kind_table_rows(server.pool()).await;
-    let resolved = jojobot::wiring::open_provisioned(bare, supplied.clone(), &held)
-        .await
-        .expect("the build's provisions do not collide with an empty store");
+    // **The store is the one a previous process left**: the legacy rows are imported into
+    // the log, then the seeding server stops and the production boot opens the same store.
     jojobot_adapters::testing::legacy::import_claims_supplying(server.pool(), &supplied).await;
-    let (folded, indexed) = jojobot::wiring::assemble_memory(resolved.clone())
-        .await
-        .expect("the index opens");
+    server.stop().await;
 
-    folded.rebuild().await.expect("the image is read again");
+    let booted = jojobot::wiring::boot_store(&path, port, Clock::Real)
+        .await
+        .expect("the boot stands over the imported store");
+    let reads = booted.reads.clone();
 
     let stray = FactAddress::new(apu.clone(), FactId("f9".into()));
-    let named = indexed
+    let named = reads
         .unmapped_claims(&homer)
         .await
-        .expect("the outermost port answers");
+        .expect("the reads answer");
     assert_eq!(
         named.iter().map(|claim| &claim.address).collect::<Vec<_>>(),
         vec![&stray],
-        "the claim is named through every layer"
-    );
-    assert_eq!(
-        resolved
-            .unmapped_claims(&homer)
-            .await
-            .expect("the layer beneath the image answers")
-            .iter()
-            .map(|claim| &claim.address)
-            .collect::<Vec<_>>(),
-        vec![&stray],
-        "the layer the image reads through forwards the question to the store"
+        "the claim is named from the State"
     );
     assert!(
-        indexed
+        reads
             .unmapped_claims(&apu)
             .await
-            .expect("the outermost port answers")
+            .expect("the reads answer")
             .is_empty(),
         "the folded thing names nothing of its own"
     );
-    let history = indexed
+    let history = reads
         .claim_history(&stray)
         .await
-        .expect("the address named reads the claim through every layer");
+        .expect("the address named reads the claim");
     assert_eq!(history.len(), 1, "{history:?}");
     // The positive half: what the survivor serves is untouched.
-    let served = indexed.recall(&homer).await.expect("recall reads");
+    let served = reads.recall(&homer).await.expect("recall reads");
     assert!(
         served.iter().all(|fact| fact.content != "a stray claim"),
         "the stray claim is not served as a claim of the survivor: {served:?}"
@@ -135,5 +123,7 @@ async fn the_stack_the_binary_builds_names_the_claim_a_survivor_cannot_serve_and
         served.iter().any(|fact| fact.content == "runs the store"),
         "the claim the event maps is served: {served:?}"
     );
-    server.stop().await;
+    let mut store = booted.store;
+    store.stop().await;
+    drop(scratch);
 }
