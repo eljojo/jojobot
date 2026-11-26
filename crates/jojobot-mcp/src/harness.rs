@@ -208,12 +208,6 @@ impl Served {
         }
     }
 
-    /// **The ledger of request ids over this world's State**, for `with_requests`: a call sent
-    /// again under an id finds the parts and the spent id the log holds.
-    pub(crate) fn requests(&self) -> Arc<dyn jojobot_domain::request::Requests> {
-        self.harness.requests()
-    }
-
     /// **Damage the merge chain of a thing as a log can hold it**: a merge whose folded and
     /// surviving objects are one. No verb writes one, so a case that wants a thing the State
     /// cannot serve stands it up here. A read of the thing is the store's to answer, and
