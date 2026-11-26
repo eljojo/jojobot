@@ -9,6 +9,41 @@ mod current_handle;
 mod held_kinds;
 mod merge_numbering;
 
+#[tokio::test]
+async fn a_key_write_is_read_once_when_two_runs_share_a_sid() {
+    let pool = shared_database("sharedsid").await.expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let memory = std::sync::Arc::new(DoltMemory::open(pool.clone()));
+    let bot = EntityId("bot:contract-key-writer".into());
+    crate::testing::legacy::seed_entity_rows(&pool,
+        NewEntity::new(bot.clone(), "Key Writer", "contract-fixture"))
+        .await.expect("the bot row");
+    for (id, state) in [("alpha", "wrapped"), ("beta", "active")] {
+        sqlx::query("INSERT INTO session (id, sid, bot, focus, started_at, state) VALUES (?, 'cnf1', ?, 'writing keys', '2026-10-07T00:00:00Z', ?)")
+            .bind(id).bind(bot.as_str()).bind(state).execute(&pool).await.expect("the run row");
+    }
+    let held: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session WHERE sid = ?")
+        .bind("cnf1").fetch_one(&pool).await.expect("the runs count");
+    assert_eq!(held, 2, "two runs hold the one sid");
+    let subject = EntityId::person("person:milhouse");
+    crate::testing::legacy::seed_entity_rows(&pool,
+        NewEntity::new(subject.clone(), "Milhouse", "contract-fixture"))
+        .await.expect("the subject row");
+    memory.seed_capture(NewFact {
+        fields: [("colour".to_string(), "red".to_string())].into(),
+        sets: ["colour".to_string()].into(),
+        session: Some("cnf1".to_string()),
+        ..NewFact::about(subject.clone(), "painted", date(2026, 10, 7))
+    }).await.expect("capture ok").written().expect("the guard waves it through");
+    crate::testing::legacy::import_claims_now(&pool).await;
+    let folded = crate::testing::legacy::writer_over_store(&pool, memory).await;
+    crate::testing::open_seam(&folded.writer(), &pool).await;
+    let history = folded.reads().history(&subject, "colour").await.expect("history");
+    assert_eq!(history.len(), 1, "the write comes back once: {history:?}");
+    assert_eq!(history[0].run.as_deref(), Some("cnf1"), "{history:?}");
+    assert!(history[0].writer.is_some(), "the run's bot is the writer: {history:?}");
+}
+
 /// Legacy writes with no bot recover their run's writer exactly as the import does.
 #[tokio::test]
 async fn legacy_claim_readers_use_the_imports_run_selector() {
