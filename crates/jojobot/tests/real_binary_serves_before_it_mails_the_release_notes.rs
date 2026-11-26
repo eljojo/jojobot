@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
 use jojobot_domain::mailbox::{MailboxError, MailboxName, Mailboxes, OwnerIndex, OwnerLookup};
