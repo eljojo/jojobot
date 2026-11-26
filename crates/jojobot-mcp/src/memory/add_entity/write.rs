@@ -25,6 +25,11 @@ impl Added {
             fold_behind: self.fold_behind.is_some(),
         }
     }
+
+    #[cfg(feature = "room-harness")]
+    pub(crate) fn complete(&self) -> bool {
+        !self.opened.failed
+    }
 }
 
 impl Jojobot {
