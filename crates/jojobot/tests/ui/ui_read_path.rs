@@ -3,7 +3,9 @@
 
 use crate::support;
 
-use support::ui_board::{CLIENT_ID, READER, read, spawn_jojobot};
+use support::ui_board::{
+    CLIENT_ID, READER, read, seeded_log_board, spawn_jojobot, spawn_log_jojobot_clocked,
+};
 use support::{browser, log_in, spawn_idp};
 
 use jojobot_domain::memory::EntityId;
@@ -31,8 +33,8 @@ fn question() -> jojobot_query_api::Question {
 #[tokio::test]
 async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_renderer() {
     use jojobot_domain::memory::{NewEntity, NewFact};
-    use support::ui_board::{seeded_board_over, seeded_memory_over_the_fake, spawn_jojobot_over};
-    let (memory, fake) = seeded_memory_over_the_fake().await;
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     for (handle, key, value) in [
         ("topic:beta", "pitch", "15"),
         ("view:bare-listing", "selects", "topic"),
@@ -55,23 +57,34 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
         .set_prose(&EntityId("topic:widgets".into()), "alpha", None)
         .await
         .unwrap();
-    let board = seeded_board_over(memory.clone()).await.unfilled();
-    let reads = jojobot_domain::memory::testing::reads_of(memory.as_ref());
+    let reads = board.reads();
     let queries = jojobot_mcp::memory::view_run::handle(
         reads.clone(),
         board.sessions.clone(),
-        support::ui_board::search_over(memory.clone()),
+        board.stack.search.clone(),
     );
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
     for damaged in [false, true] {
         if damaged {
             // The State holds the topic under a merge chain a log damaged: its read is
             // the store's to answer, and the State has no store to ask.
-            fake.damage_the_merge_chain_of(&EntityId("topic:widgets".into()));
+            board
+                .damage_the_merge_chain_of(&EntityId("topic:widgets".into()))
+                .await;
         }
         let shared = queries
             .ask(&jojobot_domain::actor::Actor::Operator, question())
@@ -165,8 +178,8 @@ async fn node_read_path_backing_follows_rewrites_omits_sum_winners_and_keeps_cle
 {
     use jojobot_domain::memory::types::{DeclaredType, Field};
     use jojobot_domain::memory::{FactPatch, NewFact, Provenance};
-    use support::ui_board::{seeded_board_over, seeded_memory};
-    let memory = seeded_memory().await;
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     let id = EntityId("topic:widgets".into());
     memory
         .declare_type(
@@ -204,11 +217,10 @@ async fn node_read_path_backing_follows_rewrites_omits_sum_winners_and_keeps_cle
                 .address(),
         );
     }
-    let board = seeded_board_over(memory.clone()).await;
     let queries = jojobot_mcp::memory::view_run::handle(
-        jojobot_domain::memory::testing::reads_of(memory.as_ref()),
+        board.reads(),
         board.sessions.clone(),
-        support::ui_board::search_over(memory.clone()),
+        board.stack.search.clone(),
     );
     let read = queries
         .ask(&jojobot_domain::actor::Actor::Operator, question())
@@ -289,8 +301,8 @@ async fn node_read_path_keeps_folded_fields_without_type_fit() {
 #[tokio::test]
 async fn node_key_history_shows_every_write_oldest_first_and_names_no_bot_verb() {
     use jojobot_domain::memory::{NewFact, graph};
-    use support::ui_board::{seeded_board_over, seeded_memory, spawn_jojobot_over};
-    let memory = seeded_memory().await;
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     let id = EntityId("topic:widgets".into());
     let writes = graph::WRITES_SHOWN + 5;
     for n in 0..writes {
@@ -303,10 +315,19 @@ async fn node_key_history_shows_every_write_oldest_first_and_names_no_bot_verb()
         claim.sets = ["gate_count".into()].into();
         memory.capture(claim).await.unwrap();
     }
-    let board = seeded_board_over(memory.clone()).await;
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
     let page = read(
@@ -341,8 +362,8 @@ async fn node_key_history_shows_every_write_oldest_first_and_names_no_bot_verb()
 #[tokio::test]
 async fn node_key_history_shows_a_clear_as_a_clear() {
     use jojobot_domain::memory::{FactPatch, NewFact};
-    use support::ui_board::{seeded_board_over, seeded_memory, spawn_jojobot_over};
-    let memory = seeded_memory().await;
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     let id = EntityId("topic:widgets".into());
     let mut claim = NewFact::about(
         id.clone(),
@@ -369,10 +390,19 @@ async fn node_key_history_shows_a_clear_as_a_clear() {
         )
         .await
         .unwrap();
-    let board = seeded_board_over(memory.clone()).await;
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
     let page = read(
@@ -456,16 +486,16 @@ async fn runs_asked(
 #[tokio::test]
 async fn the_operator_reads_a_bots_runs_newest_first_with_the_chronologies_of_the_newest_few() {
     use jojobot_domain::actor::Actor;
-    let board = support::ui_board::seeded_board().await;
+    let board = seeded_log_board().await;
     for n in 1..=5 {
         begin_run(&board.sessions, "bot:lambda", n, 2).await;
     }
     // The newest run wrote nothing: it is in the table and has no chronology.
     begin_run(&board.sessions, "bot:lambda", 6, 0).await;
     let queries = jojobot_mcp::memory::view_run::handle(
-        jojobot_domain::memory::testing::reads_of(board.memory.as_ref()),
+        board.reads(),
         board.sessions.clone(),
-        support::ui_board::search_over(board.memory.clone()),
+        board.stack.search.clone(),
     );
 
     let read = runs_asked(
@@ -507,13 +537,13 @@ async fn the_operator_reads_a_bots_runs_newest_first_with_the_chronologies_of_th
 async fn a_bot_reads_its_own_runs_not_another_bots_and_an_app_reads_none() {
     use jojobot_domain::actor::Actor;
     use jojobot_query_api::RunsFailed;
-    let board = support::ui_board::seeded_board().await;
+    let board = seeded_log_board().await;
     begin_run(&board.sessions, "bot:lambda", 1, 1).await;
     begin_run(&board.sessions, "bot:omega", 2, 1).await;
     let queries = jojobot_mcp::memory::view_run::handle(
-        jojobot_domain::memory::testing::reads_of(board.memory.as_ref()),
+        board.reads(),
         board.sessions.clone(),
-        support::ui_board::search_over(board.memory.clone()),
+        board.stack.search.clone(),
     );
     let lambda = EntityId("bot:lambda".into());
 
@@ -553,13 +583,13 @@ async fn a_bot_reads_its_own_runs_not_another_bots_and_an_app_reads_none() {
 async fn a_read_with_no_bot_counts_and_the_served_days_are_those_of_the_runs_returned() {
     use jojobot_domain::actor::Actor;
     use jojobot_domain::session::Sessions;
-    let board = support::ui_board::seeded_board().await;
+    let board = seeded_log_board().await;
     begin_run(&board.sessions, "bot:lambda", 1, 1).await;
     begin_run(&board.sessions, "bot:omega", 2, 1).await;
     let queries = jojobot_mcp::memory::view_run::handle(
-        jojobot_domain::memory::testing::reads_of(board.memory.as_ref()),
+        board.reads(),
         board.sessions.clone(),
-        support::ui_board::search_over(board.memory.clone()),
+        board.stack.search.clone(),
     );
     let lambda = EntityId("bot:lambda".into());
     let day = jiff::civil::date(2026, 9, 2);
@@ -615,14 +645,13 @@ async fn a_read_with_no_bot_counts_and_the_served_days_are_those_of_the_runs_ret
 #[tokio::test]
 async fn a_work_page_names_the_run_that_declared_it() {
     use jojobot_domain::memory::{NewEntity, NewFact};
-    use support::ui_board::{seeded_board_over, seeded_memory, spawn_jojobot_over};
-    let memory = seeded_memory().await;
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     let work = EntityId("work:sigma".into());
     memory
         .add_entity(NewEntity::new(work.clone(), "Sigma", "the fixture roster"))
         .await
         .expect("the work is written");
-    let board = seeded_board_over(memory.clone()).await;
     let mut declared = NewFact::about(
         EntityId("bot:otto".into()),
         jojobot_domain::memory::review::WORKING_ON_RECORD,
@@ -641,7 +670,17 @@ async fn a_work_page_names_the_run_that_declared_it() {
         .expect("the declaration is written");
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
 

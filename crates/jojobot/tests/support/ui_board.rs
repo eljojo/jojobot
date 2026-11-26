@@ -535,6 +535,25 @@ pub struct LogBoard {
 }
 
 impl LogBoard {
+    /// **Damage the merge chain of a thing as a log can hold it**: a merge whose folded and
+    /// surviving objects are one. No verb makes one, so a case that wants a thing the State
+    /// cannot serve stands it up here, as an event the verbs would not write.
+    pub async fn damage_the_merge_chain_of(&self, entity: &EntityId) {
+        let key = self
+            .stack
+            .harness
+            .read_claims(|state| state.resolve(entity.as_str()).cloned())
+            .expect("the thing is in the State");
+        let event = jojobot_domain::log::claims::emit::merge(
+            key.clone(),
+            key,
+            Vec::new(),
+            Vec::new(),
+            &Default::default(),
+        );
+        self.stack.harness.submit_events(vec![event]).await;
+    }
+
     /// The reads of the State, held while `state_down` is set.
     pub fn reads(&self) -> jojobot_domain::log::claims::Reads {
         let down = self.state_down.clone();
@@ -652,8 +671,17 @@ pub async fn spawn_jojobot(
     allowed: &[&str],
     idp: &support::TestIdp,
 ) -> (SocketAddr, CancellationToken) {
-    let (addr, ct, _) = spawn_jojobot_over(endpoints, allowed, idp, seeded_board().await).await;
-    (addr, ct)
+    spawn_log_jojobot_clocked(
+        endpoints,
+        allowed,
+        idp,
+        &seeded_log_board().await,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await
 }
 
 pub async fn spawn_jojobot_over(
