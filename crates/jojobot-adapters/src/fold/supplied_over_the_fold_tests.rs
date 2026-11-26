@@ -660,6 +660,406 @@ async fn a_handle_outside_code_only_when_content_and_details_are_read_together_i
         .await;
 }
 
+
+#[tokio::test]
+async fn a_scan_of_an_edited_supplied_record_carries_the_shipped_fields_once() {
+    let harness = LogHarness::boot(&shipped(), &[]).await;
+    let stack = LogMemory::of(&harness);
+    use jojobot_domain::memory::NewFact;
+    stack
+        .capture(NewFact::about(
+            loops(),
+            "is pinned",
+            jiff::civil::date(2026, 9, 1),
+        ))
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("not blocked");
+    let one = stack
+        .scan_entity(&loops())
+        .await
+        .expect("scan_entity")
+        .expect("the record has a document");
+    assert_eq!(
+        one.fields.get("selects").map(String::as_str),
+        Some("work"),
+        "{one:?}"
+    );
+    assert!(one.facts.iter().any(|fact| fact.content == "is pinned"));
+    let all = stack.scan().await.expect("scan");
+    let ours: Vec<_> = all
+        .iter()
+        .filter(|doc| doc.entity.as_ref().is_some_and(|e| e.id == loops()))
+        .collect();
+    assert_eq!(ours.len(), 1, "one document for the record: {ours:?}");
+    assert_eq!(
+        ours[0].fields.get("selects").map(String::as_str),
+        Some("work")
+    );
+}
+
+#[tokio::test]
+async fn a_claim_a_write_returns_renders_the_marks_it_was_stored_with() {
+    use jojobot_domain::memory::FactPatch;
+
+    let world = World::new().await;
+    let expected = format!("saw @{}", world.named.0);
+    let caller = EntityId("bot:sigma".into());
+    let day = jiff::civil::date(2026, 9, 3);
+    let stored = world.capture(&expected, None, "captured").await;
+    assert_eq!(stored.content, expected);
+
+    let mut patch = FactPatch::default();
+    patch.fields.insert("note".into(), "kept".into());
+    let edited = world.edit(&stored, patch, "not blocked").await;
+    assert_eq!(edited.content, expected, "a fields-only edit");
+
+    let retraction = world
+        .layer
+        .retract(&stored.address(), None, day, &caller, None)
+        .await
+        .expect("retracted");
+    assert_eq!(retraction.retracted.content, expected, "a retraction");
+
+    let second = world.capture(&expected, None, "captured").await;
+    let mut claim = jojobot_domain::memory::NewFact::about(
+        world.about.clone(),
+        "a note that names nothing",
+        day,
+    );
+    claim.session = Some("fold-image".into());
+    let (retraction, _) = world
+        .layer
+        .retract_with_claim(&second.address(), None, day, &caller, None, claim)
+        .await
+        .expect("retracted")
+        .written()
+        .expect("not blocked");
+    assert_eq!(
+        retraction.retracted.content, expected,
+        "a retraction with a claim"
+    );
+}
+
+
+
+#[tokio::test]
+async fn a_search_by_the_operators_alias_finds_a_supplied_record_through_the_stack() {
+    use crate::search::Retrieval;
+    use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
+    let harness = LogHarness::boot(&shipped(), &[]).await;
+    let indexed = Arc::new(harness.indexed().await);
+    let stack = LogMemory::of(&harness);
+    let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
+    stack
+        .update_entity(
+            &loops(),
+            EntityPatch {
+                name: Some("Weekly rounds".into()),
+                aliases: Some(vec!["rounds".into()]),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("the operator names the record")
+        .written()
+        .expect("not blocked");
+    for word in ["Weekly", "rounds"] {
+        let hits = retrieval
+            .search(&SearchQuery::text(word))
+            .await
+            .expect("search ok");
+        assert!(
+            hits.iter()
+                .any(|hit| matches!(hit, Hit::Entity { entity, .. } if entity.id == loops())),
+            "a search for {word} finds the record: {hits:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
+    use jojobot_domain::memory::filter::Test;
+    use jojobot_domain::memory::holders::holding_by_reading;
+    use jojobot_domain::memory::{NewEntity, NewFact};
+
+    let (without_default, with_own, with_default, bare) = (
+        spelled_thing(1),
+        spelled_thing(2),
+        spelled_thing(3),
+        spelled_thing(4),
+    );
+    let mut supplied = shipped();
+    supplied.extend(vec![
+        Provision::field(with_default.clone(), "rank", "5"),
+        Provision::field(with_own.clone(), "rank", "5"),
+    ]);
+    let harness = LogHarness::boot(&supplied, &[]).await;
+    let stack = LogMemory::of(&harness);
+    // A role and a pair a merge joins: things the fold declines and reads from the store.
+    let role = EntityId("role:kappa".into());
+    let (survivor, folded_away) = (spelled_thing(5), spelled_thing(6));
+    for id in [
+        &without_default,
+        &with_own,
+        &with_default,
+        &bare,
+        &role,
+        &survivor,
+        &folded_away,
+    ] {
+        stack
+            .add_entity(NewEntity::new(id.clone(), &id.0, "fold-image"))
+            .await
+            .expect("add")
+            .written()
+            .expect("not blocked");
+    }
+    stack
+        .merge(
+            &folded_away,
+            &survivor,
+            Some("filed twice"),
+            jiff::civil::date(2026, 9, 3),
+            &EntityId("bot:sigma".into()),
+            None,
+        )
+        .await
+        .expect("merged");
+    for (id, value) in [
+        (&without_default, "5"),
+        (&with_own, "9"),
+        (&role, "5"),
+        (&survivor, "9"),
+    ] {
+        let mut fact = NewFact::about(
+            id.clone(),
+            "holds a rank",
+            jiff::civil::date(2026, 9, 2),
+        );
+        fact.session = Some("fold-image".into());
+        fact.fields.insert("rank".into(), value.into());
+        fact.sets.insert("rank".into());
+        stack
+            .capture(fact)
+            .await
+            .expect("captured")
+            .written()
+            .expect("not blocked");
+    }
+    for (key, test) in [
+        ("rank", Test::NotEquals(String::new())),
+        ("rank", Test::Equals("5".into())),
+        ("rank", Test::Equals("9".into())),
+        ("rank", Test::Exists),
+        ("selects", Test::NotEquals(String::new())),
+        ("selects", Test::Equals("work".into())),
+        ("name", Test::Exists),
+    ] {
+        for kind in [None, Some(EntityKind::ROLE)] {
+            let forwarded = stack
+                .keys_holding(key, &test, kind)
+                .await
+                .expect("who holds");
+            let read = holding_by_reading(&stack, key, &test, kind)
+                .await
+                .expect("the full read");
+            assert_eq!(forwarded, read, "{key} {test:?} {kind:?}");
+        }
+    }
+    let rank = stack
+        .keys_holding("rank", &Test::Exists, None)
+        .await
+        .expect("who holds");
+    assert!(rank.contains(&with_default), "the default holds: {rank:?}");
+    assert!(rank.contains(&with_own), "its own value holds: {rank:?}");
+    assert!(
+        !rank.contains(&bare),
+        "nothing holds for a bare thing: {rank:?}"
+    );
+}
+
+
+
+#[tokio::test]
+async fn a_supplied_record_the_operator_named_lists_and_scans_by_that_name_with_no_store_read() {
+    let (stack, counted, _store) = observed_stack().await;
+    stack
+        .update_entity(
+            &loops(),
+            EntityPatch {
+                name: Some("Weekly rounds".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("the operator names the record")
+        .written()
+        .expect("not blocked");
+    // **A write about another thing lists everything again**, and the listing the
+    // fold reads from the State holds the record as the build ships it.
+    stack
+        .add_entity(NewEntity::new(
+            EntityId::person("person:alpha"),
+            "Alpha",
+            "user-named",
+        ))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    counted.reset();
+    let listed = stack.list_entities(None).await.expect("lists");
+    assert_eq!(named(&listed, &loops()), vec!["Weekly rounds".to_string()]);
+    let scanned = stack.scan().await.expect("scans");
+    let scanned_names: Vec<String> = scanned
+        .iter()
+        .filter_map(|doc| doc.entity.as_ref())
+        .filter(|entity| entity.id == loops())
+        .map(|entity| entity.name.clone())
+        .collect();
+    assert_eq!(scanned_names, vec!["Weekly rounds".to_string()]);
+    assert_eq!(
+        counted.calls(),
+        0,
+        "the store was read: {:?}",
+        counted.seen()
+    );
+}
+
+
+#[tokio::test]
+async fn a_per_thing_read_of_a_supplied_record_reads_no_store() {
+    use jojobot_domain::memory::NewFact;
+    let (stack, counted, _store) = observed_stack().await;
+    stack
+        .capture(NewFact::about(
+            loops(),
+            "is pinned",
+            jiff::civil::date(2026, 9, 1),
+        ))
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("not blocked");
+    counted.reset();
+    let fields = stack.fields(&loops()).await.expect("fields");
+    assert_eq!(fields.get("selects").map(String::as_str), Some("work"));
+    assert!(
+        fields.keys().all(|key| !key.starts_with("overlay")),
+        "{fields:?}"
+    );
+    let claims = stack.recall(&loops()).await.expect("recall");
+    let direct = _store.recall(&loops()).await.expect("direct recall");
+    assert!(
+        claims.iter().any(|fact| fact.content == "is pinned"),
+        "fold {claims:?} direct {direct:?}"
+    );
+    assert_eq!(
+        counted.calls(),
+        0,
+        "the store was read: {:?}",
+        counted.seen()
+    );
+}
+
+
+#[tokio::test]
+async fn a_sets_only_edit_of_a_supplied_record_lands_through_the_fold_and_reads_back() {
+    use jojobot_domain::memory::NewFact;
+    use jojobot_domain::actor::Actor;
+    use jojobot_domain::log::claims::job;
+    let (stack, counted, _store) = observed_stack().await;
+    let claim = NewFact {
+        sets: ["note_9".to_string()].into(),
+        fields: jojobot_domain::memory::review::settings_fields(
+            [("note_9".to_string(), "kept on top".to_string())].into(),
+        ),
+        ..NewFact::about(
+            loops(),
+            "Set note_9 on the shipped view.",
+            jiff::civil::date(2026, 11, 9),
+        )
+    };
+    job::within(
+        job::test_job(&Actor::Operator),
+        stack.update_entity_with_claim(&loops(), EntityPatch::default(), claim),
+    )
+    .await
+    .expect("the edit is a write the gate allows")
+    .written()
+    .expect("nothing blocks it");
+    counted.reset();
+    let fields = stack.fields(&loops()).await.expect("fields");
+    assert_eq!(
+        fields.get("note_9").map(String::as_str),
+        Some("kept on top")
+    );
+    assert_eq!(
+        fields.get("selects").map(String::as_str),
+        Some("work"),
+        "what the build ships is still there under the edit: {fields:?}"
+    );
+    assert_eq!(
+        counted.calls(),
+        0,
+        "the store was read: {:?}",
+        counted.seen()
+    );
+}
+
+
+struct ObservedLog {
+    inner: jojobot_domain::log::testing::InMemoryLog,
+    reads: std::sync::atomic::AtomicUsize,
+}
+impl ObservedLog {
+    fn calls(&self) -> usize { self.reads.load(std::sync::atomic::Ordering::SeqCst) }
+    fn reset(&self) { self.reads.store(0, std::sync::atomic::Ordering::SeqCst); }
+    fn seen(&self) -> usize { self.calls() }
+}
+#[async_trait::async_trait]
+impl jojobot_domain::log::LogStore for ObservedLog {
+    async fn validity(&self) -> Result<jojobot_domain::log::Validity, jojobot_domain::log::LogError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.validity().await
+    }
+    async fn append(&self, head: jojobot_domain::log::Position, batch: &jojobot_domain::log::SealedBatch)
+        -> Result<jojobot_domain::log::Append, jojobot_domain::log::LogError> {
+        self.inner.append(head, batch).await
+    }
+    async fn read_from(&self, position: jojobot_domain::log::Position, bound: usize)
+        -> Result<Vec<jojobot_domain::log::SealedBatch>, jojobot_domain::log::LogError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.read_from(position, bound).await
+    }
+    async fn load_snapshot(&self)
+        -> Result<Option<jojobot_domain::log::ValidatedSnapshot>, jojobot_domain::log::LogError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.load_snapshot().await
+    }
+    async fn store_snapshot(&self, snapshot: &jojobot_domain::log::ValidatedSnapshot)
+        -> Result<(), jojobot_domain::log::LogError> {
+        self.inner.store_snapshot(snapshot).await
+    }
+}
+async fn observed_stack() -> (LogMemory, Arc<ObservedLog>, LogMemory) {
+    use jojobot_domain::log::LogStore;
+    let observed = Arc::new(ObservedLog {
+        inner: Default::default(),
+        reads: Default::default(),
+    });
+    let harness = LogHarness::boot_over_store_at(
+        jojobot_domain::clock::Clock::Real, observed.clone(), &shipped(), &[],
+    ).await;
+    observed.reset();
+    observed.validity().await.expect("the positive control reads the actual log");
+    assert!(observed.calls() > 0, "the counter sees the log boundary");
+    observed.reset();
+    (LogMemory::of(&harness), observed, LogMemory::of(&harness))
+}
+
 struct World {
     layer: LogMemory,
     about: EntityId,
