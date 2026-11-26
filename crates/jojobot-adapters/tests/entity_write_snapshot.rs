@@ -263,6 +263,18 @@ async fn store_with_old_rows(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, Dol
     (scratch, store, pool, memory)
 }
 
+/// The same creation over the verbs of the log.
+async fn on_log(memory: &jojobot_domain::log::claims::Writes, handle: &str, name: &str) {
+    let made = memory
+        .add_entity(NewEntity::new(EntityId(handle.into()), name, "test"))
+        .await
+        .expect("add_entity ok");
+    assert!(
+        made.clone().written().is_some(),
+        "{handle} was blocked: {made:?}"
+    );
+}
+
 async fn make(memory: &dyn Memory, handle: &str, name: &str) {
     let made = memory
         .add_entity(NewEntity::new(EntityId(handle.into()), name, "test"))
@@ -336,14 +348,23 @@ async fn an_old_version_filed_under_a_reused_handle_belongs_to_the_thing_that_wo
 /// thing that wears that handle today.
 #[tokio::test]
 async fn a_fold_names_its_survivor_by_the_handle_it_wears_after_the_old_handle_is_reused() {
-    let (_scratch, mut store, pool, memory) = store_with_old_rows("survivor").await;
-    let writer = jojobot_adapters::testing::TestStore::open(&pool)
+    let (_scratch, mut store, pool, _memory) = store_with_old_rows("survivor").await;
+    let folded_store = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
+    let writer = {
+        let port = folded_store.writer();
+        jojobot_domain::log::claims::Writes::over_log(
+            port.write_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(port.serial())
+    };
+    let reads = folded_store.reads();
     let folded = EntityId("person:krusty".into());
     let survivor = EntityId("person:homer".into());
-    make(&writer, "person:krusty", "Clown").await;
-    make(&writer, "person:homer", "Dad").await;
+    on_log(&writer, "person:krusty", "Clown").await;
+    on_log(&writer, "person:homer", "Dad").await;
     writer
         .merge(
             &folded,
@@ -369,9 +390,9 @@ async fn a_fold_names_its_survivor_by_the_handle_it_wears_after_the_old_handle_i
         .expect("a rename of the survivor")
         .written()
         .expect("nothing collides");
-    make(&writer, "person:homer", "Father").await;
+    on_log(&writer, "person:homer", "Father").await;
 
-    let history = memory.entity_history(&folded).await.expect("history");
+    let history = reads.entity_history(&folded).await.expect("history");
     store.stop().await;
 
     let last = history
