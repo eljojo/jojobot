@@ -150,6 +150,12 @@ impl Served {
         ))
     }
 
+    /// A world that declares the shipped kinds and no keys for them, and holds the records
+    /// the build supplies, as a bare store that was told what the build supplies.
+    pub(crate) fn bare_supplying(supplied: &jojobot_domain::memory::owned::Provisions) -> Served {
+        Served::of(served_declaring(supplied, &[]))
+    }
+
     /// The world the plain handler runs over: the shipped kinds with their keys and the
     /// shipped types.
     pub(crate) fn plain() -> Served {

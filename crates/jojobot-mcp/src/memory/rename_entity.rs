@@ -728,23 +728,22 @@ mod tests {
     /// that is ABOUT that resolution surviving the trip through a card.
     #[tokio::test]
     async fn a_renamed_bots_session_survives_a_restart() {
-        use crate::harness::seed_bot;
         use crate::session::testing::journal_entry;
         use jojobot_domain::mailbox::testing::InMemoryMailboxes;
         use jojobot_domain::session::Sessions;
         use jojobot_domain::session::mention::Mentioning;
         use jojobot_domain::session::testing::InMemorySessions;
 
-        let memory = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
+        let memory = crate::harness::Served::bare();
         let bare_sessions = std::sync::Arc::new(InMemorySessions::new());
         let sessions: std::sync::Arc<dyn Sessions> = std::sync::Arc::new(Mentioning::new(
             bare_sessions.clone(),
-            std::sync::Arc::new(jojobot_domain::memory::testing::reads_of(&*memory)),
+            std::sync::Arc::new(memory.reads.clone()),
         ));
-        seed_bot(&memory, "gamma").await;
+        crate::harness::seed_bot_in(&memory, "gamma").await;
         let registry = std::sync::Arc::new(sid::SessionRegistry::new());
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(memory.clone()),
+            memory.ports(),
             std::sync::Arc::new(SpySearch::default()),
             std::sync::Arc::new(InMemoryMailboxes::knowing_any_owner()),
             sessions.clone(),
@@ -774,7 +773,7 @@ mod tests {
             "one handle recovered"
         );
         let restarted = Jojobot::new(
-            crate::MemoryPorts::over(memory),
+            memory.ports(),
             std::sync::Arc::new(SpySearch::default()),
             std::sync::Arc::new(InMemoryMailboxes::knowing_any_owner()),
             sessions,
@@ -1097,14 +1096,11 @@ mod tests {
     #[tokio::test]
     async fn a_supplied_handles_rename_is_blocked_rather_than_a_client_error() {
         use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-        use jojobot_domain::memory::testing::InMemoryMemory;
         use jojobot_domain::session::testing::InMemorySessions;
         use jojobot_domain::teaching::testing::InMemoryTeachings;
 
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(std::sync::Arc::new(
-                InMemoryMemory::booted().knowing(crate::provisions()),
-            )),
+            crate::harness::Served::bare_supplying(&crate::provisions()).ports(),
             std::sync::Arc::new(SpySearch::default()),
             std::sync::Arc::new(InMemoryMailboxes::knowing_any_owner()),
             std::sync::Arc::new(InMemorySessions::new()),
@@ -1217,14 +1213,14 @@ mod tests {
         use jojobot_domain::mailbox::mention::Mentioning as MailboxMentioning;
         use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 
-        let memory = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
+        let memory = crate::harness::Served::bare();
         let bare_mail = std::sync::Arc::new(InMemoryMailboxes::knowing_any_owner());
         let mailboxes: std::sync::Arc<dyn Mailboxes> = std::sync::Arc::new(MailboxMentioning::new(
             bare_mail.clone(),
-            std::sync::Arc::new(jojobot_domain::memory::testing::reads_of(&*memory)),
+            std::sync::Arc::new(memory.reads.clone()),
         ));
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(memory.clone()),
+            memory.ports(),
             std::sync::Arc::new(SpySearch::default()),
             mailboxes,
             std::sync::Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
