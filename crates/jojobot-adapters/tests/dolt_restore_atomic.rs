@@ -8,19 +8,19 @@
 //! no version was filed.
 
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
-use jojobot_domain::memory::{EntityId, Memory, NewEntity};
+use jojobot_domain::log::claims::Reads;
+use jojobot_domain::memory::{EntityId, NewEntity};
 
-async fn versions(pool: &sqlx::MySqlPool, thing: &EntityId) -> i64 {
-    sqlx::query_scalar("SELECT COUNT(*) FROM entity_write WHERE entity = ?")
-        .bind(thing.as_str())
-        .fetch_one(pool)
+async fn versions(memory: &Reads, thing: &EntityId) -> i64 {
+    memory
+        .entity_history(thing)
         .await
         .expect("the versions count")
+        .len() as i64
 }
 
-async fn is_archived(memory: &DoltMemory, thing: &EntityId) -> bool {
+async fn is_archived(memory: &Reads, thing: &EntityId) -> bool {
     memory
         .list_entities(None)
         .await
@@ -41,7 +41,6 @@ async fn a_restore_and_its_history_claim_land_together() {
     let pool = migrated_database(&server, "restoreatomic")
         .await
         .expect("a database of its own");
-    let memory = DoltMemory::open(pool.clone());
 
     let writer = jojobot_adapters::testing::TestStore::open(&pool)
         .await
@@ -51,6 +50,7 @@ async fn a_restore_and_its_history_claim_land_together() {
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(writer.writer().serial());
+    let memory = writer.reads();
     let kappa = EntityId("work:kappa".to_string());
     writes
         .add_entity(NewEntity::new(kappa.clone(), "Kappa", "contract-fixture"))
@@ -63,18 +63,19 @@ async fn a_restore_and_its_history_claim_land_together() {
         .archive_entity(&kappa, "filed twice", None)
         .await
         .expect("the thing is archived");
-    let before = versions(&pool, &kappa).await;
+    let before = versions(&memory, &kappa).await;
+    let history_before = memory.entity_history(&kappa).await.expect("the history reads");
     assert!(is_archived(&memory, &kappa).await);
 
-    // **The history table is out of reach while the restore runs**, so the
+    // **The event log is out of reach while the restore runs**, so the
     // version is refused after the thing's row is rewritten in the batch.
     // Nothing the call is asked is wrong; the store fails it.
-    sqlx::query("RENAME TABLE entity_write TO entity_write_away")
+    sqlx::query("RENAME TABLE event_log TO event_log_away")
         .execute(&pool)
         .await
         .expect("the history table is moved aside");
     let failed = writes.restore_entity(&kappa, None, None).await;
-    sqlx::query("RENAME TABLE entity_write_away TO entity_write")
+    sqlx::query("RENAME TABLE event_log_away TO event_log")
         .execute(&pool)
         .await
         .expect("the history table is put back");
@@ -87,9 +88,14 @@ async fn a_restore_and_its_history_claim_land_together() {
         "a restore whose history write failed still restored {kappa}"
     );
     assert_eq!(
-        versions(&pool, &kappa).await,
+        versions(&memory, &kappa).await,
         before,
         "a failed restore filed a version"
+    );
+    assert_eq!(
+        memory.entity_history(&kappa).await.expect("the history reads"),
+        history_before,
+        "a failed restore changed the version history"
     );
 
     // **The same restore, once the table is back, does both**, so the miss above
@@ -103,7 +109,7 @@ async fn a_restore_and_its_history_claim_land_together() {
         "the restore takes the archive off"
     );
     assert_eq!(
-        versions(&pool, &kappa).await,
+        versions(&memory, &kappa).await,
         before + 1,
         "the restore filed its version"
     );
