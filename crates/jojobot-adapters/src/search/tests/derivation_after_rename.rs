@@ -7,7 +7,7 @@ use super::*;
 /// A thing and a claim on it, and a claim on another thing worked out from it
 /// that carries a word only it holds.
 async fn a_claim_citing_a_claim_of_a_pet(
-    store: &IndexedMemory,
+    store: &crate::testing::log_memory::LogMemory,
     cite: fn(FactAddress) -> FactPatch,
 ) -> (EntityId, FactAddress) {
     let pet = EntityId("pet:contract-quokka-kept".into());
@@ -79,7 +79,7 @@ async fn a_rename_re_reads_a_claim_citing_the_renamed_thing(
     cite: fn(FactAddress) -> FactPatch,
     read: fn(&Fact) -> Option<FactAddress>,
 ) {
-    let (_fake, store, retrieval) = an_index_over_the_fake().await;
+    let (_fake, store, retrieval) = an_index_over_the_log().await;
     let (pet, basis) = a_claim_citing_a_claim_of_a_pet(&store, cite).await;
     let before = the_source_it_cites(&retrieval.search(&the_word()).await.expect("answers"), read);
     assert_eq!(before, basis, "the source reads under the handle it wore");
@@ -133,7 +133,7 @@ async fn a_rename_re_reads_the_claim_standing_for_a_claim_of_the_renamed_thing()
 /// spells the folded thing's handle only in its pointer, as in the rename cases.
 #[tokio::test]
 async fn a_merge_re_reads_the_claim_worked_out_from_a_claim_of_the_folded_thing() {
-    let (_fake, store, retrieval) = an_index_over_the_fake().await;
+    let (_fake, store, retrieval) = an_index_over_the_log().await;
     let (pet, basis) = a_claim_citing_a_claim_of_a_pet(&store, |source| FactPatch {
         derived_from: Some(source),
         ..FactPatch::default()

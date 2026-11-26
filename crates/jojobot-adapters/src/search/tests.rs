@@ -196,31 +196,63 @@ async fn the_fakes_write_summary_moves_under_every_write_and_holds_under_reads()
     );
 }
 
-/// **An index the writer's delivery has updated is current, so a search with nothing
-/// refreshed in front of it finds the write.** The fold in front of the store holds an
-/// image, so the store is not scanned on any path and its scan count cannot say whether
-/// the index was updated; the cases that use this helper read the index as the
-/// subscriber left it.
-async fn an_index_over_the_fake() -> (Arc<InMemoryMemory>, Arc<IndexedMemory>, Retrieval) {
-    let (fake, store, _refreshing) = an_index_over_the_fake_with_no_image().await;
-    store.state().rebuild().await.expect("the fold loads");
-    // **No half to refresh before an answer**, so the index answers with what the
-    // writer's delivery left in it. The fold holds an image, so a refresh would
-    // read that image and find the write whether or not the subscriber heard it,
-    // and the store's scan count cannot move on either path.
-    let retrieval = Retrieval::new(store.index(), vec![]);
-    (fake, store, retrieval)
+/// A log world with an index over its State. The index subscribes to the writer the write
+/// verbs publish into, so it is current after each write with nothing refreshed in front of
+/// it, and the cases read it as the subscriber left it. Hold the world for as long as the
+/// index is read.
+pub(super) struct LogIndexWorld {
+    pub harness: crate::testing::log_harness::LogHarness,
+    _indexed: Arc<IndexedMemory>,
 }
 
-/// The same index with a fold that holds no image, so the store's own change
-/// signal is what tells it that a row changed.
-async fn an_index_over_the_fake_with_no_image()
--> (Arc<InMemoryMemory>, Arc<IndexedMemory>, Retrieval) {
-    let fake = Arc::new(InMemoryMemory::booted());
-    let store = Arc::new(IndexedMemory::new(fake.clone()).expect("index opens"));
-    store.rebuild().await.expect("the boot scan reads");
-    let retrieval = Retrieval::new(store.index(), vec![store.clone()]);
-    (fake, store, retrieval)
+/// **An index the writer's delivery has updated is current, so a search with nothing
+/// refreshed in front of it finds the write.** The writes run through the write handle of a
+/// log world, the path the served process runs; the port answers for them.
+pub(super) async fn an_index_over_the_log() -> (
+    LogIndexWorld,
+    crate::testing::log_memory::LogMemory,
+    Retrieval,
+) {
+    an_index_over_the_log_in_front_of(false).await
+}
+
+/// The same index with the refresh half the binary wires in front of it.
+async fn an_index_over_the_log_with_its_refresh_half() -> (
+    LogIndexWorld,
+    crate::testing::log_memory::LogMemory,
+    Retrieval,
+) {
+    an_index_over_the_log_in_front_of(true).await
+}
+
+async fn an_index_over_the_log_in_front_of(
+    refresh_half: bool,
+) -> (
+    LogIndexWorld,
+    crate::testing::log_memory::LogMemory,
+    Retrieval,
+) {
+    let harness = crate::testing::log_harness::LogHarness::boot(
+        &jojobot_domain::memory::owned::Provisions::default(),
+        &[],
+    )
+    .await;
+    let indexed = Arc::new(harness.indexed().await);
+    let halves: Vec<Arc<dyn Refresh>> = if refresh_half {
+        vec![indexed.clone()]
+    } else {
+        vec![]
+    };
+    let retrieval = Retrieval::new(indexed.index(), halves);
+    let port = crate::testing::log_memory::LogMemory::of(&harness);
+    (
+        LogIndexWorld {
+            harness,
+            _indexed: indexed,
+        },
+        port,
+        retrieval,
+    )
 }
 
 fn a_hit_names(hits: &[Hit], who: &EntityId) -> bool {
@@ -236,7 +268,7 @@ fn a_hit_names(hits: &[Hit], who: &EntityId) -> bool {
 /// that were not in it before.
 #[tokio::test]
 async fn a_search_after_a_write_finds_it_without_scanning_the_store() {
-    let (_fake, store, retrieval) = an_index_over_the_fake().await;
+    let (_fake, store, retrieval) = an_index_over_the_log().await;
     let bart = EntityId::person("person:bart");
     store
         .add_entity(NewEntity::new(bart.clone(), "Bart", "user-named"))
@@ -273,7 +305,7 @@ async fn a_search_after_a_write_finds_it_without_scanning_the_store() {
 /// gap in score keeps first, so a page that ignored the scores would not pass.
 #[tokio::test]
 async fn hits_whose_scores_differ_by_float_noise_alone_are_served_by_the_day() {
-    let (_fake, store, retrieval) = an_index_over_the_fake().await;
+    let (_fake, store, retrieval) = an_index_over_the_log().await;
     let (older, newer, stronger) = (
         EntityId::person("person:alpha"),
         EntityId::person("person:beta"),
@@ -345,7 +377,7 @@ async fn hits_whose_scores_differ_by_float_noise_alone_are_served_by_the_day() {
 /// next read happens to take.
 #[tokio::test]
 async fn a_fold_reaches_its_holders_without_a_scan_of_the_store() {
-    let (_fake, store, retrieval) = an_index_over_the_fake().await;
+    let (_fake, store, retrieval) = an_index_over_the_log().await;
     let kept = EntityId("pet:contract-quokka-kept".into());
     let spare = EntityId("pet:contract-wombat-spare".into());
     let holder = EntityId::person("person:contract-bellringer");
@@ -395,7 +427,9 @@ async fn a_fold_reaches_its_holders_without_a_scan_of_the_store() {
 
 /// **A pet, and a person whose `companion` field names it**, both added through
 /// the index. The holder is what a rename of the pet has to reach.
-async fn a_pet_and_the_person_who_keeps_it(store: &IndexedMemory) -> (EntityId, EntityId) {
+async fn a_pet_and_the_person_who_keeps_it(
+    store: &crate::testing::log_memory::LogMemory,
+) -> (EntityId, EntityId) {
     let pet = EntityId("pet:contract-quokka-kept".into());
     let holder = EntityId::person("person:contract-bellringer");
     for (id, name) in [(&pet, "Kept Pet"), (&holder, "Bell Ringer")] {
@@ -435,7 +469,7 @@ fn holding_companion(who: &EntityId) -> SearchQuery {
 /// finds the holder and the old one does not.
 #[tokio::test]
 async fn a_rename_reaches_its_holders_without_a_scan_of_the_store() {
-    let (_fake, store, retrieval) = an_index_over_the_fake().await;
+    let (_fake, store, retrieval) = an_index_over_the_log().await;
     let (pet, holder) = a_pet_and_the_person_who_keeps_it(&store).await;
     let renamed = EntityId("pet:contract-wombat-renamed".into());
     store
@@ -478,24 +512,9 @@ async fn a_rename_reaches_its_holders_without_a_scan_of_the_store() {
 /// finds the holders and the old one does not.
 #[tokio::test]
 async fn a_rename_reaches_the_words_that_mention_the_renamed_thing() {
-    // **Mentions resolve above the fold and below the index**, as the server wires
-    // it (wiring.rs): the fold holds the text as stored, the layer over it renders
-    // a mention as a handle, and the index scans what a reader sees.
-    let fake = Arc::new(InMemoryMemory::booted());
-    let folded = Arc::new(crate::fold::Folded::new(fake.clone()));
-    let store = Arc::new(
-        IndexedMemory::with_writer(
-            Arc::new(jojobot_domain::memory::mention::Mentioning::new(
-                folded.clone(),
-            )),
-            folded.writer(),
-        )
-        .expect("index opens"),
-    );
-    folded.rebuild().await.expect("the fold loads");
-    store.rebuild().await.expect("the boot scan reads");
-    // The half the binary wires (wiring.rs) sits in front of the index.
-    let retrieval = Retrieval::new(store.index(), vec![store.clone()]);
+    // The half the binary wires (wiring.rs) sits in front of the index, so the writes run
+    // through the write handle of a log world and the next search re-reads the corpus.
+    let (_world, store, retrieval) = an_index_over_the_log_with_its_refresh_half().await;
     let (pet, holder) = a_pet_and_the_person_who_keeps_it(&store).await;
     let pager = EntityId::person("person:contract-lamplighter");
     store
@@ -571,7 +590,7 @@ async fn a_rename_reaches_the_words_that_mention_the_renamed_thing() {
 /// **An edit of a thing is found by the next search with nothing refreshed.**
 #[tokio::test]
 async fn an_entity_edit_is_found_without_a_scan_of_the_store() {
-    let (_fake, store, retrieval) = an_index_over_the_fake().await;
+    let (_fake, store, retrieval) = an_index_over_the_log().await;
     let (pet, _) = a_pet_and_the_person_who_keeps_it(&store).await;
     store
         .update_entity(
@@ -596,7 +615,7 @@ async fn an_entity_edit_is_found_without_a_scan_of_the_store() {
 /// **An edit that carries a claim is found by the next search with nothing refreshed.**
 #[tokio::test]
 async fn an_entity_edit_with_a_claim_is_found_without_a_scan_of_the_store() {
-    let (_fake, store, retrieval) = an_index_over_the_fake().await;
+    let (_fake, store, retrieval) = an_index_over_the_log().await;
     let (pet, _) = a_pet_and_the_person_who_keeps_it(&store).await;
     store
         .update_entity_with_claim(
@@ -633,7 +652,7 @@ async fn an_entity_edit_with_a_claim_is_found_without_a_scan_of_the_store() {
 /// **A page of prose is found by the next search with nothing refreshed.**
 #[tokio::test]
 async fn a_prose_write_is_found_without_a_scan_of_the_store() {
-    let (_fake, store, retrieval) = an_index_over_the_fake().await;
+    let (_fake, store, retrieval) = an_index_over_the_log().await;
     let (pet, _) = a_pet_and_the_person_who_keeps_it(&store).await;
     store
         .set_prose(&pet, "sleeps under the marmalade tree", None)
@@ -658,7 +677,7 @@ async fn a_prose_write_is_found_without_a_scan_of_the_store() {
 /// staged past the writes.
 #[tokio::test]
 async fn an_archive_and_a_restore_are_found_without_a_scan_of_the_store() {
-    let (fake, store, retrieval) = an_index_over_the_fake().await;
+    let (world, store, retrieval) = an_index_over_the_log().await;
     let (pet, holder) = a_pet_and_the_person_who_keeps_it(&store).await;
     async fn answers(retrieval: &Retrieval, pet: &EntityId, holder: &EntityId) -> (bool, bool) {
         let hits = retrieval
@@ -684,15 +703,9 @@ async fn an_archive_and_a_restore_are_found_without_a_scan_of_the_store() {
                 .expect("restores");
         }
         let fast = answers(&retrieval, &pet, &holder).await;
-        // The oracle: a second index over the same store, which reads it whole.
-        let oracle = Arc::new(IndexedMemory::new(fake.clone()).expect("index opens"));
-        oracle.rebuild().await.expect("the oracle scans");
-        let scanned = answers(
-            &Retrieval::new(oracle.index(), vec![oracle.clone()]),
-            &pet,
-            &holder,
-        )
-        .await;
+        // The oracle: a second index filled whole from the State as it stands.
+        let oracle = Arc::new(world.harness.indexed().await);
+        let scanned = answers(&Retrieval::new(oracle.index(), vec![]), &pet, &holder).await;
         assert_eq!(
             fast, scanned,
             "after the {step} the unscanned answer differs from a scan's"
