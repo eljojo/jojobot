@@ -123,7 +123,7 @@ mod tests {
     use jojobot_domain::log::RunId;
     use jojobot_domain::log::claims::ClaimEvent;
     use jojobot_domain::log::claims::job::{self, within};
-    use jojobot_domain::memory::{EntityId, FactAddress, FactId, Memory, NewEntity};
+    use jojobot_domain::memory::{EntityId, FactAddress, FactId, NewEntity};
     use jojobot_domain::session::role_write::RoleWrite;
 
     #[tokio::test]
@@ -155,9 +155,15 @@ mod tests {
             .expect("a database");
         migrate::run(&pool).await.expect("the schema");
         let memory = crate::testing::TestStore::open(&pool).await.into_folded();
+        let writer = memory.writer();
+        let writes = jojobot_domain::log::claims::Writes::over_log(
+            writer.write_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(writer.serial());
         let caller = EntityId("bot:marge".into());
         let role = EntityId("role:alpha".into());
-        memory
+        writes
             .add_entity(NewEntity::new(caller.clone(), "Marge", "fixture"))
             .await
             .expect("created")
@@ -165,7 +171,7 @@ mod tests {
             .expect("admitted");
         let mut object = NewEntity::new(role.clone(), "Alpha", "fixture");
         object.parent = Some(caller.clone());
-        memory
+        writes
             .add_entity(object)
             .await
             .expect("created")
@@ -188,14 +194,14 @@ mod tests {
         first.derived = patch.derived;
         first.session = patch.session;
         let engine = Actor::System("jojobot".into());
-        let fact = within(job::test_job(&engine), memory.capture(first))
+        let fact = within(job::test_job(&engine), writes.capture(first))
             .await
             .expect("captured")
             .written()
             .expect("admitted");
         within(
             job::test_job(&engine),
-            memory.update_fact(
+            writes.update_fact(
                 &fact.address(),
                 RoleWrite::Release { claimant: "alpha" }.patch("alpha"),
                 &caller,
@@ -220,7 +226,7 @@ mod tests {
             .collect();
         assert_eq!(actors, vec![Some(engine)]);
         assert_eq!(
-            memory.fields(&role).await.expect("fields").get("holder"),
+            memory.reads().fields(&role).await.expect("fields").get("holder"),
             None
         );
     }
