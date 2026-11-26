@@ -48,6 +48,10 @@ pub struct Writes {
     log: Option<LogPath>,
 }
 
+/// **What a case hands the log to refuse a claim with**: asked of each claim of a capture.
+#[cfg(any(test, feature = "testing"))]
+pub type MustDecision = Arc<dyn Fn(&NewFact) -> Result<(), MemoryError> + Send + Sync>;
+
 /// The log a write body reaches, and the clock it stamps with.
 #[derive(Clone)]
 struct LogPath {
@@ -64,6 +68,13 @@ struct LogPath {
     // TEMPORARY: retires when the verdict is written as an event beside the claim and
     // no layer has to log it; no release carries that yet.
     must_reporter: Option<Arc<dyn Fn(MustVerdict) + Send + Sync>>,
+    /// **A refusal a case makes the log's rules give a claim**, asked of each claim of a
+    /// capture before it is decided: the override-token flow of a verb runs on the refusal as
+    /// it runs on one a rule gives. A type's `must` is not judged on this path while it is
+    /// off, so a case that needs a rule to refuse hands the judge here. Compiled with the
+    /// `testing` feature alone.
+    #[cfg(any(test, feature = "testing"))]
+    must_decision: Option<MustDecision>,
     /// HEARTBEAT (rule 743): where a role's renewals are kept, which a write that
     /// moves a lease tells after its batch has landed.
     lease_home: Option<Arc<dyn LeaseHome>>,
@@ -133,6 +144,8 @@ impl LogPath {
             hand: None,
             run_bots: None,
             must_reporter: None,
+            #[cfg(any(test, feature = "testing"))]
+            must_decision: None,
             lease_home: None,
             draw: Arc::new(|| crate::handle::draw(KEY_LEN)),
             serial: None,
@@ -152,6 +165,17 @@ impl LogPath {
         Ok(memory::kinds::KindSet::new(
             self.read(|state| state.declared_kinds())?,
         ))
+    }
+
+    /// The refusal a case made the rules give this claim, when it made one. The one place the
+    /// decision is asked.
+    #[inline]
+    fn refused_by_the_case(&self, _fact: &NewFact) -> Result<(), MemoryError> {
+        #[cfg(any(test, feature = "testing"))]
+        if let Some(decide) = &self.must_decision {
+            decide(_fact)?;
+        }
+        Ok(())
     }
 
     /// **Begin a call on the log path**: settle the State, and note the moment the verb
@@ -549,6 +573,18 @@ impl Writes {
     pub fn with_after_append(mut self, hook: Arc<dyn AfterAppend>) -> Writes {
         if let Some(log) = &mut self.log {
             log.after.push(hook);
+        }
+        self
+    }
+
+    /// **Make the log's rules refuse the claims `decide` refuses**, asked of each claim of a
+    /// capture before it is decided. A refusal it answers is the capture's own, so a verb that
+    /// lifts a refusal with a token and a reason runs on it as on a rule's. A no-op for a
+    /// handle that holds no log. For a case: compiled with the `testing` feature alone.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn with_must_decision(mut self, decide: MustDecision) -> Writes {
+        if let Some(log) = &mut self.log {
+            log.must_decision = Some(decide);
         }
         self
     }
@@ -1698,6 +1734,7 @@ impl Writes {
                 memory::owned::refuse_overlay_keys(fact.fields.keys())?;
             }
             let call = log.entered("capture").await?;
+            log.refused_by_the_case(&fact)?;
             memory::validate_new_fact_in(&log.kinds()?, &fact)?;
             let (fact, known) = match Box::pin(mention::prepare_fact(log, fact)).await? {
                 Guarded::Written(prepared) => prepared,
@@ -1799,6 +1836,9 @@ impl Writes {
         let job = job::current()
             .ok_or_else(|| MemoryError::Store("a capture group has no admission job".into()))?;
         let call = log.entered("capture_many").await?;
+        for fact in &facts {
+            log.refused_by_the_case(fact)?;
+        }
         let kinds = log.kinds()?;
         let at = log.clock().now();
         let mut working = log.read(Clone::clone)?;

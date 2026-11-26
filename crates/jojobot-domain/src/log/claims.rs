@@ -2017,6 +2017,8 @@ mod writes_handle;
 mod writes_port;
 pub use after_append::{AfterAppend, CallOutcome, Finished, Landed, touched_by};
 pub use reads_handle::{LeaseGate, ReadGate, Reads};
+#[cfg(any(test, feature = "testing"))]
+pub use writes_handle::MustDecision;
 pub use writes_handle::{Serial, Writes};
 pub use writes_port::WritePort;
 mod rules;

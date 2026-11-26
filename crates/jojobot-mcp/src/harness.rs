@@ -187,6 +187,18 @@ impl Served {
         }
     }
 
+    /// **This world, with its log's rules refusing the claims `decide` refuses**: the reads, the
+    /// State and the log are the same ones, and the writes ask `decide` of each claim of a
+    /// capture before it is decided, as the rules of a type would.
+    pub(crate) fn deciding(&self, decide: jojobot_domain::log::claims::MustDecision) -> Served {
+        Served {
+            reads: self.reads.clone(),
+            writes: self.writes.clone().with_must_decision(decide),
+            harness: self.harness.clone(),
+            indexes: self.indexes.clone(),
+        }
+    }
+
     /// The two handles a handler is built over: this world's reads and writes.
     pub(crate) fn ports(&self) -> crate::MemoryPorts {
         crate::MemoryPorts {

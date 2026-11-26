@@ -752,26 +752,19 @@ mod tests {
     /// double, since a type's `must` is switched off in this release.
     #[tokio::test]
     async fn sealed_batch_a_must_refusal_is_lifted_by_the_token_and_reason_as_a_single_entry_is() {
-        let inner = Arc::new(InMemoryMemory::seeded());
-        let healthy = handler_over(inner.clone());
+        let world = Served::plain();
+        let healthy = handler_on(&world);
         ensure(&healthy, "list:alpha").await;
-        let store = Arc::new(MustRefusing::new(inner.clone()));
-        store.declare_in_state().await;
-        let server = Jojobot::new(
-            crate::MemoryPorts::over(store),
-            Arc::new(SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            seeded_registry(),
-        );
+        let server =
+            handler_on(&crate::memory::testing::must_refusing::refusing(&world, false).await);
         let token = jojobot_domain::memory::must::override_token(
             "list:alpha",
             crate::memory::testing::must_refusing::TYPE,
             crate::memory::testing::must_refusing::RULE,
         );
         let held = || async {
-            inner
+            world
+                .reads
                 .recall(&EntityId("list:alpha".into()))
                 .await
                 .unwrap()
@@ -812,11 +805,10 @@ mod tests {
     /// an override that did not happen.
     #[tokio::test]
     async fn sealed_batch_a_lifted_group_labels_only_the_entry_the_override_lifted() {
-        let inner = Arc::new(InMemoryMemory::seeded());
-        let healthy = handler_over(inner.clone());
+        let world = Served::plain();
+        let healthy = handler_on(&world);
         ensure(&healthy, "list:alpha").await;
-        let store = MustRefusing::new(inner.clone());
-        store.declare_in_state().await;
+        let refusing = crate::memory::testing::must_refusing::refusing(&world, false).await;
         let token = jojobot_domain::memory::must::override_token(
             "list:alpha",
             crate::memory::testing::must_refusing::TYPE,
@@ -835,30 +827,30 @@ mod tests {
         };
         let breaking = entry("breaks the rule", &[]);
         let meeting = entry("meets the rule", &[("a", "carried")]);
+        let writes = refusing.writes.clone();
 
-        let writes = jojobot_domain::log::claims::Writes::over(Arc::new(store));
-        let refused = super::super::must_override::capture_many_lifting(
+        let refused = in_a_job(super::super::must_override::capture_many_lifting(
             &writes,
             &healthy.reads,
             vec![breaking.clone(), meeting.clone()],
             Default::default(),
             None,
             None,
-        )
+        ))
         .await;
         assert!(
             matches!(refused, Err(MemoryError::BreaksMust { .. })),
             "without the token the entry that breaks the rule is refused: {refused:?}"
         );
 
-        let landed = super::super::must_override::capture_many_lifting(
+        let landed = in_a_job(super::super::must_override::capture_many_lifting(
             &writes,
             &healthy.reads,
             vec![breaking, meeting],
             Default::default(),
             Some(&token),
             Some("kept as it is, on purpose"),
-        )
+        ))
         .await
         .expect("the retried group answers")
         .written()
@@ -882,11 +874,10 @@ mod tests {
     /// first rule too, the group lands and both entries carry `must_overridden`.
     #[tokio::test]
     async fn sealed_batch_a_token_for_the_second_rule_labels_every_entry_it_lifted() {
-        let inner = Arc::new(InMemoryMemory::seeded());
-        let healthy = handler_over(inner.clone());
+        let world = Served::plain();
+        let healthy = handler_on(&world);
         ensure(&healthy, "list:alpha").await;
-        let store = MustRefusing::with_two_rules(inner.clone());
-        store.declare_in_state().await;
+        let refusing = crate::memory::testing::must_refusing::refusing(&world, true).await;
         let token = jojobot_domain::memory::must::override_token(
             "list:alpha",
             crate::memory::testing::must_refusing::SECOND_TYPE,
@@ -906,15 +897,15 @@ mod tests {
         let fails_both = entry("fails both rules", &[]);
         let fails_the_second = entry("fails the second rule", &[("a", "carried")]);
 
-        let writes = jojobot_domain::log::claims::Writes::over(Arc::new(store));
-        let landed = super::super::must_override::capture_many_lifting(
+        let writes = refusing.writes.clone();
+        let landed = in_a_job(super::super::must_override::capture_many_lifting(
             &writes,
             &healthy.reads,
             vec![fails_both, fails_the_second],
             Default::default(),
             Some(&token),
             Some("kept as it is, on purpose"),
-        )
+        ))
         .await
         .expect("the retried group answers")
         .written()
@@ -931,6 +922,15 @@ mod tests {
                 landed[at].fields
             );
         }
+    }
+
+    /// **A group captured in the admission job a verb makes for it**, which the log path asks of
+    /// a capture group and the verbs supply: the helper under test is called as they call it.
+    async fn in_a_job<F: std::future::Future>(work: F) -> F::Output {
+        let job = jojobot_domain::log::claims::job::test_job(
+            &jojobot_domain::actor::Actor::System("jojobot".into()),
+        );
+        Box::pin(jojobot_domain::log::claims::job::within(job, work)).await
     }
 
     async fn served(

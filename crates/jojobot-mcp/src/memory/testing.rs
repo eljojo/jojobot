@@ -845,7 +845,6 @@ mod down_memory;
 pub(crate) use down_memory::DownMemory;
 
 pub(crate) mod must_refusing;
-pub(crate) use must_refusing::MustRefusing;
 
 /// **One listing of the entities that is held after it has read**, so a case can
 /// land a write between that read and whatever the caller does with its answer.
