@@ -12,6 +12,14 @@
 //! parseable in the process that came before, and after the boot a handle
 //! carrying it is refused with the kinds this build does have.
 //!
+//! ⚠️ **TEMPORARY: this story runs over the fake store, and the reclaim is in the
+//! fake's boot.** The fake has no State, so its `boot` takes back the kinds the
+//! software wrote and this build does not ship, as a stand-in for the boot's kind step.
+//! The production reconcile is proved over a State by
+//! `a_kind_the_build_stopped_shipping_is_archived_and_a_callers_stays` in
+//! `jojobot-domain`'s `log/claims/import/tests.rs`. When the fake goes, the story needs a
+//! log-harness world seeded with the old kind object.
+//!
 //! **Both halves, in one story.** The refusal alone passes on a build that has
 //! lost every kind it ever had; the write that lands alone passes on a build
 //! that reconciles nothing.
