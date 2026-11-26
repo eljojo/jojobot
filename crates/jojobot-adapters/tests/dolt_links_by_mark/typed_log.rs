@@ -181,6 +181,7 @@ async fn decision_world(store: &Store) -> EntityId {
 struct World {
     holder: EntityId,
     decision: EntityId,
+    decision_number: EntityId,
     venue: EntityId,
     venue_number: EntityId,
     guest: EntityId,
@@ -193,6 +194,7 @@ async fn world(store: &Store) -> World {
     let w = World {
         holder: id("thing:contract-typed-holder"),
         decision,
+        decision_number: id("topic:contract-ordinances-mention/2"),
         venue: id("place:contract-typed-venue"),
         venue_number: id("topic:contract-typed-venues/2"),
         guest: id("person:contract-typed-guest"),
@@ -208,6 +210,10 @@ async fn world(store: &Store) -> World {
     {
         return w;
     }
+    store.writes.declare_type(
+        DeclaredType::shipped("thing", vec![Field::pointing_at("keeps", EntityKind::DECISION)]),
+        None,
+    ).await.expect("a kind-narrowed reference declaration");
     for (collection, member, title) in [
         (id("topic:contract-typed-venues"), &w.venue, "Venue"),
         (id("place:contract-typed-guests"), &w.guest, "Guest"),
@@ -333,11 +339,87 @@ pub(super) async fn b5_numbered_location_edit_refuses_a_person(store: &Store) {
     location(store, true, true).await;
 }
 
+async fn reference(store: &Store, edit: bool) {
+    let w = world(store).await;
+    let fields = |id: &EntityId| BTreeMap::from([("keeps".into(), id.to_string())]);
+    let control = capture(
+        store,
+        state(NewFact {
+            fields: fields(&w.decision),
+            ..NewFact::about(w.holder.clone(), "keeps the parking rule", date(2026, 6, 2))
+        }),
+    )
+    .await;
+    let write = |value: &EntityId| {
+        state(NewFact {
+            fields: fields(value),
+            ..NewFact::about(w.holder.clone(), "keeps a numbered rule", date(2026, 6, 3))
+        })
+    };
+    let result = if edit {
+        store.writes
+            .update_fact(
+                &control.address(),
+                state_patch(FactPatch {
+                    fields: fields(&w.decision_number),
+                    ..Default::default()
+                }),
+                &w.holder,
+            )
+            .await
+    } else {
+        store.writes.capture(write(&w.decision_number)).await
+    };
+    let written = result
+        .expect("the narrowed reference is answered")
+        .written()
+        .expect("the member is a decision");
+    let before = store.reads.recall(&w.holder).await.unwrap();
+    assert_eq!(
+        before.iter().find(|f| f.id == written.id).unwrap().fields["keeps"],
+        w.decision.to_string()
+    );
+    let refused = if edit {
+        store.writes
+            .update_fact(
+                &control.address(),
+                state_patch(FactPatch {
+                    fields: fields(&w.guest_number),
+                    ..Default::default()
+                }),
+                &w.holder,
+            )
+            .await
+    } else {
+        store.writes.capture(write(&w.guest_number)).await
+    };
+    assert!(
+        matches!(refused, Err(MemoryError::BreaksType { .. })),
+        "a person member cannot satisfy reference:decision: {refused:?}"
+    );
+    assert_eq!(
+        store.reads.recall(&w.holder).await.unwrap(),
+        before,
+        "a wrong kind changes no claim"
+    );
+    assert_ne!(w.guest.kind(), w.decision.kind());
+}
+
+pub(super) async fn b5_numbered_reference_capture(store: &Store) {
+    reference(store, false).await;
+}
+
+pub(super) async fn b5_numbered_reference_edit(store: &Store) {
+    reference(store, true).await;
+}
+
 pub(super) async fn run_all_typed_kinds(store: &Store) {
     b5_numbered_location_capture(store).await;
     b5_numbered_location_capture_refuses_a_person(store).await;
     b5_numbered_location_edit(store).await;
     b5_numbered_location_edit_refuses_a_person(store).await;
+    b5_numbered_reference_capture(store).await;
+    b5_numbered_reference_edit(store).await;
     b5_numbered_rename(store).await;
 }
 
