@@ -1170,9 +1170,11 @@ async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_sta
     use jojobot_domain::memory::owned::{is_overlay_key, overlay_fields};
 
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-overlay").await;
-    let memory = declared(&writer, &store, Arc::new(crate::dolt::memory::DoltMemory::open(
-        store.clone(),
-    )))
+    let memory = declared(
+        &writer,
+        &store,
+        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
+    )
     .await;
     let new = overlay_fields(Some("Weekly rounds"), Some(&["Rounds".to_string()]));
     let claim = NewFact {
@@ -1220,7 +1222,6 @@ async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_sta
     writer.drain().await;
     server.stop().await;
 }
-
 
 async fn declared(
     writer: &Writer,

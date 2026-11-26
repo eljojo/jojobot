@@ -1,10 +1,10 @@
 //! Rewrites after job captures and merges over the log.
-use std::sync::Arc;
-use jiff::civil::date;
-use jojobot_domain::memory::{Memory, EntityId, FactAddress, FactId, NewEntity, NewFact};
 use crate::testing::log_harness::LogHarness;
 use crate::testing::log_memory::LogMemory;
 use crate::writer::Writer;
+use jiff::civil::date;
+use jojobot_domain::memory::{EntityId, FactAddress, FactId, Memory, NewEntity, NewFact};
+use std::sync::Arc;
 
 struct World {
     harness: Arc<LogHarness>,
@@ -13,13 +13,19 @@ struct World {
 }
 async fn world(_name: &str) -> World {
     let harness = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
-    World { memory: Arc::new(LogMemory::of(&harness)), writer: harness.writer(), harness }
+    World {
+        memory: Arc::new(LogMemory::of(&harness)),
+        writer: harness.writer(),
+        harness,
+    }
 }
-fn id(handle: &str) -> EntityId { EntityId(handle.to_string()) }
+fn id(handle: &str) -> EntityId {
+    EntityId(handle.to_string())
+}
 
 #[tokio::test]
 async fn a_job_capture_after_a_merge_keeps_the_rows_and_replay_in_agreement() {
-    use jojobot_domain::log::claims::{KeyId, State, ClaimEvent};
+    use jojobot_domain::log::claims::{ClaimEvent, KeyId, State};
 
     let world = world("row-writer-merged-ordinal").await;
     for (handle, name) in [
@@ -66,15 +72,26 @@ async fn a_job_capture_after_a_merge_keeps_the_rows_and_replay_in_agreement() {
         "the folded three writes precede the survivor's next write"
     );
     let written = world.capture(fact("person:homer", "after"), true).await;
-    let record = seam.read_claims(|state| state.claim_at(&written.address().to_string())
-        .expect("the captured claim is held").record.clone());
-    let ordinal = claim_events(&world).await.into_iter().find_map(|event| {
-        match event.payload {
-            ClaimEvent::FieldWritten { record: held, key, ordinal, .. }
-                if held == record && key.0 == "k" => Some(ordinal),
+    let record = seam.read_claims(|state| {
+        state
+            .claim_at(&written.address().to_string())
+            .expect("the captured claim is held")
+            .record
+            .clone()
+    });
+    let ordinal = claim_events(&world)
+        .await
+        .into_iter()
+        .find_map(|event| match event.payload {
+            ClaimEvent::FieldWritten {
+                record: held,
+                key,
+                ordinal,
+                ..
+            } if held == record && key.0 == "k" => Some(ordinal),
             _ => None,
-        }
-    }).expect("the job appended its key write");
+        })
+        .expect("the job appended its key write");
     assert_eq!(ordinal, 5, "the job stores the merged stream's place");
 
     let values = |history: Vec<jojobot_domain::memory::FieldWrite>| {
@@ -130,28 +147,43 @@ async fn a_job_capture_after_a_merge_keeps_the_rows_and_replay_in_agreement() {
     assert_eq!(state_values(&imported, "person:marge"), rows);
 }
 
-
-async fn claim_events(world: &World) -> Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>> {
+async fn claim_events(
+    world: &World,
+) -> Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>> {
     use jojobot_domain::log::LogStore;
-    world.harness.log().read_from(jojobot_domain::log::Position(0), 1000)
-        .await.expect("the log reads").iter()
+    world
+        .harness
+        .log()
+        .read_from(jojobot_domain::log::Position(0), 1000)
+        .await
+        .expect("the log reads")
+        .iter()
         .flat_map(|batch| batch.members().iter())
-        .filter_map(|bytes| crate::claims_log::codec::decode_own(bytes)
-            .expect("every claims event decodes")).collect()
+        .filter_map(|bytes| {
+            crate::claims_log::codec::decode_own(bytes).expect("every claims event decodes")
+        })
+        .collect()
 }
 
 impl World {
     async fn add(&self, handle: &str, name: &str) {
-        self.memory.add_entity(NewEntity::new(id(handle), name, "fixture"))
-            .await.expect("add").written().expect("not blocked");
+        self.memory
+            .add_entity(NewEntity::new(id(handle), name, "fixture"))
+            .await
+            .expect("add")
+            .written()
+            .expect("not blocked");
     }
     async fn capture(&self, fact: NewFact, through_the_job: bool) -> jojobot_domain::memory::Fact {
         let memory = self.memory.clone();
         let work = self.writer.run(async move { memory.capture(fact).await });
         let captured = if through_the_job {
-            let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::Operator);
+            let job =
+                jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::Operator);
             jojobot_domain::log::claims::job::within(job, work).await
-        } else { work.await };
+        } else {
+            work.await
+        };
         captured.expect("capture").written().expect("not blocked")
     }
 }
@@ -296,5 +328,3 @@ async fn a_rewrite_after_a_merge_revises_the_moved_claim_and_not_the_survivors()
         "the State revised the moved claim and left the survivor's"
     );
 }
-
-

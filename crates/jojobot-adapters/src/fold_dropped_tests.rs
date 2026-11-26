@@ -853,13 +853,20 @@ mod over_the_real_store {
     async fn a_memory_write_dropped_after_the_real_store_committed_leaves_the_image_correct() {
         let scratch = Scratch::new("dropped-memory");
         let mut server = Dolt::start(&scratch.0, free_port())
-            .await.expect("the store comes up");
+            .await
+            .expect("the store comes up");
         let pool = database(&server, "dropped_memory").await;
         let writer = crate::writer::Writer::default();
-        let log = writer.shared_log(&pool);
+        let log = crate::writer_log::WriterLog::open(pool.clone(), writer.clone())
+            .await
+            .expect("the log opens");
         let harness = crate::testing::log_harness::LogHarness::boot_over_store_at(
-            Clock::Real, Arc::new(log), &Default::default(), &[],
-        ).await;
+            Clock::Real,
+            Arc::new(log),
+            &Default::default(),
+            &[],
+        )
+        .await;
         let memory = crate::testing::log_memory::LogMemory::of(&harness);
         every_memory_write_dropped(Arc::new(memory)).await;
         server.stop().await;

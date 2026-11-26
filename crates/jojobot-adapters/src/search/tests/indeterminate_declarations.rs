@@ -5,17 +5,32 @@
 use super::*;
 
 /// The same two historical values, written and indexed through the log.
-async fn a_log_thing_with_two_laps() -> (crate::testing::log_harness::LogHarness, IndexedMemory, EntityId) {
+async fn a_log_thing_with_two_laps() -> (
+    crate::testing::log_harness::LogHarness,
+    IndexedMemory,
+    EntityId,
+) {
     let harness = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
     let thing = EntityId("thing:alpha".into());
-    harness.writes.add_entity(NewEntity::new(thing.clone(), "Alpha", "user-named"))
-        .await.expect("add ok").written().expect("not blocked");
+    harness
+        .writes
+        .add_entity(NewEntity::new(thing.clone(), "Alpha", "user-named"))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
     for (words, day) in [("lap one", 1), ("lap two", 2)] {
-        harness.writes.capture(NewFact {
-            fields: BTreeMap::from([("laps".into(), "1".into())]),
-            sets: ["laps".into()].into_iter().collect(),
-            ..NewFact::about(thing.clone(), words, date(2026, 9, day))
-        }).await.expect("capture ok").written().expect("not blocked");
+        harness
+            .writes
+            .capture(NewFact {
+                fields: BTreeMap::from([("laps".into(), "1".into())]),
+                sets: ["laps".into()].into_iter().collect(),
+                ..NewFact::about(thing.clone(), words, date(2026, 9, day))
+            })
+            .await
+            .expect("capture ok")
+            .written()
+            .expect("not blocked");
     }
     let indexed = harness.indexed().await;
     (harness, indexed, thing)
@@ -29,9 +44,16 @@ async fn an_indeterminate_kind_declaration_does_not_leave_a_scan_from_before_it(
     let (harness, indexed, thing) = a_log_thing_with_two_laps().await;
     assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("1"));
     harness.log().inject(Fault::LostAcknowledgement).await;
-    let declared = harness.writes.declare_type(DeclaredType::shipped(
-        "thing", vec![jojobot_domain::memory::types::Field::summing("laps")],
-    ), None).await;
+    let declared = harness
+        .writes
+        .declare_type(
+            DeclaredType::shipped(
+                "thing",
+                vec![jojobot_domain::memory::types::Field::summing("laps")],
+            ),
+            None,
+        )
+        .await;
     assert!(matches!(declared, Err(MemoryError::Indeterminate)));
     assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("2"));
 }
@@ -42,13 +64,24 @@ async fn an_indeterminate_kind_declaration_does_not_leave_a_scan_from_before_it(
 async fn an_indeterminate_kind_reclaim_does_not_leave_a_scan_from_before_it() {
     use jojobot_domain::log::testing::{Fault, FaultLog};
     let (harness, indexed, thing) = a_log_thing_with_two_laps().await;
-    harness.writes.declare_type(DeclaredType::shipped(
-        "thing", vec![jojobot_domain::memory::types::Field::summing("laps")],
-    ), None).await.expect("declared");
+    harness
+        .writes
+        .declare_type(
+            DeclaredType::shipped(
+                "thing",
+                vec![jojobot_domain::memory::types::Field::summing("laps")],
+            ),
+            None,
+        )
+        .await
+        .expect("declared");
     indexed.rebuild_scanned().await.expect("the index reloads");
     assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("2"));
     harness.log().inject(Fault::LostAcknowledgement).await;
-    let reclaimed = harness.writes.declare_type(DeclaredType::shipped("thing", vec![]), None).await;
+    let reclaimed = harness
+        .writes
+        .declare_type(DeclaredType::shipped("thing", vec![]), None)
+        .await;
     assert!(matches!(reclaimed, Err(MemoryError::Indeterminate)));
     assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("1"));
 }

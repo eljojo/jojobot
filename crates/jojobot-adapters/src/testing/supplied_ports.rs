@@ -1,36 +1,75 @@
 //! Supplied values through the log handles. These restore the provisioned PORT assertions.
-use std::collections::BTreeMap;
-use jiff::civil::{Date, date};
-use jojobot_domain::memory::*;
-use jojobot_domain::memory::owned::{Provision, Provisions};
 use crate::testing::log_harness::LogHarness;
 use crate::testing::overlay_contract::{shipped_record, supplied};
+use jiff::civil::{Date, date};
+use jojobot_domain::memory::owned::{Provision, Provisions};
+use jojobot_domain::memory::*;
+use std::collections::BTreeMap;
 const CORE: &str = "You answer in one line unless asked otherwise.";
 async fn fresh(supply: &Provisions) -> LogHarness {
-    LogHarness::boot(supply, &jojobot_domain::memory::kinds::shipped_declarations()).await
+    LogHarness::boot(
+        supply,
+        &jojobot_domain::memory::kinds::shipped_declarations(),
+    )
+    .await
 }
 async fn resupply(store: LogHarness, supply: Provisions) -> LogHarness {
-    LogHarness::boot_over(store.log().clone(), &supply, &jojobot_domain::memory::kinds::shipped_declarations()).await
+    LogHarness::boot_over(
+        store.log().clone(),
+        &supply,
+        &jojobot_domain::memory::kinds::shipped_declarations(),
+    )
+    .await
 }
-fn state(mut fact: NewFact) -> NewFact { fact.sets = fact.fields.keys().cloned().collect(); fact }
-fn other_caller() -> EntityId { EntityId("bot:sigma".into()) }
+fn state(mut fact: NewFact) -> NewFact {
+    fact.sets = fact.fields.keys().cloned().collect();
+    fact
+}
+fn other_caller() -> EntityId {
+    EntityId("bot:sigma".into())
+}
 async fn add(store: &LogHarness, new: NewEntity) {
-    store.writes.add_entity(new).await.expect("the fixture is added").written().expect("the fixture is not blocked");
+    store
+        .writes
+        .add_entity(new)
+        .await
+        .expect("the fixture is added")
+        .written()
+        .expect("the fixture is not blocked");
 }
 async fn capture(store: &LogHarness, fact: NewFact) -> Fact {
-    store.writes.capture(fact).await.expect("the fixture is captured").written().expect("the fixture is not blocked")
+    store
+        .writes
+        .capture(fact)
+        .await
+        .expect("the fixture is captured")
+        .written()
+        .expect("the fixture is not blocked")
 }
 async fn read_back(store: &LogHarness, entity: &EntityId, id: &FactId) -> Fact {
-    store.reads.recall(entity).await.expect("the claims read").into_iter().find(|fact| &fact.id == id).expect("the claim exists")
+    store
+        .reads
+        .recall(entity)
+        .await
+        .expect("the claims read")
+        .into_iter()
+        .find(|fact| &fact.id == id)
+        .expect("the claim exists")
 }
 async fn the_operators_own_view(store: &LogHarness) {
-    add(store, NewEntity::new(EntityId("view:my-week".into()), "The week", "the operator")).await;
+    add(
+        store,
+        NewEntity::new(EntityId("view:my-week".into()), "The week", "the operator"),
+    )
+    .await;
 }
 
 async fn provisioned() -> (LogHarness, EntityId) {
     let bot = EntityId("bot:gamma".into());
     let store = fresh(&Provisions::default()).await;
-    store.writes.add_entity(NewEntity::new(bot.clone(), "Gamma", "jojobot"))
+    store
+        .writes
+        .add_entity(NewEntity::new(bot.clone(), "Gamma", "jojobot"))
         .await
         .expect("the identity is created")
         .written()
@@ -38,11 +77,10 @@ async fn provisioned() -> (LogHarness, EntityId) {
     let over = resupply(
         store,
         Provisions::new(vec![Provision::prose(bot.clone(), CORE)]),
-    ).await;
+    )
+    .await;
     (over, bot)
 }
-
-
 
 /// Judge PORT: the_layer_forwards_the_keys_a_switched_store_holds_off_a_thing.
 /// Sabotage: promote Own writes to Sets, or clear Computed on edit.
@@ -53,7 +91,9 @@ async fn the_layer_forwards_the_keys_a_switched_store_holds_off_a_thing() {
 }
 
 async fn read(store: &LogHarness, bot: &EntityId) -> String {
-    store.reads.scan_entity(bot)
+    store
+        .reads
+        .scan_entity(bot)
         .await
         .expect("the scan reads")
         .expect("the entity is there")
@@ -70,7 +110,9 @@ async fn sending_a_read_back_is_refused_and_the_callers_own_text_lands() {
         read(&store, &bot).await
     );
 
-    let refused = store.writes.set_prose(&bot, &round_trip, None)
+    let refused = store
+        .writes
+        .set_prose(&bot, &round_trip, None)
         .await
         .expect_err("a write carrying the build's own half is refused");
     assert!(
@@ -78,7 +120,9 @@ async fn sending_a_read_back_is_refused_and_the_callers_own_text_lands() {
         "the refusal says what is wrong rather than failing the store: {refused:?}",
     );
 
-    store.writes.set_prose(&bot, "Gamma files the weekly note.", None)
+    store
+        .writes
+        .set_prose(&bot, "Gamma files the weekly note.", None)
         .await
         .expect("the same intent, sent as what is being added, lands");
 
@@ -99,7 +143,9 @@ async fn sending_a_read_back_is_refused_and_the_callers_own_text_lands() {
 #[tokio::test]
 async fn an_extension_survives_an_upgrade_that_changes_what_the_build_ships() {
     let (store, bot) = provisioned().await;
-    store.writes.set_prose(&bot, "Gamma files the weekly note.", None)
+    store
+        .writes
+        .set_prose(&bot, "Gamma files the weekly note.", None)
         .await
         .expect("the operator writes their own layer");
 
@@ -109,7 +155,8 @@ async fn an_extension_survives_an_upgrade_that_changes_what_the_build_ships() {
     let upgraded = resupply(
         store,
         Provisions::new(vec![Provision::prose(bot.clone(), IMPROVED)]),
-    ).await;
+    )
+    .await;
 
     let read = read(&upgraded, &bot).await;
     assert!(
@@ -142,7 +189,9 @@ async fn an_edit_that_only_sets_lands_on_a_supplied_record_and_one_that_changes_
         fact
     };
 
-    let landed = over.writes.update_entity_with_claim(&id, EntityPatch::default(), claim("a note", "note"))
+    let landed = over
+        .writes
+        .update_entity_with_claim(&id, EntityPatch::default(), claim("a note", "note"))
         .await
         .expect("a sets-only edit of a supplied record answers");
     match landed {
@@ -161,7 +210,9 @@ async fn an_edit_that_only_sets_lands_on_a_supplied_record_and_one_that_changes_
         "what the build ships is still under it: {held:?}",
     );
 
-    let renamed = over.writes.update_entity_with_claim(
+    let renamed = over
+        .writes
+        .update_entity_with_claim(
             &id,
             EntityPatch {
                 source: Some("the operator".into()),
@@ -181,7 +232,9 @@ async fn an_edit_that_only_sets_lands_on_a_supplied_record_and_one_that_changes_
         "a refused edit writes none of its claim: {held:?}",
     );
 
-    let elsewhere = over.writes.update_entity_with_claim(
+    let elsewhere = over
+        .writes
+        .update_entity_with_claim(
             &id,
             EntityPatch::default(),
             NewFact::about(
@@ -217,7 +270,9 @@ async fn the_operator_names_a_supplied_record_and_every_read_shows_it() {
 async fn the_operators_name_faces_the_screen_and_source_and_crm_stay_the_builds() {
     let over = with_two_supplied_and_a_stored_thing().await;
     let id = EntityId("view:loops".into());
-    let taken = over.writes.update_entity(
+    let taken = over
+        .writes
+        .update_entity(
             &id,
             EntityPatch {
                 name: Some("The week".into()),
@@ -252,7 +307,11 @@ async fn the_operators_name_faces_the_screen_and_source_and_crm_stay_the_builds(
             ..Default::default()
         },
     ] {
-        let refused = over.writes.update_entity(&id, patch).await.expect("answers");
+        let refused = over
+            .writes
+            .update_entity(&id, patch)
+            .await
+            .expect("answers");
         assert!(
             matches!(refused, Guarded::Blocked { .. }),
             "source and crm stay the build's: {refused:?}"
@@ -266,7 +325,9 @@ async fn the_operators_name_faces_the_screen_and_source_and_crm_stay_the_builds(
 async fn merging_a_supplied_record_is_refused_and_a_stored_pair_still_merges() {
     let store = fresh(&Provisions::default()).await;
     for id in ["thing:merge-spare", "thing:merge-kept"] {
-        store.writes.add_entity(jojobot_domain::memory::NewEntity::new(
+        store
+            .writes
+            .add_entity(jojobot_domain::memory::NewEntity::new(
                 EntityId(id.into()),
                 id.split_once(':').map_or(id, |(_, slug)| slug),
                 "the operator",
@@ -278,7 +339,9 @@ async fn merging_a_supplied_record_is_refused_and_a_stored_pair_still_merges() {
     }
     let over = resupply(store, Provisions::new(vec![shipped_record("loops")])).await;
 
-    let as_folded = over.writes.merge(
+    let as_folded = over
+        .writes
+        .merge(
             &EntityId("view:loops".into()),
             &EntityId("thing:merge-kept".into()),
             None,
@@ -293,7 +356,9 @@ async fn merging_a_supplied_record_is_refused_and_a_stored_pair_still_merges() {
         "the refusal says the supplied handle exists and has no row to move: {as_folded:?}",
     );
 
-    let as_survivor = over.writes.merge(
+    let as_survivor = over
+        .writes
+        .merge(
             &EntityId("thing:merge-spare".into()),
             &EntityId("view:loops".into()),
             None,
@@ -308,19 +373,18 @@ async fn merging_a_supplied_record_is_refused_and_a_stored_pair_still_merges() {
         "the refusal says the same when the supplied handle is the survivor: {as_survivor:?}",
     );
 
-    over.writes.merge(
-        &EntityId("thing:merge-spare".into()),
-        &EntityId("thing:merge-kept".into()),
-        None,
-        Date::constant(2026, 6, 13),
-        &EntityId("bot:sigma".into()),
-        None,
-    )
-    .await
-    .expect("a fold of two stored things is still the decorator's to pass through");
+    over.writes
+        .merge(
+            &EntityId("thing:merge-spare".into()),
+            &EntityId("thing:merge-kept".into()),
+            None,
+            Date::constant(2026, 6, 13),
+            &EntityId("bot:sigma".into()),
+            None,
+        )
+        .await
+        .expect("a fold of two stored things is still the decorator's to pass through");
 }
-
-
 
 fn shipped_view_with_inputs(slug: &str) -> jojobot_domain::memory::owned::Provision {
     let id = EntityId::new(EntityKind::VIEW, slug);
@@ -351,12 +415,16 @@ fn shipped_view_with_inputs(slug: &str) -> jojobot_domain::memory::owned::Provis
 async fn stored_over_supplied() -> LogHarness {
     let store = fresh(&Provisions::default()).await;
     let board = EntityId("view:loops".into());
-    store.writes.add_entity(NewEntity::new(board.clone(), "Mine", "user-named"))
+    store
+        .writes
+        .add_entity(NewEntity::new(board.clone(), "Mine", "user-named"))
         .await
         .expect("the operator's row is created")
         .written()
         .expect("nothing shipped it yet");
-    store.writes.capture(state(NewFact {
+    store
+        .writes
+        .capture(state(NewFact {
             fields: [
                 ("selects".to_string(), "work".to_string()),
                 ("where".to_string(), "status = now".to_string()),
@@ -374,7 +442,9 @@ async fn stored_over_supplied() -> LogHarness {
         .written()
         .expect("nothing blocks them");
     for spare in ["view:due", "view:plan"] {
-        store.writes.add_entity(NewEntity::new(EntityId(spare.into()), spare, "user-named"))
+        store
+            .writes
+            .add_entity(NewEntity::new(EntityId(spare.into()), spare, "user-named"))
             .await
             .expect("the operator's other row is created")
             .written()
@@ -383,7 +453,8 @@ async fn stored_over_supplied() -> LogHarness {
     resupply(
         store,
         Provisions::new(vec![shipped_view_with_inputs("loops")]),
-    ).await
+    )
+    .await
 }
 
 /// Judge PORT: a_stored_row_at_a_supplied_handle_reads_back_only_its_own_keys.
@@ -398,13 +469,19 @@ async fn a_stored_row_at_a_supplied_handle_reads_back_only_its_own_keys() {
     assert_eq!(keys(read.clone()), ["selects", "where"], "{read:?}");
     assert_eq!(read.get("selects").map(String::as_str), Some("work"));
     let versioned = over.reads.backing(&board).await.expect("backing reads");
-    assert_eq!(versioned.keys().map(String::as_str).collect::<Vec<_>>(), ["selects", "where"]);
+    assert_eq!(
+        versioned.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["selects", "where"]
+    );
 
-    let echoed = over.reads.echoed_defaults(
+    let echoed = over
+        .reads
+        .echoed_defaults(
             &board,
             &BTreeMap::from([("inputs".to_string(), "project".to_string())]),
         )
-        .await.expect("echoed defaults read");
+        .await
+        .expect("echoed defaults read");
     assert!(
         echoed.is_empty(),
         "no default sits under a stored row, so none can be echoed: {echoed:?}"
@@ -427,7 +504,9 @@ async fn a_stored_row_at_a_supplied_handle_takes_edit_rename_archive_and_restore
     let over = stored_over_supplied().await;
     let board = EntityId("view:loops".into());
 
-    let edited = over.writes.update_entity(
+    let edited = over
+        .writes
+        .update_entity(
             &board,
             EntityPatch {
                 name: Some("Mine, edited".into()),
@@ -441,16 +520,22 @@ async fn a_stored_row_at_a_supplied_handle_takes_edit_rename_archive_and_restore
         "{edited:?}"
     );
 
-    let archived = over.writes.archive_entity(&board, "retired", None)
+    let archived = over
+        .writes
+        .archive_entity(&board, "retired", None)
         .await
         .expect("the archive reaches the store");
     assert!(archived.archived.is_some(), "{archived:?}");
-    let (restored, _, _) = over.writes.restore_entity(&board, None, None)
+    let (restored, _, _) = over
+        .writes
+        .restore_entity(&board, None, None)
         .await
         .expect("the restore reaches the store");
     assert!(restored.archived.is_none(), "{restored:?}");
 
-    let renamed = over.writes.rename_entity(
+    let renamed = over
+        .writes
+        .rename_entity(
             &board,
             &EntityId("view:urgent-things".into()),
             None,
@@ -468,13 +553,20 @@ async fn a_stored_row_at_a_supplied_handle_takes_edit_rename_archive_and_restore
     let still_supplied = resupply(
         fresh(&Provisions::default()).await,
         Provisions::new(vec![shipped_view_with_inputs("loops")]),
-    ).await;
+    )
+    .await;
     assert!(matches!(
-        still_supplied.writes.archive_entity(&board, "x", None).await,
+        still_supplied
+            .writes
+            .archive_entity(&board, "x", None)
+            .await,
         Err(MemoryError::SuppliedHandle { .. })
     ));
     assert!(matches!(
-        still_supplied.writes.restore_entity(&board, None, None).await,
+        still_supplied
+            .writes
+            .restore_entity(&board, None, None)
+            .await,
         Err(MemoryError::SuppliedHandle { .. })
     ));
 }
@@ -487,29 +579,33 @@ async fn a_stored_row_at_a_supplied_handle_merges_and_takes_a_named_edit_with_a_
     let board = EntityId("view:loops".into());
     let caller = EntityId("bot:sigma".into());
 
-    over.writes.merge(
-        &EntityId("view:due".into()),
-        &board,
-        None,
-        Date::constant(2026, 6, 13),
-        &caller,
-        None,
-    )
-    .await
-    .expect("the stored row is a survivor like any other");
-    over.writes.merge(
-        &board,
-        &EntityId("view:plan".into()),
-        None,
-        Date::constant(2026, 6, 13),
-        &caller,
-        None,
-    )
-    .await
-    .expect("the stored row folds away like any other");
+    over.writes
+        .merge(
+            &EntityId("view:due".into()),
+            &board,
+            None,
+            Date::constant(2026, 6, 13),
+            &caller,
+            None,
+        )
+        .await
+        .expect("the stored row is a survivor like any other");
+    over.writes
+        .merge(
+            &board,
+            &EntityId("view:plan".into()),
+            None,
+            Date::constant(2026, 6, 13),
+            &caller,
+            None,
+        )
+        .await
+        .expect("the stored row folds away like any other");
 
     let over = stored_over_supplied().await;
-    let edited = over.writes.update_entity_with_claim(
+    let edited = over
+        .writes
+        .update_entity_with_claim(
             &board,
             EntityPatch {
                 name: Some("Mine again".into()),
@@ -535,7 +631,9 @@ async fn a_stored_row_at_a_supplied_handle_merges_and_takes_a_named_edit_with_a_
 async fn a_supplied_field_default_sits_under_what_the_operator_wrote() {
     let store = fresh(&Provisions::default()).await;
     let bot = EntityId("bot:gamma".into());
-    store.writes.add_entity(NewEntity::new(bot.clone(), "Gamma", "jojobot"))
+    store
+        .writes
+        .add_entity(NewEntity::new(bot.clone(), "Gamma", "jojobot"))
         .await
         .expect("the identity is created")
         .written()
@@ -547,7 +645,8 @@ async fn a_supplied_field_default_sits_under_what_the_operator_wrote() {
             "one_liner",
             "The disposable implementer.",
         )]),
-    ).await;
+    )
+    .await;
 
     let before = over.reads.fields(&bot).await.expect("fields read");
     assert_eq!(
@@ -556,7 +655,8 @@ async fn a_supplied_field_default_sits_under_what_the_operator_wrote() {
         "the shipped default answers when the operator wrote nothing: {before:?}",
     );
 
-    over.writes.capture(state(NewFact {
+    over.writes
+        .capture(state(NewFact {
             fields: [(
                 "one_liner".to_string(),
                 "Files the weekly note.".to_string(),
@@ -586,11 +686,15 @@ async fn scanned_fields(
     over: &LogHarness,
     bot: &EntityId,
 ) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
-    let one = over.reads.scan_entity(bot)
+    let one = over
+        .reads
+        .scan_entity(bot)
         .await
         .expect("the entity scans")
         .expect("the thing is there");
-    let listed = over.reads.scan()
+    let listed = over
+        .reads
+        .scan()
         .await
         .expect("everything scans")
         .into_iter()
@@ -605,7 +709,9 @@ async fn scanned_fields(
 async fn a_scan_carries_a_supplied_field_default_under_what_the_operator_wrote() {
     let store = fresh(&Provisions::default()).await;
     let bot = EntityId("bot:gamma".into());
-    store.writes.add_entity(NewEntity::new(bot.clone(), "Gamma", "jojobot"))
+    store
+        .writes
+        .add_entity(NewEntity::new(bot.clone(), "Gamma", "jojobot"))
         .await
         .expect("the identity is created")
         .written()
@@ -617,7 +723,8 @@ async fn a_scan_carries_a_supplied_field_default_under_what_the_operator_wrote()
             "one_liner",
             "The disposable implementer.",
         )]),
-    ).await;
+    )
+    .await;
     let (one, listed) = scanned_fields(&over, &bot).await;
     for fields in [&one, &listed] {
         assert_eq!(
@@ -627,7 +734,8 @@ async fn a_scan_carries_a_supplied_field_default_under_what_the_operator_wrote()
         );
     }
 
-    over.writes.capture(state(NewFact {
+    over.writes
+        .capture(state(NewFact {
             fields: [(
                 "one_liner".to_string(),
                 "Files the weekly note.".to_string(),
@@ -660,7 +768,9 @@ async fn a_scan_carries_a_supplied_field_default_under_what_the_operator_wrote()
 async fn an_echoed_default_is_named_and_frozen_while_an_unwritten_key_still_follows_it() {
     let store = fresh(&Provisions::default()).await;
     let bot = EntityId("bot:gamma".into());
-    store.writes.add_entity(NewEntity::new(bot.clone(), "Gamma", "jojobot"))
+    store
+        .writes
+        .add_entity(NewEntity::new(bot.clone(), "Gamma", "jojobot"))
         .await
         .expect("the identity is created")
         .written()
@@ -672,7 +782,8 @@ async fn an_echoed_default_is_named_and_frozen_while_an_unwritten_key_still_foll
             Provision::field(bot.clone(), "boot", "on-demand"),
             Provision::field(bot.clone(), "role", "dev"),
         ]),
-    ).await;
+    )
+    .await;
 
     // The caller sends one_liner equal to today's default (the echo,
     // whether deliberate or an accidental round trip) and boot as a real
@@ -684,7 +795,11 @@ async fn an_echoed_default_is_named_and_frozen_while_an_unwritten_key_still_foll
         ),
         ("boot".to_string(), "always-on".to_string()),
     ]);
-    let echoed = over.reads.echoed_defaults(&bot, &sent).await.expect("echoed defaults read");
+    let echoed = over
+        .reads
+        .echoed_defaults(&bot, &sent)
+        .await
+        .expect("echoed defaults read");
     assert_eq!(
         echoed,
         vec!["one_liner".to_string()],
@@ -692,18 +807,19 @@ async fn an_echoed_default_is_named_and_frozen_while_an_unwritten_key_still_foll
          {echoed:?}",
     );
 
-    over.writes.capture(state(NewFact {
-        fields: sent,
-        ..NewFact::about(
-            bot.clone(),
-            "gamma's own fields, one of them a deliberate match on today's default",
-            Date::constant(2026, 4, 18),
-        )
-    }))
-    .await
-    .expect("capture ok")
-    .written()
-    .expect("nothing collides");
+    over.writes
+        .capture(state(NewFact {
+            fields: sent,
+            ..NewFact::about(
+                bot.clone(),
+                "gamma's own fields, one of them a deliberate match on today's default",
+                Date::constant(2026, 4, 18),
+            )
+        }))
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("nothing collides");
 
     // The upgrade: a later build, over the same store, shipping different
     // defaults for all three keys. Nothing migrates and nothing runs.
@@ -714,7 +830,8 @@ async fn an_echoed_default_is_named_and_frozen_while_an_unwritten_key_still_foll
             Provision::field(bot.clone(), "boot", "always-on-by-default"),
             Provision::field(bot.clone(), "role", "senior-dev"),
         ]),
-    ).await;
+    )
+    .await;
 
     let after = upgraded.reads.fields(&bot).await.expect("fields read");
     assert_eq!(
@@ -741,7 +858,11 @@ async fn an_echoed_default_is_named_and_frozen_while_an_unwritten_key_still_foll
         "one_liner".to_string(),
         "The disposable implementer.".to_string(),
     )]);
-    let echoed_after_upgrade = upgraded.reads.echoed_defaults(&bot, &sent_again).await.expect("echoed defaults read");
+    let echoed_after_upgrade = upgraded
+        .reads
+        .echoed_defaults(&bot, &sent_again)
+        .await
+        .expect("echoed defaults read");
     assert!(
         echoed_after_upgrade.is_empty(),
         "a value that no longer matches any current default must not be named: \
@@ -762,7 +883,8 @@ async fn a_record_the_build_ships_answers_like_a_stored_one_and_is_stored_nowher
     let id = EntityId("view:loops".into());
 
     assert!(
-        over.reads.list_entities(Some(EntityKind::VIEW))
+        over.reads
+            .list_entities(Some(EntityKind::VIEW))
             .await
             .expect("the listing reads")
             .iter()
@@ -770,7 +892,8 @@ async fn a_record_the_build_ships_answers_like_a_stored_one_and_is_stored_nowher
         "a supplied record is in the listing its kind answers",
     );
     assert_eq!(
-        over.reads.fields(&id)
+        over.reads
+            .fields(&id)
             .await
             .expect("the keys read")
             .get("selects"),
@@ -778,7 +901,8 @@ async fn a_record_the_build_ships_answers_like_a_stored_one_and_is_stored_nowher
         "…and it carries the keys the build gave it",
     );
     assert_eq!(
-        over.reads.scan_entity(&id)
+        over.reads
+            .scan_entity(&id)
             .await
             .expect("the scan reads")
             .expect("the record is there")
@@ -788,14 +912,13 @@ async fn a_record_the_build_ships_answers_like_a_stored_one_and_is_stored_nowher
         "…and it scans like a document",
     );
     assert!(
-        over.reads.recall(&id)
+        over.reads
+            .recall(&id)
             .await
             .expect("recall is not a miss")
             .is_empty(),
         "…and recalling it is an empty page rather than an absence",
     );
-
-
 }
 
 /// Judge PORT: a_stored_things_scan_answers_like_a_supplied_ones.
@@ -806,17 +929,19 @@ async fn a_stored_things_scan_answers_like_a_supplied_ones() {
     let over = resupply(fresh(&supplied.clone()).await, supplied).await;
 
     let stored_id = EntityId("thing:contract-scan-stored".into());
-    over.writes.add_entity(NewEntity::new(
-        stored_id.clone(),
-        "Scan Stored",
-        "user-named",
-    ))
-    .await
-    .expect("add_entity should succeed")
-    .written()
-    .expect("nothing collides with it");
+    over.writes
+        .add_entity(NewEntity::new(
+            stored_id.clone(),
+            "Scan Stored",
+            "user-named",
+        ))
+        .await
+        .expect("add_entity should succeed")
+        .written()
+        .expect("nothing collides with it");
     assert_eq!(
-        over.reads.scan_entity(&stored_id)
+        over.reads
+            .scan_entity(&stored_id)
             .await
             .expect("the scan reads")
             .expect("the record is there")
@@ -828,7 +953,8 @@ async fn a_stored_things_scan_answers_like_a_supplied_ones() {
 
     let supplied_id = EntityId("view:loops".into());
     assert_eq!(
-        over.reads.scan_entity(&supplied_id)
+        over.reads
+            .scan_entity(&supplied_id)
             .await
             .expect("the scan reads")
             .expect("the record is there")
@@ -846,15 +972,16 @@ async fn a_key_set_on_a_supplied_record_scans_beside_the_fields_the_build_ships(
     let supplied = Provisions::new(vec![shipped_record("loops")]);
     let over = resupply(fresh(&supplied.clone()).await, supplied).await;
     let stored_id = EntityId("thing:contract-scan-stored".into());
-    over.writes.add_entity(NewEntity::new(
-        stored_id.clone(),
-        "Scan Stored",
-        "user-named",
-    ))
-    .await
-    .expect("add_entity should succeed")
-    .written()
-    .expect("nothing collides with it");
+    over.writes
+        .add_entity(NewEntity::new(
+            stored_id.clone(),
+            "Scan Stored",
+            "user-named",
+        ))
+        .await
+        .expect("add_entity should succeed")
+        .written()
+        .expect("nothing collides with it");
     let supplied_id = EntityId("view:loops".into());
 
     for subject in [&stored_id, &supplied_id] {
@@ -866,7 +993,8 @@ async fn a_key_set_on_a_supplied_record_scans_beside_the_fields_the_build_ships(
         fact.fields
             .insert("answer_99".to_string(), "found me".to_string());
         fact.sets.insert("answer_99".to_string());
-        over.writes.capture(fact)
+        over.writes
+            .capture(fact)
             .await
             .expect("the capture lands")
             .written()
@@ -925,10 +1053,7 @@ async fn an_existing_thing_appears_in_its_kinds_listing_stored_and_supplied() {
 async fn a_claim_on_a_supplied_record_is_in_its_one_document_over_the_fake() {
     let supplied = Provisions::new(vec![shipped_record("loops")]);
     let over = resupply(fresh(&supplied.clone()).await, supplied).await;
-    a_claim_on_a_supplied_record_is_in_its_one_document(
-        &over,
-    )
-    .await;
+    a_claim_on_a_supplied_record_is_in_its_one_document(&over).await;
 }
 
 /// Judge PORT: a_stored_row_under_a_supplied_handle_stays_one_document_with_its_claims.
@@ -937,7 +1062,9 @@ async fn a_claim_on_a_supplied_record_is_in_its_one_document_over_the_fake() {
 async fn a_stored_row_under_a_supplied_handle_stays_one_document_with_its_claims() {
     let shipped = EntityId("view:loops".into());
     let store = fresh(&Provisions::default()).await;
-    store.writes.add_entity(NewEntity::new(
+    store
+        .writes
+        .add_entity(NewEntity::new(
             shipped.clone(),
             "Stored Loops",
             "user-named",
@@ -946,13 +1073,13 @@ async fn a_stored_row_under_a_supplied_handle_stays_one_document_with_its_claims
         .expect("the operator wrote it first")
         .written()
         .expect("nothing shipped it yet");
-    let claim = store.writes.capture(state(
-            NewFact::about(
-                shipped.clone(),
-                "a stored zarbleflux habit",
-                jiff::civil::date(2026, 6, 2),
-            ),
-        ))
+    let claim = store
+        .writes
+        .capture(state(NewFact::about(
+            shipped.clone(),
+            "a stored zarbleflux habit",
+            jiff::civil::date(2026, 6, 2),
+        )))
         .await
         .expect("the claim lands")
         .written()
@@ -975,7 +1102,9 @@ async fn a_stored_row_under_a_supplied_handle_stays_one_document_with_its_claims
         "the stored document keeps its claim: {:?}",
         mine[0].facts,
     );
-    let one = over.reads.scan_entity(&shipped)
+    let one = over
+        .reads
+        .scan_entity(&shipped)
         .await
         .expect("the one-document read answers")
         .expect("the document exists");
@@ -987,7 +1116,9 @@ async fn a_stored_row_under_a_supplied_handle_stays_one_document_with_its_claims
 #[tokio::test]
 async fn a_build_that_stops_supplying_leaves_the_operators_text_alone() {
     let (store, bot) = provisioned().await;
-    store.writes.set_prose(&bot, "Gamma files the weekly note.", None)
+    store
+        .writes
+        .set_prose(&bot, "Gamma files the weekly note.", None)
         .await
         .expect("the operator writes their own layer");
 
@@ -1005,7 +1136,9 @@ async fn the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys() 
     let day = Date::constant(2026, 6, 13);
     let caller = EntityId("bot:sigma".into());
     let store = fresh(&Provisions::default()).await;
-    store.writes.add_entity(jojobot_domain::memory::NewEntity::new(
+    store
+        .writes
+        .add_entity(jojobot_domain::memory::NewEntity::new(
             id.clone(),
             "merge-kept",
             "the operator",
@@ -1021,7 +1154,9 @@ async fn the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys() 
         "to edit again",
         "to take back too",
     ] {
-        let made = store.writes.capture(NewFact::about(id.clone(), words, day))
+        let made = store
+            .writes
+            .capture(NewFact::about(id.clone(), words, day))
             .await
             .expect("a claim lands")
             .written()
@@ -1038,7 +1173,9 @@ async fn the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys() 
         claim
     };
 
-    let retract = over.writes.retract_with_claim(
+    let retract = over
+        .writes
+        .retract_with_claim(
             &addresses[0],
             None,
             day,
@@ -1051,7 +1188,9 @@ async fn the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys() 
         matches!(retract, Err(MemoryError::InvalidFact(_))),
         "a retraction whose claim sets the overlay's key is refused: {retract:?}"
     );
-    let edit_claim = over.writes.update_fact_with_claim(
+    let edit_claim = over
+        .writes
+        .update_fact_with_claim(
             &addresses[1],
             FactPatch::default(),
             &caller,
@@ -1064,7 +1203,9 @@ async fn the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys() 
     );
     let mut patch = FactPatch::default();
     patch.fields.insert(keys.to_string(), "Sneaked".to_string());
-    let edit_patch = over.writes.update_fact_with_claim(&addresses[2], patch, &caller, beside("beside", false))
+    let edit_patch = over
+        .writes
+        .update_fact_with_claim(&addresses[2], patch, &caller, beside("beside", false))
         .await;
     assert!(
         matches!(edit_patch, Err(MemoryError::InvalidFact(_))),
@@ -1080,23 +1221,20 @@ async fn the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys() 
         "no companion landed: {held:?}"
     );
 
-    over.writes.retract_with_claim(
-        &addresses[3],
-        None,
-        day,
-        &caller,
-        None,
-        beside("beside", false),
-    )
-    .await
-    .expect("a plain companion passes through")
-    .written()
-    .expect("nothing blocks it");
+    over.writes
+        .retract_with_claim(
+            &addresses[3],
+            None,
+            day,
+            &caller,
+            None,
+            beside("beside", false),
+        )
+        .await
+        .expect("a plain companion passes through")
+        .written()
+        .expect("nothing blocks it");
 }
-
-
-
-
 
 async fn overlay_names(over: &LogHarness) {
     let id = EntityId("view:loops".into());
@@ -1107,7 +1245,9 @@ async fn overlay_names(over: &LogHarness) {
         "before any update the record is the build's"
     );
 
-    let written = over.writes.update_entity(
+    let written = over
+        .writes
+        .update_entity(
             &id,
             EntityPatch {
                 name: Some("Weekly rounds".into()),
@@ -1130,7 +1270,9 @@ async fn overlay_names(over: &LogHarness) {
     let there = listed.iter().find(|e| e.id == id).expect("still listed");
     assert_eq!(there.name, "Weekly rounds", "the listing shows it");
     assert_eq!(there.aliases, vec!["Rounds".to_string()]);
-    let document = over.reads.scan_entity(&id)
+    let document = over
+        .reads
+        .scan_entity(&id)
         .await
         .expect("scan_entity reads")
         .expect("the supplied record has a document");
@@ -1171,7 +1313,9 @@ async fn overlay_names(over: &LogHarness) {
     );
 
     // The near-miss screen reads the same names a listing does.
-    let created = over.writes.add_entity(jojobot_domain::memory::NewEntity::new(
+    let created = over
+        .writes
+        .add_entity(jojobot_domain::memory::NewEntity::new(
             EntityId("view:rounds".into()),
             "Rounds",
             "the operator",
@@ -1182,7 +1326,9 @@ async fn overlay_names(over: &LogHarness) {
         matches!(created, Guarded::Blocked { ref candidates, .. } if candidates.iter().any(|c| c.handle == id)),
         "a new thing under the operator's alias is blocked, naming the record: {created:?}"
     );
-    let old = over.writes.add_entity(jojobot_domain::memory::NewEntity::new(
+    let old = over
+        .writes
+        .add_entity(jojobot_domain::memory::NewEntity::new(
             EntityId("view:lantern".into()),
             "The loops view",
             "the operator",
@@ -1195,7 +1341,9 @@ async fn overlay_names(over: &LogHarness) {
     );
 
     // The screen an edit of a stored thing faces reads the same names.
-    let taken = over.writes.update_entity(
+    let taken = over
+        .writes
+        .update_entity(
             &EntityId("view:my-week".into()),
             EntityPatch {
                 name: Some("Rounds".into()),
@@ -1210,17 +1358,18 @@ async fn overlay_names(over: &LogHarness) {
     );
 
     // A second update moves the name and leaves the aliases.
-    over.writes.update_entity(
-        &id,
-        EntityPatch {
-            name: Some("Rounds weekly".into()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("answers")
-    .written()
-    .expect("lands");
+    over.writes
+        .update_entity(
+            &id,
+            EntityPatch {
+                name: Some("Rounds weekly".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("answers")
+        .written()
+        .expect("lands");
     let again = over.reads.list_entities(None).await.expect("lists");
     let there = again.iter().find(|e| e.id == id).expect("listed");
     assert_eq!(
@@ -1228,7 +1377,6 @@ async fn overlay_names(over: &LogHarness) {
         ("Rounds weekly", vec!["Rounds".to_string()])
     );
 }
-
 
 async fn own_fields_stay_while_settings_and_computed_keys_reach(store: &LogHarness) {
     let thing = EntityId("thing:contract-stays".into());
@@ -1275,7 +1423,9 @@ async fn own_fields_stay_while_settings_and_computed_keys_reach(store: &LogHarne
 
     // **A computed key written again, on the same record, goes on reaching**,
     // and an own field written again goes on staying.
-    store.writes.update_fact(
+    store
+        .writes
+        .update_fact(
             &claim.address(),
             FactPatch {
                 fields: pairs(&[("own_key", "o2"), ("computed_key", "c2")]),
@@ -1297,7 +1447,9 @@ async fn own_fields_stay_while_settings_and_computed_keys_reach(store: &LogHarne
     // class it kept: the own field, and neither the setting nor the computed key.
     // Every decorator over a store forwards this read or answers the empty default.
     assert_eq!(
-        store.reads.keys_kept_off_the_thing(&claim.address())
+        store
+            .reads
+            .keys_kept_off_the_thing(&claim.address())
             .await
             .expect("the record's classes read"),
         named(&["own_key"]),
@@ -1347,7 +1499,9 @@ async fn a_claim_on_a_supplied_record_is_in_its_one_document(served: &LogHarness
             "{handle} is not exactly one document in the scan: {:?}",
             by_scan.iter().map(|d| &d.doc_id).collect::<Vec<_>>(),
         );
-        let by_entity = served.reads.scan_entity(handle)
+        let by_entity = served
+            .reads
+            .scan_entity(handle)
             .await
             .expect("the one-document read answers")
             .unwrap_or_else(|| panic!("{handle} has no document by scan_entity"));
@@ -1372,7 +1526,9 @@ async fn a_claim_on_a_supplied_record_is_in_its_one_document(served: &LogHarness
 async fn assert_listing(store: &LogHarness, existing: EntityId) {
     let kind = existing.kind().expect("an existing handle names a kind");
     assert!(
-        store.reads.list_entities(Some(kind))
+        store
+            .reads
+            .list_entities(Some(kind))
             .await
             .expect("list_entities should succeed")
             .iter()
@@ -1380,7 +1536,9 @@ async fn assert_listing(store: &LogHarness, existing: EntityId) {
         "the existing thing must appear in its kind's listing: {existing}",
     );
     assert!(
-        store.reads.list_entities(None)
+        store
+            .reads
+            .list_entities(None)
             .await
             .expect("list_entities should succeed")
             .iter()
@@ -1397,7 +1555,9 @@ async fn assert_listing(store: &LogHarness, existing: EntityId) {
         EntityKind::THING
     };
     assert!(
-        store.reads.list_entities(Some(other))
+        store
+            .reads
+            .list_entities(Some(other))
             .await
             .expect("list_entities should succeed")
             .iter()

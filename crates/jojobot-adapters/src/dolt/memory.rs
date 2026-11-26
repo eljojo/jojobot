@@ -5456,13 +5456,13 @@ mod entity_admit;
 mod entity_events;
 #[cfg(test)]
 mod entity_events_tests;
-#[cfg(test)]
-mod row_writer_tests;
 #[cfg(any(test, feature = "testing"))]
 pub mod import_rows;
 mod key_trails;
 #[cfg(test)]
 mod rename_rows_tests;
+#[cfg(test)]
+mod row_writer_tests;
 #[cfg(test)]
 mod run_bots_tests;
 #[cfg(test)]

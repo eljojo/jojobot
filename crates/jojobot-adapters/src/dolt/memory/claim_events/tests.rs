@@ -382,10 +382,24 @@ async fn agrees(
             state.backing(&key, &declared),
         )
     });
-    let served = memory.reads.field_ages(thing).await.expect("the served ages");
-    assert_eq!(ages, served.keys, "the moment each key's value was taken in");
-    assert_eq!(backing, memory.reads.backing(thing).await.expect("the served backing"),
-        "who backs each key");
+    let served = memory
+        .reads
+        .field_ages(thing)
+        .await
+        .expect("the served ages");
+    assert_eq!(
+        ages, served.keys,
+        "the moment each key's value was taken in"
+    );
+    assert_eq!(
+        backing,
+        memory
+            .reads
+            .backing(thing)
+            .await
+            .expect("the served backing"),
+        "who backs each key"
+    );
     // **The State is the only holder**: the store writes no row of a claim, so no
     // second answer is asked. A key the State holds has an age and a backing.
     for key in held.keys() {

@@ -76,62 +76,135 @@ fn id(handle: &str) -> EntityId {
 
 #[tokio::test]
 async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
-    use jojobot_domain::log::{Event, LogStore, Position};
-    use jojobot_domain::log::claims::{ClaimEvent, MovedRecord};
-    use jojobot_domain::memory::{FactPatch, NewFact};
     use crate::testing::log_harness::LogHarness;
+    use jojobot_domain::log::claims::{ClaimEvent, MovedRecord};
+    use jojobot_domain::log::{Event, LogStore, Position};
+    use jojobot_domain::memory::{FactPatch, NewFact};
     for variant in 0..4 {
         let harness = LogHarness::boot(&Default::default(), &[]).await;
         let alpha = id("person:alpha");
         let beta = id("thing:omega");
         for (handle, name) in [(&alpha, "Alpha"), (&beta, "Omega")] {
-            harness.writes.add_entity(NewEntity::new(handle.clone(), name, "fixture"))
-                .await.expect("add").written().expect("not blocked");
+            harness
+                .writes
+                .add_entity(NewEntity::new(handle.clone(), name, "fixture"))
+                .await
+                .expect("add")
+                .written()
+                .expect("not blocked");
         }
-        let held = harness.writes.capture(NewFact::about(alpha.clone(), "one claim", date(2026, 9, 1)))
-            .await.expect("capture").written().expect("not blocked").address();
-        let (alpha_key, beta_key, record) = harness.read_claims(|state| (
-            state.resolve(alpha.as_str()).expect("Alpha is held").clone(),
-            state.resolve(beta.as_str()).expect("Omega is held").clone(),
-            state.claim_at(&held.to_string()).expect("the claim is held").record.clone(),
-        ));
+        let held = harness
+            .writes
+            .capture(NewFact::about(alpha.clone(), "one claim", date(2026, 9, 1)))
+            .await
+            .expect("capture")
+            .written()
+            .expect("not blocked")
+            .address();
+        let (alpha_key, beta_key, record) = harness.read_claims(|state| {
+            (
+                state
+                    .resolve(alpha.as_str())
+                    .expect("Alpha is held")
+                    .clone(),
+                state.resolve(beta.as_str()).expect("Omega is held").clone(),
+                state
+                    .claim_at(&held.to_string())
+                    .expect("the claim is held")
+                    .record
+                    .clone(),
+            )
+        });
         let pairs = if variant == 0 || variant == 2 {
             vec![(alpha_key.clone(), alpha_key.clone(), held.local.to_string())]
         } else {
-            vec![(alpha_key.clone(), beta_key.clone(), "x1".into()),
-                (beta_key.clone(), alpha_key.clone(), held.local.to_string())]
+            vec![
+                (alpha_key.clone(), beta_key.clone(), "x1".into()),
+                (beta_key.clone(), alpha_key.clone(), held.local.to_string()),
+            ]
         };
-        let events = pairs.into_iter().map(|(folded, survivor, label)| Event {
-            event_kind: String::new(), meaning_version: 1, actor: None, run: None,
-            session_card: None, request: None, part: None, occurred_at: None,
-            written_at: Some(jiff::Timestamp::now()), imported_source_time: None,
-            payload: ClaimEvent::ObjectsMerged { folded, survivor,
-                records: if variant < 2 { vec![] } else { vec![MovedRecord { record: record.clone(), label }] },
-                writes: vec![],
-            },
-        }).collect();
+        let events = pairs
+            .into_iter()
+            .map(|(folded, survivor, label)| Event {
+                event_kind: String::new(),
+                meaning_version: 1,
+                actor: None,
+                run: None,
+                session_card: None,
+                request: None,
+                part: None,
+                occurred_at: None,
+                written_at: Some(jiff::Timestamp::now()),
+                imported_source_time: None,
+                payload: ClaimEvent::ObjectsMerged {
+                    folded,
+                    survivor,
+                    records: if variant < 2 {
+                        vec![]
+                    } else {
+                        vec![MovedRecord {
+                            record: record.clone(),
+                            label,
+                        }]
+                    },
+                    writes: vec![],
+                },
+            })
+            .collect();
         harness.submit_events(events).await;
-        let before = harness.log().read_from(Position(0), 1000).await.expect("the log reads").len();
+        let before = harness
+            .log()
+            .read_from(Position(0), 1000)
+            .await
+            .expect("the log reads")
+            .len();
         let refused = if variant < 2 {
-            let mut fact = NewFact::about(alpha.clone(), "a write the loop refuses", date(2026, 9, 4));
+            let mut fact =
+                NewFact::about(alpha.clone(), "a write the loop refuses", date(2026, 9, 4));
             fact.fields.insert("mood".into(), "calm".into());
             fact.sets.insert("mood".into());
             harness.writes.capture(fact).await.map(|_| ())
         } else {
-            harness.writes.update_fact(&held, FactPatch {
-                content: Some("a revision the loop refuses".into()), ..Default::default()
-            }, &id(jojobot_domain::memory::ASSISTANT)).await.map(|_| ())
+            harness
+                .writes
+                .update_fact(
+                    &held,
+                    FactPatch {
+                        content: Some("a revision the loop refuses".into()),
+                        ..Default::default()
+                    },
+                    &id(jojobot_domain::memory::ASSISTANT),
+                )
+                .await
+                .map(|_| ())
         };
-        assert!(matches!(refused, Err(MemoryError::StoredDamage { .. })),
-            "variant {variant} refuses the write as stored damage: {refused:?}");
+        assert!(
+            matches!(refused, Err(MemoryError::StoredDamage { .. })),
+            "variant {variant} refuses the write as stored damage: {refused:?}"
+        );
         let walked = tokio::time::timeout(std::time::Duration::from_secs(20), async {
-            if variant < 2 { harness.reads.fields(&alpha).await.map(|_| ()) }
-            else { harness.reads.moved_address(&held).await.map(|_| ()) }
-        }).await.expect("the walk of the loop ends");
-        assert!(matches!(&walked, Err(MemoryError::StoredDamage { what, .. }) if what.contains("loop")),
-            "variant {variant}: the walk refuses: {walked:?}");
-        assert_eq!(harness.log().read_from(Position(0), 1000).await.expect("the log reads").len(), before,
-            "variant {variant} committed nothing");
+            if variant < 2 {
+                harness.reads.fields(&alpha).await.map(|_| ())
+            } else {
+                harness.reads.moved_address(&held).await.map(|_| ())
+            }
+        })
+        .await
+        .expect("the walk of the loop ends");
+        assert!(
+            matches!(&walked, Err(MemoryError::StoredDamage { what, .. }) if what.contains("loop")),
+            "variant {variant}: the walk refuses: {walked:?}"
+        );
+        assert_eq!(
+            harness
+                .log()
+                .read_from(Position(0), 1000)
+                .await
+                .expect("the log reads")
+                .len(),
+            before,
+            "variant {variant} committed nothing"
+        );
     }
 }
 
