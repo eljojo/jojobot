@@ -6,11 +6,33 @@
 //! thing's row is in it, and asserts the thing is not there afterwards and that
 //! no table holds a row it did not hold before the call.
 
+use std::sync::Arc;
+
 use jiff::civil::date;
+use jojobot_adapters::fold::Folded;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
 use sqlx::MySqlPool;
+
+#[derive(Clone)]
+struct Store {
+    writes: jojobot_domain::log::claims::Writes,
+    reads: jojobot_domain::log::claims::Reads,
+}
+
+impl Store {
+    fn of(folded: impl Into<Arc<Folded>>) -> Self {
+        let folded: Arc<Folded> = folded.into();
+        let writer = folded.writer();
+        Self {
+            writes: jojobot_domain::log::claims::Writes::over_log(
+                writer.write_port(), jojobot_domain::clock::Clock::Real,
+            ).serialised_by(writer.serial()),
+            reads: folded.reads(),
+        }
+    }
+}
 
 /// **How many rows each table of the database holds**, by table. It reads the
 /// rows themselves, not the store's API: a read of a handle that is not on the
@@ -46,9 +68,11 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
     let pool = migrated_database(&server, "creationatomic")
         .await
         .expect("a database of its own");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
 
     let eta = EntityId("work:eta".to_string());
     let claim = |subject: &EntityId| {
@@ -67,7 +91,7 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
         .execute(&pool)
         .await
         .expect("the log's table is moved aside");
-    let failed = memory
+    let failed = memory.writes
         .add_entity_with_first_claim(
             NewEntity::new(eta.clone(), "Eta", "contract-fixture"),
             claim(&eta),
@@ -93,13 +117,13 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
         "a claim that failed inside the batch left rows behind"
     );
 
-    let roster = memory.list_entities(None).await.expect("the roster reads");
+    let roster = memory.reads.list_entities(None).await.expect("the roster reads");
     assert!(
         roster.iter().all(|entity| entity.id != eta),
         "a claim that failed inside the batch left {eta} on the roster: {roster:?}"
     );
     assert!(
-        memory
+        memory.reads
             .recall(&eta)
             .await
             .map_or(true, |facts| facts.is_empty()),
@@ -108,7 +132,7 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
 
     // **The same call, once the table is back, makes both**, so the miss above
     // is the failure and not a handle this store refuses.
-    let (_, made) = memory
+    let (_, made) = memory.writes
         .add_entity_with_first_claim(
             NewEntity::new(eta.clone(), "Eta", "contract-fixture"),
             claim(&eta),
@@ -118,7 +142,7 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
         .written()
         .expect("nothing collides with it");
     assert!(
-        memory
+        memory.reads
             .list_entities(None)
             .await
             .expect("the roster reads")
@@ -129,7 +153,7 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
     // **The claim the call returned is stored**, read back through the store, so
     // a call that commits the thing and answers with a claim it did not persist
     // fails here.
-    let stored = memory.recall(&eta).await.expect("the claim reads back");
+    let stored = memory.reads.recall(&eta).await.expect("the claim reads back");
     assert!(
         stored
             .iter()
@@ -150,9 +174,11 @@ async fn a_first_claim_under_a_job_is_stored_trimmed_as_without_one() {
     let pool = migrated_database(&server, "creationtrimmed")
         .await
         .expect("a database of its own");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let theta = EntityId("work:theta".to_string());
     let mut claim = NewFact::about(theta.clone(), "  alpha  ", date(2026, 10, 7));
     claim.provenance = Provenance::Testimony;
@@ -161,7 +187,7 @@ async fn a_first_claim_under_a_job_is_stored_trimmed_as_without_one() {
         "jojobot".into(),
     ));
     let (_, made) = Box::pin(jojobot_domain::log::claims::job::within(job, async {
-        memory
+        memory.writes
             .add_entity_with_first_claim(
                 NewEntity::new(theta.clone(), "Theta", "contract-fixture"),
                 claim,
@@ -174,7 +200,7 @@ async fn a_first_claim_under_a_job_is_stored_trimmed_as_without_one() {
     .await;
     assert_eq!(made.content, "alpha", "the claim the call returns");
     assert_eq!(made.details, None, "blank details are dropped");
-    let stored = memory.recall(&theta).await.expect("the claim reads back");
+    let stored = memory.reads.recall(&theta).await.expect("the claim reads back");
     assert!(
         stored
             .iter()

@@ -9,11 +9,33 @@
 //! sequential contract case refuses before the batch and passes on a store that
 //! commits in steps. This case does not.
 
+use std::sync::Arc;
+
 use jiff::civil::date;
+use jojobot_adapters::fold::Folded;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
-use jojobot_domain::memory::{EntityId, Memory, MemoryError, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact, Provenance};
 use sqlx::MySqlPool;
+
+#[derive(Clone)]
+struct Store {
+    writes: jojobot_domain::log::claims::Writes,
+    reads: jojobot_domain::log::claims::Reads,
+}
+
+impl Store {
+    fn of(folded: impl Into<Arc<Folded>>) -> Self {
+        let folded: Arc<Folded> = folded.into();
+        let writer = folded.writer();
+        Self {
+            writes: jojobot_domain::log::claims::Writes::over_log(
+                writer.write_port(), jojobot_domain::clock::Clock::Real,
+            ).serialised_by(writer.serial()),
+            reads: folded.reads(),
+        }
+    }
+}
 
 /// **How many rows each table of the database holds**, by table. It reads the
 /// rows themselves, not the store's API: a read of a handle that is not on the
@@ -77,9 +99,11 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
     let pool = migrated_database(&server, "companionatomic")
         .await
         .expect("a database of its own");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
 
     // **A ceiling of one holds the first claim and no companion.** The companion
     // is well formed, so only the batch's own read of the thing's records can
@@ -87,7 +111,7 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
     let thing = EntityId("work:theta".to_string());
     let (entity, first) = creation(&thing, "1");
     let before = row_counts(&pool).await;
-    let refused = memory.add_entity_with_first_claim(entity, first).await;
+    let refused = memory.writes.add_entity_with_first_claim(entity, first).await;
     assert!(
         matches!(
             &refused,
@@ -96,7 +120,7 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
         ),
         "the companion goes over the ceiling of one, inside the batch: {refused:?}"
     );
-    let roster = memory.list_entities(None).await.expect("the roster reads");
+    let roster = memory.reads.list_entities(None).await.expect("the roster reads");
     assert!(
         roster.iter().all(|entity| entity.id != thing),
         "a companion refused inside the batch left {thing} on the roster: {roster:?}"
@@ -118,7 +142,7 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
     // miss above is the refusal and not a handle this store turns away.
     let roomy = EntityId("work:iota".to_string());
     let (entity, first) = creation(&roomy, "2");
-    memory
+    memory.writes
         .add_entity_with_first_claim(entity, first)
         .await
         .expect("the creation is allowed")
@@ -142,7 +166,7 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
         );
     }
     assert!(
-        memory
+        memory.reads
             .list_entities(None)
             .await
             .expect("the roster reads")
@@ -150,7 +174,7 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
             .any(|entity| entity.id == roomy),
         "the thing is made when its companion fits"
     );
-    let stored = memory.recall(&roomy).await.expect("the claims read back");
+    let stored = memory.reads.recall(&roomy).await.expect("the claims read back");
     for words in ["the first claim", "the companion"] {
         assert!(
             stored.iter().any(|fact| fact.content == words),
