@@ -19,6 +19,9 @@ use jojobot_domain::memory::{
 use jojobot_domain::text::ANSWER_CEILING;
 use jojobot_mcp::memory::claim_room::stored_records_over_the_ceiling;
 
+#[path = "support/log_stack.rs"]
+mod log_stack;
+
 /// Text of exactly `len` characters.
 fn text(len: usize) -> String {
     "kiln "
@@ -121,11 +124,13 @@ async fn a_store_holding_none_reports_none(
 }
 
 #[tokio::test]
-async fn over_the_fake_the_scan_names_exactly_the_record_over_the_ceiling() {
-    let memory = std::sync::Arc::new(InMemoryMemory::booted());
-    let reads = jojobot_domain::memory::testing::reads_of(memory.as_ref());
-    let writes = jojobot_domain::log::claims::Writes::over(memory);
-    the_scan_names_exactly_the_record_over_the_ceiling(&reads, &writes).await;
+async fn over_the_log_the_scan_names_exactly_the_record_over_the_ceiling() {
+    let opened = log_stack::LogStack::open(jojobot_domain::clock::Clock::default(), None).await;
+    the_scan_names_exactly_the_record_over_the_ceiling(
+        &opened.harness.reads,
+        &opened.harness.writes,
+    )
+    .await;
 }
 
 #[tokio::test]
