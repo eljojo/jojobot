@@ -50,7 +50,6 @@ use jojobot_adapters::dolt::sessions::DoltSessions;
 use jojobot_adapters::fold::mail::FoldedMailboxes;
 use jojobot_adapters::fold::sessions::FoldedSessions;
 use jojobot_adapters::fold::{Folded, SharedFold};
-use jojobot_adapters::follower::Follower;
 use jojobot_adapters::owners::MemoryOwners;
 use jojobot_adapters::search::{IndexedMailboxes, IndexedMemory, IndexedSessions, Retrieval};
 use jojobot_adapters::served_state::ServedState;
@@ -1006,14 +1005,10 @@ pub async fn boot_store_observed(
     // writer's queue, and the handle holds no memory port. The run lookup, the report of
     // the rules' findings and the heartbeat home are the store's, given to the handle
     // because the domain reaches no store.
-    let writes = jojobot_domain::log::claims::Writes::over_log(served.writer().write_port(), clock)
-        .serialised_by(served.writer().serial())
-        .with_run_bots(bare_memory.run_bots())
-        .with_must_reporter(Arc::new(jojobot_adapters::report_must))
-        .with_lease_home(Arc::new(bare_memory.heartbeat_home()))
-        // **The layers that follow a write follow it here**: the follower publishes what
-        // changed, so the search index reads it again, and the observer counts the call.
-        .with_after_append(Arc::new(Follower::over(served.writer())));
+    //
+    // **The layers that follow a write follow it here**: the follower publishes what
+    // changed, so the search index reads it again, and the observer counts the call.
+    let writes = jojobot_adapters::follower::served_writes(&served.writer(), clock, &bare_memory);
     let writes = match observation.after_append() {
         Some(observed) => writes.with_after_append(observed),
         None => writes,

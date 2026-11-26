@@ -31,6 +31,25 @@ impl ClaimsLender for WriterState {
     }
 }
 
+/// **The handle the process writes memory through, as the served process holds it**: the
+/// verbs decide over the claims State and commit through `writer`'s own ledgers in its
+/// queue. The run lookup, the report of the rules' findings and the heartbeat home are
+/// `store`'s, given to the handle because the domain reaches no store, and the follower of
+/// `writer` publishes what a write changed. The boot and the cases that stand for it both
+/// call this, so a case never runs over less than the served path holds.
+pub fn served_writes(
+    writer: &Writer,
+    clock: jojobot_domain::clock::Clock,
+    store: &crate::dolt::memory::DoltMemory,
+) -> jojobot_domain::log::claims::Writes {
+    jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+        .serialised_by(writer.serial())
+        .with_run_bots(store.run_bots())
+        .with_must_reporter(Arc::new(crate::report_must))
+        .with_lease_home(Arc::new(store.heartbeat_home()))
+        .with_after_append(Arc::new(Follower::over(writer.clone())))
+}
+
 /// **The follower of one writer's log.** Cheap to clone; clones share one generation.
 #[derive(Clone)]
 pub struct Follower {

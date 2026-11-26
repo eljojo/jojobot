@@ -376,9 +376,18 @@ pub struct TestStore {
     pub store: std::sync::Arc<crate::dolt::memory::DoltMemory>,
     /// The reads of the fold's claims State, with the publication gate open.
     pub reads: jojobot_domain::log::claims::Reads,
+    /// The handle the served process writes through, built by the function the boot
+    /// calls, on the real clock. A case that acts out a day takes its own from
+    /// [`at`](Self::at).
+    pub writes: jojobot_domain::log::claims::Writes,
 }
 
 impl TestStore {
+    /// The handle a case writes through when the server acts out `clock`'s day.
+    pub fn at(&self, clock: jojobot_domain::clock::Clock) -> jojobot_domain::log::claims::Writes {
+        crate::follower::served_writes(&self.folded.writer(), clock, &self.store)
+    }
+
     /// A store that knows no supplied record.
     pub async fn open(pool: &sqlx::MySqlPool) -> TestStore {
         Self::knowing(pool, jojobot_domain::memory::owned::Provisions::default()).await
@@ -434,10 +443,16 @@ impl TestStore {
         // closed and opens when the image is published, so a case here never meets
         // the closed gate; a case about that window builds its own `Reads`.
         let reads = jojobot_domain::log::claims::Reads::new(lender, std::sync::Arc::new(|| Ok(())));
+        let writes = crate::follower::served_writes(
+            &folded.writer(),
+            jojobot_domain::clock::Clock::Real,
+            &store,
+        );
         TestStore {
             folded,
             store,
             reads,
+            writes,
         }
     }
 
