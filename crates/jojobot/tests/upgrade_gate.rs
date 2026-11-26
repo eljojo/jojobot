@@ -1974,9 +1974,7 @@ async fn assert_the_log_alone_answers_the_old_ledger(
     git_ref: &str,
     before: &LoggedLedger,
 ) {
-    use jojobot_adapters::dolt::memory::DoltMemory;
     use jojobot_adapters::dolt::requests::DoltRequests;
-    use jojobot_adapters::fold::Folded;
     use jojobot_domain::request::{RequestId, Requests};
     use sqlx::Row;
     assert_the_retired_ledger_tables_are_gone(state_dir, store_port, git_ref).await;
@@ -1992,8 +1990,8 @@ async fn assert_the_log_alone_answers_the_old_ledger(
         lost.is_empty(),
         "the boot over the store recorded at {git_ref} lost ledger events the log held: {lost:?}"
     );
-    let memory = Folded::new(std::sync::Arc::new(DoltMemory::open(pool.clone())));
-    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let writer = jojobot_adapters::writer::Writer::default();
+    let ledger = DoltRequests::new(pool.clone()).with_writer(writer);
     let handle_of = |badge: String| {
         let pool = pool.clone();
         async move {
@@ -3801,15 +3799,12 @@ async fn a_stored_cadence_days_rhythm_reads_the_same_on_the_head() {
     let kettle = EntityId("thing:kettle".into());
     let descale = EntityId("rhythm:descale".into());
     // The recording may already hold the thing the rhythm hangs off.
-    let folded = jojobot_adapters::fold::Folded::new(std::sync::Arc::new(memory.clone()));
-    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
-    folded.rebuild().await.expect("the image fills");
-    let held = folded
-        .reads()
-        .list_entities(None)
+    let held = sqlx::query("SELECT id FROM entity WHERE id = ?")
+        .bind(kettle.as_str())
+        .fetch_optional(&pool)
         .await
-        .expect("the entities read");
-    if !held.iter().any(|entity| entity.id == kettle) {
+        .expect("the legacy entity row reads");
+    if held.is_none() {
         jojobot_adapters::testing::legacy::seed_entity_rows(
             &pool,
             NewEntity::new(kettle.clone(), "The Kettle", "test"),
@@ -3929,17 +3924,14 @@ async fn a_stored_cadence_days_rhythm_checks_in_on_the_head_as_it_did_before() {
         ),
     ];
     // The recording may already hold a thing a rhythm hangs off.
-    let folded = jojobot_adapters::fold::Folded::new(std::sync::Arc::new(memory.clone()));
-    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
-    folded.rebuild().await.expect("the image fills");
-    let held = folded
-        .reads()
-        .list_entities(None)
-        .await
-        .expect("the entities read");
     for (handle, name, parent, cadence, _) in &loops {
         let parent = EntityId((*parent).into());
-        if !held.iter().any(|entity| entity.id == parent) {
+        let held = sqlx::query("SELECT id FROM entity WHERE id = ?")
+            .bind(parent.as_str())
+            .fetch_optional(&pool)
+            .await
+            .expect("the legacy entity row reads");
+        if held.is_none() {
             jojobot_adapters::testing::legacy::seed_entity_rows(
                 &pool,
                 NewEntity::new(parent.clone(), "A thing", "test"),
