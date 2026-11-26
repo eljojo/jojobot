@@ -9,16 +9,22 @@ use crate::log::{ObjectId, RequestId as LogRequestId};
 use crate::memory::EntityId;
 
 /// The ledger a fake mail or run write spends into.
+#[async_trait::async_trait]
 pub trait SpendRequests: Send + Sync {
     /// Spend the reservation in the same step as the store's write.
-    fn spend(&self, reservation: Reservation, landed: String) -> bool;
+    async fn spend(&self, reservation: Reservation, landed: String) -> Result<(), crate::memory::MemoryError>;
     /// Take the rule refusal from a failed spend.
     fn take_refusal(&self) -> Option<String>;
 }
 
+#[async_trait::async_trait]
 impl SpendRequests for InMemoryRequests {
-    fn spend(&self, reservation: Reservation, landed: String) -> bool {
-        InMemoryRequests::spend(self, reservation, landed)
+    async fn spend(&self, reservation: Reservation, landed: String) -> Result<(), crate::memory::MemoryError> {
+        if InMemoryRequests::spend(self, reservation, landed) {
+            Ok(())
+        } else {
+            Err(crate::memory::MemoryError::Conflict)
+        }
     }
 
     fn take_refusal(&self) -> Option<String> {
