@@ -3,15 +3,14 @@ use crate::support;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::memory::search::Hit;
 use jojobot_query_api::SearchQuestion;
-use support::ui_board::{search_over, seeded_board_over, seeded_memory};
+use support::ui_board::seeded_log_board;
 
 async fn searched(words: &str) -> jojobot_query_api::Searched {
-    let memory = seeded_memory().await;
-    let board = seeded_board_over(memory.clone()).await;
+    let board = seeded_log_board().await;
     jojobot_mcp::memory::view_run::handle(
-        jojobot_domain::memory::testing::reads_of(memory.as_ref()),
+        board.reads(),
         board.sessions.clone(),
-        search_over(memory),
+        board.stack.search.clone(),
     )
     .search(
         &Actor::Operator,
@@ -40,5 +39,20 @@ async fn the_handle_answers_a_search_with_the_hit_and_the_loose_matching_note_on
     assert!(
         answer.index_note.is_none(),
         "a loaded index has no coverage note"
+    );
+}
+
+/// **A thing seeded through the writes of the log is found by search**: the roster is
+/// written after the index opens, so only the follower can have told the index of it.
+#[tokio::test]
+async fn the_handle_finds_a_thing_the_board_wrote_through_the_log() {
+    let answer = searched("Shelbyville").await;
+    assert!(
+        answer.hits.iter().any(|hit| matches!(
+            hit,
+            Hit::Entity { entity, .. } if entity.id.as_str() == "place:shelbyville"
+        )),
+        "the seeded place is a hit: {:?}",
+        answer.hits
     );
 }
