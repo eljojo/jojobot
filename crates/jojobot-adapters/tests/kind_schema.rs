@@ -15,17 +15,22 @@
 
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::fold::Folded;
-use jojobot_adapters::testing::{free_port, start_unhurried};
+use jojobot_adapters::testing::{TestStore, free_port, start_unhurried};
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
-    Boot, EntityId, EntityKind, FactPatch, Memory, NewEntity, NewFact, Provenance, graph,
+    Boot, EntityId, EntityKind, FactPatch, NewEntity, NewFact, Provenance, graph,
 };
 
+// These fixtures set the thing's fields rather than retaining them on the record.
+fn state(mut fact: NewFact) -> NewFact {
+    fact.sets = fact.fields.keys().cloned().collect();
+    fact
+}
+
 /// The entities a selection answers with.
-async fn selected<M: Memory>(store: &M, select: graph::Selection) -> Vec<EntityId> {
+async fn selected(store: &TestStore, select: graph::Selection) -> Vec<EntityId> {
     graph::walk(
-        &jojobot_domain::memory::testing::reads_of(store),
+        &store.reads,
         &[],
         &graph::GraphQuery {
             select,
@@ -60,7 +65,7 @@ async fn selected<M: Memory>(store: &M, select: graph::Selection) -> Vec<EntityI
 /// It is never stopped: the cases run concurrently and any one of them calling
 /// `stop` would take the store out from under the others. The scratch
 /// directory goes when the process does.
-async fn a_store(what: &str) -> (Dolt, Folded, tokio::sync::MutexGuard<'static, ()>) {
+async fn a_store(what: &str) -> (Dolt, TestStore, tokio::sync::MutexGuard<'static, ()>) {
     // **The cases take turns, and the store is each case's own.**
     //
     // Two things force this shape and they pull in opposite directions. The
@@ -86,15 +91,14 @@ async fn a_store(what: &str) -> (Dolt, Folded, tokio::sync::MutexGuard<'static, 
         .expect("the store comes up");
     migrate::run(server.pool()).await.expect("the schema");
     // An edit is decided over the State a writer holds, so the writes pass through one.
-    let store = jojobot_adapters::testing::TestStore::open(server.pool())
-        .await
-        .into_folded();
+    let store = TestStore::open(server.pool()).await;
     (server, store, turn)
 }
 
 /// An entity the guard is expected to wave through.
-async fn added(store: &Folded, id: &EntityId, name: &str) {
+async fn added(store: &TestStore, id: &EntityId, name: &str) {
     store
+        .writes
         .add_entity(NewEntity {
             boot: Boot::default(),
             ..NewEntity::new(id.clone(), name, "a test")
@@ -125,6 +129,7 @@ async fn the_rhythm_kind_owns_its_name_and_asks_for_two_keys() {
     // what says the name is the kind's: while the type held it, this
     // declaration was refused.
     let held = store
+        .reads
         .declared_types()
         .await
         .expect("the roster reads")
@@ -156,6 +161,7 @@ async fn the_rhythm_kind_owns_its_name_and_asks_for_two_keys() {
     added(&store, &plant, "the thing the loop is on").await;
     let ran = EntityId("rhythm:corner-stall".into());
     store
+        .writes
         .add_entity(NewEntity {
             boot: Boot::default(),
             parent: Some(plant.clone()),
@@ -167,7 +173,8 @@ async fn the_rhythm_kind_owns_its_name_and_asks_for_two_keys() {
         .expect("nothing resembles it");
 
     let record = store
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
+        .writes
+        .capture(state(NewFact {
             provenance: Provenance::Testimony,
             fields: [
                 ("name".to_string(), "the loop that has run".to_string()),
@@ -184,6 +191,7 @@ async fn the_rhythm_kind_owns_its_name_and_asks_for_two_keys() {
         .expect("nothing blocked it");
 
     let refused = store
+        .writes
         .update_fact(
             &record.address(),
             FactPatch {
@@ -204,6 +212,7 @@ async fn the_rhythm_kind_owns_its_name_and_asks_for_two_keys() {
     // never demanded, so nothing here is refused and nothing is missing.
     let bare = EntityId("rhythm:holds-nothing".into());
     store
+        .writes
         .add_entity(NewEntity {
             boot: Boot::default(),
             parent: Some(plant.clone()),
@@ -214,7 +223,8 @@ async fn the_rhythm_kind_owns_its_name_and_asks_for_two_keys() {
         .written()
         .expect("nothing resembles it");
     store
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
+        .writes
+        .capture(state(NewFact {
             provenance: Provenance::Testimony,
             fields: [("name".to_string(), "water the plant".to_string())]
                 .into_iter()
@@ -247,6 +257,7 @@ async fn every_key_a_check_in_writes_is_declared_by_the_rhythm_kind() {
     let (mut server, store, _turn) = a_store("one-vocabulary").await;
 
     let declared: Vec<String> = store
+        .reads
         .declared_types()
         .await
         .expect("the roster reads")
@@ -317,6 +328,7 @@ async fn an_ordering_on_the_schedule_date_is_licensed_by_the_kind() {
     for (slug, counts_from) in [("descale", "2026-06-20"), ("deep-clean", "2026-05-02")] {
         let loop_id = EntityId::new(EntityKind::RHYTHM, slug);
         store
+            .writes
             .add_entity(NewEntity {
                 boot: Boot::default(),
                 parent: Some(owner.clone()),
@@ -327,7 +339,8 @@ async fn an_ordering_on_the_schedule_date_is_licensed_by_the_kind() {
             .written()
             .expect("nothing resembles it");
         store
-            .capture(jojobot_domain::memory::testing::contract::state(NewFact {
+            .writes
+            .capture(state(NewFact {
                 provenance: Provenance::Testimony,
                 fields: [
                     ("name".to_string(), slug.to_string()),
@@ -389,6 +402,7 @@ async fn the_required_keys_are_the_ones_the_loop_actually_writes() {
     let (mut server, store, _turn) = a_store("writers").await;
 
     let required: Vec<String> = store
+        .reads
         .declared_types()
         .await
         .expect("the roster reads")
@@ -405,6 +419,7 @@ async fn the_required_keys_are_the_ones_the_loop_actually_writes() {
     added(&store, &owner, "the thing the loop is on").await;
     let descale = EntityId("rhythm:descale".into());
     store
+        .writes
         .add_entity(NewEntity {
             boot: Boot::default(),
             parent: Some(owner.clone()),
@@ -436,7 +451,8 @@ async fn the_required_keys_are_the_ones_the_loop_actually_writes() {
         .expect("a whole schedule takes a check-in"),
     );
     store
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
+        .writes
+        .capture(state(NewFact {
             provenance: Provenance::Testimony,
             fields,
             session: Some("kind-schema-session".to_string()),
@@ -458,7 +474,7 @@ async fn the_required_keys_are_the_ones_the_loop_actually_writes() {
     assert_eq!(carried, vec![descale.clone()], "the loop is there at all");
 
     let objects = graph::walk(
-        &jojobot_domain::memory::testing::reads_of(&store),
+        &store.reads,
         &[],
         &graph::GraphQuery {
             select: graph::Selection {
@@ -514,6 +530,7 @@ async fn a_type_named_after_a_kind_does_not_gate_that_kinds_writes() {
     added(&store, &moes, "Moe's").await;
 
     store
+        .writes
         .declare_type(
             DeclaredType::new(
                 "place",
@@ -528,7 +545,8 @@ async fn a_type_named_after_a_kind_does_not_gate_that_kinds_writes() {
     // number is an ordinary claim: nothing a caller declared governs it, and
     // this write reached the store refused before the halves were kept apart.
     store
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
+        .writes
+        .capture(state(NewFact {
             fields: [("postcode".to_string(), "SW1A".to_string())]
                 .into_iter()
                 .collect(),
@@ -549,7 +567,8 @@ async fn a_type_named_after_a_kind_does_not_gate_that_kinds_writes() {
     let one = EntityId("trip:springfield-1999".into());
     added(&store, &one, "The Short Trip").await;
     let refused = store
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
+        .writes
+        .capture(state(NewFact {
             fields: [("leaves_on".to_string(), "some day".to_string())]
                 .into_iter()
                 .collect(),
