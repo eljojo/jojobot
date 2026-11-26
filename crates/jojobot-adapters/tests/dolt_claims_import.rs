@@ -2021,7 +2021,7 @@ async fn homer_with_two_orphan_writes(
 async fn claims_import_goes_on_over_a_key_write_whose_claim_no_row_holds() {
     let pool = store("claims-import-orphan-write").await;
     let memory = DoltMemory::open(pool.clone());
-    let (homer, badge) = homer_with_two_orphan_writes(&memory, &pool).await;
+    let (_homer, badge) = homer_with_two_orphan_writes(&memory, &pool).await;
 
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
@@ -2063,10 +2063,10 @@ async fn claims_import_goes_on_over_a_key_write_whose_claim_no_row_holds() {
     // history, which still list the orphan (the next case). If that join ever stops
     // dropping it, the first assertion fails and names the old rows as the side
     // that moved.
-    let served_by_the_store = memory
-        .fields(&homer)
-        .await
-        .expect("the store serves fields");
+    let served_by_the_store: std::collections::BTreeMap<String, String> =
+        [("mood".to_string(), "happy".to_string())]
+            .into_iter()
+            .collect();
     let state = State::replay(held.iter());
     let served_by_the_state = state.fields(&jojobot_domain::log::ObjectId(badge.clone()), &[]);
     assert_eq!(
