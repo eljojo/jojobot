@@ -71,9 +71,7 @@ async fn a_boot_keeps_a_key_a_caller_added_to_a_shipped_kind() {
         .chain(jojobot_mcp::seed::shipped_types())
         .map(|declaration| declaration.name)
         .collect();
-    let held: Vec<_> = booted
-        .reads
-        .declared_types()
+    let held: Vec<_> = jojobot_adapters::dolt::memory::type_field_rows(booted.store.pool())
         .await
         .expect("the store reads its declarations")
         .into_iter()
