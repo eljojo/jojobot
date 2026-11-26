@@ -796,6 +796,18 @@ mod tests {
             2,
             "the same batch with the token and the reason lands, as a single entry does"
         );
+
+        // Control: the same unlifted batch over the world with no decision fault lands, so the
+        // refusal above is the fault's and not the batch's.
+        healthy
+            .capture(Parameters(batch(false)))
+            .await
+            .expect("the call answers");
+        assert_eq!(
+            held().await,
+            4,
+            "without the decision fault the unlifted batch lands"
+        );
     }
 
     /// **Only the entry the override lifted carries the label.** A group of two: one
@@ -841,6 +853,23 @@ mod tests {
         assert!(
             matches!(refused, Err(MemoryError::BreaksMust { .. })),
             "without the token the entry that breaks the rule is refused: {refused:?}"
+        );
+
+        // Control: with no decision fault the same group lands without a token.
+        let unfaulted = in_a_job(super::super::must_override::capture_many_lifting(
+            &healthy.writes,
+            &healthy.reads,
+            vec![breaking.clone(), meeting.clone()],
+            Default::default(),
+            None,
+            None,
+        ))
+        .await
+        .expect("the group answers")
+        .written();
+        assert!(
+            unfaulted.is_some(),
+            "without the decision fault the group is not refused"
         );
 
         let landed = in_a_job(super::super::must_override::capture_many_lifting(
@@ -898,6 +927,22 @@ mod tests {
         let fails_the_second = entry("fails the second rule", &[("a", "carried")]);
 
         let writes = refusing.writes.clone();
+        // Control: with no decision fault the same group lands without a token.
+        let unfaulted = in_a_job(super::super::must_override::capture_many_lifting(
+            &healthy.writes,
+            &healthy.reads,
+            vec![fails_both.clone(), fails_the_second.clone()],
+            Default::default(),
+            None,
+            None,
+        ))
+        .await
+        .expect("the group answers")
+        .written();
+        assert!(
+            unfaulted.is_some(),
+            "without the decision fault the group is not refused"
+        );
         let landed = in_a_job(super::super::must_override::capture_many_lifting(
             &writes,
             &healthy.reads,
