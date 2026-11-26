@@ -947,6 +947,23 @@ pub async fn boot_store_observed(
             })?;
     }
 
+    // **The kinds are declared in the log once per boot, before any startup pass.** The
+    // passes create things over the State, and a thing is admitted against the kinds that
+    // State declares. The kind table, read once above, is the source of the kinds a caller
+    // declared that the log does not hold yet; a table that could not be read adds none.
+    jojobot_adapters::claims_import::declare_the_kinds_once(
+        &folded.writer(),
+        store.pool(),
+        held_kinds.as_deref().unwrap_or(&[]),
+        clock.now(),
+    )
+    .await
+    .map_err(|why| {
+        let line = format!("the kinds could not be declared at startup: {why}");
+        tracing::error!("{line}");
+        anyhow::anyhow!("{line}")
+    })?;
+
     // **Startup writes use the State of the begun log and emit their own events.**
     // Entity seeds now write through the journal, before the supply reconcile and
     // the final search fill.
