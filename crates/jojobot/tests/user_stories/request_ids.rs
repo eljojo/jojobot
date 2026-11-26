@@ -146,13 +146,9 @@ async fn a_restart_between_the_two_calls_still_recognises_the_repeat() {
 /// its new generation after the keep window.
 #[tokio::test]
 async fn a_reused_id_replays_its_own_receipt_after_a_late_old_fill() {
-    use jojobot_domain::memory::EntityId;
-    use jojobot_domain::request::{RequestId, Requests};
+    use jojobot_domain::request::Requests;
 
-    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
-    // ledger of their own over the log, so this story cannot meet the request layer there.
-    // It stays on the fake until they move behind the log.
-    let story = Story::begin_over_the_fake("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let s = story.session().await.asking_whole();
     s.add("person:milhouse", "Milhouse").await;
     let first = s
@@ -160,15 +156,13 @@ async fn a_reused_id_replays_its_own_receipt_after_a_late_old_fill() {
         .await
         .json();
     assert_eq!(claims(&s).await, 1);
-    let ledger = story.requests();
+    let ledger = story.log_requests();
     let old = ledger
         .last_fill()
         .expect("MCP passed the first scope to fill");
     assert!(old.key.is_some(), "the first scope holds its generation");
 
-    let bot = EntityId("bot:otto".into());
-    let id = RequestId::parse("r1").unwrap();
-    ledger.expire_whole_for_test(&bot, &id);
+    ledger.expire_for_test(&old).await;
     let second = s
         .call("capture", capture("owns a radio", "r1"))
         .await
@@ -427,10 +421,7 @@ async fn a_type_and_a_charter_sent_twice_under_one_id_keep_the_first() {
 
 #[tokio::test]
 async fn a_message_posted_and_retired_twice_under_one_id_is_posted_and_retired_once() {
-    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
-    // ledger of their own over the log, so this story cannot meet the request layer there.
-    // It stays on the fake until they move behind the log.
-    let story = Story::begin_over_the_fake("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let s = story.session().await;
     let other = story.as_bot("bot:assistant").await;
 

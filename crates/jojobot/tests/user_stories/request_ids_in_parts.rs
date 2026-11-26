@@ -404,10 +404,7 @@ async fn a_bot_whose_box_failed_to_open_is_finished_by_sending_it_again() {
 
 #[tokio::test]
 async fn a_post_whose_delivery_failed_is_finished_by_sending_it_again_with_the_same_mail() {
-    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
-    // ledger of their own over the log, so this story cannot meet the request layer there.
-    // It stays on the fake until they move behind the log.
-    let (story, gamma) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
     gamma.add("bot:delta", "Delta").await;
     let delta = story.as_bot("bot:delta").await;
     delta
@@ -456,10 +453,7 @@ async fn a_post_whose_delivery_failed_is_finished_by_sending_it_again_with_the_s
 
 #[tokio::test]
 async fn a_first_post_to_the_operator_whose_box_failed_to_open_is_sent_again_and_opens_it_once() {
-    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
-    // ledger of their own over the log, so this story cannot meet the request layer there.
-    // It stays on the fake until they move behind the log.
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.names_lisa_the_operator().await;
     let args = json!({
         "to": "person:lisa", "subject": "the figure", "body": "a figure for the operator",
@@ -872,10 +866,7 @@ async fn a_section_moved_whole_under_an_id_is_a_repeat_when_sent_again() {
 
 #[tokio::test]
 async fn a_beat_whose_focus_failed_is_finished_by_sending_it_again_and_the_entry_lands_once() {
-    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
-    // ledger of their own over the log, so this story cannot meet the request layer there.
-    // It stays on the fake until they move behind the log.
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.journal("opened the run").await;
     let handle = format!("session:{}", s.run());
     let args = json!({
@@ -912,10 +903,7 @@ async fn a_beat_whose_focus_failed_is_finished_by_sending_it_again_and_the_entry
 
 #[tokio::test]
 async fn a_beat_whose_working_on_failed_is_finished_by_sending_it_again() {
-    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
-    // ledger of their own over the log, so this story cannot meet the request layer there.
-    // It stays on the fake until they move behind the log.
-    let (story, otto) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
     otto.add("work:sigma", "Sigma").await;
     let reader = story.as_bot("bot:assistant").await;
     let working_on = || async {
@@ -945,10 +933,7 @@ async fn a_beat_whose_working_on_failed_is_finished_by_sending_it_again() {
 
 #[tokio::test]
 async fn a_compaction_report_whose_total_failed_is_sent_again_and_marks_the_run_once() {
-    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
-    // ledger of their own over the log, so this story cannot meet the request layer there.
-    // It stays on the fake until they move behind the log.
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:gamma", "Gamma").await;
     let run = story.as_bot("bot:gamma").await;
     run.journal("opened the run").await;

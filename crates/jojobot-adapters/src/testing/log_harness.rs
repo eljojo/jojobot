@@ -378,6 +378,7 @@ impl LogHarness {
             clock: self.clock,
             port,
             refusal: std::sync::Mutex::new(None),
+            last_fill: std::sync::Mutex::new(None),
         })
     }
 }
@@ -392,6 +393,7 @@ pub struct SeamRequests {
     clock: Clock,
     port: Arc<dyn WritePort>,
     refusal: std::sync::Mutex<Option<String>>,
+    last_fill: std::sync::Mutex<Option<jojobot_domain::request::Receipt>>,
 }
 
 #[async_trait::async_trait]
@@ -435,6 +437,24 @@ fn ledger_failed(e: crate::ledger_log::LedgerError) -> jojobot_domain::request::
 }
 
 impl SeamRequests {
+    /// The exact generation the served receipt path last filled.
+    pub fn last_fill(&self) -> Option<jojobot_domain::request::Receipt> {
+        self.last_fill.lock().expect("the receipt lock").clone()
+    }
+
+    /// Expire that generation through the log, as retention does.
+    pub async fn expire_for_test(&self, receipt: &jojobot_domain::request::Receipt) {
+        self.append(vec![
+            jojobot_domain::request::events::LedgerEvent::RequestExpired {
+                key: receipt
+                    .key
+                    .clone()
+                    .expect("a log receipt carries its generation"),
+            },
+        ])
+        .await
+        .expect("the retained request expires");
+    }
     /// The identity a handle answers to now, else the newest one that wore it.
     fn actor(
         &self,
@@ -500,6 +520,7 @@ impl jojobot_domain::request::Requests for SeamRequests {
         request: &jojobot_domain::request::Receipt,
         receipt: &str,
     ) -> Result<(), jojobot_domain::request::RequestError> {
+        *self.last_fill.lock().expect("the receipt lock") = Some(request.clone());
         let Some(key) = request.key.clone() else {
             return Ok(());
         };

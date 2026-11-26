@@ -65,6 +65,7 @@ pub struct Story {
     /// **The ledger the mail and the run stores spend request ids into**, whose commits a story
     /// fails for the parts those stores write (a box, a delivery, a focus).
     ledger: Arc<InMemoryRequests>,
+    log_ledger: Option<Arc<jojobot_adapters::testing::log_harness::SeamRequests>>,
     /// **The log stack the server serves from**, for what a story stages past the verbs.
     stack: Option<Arc<crate::support::log_stack::LogStack>>,
     /// **The one writer of this story's server**, which subscribers read the State's
@@ -642,6 +643,12 @@ impl Story {
         }
     }
 
+    pub fn log_requests(&self) -> Arc<jojobot_adapters::testing::log_harness::SeamRequests> {
+        self.log_ledger
+            .clone()
+            .expect("the story serves the log ledger")
+    }
+
     /// **The next commit of the part called `part` fails once and stores
     /// nothing**, as a store that stops between two parts of one write. The part
     /// before it stands.
@@ -1092,7 +1099,7 @@ impl Story {
                         }
                     },
                     search,
-                    log_requests.expect("the log stack has its ledger"),
+                    log_requests.clone().expect("the log stack has its ledger"),
                 ),
                 None => (
                     seed_reads.clone(),
@@ -1151,6 +1158,7 @@ impl Story {
             memory_fold: folded,
             faults,
             ledger: mail_ledger,
+            log_ledger: log_requests,
             stack: stack.map(Arc::new),
             reads,
             writes,

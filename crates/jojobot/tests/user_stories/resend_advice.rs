@@ -165,10 +165,7 @@ async fn a_rename_whose_reason_claim_was_refused_leaves_the_thing_at_its_old_han
 
 #[tokio::test]
 async fn a_post_whose_delivery_was_refused_is_told_to_change() {
-    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
-    // ledger of their own over the log, so a refusal of this part cannot reach the request
-    // layer there. The story stays on the fake until they move behind the log.
-    let (story, gamma) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
     gamma.add("bot:delta", "Delta").await;
     let delta = story.as_bot("bot:delta").await;
     delta
@@ -236,10 +233,7 @@ async fn sealed_batch_story_a_refused_document_group_is_change_and_keeps_the_pag
 
 #[tokio::test]
 async fn a_beat_whose_focus_was_refused_is_told_to_change() {
-    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
-    // ledger of their own over the log, so a refusal of this part cannot reach the request
-    // layer there. The story stays on the fake until they move behind the log.
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.journal("opened the run").await;
     let handle = format!("session:{}", s.run());
     let args = json!({
@@ -255,10 +249,7 @@ async fn a_beat_whose_focus_was_refused_is_told_to_change() {
 
 #[tokio::test]
 async fn a_beat_whose_working_on_was_refused_is_told_to_change() {
-    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
-    // ledger of their own over the log, so a refusal of this part cannot reach the request
-    // layer there. The story stays on the fake until they move behind the log.
-    let (story, otto) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
     otto.add("work:sigma", "Sigma").await;
     let args = json!({
         "entry": "picked up sigma", "working_on": "work:sigma", "request_id": "beat-8",
