@@ -2970,9 +2970,7 @@ fn agent_facing_text() -> Vec<(String, String)> {
         (
             "the server instructions".to_string(),
             Jojobot::new(
-                crate::MemoryPorts::over(Arc::new(
-                    jojobot_domain::memory::testing::InMemoryMemory::booted(),
-                )),
+                crate::harness::Served::bare().ports(),
                 Arc::new(crate::memory::testing::SpySearch::default()),
                 Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
                 Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),

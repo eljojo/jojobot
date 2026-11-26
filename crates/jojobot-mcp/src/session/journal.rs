@@ -983,7 +983,7 @@ mod tests {
         let store = Arc::new(RefusingAppend(InMemorySessions::new()));
         let served = crate::harness::Served::bare();
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(crate::memory::testing::InMemoryMemory::booted())),
+            crate::harness::Served::bare().ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             store.clone(),
@@ -1114,7 +1114,7 @@ mod tests {
         let store = Arc::new(RefusingFocus(InMemorySessions::new()));
         let served = crate::harness::Served::bare();
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(crate::memory::testing::InMemoryMemory::booted())),
+            crate::harness::Served::bare().ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             store.clone(),

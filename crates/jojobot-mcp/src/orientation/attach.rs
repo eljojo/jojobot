@@ -2010,9 +2010,7 @@ mod tests {
             "the boot wrote no card, so the rebuild has nothing to recover: {board:?}"
         );
         let restarted = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(
-                jojobot_domain::memory::testing::InMemoryMemory::booted(),
-            )),
+            crate::harness::Served::bare().ports(),
             Arc::new(SpySearch::default()),
             client.mailboxes.clone(),
             client.sessions.clone(),
