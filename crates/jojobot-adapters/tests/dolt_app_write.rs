@@ -309,14 +309,14 @@ mod capture_done_gate {
         let memory = jojobot_adapters::testing::TestStore::open(&pool)
             .await
             .into_folded();
+        let writer = memory.writer();
+        let writes = jojobot_domain::log::claims::Writes::over_log(writer.write_port(), jojobot_domain::clock::Clock::Real).serialised_by(writer.serial());
+        let reads = memory.reads();
         within(job(), async {
-            contract::done_open_entries::done_is_refused_while_a_checklist_has_an_open_entry(
-                &memory,
-            )
-            .await;
+            done_gate(&writes, &reads).await;
             let work = EntityId("work:contract-done-gate".into());
             let list = EntityId("list:contract-done-gate-steps".into());
-            let open = memory
+            let open = writes
                 .capture(NewFact {
                     fields: [(document::ORDER.into(), "o".into())].into(),
                     ..NewFact::about(list, "another step", date(2026, 11, 2))
@@ -329,16 +329,17 @@ mod capture_done_gate {
                 fields: [("status".into(), "done".into())].into(),
                 ..NewFact::about(work.clone(), "a claim status", date(2026, 11, 2))
             };
-            memory
-                .capture(contract::state(NewFact {
+            writes
+                .capture(NewFact {
+                    sets: ["status".to_string()].into_iter().collect(),
                     fields: [("status".into(), "now".into())].into(),
                     ..status.clone()
-                }))
+                })
                 .await
                 .expect("leaving done is allowed")
                 .written()
                 .expect("the status is admitted");
-            let own = memory
+            let own = writes
                 .capture(status.clone())
                 .await
                 .expect("an own status does not finish the work")
@@ -346,9 +347,9 @@ mod capture_done_gate {
                 .expect("the claim is admitted");
             assert_eq!(own.fields["status"], "done");
             assert!(own.sets.is_empty());
-            assert_eq!(memory.fields(&work).await.expect("reads")["status"], "now");
-            let refused = memory
-                .capture(contract::state(status))
+            assert_eq!(reads.fields(&work).await.expect("reads")["status"], "now");
+            let refused = writes
+                .capture(NewFact { sets: ["status".to_string()].into_iter().collect(), ..status })
                 .await
                 .expect_err("setting done is refused with an open entry");
             let MemoryError::InvalidFact(message) = refused else {
@@ -359,6 +360,64 @@ mod capture_done_gate {
         .await;
         memory.writer().drain().await;
     }
+async fn done_gate(writes: &jojobot_domain::log::claims::Writes, reads: &jojobot_domain::log::claims::Reads) {
+    let work = EntityId("work:contract-done-gate".into());
+    let list = EntityId("list:contract-done-gate-steps".into());
+    for entity in [
+        jojobot_domain::memory::NewEntity::new(work.clone(), "contract-done-gate", "contract-fixture"),
+        jojobot_domain::memory::NewEntity { parent: Some(work.clone()), ..jojobot_domain::memory::NewEntity::new(list.clone(), "contract-done-gate steps", "contract-fixture") },
+    ] { writes.add_entity(entity).await.expect("add").written().expect("not blocked"); }
+    let capture = async |fact: NewFact| writes.capture(fact).await.expect("capture").written().expect("not blocked");
+    let status = |thing: &EntityId, word: &str| NewFact {
+        fields: [("status".into(), word.to_string())].into(),
+        sets: ["status".to_string()].into_iter().collect(),
+        ..NewFact::about(thing.clone(), "the status", date(2026, 11, 2))
+    };
+    capture(NewFact { fields: [("tick".into(), "sink".into())].into(), sets: ["tick".to_string()].into_iter().collect(), ..NewFact::about(list.clone(), "the setting", date(2026, 11, 2)) }).await;
+    let entry = async |words: &str, order: &str| capture(NewFact { fields: [(document::ORDER.into(), order.to_string())].into(), ..NewFact::about(list.clone(), words, date(2026, 11, 2)) }).await;
+    let tick = async |entry: &jojobot_domain::memory::Fact, act: &str| { capture(NewFact { fields: [(jojobot_domain::memory::entries::TICK_ENTRY.into(), entry.id.0.clone()), (jojobot_domain::memory::entries::TICK_ACT.into(), act.to_string())].into(), ..NewFact::about(list.clone(), "a tick", date(2026, 11, 2)) }).await; };
+    let refusal_text = |refused| match refused { MemoryError::InvalidFact(message) => message, other => panic!("expected InvalidFact, got {other:?}") };
+    capture(status(&work, "now")).await;
+    let first = entry("first step", "m").await;
+    let second = entry("second step", "n").await;
+
+    let message = refusal_text(
+        writes
+            .capture(status(&work, "done"))
+            .await
+            .expect_err("done is refused with two open entries"),
+    );
+    for entry in [&first, &second] {
+        assert!(
+            message.contains(&entry.address().to_string()),
+            "the refusal names {}: {message}",
+            entry.address()
+        );
+    }
+    assert_eq!(
+        reads.fields(&work).await.expect("reads")["status"],
+        "now",
+        "a refused write leaves the status as it was"
+    );
+
+    tick(&first, "done").await;
+    let message = refusal_text(
+        writes
+            .capture(status(&work, "done"))
+            .await
+            .expect_err("done is still refused with one open entry"),
+    );
+    assert!(message.contains(&second.address().to_string()), "{message}");
+    assert!(
+        !message.contains(&first.address().to_string()),
+        "a ticked entry is not named: {message}"
+    );
+
+    tick(&second, "dropped").await;
+    capture(status(&work, "done")).await;
+    assert_eq!(reads.fields(&work).await.expect("reads")["status"], "done");
+}
+
 }
 
 /// **An app event's first claim is decided over the State after the creation it
