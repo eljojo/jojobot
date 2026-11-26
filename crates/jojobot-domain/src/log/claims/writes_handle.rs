@@ -226,9 +226,13 @@ impl LogPath {
             memory::owned::refuse_overlay_keys_in_patch(&archive)?;
             if let Some(claim) = &claim {
                 memory::owned::refuse_overlay_keys(claim.fields.keys())?;
-                memory::validate_new_fact_in(&self.kinds()?, claim)?;
             }
             let call = self.entered("retract").await?;
+            // After the settle: a State the port withholds until it settles answers no read
+            // before it.
+            if let Some(claim) = &claim {
+                memory::validate_new_fact_in(&self.kinds()?, claim)?;
+            }
             // A call that carries no job names no writer for the companion claim,
             // measures no claim and weighs no boot, as the writes without a job always did.
             let job = job::current().unwrap_or_else(|| {

@@ -1881,6 +1881,101 @@ async fn retract_with_claim_through_the_writes_handle_commits_both_in_one_append
     );
 }
 
+/// **A port that lends no State until a verb has settled it**, as a seam does while its
+/// claims State is behind the log (see `ClaimsLender::lend`): the first `settle` after
+/// the State was withheld brings it back.
+struct WithholdsUntilSettled {
+    port: crate::ledger_seam::SeamPort,
+    withheld: std::sync::atomic::AtomicBool,
+}
+
+impl jojobot_domain::log::claims::ClaimsLender for WithholdsUntilSettled {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        !self.withheld.load(std::sync::atomic::Ordering::SeqCst) && self.port.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::WritePort for WithholdsUntilSettled {
+    async fn settle(&self) -> Result<(), MemoryError> {
+        self.withheld
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.port.settle().await
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        claims: Vec<jojobot_domain::log::Event<ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), MemoryError> {
+        self.port.submit(receipt, ledger, claims, at).await
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
+        self.port.app_attempt(key)
+    }
+}
+
+/// **A retraction with a companion claim settles the State before it reads the kinds.**
+/// While the port withholds its State until a verb settles it, the retraction checks its
+/// companion claim against the kinds the State holds, so it must enter the verb, and
+/// settle, before that read: otherwise a client that only retracts is refused for as long
+/// as no other verb settles.
+#[tokio::test]
+async fn a_retraction_with_a_companion_claim_settles_the_state_before_it_reads_the_kinds() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::claims::Writes;
+
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let homer = EntityId("person:homer".into());
+    seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(1))
+        .await
+        .expect("the thing commits");
+    let port = Arc::new(WithholdsUntilSettled {
+        port: crate::ledger_seam::SeamPort(seam.clone()),
+        withheld: std::sync::atomic::AtomicBool::new(false),
+    });
+    let writes = Writes::over_log(port.clone(), Clock::Real);
+    let reads = reads_of(&seam);
+    let day = jiff::civil::date(2026, 11, 1);
+    let first = writes
+        .capture(NewFact::about(homer.clone(), "likes donuts", day))
+        .await
+        .expect("captured")
+        .written()
+        .expect("admitted");
+
+    port.withheld
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let retracted = writes
+        .retract_with_claim(
+            &first.address(),
+            Some("mistaken"),
+            day,
+            &EntityId("bot:lisa".into()),
+            None,
+            NewFact::about(homer.clone(), "likes bagels", day),
+        )
+        .await
+        .expect("the retraction settles the State first and lands")
+        .written()
+        .expect("admitted");
+
+    assert_eq!(retracted.1.content, "likes bagels");
+    let served = reads.recall(&homer).await.expect("the State reads");
+    assert!(
+        served.iter().any(|fact| fact.content == "likes bagels"),
+        "the companion claim is served: {served:?}"
+    );
+}
+
 /// **A retraction of a claim the State does not hold is refused and appends nothing.**
 #[tokio::test]
 async fn retract_through_the_writes_handle_refuses_an_unknown_claim_and_appends_nothing() {
