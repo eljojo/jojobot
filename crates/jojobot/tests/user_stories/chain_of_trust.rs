@@ -737,8 +737,10 @@ async fn a_code_is_dead_after_its_window_and_after_a_restart() {
         .says("\"state\":\"issued\"");
 
     // ── a restart inside the window: the key is new, the old hash is dead ───
-    let (challenge, code) = ask_and_read(&story, "patty").await;
-    let restarted = story.restarted().await;
+    // **Asked of the server that runs now**: the first server is behind the log once a
+    // second one has written to it, as a real process would be.
+    let (challenge, code) = ask_and_read(&later, "patty").await;
+    let restarted = later.restarted().await;
     restarted
         .refused_at_the_door(
             "start_here",
