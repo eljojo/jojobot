@@ -2,7 +2,7 @@
 //!
 //! The readiness question reads other things' folded fields and whether they
 //! are archived. A fake that stores a list verbatim cannot show how a real store
-//! returns one, so the same case runs over the fake and over a real store: work
+//! returns one, so the same case runs over the log and over a real store: work
 //! whose dependencies are finished is ready, work with an unfinished one is not
 //! and names it, and archiving a finished dependency blocks the work that
 //! needed it.
@@ -10,10 +10,10 @@
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
+use jojobot_adapters::testing::log_harness::LogHarness;
 use jojobot_adapters::testing::{free_port, migrated_database, start_unhurried};
 use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::memory::readiness::{Blocker, Why};
-use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::memory::{EntityId, Guarded, NewEntity, NewFact};
 use jojobot_mcp::memory::ready::{Asked, Verdict, verdicts_of};
 
@@ -104,10 +104,10 @@ async fn readiness_is_read_from_the_store(memory: &Writes, reads: &Reads) {
 }
 
 #[tokio::test]
-async fn over_the_fake_readiness_is_read_from_the_store() {
-    let memory = std::sync::Arc::new(InMemoryMemory::booted());
-    let reads = jojobot_domain::memory::testing::reads_of(memory.as_ref());
-    readiness_is_read_from_the_store(&Writes::over(memory), &reads).await;
+async fn over_the_log_readiness_is_read_from_the_store() {
+    let shipped = jojobot_domain::memory::kinds::shipped_declarations();
+    let harness = LogHarness::boot(&Default::default(), &shipped).await;
+    readiness_is_read_from_the_store(&harness.writes, &harness.reads).await;
 }
 
 /// A real store of this case's own, migrated and seeded with the kinds.
