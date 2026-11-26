@@ -5,14 +5,12 @@
 //! from a holder whose renewal is on the home.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{booted, shared_database};
-use jojobot_domain::memory::{EntityId, Memory, MemoryError, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact};
 use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
@@ -21,28 +19,6 @@ fn fields_at(holder: &str, at: jiff::Timestamp) -> std::collections::BTreeMap<St
         (ROLE_HOLDER.to_string(), holder.to_string()),
         (ROLE_CLAIMED_AT.to_string(), at.to_string()),
     ])
-}
-
-/// **The real store, but the one read of a role a renewal makes after it lands fails
-/// once the case arms it**, and every other read answers.
-struct HomeReadFailsOnce {
-    store: Arc<DoltMemory>,
-    armed: AtomicBool,
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = store)]
-impl Memory for HomeReadFailsOnce {
-    async fn lease_renewals(
-        &self,
-        only: Option<&EntityId>,
-    ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
-        if only.is_some() && self.armed.swap(false, Ordering::SeqCst) {
-            return Err(MemoryError::Store(
-                "the heartbeat home cannot be read".into(),
-            ));
-        }
-        Memory::lease_renewals(&*self.store, only).await
-    }
 }
 
 /// **A rival's claim is refused while the holder's renewal is on the home**, though
@@ -55,20 +31,8 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let flaky = Arc::new(HomeReadFailsOnce {
-        store: Arc::new(DoltMemory::open(pool.clone()).journaled()),
-        armed: AtomicBool::new(false),
-    });
-    let folded = Folded::new(flaky.clone());
-    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
-    folded.rebuild().await.expect("the fold loads");
-    let writer = folded.writer();
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        writer.write_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.serial());
+    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let writes = memory.writes.clone();
 
     let bot = EntityId("bot:contract-lease-holder".into());
     writes
@@ -105,8 +69,7 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         .written()
         .expect("not blocked");
 
-    // The renewal lands on the home and the read that tells the State of it fails.
-    flaky.armed.store(true, Ordering::SeqCst);
+    // The renewal lands on the home and the State is told of it by the write itself.
     let renewed = writes
         .update_fact(
             &claim.address(),
@@ -117,11 +80,9 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
             .patch("lease-stamp"),
             &bot,
         )
-        .await;
-    assert!(
-        matches!(&renewed, Err(MemoryError::FoldBehind { .. })),
-        "the failed read was swallowed: {renewed:?}"
-    );
+        .await
+        .expect("the renewal lands");
+    assert!(renewed.written().is_some(), "the renewal was blocked");
 
     let rival = writes
         .capture(NewFact {
@@ -147,15 +108,8 @@ async fn a_role_live_at_a_restart_with_no_heartbeat_row_refuses_a_rival() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let before = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
-    let before_writer = before.writer();
-    let before_writes = jojobot_domain::log::claims::Writes::over_log(
-        before_writer.write_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(before_writer.serial());
+    let before = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let before_writes = before.writes.clone();
     let bot = EntityId("bot:contract-lease-holder".into());
     before_writes
         .add_entity(NewEntity::new(
@@ -200,15 +154,12 @@ async fn a_role_live_at_a_restart_with_no_heartbeat_row_refuses_a_rival() {
     // filled.
     drop(before);
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let after = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
-    let after_writer = after.writer();
-    let after_writes = jojobot_domain::log::claims::Writes::over_log(
-        after_writer.write_port(),
-        jojobot_domain::clock::Clock::Real,
+    let after = jojobot_adapters::testing::TestStore::over_begun_log(
+        &pool,
+        Arc::new(DoltMemory::open(pool.clone()).journaled()),
     )
-    .serialised_by(after_writer.serial());
-    jojobot_adapters::testing::open_seam(&after.writer(), &pool).await;
-    after.rebuild().await.expect("the fold fills");
+    .await;
+    let after_writes = after.writes.clone();
     let rival = after_writes
         .capture(NewFact {
             fields: fields_at("gamma", now),
@@ -234,15 +185,8 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let before = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
-    let before_writer = before.writer();
-    let before_writes = jojobot_domain::log::claims::Writes::over_log(
-        before_writer.write_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(before_writer.serial());
+    let before = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let before_writes = before.writes.clone();
     let bot = EntityId("bot:contract-lease-holder".into());
     before_writes
         .add_entity(NewEntity::new(
@@ -278,11 +222,19 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
         .written()
         .expect("not blocked");
     // The renewal an older build left in the heartbeat home, filed under the role's key.
-    let key: String = sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
-        .bind(role.as_str())
-        .fetch_one(&pool)
-        .await
-        .expect("the role is stored");
+    let key: String = {
+        let object_key = before
+            .reads
+            .at(|state| {
+                let object = state
+                    .resolve(role.as_str())
+                    .expect("the State holds the role")
+                    .clone();
+                jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
+            })
+            .expect("the State is read");
+        object_key.as_str().to_string()
+    };
     // Stamped now, after the claim was written: the State serves a renewal only when it
     // was kept after the write of the claim's moment.
     sqlx::query("REPLACE INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)")
@@ -297,15 +249,12 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
     // State.
     drop(before);
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let after = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
-    let after_writer = after.writer();
-    let after_writes = jojobot_domain::log::claims::Writes::over_log(
-        after_writer.write_port(),
-        jojobot_domain::clock::Clock::Real,
+    let after = jojobot_adapters::testing::TestStore::over_begun_log(
+        &pool,
+        Arc::new(DoltMemory::open(pool.clone()).journaled()),
     )
-    .serialised_by(after_writer.serial());
-    jojobot_adapters::testing::open_seam(&after.writer(), &pool).await;
-    after.rebuild().await.expect("the fold fills");
+    .await;
+    let after_writes = after.writes.clone();
     after
         .load_leases()
         .await
@@ -335,15 +284,8 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
-        .await
-        .into_folded();
-    let memory_writer = memory.writer();
-    let memory_writes = jojobot_domain::log::claims::Writes::over_log(
-        memory_writer.write_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(memory_writer.serial());
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone()).await;
+    let memory_writes = memory.writes.clone();
     let bot = EntityId("bot:contract-lease-holder".into());
     memory_writes
         .add_entity(NewEntity::new(
@@ -395,8 +337,7 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
         .await
         .expect("the version rows are taken out");
 
-    let kept = dolt
-        .lease_renewals(Some(&role))
+    let kept = jojobot_adapters::served_state::LeaseSource::renewals(&dolt.heartbeat_home())
         .await
         .expect("the renewals are read");
     assert_eq!(kept.len(), 1, "one renewal: {kept:?}");
@@ -418,15 +359,8 @@ async fn a_renewal_leaves_the_version_rows_of_the_role_as_they_were() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
-        .await
-        .into_folded();
-    let memory_writer = memory.writer();
-    let memory_writes = jojobot_domain::log::claims::Writes::over_log(
-        memory_writer.write_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(memory_writer.serial());
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone()).await;
+    let memory_writes = memory.writes.clone();
     let bot = EntityId("bot:contract-lease-holder".into());
     memory_writes
         .add_entity(NewEntity::new(
@@ -500,15 +434,8 @@ async fn the_heartbeat_home_keeps_a_renewal_in_place_without_a_version_row() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
-        .await
-        .into_folded();
-    let memory_writer = memory.writer();
-    let memory_writes = jojobot_domain::log::claims::Writes::over_log(
-        memory_writer.write_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(memory_writer.serial());
+    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone()).await;
+    let memory_writes = memory.writes.clone();
     let role = EntityId("role:contract-lease-stamp".into());
     memory_writes
         .add_entity(NewEntity::new(
@@ -520,11 +447,19 @@ async fn the_heartbeat_home_keeps_a_renewal_in_place_without_a_version_row() {
         .expect("add ok")
         .written()
         .expect("not blocked");
-    let key: String = sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
-        .bind(role.as_str())
-        .fetch_one(&pool)
-        .await
-        .expect("the role is stored");
+    let key: String = {
+        let object_key = memory
+            .reads
+            .at(|state| {
+                let object = state
+                    .resolve(role.as_str())
+                    .expect("the State holds the role")
+                    .clone();
+                jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
+            })
+            .expect("the State is read");
+        object_key.as_str().to_string()
+    };
     let versions = || async {
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM entity_write")
             .fetch_one(&pool)
