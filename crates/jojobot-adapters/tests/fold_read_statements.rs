@@ -109,7 +109,11 @@ async fn statements_of_a_full_read(store: &Dolt, name: &str, things: usize, clai
             );
             fact.edge = Some(Edge::new(EdgeShape::Connection, target));
             fact.fields.insert("note".into(), format!("n{claim}"));
-            memory.writes.capture(fact).await.expect("the claim is captured");
+            memory
+                .writes
+                .capture(fact)
+                .await
+                .expect("the claim is captured");
         }
     }
     let folded = Folded::new(Arc::new(DoltMemory::open(pool.clone())));

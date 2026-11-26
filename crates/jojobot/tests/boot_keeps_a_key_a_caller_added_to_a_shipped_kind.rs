@@ -11,8 +11,8 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, claims_events, free_port};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::ClaimEvent;
-use jojobot_domain::memory::types::{Field, Origin, ValueType};
 use jojobot_domain::memory::kinds;
+use jojobot_domain::memory::types::{Field, Origin, ValueType};
 
 /// Every declaration of `name` the log holds, in order.
 async fn declarations_of(pool: &sqlx::MySqlPool, name: &str) -> Vec<Vec<Field>> {

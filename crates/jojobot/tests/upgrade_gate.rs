@@ -3804,7 +3804,11 @@ async fn a_stored_cadence_days_rhythm_reads_the_same_on_the_head() {
     let folded = jojobot_adapters::fold::Folded::new(std::sync::Arc::new(memory.clone()));
     jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
     folded.rebuild().await.expect("the image fills");
-    let held = folded.reads().list_entities(None).await.expect("the entities read");
+    let held = folded
+        .reads()
+        .list_entities(None)
+        .await
+        .expect("the entities read");
     if !held.iter().any(|entity| entity.id == kettle) {
         jojobot_adapters::testing::legacy::seed_entity_rows(
             &pool,
@@ -3928,7 +3932,11 @@ async fn a_stored_cadence_days_rhythm_checks_in_on_the_head_as_it_did_before() {
     let folded = jojobot_adapters::fold::Folded::new(std::sync::Arc::new(memory.clone()));
     jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
     folded.rebuild().await.expect("the image fills");
-    let held = folded.reads().list_entities(None).await.expect("the entities read");
+    let held = folded
+        .reads()
+        .list_entities(None)
+        .await
+        .expect("the entities read");
     for (handle, name, parent, cadence, _) in &loops {
         let parent = EntityId((*parent).into());
         if !held.iter().any(|entity| entity.id == parent) {
