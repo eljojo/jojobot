@@ -516,3 +516,263 @@ async fn a_capture_publishes_the_one_thing_it_touched_over_the_log() {
     );
     let _ = harness;
 }
+
+/// A graph whose texts hold mentions: a claim worded twice that names a pet in its content,
+/// its details and one of its fields, a page worded twice, an archived thing whose reason names
+/// a person, a claim worked out from the first, and a child of the first thing. Returns the
+/// things (homer, marge, the pet, the archived pet) and the address of the first claim.
+async fn a_graph_with_mentions(
+    port: &LogMemory,
+) -> (Vec<EntityId>, jojobot_domain::memory::FactAddress) {
+    use jojobot_domain::memory::FactPatch;
+    port.declare_type(
+        DeclaredType::new(
+            "alpha",
+            vec![
+                Field::new("rating", ValueType::Number),
+                Field::new("selector", ValueType::Expression),
+            ],
+        ),
+        None,
+    )
+    .await
+    .expect("declares fields");
+    let homer = person("homer");
+    let marge = person("marge");
+    let dog = EntityId("pet:santas-little-helper".into());
+    for (id, name) in [
+        (&homer, "Homer"),
+        (&marge, "Marge"),
+        (&dog, "Santas Little Helper"),
+    ] {
+        add(port, id, name).await;
+    }
+    let claim = port
+        .capture(NewFact {
+            details: Some("checks @pet:santas-little-helper".into()),
+            fields: [
+                ("selector".into(), "owner = pet:santas-little-helper".into()),
+                ("purpose".into(), "fixture".into()),
+            ]
+            .into_iter()
+            .collect(),
+            sets: ["selector".into()].into_iter().collect(),
+            ..NewFact::about(
+                homer.clone(),
+                "feeds @pet:santas-little-helper at dusk",
+                date(2026, 7, 1),
+            )
+        })
+        .await
+        .expect("captures")
+        .written()
+        .expect("lands");
+    port.update_fact(
+        &claim.address(),
+        FactPatch {
+            content: Some("feeds @pet:santas-little-helper at dawn".into()),
+            ..FactPatch::default()
+        },
+        &homer,
+    )
+    .await
+    .expect("the claim is re-worded");
+    port.set_prose(&marge, "walks @pet:santas-little-helper at dawn", None)
+        .await
+        .expect("prose lands");
+    port.set_prose(&marge, "walks @pet:santas-little-helper at dusk", None)
+        .await
+        .expect("prose lands again");
+    let snowball = EntityId("pet:snowball".into());
+    add(port, &snowball, "Snowball").await;
+    port.archive_entity(&snowball, "moved in with @person:marge", None)
+        .await
+        .expect("archives");
+    let mut derived = NewFact::about(
+        marge.clone(),
+        "checks @pet:santas-little-helper",
+        date(2026, 7, 1),
+    );
+    derived.derived_from = Some(claim.address());
+    derived.fields.insert("about".into(), dog.to_string());
+    port.capture(derived)
+        .await
+        .expect("captures dependent")
+        .written()
+        .expect("lands");
+    let mut child = NewEntity::new(EntityId("thing:alpha".into()), "Alpha", "user-named");
+    child.parent = Some(homer.clone());
+    port.add_entity(child)
+        .await
+        .expect("adds child")
+        .written()
+        .expect("lands");
+    (vec![homer, marge, dog, snowball], claim.address())
+}
+
+/// Judge report row: fold/reads_differential_tests.rs `no_read_serves_a_badge_and_every_one_serves_the_handle`.
+/// **After the target of a mention is renamed, every read that serves text serves the new handle
+/// and no raw mention mark**: recall, the claim chains, the key histories and trails, the
+/// backing, the fields, both scans, the entity versions, the claims built on a claim, the
+/// records pointing at the target, and the reason an archive recorded.
+#[tokio::test]
+async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
+    use jojobot_domain::memory::mention::MARK;
+    let (world, port) = world().await;
+    let (things, source) = a_graph_with_mentions(&port).await;
+    let reads = &world.reads;
+    let now = EntityId("pet:brian".into());
+    port.rename_entity(
+        &things[2],
+        &now,
+        None,
+        date(2026, 7, 1),
+        Override::none(),
+        None,
+    )
+    .await
+    .expect("renames target")
+    .written()
+    .expect("lands");
+    let check = |door: &str, texts: Vec<String>| {
+        assert!(!texts.is_empty(), "{door} returned no text");
+        for text in texts {
+            assert!(!text.contains(MARK), "{door} served a badge: {text}");
+            assert!(
+                text.contains("pet:brian"),
+                "{door} missed the current handle: {text}"
+            );
+        }
+    };
+    check(
+        "recall",
+        reads
+            .recall(&things[0])
+            .await
+            .expect("recall")
+            .into_iter()
+            .flat_map(|fact| std::iter::once(fact.content).chain(fact.details))
+            .collect(),
+    );
+    check(
+        "claim_history",
+        reads
+            .claim_history(&source)
+            .await
+            .expect("chain")
+            .into_iter()
+            .flat_map(|write| std::iter::once(write.content).chain(write.details))
+            .collect(),
+    );
+    check(
+        "claim_histories",
+        reads
+            .claim_histories(&things[0])
+            .await
+            .expect("chains")
+            .into_values()
+            .flatten()
+            .flat_map(|write| std::iter::once(write.content).chain(write.details))
+            .collect(),
+    );
+    check(
+        "history",
+        reads
+            .history(&things[0], "selector")
+            .await
+            .expect("history")
+            .into_iter()
+            .filter_map(|write| write.note)
+            .collect(),
+    );
+    check(
+        "key_trails",
+        reads
+            .key_trails(&things[0])
+            .await
+            .expect("trails")
+            .history
+            .into_values()
+            .flatten()
+            .filter_map(|write| write.note)
+            .collect(),
+    );
+    check(
+        "backing",
+        reads
+            .backing(&things[0])
+            .await
+            .expect("backing")
+            .into_values()
+            .filter_map(|held| held.note)
+            .collect(),
+    );
+    check(
+        "fields",
+        vec![reads.fields(&things[0]).await.expect("fields")["selector"].clone()],
+    );
+    check(
+        "scan_entity",
+        vec![
+            reads
+                .scan_entity(&things[1])
+                .await
+                .expect("scan")
+                .expect("document")
+                .prose,
+        ],
+    );
+    check(
+        "scan",
+        reads
+            .scan()
+            .await
+            .expect("corpus")
+            .into_iter()
+            .map(|doc| doc.prose)
+            .filter(|prose| !prose.is_empty())
+            .collect(),
+    );
+    check(
+        "entity_history",
+        reads
+            .entity_history(&things[1])
+            .await
+            .expect("versions")
+            .into_iter()
+            .filter_map(|version| version.snapshot.map(|snapshot| snapshot.prose))
+            .filter(|prose| !prose.is_empty())
+            .collect(),
+    );
+    check(
+        "built_on",
+        reads
+            .built_on(&source)
+            .await
+            .expect("derived")
+            .into_iter()
+            .map(|fact| fact.content)
+            .collect(),
+    );
+    check(
+        "referring_to",
+        reads
+            .referring_to(&now)
+            .await
+            .expect("referring")
+            .into_iter()
+            .map(|fact| fact.content)
+            .collect(),
+    );
+    let listed = reads.list_entities(None).await.expect("listing");
+    let reasons: Vec<&str> = listed
+        .iter()
+        .filter_map(|entity| entity.archived.as_ref())
+        .map(|archived| archived.reason.as_str())
+        .collect();
+    assert_eq!(reasons.len(), 1, "the archived thing is listed: {listed:?}");
+    assert!(
+        reasons.iter().all(|reason| !reason.contains(MARK)),
+        "the reason an archive recorded served a badge: {reasons:?}"
+    );
+}
