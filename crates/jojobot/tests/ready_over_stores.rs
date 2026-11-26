@@ -13,11 +13,12 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database, start_unhurried};
 use jojobot_domain::memory::readiness::{Blocker, Why};
 use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::memory::{EntityId, Guarded, Memory, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, Guarded, NewEntity, NewFact};
+use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_mcp::memory::ready::{Asked, Verdict, verdicts_of};
 
 /// A piece of work holding these fields, all of them setting the thing.
-async fn work(memory: &dyn Memory, handle: &str, held: &[(&str, &str)]) {
+async fn work(memory: &Writes, handle: &str, held: &[(&str, &str)]) {
     let id = EntityId(handle.to_string());
     let added = memory
         .add_entity(NewEntity::new(id.clone(), handle.to_string(), "user-named"))
@@ -33,7 +34,7 @@ async fn work(memory: &dyn Memory, handle: &str, held: &[(&str, &str)]) {
 }
 
 /// The verdict on one piece of work, read the way a recall reads it.
-async fn verdict(memory: &dyn Memory, handle: &str) -> Verdict {
+async fn verdict(memory: &Reads, handle: &str) -> Verdict {
     let id = EntityId(handle.to_string());
     let fields = memory.fields(&id).await.expect("the fields read");
     let entities = memory.list_entities(None).await.expect("the things list");
@@ -43,7 +44,7 @@ async fn verdict(memory: &dyn Memory, handle: &str) -> Verdict {
         fields: &fields,
         archived: entity.archived.is_some(),
     }];
-    verdicts_of(&jojobot_domain::memory::testing::reads_of(memory), &asked)
+    verdicts_of(memory, &asked)
         .await
         .expect("the verdict")
         .remove(0)
@@ -57,7 +58,7 @@ fn unfinished(handle: &str) -> Blocker {
 }
 
 /// The case, over any store.
-async fn readiness_is_read_from_the_store(memory: &dyn Memory) {
+async fn readiness_is_read_from_the_store(memory: &Writes, reads: &Reads) {
     work(memory, "work:sigma", &[("status", "done")]).await;
     work(memory, "work:tau", &[("status", "done")]).await;
     work(memory, "work:loop-check-in", &[("status", "now")]).await;
@@ -77,9 +78,9 @@ async fn readiness_is_read_from_the_store(memory: &dyn Memory) {
     )
     .await;
 
-    let phi = verdict(memory, "work:phi").await;
+    let phi = verdict(reads, "work:phi").await;
     assert!(phi.ready && phi.blockers.is_empty(), "{:?}", phi.blockers);
-    let mix = verdict(memory, "work:first-mix").await;
+    let mix = verdict(reads, "work:first-mix").await;
     assert!(!mix.ready, "an unfinished dependency blocks");
     assert_eq!(mix.blockers, [unfinished("work:loop-check-in")]);
 
@@ -91,7 +92,7 @@ async fn readiness_is_read_from_the_store(memory: &dyn Memory) {
         )
         .await
         .expect("it archives");
-    let phi = verdict(memory, "work:phi").await;
+    let phi = verdict(reads, "work:phi").await;
     assert!(!phi.ready, "an archived dependency blocks");
     assert_eq!(
         phi.blockers,
@@ -104,7 +105,9 @@ async fn readiness_is_read_from_the_store(memory: &dyn Memory) {
 
 #[tokio::test]
 async fn over_the_fake_readiness_is_read_from_the_store() {
-    readiness_is_read_from_the_store(&InMemoryMemory::booted()).await;
+    let memory = std::sync::Arc::new(InMemoryMemory::booted());
+    let reads = jojobot_domain::memory::testing::reads_of(memory.as_ref());
+    readiness_is_read_from_the_store(&Writes::over(memory), &reads).await;
 }
 
 /// A real store of this case's own, migrated and seeded with the kinds.
@@ -128,7 +131,10 @@ async fn over_the_real_store_readiness_is_read_from_the_store() {
     let writer = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
-    readiness_is_read_from_the_store(&writer).await;
+    let rail = writer.writer();
+    let writes = Writes::over_log(rail.write_port(), jojobot_domain::clock::Clock::Real)
+        .serialised_by(rail.serial());
+    readiness_is_read_from_the_store(&writes, &writer.reads()).await;
     store.stop().await;
     let _ = std::fs::remove_dir_all(dir);
 }
