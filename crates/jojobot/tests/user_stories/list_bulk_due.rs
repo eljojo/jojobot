@@ -62,7 +62,7 @@ fn ending(list: &str, id: &str) -> Value {
 /// The pair is the same batch on another list with nothing failing.
 #[tokio::test]
 async fn a_batch_whose_ending_step_fails_names_every_item_landed_and_a_resend_finishes_it() {
-    let story = Story::begin("bot:gamma").await;
+    let story = Story::begin_over_the_fake("bot:gamma").await;
     // Reads the list's due moment again after the failed ending step, unchanged since the last read.
     let s = story.session().await.asking_whole();
     a_list_on_the_trip(
@@ -148,7 +148,7 @@ async fn a_batch_whose_ending_step_fails_names_every_item_landed_and_a_resend_fi
 /// A failed capture group leaves every chore and the due moment unchanged; retry lands all.
 #[tokio::test]
 async fn sealed_batch_story_a_failed_ending_group_keeps_the_list_owed_until_retry() {
-    let story = Story::begin("bot:gamma").await;
+    let story = Story::begin_over_the_fake("bot:gamma").await;
     let s = story.session().await.asking_whole();
     a_list_on_the_trip(
         &s,
