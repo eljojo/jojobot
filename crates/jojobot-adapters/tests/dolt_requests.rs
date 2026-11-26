@@ -17,9 +17,40 @@ use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact, Provenance};
 use jojobot_domain::request::{Request, RequestId, Requests, Scope, armed, digest_of, within};
 
-async fn thing(memory: &dyn Memory, handle: &str, name: &str) -> EntityId {
+/// **The log path over the case's own Dolt writer**: the verbs of `Writes` commit through the
+/// writer's seam in its queue, and `Reads` answer from the State the seam holds.
+#[derive(Clone)]
+struct Store {
+    folded: Arc<Folded>,
+    writes: jojobot_domain::log::claims::Writes,
+    reads: jojobot_domain::log::claims::Reads,
+}
+
+impl Store {
+    fn of(folded: impl Into<Arc<Folded>>) -> Store {
+        Store::at(folded, jojobot_domain::clock::Clock::Real)
+    }
+
+    fn at(folded: impl Into<Arc<Folded>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<Folded> = folded.into();
+        let writer = folded.writer();
+        Store {
+            writes: jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+                .serialised_by(writer.serial()),
+            reads: folded.reads(),
+            folded,
+        }
+    }
+
+    fn writer(&self) -> jojobot_adapters::writer::Writer {
+        self.folded.writer()
+    }
+}
+
+async fn thing(memory: &Store, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
     memory
+        .writes
         .add_entity(NewEntity::new(id.clone(), name, "fixture"))
         .await
         .expect("add")
@@ -45,9 +76,9 @@ fn claim_about(subject: &EntityId, what: &str) -> NewFact {
 
 /// One capture the way the verb makes it: inside the dispatch's scope, and
 /// armed. Returns whether the write stored and whether the id was spent.
-async fn captured(memory: &dyn Memory, request: Request, fact: NewFact) -> (bool, bool) {
+async fn captured(memory: &Store, request: Request, fact: NewFact) -> (bool, bool) {
     let scope = Scope::new(request);
-    let stored = within(Arc::clone(&scope), armed(memory.capture(fact)))
+    let stored = within(Arc::clone(&scope), armed(memory.writes.capture(fact)))
         .await
         .is_ok();
     (stored, scope.was_spent())
@@ -77,9 +108,11 @@ async fn a_capture_spends_its_id_with_the_claim_and_a_second_one_stores_nothing(
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
 
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
@@ -91,7 +124,11 @@ async fn a_capture_spends_its_id_with_the_claim_and_a_second_one_stores_nothing(
     let first_scope = Scope::new(first.clone());
     let stored = within(
         Arc::clone(&first_scope),
-        armed(memory.capture(claim_about(&milhouse, "wears glasses"))),
+        armed(
+            memory
+                .writes
+                .capture(claim_about(&milhouse, "wears glasses")),
+        ),
     )
     .await
     .is_ok();
@@ -100,7 +137,10 @@ async fn a_capture_spends_its_id_with_the_claim_and_a_second_one_stores_nothing(
         (true, true),
         "the first call stores the claim and spends the id"
     );
-    assert_eq!(memory.recall(&milhouse).await.expect("recall").len(), 1);
+    assert_eq!(
+        memory.reads.recall(&milhouse).await.expect("recall").len(),
+        1
+    );
     let held = ledger
         .lookup(&first.bot, &first.id)
         .await
@@ -140,7 +180,7 @@ async fn a_capture_spends_its_id_with_the_claim_and_a_second_one_stores_nothing(
         "a spent id stores nothing"
     );
     assert_eq!(
-        memory.recall(&milhouse).await.expect("recall").len(),
+        memory.reads.recall(&milhouse).await.expect("recall").len(),
         1,
         "the second claim was rolled back with its row"
     );
@@ -156,11 +196,15 @@ async fn a_capture_spends_its_id_with_the_claim_and_a_second_one_stores_nothing(
         .await,
         (true, true)
     );
-    assert_eq!(memory.recall(&milhouse).await.expect("recall").len(), 2);
+    assert_eq!(
+        memory.reads.recall(&milhouse).await.expect("recall").len(),
+        2
+    );
     assert_eq!(rows(&pool).await, 2);
 
     // ── a capture outside a scope spends nothing ────────────────────────────
     memory
+        .writes
         .capture(claim_about(&milhouse, "owns a radio"))
         .await
         .expect("capture");
@@ -200,9 +244,11 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let mail = FoldedMailboxes::new(Arc::new(
         DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner)).with_writer(memory.writer()),
     ))
@@ -244,14 +290,16 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
     covered!(
         "capture",
         "k-capture",
-        memory.capture(claim_about(&me, "writes the code")),
-        memory.capture(claim_about(&me, "reads the code"))
+        memory.writes.capture(claim_about(&me, "writes the code")),
+        memory.writes.capture(claim_about(&me, "reads the code"))
     );
     covered!(
         "add_entity",
         "k-add",
-        memory.add_entity(NewEntity::new(homer.clone(), "Homer", "fixture")),
-        memory.add_entity(NewEntity::new(
+        memory
+            .writes
+            .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture")),
+        memory.writes.add_entity(NewEntity::new(
             EntityId("person:bart".into()),
             "Bart",
             "fixture"
@@ -260,11 +308,11 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
     covered!(
         "add_entity",
         "k-add-first",
-        memory.add_entity_with_first_claim(
+        memory.writes.add_entity_with_first_claim(
             NewEntity::new(marge.clone(), "Lisa", "fixture"),
             claim_about(&marge, "keeps the house")
         ),
-        memory.add_entity_with_first_claim(
+        memory.writes.add_entity_with_first_claim(
             NewEntity::new(apu.clone(), "Apu", "fixture"),
             claim_about(&apu, "runs the store")
         )
@@ -272,14 +320,14 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
     covered!(
         "update_entity",
         "k-update",
-        memory.update_entity(
+        memory.writes.update_entity(
             &homer,
             EntityPatch {
                 name: Some("Homer J".into()),
                 ..Default::default()
             }
         ),
-        memory.update_entity(
+        memory.writes.update_entity(
             &homer,
             EntityPatch {
                 name: Some("Homer Jay".into()),
@@ -290,7 +338,7 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
     covered!(
         "update_entity",
         "k-update-claim",
-        memory.update_entity_with_claim(
+        memory.writes.update_entity_with_claim(
             &homer,
             EntityPatch {
                 name: Some("Homer".into()),
@@ -298,7 +346,7 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
             },
             claim_about(&homer, "works at the plant")
         ),
-        memory.update_entity_with_claim(
+        memory.writes.update_entity_with_claim(
             &homer,
             EntityPatch::default(),
             claim_about(&homer, "eats donuts")
@@ -307,6 +355,7 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
     // An inference is rewritten in place by any session; testimony only by the one
     // that wrote it.
     let address = memory
+        .writes
         .capture(NewFact::about(homer.clone(), "likes beer", day))
         .await
         .expect("capture")
@@ -316,7 +365,7 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
     covered!(
         "update_fact",
         "k-fact",
-        memory.update_fact(
+        memory.writes.update_fact(
             &address,
             FactPatch {
                 content: Some("works at the nuclear plant".into()),
@@ -325,7 +374,7 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
             },
             &me
         ),
-        memory.update_fact(
+        memory.writes.update_fact(
             &address,
             FactPatch {
                 content: Some("works elsewhere".into()),
@@ -338,17 +387,17 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
     covered!(
         "set_charter",
         "k-prose",
-        memory.set_prose(&homer, "A page.", None),
-        memory.set_prose(&homer, "Another page.", None)
+        memory.writes.set_prose(&homer, "A page.", None),
+        memory.writes.set_prose(&homer, "Another page.", None)
     );
     covered!(
         "declare_type",
         "k-type",
-        memory.declare_type(
+        memory.writes.declare_type(
             DeclaredType::new("snacking", vec![Field::new("donuts", ValueType::Number)]),
             None
         ),
-        memory.declare_type(
+        memory.writes.declare_type(
             DeclaredType::new("snacking", vec![Field::new("buns", ValueType::Number)]),
             None
         )
@@ -356,8 +405,8 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
     covered!(
         "archive_entity",
         "k-archive",
-        memory.archive_entity(&marge, "filed twice", None),
-        memory.archive_entity(&homer, "filed twice", None)
+        memory.writes.archive_entity(&marge, "filed twice", None),
+        memory.writes.archive_entity(&homer, "filed twice", None)
     );
     // **The call under a spent id is made on a target the write would accept**, so
     // that the ledger is what refuses it: a second restore of the same thing, a
@@ -366,16 +415,18 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
     // The targets are made outside a scope, which spends nothing.
     let nelson = thing(&memory, "person:nelson", "Nelson").await;
     memory
+        .writes
         .archive_entity(&nelson, "filed twice", None)
         .await
         .expect("archived");
     covered!(
         "archive_entity",
         "k-restore",
-        memory.restore_entity(&marge, None, None),
-        memory.restore_entity(&nelson, None, None)
+        memory.writes.restore_entity(&marge, None, None),
+        memory.writes.restore_entity(&nelson, None, None)
     );
     let claim = memory
+        .writes
         .capture(claim_about(&marge, "makes pie"))
         .await
         .expect("capture")
@@ -383,6 +434,7 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
         .expect("not blocked")
         .address();
     let other_claim = memory
+        .writes
         .capture(claim_about(&marge, "bakes bread"))
         .await
         .expect("capture")
@@ -392,8 +444,12 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
     covered!(
         "retract",
         "k-retract",
-        memory.retract(&claim, Some("mistaken"), day, &me, None),
-        memory.retract(&other_claim, Some("mistaken"), day, &me, None)
+        memory
+            .writes
+            .retract(&claim, Some("mistaken"), day, &me, None),
+        memory
+            .writes
+            .retract(&other_claim, Some("mistaken"), day, &me, None)
     );
     thing(&memory, "person:krusty", "Krusty").await;
     thing(&memory, "person:ralph", "Ralph").await;
@@ -402,8 +458,12 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
     covered!(
         "merge_entities",
         "k-merge",
-        memory.merge(&krusty, &homer, Some("filed twice"), day, &me, None),
-        memory.merge(&ralph, &homer, Some("filed twice"), day, &me, None)
+        memory
+            .writes
+            .merge(&krusty, &homer, Some("filed twice"), day, &me, None),
+        memory
+            .writes
+            .merge(&ralph, &homer, Some("filed twice"), day, &me, None)
     );
 
     // The mail rail: post, retire, set aside.
@@ -472,9 +532,11 @@ async fn a_spent_id_follows_the_bot_through_a_rename_and_is_not_inherited_by_a_n
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
     let sigma = thing(&memory, "bot:sigma", "Sigma").await;
@@ -493,6 +555,7 @@ async fn a_spent_id_follows_the_bot_through_a_rename_and_is_not_inherited_by_a_n
     // The bot is renamed. The id is found under both handles.
     let renamed = EntityId("bot:omega".into());
     memory
+        .writes
         .rename_entity(
             &sigma,
             &renamed,
@@ -519,6 +582,7 @@ async fn a_spent_id_follows_the_bot_through_a_rename_and_is_not_inherited_by_a_n
     // A new bot takes the freed name. It has spent nothing, so the id is not
     // its own, and the receipt is not handed to it.
     memory
+        .writes
         .update_entity(
             &renamed,
             EntityPatch {
@@ -565,26 +629,32 @@ async fn the_calls_that_lose_a_race_under_one_id_are_told_to_send_it_again() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .folded;
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .folded,
+    );
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
-    let milhouse = thing(memory.as_ref(), "person:milhouse", "Milhouse").await;
-    thing(memory.as_ref(), "bot:sigma", "Sigma").await;
+    let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
+    thing(&memory, "bot:sigma", "Sigma").await;
 
     let mut losers = 0;
     // Several rounds, so a race that went one way by luck would not pass.
     for round in 0..6 {
         let id = format!("loser-{round}");
         let calls = (0..4).map(|n| {
-            let memory = Arc::clone(&memory);
+            let memory = memory.clone();
             let subject = milhouse.clone();
             let id = id.clone();
             tokio::spawn(async move {
                 let scope = Scope::new(request("bot:sigma", &id));
                 let told = within(
                     Arc::clone(&scope),
-                    armed(memory.capture(claim_about(&subject, &format!("said it {round} {n}")))),
+                    armed(
+                        memory
+                            .writes
+                            .capture(claim_about(&subject, &format!("said it {round} {n}"))),
+                    ),
                 )
                 .await;
                 (told, scope.was_spent())
@@ -609,7 +679,7 @@ async fn the_calls_that_lose_a_race_under_one_id_are_told_to_send_it_again() {
             "round {round}: exactly one call spent the id"
         );
         assert_eq!(
-            memory.recall(&milhouse).await.expect("recall").len(),
+            memory.reads.recall(&milhouse).await.expect("recall").len(),
             round + 1,
             "round {round}: exactly one claim was stored"
         );
@@ -667,24 +737,30 @@ async fn a_call_that_loses_at_the_commit_under_one_id_is_told_to_send_it_again()
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .folded;
-    let milhouse = thing(memory.as_ref(), "person:milhouse", "Milhouse").await;
-    thing(memory.as_ref(), "bot:sigma", "Sigma").await;
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .folded,
+    );
+    let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
+    thing(&memory, "bot:sigma", "Sigma").await;
 
     let mut losses_after_a_stop = 0;
     for stop in 0..STOPS {
         let id = format!("commit-{stop}");
         let capture = |who: &'static str| {
-            let memory = Arc::clone(&memory);
+            let memory = memory.clone();
             let subject = milhouse.clone();
             let id = id.clone();
             async move {
                 let scope = Scope::new(request("bot:sigma", &id));
                 let told = within(
                     Arc::clone(&scope),
-                    armed(memory.capture(claim_about(&subject, &format!("said it {who} {stop}")))),
+                    armed(
+                        memory
+                            .writes
+                            .capture(claim_about(&subject, &format!("said it {who} {stop}"))),
+                    ),
                 )
                 .await;
                 (told, scope.was_spent())
@@ -715,7 +791,7 @@ async fn a_call_that_loses_at_the_commit_under_one_id_is_told_to_send_it_again()
         }
         assert_eq!(winners, 1, "stop {stop}: exactly one call spent the id");
         assert_eq!(
-            memory.recall(&milhouse).await.expect("recall").len(),
+            memory.reads.recall(&milhouse).await.expect("recall").len(),
             stop + 1,
             "stop {stop}: exactly one claim was stored"
         );
@@ -749,9 +825,12 @@ async fn an_id_is_a_repeat_only_while_it_is_kept() {
         )
     };
     jojobot_adapters::testing::TestStore::open(&pool).await;
-    let memory = Folded::new(Arc::new(
-        DoltMemory::open(pool.clone()).journaled().on_clock(at(0)),
-    ));
+    let memory = Store::at(
+        Folded::new(Arc::new(
+            DoltMemory::open(pool.clone()).journaled().on_clock(at(0)),
+        )),
+        at(0),
+    );
     let writer = memory.writer();
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
     thing(&memory, "bot:sigma", "Sigma").await;
@@ -795,10 +874,13 @@ async fn an_id_is_a_repeat_only_while_it_is_kept() {
     );
 
     // ── and a different write under the same id writes ──────────────────────
-    let later = Folded::new(Arc::new(
-        DoltMemory::open(pool.clone()).journaled().on_clock(at(4)),
-    ))
-    .with_writer(writer.clone());
+    let later = Store::at(
+        Folded::new(Arc::new(
+            DoltMemory::open(pool.clone()).journaled().on_clock(at(4)),
+        ))
+        .with_writer(writer.clone()),
+        at(4),
+    );
     assert_eq!(
         captured(
             &later,
@@ -809,8 +891,15 @@ async fn an_id_is_a_repeat_only_while_it_is_kept() {
         (true, true),
         "a different write under an id past the window stores and spends it again"
     );
-    later.rebuild().await.expect("the image is published");
-    assert_eq!(later.recall(&milhouse).await.expect("recall").len(), 2);
+    later
+        .folded
+        .rebuild()
+        .await
+        .expect("the image is published");
+    assert_eq!(
+        later.reads.recall(&milhouse).await.expect("recall").len(),
+        2
+    );
 
     // ── the reused id is a generation of its own, and the log says so ───────
     let generations: Vec<u64> = jojobot_adapters::testing::ledger_events(&pool)
@@ -839,9 +928,11 @@ async fn two_ids_that_differ_only_in_case_are_two_ids_in_the_ledger() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
     thing(&memory, "bot:sigma", "Sigma").await;
@@ -902,9 +993,11 @@ async fn a_handle_two_bots_have_worn_belongs_to_the_newer_one_in_the_ledger() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
 
@@ -913,6 +1006,7 @@ async fn a_handle_two_bots_have_worn_belongs_to_the_newer_one_in_the_ledger() {
     thing(&memory, "bot:sigma", "Sigma").await;
     for (from, to) in [("bot:sigma", "bot:older")] {
         memory
+            .writes
             .rename_entity(
                 &EntityId(from.into()),
                 &EntityId(to.into()),
@@ -935,11 +1029,16 @@ async fn a_handle_two_bots_have_worn_belongs_to_the_newer_one_in_the_ledger() {
     let jojobot_domain::memory::Guarded::Blocked {
         attempted,
         candidates,
-    } = memory.add_entity(again.clone()).await.expect("add ok")
+    } = memory
+        .writes
+        .add_entity(again.clone())
+        .await
+        .expect("add ok")
     else {
         panic!("the freed name was expected to meet the screen");
     };
     memory
+        .writes
         .add_entity(NewEntity {
             override_token: Some(jojobot_domain::memory::guard::override_token(
                 &attempted,
@@ -953,6 +1052,7 @@ async fn a_handle_two_bots_have_worn_belongs_to_the_newer_one_in_the_ledger() {
         .written()
         .expect("the freed name can be taken");
     memory
+        .writes
         .rename_entity(
             &EntityId("bot:sigma".into()),
             &EntityId("bot:newer".into()),
@@ -1002,9 +1102,11 @@ async fn a_claim_that_fails_before_it_inserts_leaves_the_request_for_the_next_co
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
     thing(&memory, "bot:sigma", "Sigma").await;
 
@@ -1017,7 +1119,11 @@ async fn a_claim_that_fails_before_it_inserts_leaves_the_request_for_the_next_co
         .expect("the table moves");
     let failed = within(
         Arc::clone(&scope),
-        armed(memory.capture(claim_about(&milhouse, "wears glasses"))),
+        armed(
+            memory
+                .writes
+                .capture(claim_about(&milhouse, "wears glasses")),
+        ),
     )
     .await;
     assert!(failed.is_err(), "the commit cannot reach the ledger");
@@ -1029,13 +1135,22 @@ async fn a_claim_that_fails_before_it_inserts_leaves_the_request_for_the_next_co
         .expect("the table comes back");
     assert_eq!(rows(&pool).await, 0, "the refused write left no event");
     assert!(
-        memory.recall(&milhouse).await.expect("recall").is_empty(),
+        memory
+            .reads
+            .recall(&milhouse)
+            .await
+            .expect("recall")
+            .is_empty(),
         "and no claim"
     );
     // The same call, committing again: it can take the request, and spends it.
     within(
         Arc::clone(&scope),
-        armed(memory.capture(claim_about(&milhouse, "wears glasses"))),
+        armed(
+            memory
+                .writes
+                .capture(claim_about(&milhouse, "wears glasses")),
+        ),
     )
     .await
     .expect("the second commit lands");
@@ -1056,9 +1171,11 @@ async fn two_merges_under_one_id_leave_one_event() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let survivor = thing(&memory, "person:lisa", "Lisa").await;
     let first = thing(&memory, "person:nelson", "Nelson").await;
     let second = thing(&memory, "person:milhouse", "Milhouse").await;
@@ -1069,7 +1186,11 @@ async fn two_merges_under_one_id_leave_one_event() {
         let scope = Scope::new(request_on("merge_entities", "merge-1"));
         let landed = within(
             Arc::clone(&scope),
-            armed(memory.merge(folded, &survivor, None, date(2026, 9, 1), &caller, None)),
+            armed(
+                memory
+                    .writes
+                    .merge(folded, &survivor, None, date(2026, 9, 1), &caller, None),
+            ),
         )
         .await
         .is_ok();
@@ -1077,12 +1198,13 @@ async fn two_merges_under_one_id_leave_one_event() {
     }
     assert_eq!(outcomes, [(true, true), (false, false)], "{outcomes:?}");
     let events = memory
+        .folded
         .merge_events(Some(&survivor))
         .await
         .expect("the events read");
     assert_eq!(events.len(), 1, "one event: {events:?}");
     assert_eq!(events[0].folded, first);
-    let rows = memory.list_entities(None).await.expect("lists");
+    let rows = memory.reads.list_entities(None).await.expect("lists");
     assert!(
         rows.iter()
             .any(|e| e.id == second && e.merged_into.is_none()),
@@ -1095,7 +1217,7 @@ async fn two_merges_under_one_id_leave_one_event() {
 /// One capture as one named part of a verb, in the dispatch's scope. Returns
 /// whether the store stored it and whether the scope holds the part afterwards.
 async fn captured_as_part(
-    memory: &dyn Memory,
+    memory: &Store,
     scope: &Arc<Scope>,
     part: &str,
     note: Option<&str>,
@@ -1103,7 +1225,11 @@ async fn captured_as_part(
 ) -> (bool, bool) {
     let stored = within(
         Arc::clone(scope),
-        jojobot_domain::request::armed_part(part, note.map(str::to_string), memory.capture(fact)),
+        jojobot_domain::request::armed_part(
+            part,
+            note.map(str::to_string),
+            memory.writes.capture(fact),
+        ),
     )
     .await
     .is_ok();
@@ -1125,9 +1251,11 @@ async fn each_part_is_stored_with_its_own_row_and_the_id_is_spent_when_the_verb_
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
 
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
@@ -1204,7 +1332,7 @@ async fn each_part_is_stored_with_its_own_row_and_the_id_is_spent_when_the_verb_
         "a part with a row stores nothing"
     );
     assert_eq!(
-        memory.recall(&milhouse).await.expect("recall").len(),
+        memory.reads.recall(&milhouse).await.expect("recall").len(),
         2,
         "the repeated part was rolled back with its row"
     );
@@ -1289,9 +1417,11 @@ async fn the_note_of_a_charter_change_is_a_part_of_its_own_in_the_real_store() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let sessions = FoldedSessions::new(
         Arc::new(DoltSessions::open(pool.clone()).with_writer(memory.writer())),
         jojobot_domain::session::history::WriteStamp::new(),
@@ -1310,7 +1440,7 @@ async fn the_note_of_a_charter_change_is_a_part_of_its_own_in_the_real_store() {
         jojobot_domain::request::armed_part(
             "charter",
             None,
-            memory.set_prose(&gamma, "Holds the plan.", None),
+            memory.writes.set_prose(&gamma, "Holds the plan.", None),
         ),
     )
     .await
@@ -1387,13 +1517,16 @@ async fn a_restore_as_a_part_keeps_what_it_cleared_for_the_claim_that_records_it
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
     thing(&memory, "bot:sigma", "Sigma").await;
     memory
+        .writes
         .archive_entity(&milhouse, "listed \"twice\"", None)
         .await
         .expect("archived");
@@ -1405,7 +1538,7 @@ async fn a_restore_as_a_part_keeps_what_it_cleared_for_the_claim_that_records_it
         jojobot_domain::request::armed_part(
             "restore",
             None,
-            memory.restore_entity(&milhouse, None, None),
+            memory.writes.restore_entity(&milhouse, None, None),
         ),
     )
     .await
@@ -1426,9 +1559,11 @@ async fn a_rename_and_the_move_of_its_box_are_two_parts_in_the_real_store() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let mail = FoldedMailboxes::new(Arc::new(
         DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner)).with_writer(memory.writer()),
     ))
@@ -1448,7 +1583,7 @@ async fn a_rename_and_the_move_of_its_box_are_two_parts_in_the_real_store() {
         jojobot_domain::request::armed_part(
             "rename",
             None,
-            memory.rename_entity(
+            memory.writes.rename_entity(
                 &delta,
                 &epsilon,
                 None,
@@ -1489,9 +1624,11 @@ async fn a_bot_and_its_box_are_two_parts_and_a_box_another_call_opened_is_not_op
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let mail = FoldedMailboxes::new(Arc::new(
         DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner)).with_writer(memory.writer()),
     ))
@@ -1507,7 +1644,9 @@ async fn a_bot_and_its_box_are_two_parts_and_a_box_another_call_opened_is_not_op
         jojobot_domain::request::armed_part(
             "entity",
             None,
-            memory.add_entity(NewEntity::new(delta.clone(), "Delta", "fixture")),
+            memory
+                .writes
+                .add_entity(NewEntity::new(delta.clone(), "Delta", "fixture")),
         ),
     )
     .await
@@ -1559,9 +1698,11 @@ async fn the_mail_a_post_took_for_its_sender_is_kept_with_the_part_that_took_it(
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let mail = FoldedMailboxes::new(Arc::new(
         DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner)).with_writer(memory.writer()),
     ))
@@ -1624,9 +1765,11 @@ async fn the_entry_of_a_beat_and_the_focus_it_moves_are_two_parts_in_the_real_st
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let sessions = FoldedSessions::new(
         Arc::new(DoltSessions::open(pool.clone()).with_writer(memory.writer())),
         jojobot_domain::session::history::WriteStamp::new(),
@@ -1726,7 +1869,9 @@ async fn an_unknown_kind_of_the_ledgers_own_family_stops_the_first_write() {
         .expect("legacy entity rows");
     }
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let memory = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
+    let memory = Store::of(Folded::new(Arc::new(
+        DoltMemory::open(pool.clone()).journaled(),
+    )));
     let _ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     let planted = jojobot_adapters::testing::plant_unknown_ledger_member(&pool, "future").await;
 
@@ -1767,7 +1912,9 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let rails = |pool: &sqlx::MySqlPool| {
-        let memory = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
+        let memory = Store::of(Folded::new(Arc::new(
+            DoltMemory::open(pool.clone()).journaled(),
+        )));
         let mail = FoldedMailboxes::new(Arc::new(
             DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner)).with_writer(memory.writer()),
         ))
@@ -1824,7 +1971,9 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
         let (landed, spent) = spending(
             "capture",
             "r-memory",
-            memory.capture(claim_about(&milhouse, "wears glasses")),
+            memory
+                .writes
+                .capture(claim_about(&milhouse, "wears glasses")),
         )
         .await;
         landed.expect("the capture lands");
@@ -1891,16 +2040,16 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
     assert_eq!(parts[0].part, "entry");
 
     // The resend of each write is refused and stores nothing.
-    let facts_before = memory.recall(&milhouse).await.expect("recall").len();
+    let facts_before = memory.reads.recall(&milhouse).await.expect("recall").len();
     let (refused, spent) = spending(
         "capture",
         "r-memory",
-        memory.capture(claim_about(&milhouse, "wears a hat")),
+        memory.writes.capture(claim_about(&milhouse, "wears a hat")),
     )
     .await;
     assert!(refused.is_err() && !spent, "the memory resend is refused");
     assert_eq!(
-        memory.recall(&milhouse).await.expect("recall").len(),
+        memory.reads.recall(&milhouse).await.expect("recall").len(),
         facts_before
     );
     let (refused, spent) =
