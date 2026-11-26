@@ -201,7 +201,7 @@ fn indexed(hits: Vec<Hit>) -> Jojobot {
 fn indexed_on(hits: Vec<Hit>, home: EntityId) -> Jojobot {
     use jojobot_adapters::search::{FullTextIndex, Retrieval};
     use jojobot_domain::memory::{Boot, search::DocScan};
-    let memory = Arc::new(InMemoryMemory::booted());
+    let world = Served::plain();
     let entity = Entity {
         folded_names: Vec::new(),
         kind: home.kind().expect("fixture entity kind"),
@@ -241,7 +241,7 @@ fn indexed_on(hits: Vec<Hit>, home: EntityId) -> Jojobot {
         )
         .expect("index fixture");
     Jojobot::new(
-        crate::MemoryPorts::over(memory),
+        world.ports(),
         Arc::new(Retrieval::new(index, Vec::new())),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
