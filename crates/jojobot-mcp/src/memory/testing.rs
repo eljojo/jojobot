@@ -440,16 +440,6 @@ pub(crate) enum Down {
     /// not spend a read on the zone it has no use for. A failure would not do,
     /// because the zone read swallows one and answers as if no zone were set.
     InstanceRecord,
-    /// **A thing's fields cannot be read**: the read of the fields of any
-    /// `thing:` handle fails with a store error, and every other read answers.
-    ThingFields,
-    /// **A piece of work's fields cannot be read**: the read of the fields of any
-    /// `work:` handle fails with a store error, and every other read answers. The
-    /// read a list makes of the work its entries link.
-    WorkFields,
-    /// **An app's event cannot be recorded**: the write fails with a store error
-    /// and every read answers.
-    AppEvent,
     /// **The type roster reads until a declaration lands, and not after it**: the
     /// flag is set by the write, and every read of the roster once it is set fails
     /// with a store error. The stand-in for a read that fails right after a write.

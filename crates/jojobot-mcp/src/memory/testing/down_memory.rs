@@ -17,12 +17,6 @@ impl DownMemory {
         if matches!(self.0, Down::InstanceRecord) && entity.as_str() == "topic:instance" {
             panic!("the instance's record was read by a call that needed no zone");
         }
-        if matches!(self.0, Down::ThingFields) && entity.as_str().starts_with("thing:") {
-            return Err(MemoryError::Store("a thing's fields cannot be read".into()));
-        }
-        if matches!(self.0, Down::WorkFields) && entity.as_str().starts_with("work:") {
-            return Err(MemoryError::Store("a work's fields cannot be read".into()));
-        }
         if matches!(self.0, Down::FieldsOf(handle) if handle == entity.as_str()) {
             return Err(MemoryError::Store(format!(
                 "the fields of {entity} cannot be read"
@@ -34,25 +28,11 @@ impl DownMemory {
 
 #[jojobot_domain::forward(jojobot_domain::forward_memory, via = 1)]
 impl Memory for DownMemory {
-    async fn record_app_event(
-        &self,
-        event: jojobot_domain::app::AppEvent,
-    ) -> Result<jojobot_domain::app::AppOutcome, MemoryError> {
-        match self.0 {
-            Down::AppEvent => Err(MemoryError::Store(
-                "an app's event cannot be recorded".into(),
-            )),
-            _ => self.1.record_app_event(event).await,
-        }
-    }
     async fn list_entities(&self, kind: Option<EntityKind>) -> Result<Vec<Entity>, MemoryError> {
         match self.0 {
             Down::Recall
             | Down::RecallNeverLoaded
             | Down::InstanceRecord
-            | Down::ThingFields
-            | Down::WorkFields
-            | Down::AppEvent
             | Down::TypeRosterAfterDeclare(_)
             | Down::FieldsOf(_)
             | Down::WritesAfter(..)
@@ -102,9 +82,6 @@ impl Memory for DownMemory {
             Down::Recall
             | Down::RecallNeverLoaded
             | Down::InstanceRecord
-            | Down::ThingFields
-            | Down::WorkFields
-            | Down::AppEvent
             | Down::TypeRosterAfterDeclare(_)
             | Down::FieldsOf(_)
             | Down::WritesAfter(..)
@@ -142,9 +119,6 @@ impl Memory for DownMemory {
             | Down::RoleReleaseOnly(_)
             | Down::Nothing
             | Down::BuiltOn
-            | Down::ThingFields
-            | Down::WorkFields
-            | Down::AppEvent
             | Down::TypeRosterAfterDeclare(_) => self.1.capture(fact).await,
         }
     }
@@ -163,9 +137,6 @@ impl Memory for DownMemory {
             | Down::RoleReleaseOnly(_)
             | Down::Nothing
             | Down::BuiltOn
-            | Down::ThingFields
-            | Down::WorkFields
-            | Down::AppEvent
             | Down::TypeRosterAfterDeclare(_) => self.1.recall(subject).await,
         }
     }
@@ -223,9 +194,6 @@ impl Memory for DownMemory {
             | Down::RoleReleaseOnly(_)
             | Down::Nothing
             | Down::BuiltOn
-            | Down::ThingFields
-            | Down::WorkFields
-            | Down::AppEvent
             | Down::TypeRosterAfterDeclare(_) => self.1.update_fact(address, patch, caller).await,
         }
     }
