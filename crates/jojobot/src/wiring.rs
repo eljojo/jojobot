@@ -53,6 +53,7 @@ use jojobot_adapters::fold::{Folded, SharedFold};
 use jojobot_adapters::follower::Follower;
 use jojobot_adapters::owners::MemoryOwners;
 use jojobot_adapters::search::{IndexedMailboxes, IndexedMemory, IndexedSessions, Retrieval};
+use jojobot_adapters::served_state::ServedState;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::mailbox::mention as mailbox_mention;
 use jojobot_domain::mailbox::{Mailboxes, OwnerIndex};
@@ -192,13 +193,13 @@ pub async fn assemble_memory(
 }
 
 /// **The search index over the claims State alone**: it reads every document through the
-/// fold's reads, behind the gate and the lease gate the fold holds, and takes what a write
+/// served state's reads, behind the gate and the lease gate it holds, and takes what a write
 /// touched from the writer's publication. It names no memory port. The served boot builds
 /// its index here; [`assemble_memory`] keeps the stack of the memory port for the cases that
 /// still write through it.
-pub fn assemble_index(folded: &Folded) -> anyhow::Result<Arc<IndexedMemory>> {
+pub fn assemble_index(served: &ServedState) -> anyhow::Result<Arc<IndexedMemory>> {
     Ok(Arc::new(
-        IndexedMemory::over_reads(folded.reads(), folded.writer())
+        IndexedMemory::over_reads(served.reads(), served.writer())
             .context("opening the search index")?,
     ))
 }
@@ -393,6 +394,31 @@ pub async fn fill_memory(folded: &Folded, indexed: &IndexedMemory) {
 }
 
 /// **The fold's fill**: the read of the kinds the store declares.
+/// **The served boot's fill**: the renewals the heartbeat home holds are laid over the State,
+/// then the State is marked filled.
+async fn fill_served(served: &ServedState) {
+    let filling = std::time::Instant::now();
+    // **The renewals the heartbeat home holds are laid over the State first**: a renewal is
+    // no event, and a fill reads nothing from the store.
+    if let Err(e) = served.load_leases().await {
+        tracing::warn!(
+            error = %e,
+            "the heartbeat home could not be read, so a read of a role fails until a read of \
+             one retries the load or a write through this process fills the State again"
+        );
+    }
+    match served.rebuild().await {
+        Ok(()) => tracing::info!(
+            elapsed_ms = filling.elapsed().as_millis() as u64,
+            "fold: the claims State answers every memory read"
+        ),
+        Err(e) => tracing::warn!(
+            error = %e,
+            "the claims State could not be filled; reads wait for a write through this process"
+        ),
+    }
+}
+
 async fn fill_fold(folded: &Folded) {
     let filling = std::time::Instant::now();
     // **The renewals the heartbeat home holds are laid over the State first**: a renewal is
@@ -688,7 +714,7 @@ pub async fn boot_store_observed(
     // declared: the first read of a stored row and the reconcile below are both given this
     // answer, and nothing writes the table.
     let held_kinds = jojobot_adapters::dolt::memory::kind_table_rows(store.pool()).await;
-    let resolved = open_provisioned(bare_memory.clone(), supplied.clone(), &held_kinds).await?;
+    open_provisioned(bare_memory.clone(), supplied.clone(), &held_kinds).await?;
 
     // **Wrapped in the decorators the story harness shares too** — see this
     // module's own doc for why this is two stages rather than one. The search
@@ -697,9 +723,12 @@ pub async fn boot_store_observed(
     // scan is not fatal: the store is the truth, and refusing to start
     // because a projection couldn't be built is worse than a thin `search`.
     // It says so loudly instead.
-    let folded = Arc::new(Folded::new(observation.memory(resolved)));
-    let indexed = assemble_index(&folded)?;
-    folded.writer().set_boot_migrations(&applied);
+    let served = ServedState::new(
+        jojobot_adapters::writer::Writer::default(),
+        Arc::new(bare_memory.clone()),
+    );
+    let indexed = assemble_index(&served)?;
+    served.writer().set_boot_migrations(&applied);
     // **The ledgers open before anything fills, when the import is done**: the State
     // answers nothing until they are open, and a fill that ran first would read the
     // store thing by thing for every document of the index. A store whose import is
@@ -707,7 +736,7 @@ pub async fn boot_store_observed(
     if import_done {
         Box::pin(timed(
             "open-ledgers",
-            folded.writer().open_ledgers(store.pool()),
+            served.writer().open_ledgers(store.pool()),
         ))
         .await
         .map_err(|why| {
@@ -718,18 +747,18 @@ pub async fn boot_store_observed(
     }
     // **A store whose import is owed fills the index after the import**, below.
     if import_done {
-        fill_memory(&folded, &indexed).await;
+        fill_served(&served).await;
+        fill_search(&indexed).await;
     } else {
-        fill_fold(&folded).await;
+        fill_served(&served).await;
     }
     // **A boot write is bare only on a fresh store.** Once the log holds its first
     // claims event the State exists, so the passes below write through a journaled
     // store and every row they write has an event. A fresh store has no State until
     // its log begins, so a refresh reads the store until then.
     // `import_done` was answered before the store passes above.
-    match import_done {
-        true => bare_memory.start_journaling(),
-        false => folded.before_the_import(true),
+    if import_done {
+        bare_memory.start_journaling();
     }
 
     // **The ports mail and sessions are served from.** Rows in the SQL store,
@@ -739,21 +768,21 @@ pub async fn boot_store_observed(
     // created FOR somebody, the entity world is somewhere else now, and "does
     // this handle resolve" is the whole of what crosses. It reads through the
     // projection so a bot created this session is an owner this session.
-    let owners: Arc<dyn OwnerIndex> = Arc::new(MemoryOwners::new(folded.reads()));
+    let owners: Arc<dyn OwnerIndex> = Arc::new(MemoryOwners::new(served.reads()));
     let bare_mail_store = match pushing {
         true => DoltMailboxes::open(store.pool().clone(), owners)
             .pushing()
             .on_clock(clock),
         false => DoltMailboxes::open(store.pool().clone(), owners).on_clock(clock),
     };
-    let bare_mail_store = Arc::new(bare_mail_store.with_writer(folded.writer()));
+    let bare_mail_store = Arc::new(bare_mail_store.with_writer(served.writer()));
     let outbox: Arc<dyn jojobot_domain::push::Outbox> = bare_mail_store.clone();
     let session_stamp = WriteStamp::new();
     let bare_sessions = Arc::new(
         DoltSessions::open(store.pool().clone())
             .on_clock(clock)
             .stamped_by(session_stamp.clone())
-            .with_writer(folded.writer()),
+            .with_writer(served.writer()),
     );
 
     // **The one-time text migration (rule 260).** A journal beat or a
@@ -778,7 +807,7 @@ pub async fn boot_store_observed(
         "permanent-ids",
         jojobot_adapters::dolt::migrate_permanent_ids(
             store.pool(),
-            &folded.reads(),
+            &served.reads(),
             &bare_mail_store,
             &bare_sessions,
         ),
@@ -814,7 +843,7 @@ pub async fn boot_store_observed(
     let (logged_teachings, snapshots) =
         jojobot_adapters::teaching_log::serving_kept_after_migrations(
             store.pool(),
-            folded.writer(),
+            served.writer(),
             &applied,
         )
         .await
@@ -826,7 +855,7 @@ pub async fn boot_store_observed(
     // module's own doc.
     let wired = assemble_ports(
         indexed.clone(),
-        Arc::new(folded.reads()),
+        Arc::new(served.reads()),
         observation.mailboxes(bare_mail_store),
         observation.sessions(bare_sessions),
         session_stamp,
@@ -891,7 +920,7 @@ pub async fn boot_store_observed(
     match timed(
         "claims-import",
         Box::pin(jojobot_adapters::claims_import::begin_a_fresh_log(
-            &folded.writer(),
+            &served.writer(),
             store.pool(),
             &supplied,
             clock.now(),
@@ -923,7 +952,7 @@ pub async fn boot_store_observed(
 
     // **The renewals the heartbeat home holds go over the State the begun log filled**:
     // a fresh store filled the fold before the State held any claim.
-    if !import_done && let Err(e) = folded.load_leases().await {
+    if !import_done && let Err(e) = served.load_leases().await {
         tracing::warn!(
             error = %e,
             "the heartbeat home could not be read, so a read the State answers fails and a \
@@ -936,7 +965,7 @@ pub async fn boot_store_observed(
     // done opened them above; a fresh store has begun its log now, and the passes below write
     // over its State through the writer, which the mail rail may not have opened by here.
     if !import_done {
-        folded
+        served
             .writer()
             .open_ledgers(store.pool())
             .await
@@ -952,7 +981,7 @@ pub async fn boot_store_observed(
     // State declares. The kind table, read once above, is the source of the kinds a caller
     // declared that the log does not hold yet; a table that could not be read adds none.
     jojobot_adapters::claims_import::declare_the_kinds_once(
-        &folded.writer(),
+        &served.writer(),
         store.pool(),
         held_kinds.as_deref().unwrap_or(&[]),
         clock.now(),
@@ -968,7 +997,6 @@ pub async fn boot_store_observed(
     // Entity seeds now write through the journal, before the supply reconcile and
     // the final search fill.
     if !import_done {
-        folded.before_the_import(false);
         bare_memory.start_journaling();
     }
 
@@ -977,14 +1005,14 @@ pub async fn boot_store_observed(
     // writer's queue, and the handle holds no memory port. The run lookup, the report of
     // the rules' findings and the heartbeat home are the store's, given to the handle
     // because the domain reaches no store.
-    let writes = jojobot_domain::log::claims::Writes::over_log(folded.writer().write_port(), clock)
-        .serialised_by(folded.writer().serial())
+    let writes = jojobot_domain::log::claims::Writes::over_log(served.writer().write_port(), clock)
+        .serialised_by(served.writer().serial())
         .with_run_bots(bare_memory.run_bots())
         .with_must_reporter(Arc::new(jojobot_adapters::report_must))
         .with_lease_home(Arc::new(bare_memory.heartbeat_home()))
         // **The layers that follow a write follow it here**: the follower publishes what
         // changed, so the search index reads it again, and the observer counts the call.
-        .with_after_append(Arc::new(Follower::over(folded.writer())));
+        .with_after_append(Arc::new(Follower::over(served.writer())));
     let writes = match observation.after_append() {
         Some(observed) => writes.with_after_append(observed),
         None => writes,
@@ -992,7 +1020,7 @@ pub async fn boot_store_observed(
 
     let registry = timed(
         "startup-passes",
-        run_startup_passes(&sessions, &writes, &folded.reads(), &mailboxes, &clock),
+        run_startup_passes(&sessions, &writes, &served.reads(), &mailboxes, &clock),
     )
     .await;
     // **A later boot binds the records a new build supplies**, after the startup
@@ -1007,11 +1035,11 @@ pub async fn boot_store_observed(
     match timed(
         "claims-reconcile",
         Box::pin(reconcile_claims_supply(
-            &folded.writer(),
+            &served.writer(),
             &store,
             &supplied,
             &bare_memory,
-            &folded.reads(),
+            &served.reads(),
             &clock,
         )),
     )
@@ -1039,7 +1067,7 @@ pub async fn boot_store_observed(
         served: bare_memory,
         store,
         writes,
-        reads: folded.reads(),
+        reads: served.reads(),
         search,
         mailboxes,
         outbox,
@@ -1050,10 +1078,10 @@ pub async fn boot_store_observed(
         requests: observation.requests(Arc::new(
             jojobot_adapters::dolt::requests::DoltRequests::new(requests_pool)
                 .on_clock(clock)
-                .with_writer(folded.writer()),
+                .with_writer(served.writer()),
         )),
         clock,
-        writer: folded.writer(),
+        writer: served.writer(),
         snapshots,
     })
 }
