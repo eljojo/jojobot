@@ -669,7 +669,12 @@ async fn claims_import_carries_the_day_of_a_rename_on_the_retirement() {
     let before = thing(&pool, "person:sigma", "Sigma").await;
     let after = EntityId("person:omega".to_string());
     let writer = jojobot_adapters::testing::legacy::writer_over(&pool).await;
-    writer
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        writer.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.writer().serial());
+    writes
         .rename_entity(
             &before,
             &after,
@@ -2334,8 +2339,10 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
     {
         let (writes, view) = (
             jojobot_domain::log::claims::Writes::over_log(
-                writer.write_port(), jojobot_domain::clock::Clock::Real,
-            ).serialised_by(writer.serial()),
+                writer.write_port(),
+                jojobot_domain::clock::Clock::Real,
+            )
+            .serialised_by(writer.serial()),
             view.clone(),
         );
         writer
@@ -2384,8 +2391,10 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
     );
 
     let unrelated = jojobot_domain::log::claims::Writes::over_log(
-        writer.write_port(), jojobot_domain::clock::Clock::Real,
-    ).serialised_by(writer.serial());
+        writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
     writer
         .run_as_a_job(async move {
             job::within(
