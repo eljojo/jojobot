@@ -595,23 +595,6 @@ impl Memory for Counted {
         self.hit("displaced_type");
         self.inner.displaced_type(name).await
     }
-    async fn declare_kind(
-        &self,
-        token: &str,
-        origin: types::Origin,
-        fields: Vec<types::Field>,
-    ) -> Result<bool, MemoryError> {
-        self.hit("declare_kind");
-        let landed = self.inner.declare_kind(token, origin, fields).await;
-        self.hang_if_armed("declare_kind").await;
-        landed
-    }
-    async fn reclaim_kind(&self, token: &str) -> Result<(), MemoryError> {
-        self.hit("reclaim_kind");
-        let landed = self.inner.reclaim_kind(token).await;
-        self.hang_if_armed("reclaim_kind").await;
-        landed
-    }
     async fn declared_kinds(&self) -> Result<Vec<(String, types::Origin)>, MemoryError> {
         self.hit("declared_kinds");
         if self.unreachable.load(Ordering::SeqCst) {

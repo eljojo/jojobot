@@ -2328,19 +2328,6 @@ impl Writes {
         log.landed(&call, &events).await;
         Ok(declared)
     }
-
-    pub async fn declare_kind(
-        &self,
-        token: &str,
-        origin: types::Origin,
-        fields: Vec<types::Field>,
-    ) -> Result<bool, MemoryError> {
-        self.memory()?.declare_kind(token, origin, fields).await
-    }
-
-    pub async fn reclaim_kind(&self, token: &str) -> Result<(), MemoryError> {
-        self.memory()?.reclaim_kind(token).await
-    }
 }
 
 #[cfg(test)]

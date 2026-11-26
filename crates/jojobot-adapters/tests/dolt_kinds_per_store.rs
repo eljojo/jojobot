@@ -1,26 +1,10 @@
-//! **A kind declaration is checked for shape on the real store.** A caller declares
-//! no kind of its own in production, so the per-store kind set that this file
-//! used to compare across two stores is gone with the kind table.
+//! **A store that has not read its kinds yet admits without a second connection.** A caller
+//! declares no kind of its own in production, so the per-store kind set this file used to
+//! compare across two stores is gone with the kind table.
 
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
-
-#[tokio::test]
-async fn two_dolt_stores_each_see_only_the_kinds_they_declare() {
-    let scratch = Scratch::new("kinds-per-store");
-    let mut server = Dolt::start(&scratch.0, free_port())
-        .await
-        .expect("the store comes up");
-    let first = DoltMemory::open(
-        migrated_database(&server, "kindsfirst")
-            .await
-            .expect("a database of its own"),
-    );
-    jojobot_domain::memory::testing::contract::a_kind_declaration_is_checked_for_shape(&first)
-        .await;
-    server.stop().await;
-}
 
 /// **A store that has not read its kinds yet admits inside its own
 /// transaction without asking the pool for a second connection.** A merge opens

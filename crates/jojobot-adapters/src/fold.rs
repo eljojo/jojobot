@@ -1972,56 +1972,12 @@ impl Memory for Folded {
         self.inner.displaced_type(name).await
     }
 
-    /// **The same reason [`declare_type`](Self::declare_type) reloads rather than
-    /// refreshes**: a kind's keys fold exactly like a declared type's, over
-    /// every entity that answers to it.
-    async fn declare_kind(
-        &self,
-        token: &str,
-        origin: types::Origin,
-        fields: Vec<types::Field>,
-    ) -> Result<bool, MemoryError> {
-        owned!(
-            self,
-            this,
-            [token = token.to_string()],
-            this.declare_kind(&token, origin, fields).await
-        );
-        self.scoped(async {
-            let changed = self.inner.declare_kind(token, origin, fields).await?;
-            // The change signal moves when the kinds do; the State holds the kind object.
-            if changed {
-                self.generation.fetch_add(1, Ordering::SeqCst);
-            }
-            Ok(changed)
-        })
-        .await
-    }
-
     async fn declared_kinds(&self) -> Result<Vec<(String, types::Origin)>, MemoryError> {
         self.readable()?;
         match self.held_kinds() {
             Some(kinds) => Ok(kinds),
             None => self.inner.declared_kinds().await,
         }
-    }
-
-    /// **Taking a kind back changes folding too**: a key that summed while
-    /// the kind held it falls back to newest-write-wins once reclaimed, for
-    /// every entity that answered to it.
-    async fn reclaim_kind(&self, token: &str) -> Result<(), MemoryError> {
-        owned!(
-            self,
-            this,
-            [token = token.to_string()],
-            this.reclaim_kind(&token).await
-        );
-        self.scoped(async {
-            self.inner.reclaim_kind(token).await?;
-            self.generation.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
-        .await
     }
 }
 
@@ -2031,8 +1987,6 @@ mod built_on_order_tests;
 mod counting_scan;
 #[cfg(test)]
 mod from_state_tests;
-#[cfg(test)]
-mod kind_tests;
 #[cfg(test)]
 mod landed_tests;
 #[cfg(test)]

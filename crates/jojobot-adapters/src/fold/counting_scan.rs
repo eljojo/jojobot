@@ -144,18 +144,7 @@ impl Memory for CountingScan {
     async fn declared_types(&self) -> Result<Vec<DeclaredType>, MemoryError> {
         self.inner.declared_types().await
     }
-    async fn declare_kind(
-        &self,
-        token: &str,
-        origin: types::Origin,
-        fields: Vec<types::Field>,
-    ) -> Result<bool, MemoryError> {
-        self.inner.declare_kind(token, origin, fields).await
-    }
     async fn declared_kinds(&self) -> Result<Vec<(String, types::Origin)>, MemoryError> {
         self.inner.declared_kinds().await
-    }
-    async fn reclaim_kind(&self, token: &str) -> Result<(), MemoryError> {
-        self.inner.reclaim_kind(token).await
     }
 }

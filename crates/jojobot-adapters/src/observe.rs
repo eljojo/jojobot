@@ -66,8 +66,6 @@ operations!(MemoryOperation {
     DeclaredTypes => "declared_types",
     DeclaredTypesShared => "declared_types_shared",
     DisplacedType => "displaced_type",
-    DeclareKind => "declare_kind",
-    ReclaimKind => "reclaim_kind",
     DeclaredKinds => "declared_kinds",
 });
 

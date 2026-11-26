@@ -2419,17 +2419,6 @@ impl super::Memory for Mentioning {
     ) -> Result<Option<super::types::Displaced>, super::MemoryError> {
         self.inner.displaced_type(name).await
     }
-    async fn declare_kind(
-        &self,
-        token: &str,
-        origin: super::types::Origin,
-        fields: Vec<super::types::Field>,
-    ) -> Result<bool, super::MemoryError> {
-        self.inner.declare_kind(token, origin, fields).await
-    }
-    async fn reclaim_kind(&self, token: &str) -> Result<(), super::MemoryError> {
-        self.inner.reclaim_kind(token).await
-    }
     async fn declared_kinds(
         &self,
     ) -> Result<Vec<(String, super::types::Origin)>, super::MemoryError> {

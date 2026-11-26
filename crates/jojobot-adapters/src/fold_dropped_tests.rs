@@ -22,7 +22,7 @@ use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::mailbox::{Acting, MailboxName, Mailboxes, MessageId, NewMessage, TakenBy};
 use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::memory::testing::contract::{state, state_patch};
-use jojobot_domain::memory::types::{DeclaredType, Field, Origin, ValueType};
+use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
     EntityId, EntityPatch, FactPatch, Memory, NewEntity, NewFact, Override, Provenance,
 };
@@ -327,28 +327,6 @@ async fn every_memory_write_dropped(store: Arc<dyn Memory>) {
         ),
     )
     .await;
-
-    row.dropped(
-        "declare_kind",
-        folded.declare_kind(
-            "fold-kind",
-            Origin::Declared,
-            vec![Field::required("rank", ValueType::Number)],
-        ),
-    )
-    .await;
-
-    // Only a kind the store holds as shipped is taken back.
-    folded
-        .declare_kind(
-            "fold-shipped-kind",
-            Origin::Shipped,
-            vec![Field::required("rank", ValueType::Number)],
-        )
-        .await
-        .expect("declare_kind");
-    row.dropped("reclaim_kind", folded.reclaim_kind("fold-shipped-kind"))
-        .await;
 }
 
 // ── runs ─────────────────────────────────────────────────────────────────────

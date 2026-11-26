@@ -25,16 +25,8 @@ pub async fn waiting_on_naming_work_is_refused_toward_depends_on<M: Memory>(stor
     let other = EntityId("work:q-boot-composes-now".into());
     let bot = EntityId("bot:sigma".into());
     let person = EntityId("person:milhouse".into());
-    // The keys the work kind ships, as a startup declares them: a store that
-    // was not seeded holds the kind with none, and then nothing is refused.
-    store
-        .declare_kind(
-            "work",
-            Origin::Shipped,
-            crate::memory::kinds::keys_of("work"),
-        )
-        .await
-        .expect("the work kind's keys declare");
+    // The store holds the keys the work kind ships, as a startup leaves them: a store that
+    // was not started holds the kind with none, and then nothing is refused.
     for id in [&waiter, &other, &bot, &person] {
         ensure(store, id).await;
     }

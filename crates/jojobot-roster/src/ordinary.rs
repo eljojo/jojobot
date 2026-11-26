@@ -1167,7 +1167,6 @@ pub const ORDINARY: &[&str] = &[
     "place:contract-kiln-yard",
     "place:contract-nowhere-in-particular",
     "place:contract-orient-hall",
-    "place:contract-tavern",
     "place:upgrade-fixture-place",
     "project:upgrade-fixture-project",
     "project:contract-atlas",

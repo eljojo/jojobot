@@ -44,17 +44,15 @@ use jojobot_domain::memory::{
     kinds::{self, KindSet, NotAKind},
     merge_account, search, standing_of,
     types::{
-        DeclaredType, Displaced, Field, Fold, HeldKindKey, Origin, ValueType, guard_replacement,
-        plan_kind_keys, validate_type, validate_type_in,
+        DeclaredType, Displaced, Field, Fold, Origin, ValueType, guard_replacement,
+        validate_type_in,
     },
-    validate_entity, validate_kind_declaration, validate_new_fact_in, validate_read_subject,
-    validate_write_subject_in,
+    validate_entity, validate_new_fact_in, validate_read_subject, validate_write_subject_in,
 };
 use sqlx::{AssertSqlSafe, MySql, MySqlPool, Row, Transaction};
 
 use super::ids::{self, Draw};
 use super::{ordinal, requests::commit_native};
-use jojobot_domain::log::claims::type_change::effective_kind_declaration;
 
 /// **Which thing a folded row's forward means**, as
 /// [`DoltMemory::wearer_of_folded_handle`] decides it.
@@ -182,13 +180,9 @@ impl DoltMemory {
         // seam has no State, and the kinds this build ships answer.
         let held = match crate::writer::Writer::current().and_then(|writer| writer.seam()) {
             Some(seam) => seam.read_claims(|state| state.kind_set().declared()),
-            // TEMPORARY(9.3.6): the kind table answers where no State is held, until
-            // the table goes with the Memory trait. A table that holds none is a store
-            // no boot has seeded, and the shipped kinds answer.
-            None => match jojobot_domain::memory::Memory::declared_kinds(self).await? {
-                table if table.is_empty() => KindSet::shipped().declared(),
-                table => table,
-            },
+            // The kind table is read by the boot alone. Without a State, the kinds this
+            // build ships answer.
+            None => KindSet::shipped().declared(),
         };
         Ok(KindSet::new(held))
     }
@@ -4827,288 +4821,10 @@ impl Memory for DoltMemory {
         displaced_from_rows(name, &rows)
     }
 
-    async fn declare_kind(
-        &self,
-        token: &str,
-        origin: Origin,
-        fields: Vec<Field>,
-    ) -> Result<bool, MemoryError> {
-        validate_kind_declaration(token)?;
-        // The keys are screened exactly as a schema's are — one declaration
-        // shape, one validator, so a kind cannot name a key twice where a type
-        // could not.
-        let declared = DeclaredType {
-            name: token.to_string(),
-            fields,
-            origin,
-            must: None,
-        };
-        if !declared.fields.is_empty() {
-            validate_type(&declared)?;
-        }
-        let declared = declared.normalized();
-
-        // **One transaction.** A kind whose row landed and whose keys did not
-        // would be a kind describing something nobody declared.
-        let mut tx = self.pool.begin().await.map_err(store)?;
-
-        // **The shipped ten are closed to a caller**, read from the row rather
-        // than from a list here: what makes a kind the software's is the origin
-        // it was written with, so there is nothing to keep in step with code.
-        let held: Option<String> = sqlx::query_scalar("SELECT origin FROM kind WHERE token = ?")
-            .bind(token)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(store)?;
-        let held_origin = held.as_deref().and_then(Origin::of_token);
-        jojobot_domain::memory::types::guard_kind_replacement(
-            token,
-            origin,
-            held_origin,
-            !declared.fields.is_empty(),
-        )?;
-        // **A caller's keys added to a kind the software ships leave the kind the
-        // software's**: the row's origin is what closes the kind, and what a
-        // caller adds is owned per key.
-        // **Whether the store holds anything different afterwards**, for a fold
-        // that keeps a copy of it: the row, a displaced caller's type or a key.
-        let mut changed = false;
-        let mut effective: Option<DeclaredType> = None;
-        if !(origin == Origin::Declared && held_origin == Some(Origin::Shipped)) {
-            changed |= held.as_deref() != Some(origin.as_token());
-            sqlx::query("REPLACE INTO kind (token, origin) VALUES (?, ?)")
-                .bind(token)
-                .bind(origin.as_token())
-                .execute(&mut *tx)
-                .await
-                .map_err(store)?;
-        }
-
-        // **Naming no keys is not taking every key away.** The seed declares
-        // every shipped kind on every boot and names none, so a delete here
-        // would take away whatever that name held at each restart.
-        if !declared.fields.is_empty() {
-            // **A shipped kind landing on a caller's own type of that name is
-            // not a refusal**, for the reason a shipped type landing on a
-            // caller's is not: a build that adds a kind has to boot on a store
-            // where somebody already declared a type under the name, because
-            // the seed runs on every boot and a refusal here leaves the
-            // process with no kinds loaded. The caller's keys are remembered
-            // beside the shipped ones' own displacement record, and then
-            // replaced.
-            if origin == Origin::Shipped {
-                let held_type: Option<String> = sqlx::query_scalar(
-                    "SELECT origin FROM type_field WHERE type_name = ? AND owner = ? LIMIT 1",
-                )
-                .bind(token)
-                .bind(KEYS_OF_A_TYPE)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(store)?;
-                if held_type.as_deref().map(read_origin) == Some(Origin::Declared) {
-                    changed = true;
-                    displace(&mut tx, token, &self.clock).await?;
-                    sqlx::query("DELETE FROM type_field WHERE type_name = ? AND owner = ?")
-                        .bind(token)
-                        .bind(KEYS_OF_A_TYPE)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(store)?;
-                }
-            }
-            owned_by_the_other_half(&mut tx, token, KEYS_OF_A_TYPE).await?;
-            // **What the kind holds now, key by key with who wrote it**, so the
-            // plan can keep a caller's additions through the build's own
-            // reconcile and keep the build's keys through a caller's. **Read by
-            // name and origin alone**: the start runs before any kind is loaded,
-            // and a stored `reference:<kind>` cell cannot be read whole until
-            // they are.
-            // **Every cell as stored, never parsed**, so the plan can be compared
-            // with what is there without reading a reference to a kind.
-            type KeyRow = (String, String, String, String, bool, Option<String>);
-            let held_rows: Vec<KeyRow> = sqlx::query_as(
-                "SELECT key_name, holds, folds, origin, required, one_of FROM type_field
-                 WHERE type_name = ? AND owner = ? ORDER BY ordinal",
-            )
-            .bind(token)
-            .bind(KEYS_OF_A_KIND)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(store)?;
-            let held_keys: Vec<HeldKindKey> = held_rows
-                .iter()
-                .map(|(key, _, _, origin, _, _)| HeldKindKey {
-                    key: key.clone(),
-                    origin: read_origin(origin),
-                })
-                .collect();
-            let plan = plan_kind_keys(token, origin, &declared.fields, &held_keys)?;
-            // **What the keys will be**, in the order they are stored, cell by
-            // cell: a key the plan writes as the declaration spells it, and a key
-            // it keeps as it is stored.
-            let planned: Vec<KeyRow> = plan
-                .rows
-                .iter()
-                .filter_map(|row| match &row.written {
-                    Some(field) => Some((
-                        field.key.clone(),
-                        field.holds_token(),
-                        field.folds.as_token().to_string(),
-                        row.origin.as_token().to_string(),
-                        field.required,
-                        field.one_of_cell(),
-                    )),
-                    None => held_rows.iter().find(|held| held.0 == row.key).cloned(),
-                })
-                .collect();
-            // **What the kind holds once this lands**, built from the plan and the
-            // keys it keeps, which a store with no writer job has no use for and a
-            // boot before the kinds are loaded cannot read.
-            if self.journal() == entity_events::Journal::Journaled {
-                let held_fields = held_rows
-                    .iter()
-                    .map(|(key, holds, folds, held_origin, required, one_of)| {
-                        field_of_cells(key, holds, folds, *required, one_of.as_deref())
-                            .map(|field| (field, read_origin(held_origin)))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                effective = effective_kind_declaration(token, Some(&plan), &held_fields);
-            }
-            if planned == held_rows {
-                // The keys are as they will be: nothing is written for them.
-                if origin == Origin::Declared {
-                    append_type_write(&mut tx, token, &declared.fields, None, &self.clock).await?;
-                }
-                if let Some(effective) = &effective {
-                    entity_events::emit_type_declared(
-                        effective,
-                        &self.clock,
-                        self.journal(),
-                        None,
-                    )?;
-                }
-                entity_events::commit_kind_write(tx, token, &self.clock).await?;
-                return Ok(changed);
-            }
-            changed = true;
-            for key in &plan.replaced_additions {
-                tracing::warn!(
-                    kind = token,
-                    key = key.as_str(),
-                    "a key a caller added to a shipped kind is now a key the build ships, so the \
-                     build's declaration of it stands"
-                );
-            }
-            // A held key the plan does not name is gone. A key it names without
-            // a field keeps its row, moved to its place by the ordinal below.
-            // One the plan writes is deleted first, so the insert replaces it.
-            let keep: Vec<&str> = plan
-                .rows
-                .iter()
-                .filter(|row| row.written.is_none())
-                .map(|row| row.key.as_str())
-                .collect();
-            for (key, _) in held_keys
-                .iter()
-                .map(|held| (held.key.as_str(), ()))
-                .filter(|(key, _)| !keep.contains(key))
-            {
-                sqlx::query(
-                    "DELETE FROM type_field WHERE type_name = ? AND owner = ? AND key_name = ?",
-                )
-                .bind(token)
-                .bind(KEYS_OF_A_KIND)
-                .bind(key)
-                .execute(&mut *tx)
-                .await
-                .map_err(store)?;
-            }
-            for (ordinal, row) in plan.rows.iter().enumerate() {
-                match &row.written {
-                    Some(field) => {
-                        sqlx::query(
-                            "INSERT INTO type_field (type_name, key_name, ordinal, holds, folds, origin, owner, required, one_of)
-                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        )
-                        .bind(token)
-                        .bind(&field.key)
-                        .bind(ordinal as i64 + 1)
-                        .bind(field.holds_token())
-                        .bind(field.folds.as_token())
-                        .bind(row.origin.as_token())
-                        .bind(KEYS_OF_A_KIND)
-                        .bind(field.required)
-                        .bind(field.one_of_cell())
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(store)?;
-                    }
-                    None => {
-                        sqlx::query(
-                            "UPDATE type_field SET ordinal = ? \
-                             WHERE type_name = ? AND owner = ? AND key_name = ?",
-                        )
-                        .bind(ordinal as i64 + 1)
-                        .bind(token)
-                        .bind(KEYS_OF_A_KIND)
-                        .bind(&row.key)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(store)?;
-                    }
-                }
-            }
-        }
-        if origin == Origin::Declared {
-            append_type_write(&mut tx, token, &declared.fields, None, &self.clock).await?;
-        }
-        if let Some(effective) = &effective {
-            entity_events::emit_type_declared(effective, &self.clock, self.journal(), None)?;
-        }
-        let row_origin = if origin == Origin::Declared && held_origin == Some(Origin::Shipped) {
-            Origin::Shipped
-        } else {
-            origin
-        };
-        entity_events::emit_kind_object(token, Some(row_origin), self.journal())?;
-        entity_events::commit_kind_write(tx, token, &self.clock).await?;
-        Ok(changed)
-    }
-
-    async fn reclaim_kind(&self, token: &str) -> Result<(), MemoryError> {
-        // **One transaction**, for the reason declaring one is: a kind whose
-        // row went and whose keys stayed would leave key rows describing a
-        // kind nothing can be.
-        let mut tx = self.pool.begin().await.map_err(store)?;
-
-        // **The origin decides, and it is read off the row.** A token naming a
-        // kind the operator declared reaches the same statements and matches
-        // nothing, so what a caller wrote cannot be taken by this path however
-        // its name got here.
-        let removed = sqlx::query("DELETE FROM kind WHERE token = ? AND origin = ?")
-            .bind(token)
-            .bind(Origin::Shipped.as_token())
-            .execute(&mut *tx)
-            .await
-            .map_err(store)?
-            .rows_affected();
-        if removed > 0 {
-            sqlx::query("DELETE FROM type_field WHERE type_name = ? AND owner = ?")
-                .bind(token)
-                .bind(KEYS_OF_A_KIND)
-                .execute(&mut *tx)
-                .await
-                .map_err(store)?;
-            // The rows hold no declaration of the kind from here on.
-            entity_events::emit_type_withdrawn(token, &self.clock, self.journal(), None)?;
-            entity_events::emit_kind_object(token, None, self.journal())?;
-        }
-        entity_events::commit_kind_write(tx, token, &self.clock).await?;
-        Ok(())
-    }
-
+    /// The kinds this store declares: the State's when the writer holds one, the shipped
+    /// ones otherwise. The kind table is no longer read through the port.
     async fn declared_kinds(&self) -> Result<Vec<(String, Origin)>, MemoryError> {
-        kind_table_rows(&self.pool).await
+        Ok(self.own_kinds().await?.declared())
     }
 }
 

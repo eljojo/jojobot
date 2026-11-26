@@ -167,19 +167,8 @@ impl Memory for WritesThenFailsToReadFields {
     async fn declared_types(&self) -> Result<Vec<DeclaredType>, MemoryError> {
         self.0.declared_types().await
     }
-    async fn declare_kind(
-        &self,
-        token: &str,
-        origin: types::Origin,
-        fields: Vec<types::Field>,
-    ) -> Result<bool, MemoryError> {
-        self.0.declare_kind(token, origin, fields).await
-    }
     async fn declared_kinds(&self) -> Result<Vec<(String, types::Origin)>, MemoryError> {
         self.0.declared_kinds().await
-    }
-    async fn reclaim_kind(&self, token: &str) -> Result<(), MemoryError> {
-        self.0.reclaim_kind(token).await
     }
 }
 
@@ -273,38 +262,6 @@ async fn a_type_declared_while_the_fold_cannot_reread_answers_landed_not_failed(
     assert!(
         held.iter().any(|t| t.name == "fold-behind-type"),
         "the declaration is in the store: {held:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_kind_declared_while_the_fold_cannot_reread_answers_landed_not_failed() {
-    let (inner, folded) = a_fold_whose_reread_fails_after_a_declaration().await;
-    folded
-        .declare_kind("theta", types::Origin::Declared, Vec::new())
-        .await
-        .expect("a declaration that landed is not a failure");
-    let held = inner.declared_kinds().await.expect("kinds read");
-    assert!(
-        held.iter().any(|(token, _)| token == "theta"),
-        "the kind is in the store: {held:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_kind_reclaimed_while_the_fold_cannot_reread_answers_landed_not_failed() {
-    let (inner, folded) = a_fold_whose_reread_fails_after_a_declaration().await;
-    inner
-        .declare_kind("theta", types::Origin::Shipped, Vec::new())
-        .await
-        .expect("the kind is shipped into the store");
-    folded
-        .reclaim_kind("theta")
-        .await
-        .expect("a reclaim that landed is not a failure");
-    let held = inner.declared_kinds().await.expect("kinds read");
-    assert!(
-        held.iter().all(|(token, _)| token != "theta"),
-        "the kind is gone from the store: {held:?}"
     );
 }
 

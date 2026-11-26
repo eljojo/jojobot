@@ -34,7 +34,9 @@ async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Arc<Counted>, Folded
             .iter()
             .map(|token| token.to_string()),
     );
-    let kinds = store.declared_kinds().await.expect("the store's kinds");
+    let kinds = jojobot_adapters::dolt::memory::kind_table_rows(&pool)
+        .await
+        .expect("the store's kinds");
     jojobot_adapters::claims_import::declare_the_kinds_once(
         &folded.writer(),
         &pool,

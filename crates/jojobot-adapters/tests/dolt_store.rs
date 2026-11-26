@@ -34,7 +34,7 @@ use jojobot_domain::mailbox::{
 use jojobot_domain::memory::owned::{Provision, Provisions};
 use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
 use jojobot_domain::memory::testing::contract as memory;
-use jojobot_domain::memory::types::{DeclaredType, Field, Origin, ValueType};
+use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
     Edge, EdgeShape, EntityId, EntityPatch, FactAddress, FactPatch, FormerHandle, Memory,
     MemoryError, NewEntity, NewFact, Provenance, Receipt, Standing,
@@ -392,8 +392,8 @@ async fn a_charter_changed_by_another_bot_and_then_by_the_bot_itself_leaves_two_
 /// **Every declaration a caller makes of a type is kept, in the order it was
 /// made.** A type declared, redeclared with another key and redeclared again
 /// leaves three writes, each with the keys it declared and the run that sent
-/// it, while the declaration the reads answer with is the newest alone. A kind
-/// a caller declares is kept the same way; what the software ships is not.
+/// it, while the declaration the reads answer with is the newest alone. What the
+/// software ships is not kept.
 #[tokio::test]
 async fn a_type_declared_and_redeclared_twice_leaves_three_writes_in_order() {
     let pool = shared_database("type_writes")
@@ -428,14 +428,6 @@ async fn a_type_declared_and_redeclared_twice_leaves_three_writes_in_order() {
         )
         .await
         .expect("a shipped declaration lands");
-    memory
-        .declare_kind("pantry", Origin::Declared, keys(&["shelf"]))
-        .await
-        .expect("a caller's kind lands");
-    memory
-        .declare_kind("larder", Origin::Shipped, keys(&["shelf"]))
-        .await
-        .expect("a shipped kind lands");
 
     let rows: Vec<(String, i32, Option<String>, String, String)> = sqlx::query_as(
         "SELECT name, ordinal, by_session, written_at, fields
@@ -461,7 +453,6 @@ async fn a_type_declared_and_redeclared_twice_leaves_three_writes_in_order() {
             ))
             .collect::<Vec<_>>(),
         vec![
-            ("pantry", 1, None, vec!["shelf".to_string()]),
             ("recipe", 1, Some("run-bart"), vec!["flavor".to_string()]),
             (
                 "recipe",
@@ -480,7 +471,7 @@ async fn a_type_declared_and_redeclared_twice_leaves_three_writes_in_order() {
                 ]
             ),
         ],
-        "the shipped type and the shipped kind wrote nothing"
+        "the shipped type wrote nothing"
     );
     let moments: Vec<jiff::Timestamp> = rows
         .iter()

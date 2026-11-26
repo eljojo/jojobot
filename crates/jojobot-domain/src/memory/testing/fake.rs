@@ -753,72 +753,6 @@ impl InMemoryMemory {
         crate::memory::kinds::intern_declared(held);
     }
 
-    /// **The rows a kind declaration writes**, as the port's `declare_kind` used
-    /// to write them; the port method wraps this to say whether anything moved.
-    fn declare_kind_rows(
-        &self,
-        token: &str,
-        origin: crate::memory::types::Origin,
-        fields: Vec<crate::memory::types::Field>,
-    ) -> Result<(), MemoryError> {
-        let mut kinds = self.kinds.lock().unwrap();
-        if let Some((held, held_origin)) = kinds.iter_mut().find(|(held, _)| held == token) {
-            crate::memory::types::guard_kind_replacement(
-                held,
-                origin,
-                Some(*held_origin),
-                !fields.is_empty(),
-            )?;
-            // A caller's keys added to a shipped kind leave it the software's.
-            if !(origin == crate::memory::types::Origin::Declared
-                && *held_origin == crate::memory::types::Origin::Shipped)
-            {
-                *held_origin = origin;
-            }
-            drop(kinds);
-            return self.keys_of_kind(token, origin, fields);
-        }
-        kinds.push((token.to_string(), origin));
-        drop(kinds);
-        self.keys_of_kind(token, origin, fields)
-    }
-
-    /// **Everything the store holds for one kind**: its row, its keys and who
-    /// wrote each of them.
-    #[allow(clippy::type_complexity)]
-    fn kind_state(
-        &self,
-        token: &str,
-    ) -> (
-        Option<crate::memory::types::Origin>,
-        Option<crate::memory::types::DeclaredType>,
-        Vec<(String, crate::memory::types::Origin)>,
-    ) {
-        let row = self
-            .kinds
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|(held, _)| held == token)
-            .map(|(_, origin)| *origin);
-        let keys = self
-            .types
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|held| held.name == token && self.kind_keys.lock().unwrap().contains(&held.name))
-            .cloned();
-        let owners = self
-            .kind_key_origins
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|((kind, _), _)| kind == token)
-            .map(|((_, key), origin)| (key.clone(), *origin))
-            .collect();
-        (row, keys, owners)
-    }
-
     /// **A kind's keys, in the same place a schema's keys live.** Declaring
     /// with no keys leaves none, so a kind that names nothing is representable
     /// while a schema that names nothing still is not — the kind's identity is
@@ -6140,35 +6074,6 @@ impl Memory for InMemoryMemory {
             .cloned())
     }
 
-    async fn declare_kind(
-        &self,
-        token: &str,
-        origin: crate::memory::types::Origin,
-        fields: Vec<crate::memory::types::Field>,
-    ) -> Result<bool, MemoryError> {
-        // **Whether the store holds anything different afterwards**, read off
-        // the same places the real store keeps a kind: its row, its keys and who
-        // wrote each key.
-        crate::memory::validate_kind_declaration(token)?;
-        let before = self.kind_state(token);
-        self.declare_kind_rows(token, origin, fields)?;
-        // **The declaration the rows hold for the kind after the write**, every key
-        // it retains and not only the ones this call brought; a kind that names no
-        // keys is held with none, under its row's origin. Normalized as the real
-        // store normalizes it; the State drops a repeat of what it already holds.
-        let held = self.kind_keys_of(token).into_iter().next().unwrap_or(
-            crate::memory::types::DeclaredType {
-                name: token.to_string(),
-                fields: Vec::new(),
-                origin: self.kind_state(token).0.unwrap_or(origin),
-                must: None,
-            },
-        );
-        self.emit_type_declaration(&held.normalized(), None);
-        self.sync_kind_objects();
-        Ok(self.kind_state(token) != before)
-    }
-
     async fn declared_kinds(
         &self,
     ) -> Result<Vec<(String, crate::memory::types::Origin)>, MemoryError> {
@@ -6176,38 +6081,6 @@ impl Memory for InMemoryMemory {
         let mut held = self.kinds.lock().unwrap().clone();
         held.sort();
         Ok(held)
-    }
-    async fn reclaim_kind(&self, token: &str) -> Result<(), MemoryError> {
-        use crate::memory::types::Origin;
-        let mut kinds = self.kinds.lock().unwrap();
-        // **The origin decides**, exactly as the row's column decides in the
-        // real store: a kind the operator declared is not this path's to take,
-        // whatever name it is handed.
-        let owned = kinds
-            .iter()
-            .any(|(held, origin)| held == token && *origin == Origin::Shipped);
-        if !owned {
-            return Ok(());
-        }
-        kinds.retain(|(held, _)| held != token);
-        drop(kinds);
-        // The keys go with the row, so a name shipped again later starts from
-        // nothing rather than inheriting keys it never declared.
-        self.kind_keys
-            .lock()
-            .expect("fake mutex poisoned")
-            .remove(token);
-        self.kind_key_origins
-            .lock()
-            .expect("fake mutex poisoned")
-            .retain(|(kind, _), _| kind != token);
-        self.types
-            .lock()
-            .expect("fake mutex poisoned")
-            .retain(|t| t.name != token);
-        self.emit_type_withdrawal(token);
-        self.sync_kind_objects();
-        Ok(())
     }
 }
 

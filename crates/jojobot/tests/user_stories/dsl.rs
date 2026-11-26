@@ -693,14 +693,19 @@ impl Story {
     /// until the boot reconciles it away.
     pub async fn begin_on_an_instance_an_older_build_left(bot: &str, retired: &str) -> Self {
         let store = InMemoryMemory::new();
-        jojobot_domain::memory::Memory::declare_kind(
-            &store,
-            retired,
-            jojobot_domain::memory::types::Origin::Shipped,
-            Vec::new(),
-        )
-        .await
-        .expect("an older build declared its own kinds");
+        // The kinds an older build left: the ones this build ships and the retired one.
+        store.set_kinds(
+            jojobot_domain::memory::kinds::SHIPPED
+                .iter()
+                .chain([&retired])
+                .map(|token| {
+                    (
+                        token.to_string(),
+                        jojobot_domain::memory::types::Origin::Shipped,
+                    )
+                })
+                .collect(),
+        );
         store.boot();
         Self::serve(bot, Self::wired(store)).await
     }

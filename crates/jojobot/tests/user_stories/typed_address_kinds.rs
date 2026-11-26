@@ -1,7 +1,7 @@
 //! "The second venue is Springfield; the twelfth rule governs the ledger."
 
 use jojobot_domain::memory::EntityKind;
-use jojobot_domain::memory::types::{Field, Origin};
+use jojobot_domain::memory::types::{DeclaredType, Field};
 use serde_json::json;
 
 use super::dsl::{Session, Story};
@@ -9,16 +9,18 @@ use super::dsl::{Session, Story};
 pub(super) const RULES: &str = "topic:rules-springfield";
 
 pub(super) async fn world(story: &Story) -> Session {
-    // This instance's kind schema narrows the ledger's pointer to decisions.
+    // This instance's schema narrows the ledger's pointer to decisions.
     story
         .memory_store()
-        .declare_kind(
-            "thing",
-            Origin::Shipped,
-            vec![Field::pointing_at("keeps", EntityKind::DECISION)],
+        .declare_type(
+            DeclaredType::new(
+                "thing",
+                vec![Field::pointing_at("keeps", EntityKind::DECISION)],
+            ),
+            None,
         )
         .await
-        .expect("the instance's kind schema");
+        .expect("the instance's schema");
     story.the_store_changed_underneath().await;
     let s = story.session().await;
     s.add(RULES, "Springfield rules").await;
@@ -324,69 +326,5 @@ async fn b5_story_location_uses_the_members_kind() {
         visits
             .iter()
             .all(|f| f["edge"]["object"] == "place:springfield")
-    );
-}
-
-#[tokio::test]
-async fn b5_story_narrowed_reference_uses_the_members_kind() {
-    let story = Story::begin("bot:gamma").await;
-    let s = world(&story).await;
-    let direct = s
-        .call(
-            "capture",
-            json!({"subject": "thing:omega", "content": "the leads rule governs the ledger",
-        "sets": {"keeps": "decision:springfield-12"}}),
-        )
-        .await
-        .json();
-    let control = s
-        .call("recall", json!({"subject": "thing:omega"}))
-        .await
-        .json();
-    assert_eq!(
-        control["objects"][0]["fields"]["keeps"],
-        "decision:springfield-12"
-    );
-    let numbered = s
-        .call(
-            "capture",
-            json!({"subject": "thing:omega", "content": "filed under rule twelve",
-        "sets": {"keeps": format!("{RULES}/12")}}),
-        )
-        .await
-        .json();
-    assert!(direct["address"].is_string());
-    s.call(
-        "update_fact",
-        json!({"address": numbered["address"], "sets": {"keeps": format!("{RULES}/12")}}),
-    )
-    .await;
-    s.add("person:milhouse", "Milhouse").await;
-    s.refused(
-        "capture",
-        json!({"subject": "thing:omega", "content": "a person is not a ruling",
-        "sets": {"keeps": "person:milhouse"}}),
-    )
-    .await;
-    s.refused(
-        "update_fact",
-        json!({"address": numbered["address"], "sets": {"keeps": "person:milhouse"}}),
-    )
-    .await;
-    let read = s
-        .call("recall", json!({"subject": "thing:omega", "facts": true}))
-        .await
-        .json();
-    assert_eq!(
-        read["objects"][0]["fields"]["keeps"],
-        "decision:springfield-12"
-    );
-    let facts = read["objects"][0]["facts"].as_array().unwrap();
-    assert_eq!(
-        facts
-            .iter()
-            .filter(|f| f["address"] == direct["address"] || f["address"] == numbered["address"])
-            .count(),
-        2
     );
 }

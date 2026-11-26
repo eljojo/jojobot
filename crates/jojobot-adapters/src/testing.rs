@@ -478,11 +478,9 @@ async fn settle_supply(
         .filter(|declaration| !declaration.fields.is_empty())
         .collect();
     let now = jiff::Timestamp::now();
-    let stored_kinds = jojobot_domain::memory::Memory::declared_kinds(
-        &crate::dolt::memory::DoltMemory::open(pool.clone()),
-    )
-    .await
-    .expect("the kinds read");
+    let stored_kinds = crate::dolt::memory::kind_table_rows(pool)
+        .await
+        .expect("the kinds read");
     // The seam is what the reconcile plans over and commits through.
     let writer = crate::writer::Writer::default();
     open_seam(&writer, pool).await;
@@ -1011,6 +1009,39 @@ impl jojobot_domain::mailbox::OwnerIndex for AnyOwner {
 /// A case that is not about the rows opens a [`TestStore`], which begins a fresh log.
 /// These go with the importer.
 pub mod legacy {
+    /// **A kind row as a release that wrote the kind table left it**, with the keys the
+    /// kind holds as `type_field` rows. Nothing writes these rows any more; the boot
+    /// reads them once, as the source of the kinds a caller declared.
+    pub async fn seed_kind_row(
+        pool: &sqlx::MySqlPool,
+        token: &str,
+        origin: jojobot_domain::memory::types::Origin,
+        keys: &[jojobot_domain::memory::types::Field],
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("REPLACE INTO kind (token, origin) VALUES (?, ?)")
+            .bind(token)
+            .bind(origin.as_token())
+            .execute(pool)
+            .await?;
+        for (ordinal, field) in keys.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO type_field (type_name, key_name, ordinal, holds, folds, origin, owner, required, one_of)
+                 VALUES (?, ?, ?, ?, ?, ?, 'kind', ?, ?)",
+            )
+            .bind(token)
+            .bind(&field.key)
+            .bind(ordinal as i64 + 1)
+            .bind(field.holds_token())
+            .bind(field.folds.as_token())
+            .bind(origin.as_token())
+            .bind(field.required)
+            .bind(field.one_of_cell())
+            .execute(pool)
+            .await?;
+        }
+        Ok(())
+    }
+
     /// Seed the legacy rows an importing or repairing boot reads, without emitting
     /// claims events. Call before opening a writer over this database.
     pub async fn seed_entity_rows(

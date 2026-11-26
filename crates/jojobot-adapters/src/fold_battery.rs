@@ -329,7 +329,7 @@ where
 
 use jiff::civil::date;
 use jojobot_domain::memory::testing::contract::{state, state_patch};
-use jojobot_domain::memory::types::{DeclaredType, Field, Origin, ValueType};
+use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
     Edge, EdgeShape, EntityPatch, FactPatch, Guarded, NewEntity, NewFact, Provenance,
 };
@@ -553,15 +553,6 @@ pub async fn walk_every_kind_of_write(p: &Probe<'_>) {
     .await
     .expect("declare_type");
     p.agree("after a type is declared").await;
-
-    w.declare_kind(
-        "fold-kind",
-        Origin::Declared,
-        vec![Field::required("rank", ValueType::Number)],
-    )
-    .await
-    .expect("declare_kind");
-    p.agree("after a kind is declared").await;
 
     w.rename_entity(
         &id("work:sigma"),

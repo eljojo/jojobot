@@ -19,21 +19,6 @@ impl Memory for LandsThenIndeterminate {
         self.0.declare_type(declared, by_session).await?;
         Err(MemoryError::Indeterminate)
     }
-
-    async fn declare_kind(
-        &self,
-        token: &str,
-        origin: jojobot_domain::memory::types::Origin,
-        fields: Vec<jojobot_domain::memory::types::Field>,
-    ) -> Result<bool, MemoryError> {
-        self.0.declare_kind(token, origin, fields).await?;
-        Err(MemoryError::Indeterminate)
-    }
-
-    async fn reclaim_kind(&self, token: &str) -> Result<(), MemoryError> {
-        self.0.reclaim_kind(token).await?;
-        Err(MemoryError::Indeterminate)
-    }
 }
 
 /// Two captures of `laps` on one thing, an index over a fold of the store above,
@@ -92,44 +77,4 @@ async fn an_indeterminate_type_declaration_does_not_leave_a_scan_from_before_it(
     assert!(matches!(declared, Err(MemoryError::Indeterminate)));
 
     assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("2"));
-}
-
-/// A declared kind that landed under an indeterminate answer is read at once.
-#[tokio::test]
-async fn an_indeterminate_kind_declaration_does_not_leave_a_scan_from_before_it() {
-    let (_inner, indexed, thing) = a_thing_with_two_laps().await;
-    assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("1"));
-
-    let declared = indexed
-        .state()
-        .declare_kind(
-            "thing",
-            jojobot_domain::memory::types::Origin::Shipped,
-            vec![jojobot_domain::memory::types::Field::summing("laps")],
-        )
-        .await;
-    assert!(matches!(declared, Err(MemoryError::Indeterminate)));
-
-    assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("2"));
-}
-
-/// A reclaimed kind that landed under an indeterminate answer is read at once.
-#[tokio::test]
-async fn an_indeterminate_kind_reclaim_does_not_leave_a_scan_from_before_it() {
-    let (inner, indexed, thing) = a_thing_with_two_laps().await;
-    inner
-        .declare_kind(
-            "thing",
-            jojobot_domain::memory::types::Origin::Shipped,
-            vec![jojobot_domain::memory::types::Field::summing("laps")],
-        )
-        .await
-        .expect("declared");
-    indexed.state().rebuild().await.expect("the fold reloads");
-    assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("2"));
-
-    let reclaimed = indexed.state().reclaim_kind("thing").await;
-    assert!(matches!(reclaimed, Err(MemoryError::Indeterminate)));
-
-    assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("1"));
 }

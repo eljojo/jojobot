@@ -326,13 +326,6 @@ pub trait StoredMemory: Send + Sync {
         &self,
         name: &str,
     ) -> Result<Option<super::types::Displaced>, super::MemoryError>;
-    async fn declare_kind(
-        &self,
-        token: &str,
-        origin: super::types::Origin,
-        fields: Vec<super::types::Field>,
-    ) -> Result<bool, super::MemoryError>;
-    async fn reclaim_kind(&self, token: &str) -> Result<(), super::MemoryError>;
     async fn declared_kinds(
         &self,
     ) -> Result<Vec<(String, super::types::Origin)>, super::MemoryError>;
@@ -669,17 +662,6 @@ impl StoredMemory for Unrendered {
         name: &str,
     ) -> Result<Option<super::types::Displaced>, super::MemoryError> {
         self.0.displaced_type(name).await
-    }
-    async fn declare_kind(
-        &self,
-        token: &str,
-        origin: super::types::Origin,
-        fields: Vec<super::types::Field>,
-    ) -> Result<bool, super::MemoryError> {
-        self.0.declare_kind(token, origin, fields).await
-    }
-    async fn reclaim_kind(&self, token: &str) -> Result<(), super::MemoryError> {
-        self.0.reclaim_kind(token).await
     }
     async fn declared_kinds(
         &self,

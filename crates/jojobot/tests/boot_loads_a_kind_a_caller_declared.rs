@@ -11,12 +11,11 @@
 use std::sync::{Arc, Mutex};
 
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::types::{Field, Origin, ValueType};
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, kinds};
+use jojobot_domain::memory::{EntityId, NewEntity, kinds};
 
 #[derive(Clone, Default)]
 struct Kept(Arc<Mutex<Vec<u8>>>);
@@ -47,15 +46,14 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
 
     let mut seeding = Dolt::start(&path, port).await.expect("the store comes up");
     migrate::run(seeding.pool()).await.expect("the schema");
-    let memory = DoltMemory::open(seeding.pool().clone());
-    memory
-        .declare_kind(
-            "walrus",
-            Origin::Declared,
-            vec![Field::new("tusks", ValueType::Number)],
-        )
-        .await
-        .expect("the caller's kind lands in the table");
+    jojobot_adapters::testing::legacy::seed_kind_row(
+        seeding.pool(),
+        "walrus",
+        Origin::Declared,
+        &[Field::new("tusks", ValueType::Number)],
+    )
+    .await
+    .expect("the caller's kind lands in the table, as an older release left it");
     // The seeder parses the handle it writes, so this process has to have seen the kind
     // declared. The interner only grows, so this case cannot show the boot interning it:
     // it shows the boot declares the caller's kind in the State and reads the row.
@@ -79,7 +77,6 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
     .await
     .expect("the rows are imported");
     seeding.stop().await;
-    drop(memory);
     // A new process starts with no kinds loaded.
 
     let kept = Kept::default();

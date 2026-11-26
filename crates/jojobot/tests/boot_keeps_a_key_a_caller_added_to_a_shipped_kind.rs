@@ -7,7 +7,6 @@
 //! success, and a case running beside this one would see it already loaded.
 
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, claims_events, free_port};
 use jojobot_domain::clock::Clock;
@@ -38,18 +37,16 @@ async fn a_boot_keeps_a_key_a_caller_added_to_a_shipped_kind() {
 
     let mut seeding = Dolt::start(&path, port).await.expect("the store comes up");
     migrate::run(seeding.pool()).await.expect("the schema");
-    let memory = DoltMemory::open(seeding.pool().clone());
     let token = "role";
-    memory
-        .declare_kind(
-            token,
-            Origin::Declared,
-            vec![Field::new("laps", ValueType::Number)],
-        )
-        .await
-        .expect("the caller's key lands");
+    jojobot_adapters::testing::legacy::seed_kind_row(
+        seeding.pool(),
+        token,
+        Origin::Declared,
+        &[Field::new("laps", ValueType::Number)],
+    )
+    .await
+    .expect("the caller's key lands, as an older release left it");
     seeding.stop().await;
-    drop(memory);
 
     let booted = jojobot::wiring::boot_store(&path, port, Clock::Real)
         .await

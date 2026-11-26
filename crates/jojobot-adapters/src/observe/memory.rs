@@ -479,25 +479,6 @@ impl Memory for Observed<dyn Memory> {
         )
         .await
     }
-    async fn declare_kind(
-        &self,
-        token: &str,
-        origin: types::Origin,
-        fields: Vec<types::Field>,
-    ) -> Result<bool, MemoryError> {
-        self.result(
-            Operation::Memory(MemoryOperation::DeclareKind),
-            self.inner.declare_kind(token, origin, fields),
-        )
-        .await
-    }
-    async fn reclaim_kind(&self, token: &str) -> Result<(), MemoryError> {
-        self.result(
-            Operation::Memory(MemoryOperation::ReclaimKind),
-            self.inner.reclaim_kind(token),
-        )
-        .await
-    }
     async fn declared_kinds(&self) -> Result<Vec<(String, types::Origin)>, MemoryError> {
         self.result(
             Operation::Memory(MemoryOperation::DeclaredKinds),

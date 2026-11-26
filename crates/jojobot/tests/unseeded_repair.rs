@@ -55,8 +55,11 @@ async fn the_never_loaded_refusal_does_not_send_the_caller_back_into_the_same_ca
     let sid = boot(&http, &url, &session).await;
 
     // **The store's own set is emptied**, which is what admission asks.
-    use jojobot_domain::memory::Memory;
-    let declared = store.declared_kinds().await.expect("the store reads");
+    let declared: Vec<(String, jojobot_domain::memory::types::Origin)> =
+        jojobot_domain::memory::kinds::all()
+            .into_iter()
+            .map(|token| (token, jojobot_domain::memory::types::Origin::Shipped))
+            .collect();
     store.set_kinds(Vec::new());
     let never_loaded = advice(&ask(&http, &url, &session, &capture(&sid, "a claim")).await);
     // **A claim whose name is well spelled, on a set that holds every kind but

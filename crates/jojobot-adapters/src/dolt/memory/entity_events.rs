@@ -3,7 +3,7 @@
 //! State; boot row repairs emit nothing, so they cannot make the import skip.
 
 use jojobot_domain::log::ObjectId;
-use jojobot_domain::log::claims::type_change::{type_declaration_events, type_withdrawal_events};
+use jojobot_domain::log::claims::type_change::type_declaration_events;
 use jojobot_domain::memory::types::DeclaredType;
 
 use super::*;
@@ -54,77 +54,6 @@ pub(super) fn emit_type_declared(
     let events = type_declaration_events(
         held.as_ref(),
         declared,
-        clock.now(),
-        session.map(str::to_string),
-    );
-    if events.is_empty() {
-        return Ok(());
-    }
-    crate::writer::sql::emit(events).map_err(store)
-}
-
-/// **Emit the change one kind write made to the State's kind objects**: the origin the
-/// row holds after the write, or `None` once it is gone. A bare store emits nothing.
-pub(super) fn emit_kind_object(
-    token: &str,
-    held: Option<Origin>,
-    journal: Journal,
-) -> Result<(), MemoryError> {
-    if !journal.takes_part()? {
-        return Ok(());
-    }
-    let Some(events) = crate::writer::sql::read_claims(|state| {
-        jojobot_domain::log::claims::import::kind_object_events(state, token, held)
-    }) else {
-        return Err(store(not_open()));
-    };
-    if events.is_empty() {
-        return Ok(());
-    }
-    crate::writer::sql::emit(events).map_err(store)
-}
-
-/// **Commit a kind writer's transaction.** A kind writer commits natively, which
-/// seals nothing, so a transaction that emitted goes through the request commit
-/// that seals its events into the batch. One that emitted nothing (a seed, a
-/// repeat of what the State holds) commits as it always did.
-pub(super) async fn commit_kind_write(
-    tx: Transaction<'_, MySql>,
-    token: &str,
-    clock: &Clock,
-) -> Result<(), MemoryError> {
-    if crate::writer::sql::has_emitted() {
-        super::super::requests::commit(tx, clock, || {
-            serde_json::json!({ "kind": token }).to_string()
-        })
-        .await
-        .map_err(store)
-    } else {
-        super::super::requests::commit_native(tx)
-            .await
-            .map_err(store)
-    }
-}
-
-/// **Emit the withdrawal of the kind's declaration** the domain chooses, with the
-/// declaration the State holds. A bare store emits nothing; a journaled one refuses
-/// a write with no writer job, and one whose writer has not opened the claims state.
-pub(super) fn emit_type_withdrawn(
-    token: &str,
-    clock: &Clock,
-    journal: Journal,
-    session: Option<&str>,
-) -> Result<(), MemoryError> {
-    if !journal.takes_part()? {
-        return Ok(());
-    }
-    let kind = ObjectId(token.to_string());
-    let Some(held) = crate::writer::sql::read_claims(|state| state.declared(&kind).cloned()) else {
-        return Err(store(not_open()));
-    };
-    let events = type_withdrawal_events(
-        &kind,
-        held.as_ref(),
         clock.now(),
         session.map(str::to_string),
     );
