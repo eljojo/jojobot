@@ -1246,7 +1246,7 @@ pub(crate) fn claims_state_from(writer: &Writer) -> jojobot_domain::log::claims:
 
 async fn compare_grown_claims(scaled: bool) {
     use jojobot_adapters::dolt::memory::DoltMemory;
-    use jojobot_domain::memory::{EntityId, Memory};
+    use jojobot_domain::memory::EntityId;
     use jojobot_exercise::surface::Surface;
     use serde_json::json;
 
@@ -1338,7 +1338,12 @@ async fn compare_grown_claims(scaled: bool) {
         .await
         .expect("the restored store opens");
     let pool = store.pool().clone();
-    let memory = DoltMemory::open(pool.clone()).knowing(jojobot_mcp::provisions());
+    let folded = jojobot_adapters::fold::Folded::new(std::sync::Arc::new(
+        DoltMemory::open(pool.clone()).knowing(jojobot_mcp::provisions()),
+    ));
+    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
+    folded.rebuild().await.expect("the image fills");
+    let memory = folded.reads();
     let entity = EntityId("thing:kettle".into());
     let facts = memory.recall(&entity).await.expect("the row claims read");
     let mut facts: Vec<_> = facts
