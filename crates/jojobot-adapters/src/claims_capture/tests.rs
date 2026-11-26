@@ -1164,6 +1164,64 @@ async fn the_bots_a_callback_names_for_runs_reach_the_door() {
 /// **A store's memory with the shipped kinds declared in it**, as a booted store
 /// holds them: admission asks the store's own kinds, so a case that opens a bare
 /// store would be refused for want of them.
+
+#[tokio::test]
+async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_state_answers() {
+    use jojobot_domain::memory::owned::{is_overlay_key, overlay_fields};
+
+    let (_scratch, mut server, store, _pool, writer) = world("capture-job-overlay").await;
+    let memory = declared(&writer, &store, Arc::new(crate::dolt::memory::DoltMemory::open(
+        store.clone(),
+    )))
+    .await;
+    let new = overlay_fields(Some("Weekly rounds"), Some(&["Rounds".to_string()]));
+    let claim = NewFact {
+        sets: new.keys().cloned().collect(),
+        fields: new,
+        ..NewFact::about(
+            EntityId("view:loops".into()),
+            "Set the name and aliases of this record.",
+            date(2026, 4, 19),
+        )
+    };
+    let written = {
+        let memory = Arc::clone(&memory);
+        within(
+            job(),
+            writer.run(async move { memory.capture(claim).await }),
+        )
+        .await
+    };
+    let Ok(Guarded::Written(fact)) = written else {
+        panic!("the claim on a supplied record is admitted: {written:?}");
+    };
+    assert_eq!(
+        fact.home.0, "view:loops",
+        "it is homed on the supplied record"
+    );
+    assert!(
+        fact.sets.iter().any(|key| is_overlay_key(key)),
+        "it carries the overlay's keys as settings: {:?}",
+        fact.sets
+    );
+    let seam = writer.seam().expect("the seam is open");
+    let (fields, held) = seam
+        .read_claims(|state| {
+            state
+                .thing_as_read("view:loops", &state.declared_types())
+                .map(|(_, fields, held)| (fields, held))
+        })
+        .expect("the State holds the supplied record");
+    assert_eq!(held, 1, "the overlay is one claim on the record");
+    assert!(
+        fields.keys().any(|key| is_overlay_key(key)),
+        "the overlay's keys reach the record in the State: {fields:?}"
+    );
+    writer.drain().await;
+    server.stop().await;
+}
+
+
 async fn declared(
     writer: &Writer,
     pool: &sqlx::MySqlPool,
