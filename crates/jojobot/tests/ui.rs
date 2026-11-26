@@ -14,10 +14,8 @@ use jojobot::auth::IssuerEndpoints;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
-use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, Memory, NewEntity, NewFact, Provenance};
-use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::session::{NewEntry, NewSession, Sessions, Sid};
 use tokio_util::sync::CancellationToken;
 
@@ -1101,19 +1099,7 @@ async fn a_bot_page_shows_the_mailbox_it_owns_and_the_mail_in_it() {
 
 // --- a page holds the newest of what it lists, and says what it left out ------
 
-/// [`page_over_the_log`] over a board of the memory port, for the cases not yet over the log.
-async fn page_over(board: Board, path: &str) -> String {
-    let idp = support::TestIdp::new();
-    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _board) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
-    let client = browser();
-    let cookie = log_in(&client, addr, "/").await;
-    let body = read_text(&client, addr, path, &cookie).await;
-    ct.cancel();
-    body
-}
-
-/// [`page_over`] over a board over the log.
+/// A page of the browser as a logged-in reader sees it, over a board a case built, and nothing else.
 async fn page_over_the_log(board: &LogBoard, path: &str) -> String {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
@@ -1133,28 +1119,6 @@ async fn page_over_the_log(board: &LogBoard, path: &str) -> String {
     let body = read_text(&client, addr, path, &cookie).await;
     ct.cancel();
     body
-}
-
-/// [`otto_bare_over_the_log`] over the memory port, for the cases not yet over the log.
-async fn otto_with_nothing_yet() -> Board {
-    let memory = seeded_memory().await;
-    let bot = EntityId("bot:otto".into());
-    memory
-        .add_entity(NewEntity::new(bot.clone(), "Otto", "the fixture roster"))
-        .await
-        .expect("the bot is written");
-    let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
-    mailboxes
-        .create_mailbox(&MailboxName("otto".to_string()), &bot, None)
-        .await
-        .expect("the box opens");
-    Board {
-        memory,
-        mailboxes,
-        sessions: Arc::new(InMemorySessions::new()),
-        filled: true,
-        state_down: Default::default(),
-    }
 }
 
 /// The count a page says it left out under `id`, or `None` when it says nothing.
@@ -2774,32 +2738,6 @@ async fn signed_in_over_the_log(
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
     (addr, ct, client, cookie)
-}
-
-/// **[`signed_in`] over a board the case built.**
-async fn signed_in_over(board: Board) -> (SocketAddr, CancellationToken, reqwest::Client, String) {
-    let (addr, ct, client, cookie, _) = signed_in_serving(board).await;
-    (addr, ct, client, cookie)
-}
-
-/// **[`signed_in_over`], with the memory the server serves through**: a write a
-/// case makes after the start goes through it, so the image takes it as it takes
-/// a served write.
-async fn signed_in_serving(
-    board: Board,
-) -> (
-    SocketAddr,
-    CancellationToken,
-    reqwest::Client,
-    String,
-    Arc<dyn Memory>,
-) {
-    let idp = support::TestIdp::new();
-    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, board) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
-    let client = browser();
-    let cookie = log_in(&client, addr, "/").await;
-    (addr, ct, client, cookie, board.memory)
 }
 
 /// **[`signed_in`] over the board that holds the views this build supplies.**
@@ -5039,7 +4977,7 @@ async fn a_typed_page_keeps_the_generic_sections_behind_one_closed_fold() {
             "the {kind} page's fold holds them: {folded}"
         );
     }
-    let person = page_over(seeded_board().await, "/person:alpha/").await;
+    let person = page_over_the_log(&seeded_log_board().await, "/person:alpha/").await;
     assert!(person.contains("<h2>Fields</h2>"), "{person}");
     assert!(!person.contains("Everything held"), "{person}");
 }
@@ -5096,10 +5034,11 @@ async fn a_projects_page_carries_what_it_is_what_happened_lately_and_what_sits_i
 }
 
 /// A thread with two claims on different days and a third that was taken back.
-async fn memory_with_a_dated_thread() -> Arc<dyn Memory> {
-    let memory = seeded_memory().await;
+async fn board_with_a_dated_thread() -> LogBoard {
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     put_entity(
-        &*memory,
+        memory,
         EntityId("thread:simpson-kitchen".into()),
         "The kitchen",
         "the fixture roster",
@@ -5193,15 +5132,15 @@ async fn memory_with_a_dated_thread() -> Arc<dyn Memory> {
                 .expect("the wording is archived");
         }
     }
-    memory
+    board
 }
 
 /// **A thread lists its own claims newest first** in a section of their own, and a
 /// claim that was taken back is not among them. Paired in the same read.
 #[tokio::test]
 async fn a_threads_page_lists_the_claims_that_stand_newest_first() {
-    let body = page_over(
-        seeded_board_over(memory_with_a_dated_thread().await).await,
+    let body = page_over_the_log(
+        &board_with_a_dated_thread().await,
         "/thread:simpson-kitchen/",
     )
     .await;
@@ -5326,14 +5265,15 @@ async fn search_verb_answer(addr: SocketAddr, query: &str) -> serde_json::Value 
 async fn an_empty_search_says_when_the_index_has_not_caught_up() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _) = spawn_jojobot_serving_over(
+    let (addr, ct) = spawn_log_jojobot_searching(
         endpoints,
         &[READER],
         &idp,
-        seeded_board().await,
+        &seeded_log_board().await,
         "http",
         None,
         "",
+        Clock::Real,
         Some(jojobot_domain::memory::search::Behind::Unscanned),
     )
     .await;
@@ -5374,7 +5314,7 @@ async fn an_empty_search_says_when_the_index_has_not_caught_up() {
 /// things named for one word are a good answer; none and one are thin.
 #[tokio::test]
 async fn a_thin_search_says_the_words_are_matched_loosely_once_and_a_good_one_does_not() {
-    let board = seeded_board().await;
+    let board = seeded_log_board().await;
     for (handle, name) in [
         ("thing:delta", "Kiln furnace"),
         ("thing:epsilon", "Kiln brick"),
@@ -5382,14 +5322,16 @@ async fn a_thin_search_says_the_words_are_matched_loosely_once_and_a_good_one_do
         ("thing:omega", "Quartz mortar"),
     ] {
         board
-            .memory
+            .stack
+            .harness
+            .writes
             .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
             .await
             .expect("the thing is written")
             .written()
             .expect("nothing collides with it");
     }
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let page = |q: &'static str| {
         let (client, cookie) = (client.clone(), cookie.clone());
         async move { read_text(&client, addr, &format!("/ui/search?q={q}"), &cookie).await }
@@ -5422,9 +5364,11 @@ async fn a_thin_search_says_the_words_are_matched_loosely_once_and_a_good_one_do
 /// say one thing. Paired with a word that finds only a thing, where no such line shows.
 #[tokio::test]
 async fn hits_the_page_does_not_list_are_counted_with_the_way_to_read_them() {
-    let board = seeded_board().await;
+    let board = seeded_log_board().await;
     board
-        .memory
+        .stack
+        .harness
+        .writes
         .add_entity(NewEntity::new(
             EntityId("thing:omega".into()),
             "Quartz mortar",
@@ -5434,7 +5378,7 @@ async fn hits_the_page_does_not_list_are_counted_with_the_way_to_read_them() {
         .expect("the thing is written")
         .written()
         .expect("nothing collides with it");
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
 
     let unlisted = read_text(&client, addr, "/ui/search?q=stall", &cookie).await;
     let line = unlisted
@@ -5493,8 +5437,8 @@ async fn hits_the_page_does_not_list_are_counted_with_the_way_to_read_them() {
 /// found.
 #[tokio::test]
 async fn a_page_with_only_unlisted_hits_does_not_say_nothing_found_or_name_mail() {
-    let board = seeded_board().await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let board = seeded_log_board().await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
 
     let unlisted = read_text(&client, addr, "/ui/search?q=prose", &cookie).await;
     assert!(
@@ -5567,19 +5511,19 @@ async fn a_value_says_how_it_is_known_only_behind_its_fold() {
 
 /// **Two claims set `price` on a thing, and the older is then rewritten in
 /// place.** Alpha (testimony) sets 5, beta (inference) sets 7, then alpha is
-/// rewritten to 6. Returns the memory and alpha's address. Written to the
-/// store, not through a verb, so the rewrite keeps alpha's old moment of
-/// first entry, which is the state a page that picks the newest-entered record
-/// gets wrong.
+/// rewritten to 6. Returns the board and the two addresses. The rewrite is in place,
+/// so alpha keeps its old moment of first entry, which is the state a page that
+/// picks the newest-entered record gets wrong.
 async fn price_written_twice_then_the_older_rewritten(
     handle: &str,
     kind: &str,
 ) -> (
-    Arc<dyn Memory>,
+    LogBoard,
     jojobot_domain::memory::FactAddress,
     jojobot_domain::memory::FactAddress,
 ) {
-    let memory = seeded_memory().await;
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     let id = EntityId(handle.into());
     memory
         .add_entity(NewEntity::new(id.clone(), kind, "the fixture roster"))
@@ -5607,12 +5551,12 @@ async fn price_written_twice_then_the_older_rewritten(
                 .expect("nothing collides"),
         );
     }
-    (memory, both[0].address(), both[1].address())
+    (board, both[0].address(), both[1].address())
 }
 
 /// Rewrite the claim at `address` so it sets `price` to `value`, in place.
 async fn rewrite_price(
-    memory: &Arc<dyn Memory>,
+    memory: &jojobot_domain::log::claims::Writes,
     address: &jojobot_domain::memory::FactAddress,
     value: &str,
 ) {
@@ -5651,10 +5595,9 @@ fn price_row(page: &str) -> &str {
 /// alpha. A page that picked the newest-entered record would keep naming beta.
 #[tokio::test]
 async fn a_page_names_the_write_the_fold_took_the_value_from_after_an_in_place_rewrite() {
-    let (memory, alpha, beta) =
+    let (board, alpha, beta) =
         price_written_twice_then_the_older_rewritten("work:donut-budget", "Donut budget").await;
-    let board = seeded_board_over(memory.clone()).await;
-    let (addr, ct, client, cookie, served) = signed_in_serving(board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let id = EntityId("work:donut-budget".into());
 
     let before = read_text(&client, addr, "/work:donut-budget/", &cookie).await;
@@ -5668,10 +5611,16 @@ async fn a_page_names_the_write_the_fold_took_the_value_from_after_an_in_place_r
         !row.contains("said"),
         "the older write is not the one named: {row}"
     );
-    let backing = memory.backing(&id).await.expect("backing reads");
+    let backing = board
+        .stack
+        .harness
+        .reads
+        .backing(&id)
+        .await
+        .expect("backing reads");
     assert_eq!(backing["price"].fact, beta.local, "the verb names beta");
 
-    rewrite_price(&served, &alpha, "6").await;
+    rewrite_price(&board.stack.harness.writes, &alpha, "6").await;
 
     let after = read_text(&client, addr, "/work:donut-budget/", &cookie).await;
     let row = price_row(&after);
@@ -5684,7 +5633,13 @@ async fn a_page_names_the_write_the_fold_took_the_value_from_after_an_in_place_r
         !row.contains("worked out"),
         "beta is not the one named now: {row}"
     );
-    let backing = memory.backing(&id).await.expect("backing reads");
+    let backing = board
+        .stack
+        .harness
+        .reads
+        .backing(&id)
+        .await
+        .expect("backing reads");
     assert_eq!(
         backing["price"].fact, alpha.local,
         "the verb names alpha, as the page does"
@@ -5703,10 +5658,9 @@ async fn a_page_names_the_write_the_fold_took_the_value_from_after_an_in_place_r
 /// (testimony) is.
 #[tokio::test]
 async fn a_projects_page_names_the_write_the_fold_took_the_value_from_after_an_in_place_rewrite() {
-    let (memory, alpha, _) =
+    let (board, alpha, _) =
         price_written_twice_then_the_older_rewritten("project:donut-fund", "Donut fund").await;
-    let board = seeded_board_over(memory.clone()).await;
-    let (addr, ct, client, cookie, served) = signed_in_serving(board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
 
     let who = |page: &str| -> String {
         let at = page
@@ -5729,7 +5683,7 @@ async fn a_projects_page_names_the_write_the_fold_took_the_value_from_after_an_i
         who(&before)
     );
 
-    rewrite_price(&served, &alpha, "6").await;
+    rewrite_price(&board.stack.harness.writes, &alpha, "6").await;
 
     let after = read_text(&client, addr, "/project:donut-fund/", &cookie).await;
     assert!(
@@ -5862,7 +5816,8 @@ async fn a_topic_holding_decisions_still_says_what_is_around_it() {
 /// the first level, so a row never makes a deep branch look shallow.
 #[tokio::test]
 async fn a_listing_row_says_how_much_sits_under_a_thing_directly_and_in_all() {
-    let memory = seeded_memory().await;
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     for (handle, name, parent) in [
         ("topic:tarps", "Tarps", "topic:widgets"),
         ("topic:pegs", "Pegs", "topic:tarps"),
@@ -5878,8 +5833,7 @@ async fn a_listing_row_says_how_much_sits_under_a_thing_directly_and_in_all() {
     }
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _) =
-        spawn_jojobot_over(endpoints, &[READER], &idp, seeded_board_over(memory).await).await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
 
@@ -5919,7 +5873,8 @@ async fn a_date_key_keeps_its_stored_value_without_a_type_fit_verdict() {
             .0
     }
 
-    let memory = seeded_memory().await;
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     let mut market = NewEntity::new(EntityId("topic:flea".into()), "Flea", "the fixture roster");
     market.parent = Some(EntityId("person:alpha".into()));
     memory
@@ -5945,8 +5900,7 @@ async fn a_date_key_keeps_its_stored_value_without_a_type_fit_verdict() {
     memory.capture(piece).await.expect("the claim is written");
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _) =
-        spawn_jojobot_over(endpoints, &[READER], &idp, seeded_board_over(memory).await).await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
 
@@ -5974,10 +5928,12 @@ async fn a_date_key_keeps_its_stored_value_without_a_type_fit_verdict() {
 /// record is the paired positive: the page shows it.
 #[tokio::test]
 async fn a_bots_page_leaves_out_the_record_of_the_release_notes_it_was_told() {
-    let board = otto_with_nothing_yet().await;
+    let board = otto_bare_over_the_log().await;
     let otto = EntityId("bot:otto".into());
     board
-        .memory
+        .stack
+        .harness
+        .writes
         .capture(NewFact::about(
             otto.clone(),
             "keeps the kiln lit",
@@ -5987,14 +5943,16 @@ async fn a_bots_page_leaves_out_the_record_of_the_release_notes_it_was_told() {
         .expect("the claim is written");
     let mailboxes: Arc<dyn jojobot_domain::mailbox::Mailboxes> = board.mailboxes.clone();
     jojobot_mcp::release_notes::send_unsent_notes(
-        &jojobot_domain::log::claims::Writes::over(board.memory.clone()),
-        &jojobot_domain::memory::testing::reads_of(board.memory.as_ref()),
+        &board.stack.harness.writes,
+        &board.stack.harness.reads,
         &mailboxes,
         &Default::default(),
     )
     .await;
     let recorded = board
-        .memory
+        .stack
+        .harness
+        .reads
         .fields(&otto)
         .await
         .expect("otto reads")
@@ -6002,13 +5960,19 @@ async fn a_bots_page_leaves_out_the_record_of_the_release_notes_it_was_told() {
     assert!(recorded, "the start recorded what it sent otto");
     // The control for the absences below: the record, with its words, is in the
     // store, so a page that showed it would carry them.
-    let held = board.memory.recall(&otto).await.expect("otto reads");
+    let held = board
+        .stack
+        .harness
+        .reads
+        .recall(&otto)
+        .await
+        .expect("otto reads");
     assert!(
         held.iter()
             .any(|fact| fact.content.contains("keeps here the release notes")),
         "the ledger record is held, with its words: {held:?}"
     );
-    let page = page_over(board, "/bot:otto/").await;
+    let page = page_over_the_log(&board, "/bot:otto/").await;
     assert!(page.contains("keeps the kiln lit"), "{page}");
     assert!(
         !page.contains("keeps here the release notes"),

@@ -674,6 +674,26 @@ pub async fn spawn_log_jojobot_clocked(
     base_path: &str,
     clock: jojobot_domain::clock::Clock,
 ) -> (SocketAddr, CancellationToken) {
+    spawn_log_jojobot_searching(
+        endpoints, allowed, idp, board, scheme, mcp, base_path, clock, None,
+    )
+    .await
+}
+
+/// [`spawn_log_jojobot_clocked`] with **the search's memory index reported as behind the
+/// store** when `behind` names how: the state a server is in until a read has filled the index.
+#[allow(clippy::too_many_arguments)]
+pub async fn spawn_log_jojobot_searching(
+    endpoints: IssuerEndpoints,
+    allowed: &[&str],
+    idp: &support::TestIdp,
+    board: &LogBoard,
+    scheme: &str,
+    mcp: Option<Arc<jojobot::auth::Validator>>,
+    base_path: &str,
+    clock: jojobot_domain::clock::Clock,
+    behind: Option<jojobot_domain::memory::search::Behind>,
+) -> (SocketAddr, CancellationToken) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let ui_cfg = UiConfig {
@@ -692,11 +712,19 @@ pub async fn spawn_log_jojobot_clocked(
         board.sessions.clone() as Arc<dyn Sessions>,
         clock,
     );
+    let search: Arc<dyn Search> = match behind {
+        Some(behind) => Arc::new(BehindSearch {
+            inner: served.search.clone(),
+            behind,
+        }),
+        None => served.search.clone(),
+    };
     let state = AppState {
         issuer: Some(support::ISS.to_string()),
         validator: mcp,
         reads: board.reads(),
         ui: Some(Arc::new(ui)),
+        search,
         ..served
     };
     let ct = CancellationToken::new();
