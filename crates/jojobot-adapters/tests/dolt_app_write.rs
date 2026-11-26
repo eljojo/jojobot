@@ -261,7 +261,7 @@ mod capture_done_gate {
     use jojobot_domain::log::claims::job::{CaptureJob, within};
     use jojobot_domain::log::claims::{ClaimSize, Door, Measures};
     use jojobot_domain::memory::testing::{InMemoryMemory, contract};
-    use jojobot_domain::memory::{EntityId, Memory, MemoryError, NewFact, document};
+    use jojobot_domain::memory::{EntityId, MemoryError, NewFact, document};
 
     fn job() -> CaptureJob {
         CaptureJob {
