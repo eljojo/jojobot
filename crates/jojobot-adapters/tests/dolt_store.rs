@@ -2124,10 +2124,11 @@ async fn two_writes_of_one_number_at_once_land_one_and_refuse_the_other_naming_i
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let folded = Arc::new(folded_over(&pool).await);
+    let folded = Store::of(folded_over(&pool).await);
 
     let collection = EntityId("topic:contract-ordinances-race".into());
     folded
+        .writes
         .add_entity(NewEntity::new(
             collection.clone(),
             "Race codes",
@@ -2138,6 +2139,7 @@ async fn two_writes_of_one_number_at_once_land_one_and_refuse_the_other_naming_i
         .written()
         .expect("not blocked");
     folded
+        .writes
         .capture(memory::state(NewFact {
             fields: [("numbers_by".to_string(), "number".to_string())]
                 .into_iter()
@@ -2167,7 +2169,12 @@ async fn two_writes_of_one_number_at_once_land_one_and_refuse_the_other_naming_i
         // refusal. A bot answers it with the token the refusal minted and a
         // reason; a refusal for any other reason is not what this case is about,
         // and fails it.
-        let added = match folded.add_entity(member.clone()).await.expect("add ok") {
+        let added = match folded
+            .writes
+            .add_entity(member.clone())
+            .await
+            .expect("add ok")
+        {
             jojobot_domain::memory::Guarded::Blocked {
                 attempted,
                 candidates,
@@ -2179,6 +2186,7 @@ async fn two_writes_of_one_number_at_once_land_one_and_refuse_the_other_naming_i
                     "a member is refused for more than the words it shares with its family: {candidates:?}"
                 );
                 folded
+                    .writes
                     .add_entity(NewEntity {
                         override_token: Some(jojobot_domain::memory::guard::override_token(
                             &attempted,
@@ -2203,7 +2211,7 @@ async fn two_writes_of_one_number_at_once_land_one_and_refuse_the_other_naming_i
                 .collect(),
             ..NewFact::about(id.clone(), format!("takes {number}"), date(2026, 5, 2))
         });
-        async move { folded.capture(fact).await }
+        async move { folded.writes.capture(fact).await }
     };
     let (first, second, third) = tokio::join!(
         write(&members[0], "7"),
@@ -2449,7 +2457,7 @@ async fn the_dolt_store_keeps_a_mention_as_a_badge_and_serves_it_as_a_handle() {
             .await
             .into_folded(),
     );
-    let bare: Arc<dyn Memory> = writer.clone();
+    let bare: Arc<dyn jojobot_domain::memory::Memory> = writer.clone();
     memory::run_all_mentioning(
         &jojobot_domain::memory::mention::Mentioning::new(bare.clone()),
         &*bare,
@@ -3716,6 +3724,7 @@ async fn a_memory_with_gamma() -> (Store, jojobot_domain::log::claims::Reads, En
 async fn a_fields_hit_answers_with_no_full_listing() {
     let (memory, dolt, gamma) = a_memory_with_gamma().await;
     memory
+        .writes
         .capture(memory::state(NewFact {
             fields: std::collections::BTreeMap::from([(
                 "due_on".to_string(),
@@ -4034,7 +4043,7 @@ impl LeaseWorld {
     }
 
     async fn claim(&mut self, slug: &str, at: jiff::Timestamp) {
-        use jojobot_domain::memory::{Memory, NewFact};
+        use jojobot_domain::memory::NewFact;
 
         let role = EntityId(format!("role:{slug}"));
         let fact = self
@@ -4272,6 +4281,7 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
 async fn a_recall_hit_answers_with_no_full_listing_and_a_miss_still_gets_candidates() {
     let (memory, dolt, gamma) = a_memory_with_gamma().await;
     memory
+        .writes
         .capture(NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1)))
         .await
         .expect("capture ok")
@@ -4301,6 +4311,7 @@ async fn a_recall_hit_answers_with_no_full_listing_and_a_miss_still_gets_candida
 async fn a_history_hit_answers_with_no_full_listing_and_a_miss_still_gets_candidates() {
     let (memory, dolt, gamma) = a_memory_with_gamma().await;
     memory
+        .writes
         .capture(memory::state(NewFact {
             fields: std::collections::BTreeMap::from([(
                 "due_on".to_string(),
@@ -4413,6 +4424,7 @@ async fn the_real_store_does_not_owe_a_person_for_a_deadline_on_one_claim() {
 async fn a_claim_histories_hit_answers_with_no_full_listing_and_a_miss_still_gets_candidates() {
     let (memory, dolt, gamma) = a_memory_with_gamma().await;
     memory
+        .writes
         .capture(NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1)))
         .await
         .expect("capture ok")
@@ -4448,6 +4460,7 @@ async fn a_claim_history_hit_answers_with_no_full_listing_and_both_misses_still_
  {
     let (memory, dolt, gamma) = a_memory_with_gamma().await;
     let claim = memory
+        .writes
         .capture(NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1)))
         .await
         .expect("capture ok")
@@ -5748,91 +5761,6 @@ fn heir_handle(scene: &str, role: &str) -> EntityId {
     )
 }
 
-async fn add_heir_thing(memory: &Store, handle: &EntityId, name: &str, parent: Option<&EntityId>) {
-    memory
-        .add_entity(NewEntity {
-            parent: parent.cloned(),
-            ..NewEntity::new(handle.clone(), name, "contract-fixture")
-        })
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("nothing collides with it");
-}
-
-/// **A folded thing, its child, its survivor, and the survivor's rename.** The
-/// fold is made on `day` and the rename the day after.
-async fn fold_then_rename(memory: &Store, scene: &str, title: &str, day: i8) -> HeirScene {
-    let scene_of = HeirScene {
-        folded: heir_handle(scene, "folded"),
-        kept: heir_handle(scene, "kept"),
-        moved: heir_handle(scene, "moved"),
-        child: heir_handle(scene, "child"),
-    };
-    add_heir_thing(memory, &scene_of.folded, &format!("{title} Folded"), None).await;
-    add_heir_thing(memory, &scene_of.kept, &format!("{title} Kept"), None).await;
-    add_heir_thing(
-        memory,
-        &scene_of.child,
-        &format!("{title} Child"),
-        Some(&scene_of.folded),
-    )
-    .await;
-    memory
-        .merge(
-            &scene_of.folded,
-            &scene_of.kept,
-            None,
-            date(2026, 9, day),
-            &EntityId("bot:sigma".into()),
-            None,
-        )
-        .await
-        .expect("the fold lands");
-    memory
-        .rename_entity(
-            &scene_of.kept,
-            &scene_of.moved,
-            None,
-            date(2026, 9, day + 1),
-            jojobot_domain::memory::Override::none(),
-            None,
-        )
-        .await
-        .expect("the rename answers")
-        .written()
-        .expect("the rename lands");
-    scene_of
-}
-
-/// **A new thing takes the handle a rename freed.**
-async fn take_the_freed_handle(memory: &Store, handle: &EntityId, name: &str) {
-    let heir = NewEntity::new(handle.clone(), name, "contract-fixture");
-    match memory
-        .add_entity(heir.clone())
-        .await
-        .expect("add_entity answers")
-    {
-        jojobot_domain::memory::Guarded::Written(_) => {}
-        jojobot_domain::memory::Guarded::Blocked {
-            attempted,
-            candidates,
-        } => {
-            let token = jojobot_domain::memory::guard::override_token(&attempted, &candidates);
-            memory
-                .add_entity(NewEntity {
-                    override_token: Some(token),
-                    override_reason: Some("a different thing".into()),
-                    ..heir
-                })
-                .await
-                .expect("add_entity answers")
-                .written()
-                .expect("the freed handle is taken by a new thing");
-        }
-    }
-}
-
 /// **The fold as a build from before merge events left it**: no event, and the
 /// forwarding row naming the handle the survivor wore at the fold.
 async fn as_an_older_build_left_it(pool: &sqlx::MySqlPool, folded: &EntityId, kept: &EntityId) {
@@ -5857,23 +5785,20 @@ async fn as_an_older_build_left_it(pool: &sqlx::MySqlPool, folded: &EntityId, ke
 async fn children_of_folds_that_name_a_worn_handle(
     pool: &sqlx::MySqlPool,
 ) -> Vec<(&'static str, EntityId, EntityId)> {
-    let writer = Store::of(
-        jojobot_adapters::testing::TestStore::open(pool)
-            .await
-            .into_folded(),
-    );
-    let before = fold_then_rename(&writer, "before", "Before", 2).await;
-    take_the_freed_handle(&writer, &before.kept, "Before Heir").await;
+    let writer = jojobot_adapters::testing::TestStore::open(pool)
+        .await
+        .into_folded();
+    let before = legacy_fold_then_rename(&writer, "before", "Before", 2).await;
+    legacy_take_the_freed_handle(&writer, &before.kept, "Before Heir").await;
     as_an_older_build_left_it(pool, &before.folded, &before.kept).await;
 
-    let after = fold_then_rename(&writer, "after", "After", 4).await;
-    take_the_freed_handle(&writer, &after.kept, "After Heir").await;
+    let after = legacy_fold_then_rename(&writer, "after", "After", 4).await;
+    legacy_take_the_freed_handle(&writer, &after.kept, "After Heir").await;
     let late = heir_handle("after", "late");
     let late_child = heir_handle("after", "latekid");
-    add_heir_thing(&writer, &late, "After Late", None).await;
-    add_heir_thing(&writer, &late_child, "After Latekid", Some(&late)).await;
+    legacy_add_heir_thing(&writer, &late, "After Late", None).await;
+    legacy_add_heir_thing(&writer, &late_child, "After Latekid", Some(&late)).await;
     writer
-        .writes
         .merge(
             &late,
             &after.kept,
@@ -5886,8 +5811,8 @@ async fn children_of_folds_that_name_a_worn_handle(
         .expect("the fold lands");
     as_an_older_build_left_it(pool, &late, &after.kept).await;
 
-    let tied = fold_then_rename(&writer, "tied", "Tied", 8).await;
-    take_the_freed_handle(&writer, &tied.kept, "Tied Heir").await;
+    let tied = legacy_fold_then_rename(&writer, "tied", "Tied", 8).await;
+    legacy_take_the_freed_handle(&writer, &tied.kept, "Tied Heir").await;
     as_an_older_build_left_it(pool, &tied.folded, &tied.kept).await;
     let one_moment = "2026-09-09T00:00:00Z";
     stamp_writes(pool, &tied.folded, one_moment).await;
@@ -6058,9 +5983,9 @@ async fn dolt_warns_once_about_a_forwarding_row_it_cannot_place() {
     booted(&pool).await;
     let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
     let raw_memory = (*begun.store).clone();
-    let writer = Store::of(begun.into_folded());
-    let scene = fold_then_rename(&writer, "once", "Once", 12).await;
-    take_the_freed_handle(&writer, &scene.kept, "Once Heir").await;
+    let writer = begun.into_folded();
+    let scene = legacy_fold_then_rename(&writer, "once", "Once", 12).await;
+    legacy_take_the_freed_handle(&writer, &scene.kept, "Once Heir").await;
     as_an_older_build_left_it(&pool, &scene.folded, &scene.kept).await;
     let one_moment = "2026-09-12T00:00:00Z";
     stamp_writes(&pool, &scene.folded, one_moment).await;
@@ -6092,7 +6017,6 @@ async fn dolt_warns_once_about_a_forwarding_row_it_cannot_place() {
             .expect("the document reads");
     }
     writer
-        .writes
         .rename_entity(
             &scene.kept,
             &heir_handle("once", "away"),
@@ -6114,7 +6038,7 @@ async fn dolt_warns_once_about_a_forwarding_row_it_cannot_place() {
 
 /// **The older form of a helper, for a case that asserts the rows only the older path writes.**
 async fn legacy_add_heir_thing(
-    memory: &dyn Memory,
+    memory: &dyn jojobot_domain::memory::Memory,
     handle: &EntityId,
     name: &str,
     parent: Option<&EntityId>,
@@ -6132,7 +6056,7 @@ async fn legacy_add_heir_thing(
 
 /// **The older form of a helper, for a case that asserts the rows only the older path writes.**
 async fn legacy_fold_then_rename(
-    memory: &dyn Memory,
+    memory: &dyn jojobot_domain::memory::Memory,
     scene: &str,
     title: &str,
     day: i8,
@@ -6180,7 +6104,11 @@ async fn legacy_fold_then_rename(
 }
 
 /// **The older form of a helper, for a case that asserts the rows only the older path writes.**
-async fn legacy_take_the_freed_handle(memory: &dyn Memory, handle: &EntityId, name: &str) {
+async fn legacy_take_the_freed_handle(
+    memory: &dyn jojobot_domain::memory::Memory,
+    handle: &EntityId,
+    name: &str,
+) {
     let heir = NewEntity::new(handle.clone(), name, "contract-fixture");
     match memory
         .add_entity(heir.clone())
@@ -7259,6 +7187,7 @@ async fn served_over_a_bound_store(pool: &sqlx::MySqlPool) -> Folded {
             .journaled()
             .knowing(provisions),
     ));
+    jojobot_adapters::testing::open_seam(&served.writer(), pool).await;
     served.rebuild().await.expect("the image fills");
     served
 }
@@ -7278,12 +7207,12 @@ async fn a_name_and_aliases_set_on_a_supplied_record_are_served_back_over_the_re
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let served = served_over_a_bound_store(&pool).await;
+    let served = Store::of(served_over_a_bound_store(&pool).await);
     let handle = EntityId("view:loops".into());
 
     jojobot_domain::log::claims::job::within(
         an_operator_job(),
-        served.update_entity(
+        served.writes.update_entity(
             &handle,
             EntityPatch {
                 name: Some("Weekly rounds".into()),
@@ -7305,13 +7234,13 @@ async fn a_name_and_aliases_set_on_a_supplied_record_are_served_back_over_the_re
     };
     let wanted = Some(("Weekly rounds".to_string(), vec!["rounds".to_string()]));
     assert_eq!(
-        wears(served.list_entities(None).await.expect("lists")),
+        wears(served.reads.list_entities(None).await.expect("lists")),
         wanted,
         "the listing does not wear the operator's name"
     );
     served.rebuild().await.expect("the image fills again");
     assert_eq!(
-        wears(served.list_entities(None).await.expect("lists")),
+        wears(served.reads.list_entities(None).await.expect("lists")),
         wanted,
         "the listing does not wear the operator's name after a rebuild"
     );
@@ -7319,11 +7248,11 @@ async fn a_name_and_aliases_set_on_a_supplied_record_are_served_back_over_the_re
     // A stack opened afresh on the same database, as a restart opens one.
     drop(served);
     let provisions = jojobot_adapters::testing::overlay_contract::supplied();
-    let again = Folded::new(Arc::new(
+    let again = Store::of(Folded::new(Arc::new(
         DoltMemory::open(pool.clone())
             .journaled()
             .knowing(provisions),
-    ));
+    )));
     again
         .writer()
         .open_ledgers(&pool)
@@ -7331,7 +7260,7 @@ async fn a_name_and_aliases_set_on_a_supplied_record_are_served_back_over_the_re
         .expect("the ledgers open");
     again.rebuild().await.expect("the image fills");
     assert_eq!(
-        wears(again.list_entities(None).await.expect("lists")),
+        wears(again.reads.list_entities(None).await.expect("lists")),
         wanted,
         "the listing does not wear the operator's name after a restart"
     );
@@ -7347,12 +7276,12 @@ async fn a_claim_captured_on_a_supplied_record_is_read_back_over_the_real_store(
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let served = served_over_a_bound_store(&pool).await;
+    let served = Store::of(served_over_a_bound_store(&pool).await);
     let handle = EntityId("view:loops".into());
 
     let landed = jojobot_domain::log::claims::job::within(
         an_operator_job(),
-        served.capture(NewFact {
+        served.writes.capture(NewFact {
             sets: ["answer_9".to_string()].into(),
             fields: [("answer_9".to_string(), "kept on top".to_string())].into(),
             ..NewFact::about(handle.clone(), "an answer", date(2026, 11, 9))
@@ -7365,6 +7294,7 @@ async fn a_claim_captured_on_a_supplied_record_is_read_back_over_the_real_store(
 
     assert_eq!(
         served
+            .reads
             .fields(&handle)
             .await
             .expect("the keys read")
@@ -7374,6 +7304,7 @@ async fn a_claim_captured_on_a_supplied_record_is_read_back_over_the_real_store(
     );
     assert!(
         served
+            .reads
             .recall(&handle)
             .await
             .expect("recall answers")
@@ -7394,13 +7325,13 @@ async fn a_claim_that_points_at_a_supplied_record_is_read_back_by_handle_over_th
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let served = served_over_a_bound_store(&pool).await;
+    let served = Store::of(served_over_a_bound_store(&pool).await);
     let from = EntityId("view:loops".into());
     let target = EntityId("view:ready".into());
 
     let source = jojobot_domain::log::claims::job::within(
         an_operator_job(),
-        served.capture(NewFact::about(
+        served.writes.capture(NewFact::about(
             target.clone(),
             "the claim it comes from",
             date(2026, 11, 9),
@@ -7412,7 +7343,7 @@ async fn a_claim_that_points_at_a_supplied_record_is_read_back_by_handle_over_th
     .expect("nothing blocks the first capture");
     let pointing = jojobot_domain::log::claims::job::within(
         an_operator_job(),
-        served.capture(NewFact {
+        served.writes.capture(NewFact {
             edge: Some(Edge {
                 shape: EdgeShape::About,
                 object: target.clone(),
@@ -7428,6 +7359,7 @@ async fn a_claim_that_points_at_a_supplied_record_is_read_back_by_handle_over_th
     .expect("nothing blocks the second capture");
 
     let read = served
+        .reads
         .recall(&from)
         .await
         .expect("recall answers")
@@ -7462,7 +7394,7 @@ async fn a_legacy_write_naming_a_supplied_record_files_its_pointers_on_its_ident
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let served = served_over_a_bound_store(&pool).await;
+    let served = Store::of(served_over_a_bound_store(&pool).await);
     let reads = reads_over(&served, &pool).await;
     let loops = EntityId("view:loops".into());
     let holder = EntityId("work:contract-links-alpha".into());
@@ -7484,7 +7416,7 @@ async fn a_legacy_write_naming_a_supplied_record_files_its_pointers_on_its_ident
     };
     let (_, landed) = jojobot_domain::log::claims::job::within(
         an_operator_job(),
-        served.add_entity_with_first_claim(
+        served.writes.add_entity_with_first_claim(
             NewEntity::new(holder.clone(), "Holder", "contract-fixture"),
             first,
         ),
@@ -8297,7 +8229,7 @@ async fn a_restart_serves_the_lease_of_a_renewed_role(merged: bool) {
         .await
         .expect("the home is laid over the State");
     assert_eq!(
-        folded.image_field(&compared, ROLE_CLAIMED_AT),
+        folded.reads().image_field(&compared, ROLE_CLAIMED_AT),
         Some(served_before.get(ROLE_CLAIMED_AT).cloned()),
         "the State the restart serves holds the lease the role served"
     );
@@ -8486,11 +8418,12 @@ async fn a_restore_whose_history_claim_fails_leaves_the_entity_archived() {
         zone: TimeZone::UTC,
         clock: jojobot_domain::clock::Clock::Real,
     };
-    let archived = |memory: &Folded| {
+    let archived = |memory: &Store| {
         let memory = memory.clone();
         let milhouse = milhouse.clone();
         async move {
             memory
+                .reads
                 .list_entities(None)
                 .await
                 .expect("the listing reads")
@@ -8605,10 +8538,11 @@ async fn a_rename_whose_reason_claim_fails_leaves_the_entity_at_its_old_handle()
             .written()
             .expect("not blocked");
     }
-    let listed = |memory: &Folded| {
+    let listed = |memory: &Store| {
         let memory = memory.clone();
         async move {
             memory
+                .reads
                 .list_entities(None)
                 .await
                 .expect("the listing reads")
@@ -8617,10 +8551,11 @@ async fn a_rename_whose_reason_claim_fails_leaves_the_entity_at_its_old_handle()
                 .collect::<Vec<_>>()
         }
     };
-    let rename = |memory: &Folded, token: Option<String>| {
+    let rename = |memory: &Store, token: Option<String>| {
         let (memory, selma, resembling) = (memory.clone(), selma.clone(), resembling.clone());
         async move {
             memory
+                .writes
                 .rename_entity(
                     &selma,
                     &resembling,
