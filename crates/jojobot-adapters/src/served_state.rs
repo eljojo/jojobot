@@ -167,15 +167,11 @@ impl ServedState {
         match crate::writer::sql::reading(Box::pin(self.source.renewals())).await {
             Ok(renewals) => {
                 self.lender.lend(&mut |state| {
-                    state.load_leases(renewals.iter().map(|r| {
-                        (
-                            r.key.as_str(),
-                            r.role.as_str(),
-                            r.moment.as_str(),
-                            r.kept_at,
-                            r.changed_at,
-                        )
-                    }))
+                    state.load_leases(
+                        renewals
+                            .iter()
+                            .map(|r| (r.key.as_str(), r.moment.as_str(), r.kept_at, r.changed_at)),
+                    )
                 });
                 self.stale.store(false, Ordering::SeqCst);
                 *self.retry.failed_at.lock().expect("never poisoned") = None;

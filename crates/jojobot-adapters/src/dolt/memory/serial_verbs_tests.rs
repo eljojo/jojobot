@@ -363,8 +363,9 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
         .expect("the renewals read");
     assert_eq!(renewals.len(), 1, "{renewals:?}");
     assert_eq!(
-        renewals[0].role, world.role,
-        "the key resolves to the role's handle"
+        renewals[0].moment,
+        renewed.to_string(),
+        "the row handed to the State holds the renewed moment under the role's key"
     );
     // One role asked for answers its own renewal, and a role nobody holds answers none.
     let known = world
@@ -385,7 +386,6 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
         state.load_leases(renewals.iter().map(|renewal| {
             (
                 renewal.key.as_str(),
-                renewal.role.as_str(),
                 renewal.moment.as_str(),
                 renewal.kept_at,
                 renewal.changed_at,

@@ -68,22 +68,31 @@ impl State {
     }
 
     /// **Drop every renewal held** and keep `rows` instead, for the boot's load of the
-    /// heartbeat home. A row is `(key, role, moment, kept_at, changed_at)`: the key it is
-    /// filed under and the handle the role answers to. A row naming no thing is skipped.
-    /// **A row filed under the key of a folded thing is skipped too**: after a merge its
-    /// handle names the survivor, and a merge whose clear of the home was lost leaves the
-    /// row there, which would serve the survivor as renewed at the folded role's moment.
+    /// heartbeat home. A row is `(key, moment, kept_at, changed_at)`: the key it is filed
+    /// under, which names its object
+    /// ([`object_filed_under`](super::patch_write::object_filed_under)). A row naming no
+    /// object is skipped. **A row filed under the key of a folded thing is skipped too**:
+    /// after a merge the survivor answers for the folded role, and a merge whose clear of
+    /// the home was lost leaves the row there, which would serve the survivor as renewed at
+    /// the folded role's moment.
     pub fn load_leases<'a>(
         &self,
-        rows: impl IntoIterator<Item = (&'a str, &'a str, &'a str, Timestamp, Option<Timestamp>)>,
+        rows: impl IntoIterator<Item = (&'a str, &'a str, Timestamp, Option<Timestamp>)>,
     ) {
         self.leases.0.write().expect("lease overlay lock").clear();
-        for (key, role, moment, kept_at, changed_at) in rows {
+        for (key, moment, kept_at, changed_at) in rows {
             let filed = ObjectId(key.to_string());
             if self.survivor(&filed) != &filed {
                 continue;
             }
-            self.keep_lease(role, moment, kept_at, changed_at);
+            let Some(object) = super::patch_write::object_filed_under(self, key) else {
+                continue;
+            };
+            self.leases
+                .0
+                .write()
+                .expect("lease overlay lock")
+                .insert(object, (moment.to_string(), kept_at, changed_at));
         }
     }
 

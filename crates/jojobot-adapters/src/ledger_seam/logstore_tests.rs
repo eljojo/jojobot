@@ -3012,26 +3012,9 @@ async fn rebooted(log: &InMemoryLog, home: &HomeDouble) -> Arc<Seam> {
         seam.lend(&mut |state| {
             // The rows are filed under the key of the thing; the State binds a renewal
             // to the spelling the thing answers to, so a row is loaded under its handle.
-            let handles: Vec<String> = rows
-                .iter()
-                .map(|(role, _, _)| {
-                    state
-                        .handle(&ObjectId(role.clone()))
-                        .map_or_else(|| role.clone(), |handle| handle.to_string())
-                })
-                .collect();
             state.load_leases(
                 rows.iter()
-                    .zip(&handles)
-                    .map(|((key, moment, kept_at), handle)| {
-                        (
-                            key.as_str(),
-                            handle.as_str(),
-                            moment.as_str(),
-                            *kept_at,
-                            None,
-                        )
-                    }),
+                    .map(|(key, moment, kept_at)| (key.as_str(), moment.as_str(), *kept_at, None)),
             )
         }),
         "the State answers"

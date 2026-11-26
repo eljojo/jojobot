@@ -69,6 +69,17 @@ pub fn storage_key_in(state: &super::State, object: &crate::log::ObjectId) -> En
     }
 }
 
+/// **The object a row is filed under**, the inverse of [`storage_key_in`]. A key with no
+/// supply prefix is the object's own id when the State holds that object. Any other key is
+/// resolved as a spelling: a supplied record's handle, and a row a handle once filed.
+pub fn object_filed_under(state: &super::State, key: &str) -> Option<crate::log::ObjectId> {
+    let own = crate::log::ObjectId(key.to_string());
+    if !key.starts_with(super::import::SUPPLY_PREFIX) && state.holds_object(&own) {
+        return Some(own);
+    }
+    state.resolve(key).cloned()
+}
+
 /// **What an edit landed**, as the receipt of its call keeps it: the address of the
 /// claim and the key its thing is filed under.
 pub fn landed_of(state: &super::State, address: &FactAddress, record: &RecordId) -> String {

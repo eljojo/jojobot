@@ -292,15 +292,11 @@ impl Folded {
         match crate::writer::sql::reading(Box::pin(self.inner.lease_renewals(None))).await {
             Ok(renewals) => {
                 let _ = self.claims(|state| {
-                    state.load_leases(renewals.iter().map(|r| {
-                        (
-                            r.key.as_str(),
-                            r.role.as_str(),
-                            r.moment.as_str(),
-                            r.kept_at,
-                            r.changed_at,
-                        )
-                    }))
+                    state.load_leases(
+                        renewals
+                            .iter()
+                            .map(|r| (r.key.as_str(), r.moment.as_str(), r.kept_at, r.changed_at)),
+                    )
                 });
                 self.leases_stale.store(false, Ordering::SeqCst);
                 *self.lease_retry.failed_at.lock().expect("never poisoned") = None;
@@ -358,12 +354,7 @@ impl Folded {
             Ok(kept) => {
                 if let Some(kept) = kept.first() {
                     let _ = self.claims(|state| {
-                        state.note_lease(
-                            kept.role.as_str(),
-                            &kept.moment,
-                            kept.kept_at,
-                            kept.changed_at,
-                        )
+                        state.note_lease(role.as_str(), &kept.moment, kept.kept_at, kept.changed_at)
                     });
                 }
                 Ok(())

@@ -66,8 +66,31 @@ fn a_renewals_signal_marks_the_newest_change() {
     let ages = state.field_ages_of(&object("k1"), &state.declared_types());
     assert_eq!(ages.keys[ROLE_CLAIMED_AT], kept_at);
     assert_eq!(ages.newest, Some(changed_at));
-    state.load_leases([("k1", "role:alpha", RENEWED, kept_at, Some(changed_at))]);
+    state.load_leases([("k1", RENEWED, kept_at, Some(changed_at))]);
     assert_eq!(state.newest_change(&object("k1")), Some(changed_at));
+}
+
+/// **A row filed under an object id that is not the object's handle loads and is served.**
+/// A role born on the log has no entity row, so the home files its renewal under the
+/// object's own id and no handle names the row. A row under a key no object answers to is
+/// skipped.
+#[test]
+fn a_row_filed_under_an_object_id_loads_and_is_served() {
+    let state = a_claimed_role();
+    assert_eq!(claimed_at(&state).as_deref(), Some(CLAIMED));
+    let kept_at = at(RENEWED);
+    state.load_leases([
+        ("k1", RENEWED, kept_at, Some(kept_at)),
+        ("nothing-answers-to-this", CLAIMED, kept_at, Some(kept_at)),
+    ]);
+    assert_eq!(claimed_at(&state).as_deref(), Some(RENEWED));
+
+    state.load_leases([("role:alpha", RENEWED, kept_at, Some(kept_at))]);
+    assert_eq!(
+        claimed_at(&state).as_deref(),
+        Some(RENEWED),
+        "a key that is a spelling of the object still loads"
+    );
 }
 
 #[tokio::test]
@@ -176,7 +199,7 @@ fn the_renewal_is_no_part_of_the_state() {
 fn a_load_replaces_what_was_held_and_skips_a_role_that_is_not_there() {
     let state = a_claimed_role();
     state.note_lease("role:alpha", RENEWED, at(RENEWED), None);
-    state.load_leases([("k2", "role:beta", RENEWED, at(RENEWED), None)]);
+    state.load_leases([("k2", RENEWED, at(RENEWED), None)]);
     assert_eq!(claimed_at(&state).as_deref(), Some(CLAIMED));
 }
 

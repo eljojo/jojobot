@@ -2506,10 +2506,6 @@ impl DoltMemory {
             if wanted.as_ref().is_some_and(|wanted| *wanted != role) {
                 continue;
             }
-            // **The row is filed under the storage key**, the badge when the role
-            // wears one, which is no handle a resolver answers to: the handle it
-            // answers to now is read from the key, as every stored pointer's is.
-            let handle = self.pointer_handle(&mut tx, &role).await?;
             let Some(kept_at) = parse_stamp(Some(written_at), role.as_str()) else {
                 continue;
             };
@@ -2517,7 +2513,6 @@ impl DoltMemory {
             // role's other writes are the State's own, and the State orders this one
             // against them.
             renewals.push(jojobot_domain::session::LeaseRenewal {
-                role: handle,
                 key: role,
                 moment,
                 kept_at,

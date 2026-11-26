@@ -1857,7 +1857,7 @@ pub async fn a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles<
         .expect("the renewals are readable");
     let survivors: Vec<_> = held
         .iter()
-        .filter(|r| r.role == alpha.role || r.role == beta.role)
+        .filter(|r| r.moment == minute(1).to_string() || r.moment == minute(3).to_string())
         .collect();
     assert_eq!(
         survivors.len(),

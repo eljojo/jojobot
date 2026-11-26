@@ -2551,11 +2551,10 @@ impl Memory for InMemoryMemory {
                 // The home is filed under the storage key, which is the badge
                 // when the thing wears one and no handle a resolver answers to.
                 let known = self.known();
-                let thing = known
+                known
                     .iter()
                     .find(|e| e.badge.as_deref().unwrap_or(e.id.as_str()) == key.as_str())?;
                 Some(crate::session::LeaseRenewal {
-                    role: thing.id.clone(),
                     key: key.clone(),
                     moment,
                     kept_at,
