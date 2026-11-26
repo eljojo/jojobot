@@ -116,16 +116,21 @@ mod tests {
     use axum::body::{Body, to_bytes};
     use tower::ServiceExt;
 
-    fn handler() -> jojobot_mcp::Jojobot {
-        let memory = Arc::new(
-            jojobot_adapters::search::IndexedMemory::new(Arc::new(
-                jojobot_domain::memory::testing::InMemoryMemory::booted(),
-            ))
-            .expect("index"),
-        );
+    async fn handler() -> jojobot_mcp::Jojobot {
+        let shipped: Vec<_> = jojobot_domain::memory::kinds::shipped_declarations()
+            .into_iter()
+            .chain(jojobot_mcp::seed::shipped_types())
+            .collect();
+        let world =
+            jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &shipped)
+                .await;
+        let memory = Arc::new(world.indexed().await);
         let index = memory.index();
         jojobot_mcp::Jojobot::new(
-            jojobot_mcp::MemoryPorts::over(memory.memory()),
+            jojobot_mcp::MemoryPorts {
+                reads: world.reads.clone(),
+                writes: world.writes.clone(),
+            },
             Arc::new(jojobot_adapters::search::Retrieval::new(
                 index,
                 vec![memory],
@@ -150,7 +155,7 @@ mod tests {
 
     #[tokio::test]
     async fn room_harness_token_is_room_scoped_and_closed_without_configuration() {
-        let handler = handler();
+        let handler = handler().await;
         let read = json!({"operation":"read", "verb":"ping", "arguments":{}});
         for token in [None, Some(String::new()), Some("beta".into())] {
             let app = route(Harness::new(handler.clone()), token);
@@ -172,7 +177,7 @@ mod tests {
 
     #[tokio::test]
     async fn room_harness_token_refuses_and_records_uncredentialled_requests() {
-        let app = route(Harness::new(handler()), Some("alpha".into()));
+        let app = route(Harness::new(handler().await), Some("alpha".into()));
         let read = json!({"operation":"read", "verb":"ping", "arguments":{}});
         let refused = json!({"operation":"refusals"});
         let before = call(app.clone(), Some("alpha"), refused.clone()).await;
