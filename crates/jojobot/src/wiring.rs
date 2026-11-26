@@ -50,6 +50,7 @@ use jojobot_adapters::dolt::sessions::DoltSessions;
 use jojobot_adapters::fold::mail::FoldedMailboxes;
 use jojobot_adapters::fold::sessions::FoldedSessions;
 use jojobot_adapters::fold::{Folded, SharedFold};
+use jojobot_adapters::follower::Follower;
 use jojobot_adapters::owners::MemoryOwners;
 use jojobot_adapters::search::{IndexedMailboxes, IndexedMemory, IndexedSessions, Retrieval};
 use jojobot_domain::clock::Clock;
@@ -186,6 +187,18 @@ pub async fn assemble_memory(
         IndexedMemory::with_writer(memory, folded.writer()).context("opening the search index")?,
     );
     Ok((folded, indexed))
+}
+
+/// **The search index over the claims State alone**: it reads every document through the
+/// fold's reads, behind the gate and the lease gate the fold holds, and takes what a write
+/// touched from the writer's publication. It names no memory port. The served boot builds
+/// its index here; [`assemble_memory`] keeps the stack of the memory port for the cases that
+/// still write through it.
+pub fn assemble_index(folded: &Folded) -> anyhow::Result<Arc<IndexedMemory>> {
+    Ok(Arc::new(
+        IndexedMemory::over_reads(folded.reads(), folded.writer())
+            .context("opening the search index")?,
+    ))
 }
 
 /// The three ports left, wrapped in the decorators every jojobot serves
@@ -678,7 +691,8 @@ pub async fn boot_store_observed(
     // scan is not fatal: the store is the truth, and refusing to start
     // because a projection couldn't be built is worse than a thin `search`.
     // It says so loudly instead.
-    let (folded, indexed) = assemble_memory(observation.memory(resolved)).await?;
+    let folded = Arc::new(Folded::new(observation.memory(resolved)));
+    let indexed = assemble_index(&folded)?;
     folded.writer().set_boot_migrations(&applied);
     // **The ledgers open before anything fills, when the import is done**: the State
     // answers nothing until they are open, and a fill that ran first would read the
@@ -945,10 +959,9 @@ pub async fn boot_store_observed(
         .with_run_bots(bare_memory.run_bots())
         .with_must_reporter(Arc::new(jojobot_adapters::report_must))
         .with_lease_home(Arc::new(bare_memory.heartbeat_home()))
-        // **The layers that followed a write through the stack follow it here**: the fold
-        // publishes what changed, so the search index reads it again, and the observer counts
-        // the call.
-        .with_after_append(folded.clone());
+        // **The layers that follow a write follow it here**: the follower publishes what
+        // changed, so the search index reads it again, and the observer counts the call.
+        .with_after_append(Arc::new(Follower::over(folded.writer())));
     let writes = match observation.after_append() {
         Some(observed) => writes.with_after_append(observed),
         None => writes,
