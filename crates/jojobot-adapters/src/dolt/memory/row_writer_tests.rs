@@ -16,6 +16,130 @@ async fn world(_name: &str) -> World {
     World { memory: Arc::new(LogMemory::of(&harness)), writer: harness.writer(), harness }
 }
 fn id(handle: &str) -> EntityId { EntityId(handle.to_string()) }
+
+#[tokio::test]
+async fn a_job_capture_after_a_merge_keeps_the_rows_and_replay_in_agreement() {
+    use jojobot_domain::log::claims::{KeyId, State, ClaimEvent};
+
+    let world = world("row-writer-merged-ordinal").await;
+    for (handle, name) in [
+        ("person:bart", "Bart"),
+        ("person:homer", "Homer"),
+        ("person:marge", "Marge"),
+    ] {
+        world.add(handle, name).await;
+    }
+    let fact = |handle: &str, value: &str| {
+        let mut fact = NewFact::about(id(handle), "a key write", date(2026, 4, 19));
+        fact.fields = [("k".to_string(), value.to_string())].into();
+        fact.sets = ["k".to_string()].into();
+        fact
+    };
+    for value in ["a1", "a2", "a3"] {
+        world.capture(fact("person:bart", value), true).await;
+    }
+    world.capture(fact("person:homer", "b1"), true).await;
+    let merge = |from: &str, to: &str| {
+        let (memory, from, to) = (world.memory.clone(), id(from), id(to));
+        world.writer.run(async move {
+            memory
+                .merge(
+                    &from,
+                    &to,
+                    Some("filed twice"),
+                    date(2026, 4, 20),
+                    &id("person:homer"),
+                    None,
+                )
+                .await
+                .expect("the merge runs");
+        })
+    };
+    merge("person:bart", "person:homer").await;
+    let seam = world.harness.clone();
+    assert_eq!(
+        seam.read_claims(|state| state.next_ordinal(
+            state.resolve("person:homer").expect("the survivor"),
+            &KeyId("k".into()),
+        )),
+        5,
+        "the folded three writes precede the survivor's next write"
+    );
+    let written = world.capture(fact("person:homer", "after"), true).await;
+    let record = seam.read_claims(|state| state.claim_at(&written.address().to_string())
+        .expect("the captured claim is held").record.clone());
+    let ordinal = claim_events(&world).await.into_iter().find_map(|event| {
+        match event.payload {
+            ClaimEvent::FieldWritten { record: held, key, ordinal, .. }
+                if held == record && key.0 == "k" => Some(ordinal),
+            _ => None,
+        }
+    }).expect("the job appended its key write");
+    assert_eq!(ordinal, 5, "the job stores the merged stream's place");
+
+    let values = |history: Vec<jojobot_domain::memory::FieldWrite>| {
+        history
+            .into_iter()
+            .map(|write| write.value)
+            .collect::<Vec<_>>()
+    };
+    let state_values = |state: &State, handle: &str| {
+        values(
+            state
+                .key_trails(state.resolve(handle).expect("the survivor resolves"))
+                .history
+                .remove("k")
+                .expect("the key has a history"),
+        )
+    };
+    let before = values(
+        world
+            .memory
+            .history(&id("person:homer"), "k")
+            .await
+            .unwrap(),
+    );
+    assert_eq!(
+        before,
+        ["a1", "a2", "a3", "b1", "after"].map(|v| Some(v.into()))
+    );
+    assert_eq!(
+        seam.read_claims(|state| state_values(state, "person:homer")),
+        before
+    );
+
+    world.capture(fact("person:marge", "c1"), true).await;
+    merge("person:homer", "person:marge").await;
+    let rows = values(
+        world
+            .memory
+            .history(&id("person:marge"), "k")
+            .await
+            .unwrap(),
+    );
+    assert_eq!(
+        rows,
+        ["a1", "a2", "a3", "b1", "after", "c1"].map(|v| Some(v.into()))
+    );
+    assert_eq!(
+        seam.read_claims(|state| state_values(state, "person:marge")),
+        rows
+    );
+    let events = claim_events(&world).await;
+    let imported = State::replay(&events);
+    assert_eq!(state_values(&imported, "person:marge"), rows);
+}
+
+
+async fn claim_events(world: &World) -> Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>> {
+    use jojobot_domain::log::LogStore;
+    world.harness.log().read_from(jojobot_domain::log::Position(0), 1000)
+        .await.expect("the log reads").iter()
+        .flat_map(|batch| batch.members().iter())
+        .filter_map(|bytes| crate::claims_log::codec::decode_own(bytes)
+            .expect("every claims event decodes")).collect()
+}
+
 impl World {
     async fn add(&self, handle: &str, name: &str) {
         self.memory.add_entity(NewEntity::new(id(handle), name, "fixture"))
