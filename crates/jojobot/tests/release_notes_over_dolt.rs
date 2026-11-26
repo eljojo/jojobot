@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::owners::MemoryOwners;
 use jojobot_adapters::testing::{begin_fresh_log, free_port, migrated_database, start_unhurried};
@@ -48,15 +47,12 @@ async fn a_start(
     // shares the one writer that serves it, so its writes run in that writer's job
     // and the mail ledger reaches the same log.
     let writer = jojobot_adapters::writer::Writer::default();
-    let folded = Arc::new(
-        jojobot_adapters::fold::Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()))
-            .with_writer(writer.clone()),
-    );
-    // **The ledgers open over the begun log and the fold fills, as the boot does before
-    // anything serves**, so the reads come from the claims State.
+    // The ledger opens before the reads are built, as it does at boot.
     jojobot_adapters::testing::open_seam(&writer, pool).await;
-    folded.rebuild().await.expect("the image fills");
-    let reads = folded.reads();
+    let reads = jojobot_domain::log::claims::Reads::new(
+        writer.claims_lender().expect("the opened ledger lends its State"),
+        Arc::new(|| Ok(())),
+    );
     let memory = jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
         .serialised_by(writer.serial());
     let owners = Arc::new(MemoryOwners::new(reads.clone()));
