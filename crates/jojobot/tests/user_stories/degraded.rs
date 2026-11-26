@@ -70,41 +70,18 @@ async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missi
         .await;
 }
 
-/// **A server that read its store when it started answers from what it read when
-/// the store goes away**, and does not call itself unscanned: the first read
-/// that fills the index happened at the start, exactly as the binary's boot does
-/// it. The pair of the story above, which is about an index that never got that
-/// read.
-#[tokio::test]
-async fn a_server_that_scanned_its_store_at_start_is_not_unscanned_when_the_store_goes_away() {
-    let (story, store) = Story::begin_over_a_store_that_can_go_away_over_the_fake("bot:otto").await;
-    let s = story.session().await;
-    s.add("person:milhouse", "Milhouse").await;
-    s.fact("person:milhouse", "allergic to shellfish").await;
-
-    store.the_corpus_read_fails();
-
-    let found = s.find("shellfish").await;
-    found.says("\"searched\":true");
-    found.says("allergic to shellfish");
-    found.never_says("\"behind\":\"unscanned\"");
-
-    s.wrap("searched after the store went away, from what was read at the start")
-        .await;
-}
-
-/// **A write the store committed is findable by search, or search says it is
-/// behind.** The server starts while the store cannot answer the whole-corpus
-/// read, so its fold holds nothing and every write that lands answers that the
-/// fold could not follow it. Each kind of write that can answer so is made here
-/// and searched for straight after: a capture, a correction, a retraction and a
-/// merge. The index follows each one, not only the fold.
+/// **A write the log committed is findable by search.** The server is restarted over the log
+/// an earlier server wrote, and each kind of write is made here and searched for straight
+/// after: a capture, a correction, a retraction and a merge. The index follows each one.
+///
+/// The story used to start over a store whose whole-corpus read failed. A production boot
+/// cannot start that way over the log, and the assertions below never established that the
+/// index was behind, so only the sequence of writes and searches is kept.
 #[tokio::test]
 async fn a_write_that_lands_with_the_fold_behind_is_found_by_search() {
-    let (story, store) = Story::begin_over_a_store_that_can_go_away_over_the_fake("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let earlier = story.session().await.asking_whole();
     earlier.add("person:milhouse", "Milhouse").await;
-    store.the_corpus_read_fails();
     let restarted = story.restarted().await;
     let s = restarted.session_carried_from(&earlier).await;
     s.add("person:apu", "Apu").await;

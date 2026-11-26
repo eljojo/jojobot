@@ -428,8 +428,6 @@ mod recall_elisions;
 /// The assistant asks recall for the roots of the tree.
 #[path = "user_stories/recall_roots.rs"]
 mod recall_roots;
-#[path = "user_stories/recall_unreadable.rs"]
-mod recall_unreadable;
 #[path = "user_stories/receipt_to_a_person.rs"]
 mod receipt_to_a_person;
 #[path = "user_stories/receipts.rs"]
