@@ -26,16 +26,23 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let opened = crate::testing::TestStore::open(&pool).await;
-    let memory = opened.store.clone();
+
     let folded = opened.into_folded();
     let (request, one, two, manager) =
         contract::a_request_and_two_notes_that_each_change_its_spec(&folded).await;
 
     let pause = std::sync::Arc::new(MergePause::default());
-    memory.pausing_merges(pause.clone());
+    let port = std::sync::Arc::new(PausedMerge {
+        port: folded.writer().write_port(),
+        pause: pause.clone(),
+    });
+    let writes =
+        jojobot_domain::log::claims::Writes::over_log(port, jojobot_domain::clock::Clock::Real)
+            .serialised_by(folded.writer().serial());
+    let reads = folded.reads();
     let day = jiff::civil::date(2026, 10, 4);
-    let first = folded.merge(&one, &request, None, day, &manager, None);
-    let second = folded.merge(&two, &request, None, day, &manager, None);
+    let first = writes.merge(&one, &request, None, day, &manager, None);
+    let second = writes.merge(&two, &request, None, day, &manager, None);
     let watching = async {
         pause.entered.notified().await;
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -50,7 +57,7 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
     first.expect("the first merge lands");
     second.expect("the second merge lands");
 
-    let written: Vec<String> = folded
+    let written: Vec<String> = reads
         .history(&request, GENERATION)
         .await
         .expect("the history reads")
@@ -66,7 +73,7 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
         "a generation was written twice: {written:?}"
     );
     assert_eq!(
-        folded
+        reads
             .fields(&request)
             .await
             .expect("readable")
@@ -75,4 +82,54 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
         Some("3"),
         "{written:?}"
     );
+}
+
+// Pause after the decision reaches submit, while the writer still owns the job.
+struct PausedMerge {
+    port: std::sync::Arc<dyn jojobot_domain::log::claims::WritePort>,
+    pause: std::sync::Arc<MergePause>,
+}
+
+impl jojobot_domain::log::claims::ClaimsLender for PausedMerge {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.port.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::WritePort for PausedMerge {
+    fn needs_the_writer(&self) -> bool {
+        self.port.needs_the_writer()
+    }
+
+    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+        self.pause
+            .entries
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.port.settle().await
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+        if self.pause.entries.load(std::sync::atomic::Ordering::SeqCst) == 1 {
+            self.pause.entered.notify_one();
+            self.pause.release.notified().await;
+        }
+        self.port.submit(receipt, ledger, claims, at).await
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<
+        Option<(String, jojobot_domain::app::AppReceipt)>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        self.port.app_attempt(key)
+    }
 }
