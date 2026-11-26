@@ -1714,16 +1714,17 @@ async fn claims_import_holds_the_keys_the_store_serves_over_an_older_account() {
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
     let pool = store("claims-import-older-account").await;
     for keys in [&["mood"][..], &["mood", "hat"][..]] {
-        seed_declaration(&pool,
-                DeclaredType::new(
-                    "sketch",
-                    keys.iter()
-                        .map(|key| Field::new(key, ValueType::Text))
-                        .collect(),
-                ),
-            )
-            .await
-            .expect("the declaration lands");
+        seed_declaration(
+            &pool,
+            DeclaredType::new(
+                "sketch",
+                keys.iter()
+                    .map(|key| Field::new(key, ValueType::Text))
+                    .collect(),
+            ),
+        )
+        .await
+        .expect("the declaration lands");
     }
     sqlx::query(
         "DELETE FROM type_write WHERE name = 'sketch' \
@@ -1770,11 +1771,12 @@ async fn claims_reconcile_withdraws_a_shipped_kind_the_build_stopped_shipping() 
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
     let pool = store("claims-reconcile-removed-kind").await;
     thing(&pool, "person:homer", "Homer").await;
-    seed_declaration(&pool,
-            DeclaredType::new("sketch", vec![Field::new("mood", ValueType::Text)]),
-        )
-        .await
-        .expect("a caller's type");
+    seed_declaration(
+        &pool,
+        DeclaredType::new("sketch", vec![Field::new("mood", ValueType::Text)]),
+    )
+    .await
+    .expect("a caller's type");
     import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
         .expect("the import runs");
@@ -2457,7 +2459,9 @@ async fn seed_declaration(
 ) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM type_field WHERE type_name = ? AND owner = 'type'")
-        .bind(&declared.name).execute(&mut *tx).await?;
+        .bind(&declared.name)
+        .execute(&mut *tx)
+        .await?;
     for (ordinal, field) in declared.fields.iter().enumerate() {
         sqlx::query("INSERT INTO type_field (type_name, key_name, ordinal, holds, folds, origin, owner, required, one_of, must) VALUES (?, ?, ?, ?, ?, 'declared', 'type', ?, ?, ?)")
             .bind(&declared.name).bind(&field.key).bind(ordinal as i64 + 1)
@@ -2465,12 +2469,21 @@ async fn seed_declaration(
             .bind(field.required).bind(field.one_of_cell()).bind(declared.must.as_deref())
             .execute(&mut *tx).await?;
     }
-    let ordinal: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(ordinal), 0) + 1 FROM type_write WHERE name = ?")
-        .bind(&declared.name).fetch_one(&mut *tx).await?;
-    let fields: Vec<_> = declared.fields.iter().map(|field| serde_json::json!({
-        "key": field.key, "holds": field.holds_token(), "folds": field.folds.as_token(),
-        "required": field.required, "one_of": field.one_of_cell(),
-    })).collect();
+    let ordinal: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(ordinal), 0) + 1 FROM type_write WHERE name = ?")
+            .bind(&declared.name)
+            .fetch_one(&mut *tx)
+            .await?;
+    let fields: Vec<_> = declared
+        .fields
+        .iter()
+        .map(|field| {
+            serde_json::json!({
+                "key": field.key, "holds": field.holds_token(), "folds": field.folds.as_token(),
+                "required": field.required, "one_of": field.one_of_cell(),
+            })
+        })
+        .collect();
     sqlx::query("INSERT INTO type_write (name, ordinal, written_at, by_session, fields) VALUES (?, ?, ?, NULL, ?)")
         .bind(&declared.name).bind(ordinal).bind(at().to_string())
         .bind(serde_json::Value::Array(fields).to_string()).execute(&mut *tx).await?;

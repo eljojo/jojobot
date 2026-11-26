@@ -51,7 +51,8 @@ async fn two_claims_on_one_key(
     handle: &str,
 ) -> (EntityId, jojobot_domain::memory::Fact) {
     let id = EntityId(handle.to_string());
-    memory.writes
+    memory
+        .writes
         .add_entity(NewEntity::new(id.clone(), "Kettle", "fixture"))
         .await
         .expect("add")
@@ -62,7 +63,8 @@ async fn two_claims_on_one_key(
         let mut fact = NewFact::about(id.clone(), words, date(2026, 10, 9));
         fact.fields.insert("mood".into(), mood.into());
         fact.sets.insert("mood".into());
-        let written = memory.writes
+        let written = memory
+            .writes
             .capture(fact)
             .await
             .expect("capture")
@@ -79,7 +81,8 @@ async fn two_claims_on_one_key(
 async fn a_live_clear_by_a_claim_that_does_not_hold_the_key_leaves_the_value() {
     let memory = a_store("stored-removal-live").await;
     let (thing, older) = two_claims_on_one_key(&memory, "thing:kettle").await;
-    memory.writes
+    memory
+        .writes
         .add_entity(NewEntity::new(
             EntityId("bot:beta".into()),
             "Beta",
@@ -100,7 +103,8 @@ async fn a_live_clear_by_a_claim_that_does_not_hold_the_key_leaves_the_value() {
         Some(Some("calm".to_string())),
         "the older claim holds its own write before the clear"
     );
-    memory.writes
+    memory
+        .writes
         .update_fact(
             &older.address(),
             FactPatch {
