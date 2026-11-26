@@ -742,3 +742,102 @@ async fn a_hostile_where_is_refused_on_every_door_and_the_server_answers_the_nex
         ["thing:delta", "thing:gamma"]
     );
 }
+
+/// **The comparison case as it was written before types named for a shipped kind were closed**, kept whole
+/// for the beat the live case no longer holds: a declaration named for ANOTHER kind belongs to that kind,
+/// and a call naming no kind counts what that leaves out. The live proof of the count is in jojobot-mcp
+/// (`a_call_naming_no_kind_counts_what_a_kind_without_a_licence_left_out`); this one waits for the judge.
+#[ignore = "the beat of a type named for another kind needs a caller to declare one; a shipped type is closed to callers (judge verdict pending, operator rule)"]
+#[tokio::test]
+async fn a_comparison_needs_the_declaration_of_the_kind_named_as_it_was_written_with_a_type_named_for_another_kind()
+ {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session_on("2026-10-09", None).await;
+    a_board(&s).await;
+    let refused = |line: &'static str| {
+        let s = &s;
+        async move {
+            s.refused("recall", json!({ "kind": "thing", "where": line }))
+                .await
+        }
+    };
+
+    // ── a mistake in the line names the token and where it is ───────────────
+    let broken = refused("status == done").await;
+    broken.says("position 9");
+    broken.says("'='");
+    refused("status = done &").await.says("position 15");
+    refused("(status = done").await.says("')'");
+    // The refusal names the type the value had to be, which the line does not say.
+    refused("size > banana").await.says("number");
+    refused("   ").await.says("empty");
+
+    // ── a comparison no declaration licenses is refused by name ─────────────
+    //
+    // `rank` holds numbers and nobody said so.
+    //
+    // Each refusal names the call that would license it and the type it needs,
+    // neither of which the line holds.
+    let unlicensed = refused("rank > 1").await;
+    unlicensed.says("declare_type");
+    unlicensed.says("number");
+    refused("rank contains 10").await.says("list:text");
+    // A relative date is a date, and only a key declared one is asked as one.
+    let undated = refused("rank <= today").await;
+    undated.says("declare_type");
+    undated.says("date");
+
+    // …and a declaration named for ANOTHER kind belongs to that kind: a person's
+    // `rank` is not a thing's. A call naming the kind is refused, and a call
+    // naming none leaves the things out and counts them rather than shrinking in
+    // silence.
+    s.call(
+        "declare_type",
+        json!({
+            "name": "person",
+            "fields": [{ "key": "rank", "holds": "number" }],
+        }),
+    )
+    .await
+    .says("\"name\":\"person\"");
+    refused("rank > 1").await.says("declare_type");
+    let by_kind = s
+        .shape(
+            "everything ranked above one, naming no kind",
+            json!({ "where": "rank > 1" }),
+        )
+        .await;
+    assert!(handles_of(&by_kind).is_empty(), "{}", by_kind.raw());
+    let left_out = &by_kind.json()["left_out_unlicensed"];
+    assert_eq!(left_out[0]["kind"], "thing", "{}", by_kind.raw());
+    assert_eq!(left_out[0]["count"], 2, "{}", by_kind.raw());
+
+    // A type under a name that is no kind is vocabulary: it licenses any thing
+    // carrying its key, with the kind named or not.
+    s.call(
+        "declare_type",
+        json!({
+            "name": "ranked",
+            "fields": [{ "key": "rank", "holds": "number" }],
+        }),
+    )
+    .await
+    .says("\"name\":\"ranked\"");
+    assert_eq!(which(&s, "rank > 1").await, ["thing:delta", "thing:gamma"]);
+    assert_eq!(
+        handles_of(
+            &s.shape(
+                "everything ranked above one, naming no kind",
+                json!({ "where": "rank > 1" }),
+            )
+            .await
+        ),
+        ["thing:delta", "thing:gamma"]
+    );
+
+    // ── a key nothing holds is not an empty answer ──────────────────────────
+    let misspelt = refused("sttaus = done").await;
+    // The refusal lists, in order, the keys the things do hold: words the line
+    // never sent. (`status` alone would match the answer's own `"status"` field.)
+    misspelt.says("due, note, owner, rank, size, status, touches");
+}
