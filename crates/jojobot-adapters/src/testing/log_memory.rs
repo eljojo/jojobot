@@ -1,0 +1,443 @@
+//! **The memory port over the log alone**, for the cases that hold a rule through the port's
+//! verbs and its reads, as the shared memory contract and the seeded command sequences do.
+//!
+//! Every write goes through a [`Writes`] over the log and every read through a [`Reads`] over
+//! the State, so a case that takes a `&dyn Memory` runs against the path the served process
+//! runs. Nothing here decides anything: a verb is the write handle's verb of the same name.
+
+use std::collections::BTreeMap;
+
+use async_trait::async_trait;
+use jiff::civil::Date;
+use jojobot_domain::log::claims::{ClaimsLender, Reads, Writes};
+use jojobot_domain::memory as m;
+use jojobot_domain::memory::{EntityId, MemoryError};
+
+use super::log_harness::LogHarness;
+
+/// The write handle and the reads of a log world, as a memory port.
+pub struct LogMemory {
+    writes: Writes,
+    reads: Reads,
+}
+
+impl LogMemory {
+    /// The port over the writes and the reads of `harness`.
+    pub fn of(harness: &LogHarness) -> LogMemory {
+        LogMemory {
+            writes: harness.writes.clone(),
+            reads: harness.reads.clone(),
+        }
+    }
+}
+
+#[async_trait]
+impl m::Memory for LogMemory {
+    fn image_field(&self, entity: &EntityId, key: &str) -> Option<Option<String>> {
+        self.reads.image_field(entity, key)
+    }
+
+    async fn add_entity(&self, new: m::NewEntity) -> Result<m::Guarded<m::Entity>, MemoryError> {
+        self.writes.add_entity(new).await
+    }
+
+    async fn add_entity_with_first_claim(
+        &self,
+        new: m::NewEntity,
+        first: m::NewFact,
+    ) -> Result<m::Guarded<(m::Entity, m::Fact)>, MemoryError> {
+        self.writes.add_entity_with_first_claim(new, first).await
+    }
+
+    async fn update_entity_with_claim(
+        &self,
+        handle: &EntityId,
+        patch: m::EntityPatch,
+        claim: m::NewFact,
+    ) -> Result<m::Guarded<(m::Entity, m::Fact)>, MemoryError> {
+        self.writes
+            .update_entity_with_claim(handle, patch, claim)
+            .await
+    }
+
+    async fn capture_companion(
+        &self,
+        claim: m::NewFact,
+    ) -> Result<m::Guarded<m::Fact>, MemoryError> {
+        self.writes.capture_companion(claim).await
+    }
+
+    async fn retract_with_claim(
+        &self,
+        address: &m::FactAddress,
+        reason: Option<&str>,
+        date: Date,
+        caller: &EntityId,
+        session: Option<&str>,
+        claim: m::NewFact,
+    ) -> Result<m::Guarded<(m::Retraction, m::Fact)>, MemoryError> {
+        self.writes
+            .retract_with_claim(address, reason, date, caller, session, claim)
+            .await
+    }
+
+    async fn update_fact_with_claim(
+        &self,
+        address: &m::FactAddress,
+        patch: m::FactPatch,
+        caller: &EntityId,
+        claim: m::NewFact,
+    ) -> Result<m::Guarded<(m::Fact, m::Fact)>, MemoryError> {
+        self.writes
+            .update_fact_with_claim(address, patch, caller, claim)
+            .await
+    }
+
+    async fn list_entities(
+        &self,
+        kind: Option<m::EntityKind>,
+    ) -> Result<Vec<m::Entity>, MemoryError> {
+        self.reads.list_entities(kind).await
+    }
+
+    async fn former_handles(&self) -> Result<Vec<m::FormerHandle>, MemoryError> {
+        self.reads.former_handles().await
+    }
+
+    async fn backing(
+        &self,
+        entity: &EntityId,
+    ) -> Result<BTreeMap<String, m::FieldBacking>, MemoryError> {
+        self.reads.backing(entity).await
+    }
+
+    async fn built_on(&self, source: &m::FactAddress) -> Result<Vec<m::Fact>, MemoryError> {
+        self.reads.built_on(source).await
+    }
+
+    async fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
+        self.reads.thought_writers(thread).await
+    }
+
+    async fn keys_holding(
+        &self,
+        key: &str,
+        test: &m::filter::Test,
+        kind: Option<m::EntityKind>,
+    ) -> Result<Vec<EntityId>, MemoryError> {
+        self.reads.keys_holding(key, test, kind).await
+    }
+
+    async fn ordered_first_k(
+        &self,
+        key: &str,
+        holds: m::types::ValueType,
+        direction: m::filter::Direction,
+        kind: Option<m::EntityKind>,
+        among: Option<&[EntityId]>,
+        k: usize,
+    ) -> Result<m::holders::OrderedHead, MemoryError> {
+        self.reads
+            .ordered_first_k(key, holds, direction, kind, among, k)
+            .await
+    }
+
+    async fn referring_to(&self, target: &EntityId) -> Result<Vec<m::Fact>, MemoryError> {
+        self.reads.referring_to(target).await
+    }
+
+    async fn children(&self, parent: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
+        self.reads.children(parent).await
+    }
+
+    async fn update_entity(
+        &self,
+        handle: &EntityId,
+        patch: m::EntityPatch,
+    ) -> Result<m::Guarded<m::Entity>, MemoryError> {
+        self.writes.update_entity(handle, patch).await
+    }
+
+    async fn rename_entity(
+        &self,
+        from: &EntityId,
+        to: &EntityId,
+        parent: Option<EntityId>,
+        date: Date,
+        resemblance: m::Override<'_>,
+        session: Option<&str>,
+    ) -> Result<m::Guarded<m::Entity>, MemoryError> {
+        self.writes
+            .rename_entity(from, to, parent, date, resemblance, session)
+            .await
+    }
+
+    async fn archive_entity(
+        &self,
+        id: &EntityId,
+        reason: &str,
+        session: Option<&str>,
+    ) -> Result<m::Entity, MemoryError> {
+        self.writes.archive_entity(id, reason, session).await
+    }
+
+    async fn restore_entity(
+        &self,
+        id: &EntityId,
+        history: Option<&m::restore_history::RestoreHistory>,
+        session: Option<&str>,
+    ) -> Result<(m::Entity, m::Archived, Option<m::Fact>), MemoryError> {
+        self.writes.restore_entity(id, history, session).await
+    }
+
+    async fn capture(&self, fact: m::NewFact) -> Result<m::Guarded<m::Fact>, MemoryError> {
+        self.writes.capture(fact).await
+    }
+
+    async fn capture_many(
+        &self,
+        facts: Vec<m::NewFact>,
+        continuation_of: BTreeMap<usize, usize>,
+    ) -> Result<m::Guarded<Vec<m::Fact>>, MemoryError> {
+        self.writes.capture_many(facts, continuation_of).await
+    }
+
+    async fn recall(&self, subject: &EntityId) -> Result<Vec<m::Fact>, MemoryError> {
+        self.reads.recall(subject).await
+    }
+
+    async fn update_fact(
+        &self,
+        address: &m::FactAddress,
+        patch: m::FactPatch,
+        caller: &EntityId,
+    ) -> Result<m::Guarded<m::Fact>, MemoryError> {
+        self.writes.update_fact(address, patch, caller).await
+    }
+
+    async fn history(
+        &self,
+        entity: &EntityId,
+        key: &str,
+    ) -> Result<Vec<m::FieldWrite>, MemoryError> {
+        self.reads.history(entity, key).await
+    }
+
+    async fn claim_history(
+        &self,
+        address: &m::FactAddress,
+    ) -> Result<Vec<m::ClaimWrite>, MemoryError> {
+        self.reads.claim_history(address).await
+    }
+
+    async fn entity_history(
+        &self,
+        entity: &EntityId,
+    ) -> Result<Vec<m::EntityVersion>, MemoryError> {
+        self.reads.entity_history(entity).await
+    }
+
+    async fn keys_kept_off_the_thing(
+        &self,
+        address: &m::FactAddress,
+    ) -> Result<std::collections::BTreeSet<String>, MemoryError> {
+        self.reads.keys_kept_off_the_thing(address).await
+    }
+
+    async fn claim_histories(
+        &self,
+        entity: &EntityId,
+    ) -> Result<std::collections::HashMap<m::FactId, Vec<m::ClaimWrite>>, MemoryError> {
+        self.reads.claim_histories(entity).await
+    }
+
+    async fn merge_events(
+        &self,
+        entity: Option<&EntityId>,
+    ) -> Result<Vec<m::MergeEvent>, MemoryError> {
+        self.reads.merge_events(entity).await
+    }
+
+    async fn moved_address(
+        &self,
+        address: &m::FactAddress,
+    ) -> Result<Option<m::FactAddress>, MemoryError> {
+        self.reads.moved_address(address).await
+    }
+
+    async fn unmapped_claims(
+        &self,
+        entity: &EntityId,
+    ) -> Result<Vec<m::unmapped::UnmappedClaim>, MemoryError> {
+        self.reads.unmapped_claims(entity).await
+    }
+
+    async fn key_trails(&self, entity: &EntityId) -> Result<m::KeyTrails, MemoryError> {
+        self.reads.key_trails(entity).await
+    }
+
+    async fn fields(&self, entity: &EntityId) -> Result<BTreeMap<String, String>, MemoryError> {
+        self.reads.fields(entity).await
+    }
+
+    async fn field_ages(&self, entity: &EntityId) -> Result<m::FieldAges, MemoryError> {
+        self.reads.field_ages(entity).await
+    }
+
+    async fn echoed_defaults(
+        &self,
+        entity: &EntityId,
+        fields: &BTreeMap<String, String>,
+    ) -> Vec<String> {
+        self.reads
+            .echoed_defaults(entity, fields)
+            .await
+            .unwrap_or_default()
+    }
+
+    async fn retract(
+        &self,
+        address: &m::FactAddress,
+        reason: Option<&str>,
+        date: Date,
+        caller: &EntityId,
+        session: Option<&str>,
+    ) -> Result<m::Retraction, MemoryError> {
+        self.writes
+            .retract(address, reason, date, caller, session)
+            .await
+    }
+
+    async fn merge(
+        &self,
+        folded: &EntityId,
+        survivor: &EntityId,
+        reason: Option<&str>,
+        date: Date,
+        caller: &EntityId,
+        session: Option<&str>,
+    ) -> Result<m::Merge, MemoryError> {
+        self.writes
+            .merge(folded, survivor, reason, date, caller, session)
+            .await
+    }
+
+    async fn set_prose(
+        &self,
+        entity: &EntityId,
+        prose: &str,
+        session: Option<&str>,
+    ) -> Result<String, MemoryError> {
+        self.writes.set_prose(entity, prose, session).await
+    }
+
+    async fn scan(&self) -> Result<Vec<m::search::DocScan>, MemoryError> {
+        self.reads.scan().await
+    }
+
+    async fn scan_entity(
+        &self,
+        entity: &EntityId,
+    ) -> Result<Option<m::search::DocScan>, MemoryError> {
+        self.reads.scan_entity(entity).await
+    }
+
+    async fn names(&self, wanted: &m::Wanted) -> Result<Option<m::Names>, MemoryError> {
+        self.reads.names(wanted).await
+    }
+
+    fn claims_lender(&self) -> Option<std::sync::Arc<dyn ClaimsLender>> {
+        self.reads.claims_lender()
+    }
+
+    async fn declare_type(
+        &self,
+        declared: m::types::DeclaredType,
+        by_session: Option<&str>,
+    ) -> Result<m::types::DeclaredType, MemoryError> {
+        self.writes.declare_type(declared, by_session).await
+    }
+
+    async fn declared_types(&self) -> Result<Vec<m::types::DeclaredType>, MemoryError> {
+        self.reads.declared_types().await
+    }
+
+    async fn declared_types_shared(
+        &self,
+    ) -> Result<std::sync::Arc<Vec<m::types::DeclaredType>>, MemoryError> {
+        self.reads.declared_types_shared().await
+    }
+
+    async fn displaced_type(&self, name: &str) -> Result<Option<m::types::Displaced>, MemoryError> {
+        self.reads.displaced_type(name).await
+    }
+
+    async fn declared_kinds(&self) -> Result<Vec<(String, m::types::Origin)>, MemoryError> {
+        self.reads.declared_kinds().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jojobot_domain::memory::owned::Provisions;
+
+    use super::*;
+    use crate::fold_agreement::{disagreement, landed_enough, run_sequence};
+
+    /// The seeds a default run draws, and the steps each takes.
+    const SEEDS: std::ops::Range<u64> = 0..30;
+    const STEPS: usize = 30;
+
+    /// **A State replayed from the log serves what the writes patched.** Seeded command
+    /// sequences over every memory verb (an entity added, a claim captured, edited or taken
+    /// back, two things merged, a thing renamed, archived or restored, a type declared) run
+    /// through the write handle of a log world. A second world is then booted over the log the
+    /// writes left, as a process boots, and every read of it is asked beside the same read of
+    /// the first, in the order it is served. A disagreement names the seed and the read, and the
+    /// seed alone replays it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_state_replayed_from_the_log_serves_what_the_writes_patched() {
+        let mut failures = Vec::new();
+        let mut traces = Vec::new();
+        for seed in SEEDS {
+            let live_world = LogHarness::boot(&Provisions::default(), &[]).await;
+            let live = LogMemory::of(&live_world);
+            let trace = run_sequence(seed, STEPS, &live, &|_| {}).await;
+            let replayed_world =
+                LogHarness::boot_over(live_world.log().clone(), &Provisions::default(), &[]).await;
+            let replayed = LogMemory::of(&replayed_world);
+            if let Some(report) = disagreement(&live, &replayed).await {
+                failures.push(format!("seed {seed}: {report}"));
+            }
+            traces.push(trace);
+        }
+        assert!(
+            failures.is_empty(),
+            "{} of {} seeds disagree; replay one with its seed.\n{}",
+            failures.len(),
+            SEEDS.end - SEEDS.start,
+            failures.first().cloned().unwrap_or_default()
+        );
+        // **Agreement over writes that did not land agrees about nothing.**
+        if let Err(why) = landed_enough(&traces) {
+            panic!("the writes did not land through the write handle: {why}");
+        }
+    }
+
+    /// **The comparison is not blind**: two worlds that took different seeded sequences are told
+    /// apart, so the agreement above is not an agreement of two things that were never asked.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_comparison_tells_two_different_worlds_apart() {
+        let mut worlds = Vec::new();
+        for seed in [1, 2] {
+            let world = LogHarness::boot(&Provisions::default(), &[]).await;
+            run_sequence(seed, STEPS, &LogMemory::of(&world), &|_| {}).await;
+            worlds.push(world);
+        }
+        let (a, b) = (LogMemory::of(&worlds[0]), LogMemory::of(&worlds[1]));
+        assert!(
+            disagreement(&a, &b).await.is_some(),
+            "two worlds of different sequences read the same"
+        );
+    }
+}
