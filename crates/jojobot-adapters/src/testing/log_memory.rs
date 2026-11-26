@@ -551,4 +551,65 @@ mod tests {
         )
         .await;
     }
+
+    /// **An address under a former handle is followed to where the claim is now.** A thing is
+    /// renamed and then merged into another, and its claim is asked for by the first handle it
+    /// wore: the rename history finds the thing and the merge events find where its claims went.
+    /// The survivor serves the claim at the address the port answers with.
+    #[tokio::test]
+    async fn an_address_under_a_former_handle_follows_the_thing_through_a_merge_over_the_log() {
+        use jojobot_domain::memory::{FactAddress, Memory, NewEntity, NewFact, Override};
+        let world = LogHarness::boot(&Provisions::default(), &[]).await;
+        let store = LogMemory::of(&world);
+        let day = |d| jiff::civil::date(2026, 9, d);
+        let (alpha, renamed, survivor) = (
+            EntityId::person("person:alpha"),
+            EntityId::person("person:lisa"),
+            EntityId::person("person:marge"),
+        );
+        for id in [&alpha, &survivor] {
+            store
+                .add_entity(NewEntity::new(id.clone(), &id.0, "user-named"))
+                .await
+                .expect("add ok")
+                .written()
+                .expect("not blocked");
+        }
+        let claim = store
+            .capture(NewFact::about(alpha.clone(), "plays chess", day(1)))
+            .await
+            .expect("capture ok")
+            .written()
+            .expect("not blocked");
+        store
+            .rename_entity(&alpha, &renamed, None, day(2), Override::none(), None)
+            .await
+            .expect("renamed")
+            .written()
+            .expect("not blocked");
+        store
+            .merge(
+                &renamed,
+                &survivor,
+                Some("filed twice"),
+                day(3),
+                &EntityId("bot:sigma".into()),
+                None,
+            )
+            .await
+            .expect("merged");
+
+        let asked = FactAddress::new(alpha.clone(), claim.id.clone());
+        let moved = store
+            .moved_address(&asked)
+            .await
+            .expect("followed")
+            .expect("the claim was moved by the merge");
+        assert_eq!(moved.home, survivor, "the claim is on the survivor now");
+        let served = store.recall(&survivor).await.expect("recall ok");
+        assert!(
+            served.iter().any(|fact| fact.address() == moved),
+            "the moved address names a claim the survivor serves: {served:?}"
+        );
+    }
 }
