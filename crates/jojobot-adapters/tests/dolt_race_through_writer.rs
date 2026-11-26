@@ -18,7 +18,7 @@ use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::testing::contract as memory;
-use jojobot_domain::memory::{EntityId, FactStatus, Memory, MemoryError, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, FactStatus, MemoryError, NewEntity, NewFact};
 use tokio::sync::Barrier;
 use tokio::time::timeout;
 

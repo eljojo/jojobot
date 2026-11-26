@@ -326,7 +326,7 @@ async fn writer_recovery_an_ambiguous_mail_commit_uses_the_same_native_rail_relo
 async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writer() {
     use crate::{dolt::memory::DoltMemory, fold::Folded};
     use jojobot_domain::memory::testing::contract::state;
-    use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
     let scratch = Scratch::new("writer-fence-drop");
     let mut server = Dolt::start(&scratch.0, free_port())

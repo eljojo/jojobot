@@ -17,7 +17,7 @@ use jojobot_domain::app::{
     AppOutcome, AppPrincipal, AppSpec, DeployEvent, authorize, hash_token, mint_token,
 };
 use jojobot_domain::memory::testing::contract as memory;
-use jojobot_domain::memory::{EntityId, EntityKind, Memory, NewEntity};
+use jojobot_domain::memory::{EntityId, EntityKind, NewEntity};
 
 #[derive(Clone)]
 struct Store {
