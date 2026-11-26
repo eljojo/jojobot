@@ -5468,7 +5468,7 @@ mod serial_tests;
 #[cfg(test)]
 mod serial_verbs_tests;
 use key_trails::trails_from;
-mod lease_note;
+pub mod lease_note;
 mod link_rule;
 mod numbered;
 mod rename_rows;

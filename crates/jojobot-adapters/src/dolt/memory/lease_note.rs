@@ -75,6 +75,37 @@ impl HeartbeatHome {
     }
 }
 
+/// **The home is where the served State reads its renewals from**: every row, filed under
+/// the key the write filed it under. The State finds the object by that key, and the home
+/// reads no entity row to name one.
+#[async_trait::async_trait]
+impl crate::served_state::LeaseSource for HeartbeatHome {
+    async fn renewals(&self) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
+        let mut tx = self.pool.begin().await.map_err(store)?;
+        let rows: Vec<(String, String, String)> =
+            sqlx::query_as("SELECT role, moment, written_at FROM role_lease_heartbeat")
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(store)?;
+        commit_native(tx).await.map_err(store)?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(key, moment, written_at)| {
+                let kept_at = parse_stamp(Some(written_at), &key)?;
+                // **A renewal is a change of the role at the moment the home kept it.**
+                // The role's other writes are the State's own, and the State orders this
+                // one against them.
+                Some(jojobot_domain::session::LeaseRenewal {
+                    key: EntityId(key),
+                    moment,
+                    kept_at,
+                    changed_at: Some(kept_at),
+                })
+            })
+            .collect())
+    }
+}
+
 #[async_trait::async_trait]
 impl jojobot_domain::log::claims::lease_home::LeaseHome for HeartbeatHome {
     async fn keep(&self, role: &EntityId, moment: &str) -> Result<jiff::Timestamp, MemoryError> {

@@ -8179,7 +8179,7 @@ async fn a_restart_serves_the_lease_of_a_renewed_role_merged_into_another() {
 /// **The real heartbeat home, but one read of the whole home fails once the case arms it**,
 /// and every other read answers.
 struct HomeReadFailsOnce {
-    store: Arc<DoltMemory>,
+    home: jojobot_adapters::dolt::memory::lease_note::HeartbeatHome,
     armed: std::sync::atomic::AtomicBool,
 }
 
@@ -8191,7 +8191,7 @@ impl jojobot_adapters::served_state::LeaseSource for HomeReadFailsOnce {
                 "the heartbeat home cannot be read".into(),
             ));
         }
-        jojobot_adapters::served_state::LeaseSource::renewals(&*self.store).await
+        jojobot_adapters::served_state::LeaseSource::renewals(&self.home).await
     }
 }
 
@@ -8218,7 +8218,7 @@ async fn a_fill_after_a_failed_heartbeat_read_serves_the_renewed_lease() {
     booted(&pool).await;
     let memory = TestStore::open(&pool).await;
     let flaky = Arc::new(HomeReadFailsOnce {
-        store: memory.store.clone(),
+        home: memory.store.heartbeat_home(),
         armed: std::sync::atomic::AtomicBool::new(false),
     });
     let served = ServedState::new(memory.writer(), flaky.clone());

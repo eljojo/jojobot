@@ -27,13 +27,6 @@ pub trait LeaseSource: Send + Sync {
     async fn renewals(&self) -> Result<Vec<LeaseRenewal>, MemoryError>;
 }
 
-#[async_trait]
-impl LeaseSource for DoltMemory {
-    async fn renewals(&self) -> Result<Vec<LeaseRenewal>, MemoryError> {
-        self.lease_renewal_rows(None).await
-    }
-}
-
 /// **How a read of a role retries the lease load**: one reload at a time, and none within
 /// the backoff after one failed. A recovery of any kind clears the failure, so a staleness
 /// that comes later is tried at once.

@@ -725,7 +725,7 @@ pub async fn boot_store_observed(
     // It says so loudly instead.
     let served = ServedState::new(
         jojobot_adapters::writer::Writer::default(),
-        Arc::new(bare_memory.clone()),
+        Arc::new(bare_memory.heartbeat_home()),
     );
     let indexed = assemble_index(&served)?;
     served.writer().set_boot_migrations(&applied);
