@@ -7,8 +7,8 @@ use jojobot_adapters::dolt::{memory::DoltMemory, migrate};
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{TestStore, shared_database, without_stamps};
 use jojobot_domain::memory::{
-    EntityId, EntityPatch, EntitySnapshot, EntityVersion, FactAddress, FactId, FactPatch, FieldAges,
-    NewEntity, NewFact,
+    EntityId, EntityPatch, EntitySnapshot, EntityVersion, FactAddress, FactId, FactPatch,
+    FieldAges, NewEntity, NewFact,
 };
 use sqlx::Row;
 
@@ -112,8 +112,8 @@ async fn persisted_child_ages(
 // or its event stream. Re-import after the moved-claim rewrite to keep that edge.
 async fn persisted_reads(store: &DoltMemory) -> jojobot_domain::log::claims::Reads {
     let rows = store.import_rows().await.expect("the historical rows read");
-    let events = jojobot_domain::log::claims::import::import(&rows.rows)
-        .expect("the historical rows map");
+    let events =
+        jojobot_domain::log::claims::import::import(&rows.rows).expect("the historical rows map");
     let state = jojobot_domain::log::claims::State::replay(&events);
     jojobot_domain::log::claims::Reads::new(
         Arc::new(std::sync::Mutex::new(state)),
@@ -239,7 +239,9 @@ async fn merge_versions_live_history_matches_the_six_store_versions() {
 async fn merge_versions_live_child_history_and_ages_match_the_store() {
     let (pool, _store, folded) = merged("merge-versions-child").await;
     let child = EntityId("work:gamma".into());
-    let expected = persisted_history(&pool, &child).await.expect("child history");
+    let expected = persisted_history(&pool, &child)
+        .await
+        .expect("child history");
     assert_eq!(expected.len(), 2, "{expected:?}");
     let (versions, ages) = from_state(&folded, "work:gamma");
     assert_eq!(
@@ -250,7 +252,9 @@ async fn merge_versions_live_child_history_and_ages_match_the_store() {
         without_stamps(&format!("{ages:?}")),
         without_stamps(&format!(
             "{:?}",
-            persisted_child_ages(&pool, &child).await.expect("child ages")
+            persisted_child_ages(&pool, &child)
+                .await
+                .expect("child ages")
         ))
     );
 }
@@ -312,7 +316,9 @@ async fn merge_versions_import_keeps_the_childs_historic_snapshot_and_ages() {
         without_stamps(&format!("{versions:?}")),
         without_stamps(&format!(
             "{:?}",
-            persisted_history(&pool, &child).await.expect("store history")
+            persisted_history(&pool, &child)
+                .await
+                .expect("store history")
         ))
     );
     assert_eq!(
@@ -322,7 +328,9 @@ async fn merge_versions_import_keeps_the_childs_historic_snapshot_and_ages() {
         )),
         without_stamps(&format!(
             "{:?}",
-            persisted_child_ages(&pool, &child).await.expect("store ages")
+            persisted_child_ages(&pool, &child)
+                .await
+                .expect("store ages")
         ))
     );
 }

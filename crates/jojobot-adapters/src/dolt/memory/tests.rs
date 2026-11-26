@@ -276,14 +276,18 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
     let first = EntityId::person("person:contract-badge-collision-holder");
     let memory = crate::testing::TestStore::open(&pool).await.into_folded();
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().write_port(), jojobot_domain::clock::Clock::Real,
-    ).serialised_by(memory.writer().serial());
-    let taken = writes.add_entity(NewEntity::new(first.clone(), "First", "contract-fixture"))
-    .await
-    .expect("the first row is seeded")
-    .written().expect("the first entity is admitted")
-    .badge
-    .expect("the first entity was badged");
+        memory.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(memory.writer().serial());
+    let taken = writes
+        .add_entity(NewEntity::new(first.clone(), "First", "contract-fixture"))
+        .await
+        .expect("the first row is seeded")
+        .written()
+        .expect("the first entity is admitted")
+        .badge
+        .expect("the first entity was badged");
 
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let rigged: Draw = {
@@ -313,7 +317,8 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
         "the draw must be asked again after each collision, not just once"
     );
 
-    let known = memory.reads()
+    let known = memory
+        .reads()
         .list_entities(None)
         .await
         .expect("the known rows read");
@@ -342,14 +347,18 @@ async fn a_badge_draw_that_never_frees_gives_up_rather_than_duplicating() {
     let first = EntityId::person("person:contract-badge-collision-blocker");
     let memory = crate::testing::TestStore::open(&pool).await.into_folded();
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().write_port(), jojobot_domain::clock::Clock::Real,
-    ).serialised_by(memory.writer().serial());
-    let taken = writes.add_entity(NewEntity::new(first.clone(), "First", "contract-fixture"))
-    .await
-    .expect("the first row is seeded")
-    .written().expect("the first entity is admitted")
-    .badge
-    .expect("the first entity was badged");
+        memory.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(memory.writer().serial());
+    let taken = writes
+        .add_entity(NewEntity::new(first.clone(), "First", "contract-fixture"))
+        .await
+        .expect("the first row is seeded")
+        .written()
+        .expect("the first entity is admitted")
+        .badge
+        .expect("the first entity was badged");
 
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let never_frees: Draw = {
