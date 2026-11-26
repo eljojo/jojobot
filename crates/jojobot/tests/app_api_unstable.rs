@@ -11,15 +11,15 @@ use std::sync::Arc;
 
 use jojobot::app_api::Apps;
 use jojobot::{AppState, build_app_operating};
-use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_domain::app::operations::OperationSpec;
 use jojobot_domain::app::{AppPrincipal, AppSpec, hash_token, mint_token};
-use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
 use jojobot_domain::session::Sessions;
 use jojobot_mcp::app_ops::{Answer, Entry, Registry};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
+
+mod support;
 
 fn op(operation: &str, kinds: &[&str], keys: &[&str]) -> OperationSpec {
     OperationSpec {
@@ -71,22 +71,23 @@ async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
     let addr = listener.local_addr().unwrap();
     // **The views the build ships are served by the store, as in the binary**, so
     // an app that asks the view `ready` meets the one a bot meets.
-    let supplied = jojobot_mcp::provisions();
-    let store = Arc::new(InMemoryMemory::booted().knowing(supplied));
-    let indexed = Arc::new(IndexedMemory::new(store).expect("the search index opens"));
-    let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let memory: Arc<dyn Memory> = indexed.memory();
     let mailboxes: Arc<dyn jojobot_domain::mailbox::Mailboxes> =
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
+    let stack = support::log_stack::LogStack::boot(
+        jojobot_domain::clock::Clock::default(),
+        &(sessions.clone() as Arc<dyn Sessions>),
+        &mailboxes,
+    )
+    .await;
     let state = AppState {
         resource: format!("http://{addr}/mcp"),
         issuer: None,
         validator: None,
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
-        reads: jojobot_domain::memory::testing::reads_of(memory.as_ref()),
-        writes: jojobot_domain::log::claims::Writes::over(memory.clone()),
-        search,
+        reads: stack.harness.reads.clone(),
+        writes: stack.harness.writes.clone(),
+        search: stack.search.clone(),
         mailboxes: mailboxes.clone(),
         sessions: sessions.clone(),
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
@@ -100,7 +101,6 @@ async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
     };
     jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads, &state.mailboxes).await;
     let _ = jojobot_mcp::seed::ensure_shipped_types(&state.writes).await;
-    let _ = jojobot_mcp::seed::ensure_kinds(&memory).await;
     for (handle, name) in [
         ("role:alpha", "Alpha"),
         ("work:beta", "Beta"),
@@ -117,22 +117,8 @@ async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
     }
     // **The operator is the person the instance's record names**, the one box an
     // app may post to.
+    // The instance record is the one the startup passes seed, as on every served instance.
     let instance = EntityId("topic:instance".into());
-    if state
-        .reads
-        .recall(&instance)
-        .await
-        .map(|f| f.is_empty())
-        .unwrap_or(true)
-    {
-        state
-            .writes
-            .add_entity(NewEntity::new(instance.clone(), "This instance", "fixture"))
-            .await
-            .expect("add")
-            .written()
-            .expect("not blocked");
-    }
     let mut naming = NewFact::about(
         instance,
         "who the operator is",
@@ -1264,6 +1250,8 @@ async fn unstable_a_granted_mailbox_counts_reads_each_bots_new_count_and_oldest_
             {"bot": "bot:alpha", "new": 2, "quarantined": 0, "oldest_new_sent_at": "2026-03-05T09:00:00Z"},
             {"bot": "bot:assistant", "new": 0, "quarantined": 0, "oldest_new_sent_at": null},
             {"bot": "bot:beta", "new": 1, "quarantined": 0, "oldest_new_sent_at": "2026-03-05T11:00:00Z"},
+            // The box the startup passes open for the other identity the build ships.
+            {"bot": "bot:defrag", "new": 0, "quarantined": 0, "oldest_new_sent_at": null},
         ]}),
         "a person's box is not listed, an empty box has no age, and a row carries nothing but its four keys"
     );
