@@ -7,10 +7,9 @@ use std::sync::Arc;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::Position;
 use jojobot_domain::log::claims::{ClaimsLender, Reads, Writes};
-use jojobot_domain::memory::{EntityId, Memory, MemoryError, NewEntity};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 
 use crate::dolt::Dolt;
-use crate::dolt::memory::DoltMemory;
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::Writer;
 
@@ -22,11 +21,10 @@ async fn world(name: &str) -> (Scratch, Dolt, Writer, sqlx::MySqlPool, Writes, E
     let pool = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&pool).await;
     crate::testing::declare_shipped_kinds_in_the_log(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
-    let memory = memory.journaled();
     let writer = Writer::default();
     let homer = EntityId("person:homer".into());
-    let adding = memory.clone();
+    crate::testing::open_seam(&writer, &pool).await;
+    let adding = Writes::over_log(writer.write_port(), Clock::Real).serialised_by(writer.serial());
     let added = homer.clone();
     writer
         .run(async move {
