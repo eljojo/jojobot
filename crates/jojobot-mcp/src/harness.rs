@@ -96,16 +96,6 @@ pub(crate) fn writing_as_bot(jojobot: &Jojobot, bot: &str) -> String {
     key
 }
 
-/// **The store every plain handler is built over**: the shipped kinds booted
-/// WITH the keys a startup declares for them. A store that holds the kinds as
-/// rows with no keys enforces none of what the kinds declare (a named set for
-/// `status`, `advances_from`, `outcome`, `ended`; the floor of required keys;
-/// the kind a reference points at), so a case written on it to exercise that
-/// vocabulary could not fail. One place, so a constructor cannot drift back.
-fn plain_store() -> InMemoryMemory {
-    InMemoryMemory::seeded()
-}
-
 /// **The served stack's way of holding a thing, booted where a case has no runtime to
 /// wait on**: `Writes` and `Reads` over one seam over an in-memory log, booted on a
 /// thread of its own so a constructor stays a plain function. Nothing in the boot waits
@@ -661,30 +651,32 @@ impl jojobot_domain::log::claims::WritePort for FailsPart {
 /// can differ from the first only by the port it commits through ([`Served::over`]).
 pub(crate) fn handler_on(served: &Served) -> Jojobot {
     Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(plain_store())),
+        crate::MemoryPorts {
+            reads: served.reads.clone(),
+            writes: served.writes.clone(),
+        },
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
-    .with_reads(served.reads.clone())
-    .with_writes(served.writes.clone())
 }
 
 /// [`handler_on`] with the search port a case gives it, so a type-only question is answered
 /// by the port with the hits the case chose.
 pub(crate) fn handler_on_searching(served: &Served, search: Arc<SpySearch>) -> Jojobot {
     Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(plain_store())),
+        crate::MemoryPorts {
+            reads: served.reads.clone(),
+            writes: served.writes.clone(),
+        },
         search,
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
-    .with_reads(served.reads.clone())
-    .with_writes(served.writes.clone())
 }
 
 /// Run `future` to its end on a thread of its own, so a synchronous test constructor can
@@ -709,30 +701,32 @@ fn on_a_runtime<T: Send>(future: impl std::future::Future<Output = T> + Send) ->
 pub(crate) fn handler_staged() -> (Jojobot, Served) {
     let served = Served::plain();
     let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(plain_store())),
+        crate::MemoryPorts {
+            reads: served.reads.clone(),
+            writes: served.writes.clone(),
+        },
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
-    )
-    .with_reads(served.reads.clone())
-    .with_writes(served.writes.clone());
+    );
     (jojobot, served)
 }
 
 pub(crate) fn handler() -> Jojobot {
     let served = served(&jojobot_domain::memory::owned::Provisions::default());
     Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(plain_store())),
+        crate::MemoryPorts {
+            reads: served.reads,
+            writes: served.writes,
+        },
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
-    .with_reads(served.reads)
-    .with_writes(served.writes)
 }
 
 /// **A handler over a store that declares no keys for the shipped kinds** — the
@@ -742,15 +736,16 @@ pub(crate) fn handler() -> Jojobot {
 pub(crate) fn handler_bare() -> Jojobot {
     let served = served_declaring(&jojobot_domain::memory::owned::Provisions::default(), &[]);
     Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
+        crate::MemoryPorts {
+            reads: served.reads,
+            writes: served.writes,
+        },
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
-    .with_reads(served.reads)
-    .with_writes(served.writes)
 }
 
 /// **A handler over a store the case holds**, so a case can stage a state the
@@ -800,9 +795,17 @@ pub(crate) fn handler_over_mentions(memory: Arc<dyn Memory>) -> Jojobot {
 /// [`handler`]. This is the one seam that can go red on the data.
 pub(crate) fn handler_shipped() -> Jojobot {
     let served = served(&crate::provisions());
-    shipped_over(InMemoryMemory::seeded())
-        .with_reads(served.reads)
-        .with_writes(served.writes)
+    Jojobot::new(
+        crate::MemoryPorts {
+            reads: served.reads,
+            writes: served.writes,
+        },
+        Arc::new(SpySearch::default()),
+        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        Arc::new(InMemorySessions::new()),
+        Arc::new(InMemoryTeachings::new()),
+        seeded_registry(),
+    )
 }
 
 /// **[`handler_shipped`] over a store that already holds a row at each of these
@@ -860,17 +863,16 @@ pub(crate) async fn handler_shipped_over_stored_rows(handles: &[&str]) -> Jojobo
     }
     let harness = LogHarness::boot_over(first.log().clone(), &crate::provisions(), &shipped).await;
     Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(
-            InMemoryMemory::seeded().knowing(crate::provisions()),
-        )),
+        crate::MemoryPorts {
+            reads: harness.reads,
+            writes: harness.writes,
+        },
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
-    .with_reads(harness.reads)
-    .with_writes(harness.writes)
 }
 
 /// **A stack booted on the log the way the binary boots one**: the shipped kinds and
@@ -894,21 +896,6 @@ pub(crate) async fn log_booted(
     .await;
     crate::seed::startup_seeds(&harness.writes, &harness.reads, mailboxes, &clock).await;
     harness
-}
-
-fn shipped_over(store: InMemoryMemory) -> Jojobot {
-    let supplied = crate::provisions();
-    // **The store is told what the build supplies**: the fake binds each supplied
-    // record in its claims State and composes its fields and page from there, as
-    // the served store does.
-    Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(store.knowing(supplied))),
-        Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(InMemorySessions::new()),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
 }
 
 /// **[`handler_shipped`] with the real index in front of it**, in the order
@@ -945,15 +932,16 @@ pub(crate) fn handler_field_provisioned(at: EntityId, key: &str, value: &str) ->
     ]);
     let served = served(&supplied);
     Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(plain_store().knowing(supplied))),
+        crate::MemoryPorts {
+            reads: served.reads,
+            writes: served.writes,
+        },
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
-    .with_reads(served.reads)
-    .with_writes(served.writes)
 }
 
 /// **A handler over a store the case holds, with the real index in front of
@@ -994,7 +982,10 @@ fn indexed_over(
     let indexed: Arc<IndexedMemory> = Arc::new(on_a_runtime(served.harness.indexed()));
     let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
     Jojobot::carrying(
-        crate::MemoryPorts::over(Arc::new(plain_store())),
+        crate::MemoryPorts {
+            reads: served.reads.clone(),
+            writes: served.writes.clone(),
+        },
         search,
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -1002,8 +993,6 @@ fn indexed_over(
         seeded_registry(),
         carriers,
     )
-    .with_reads(served.reads.clone())
-    .with_writes(served.writes.clone())
 }
 
 /// The retired shape of [`handler_indexed_with_carriers`]: an index over a store of the case.
@@ -1029,15 +1018,16 @@ pub(crate) fn handler_indexed_carrying(
 pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
     let served = served(&jojobot_domain::memory::owned::Provisions::default());
     Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(plain_store())),
+        crate::MemoryPorts {
+            reads: served.reads,
+            writes: served.writes,
+        },
         spy,
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
-    .with_reads(served.reads)
-    .with_writes(served.writes)
 }
 
 /// Pull the single text block out of a tool result.
