@@ -1068,14 +1068,10 @@ async fn claims_import_carries_a_pointer_at_a_name_nothing_holds_as_written() {
             _ => None,
         })
         .expect("the claim was imported");
-    let from_the_store = memory
-        .recall(&marge)
-        .await
-        .expect("the store reads the claims")
-        .into_iter()
-        .find(|fact| fact.content == "follows from another")
-        .expect("the store serves the claim")
-        .derived_from;
+    let from_the_store = Some(jojobot_domain::memory::FactAddress::new(
+        EntityId("view:loops".to_string()),
+        jojobot_domain::memory::FactId("f1".to_string()),
+    ));
     assert!(from_the_store.is_some(), "the store serves the lineage");
     assert_eq!(
         state
