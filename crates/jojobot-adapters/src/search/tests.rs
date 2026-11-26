@@ -88,6 +88,56 @@ async fn a_fold_makes_the_holders_of_the_folded_thing_findable_by_the_survivor()
     .await;
 }
 
+/// **The shared searchable cases over a log world**: the three contract-shaped cases above, with
+/// the writes through the write handle and the index filled from the State of the world.
+#[tokio::test]
+async fn a_things_own_word_is_found_stored_and_supplied_over_the_log() {
+    let (_world, stored, stored_retrieval) = an_index_over_the_log().await;
+    let id = EntityId(contract::SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into());
+    let supplied = jojobot_domain::memory::owned::Provisions::new(vec![
+        jojobot_domain::memory::owned::Provision::record(
+            Entity {
+                folded_names: Vec::new(),
+                id: id.clone(),
+                kind: EntityKind::VIEW,
+                name: "Contract Shipped View".into(),
+                aliases: Vec::new(),
+                source: "jojobot".into(),
+                crm: None,
+                parent: None,
+                boot: Default::default(),
+                merged_into: None,
+                badge: None,
+                archived: None,
+            },
+            BTreeMap::new(),
+        ),
+    ]);
+    let supplied_world = crate::testing::log_harness::LogHarness::boot(&supplied, &[]).await;
+    let supplied_index = Arc::new(supplied_world.indexed().await);
+    contract::a_things_own_word_is_found_stored_and_supplied(
+        &stored,
+        &stored_retrieval,
+        &Retrieval::new(supplied_index.index(), vec![]),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_search_holding_a_key_and_a_value_finds_exactly_the_things_that_hold_them_over_the_log() {
+    let (_world, store, retrieval) = an_index_over_the_log().await;
+    contract::search_finds_the_things_holding_a_key_and_a_value(&store, &retrieval).await;
+}
+
+#[tokio::test]
+async fn a_fold_makes_the_holders_of_the_folded_thing_findable_by_the_survivor_over_the_log() {
+    let (_world, store, retrieval) = an_index_over_the_log().await;
+    contract::a_holder_of_the_folded_thing_is_found_by_the_survivor_after_a_fold(
+        &store, &retrieval,
+    )
+    .await;
+}
+
 /// **The fake offers the signal a real store does, and it moves under every
 /// write.** A fake with no signal is scanned on every read, so no case could
 /// show whether a read skipped the scan; a signal that missed a kind of write
