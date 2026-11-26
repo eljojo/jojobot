@@ -402,9 +402,7 @@ async fn a_type_declared_and_redeclared_twice_leaves_three_writes_in_order() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
     let keys = |names: &[&str]| -> Vec<Field> {
         names
             .iter()
@@ -418,11 +416,13 @@ async fn a_type_declared_and_redeclared_twice_leaves_three_writes_in_order() {
         (&["flavor", "glaze", "sprinkles"][..], None),
     ] {
         memory
+            .writes
             .declare_type(DeclaredType::new("recipe", keys(names)), session)
             .await
             .expect("a caller's declaration lands");
     }
     memory
+        .writes
         .declare_type(
             DeclaredType::shipped("ledger", keys(&["balance"])),
             Some("run-bart"),
@@ -430,13 +430,22 @@ async fn a_type_declared_and_redeclared_twice_leaves_three_writes_in_order() {
         .await
         .expect("a shipped declaration lands");
 
-    let rows: Vec<(String, i32, Option<String>, String, String)> = sqlx::query_as(
-        "SELECT name, ordinal, by_session, written_at, fields
-         FROM type_write ORDER BY name, ordinal",
-    )
-    .fetch_all(&pool)
-    .await
-    .expect("the writes read");
+    let mut rows: Vec<(String, i32, Option<String>, String, String)> = Vec::new();
+    for event in jojobot_adapters::testing::claims_events(&pool).await {
+        if let jojobot_domain::log::claims::ClaimEvent::TypeDeclared { declaration, .. } = event.payload {
+            if declaration.origin != jojobot_domain::memory::types::Origin::Declared {
+                continue;
+            }
+            let ordinal = rows.iter().filter(|row| row.0 == declaration.name).count() as i32 + 1;
+            rows.push((
+                declaration.name,
+                ordinal,
+                event.run.map(|run| run.0),
+                event.written_at.expect("a stored moment").to_string(),
+                serde_json::to_string(&declaration.fields).expect("the fields encode"),
+            ));
+        }
+    }
     let keys_of = |fields: &str| -> Vec<String> {
         serde_json::from_str::<Vec<serde_json::Value>>(fields)
             .expect("the fields are a list")
@@ -484,6 +493,7 @@ async fn a_type_declared_and_redeclared_twice_leaves_three_writes_in_order() {
         "the writes are stamped in the order they happened: {moments:?}"
     );
     let current = memory
+        .reads
         .declared_types()
         .await
         .expect("the declarations read")
