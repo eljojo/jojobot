@@ -1491,6 +1491,8 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod log_fold_twins;
 pub mod log_harness;
 pub mod log_memory;
 pub mod overlay_contract;
