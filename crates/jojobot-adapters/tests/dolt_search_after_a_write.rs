@@ -168,12 +168,18 @@ async fn a_search_after_a_write_costs_what_a_search_after_none_costs() {
     jojobot_adapters::testing::open_seam(&indexed.writer(), &pool).await;
     indexed.state().rebuild().await.expect("the fold loads");
     indexed.rebuild().await.expect("the boot scan reads");
+    let writer = indexed.writer();
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 
     let bart = EntityId::person("person:bart");
     let milhouse = EntityId::person("person:milhouse");
     for (id, name) in [(&bart, "Bart"), (&milhouse, "Milhouse")] {
-        indexed
+        writes
             .add_entity(NewEntity::new(id.clone(), name, "contract-fixture"))
             .await
             .expect("add_entity ok")
@@ -197,7 +203,7 @@ async fn a_search_after_a_write_costs_what_a_search_after_none_costs() {
     );
 
     // A write, then the search that follows it.
-    indexed
+    writes
         .capture(NewFact::about(
             bart.clone(),
             "keeps a lasagna in the cellar",
@@ -252,6 +258,12 @@ async fn a_search_while_the_memory_rail_is_uncertain_says_the_answer_may_be_behi
     jojobot_adapters::testing::open_seam(&indexed.writer(), &pool).await;
     indexed.state().rebuild().await.expect("the fold loads");
     indexed.rebuild().await.expect("the boot scan reads");
+    let writer = indexed.writer();
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 
     // A role under a bot, and a thing folded into another: the two the fold used to
@@ -273,14 +285,14 @@ async fn a_search_while_the_memory_rail_is_uncertain_says_the_answer_may_be_behi
         NewEntity::new(bart.clone(), "Bart", "contract-fixture"),
         NewEntity::new(milhouse.clone(), "Milhouse", "contract-fixture"),
     ] {
-        indexed
+        writes
             .add_entity(new)
             .await
             .expect("add_entity ok")
             .written()
             .expect("nothing collides with it");
     }
-    indexed
+    writes
         .capture(NewFact::about(
             milhouse.clone(),
             "keeps a lasagna in the cellar",
@@ -290,7 +302,7 @@ async fn a_search_while_the_memory_rail_is_uncertain_says_the_answer_may_be_behi
         .expect("capture ok")
         .written()
         .expect("nothing collides with it");
-    indexed
+    writes
         .merge(
             &bart,
             &milhouse,
