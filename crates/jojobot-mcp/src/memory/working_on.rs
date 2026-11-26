@@ -317,8 +317,6 @@ pub(crate) fn hidden_note(bots: &BTreeSet<EntityId>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jojobot_domain::memory::Memory;
-    use jojobot_domain::memory::testing::InMemoryMemory;
     use jojobot_domain::memory::{ClaimWrite, FieldWrite};
     use jojobot_domain::session::testing::InMemorySessions;
     use jojobot_domain::session::{NewSession, Sid};
@@ -329,13 +327,14 @@ mod tests {
     /// fresh store and their origin is taken off, as an older row reads.
     #[tokio::test]
     async fn a_declaration_with_no_stored_origin_takes_its_run_from_its_claim_chain() {
-        let memory = std::sync::Arc::new(InMemoryMemory::booted());
-        let reads = crate::MemoryPorts::over(memory.clone()).reads;
+        let memory = crate::harness::Served::bare();
+        let reads = memory.reads.clone();
         let sessions = InMemorySessions::default();
         let bot = EntityId("bot:otto".to_string());
         let work = EntityId("work:sigma".to_string());
         for (handle, name) in [("bot:otto", "Otto"), ("work:sigma", "Sigma")] {
             memory
+                .writes
                 .add_entity(jojobot_domain::memory::NewEntity::new(
                     EntityId(handle.to_string()),
                     name,
@@ -364,6 +363,7 @@ mod tests {
         declared.sets = [WORKING_ON.to_string()].into();
         declared.session = Some("s001".to_string());
         memory
+            .writes
             .capture(declared)
             .await
             .expect("the declaration is written");
@@ -422,13 +422,14 @@ mod tests {
     /// finds no card and the run cell was empty.
     #[tokio::test]
     async fn a_declaration_by_a_run_whose_id_is_not_its_name_lists_that_run() {
-        let memory = std::sync::Arc::new(InMemoryMemory::booted());
-        let reads = crate::MemoryPorts::over(memory.clone()).reads;
+        let memory = crate::harness::Served::bare();
+        let reads = memory.reads.clone();
         let sessions = InMemorySessions::default();
         let bot = EntityId("bot:otto".to_string());
         let work = EntityId("work:sigma".to_string());
         for (handle, name) in [("bot:otto", "Otto"), ("work:sigma", "Sigma")] {
             memory
+                .writes
                 .add_entity(jojobot_domain::memory::NewEntity::new(
                     EntityId(handle.to_string()),
                     name,
@@ -458,6 +459,7 @@ mod tests {
         declared.sets = [WORKING_ON.to_string()].into();
         declared.session = Some("s001".to_string());
         memory
+            .writes
             .capture(declared)
             .await
             .expect("the declaration is written");
@@ -491,12 +493,13 @@ mod tests {
     /// string in its place.
     #[tokio::test]
     async fn a_declaration_whose_run_has_no_card_is_listed_with_no_run() {
-        let memory = std::sync::Arc::new(InMemoryMemory::booted());
-        let reads = crate::MemoryPorts::over(memory.clone()).reads;
+        let memory = crate::harness::Served::bare();
+        let reads = memory.reads.clone();
         let bot = EntityId("bot:otto".to_string());
         let work = EntityId("work:sigma".to_string());
         for (handle, name) in [("bot:otto", "Otto"), ("work:sigma", "Sigma")] {
             memory
+                .writes
                 .add_entity(jojobot_domain::memory::NewEntity::new(
                     EntityId(handle.to_string()),
                     name,
@@ -512,6 +515,7 @@ mod tests {
         declared.sets = [WORKING_ON.to_string()].into();
         declared.session = Some("run-without-a-card".to_string());
         memory
+            .writes
             .capture(declared)
             .await
             .expect("the declaration is written");
