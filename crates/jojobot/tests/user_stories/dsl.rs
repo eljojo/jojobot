@@ -114,12 +114,12 @@ const UI_CLIENT: &str = "jojobot-ui";
 /// fail; reads and writes still land, exactly as they would against a store
 /// whose listing call is failing. **Two switches, because two different
 /// stores are being modelled**: here one whose read of the whole corpus fails while
-/// a read of one document still answers ([`Blindable::the_corpus_read_fails`]). Nothing here touches the
+/// a read of one document still answers ([`FakeBlindable::the_corpus_read_fails`]). Nothing here touches the
 /// index or the coverage it reports: the story asks jojobot through the served
 /// surface and jojobot works out what to say.
 /// The instance settings query can fail independently while the roster query
 /// still answers.
-pub struct Blindable {
+pub struct FakeBlindable {
     inner: Arc<InMemoryMemory>,
     /// The instance settings read fails independently of projection reads.
     instance_blind: std::sync::atomic::AtomicBool,
@@ -129,10 +129,43 @@ pub struct Blindable {
     /// stamped them do.
     unstamped: std::sync::atomic::AtomicBool,
     /// The handle whose one-document read fails, as a damaged record's does. See
-    /// [`Blindable::damages_the_record_of`].
+    /// [`FakeBlindable::damages_the_record_of`].
     damaged: std::sync::Mutex<Option<String>>,
-    /// The next write waits after it has landed. See [`Blindable::holds_the_next_write`].
+}
+
+/// **A write held inside its verb once it has landed**, as the story arms it: the write is in
+/// the log and its call has not answered, so a resend of it arrives while the first is in flight,
+/// and a second write waits behind it in the writer's queue.
+#[derive(Default)]
+pub struct Blindable {
     write_gate: std::sync::Mutex<Option<Arc<DocumentGate>>>,
+}
+
+impl Blindable {
+    /// **The next write waits, once it has landed, until the gate is released.**
+    pub fn holds_the_next_write(&self) -> Arc<DocumentGate> {
+        let gate = Arc::new(DocumentGate {
+            reached: tokio::sync::Notify::new(),
+            released: tokio::sync::Notify::new(),
+        });
+        *self.write_gate.lock().expect("the gate is not poisoned") = Some(gate.clone());
+        gate
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::AfterAppend for Blindable {
+    async fn landed(&self, _landed: &jojobot_domain::log::claims::Landed) {
+        let gate = self
+            .write_gate
+            .lock()
+            .expect("the gate is not poisoned")
+            .take();
+        if let Some(gate) = gate {
+            gate.reached.notify_one();
+            gate.released.notified().await;
+        }
+    }
 }
 
 /// **A read of one document held until the story lets it go.** The image of the
@@ -155,11 +188,11 @@ impl DocumentGate {
     }
 }
 
-impl Blindable {
+impl FakeBlindable {
     /// A store whose writes spend request ids into `ledger`, the one its server
     /// reads, as every other story's store does.
     fn new(ledger: Arc<InMemoryRequests>, runs: Arc<InMemorySessions>) -> Self {
-        Blindable {
+        FakeBlindable {
             inner: Arc::new(
                 // Told what the build supplies, as `wired` tells every other story's
                 // store: its guard asks what exists.
@@ -172,7 +205,6 @@ impl Blindable {
             corpus_blind: std::sync::atomic::AtomicBool::new(false),
             unstamped: std::sync::atomic::AtomicBool::new(false),
             damaged: std::sync::Mutex::new(None),
-            write_gate: std::sync::Mutex::new(None),
         }
     }
 
@@ -181,31 +213,6 @@ impl Blindable {
     /// story asks through the served surface and jojobot works out what to say.
     pub fn damages_the_record_of(&self, handle: &str) {
         *self.damaged.lock().expect("the damage is not poisoned") = Some(handle.to_string());
-    }
-
-    /// Wait on the armed gate, once, if there is one.
-    async fn held_after_the_write(&self) {
-        let gate = self
-            .write_gate
-            .lock()
-            .expect("the gate is not poisoned")
-            .take();
-        if let Some(gate) = gate {
-            gate.reached.notify_one();
-            gate.released.notified().await;
-        }
-    }
-
-    /// **The next write waits, once it has landed, until the gate is released.**
-    /// The image follows a write when the verb returns, so the write has reached
-    /// the store and is still inside the verb.
-    pub fn holds_the_next_write(&self) -> Arc<DocumentGate> {
-        let gate = Arc::new(DocumentGate {
-            reached: tokio::sync::Notify::new(),
-            released: tokio::sync::Notify::new(),
-        });
-        *self.write_gate.lock().expect("the gate is not poisoned") = Some(gate.clone());
-        gate
     }
 
     /// **Only the whole-corpus read stops answering.** A read of one document
@@ -242,7 +249,7 @@ impl Blindable {
         set_prose
     )
 )]
-impl jojobot_domain::memory::Memory for Blindable {
+impl jojobot_domain::memory::Memory for FakeBlindable {
     /// **A write that has landed waits here when the story armed the gate**, so it
     /// has reached the store and not yet the image: the image follows a write when
     /// the verb returns.
@@ -253,9 +260,7 @@ impl jojobot_domain::memory::Memory for Blindable {
         jojobot_domain::memory::Guarded<jojobot_domain::memory::Fact>,
         jojobot_domain::memory::MemoryError,
     > {
-        let landed = self.inner.capture(fact).await;
-        self.held_after_the_write().await;
-        landed
+        self.inner.capture(fact).await
     }
 
     async fn update_fact(
@@ -267,9 +272,7 @@ impl jojobot_domain::memory::Memory for Blindable {
         jojobot_domain::memory::Guarded<jojobot_domain::memory::Fact>,
         jojobot_domain::memory::MemoryError,
     > {
-        let landed = self.inner.update_fact(address, patch, caller).await;
-        self.held_after_the_write().await;
-        landed
+        self.inner.update_fact(address, patch, caller).await
     }
 
     async fn update_entity(
@@ -280,9 +283,7 @@ impl jojobot_domain::memory::Memory for Blindable {
         jojobot_domain::memory::Guarded<jojobot_domain::memory::Entity>,
         jojobot_domain::memory::MemoryError,
     > {
-        let landed = self.inner.update_entity(handle, patch).await;
-        self.held_after_the_write().await;
-        landed
+        self.inner.update_entity(handle, patch).await
     }
 
     /// The write of an edit with its companion claim is held as the others are.
@@ -298,12 +299,9 @@ impl jojobot_domain::memory::Memory for Blindable {
         )>,
         jojobot_domain::memory::MemoryError,
     > {
-        let landed = self
-            .inner
+        self.inner
             .update_entity_with_claim(handle, patch, claim)
-            .await;
-        self.held_after_the_write().await;
-        landed
+            .await
     }
 
     /// **A store that has gone away still lends its State**, as the seam does in
@@ -447,18 +445,26 @@ struct Timing {
     /// **A clock the story moves**, which the served writes stamp with. `None` stamps with
     /// `clock`.
     hand: Option<Arc<std::sync::Mutex<jojobot_domain::clock::Clock>>>,
+    /// **A hook the served writes tell once each write has landed**, which a story arms to hold
+    /// a write inside its verb.
+    after: Option<Arc<dyn jojobot_domain::log::claims::AfterAppend>>,
 }
 
 impl Story {
     /// Serve a fresh jojobot whose memory store can be taken away — the same
-    /// server every other story gets, wired over a [`Blindable`]. Hands back
+    /// server every other story gets, wired over a [`FakeBlindable`]. Hands back
     /// the store beside the story, because taking it away is the story's move.
-    pub async fn begin_over_a_store_that_can_go_away(bot: &str) -> (Self, Arc<Blindable>) {
+    ///
+    /// TEMPORARY(9.3.5) `q-935-memory-whole`: the stories of an old store that goes away have
+    /// no meaning once every read is the State's, and wait on the verdict of the judge.
+    pub async fn begin_over_a_store_that_can_go_away_over_the_fake(
+        bot: &str,
+    ) -> (Self, Arc<FakeBlindable>) {
         let ledger = InMemoryRequests::new();
         // **The store reads which bot a run belongs to from the runs this server
         // keeps**, as the store of `begin` does.
         let runs = Arc::new(InMemorySessions::new());
-        let store = Arc::new(Blindable::new(ledger.clone(), runs.clone()));
+        let store = Arc::new(FakeBlindable::new(ledger.clone(), runs.clone()));
         // **The server reads the ledger the store spends into**, as it does over
         // every other store a story serves (see [`Story::wired`]).
         let memory: Arc<dyn jojobot_domain::memory::Memory> = store.clone();
@@ -468,6 +474,31 @@ impl Story {
             .push((Arc::downgrade(&memory), ledger));
         let story = Self::serve_over_runs(bot, World::Fake(memory), runs).await;
         (story, store)
+    }
+
+    /// Serve a fresh jojobot over the log whose next write a story can hold inside its verb.
+    /// Hands back the double beside the story, because holding the write is the story's move.
+    pub async fn begin_over_a_store_that_can_go_away(bot: &str) -> (Self, Arc<Blindable>) {
+        let blind = Arc::new(Blindable::default());
+        let name = bot
+            .strip_prefix("bot:")
+            .expect("a bot handle carries its kind prefix");
+        let story = Self::spawn_with(
+            name,
+            World::fresh(),
+            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            Arc::new(InMemorySessions::new()),
+            Timing {
+                clock: jojobot_domain::clock::Clock::default(),
+                quiet_after: Some(jiff::SignedDuration::ZERO),
+                hand: None,
+                after: Some(blind.clone()),
+            },
+            None,
+        )
+        .await;
+        story.stand_up_the_bot().await;
+        (story, blind)
     }
 
     /// Serve a fresh jojobot and stand the bot up, the way an operator would.
@@ -511,6 +542,7 @@ impl Story {
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
+                after: None,
                 hand: None,
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: Some(jiff::SignedDuration::ZERO),
@@ -559,6 +591,7 @@ impl Story {
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
+                after: None,
                 hand: None,
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: Some(jiff::SignedDuration::ZERO),
@@ -807,6 +840,7 @@ impl Story {
                 clock: jojobot_domain::clock::Clock::stating(day),
                 quiet_after: Some(jiff::SignedDuration::ZERO),
                 hand: Some(hand.shared()),
+                after: None,
             },
             None,
         )
@@ -828,6 +862,7 @@ impl Story {
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
+                after: None,
                 hand: None,
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: None,
@@ -853,6 +888,7 @@ impl Story {
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
+                after: None,
                 hand: None,
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: Some(
@@ -998,6 +1034,7 @@ impl Story {
             self.mail.clone(),
             self.runs.clone(),
             Timing {
+                after: None,
                 hand: None,
                 clock,
                 quiet_after: None,
@@ -1069,6 +1106,7 @@ impl Story {
             mail_store,
             runs,
             Timing {
+                after: None,
                 hand: None,
                 clock,
                 quiet_after: Some(jiff::SignedDuration::ZERO),
@@ -1131,6 +1169,7 @@ impl Story {
             clock,
             quiet_after,
             hand,
+            after,
         } = timing;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1272,9 +1311,15 @@ impl Story {
             match &stack {
                 Some(stack) => (
                     stack.harness.reads.clone(),
-                    match hand {
-                        Some(hand) => stack.harness.writes.clone().on_a_clock_that_moves(hand),
-                        None => stack.harness.writes.clone(),
+                    {
+                        let writes = match hand {
+                            Some(hand) => stack.harness.writes.clone().on_a_clock_that_moves(hand),
+                            None => stack.harness.writes.clone(),
+                        };
+                        match after {
+                            Some(after) => writes.with_after_append(after),
+                            None => writes,
+                        }
                     },
                     search,
                     stack.harness.requests(),

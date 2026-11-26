@@ -27,7 +27,7 @@ use super::dsl::Story;
 /// be staged through the served surface.
 #[tokio::test]
 async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missing() {
-    let (story, _store) = Story::begin_over_a_store_that_can_go_away("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let s = story.session().await.asking_whole();
 
     // ── something recorded while everything worked, and a merge beside it ────
@@ -77,7 +77,7 @@ async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missi
 /// read.
 #[tokio::test]
 async fn a_server_that_scanned_its_store_at_start_is_not_unscanned_when_the_store_goes_away() {
-    let (story, store) = Story::begin_over_a_store_that_can_go_away("bot:otto").await;
+    let (story, store) = Story::begin_over_a_store_that_can_go_away_over_the_fake("bot:otto").await;
     let s = story.session().await;
     s.add("person:milhouse", "Milhouse").await;
     s.fact("person:milhouse", "allergic to shellfish").await;
@@ -101,7 +101,7 @@ async fn a_server_that_scanned_its_store_at_start_is_not_unscanned_when_the_stor
 /// merge. The index follows each one, not only the fold.
 #[tokio::test]
 async fn a_write_that_lands_with_the_fold_behind_is_found_by_search() {
-    let (story, store) = Story::begin_over_a_store_that_can_go_away("bot:otto").await;
+    let (story, store) = Story::begin_over_a_store_that_can_go_away_over_the_fake("bot:otto").await;
     let earlier = story.session().await.asking_whole();
     earlier.add("person:milhouse", "Milhouse").await;
     store.the_corpus_read_fails();

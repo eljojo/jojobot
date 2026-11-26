@@ -42,6 +42,7 @@ impl Story {
             self.mail.clone(),
             self.runs.clone(),
             Timing {
+                after: None,
                 hand: None,
                 clock,
                 quiet_after: Some(

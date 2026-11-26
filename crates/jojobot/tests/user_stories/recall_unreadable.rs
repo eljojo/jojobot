@@ -7,7 +7,7 @@ use super::dsl::Story;
 
 #[tokio::test]
 async fn a_recall_over_a_kind_serves_the_merge_survivor_from_the_state() {
-    let (story, store) = Story::begin_over_a_store_that_can_go_away("bot:otto").await;
+    let (story, store) = Story::begin_over_a_store_that_can_go_away_over_the_fake("bot:otto").await;
     let s = story.session().await;
     s.add("work:omega", "Mow the lawn").await;
 
