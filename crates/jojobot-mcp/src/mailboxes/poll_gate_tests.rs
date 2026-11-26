@@ -96,7 +96,7 @@ impl World {
     /// The server `elapsed_secs` after the claim was taken.
     fn at(&self, elapsed_secs: i64) -> Jojobot {
         Jojobot::new(
-            Arc::new(InMemoryMemory::booted()),
+            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
             Arc::new(SpySearch::default()),
             self.mailboxes.clone(),
             self.sessions.clone(),

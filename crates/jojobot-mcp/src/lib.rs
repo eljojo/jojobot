@@ -128,9 +128,11 @@ use jojobot_domain::mailbox::{
     self, Delivered, Delivery, Mailbox, MailboxError, MailboxName, Mailboxes, Message, MessageId,
     NewMessage, guard::MailboxMatch,
 };
+#[cfg(test)]
+use jojobot_domain::memory::Memory;
 use jojobot_domain::memory::{
     Edge, EdgeShape, Entity, EntityId, EntityKind, EntityPatch, Fact, FactAddress, FactPatch,
-    FactStatus, Guarded, Landed, Memory, MemoryError, NewEntity, NewFact, Provenance, Standing,
+    FactStatus, Guarded, Landed, MemoryError, NewEntity, NewFact, Provenance, Standing,
     graph::Direction,
     guard::{self, EntityMatch},
     search::{
@@ -182,13 +184,6 @@ pub struct Jojobot {
     /// The verb table this handler dispatches through, and the source the
     /// argument gate reads a verb's published arguments from.
     tool_router: ToolRouter<Jojobot>,
-    /// The Memory port. Injected: the real adapter in production, a fake in
-    /// tests. Read by the cases that still reach a verb that has not moved behind the
-    /// log handle.
-    // TEMPORARY(9.3.5): goes when the last write verb is on the log handle and step 6
-    // deletes the port; no production code reads it.
-    #[cfg_attr(not(test), allow(dead_code))]
-    memory: Arc<dyn Memory>,
     /// **The reads of memory, answered from the claims State.** A read verb asks this
     /// and not the port. [`Jojobot::carrying`] holds the State the port lends, which
     /// is every case's State; the binary hands in the one its writer keeps, behind
@@ -274,19 +269,38 @@ const LISTEN_BUDGET: std::time::Duration = std::time::Duration::from_secs(180);
 /// all end their listens on the same second.
 const LISTEN_JITTER_PERCENT: u32 = 20;
 
-/// **The reads over the State a port lends, asked at each read**: a port opens its
-/// ledgers after the handler is built. A port that lends none gives a read that is
-/// the error of a State that cannot answer: nothing beneath it reads a store.
-fn lent_reads(memory: Arc<dyn Memory>) -> jojobot_domain::log::claims::Reads {
-    struct Lent(Arc<dyn Memory>);
-    impl jojobot_domain::log::claims::ClaimsLender for Lent {
-        fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-            self.0
-                .claims_lender()
-                .is_some_and(|lender| lender.lend(read))
+/// **The two handles a handler reads and writes memory through.** The binary hands in
+/// the ones its writer keeps; a case hands in the ones of its harness world.
+pub struct MemoryPorts {
+    /// **The reads of memory, answered from the claims State.**
+    pub reads: jojobot_domain::log::claims::Reads,
+    /// **The writes of memory, through one handle.**
+    pub writes: jojobot_domain::log::claims::Writes,
+}
+
+impl MemoryPorts {
+    /// **The handles over a Memory port a case holds**: the reads over the State the port
+    /// lends, asked at each read (a port opens its ledgers after the handler is built; one that
+    /// lends none gives a read that is the error of a State that cannot answer), and the
+    /// writes over the port.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn over(memory: Arc<dyn jojobot_domain::memory::Memory>) -> Self {
+        struct Lent(Arc<dyn jojobot_domain::memory::Memory>);
+        impl jojobot_domain::log::claims::ClaimsLender for Lent {
+            fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+                self.0
+                    .claims_lender()
+                    .is_some_and(|lender| lender.lend(read))
+            }
+        }
+        MemoryPorts {
+            reads: jojobot_domain::log::claims::Reads::new(
+                Arc::new(Lent(memory.clone())),
+                Arc::new(|| Ok(())),
+            ),
+            writes: jojobot_domain::log::claims::Writes::over(memory),
         }
     }
-    jojobot_domain::log::claims::Reads::new(Arc::new(Lent(memory)), Arc::new(|| Ok(())))
 }
 
 /// **`budget` moved by a share of itself between minus and plus
@@ -397,7 +411,7 @@ impl Jojobot {
     }
 
     pub fn new(
-        memory: Arc<dyn Memory>,
+        memory: MemoryPorts,
         search: Arc<dyn Search>,
         mailboxes: Arc<dyn Mailboxes>,
         sessions: Arc<dyn Sessions>,
@@ -421,7 +435,7 @@ impl Jojobot {
     /// production wants. A caller passing its own is how a carrier the read has
     /// never seen gets in front of it.
     pub fn carrying(
-        memory: Arc<dyn Memory>,
+        memory: MemoryPorts,
         search: Arc<dyn Search>,
         mailboxes: Arc<dyn Mailboxes>,
         sessions: Arc<dyn Sessions>,
@@ -433,9 +447,8 @@ impl Jojobot {
             #[cfg(feature = "room-harness")]
             grading: false,
             tool_router: Self::tool_router(),
-            reads: lent_reads(memory.clone()),
-            writes: jojobot_domain::log::claims::Writes::over(memory.clone()),
-            memory,
+            reads: memory.reads,
+            writes: memory.writes,
             search,
             mailboxes,
             sessions,

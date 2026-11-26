@@ -18,7 +18,6 @@ use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::testing::log_harness::LogHarness;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::mailbox::Mailboxes;
-use jojobot_domain::memory::Memory;
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::session::Sessions;
 
@@ -70,7 +69,6 @@ impl LogStack {
     pub fn app_state(
         &self,
         addr: SocketAddr,
-        memory: Arc<dyn Memory>,
         mailboxes: Arc<dyn Mailboxes>,
         sessions: Arc<dyn Sessions>,
         clock: Clock,
@@ -83,7 +81,6 @@ impl LogStack {
             validator: None,
             metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
             reads: self.harness.reads.clone(),
-            memory,
             writes: self.harness.writes.clone(),
             search: self.search.clone(),
             mailboxes,

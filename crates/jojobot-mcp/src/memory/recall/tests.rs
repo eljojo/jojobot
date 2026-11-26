@@ -22,7 +22,7 @@ fn shared_memory() -> Arc<InMemoryMemory> {
 /// apart, where [`handler`] fixes both.
 fn handler_on(memory: Arc<InMemoryMemory>, search: Arc<SpySearch>) -> Jojobot {
     Jojobot::new(
-        memory,
+        crate::MemoryPorts::over(memory),
         search,
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -5419,7 +5419,7 @@ async fn recall_reads_only_the_wanted_runs_chronology_not_every_ones() {
     ));
 
     let jojobot = Jojobot::new(
-        Arc::new(InMemoryMemory::booted()),
+        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         sessions.clone() as Arc<dyn jojobot_domain::session::Sessions>,
@@ -5487,7 +5487,7 @@ async fn recall_reads_only_the_wanted_runs_chronology_not_every_ones() {
 async fn a_bots_room_read_says_what_aged_out_without_a_write() {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
     let jojobot = Jojobot::new(
-        Arc::new(InMemoryMemory::booted()),
+        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         sessions.clone(),
@@ -5961,7 +5961,7 @@ async fn a_fits_type_that_reached_nothing_names_the_types_keys() {
 async fn a_room_read_ages_on_the_bots_own_setting_and_names_where_it_came_from() {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
     let jojobot = Jojobot::new(
-        Arc::new(InMemoryMemory::booted()),
+        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         sessions.clone(),
@@ -6840,7 +6840,7 @@ async fn a_field_filtered_recall_asks_for_the_carriers(inner: Arc<dyn Memory>) {
         asked: std::sync::Mutex::new(Vec::new()),
     });
     let jojobot = Jojobot::new(
-        indexed.memory(),
+        crate::MemoryPorts::over(indexed.memory()),
         port.clone(),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),

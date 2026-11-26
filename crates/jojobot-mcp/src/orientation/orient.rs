@@ -1470,7 +1470,9 @@ mod tests {
     #[tokio::test]
     async fn a_claim_that_conflicts_tells_the_caller_to_retry() {
         let jojobot = Jojobot::new(
-            Arc::new(ConflictingMemory(Arc::new(InMemoryMemory::booted()))),
+            crate::MemoryPorts::over(Arc::new(ConflictingMemory(Arc::new(
+                InMemoryMemory::booted(),
+            )))),
             Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
@@ -2487,7 +2489,7 @@ mod tests {
         let served = crate::harness::Served::bare();
         let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let reading = Jojobot::new(
-            Arc::new(InMemoryMemory::booted()),
+            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
             Arc::new(SpySearch::default()),
             boxes.clone(),
             Arc::new(InMemorySessions::new()),
@@ -2511,7 +2513,7 @@ mod tests {
 
         // The State cannot answer for the second handler: its gate is closed.
         let blind = Jojobot::new(
-            Arc::new(InMemoryMemory::booted()),
+            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
             Arc::new(SpySearch::default()),
             boxes,
             Arc::new(InMemorySessions::new()),
@@ -2555,7 +2557,7 @@ mod tests {
     #[tokio::test]
     async fn a_state_that_never_loaded_its_kinds_says_the_vocabulary_is_unreadable() {
         let unloaded = Jojobot::new(
-            Arc::new(InMemoryMemory::booted()),
+            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -2614,7 +2616,7 @@ mod tests {
         let served = crate::harness::Served::bare();
         let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let seeded = Jojobot::new(
-            Arc::new(InMemoryMemory::booted()),
+            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
             Arc::new(SpySearch::default()),
             boxes.clone(),
             Arc::new(InMemorySessions::new()),
@@ -3685,7 +3687,7 @@ mod tests {
         // is refused, so this bot could not have been created below.
         let world = crate::harness::Served::bare();
         let healthy = Jojobot::new(
-            Arc::new(InMemoryMemory::booted()),
+            crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),

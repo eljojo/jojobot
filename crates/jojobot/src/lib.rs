@@ -24,7 +24,6 @@ use rmcp::transport::streamable_http_server::{
 use tokio_util::sync::CancellationToken;
 
 use jojobot_domain::mailbox::Mailboxes;
-use jojobot_domain::memory::Memory;
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::session::Sessions;
 use jojobot_mcp::Jojobot;
@@ -51,9 +50,6 @@ pub struct AppState {
     pub validator: Option<Arc<Validator>>,
     /// Absolute URL of the protected-resource metadata endpoint.
     pub metadata_url: String,
-    /// The Memory port backing the `capture`/`recall` tools. Always the real
-    /// adapter (possibly unconfigured) — no toy store ships.
-    pub memory: Arc<dyn Memory>,
     /// **The writes of memory**, through the one handle over the same port.
     pub writes: jojobot_domain::log::claims::Writes,
     /// **The reads of memory**, answered from the claims State of the one writer.
@@ -178,7 +174,6 @@ fn build_app_with(
         server_config.allowed_hosts.push(authority);
     }
 
-    let memory = state.memory.clone();
     let reads = state.reads.clone();
     let writes = state.writes.clone();
     let search = state.search.clone();
@@ -198,15 +193,16 @@ fn build_app_with(
     // **One way to build a handler**, for a session and for an app's call.
     let make_handler = move || {
         let handler = Jojobot::new(
-            memory.clone(),
+            jojobot_mcp::MemoryPorts {
+                reads: reads.clone(),
+                writes: writes.clone(),
+            },
             search.clone(),
             mailboxes.clone(),
             sessions.clone(),
             teachings.clone(),
             registry.clone(),
         )
-        .with_reads(reads.clone())
-        .with_writes(writes.clone())
         .on_clock(clock)
         .with_skills(skills)
         .quiet_after_unless_default(quiet_after);

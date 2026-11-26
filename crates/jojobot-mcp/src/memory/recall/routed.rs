@@ -258,7 +258,7 @@ fn shapes() -> Vec<(&'static str, Value)> {
 /// whose candidates are never believed, so every thing is read and asked.
 fn reference(store: Arc<InMemoryMemory>) -> Jojobot {
     Jojobot::new(
-        store,
+        crate::MemoryPorts::over(store),
         Arc::new(SpySearch::over_memory(Coverage::Unread, Vec::new())),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -400,7 +400,7 @@ async fn folded_over(store: Arc<InMemoryMemory>) -> Jojobot {
         Arc::new(IndexedMemory::with_writer(mentioning, writer).expect("the index opens"));
     let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
     Jojobot::new(
-        indexed.memory(),
+        crate::MemoryPorts::over(indexed.memory()),
         search,
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -422,7 +422,7 @@ async fn counted_stack(n: usize) -> (Jojobot, Arc<Counted>) {
         Arc::new(IndexedMemory::with_writer(above.clone(), writer).expect("the index opens"));
     let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
     let jojobot = Jojobot::new(
-        indexed.memory(),
+        crate::MemoryPorts::over(indexed.memory()),
         search,
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),

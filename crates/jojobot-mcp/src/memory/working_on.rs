@@ -330,7 +330,7 @@ mod tests {
     #[tokio::test]
     async fn a_declaration_with_no_stored_origin_takes_its_run_from_its_claim_chain() {
         let memory = std::sync::Arc::new(InMemoryMemory::booted());
-        let reads = crate::lent_reads(memory.clone());
+        let reads = crate::MemoryPorts::over(memory.clone()).reads;
         let sessions = InMemorySessions::default();
         let bot = EntityId("bot:otto".to_string());
         let work = EntityId("work:sigma".to_string());
@@ -423,7 +423,7 @@ mod tests {
     #[tokio::test]
     async fn a_declaration_by_a_run_whose_id_is_not_its_name_lists_that_run() {
         let memory = std::sync::Arc::new(InMemoryMemory::booted());
-        let reads = crate::lent_reads(memory.clone());
+        let reads = crate::MemoryPorts::over(memory.clone()).reads;
         let sessions = InMemorySessions::default();
         let bot = EntityId("bot:otto".to_string());
         let work = EntityId("work:sigma".to_string());
@@ -492,7 +492,7 @@ mod tests {
     #[tokio::test]
     async fn a_declaration_whose_run_has_no_card_is_listed_with_no_run() {
         let memory = std::sync::Arc::new(InMemoryMemory::booted());
-        let reads = crate::lent_reads(memory.clone());
+        let reads = crate::MemoryPorts::over(memory.clone()).reads;
         let bot = EntityId("bot:otto".to_string());
         let work = EntityId("work:sigma".to_string());
         for (handle, name) in [("bot:otto", "Otto"), ("work:sigma", "Sigma")] {

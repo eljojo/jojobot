@@ -871,7 +871,9 @@ mod tests {
     #[tokio::test]
     async fn a_retraction_whose_fold_could_not_refresh_answers_landed_not_failed() {
         let jojobot = Jojobot::new(
-            Arc::new(FoldBehindMemory(Arc::new(InMemoryMemory::booted()))),
+            crate::MemoryPorts::over(Arc::new(FoldBehindMemory(Arc::new(
+                InMemoryMemory::booted(),
+            )))),
             Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),

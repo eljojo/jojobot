@@ -16,7 +16,7 @@ const REQUEST: &str = "bot-request:theta";
 /// it cannot read the backing, writing as the same run the healthy handler wrote as.
 fn blind(memory: &Arc<InMemoryMemory>) -> Jojobot {
     let jojobot = Jojobot::new(
-        memory.clone(),
+        crate::MemoryPorts::over(memory.clone()),
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),

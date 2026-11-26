@@ -213,11 +213,8 @@ async fn main() -> anyhow::Result<()> {
         booted.clock,
     );
     // **The claims State this process serves from**: the ledgers of the shared writer,
-    // which is where the writes land, else the store's own when it lends one (a fake).
-    let claims = booted
-        .writer
-        .claims_lender()
-        .or_else(|| booted.memory.claims_lender());
+    // which is where the writes land.
+    let claims = booted.writer.claims_lender();
     if let Some(metrics) = &metrics {
         metrics.watch_reads(booted.reads.clone());
     }
@@ -238,7 +235,6 @@ async fn main() -> anyhow::Result<()> {
         issuer,
         validator,
         metadata_url,
-        memory: booted.memory,
         writes: booted.writes,
         reads: booted.reads,
         search: booted.search,

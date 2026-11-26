@@ -11,13 +11,13 @@ use std::sync::Arc;
 /// A handler whose store takes the first edit and refuses every one after it.
 fn stops_after_the_first_edit(inner: Arc<dyn jojobot_domain::memory::Memory>) -> Jojobot {
     Jojobot::new(
-        Arc::new(FailsOnCapture {
+        crate::MemoryPorts::over(Arc::new(FailsOnCapture {
             inner,
             fails_from: usize::MAX,
             seen: Default::default(),
             edits_fail_from: 2,
             edits_seen: Default::default(),
-        }),
+        })),
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
@@ -186,7 +186,7 @@ async fn over_dolt_a_forward_move_resent_without_an_id_writes_the_leads_the_firs
             .await
             .folded;
     let healthy = Jojobot::new(
-        memory.clone(),
+        crate::MemoryPorts::over(memory.clone()),
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),

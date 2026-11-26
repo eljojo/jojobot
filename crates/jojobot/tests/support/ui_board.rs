@@ -605,7 +605,6 @@ pub async fn spawn_jojobot_clocked(
                 }),
             )
         },
-        memory: served.clone(),
         writes: jojobot_domain::log::claims::Writes::over(served.clone()),
         search,
         mailboxes: board.mailboxes.clone() as Arc<dyn Mailboxes>,

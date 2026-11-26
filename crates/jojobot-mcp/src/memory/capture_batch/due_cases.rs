@@ -35,13 +35,13 @@ async fn sealed_batch_a_store_error_keeps_the_original_due_moment() {
     let before_records = inner.recall(&list).await.unwrap();
 
     let failing = Jojobot::new(
-        Arc::new(FailsOnCapture {
+        crate::MemoryPorts::over(Arc::new(FailsOnCapture {
             inner: inner.clone(),
             fails_from: 2,
             seen: Default::default(),
             edits_fail_from: usize::MAX,
             edits_seen: Default::default(),
-        }),
+        })),
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),

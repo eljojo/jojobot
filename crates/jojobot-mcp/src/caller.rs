@@ -1688,7 +1688,9 @@ mod tests {
             // single-connection race test uses.
             let racing_ports = |ports: &NoAffinity| {
                 Jojobot::new(
-                    Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted()),
+                    crate::MemoryPorts::over(Arc::new(
+                        jojobot_domain::memory::testing::InMemoryMemory::booted(),
+                    )),
                     Arc::new(SpySearch::default()),
                     ports.mailboxes.clone(),
                     Arc::new(Yielding(ports.sessions.clone())),

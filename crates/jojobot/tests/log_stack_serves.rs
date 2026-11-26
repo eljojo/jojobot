@@ -11,7 +11,6 @@ use std::sync::Arc;
 use jojobot::build_app;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::mailbox::Mailboxes;
-use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::session::Sessions;
 use tokio_util::sync::CancellationToken;
 
@@ -81,13 +80,7 @@ async fn a_server_over_the_log_serves_what_it_writes_and_search_finds_it() {
     let mailboxes: Arc<dyn Mailboxes> =
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
     let stack = log_stack::LogStack::boot(Clock::Real, &sessions, &mailboxes).await;
-    let state = stack.app_state(
-        addr,
-        Arc::new(InMemoryMemory::booted()),
-        mailboxes,
-        sessions,
-        Clock::Real,
-    );
+    let state = stack.app_state(addr, mailboxes, sessions, Clock::Real);
     let ct = CancellationToken::new();
     let app = build_app(state, ct.child_token());
     let shutdown = ct.clone();

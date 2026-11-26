@@ -120,7 +120,9 @@ impl jojobot_domain::teaching::Teachings for AnotherCallWinsTheFirstNote {
 #[tokio::test]
 async fn a_batch_that_loses_one_note_row_ships_the_other_note() {
     let jojobot = crate::Jojobot::new(
-        std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::seeded()),
+        crate::MemoryPorts::over(std::sync::Arc::new(
+            jojobot_domain::memory::testing::InMemoryMemory::seeded(),
+        )),
         std::sync::Arc::new(crate::memory::testing::SpySearch::default()),
         std::sync::Arc::new(
             jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),

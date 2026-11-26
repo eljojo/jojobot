@@ -20,7 +20,7 @@ async fn chart() -> (Jojobot, [String; 4]) {
     ));
     let served = Served::bare();
     let jojobot = Jojobot::new(
-        Arc::new(InMemoryMemory::booted()),
+        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
         retrieval,
         boxes,
         Arc::new(InMemorySessions::new()),

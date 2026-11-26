@@ -197,7 +197,7 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
         &state.clock,
     )
     .await;
-    let memory = state.memory.clone();
+    let memory = indexed.memory();
     let stop = CancellationToken::new();
     let app = jojobot::build_app(state, stop.clone());
     let shutdown = stop.clone();

@@ -1131,7 +1131,7 @@ async fn roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates() {
 
     let indexed = Arc::new(IndexedMemory::new(Arc::new(InMemoryMemory::booted())).expect("index"));
     let jojobot = Jojobot::new(
-        indexed.memory(),
+        crate::MemoryPorts::over(indexed.memory()),
         Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()])),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),

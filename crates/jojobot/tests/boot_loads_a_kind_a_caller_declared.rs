@@ -103,7 +103,7 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
     // caller's kind too**: the kinds reach the State before the passes run.
     assert!(!text.contains("NOT SEEDED"), "a seed was refused:\n{text}");
     let held = booted
-        .memory
+        .reads
         .list_entities(None)
         .await
         .expect("the entities can be listed");

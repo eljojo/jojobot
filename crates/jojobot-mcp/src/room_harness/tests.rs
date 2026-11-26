@@ -16,7 +16,7 @@ async fn room() -> Jojobot {
     let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
     let mail = Arc::new(IndexedMailboxes::new(boxes.clone(), index.clone()));
     let handler = Jojobot::new(
-        memory.memory(),
+        crate::MemoryPorts::over(memory.memory()),
         Arc::new(Retrieval::new(index, vec![memory, mail])),
         boxes,
         Arc::new(InMemorySessions::new()),

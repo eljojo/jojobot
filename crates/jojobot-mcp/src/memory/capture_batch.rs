@@ -718,7 +718,7 @@ mod tests {
             edits_seen: Default::default(),
         });
         let failing = Jojobot::new(
-            store.clone(),
+            crate::MemoryPorts::over(store.clone()),
             Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
@@ -758,7 +758,7 @@ mod tests {
         let store = Arc::new(MustRefusing::new(inner.clone()));
         store.declare_in_state().await;
         let server = Jojobot::new(
-            store,
+            crate::MemoryPorts::over(store),
             Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
@@ -1295,7 +1295,7 @@ mod tests {
             .written()
             .unwrap();
         let jojobot = Jojobot::new(
-            memory,
+            crate::MemoryPorts::over(memory),
             Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),

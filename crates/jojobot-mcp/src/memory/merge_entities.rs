@@ -873,7 +873,9 @@ mod tests {
         use crate::memory::testing::{FoldBehindMemory, InMemoryMemory, SpySearch};
 
         let jojobot = Jojobot::new(
-            Arc::new(FoldBehindMemory(Arc::new(InMemoryMemory::booted()))),
+            crate::MemoryPorts::over(Arc::new(FoldBehindMemory(Arc::new(
+                InMemoryMemory::booted(),
+            )))),
             Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),

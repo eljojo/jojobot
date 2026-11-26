@@ -592,7 +592,7 @@ impl jojobot_domain::log::claims::WritePort for FailsPart {
 /// can differ from the first only by the port it commits through ([`Served::over`]).
 pub(crate) fn handler_on(served: &Served) -> Jojobot {
     Jojobot::new(
-        Arc::new(plain_store()),
+        crate::MemoryPorts::over(Arc::new(plain_store())),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -625,7 +625,7 @@ fn on_a_runtime<T: Send>(future: impl std::future::Future<Output = T> + Send) ->
 pub(crate) fn handler_staged() -> (Jojobot, Served) {
     let served = Served::plain();
     let jojobot = Jojobot::new(
-        Arc::new(plain_store()),
+        crate::MemoryPorts::over(Arc::new(plain_store())),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -640,7 +640,7 @@ pub(crate) fn handler_staged() -> (Jojobot, Served) {
 pub(crate) fn handler() -> Jojobot {
     let served = served(&jojobot_domain::memory::owned::Provisions::default());
     Jojobot::new(
-        Arc::new(plain_store()),
+        crate::MemoryPorts::over(Arc::new(plain_store())),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -658,7 +658,7 @@ pub(crate) fn handler() -> Jojobot {
 pub(crate) fn handler_bare() -> Jojobot {
     let served = served_declaring(&jojobot_domain::memory::owned::Provisions::default(), &[]);
     Jojobot::new(
-        Arc::new(InMemoryMemory::booted()),
+        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -673,7 +673,7 @@ pub(crate) fn handler_bare() -> Jojobot {
 /// verbs refuse to write — see `InMemoryMemory::fields_past_the_guard`.
 pub(crate) fn handler_over(memory: Arc<InMemoryMemory>) -> Jojobot {
     Jojobot::new(
-        memory,
+        crate::MemoryPorts::over(memory),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -694,7 +694,9 @@ pub(crate) fn handler_with_mentions() -> Jojobot {
 /// [`handler_with_mentions`], over a store the caller keeps a handle to.
 pub(crate) fn handler_over_mentions(memory: Arc<dyn Memory>) -> Jojobot {
     Jojobot::new(
-        Arc::new(jojobot_domain::memory::mention::Mentioning::new(memory)),
+        crate::MemoryPorts::over(Arc::new(jojobot_domain::memory::mention::Mentioning::new(
+            memory,
+        ))),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -774,7 +776,9 @@ pub(crate) async fn handler_shipped_over_stored_rows(handles: &[&str]) -> Jojobo
     }
     let harness = LogHarness::boot_over(first.log().clone(), &crate::provisions(), &shipped).await;
     Jojobot::new(
-        Arc::new(InMemoryMemory::seeded().knowing(crate::provisions())),
+        crate::MemoryPorts::over(Arc::new(
+            InMemoryMemory::seeded().knowing(crate::provisions()),
+        )),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -814,7 +818,7 @@ fn shipped_over(store: InMemoryMemory) -> Jojobot {
     // record in its claims State and composes its fields and page from there, as
     // the served store does.
     Jojobot::new(
-        Arc::new(store.knowing(supplied)),
+        crate::MemoryPorts::over(Arc::new(store.knowing(supplied))),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -857,7 +861,7 @@ pub(crate) fn handler_field_provisioned(at: EntityId, key: &str, value: &str) ->
     ]);
     let served = served(&supplied);
     Jojobot::new(
-        Arc::new(plain_store().knowing(supplied)),
+        crate::MemoryPorts::over(Arc::new(plain_store().knowing(supplied))),
         Arc::new(SpySearch::default()),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -906,7 +910,7 @@ fn indexed_over(
     let indexed: Arc<IndexedMemory> = Arc::new(on_a_runtime(served.harness.indexed()));
     let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
     Jojobot::carrying(
-        Arc::new(plain_store()),
+        crate::MemoryPorts::over(Arc::new(plain_store())),
         search,
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -927,7 +931,7 @@ pub(crate) fn handler_indexed_carrying(
     let indexed = Arc::new(IndexedMemory::new(memory).expect("the index opens"));
     let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
     Jojobot::carrying(
-        indexed.memory(),
+        crate::MemoryPorts::over(indexed.memory()),
         search,
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -941,7 +945,7 @@ pub(crate) fn handler_indexed_carrying(
 pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
     let served = served(&jojobot_domain::memory::owned::Provisions::default());
     Jojobot::new(
-        Arc::new(plain_store()),
+        crate::MemoryPorts::over(Arc::new(plain_store())),
         spy,
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),

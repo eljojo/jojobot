@@ -65,7 +65,7 @@ async fn a_stored_type_with_a_describing_key_answers_recall_by_type() {
         // A type-only question is routed to the search port, so the port answers
         // with the thing it would find.
         let jojobot = Jojobot::new(
-            memory.clone(),
+            crate::MemoryPorts::over(memory.clone()),
             Arc::new(SpySearch::answering(vec![Hit::Entity {
                 entity: tau,
                 doc_id: "doc-tau".into(),

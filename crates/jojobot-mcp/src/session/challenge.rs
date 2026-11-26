@@ -787,7 +787,7 @@ mod tests {
     /// [`instance`] over a world the case holds.
     async fn instance_over(served: crate::harness::Served) -> Jojobot {
         let jojobot = Jojobot::new(
-            Arc::new(InMemoryMemory::seeded()),
+            crate::MemoryPorts::over(Arc::new(InMemoryMemory::seeded())),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
@@ -1211,7 +1211,7 @@ mod tests {
     async fn a_coded_boot_names_an_unavailable_session_store() {
         let served = crate::harness::Served::bare();
         let jojobot = Jojobot::new(
-            Arc::new(InMemoryMemory::seeded()),
+            crate::MemoryPorts::over(Arc::new(InMemoryMemory::seeded())),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(UnreachableRuns(

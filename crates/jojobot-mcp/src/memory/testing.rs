@@ -719,7 +719,7 @@ fn pair_of_handlers() -> impl Fn(Arc<dyn Memory>) -> Jojobot {
     let registry = seeded_registry();
     move |store: Arc<dyn Memory>| {
         Jojobot::new(
-            store,
+            crate::MemoryPorts::over(store),
             Arc::new(SpySearch::default()),
             boxes.clone(),
             sessions.clone(),

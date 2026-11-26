@@ -1719,7 +1719,7 @@ mod tests {
 
         let at = |elapsed_secs: i64| {
             Jojobot::new(
-                Arc::new(InMemoryMemory::booted()),
+                crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
                 search.clone(),
                 mailboxes.clone(),
                 sessions.clone(),
@@ -1822,7 +1822,7 @@ mod tests {
             let registry = Arc::new(crate::sid::SessionRegistry::new());
             let at = |elapsed_secs: i64| {
                 Jojobot::new(
-                    Arc::new(InMemoryMemory::booted()),
+                    crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
                     search.clone(),
                     mailboxes.clone(),
                     sessions.clone(),
@@ -1965,7 +1965,7 @@ mod tests {
             /// The server `elapsed_secs` after the claim was taken.
             fn at(&self, elapsed_secs: i64) -> Jojobot {
                 Jojobot::new(
-                    Arc::new(InMemoryMemory::booted()),
+                    crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
                     self.search.clone(),
                     self.mailboxes.clone(),
                     self.sessions.clone(),
@@ -2131,7 +2131,7 @@ mod tests {
             /// The server `elapsed_secs` after the claim was taken.
             fn at(&self, elapsed_secs: i64) -> Jojobot {
                 Jojobot::new(
-                    Arc::new(InMemoryMemory::booted()),
+                    crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
                     self.search.clone(),
                     self.mailboxes.clone(),
                     self.sessions.clone(),

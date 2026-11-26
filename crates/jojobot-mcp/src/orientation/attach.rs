@@ -2010,7 +2010,9 @@ mod tests {
             "the boot wrote no card, so the rebuild has nothing to recover: {board:?}"
         );
         let restarted = Jojobot::new(
-            Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted()),
+            crate::MemoryPorts::over(Arc::new(
+                jojobot_domain::memory::testing::InMemoryMemory::booted(),
+            )),
             Arc::new(SpySearch::default()),
             client.mailboxes.clone(),
             client.sessions.clone(),
@@ -3930,7 +3932,7 @@ mod tests {
     #[tokio::test]
     async fn rekey_refuses_a_name_the_registry_does_not_hold() {
         let jojobot = Jojobot::new(
-            Arc::new(InMemoryMemory::seeded()),
+            crate::MemoryPorts::over(Arc::new(InMemoryMemory::seeded())),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -3962,7 +3964,7 @@ mod tests {
 
         let store = Arc::new(InMemorySessions::new());
         let jojobot = Jojobot::new(
-            Arc::new(InMemoryMemory::seeded()),
+            crate::MemoryPorts::over(Arc::new(InMemoryMemory::seeded())),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             store.clone(),
@@ -4117,7 +4119,7 @@ mod tests {
         }
 
         let jojobot = Jojobot::new(
-            Arc::new(InMemoryMemory::seeded()),
+            crate::MemoryPorts::over(Arc::new(InMemoryMemory::seeded())),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -4175,7 +4177,7 @@ mod tests {
             }
         }
         let jojobot = Jojobot::new(
-            Arc::new(InMemoryMemory::seeded()),
+            crate::MemoryPorts::over(Arc::new(InMemoryMemory::seeded())),
             Arc::new(crate::memory::testing::SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),

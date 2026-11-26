@@ -1794,7 +1794,7 @@ mod tests {
         // itself, leaving nothing for this case to observe.
         let memory = Arc::new(InMemoryMemory::booted());
         let jojobot = Jojobot::new(
-            memory.clone(),
+            crate::MemoryPorts::over(memory.clone()),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -1875,7 +1875,7 @@ mod tests {
     async fn a_read_returning_an_earlier_days_claim_teaches_answer_today_once() {
         let memory = Arc::new(InMemoryMemory::booted());
         let jojobot = Jojobot::new(
-            memory.clone(),
+            crate::MemoryPorts::over(memory.clone()),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -1966,7 +1966,7 @@ mod tests {
      {
         let memory = Arc::new(InMemoryMemory::booted());
         let jojobot = Jojobot::new(
-            memory.clone(),
+            crate::MemoryPorts::over(memory.clone()),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -2056,7 +2056,7 @@ mod tests {
     async fn a_field_only_read_of_older_fields_teaches_answer_today_once() {
         let memory = Arc::new(InMemoryMemory::booted());
         let jojobot = Jojobot::new(
-            memory.clone(),
+            crate::MemoryPorts::over(memory.clone()),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -2143,7 +2143,7 @@ mod tests {
         let registry = Arc::new(sid::SessionRegistry::new());
 
         let first = Jojobot::new(
-            memory.clone(),
+            crate::MemoryPorts::over(memory.clone()),
             Arc::new(SpySearch::default()),
             mailboxes.clone(),
             sessions.clone(),
@@ -2165,7 +2165,7 @@ mod tests {
         // what a reconnect is. `resumed` answers the choice this boot is
         // offered rather than starting a fresh session.
         let second = Jojobot::new(
-            memory,
+            crate::MemoryPorts::over(memory),
             Arc::new(SpySearch::default()),
             mailboxes,
             sessions,
@@ -2405,7 +2405,7 @@ mod tests {
     async fn a_seeded_fact_handler() -> (Jojobot, String) {
         let memory = Arc::new(InMemoryMemory::booted());
         let jojobot = Jojobot::new(
-            memory.clone(),
+            crate::MemoryPorts::over(memory.clone()),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),

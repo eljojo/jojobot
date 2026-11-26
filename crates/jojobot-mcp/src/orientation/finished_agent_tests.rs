@@ -191,7 +191,10 @@ async fn p1_every_host_is_refused_after_a_picked_up_run_wraps() {
     let wrapped = wrap(&jojobot, sid_of(&beta).expect("beta key")).await;
     assert_eq!(wrapped["session"]["state"], "wrapped", "{wrapped}");
     let restarted = Jojobot::new(
-        jojobot.memory.clone(),
+        crate::MemoryPorts {
+            reads: jojobot.reads.clone(),
+            writes: jojobot.writes.clone(),
+        },
         jojobot.search.clone(),
         jojobot.mailboxes.clone(),
         jojobot.sessions.clone(),
@@ -234,7 +237,10 @@ async fn finished_agent_journey(jojobot: &Jojobot) {
     .await;
     let wrapped = wrap(jojobot, sid_of(&booted).expect("key")).await;
     let jojobot = Jojobot::new(
-        jojobot.memory.clone(),
+        crate::MemoryPorts {
+            reads: jojobot.reads.clone(),
+            writes: jojobot.writes.clone(),
+        },
         jojobot.search.clone(),
         jojobot.mailboxes.clone(),
         jojobot.sessions.clone(),

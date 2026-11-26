@@ -1215,7 +1215,6 @@ impl Story {
                 Some(stack) => stack.harness.reads.clone(),
                 None => jojobot_domain::memory::testing::reads_of(indexed.memory().as_ref()),
             },
-            memory: indexed.memory(),
             writes: match &on_the_log {
                 Some(stack) => stack.harness.writes.clone(),
                 None => jojobot_domain::log::claims::Writes::over(indexed.memory()),

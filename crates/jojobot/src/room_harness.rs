@@ -38,7 +38,10 @@ struct Door {
 
 pub(super) fn router(state: crate::AppState) -> Router<crate::AppState> {
     let handler = jojobot_mcp::Jojobot::new(
-        state.memory,
+        jojobot_mcp::MemoryPorts {
+            reads: state.reads.clone(),
+            writes: state.writes.clone(),
+        },
         state.search,
         state.mailboxes,
         state.sessions,
@@ -122,7 +125,7 @@ mod tests {
         );
         let index = memory.index();
         jojobot_mcp::Jojobot::new(
-            memory.memory(),
+            jojobot_mcp::MemoryPorts::over(memory.memory()),
             Arc::new(jojobot_adapters::search::Retrieval::new(
                 index,
                 vec![memory],

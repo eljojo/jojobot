@@ -2876,7 +2876,9 @@ async fn a_multi_line_claim_is_told_where_the_rest_goes() {
 #[tokio::test]
 async fn a_capture_whose_fold_could_not_refresh_answers_landed_not_failed() {
     let jojobot = Jojobot::new(
-        Arc::new(FoldBehindMemory(Arc::new(InMemoryMemory::booted()))),
+        crate::MemoryPorts::over(Arc::new(FoldBehindMemory(Arc::new(
+            InMemoryMemory::booted(),
+        )))),
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
@@ -2919,7 +2921,7 @@ async fn a_capture_whose_fold_could_not_refresh_answers_landed_not_failed() {
 async fn an_aged_thought_frees_the_room_and_the_refusal_still_counts_it() {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
     let jojobot = Jojobot::new(
-        Arc::new(InMemoryMemory::booted()),
+        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         sessions.clone(),
@@ -3061,7 +3063,7 @@ async fn a_full_room_of_one_old_thought(
 ) {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
     let jojobot = Jojobot::new(
-        Arc::new(InMemoryMemory::booted()),
+        crate::MemoryPorts::over(Arc::new(InMemoryMemory::booted())),
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         sessions.clone(),
@@ -4456,7 +4458,7 @@ fn two_connections_holding_a_write(
     let registry = seeded_registry();
     let on = || {
         Jojobot::new(
-            store.clone(),
+            crate::MemoryPorts::over(store.clone()),
             Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),

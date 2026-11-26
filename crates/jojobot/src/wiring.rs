@@ -333,8 +333,6 @@ pub struct Booted {
     /// The store process and its pool. Kept alive rather than read from
     /// again — everything else here already holds the pool it needs.
     pub store: Dolt,
-    /// What `AppState.memory` is.
-    pub memory: Arc<dyn Memory>,
     /// What `AppState.writes` is.
     pub writes: jojobot_domain::log::claims::Writes,
     /// What `AppState.reads` is: the fold's reads of the writer's State.
@@ -1032,7 +1030,6 @@ pub async fn boot_store_observed(
     Ok(Booted {
         served: bare_memory,
         store,
-        memory: indexed.memory(),
         writes,
         reads: folded.reads(),
         search,

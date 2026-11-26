@@ -88,7 +88,6 @@ async fn spawn_server_with(
     // …and with the vocabulary it ships, for the same reason: a caller asking
     // for a shipped type on a real instance finds one there.
     let _ = jojobot_mcp::seed::ensure_shipped_types(&state.writes).await;
-    let _ = jojobot_mcp::seed::ensure_kinds(&state.memory).await;
     let ct = CancellationToken::new();
     let app = build(state, ct.child_token());
     let shutdown = ct.clone();
@@ -113,7 +112,6 @@ fn no_auth_state(addr: SocketAddr) -> AppState {
         validator: None,
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
         reads: jojobot_domain::memory::testing::reads_of(memory.as_ref()),
-        memory: memory.clone(),
         writes: jojobot_domain::log::claims::Writes::over(memory),
         search,
         mailboxes,
@@ -144,7 +142,6 @@ fn auth_state(addr: SocketAddr) -> AppState {
         ))),
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
         reads: jojobot_domain::memory::testing::reads_of(memory.as_ref()),
-        memory: memory.clone(),
         writes: jojobot_domain::log::claims::Writes::over(memory),
         search,
         mailboxes,
@@ -282,7 +279,6 @@ fn allowlist_state(validator: Validator) -> impl FnOnce(SocketAddr) -> AppState 
             validator: Some(Arc::new(validator)),
             metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
             reads: jojobot_domain::memory::testing::reads_of(memory.as_ref()),
-            memory: memory.clone(),
             writes: jojobot_domain::log::claims::Writes::over(memory),
             search,
             mailboxes,
@@ -374,7 +370,6 @@ fn public_no_auth_state(_addr: SocketAddr) -> AppState {
         validator: None,
         metadata_url: "https://jojobot.example/.well-known/oauth-protected-resource".to_string(),
         reads: jojobot_domain::memory::testing::reads_of(memory.as_ref()),
-        memory: memory.clone(),
         writes: jojobot_domain::log::claims::Writes::over(memory),
         search,
         mailboxes,
