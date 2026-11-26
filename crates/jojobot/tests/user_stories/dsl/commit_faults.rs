@@ -1,0 +1,150 @@
+//! **A port that fails the commits a story names**, over the log world. It stands between the
+//! served writes and the log's port: a commit it fails stores nothing and tells its
+//! reservation, as the seam's port does, so the id stays unspent and a resend finds the part
+//! open. Every other commit, every settle and every read go through.
+//!
+//! The faults are the ones the fake's request ledger had: the next commit of a named part
+//! fails once, the next commit of a whole call fails once, every whole commit is refused by a
+//! rule, and every commit of a named part is refused by a rule.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use jojobot_domain::log::Event;
+use jojobot_domain::log::claims::{ClaimEvent, ClaimsLender, WritePort};
+use jojobot_domain::memory::MemoryError;
+use jojobot_domain::request::Reservation;
+use jojobot_domain::request::events::LedgerEvent;
+
+/// What a story has armed. Nothing is armed until the story says so.
+#[derive(Default)]
+pub struct CommitFaults {
+    next_part: Mutex<BTreeSet<String>>,
+    refused_parts: Mutex<BTreeMap<String, String>>,
+    next_whole: AtomicBool,
+    refused_wholes: Mutex<Option<String>>,
+}
+
+impl CommitFaults {
+    /// The next commit of `part` fails once and stores nothing.
+    pub fn fail_the_next_commit_of(&self, part: &str) {
+        self.next_part
+            .lock()
+            .expect("the faults are not poisoned")
+            .insert(part.to_string());
+    }
+
+    /// The next commit of a whole call fails once and stores nothing.
+    pub fn fail_the_next_whole_commit(&self) {
+        self.next_whole.store(true, Ordering::SeqCst);
+    }
+
+    /// Every commit of a whole call is refused by a rule, with `words`.
+    pub fn refuse_whole_commits(&self, words: &str) {
+        *self
+            .refused_wholes
+            .lock()
+            .expect("the faults are not poisoned") = Some(words.to_string());
+    }
+
+    /// Every commit of `part` is refused by a rule, with `words`.
+    pub fn refuse_every_commit_of(&self, part: &str, words: &str) {
+        self.refused_parts
+            .lock()
+            .expect("the faults are not poisoned")
+            .insert(part.to_string(), words.to_string());
+    }
+
+    /// The port that holds these faults over `inner`.
+    pub fn over(self: &Arc<Self>, inner: Arc<dyn WritePort>) -> Arc<dyn WritePort> {
+        Arc::new(FaultingPort {
+            inner,
+            faults: self.clone(),
+        })
+    }
+
+    /// The error the commit of a reservation meets, if a fault is armed for it.
+    fn meets(&self, reservation: &Reservation) -> Option<MemoryError> {
+        match reservation.part() {
+            Some(part) => {
+                if self
+                    .next_part
+                    .lock()
+                    .expect("the faults are not poisoned")
+                    .remove(part)
+                {
+                    return Some(MemoryError::Store("the store stopped taking writes".into()));
+                }
+                self.refused_parts
+                    .lock()
+                    .expect("the faults are not poisoned")
+                    .get(part)
+                    .map(|words| MemoryError::Refused(words.clone()))
+            }
+            None => {
+                if self.next_whole.swap(false, Ordering::SeqCst) {
+                    return Some(MemoryError::Store("the store stopped taking writes".into()));
+                }
+                self.refused_wholes
+                    .lock()
+                    .expect("the faults are not poisoned")
+                    .clone()
+                    .map(MemoryError::Refused)
+            }
+        }
+    }
+}
+
+struct FaultingPort {
+    inner: Arc<dyn WritePort>,
+    faults: Arc<CommitFaults>,
+}
+
+impl ClaimsLender for FaultingPort {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.inner.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl WritePort for FaultingPort {
+    async fn settle(&self) -> Result<(), MemoryError> {
+        self.inner.settle().await
+    }
+
+    fn needs_the_writer(&self) -> bool {
+        self.inner.needs_the_writer()
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(Reservation, String)>,
+        ledger: Vec<LedgerEvent>,
+        claims: Vec<Event<ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), MemoryError> {
+        let met = receipt
+            .as_ref()
+            .and_then(|(reservation, _)| self.faults.meets(reservation));
+        if let Some(error) = met {
+            // A failed commit tells its reservation, so the id stays unspent.
+            if let Some((reservation, _)) = receipt {
+                reservation.failed();
+            }
+            return Err(error);
+        }
+        self.inner.submit(receipt, ledger, claims, at).await
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<
+        Option<(String, jojobot_domain::app::AppReceipt)>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        self.inner.app_attempt(key)
+    }
+}

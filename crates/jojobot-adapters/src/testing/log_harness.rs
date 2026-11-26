@@ -336,7 +336,14 @@ impl LogHarness {
     /// and follower, and a stamp of the clock given. A case that needs writes made on different
     /// days takes one handle for each.
     pub fn writes_at(&self, clock: Clock) -> Writes {
-        Writes::over_log(self.port(), clock)
+        self.writes_over(self.port(), clock)
+    }
+
+    /// **The write verbs of this harness over a port a case wraps**, stamping with `clock`: the
+    /// same seam, writer, lease home and follower, and the commits go through the port given, so
+    /// a case can fail the ones it names.
+    pub fn writes_over(&self, port: Arc<dyn WritePort>, clock: Clock) -> Writes {
+        Writes::over_log(port, clock)
             .serialised_by(self.writer.serial())
             .with_lease_home(self.lease_home.clone())
             .with_after_append(Arc::new(self.follower.clone()))

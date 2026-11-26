@@ -22,6 +22,8 @@ use rmcp::transport::StreamableHttpClientTransport;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+#[path = "dsl/commit_faults.rs"]
+mod commit_faults;
 #[path = "dsl/faults.rs"]
 mod faults;
 
@@ -58,6 +60,8 @@ pub struct Story {
     /// in-memory fake. A story over the log holds none; the fake arm goes with the
     /// constructors that seed it.
     pub(super) memory_fold: Option<Arc<jojobot_adapters::fold::Folded>>,
+    /// **The commit faults a story arms** on the writes the server serves over the log.
+    faults: Arc<commit_faults::CommitFaults>,
     /// **The one writer of this story's server**, which subscribers read the State's
     /// changes from.
     pub(super) writer: jojobot_adapters::writer::Writer,
@@ -639,24 +643,36 @@ impl Story {
     /// nothing**, as a store that stops between two parts of one write. The part
     /// before it stands.
     pub fn fails_the_next_commit_of(&self, part: &str) {
-        self.requests().fail_the_next_commit_of(part);
+        match &self.world {
+            World::Log(_) => self.faults.fail_the_next_commit_of(part),
+            World::Fake(_) => self.requests().fail_the_next_commit_of(part),
+        }
     }
 
     /// A failed whole-call commit leaves every row in its transaction unchanged.
     pub fn fails_the_next_whole_commit(&self) {
-        self.requests().fail_the_next_whole_commit();
+        match &self.world {
+            World::Log(_) => self.faults.fail_the_next_whole_commit(),
+            World::Fake(_) => self.requests().fail_the_next_whole_commit(),
+        }
     }
 
     /// A constraint refuses the whole-call commit on every attempt.
     pub fn refuses_whole_commits(&self, words: &str) {
-        self.requests().refuse_whole_commits(words);
+        match &self.world {
+            World::Log(_) => self.faults.refuse_whole_commits(words),
+            World::Fake(_) => self.requests().refuse_whole_commits(words),
+        }
     }
 
     /// **Every commit of the part called `part` is refused by a rule**, with
     /// `words`, and stores nothing: a store that answers and says no, as against
     /// one that is down. The same call sent again is refused the same way.
     pub fn refuses_every_commit_of(&self, part: &str, words: &str) {
-        self.requests().refuse_every_commit_of(part, words);
+        match &self.world {
+            World::Log(_) => self.faults.refuse_every_commit_of(part, words),
+            World::Fake(_) => self.requests().refuse_every_commit_of(part, words),
+        }
     }
 
     /// **The sessions store under this story's server**, for the one thing a
@@ -1030,14 +1046,18 @@ impl Story {
         let nudge = runner.clone().map(|runner| {
             jojobot_adapters::nudge::NudgeOnPost::subscribe(&writer, boxes.clone(), runner)
         });
+        let faults = Arc::new(commit_faults::CommitFaults::default());
         let (reads, writes, search, ledger): (_, _, _, Arc<dyn jojobot_domain::request::Requests>) =
             match &stack {
                 Some(stack) => (
                     stack.harness.reads.clone(),
                     {
+                        let writes = stack
+                            .harness
+                            .writes_over(faults.over(stack.harness.port()), clock);
                         let writes = match hand {
-                            Some(hand) => stack.harness.writes.clone().on_a_clock_that_moves(hand),
-                            None => stack.harness.writes.clone(),
+                            Some(hand) => writes.on_a_clock_that_moves(hand),
+                            None => writes,
                         };
                         match after {
                             Some(after) => writes.with_after_append(after),
@@ -1097,6 +1117,7 @@ impl Story {
             mail_image,
             runs_image,
             memory_fold: folded,
+            faults,
             reads,
             writes,
             writer,
