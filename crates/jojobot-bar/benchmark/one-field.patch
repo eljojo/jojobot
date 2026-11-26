@@ -676,8 +676,8 @@ index 88c3b9e42..45b5d1010 100644
  {"/inputSchema/properties/happened_through":{"default":null,"type":["string","null"]}}
 +{"/inputSchema/properties/kiln_label":{"default":null,"type":["string","null"]}}
  {"/inputSchema/properties/object":{"default":null,"type":["string","null"]}}
- {"/inputSchema/properties/provenance":{"default":null,"type":["string","null"]}}
- {"/inputSchema/properties/receipt":{"anyOf":[{"$ref":"#/$defs/ReceiptArg"},{"type":"null"}]}}
+ {"/inputSchema/properties/override_reason":{"default":null,"type":["string","null"]}}
+ {"/inputSchema/properties/override_token":{"default":null,"type":["string","null"]}}
 @@ -812,6 +813,12 @@ than one** — a festival, a course — `YYYY-MM-DD`. Send it alongside
  nobody can read.
  ```
@@ -697,8 +697,8 @@ index 88c3b9e42..45b5d1010 100644
  {"/inputSchema/properties/keep":{"default":null,"type":["boolean","null"]}}
 +{"/inputSchema/properties/kiln_label":{"default":null,"type":["string","null"]}}
  {"/inputSchema/properties/object":{"default":null,"type":["string","null"]}}
- {"/inputSchema/properties/provenance":{"default":null,"type":["string","null"]}}
- {"/inputSchema/properties/receipt":{"anyOf":[{"$ref":"#/$defs/ReceiptArg"},{"type":"null"}]}}
+ {"/inputSchema/properties/override_reason":{"default":null,"type":["string","null"]}}
+ {"/inputSchema/properties/override_token":{"default":null,"type":["string","null"]}}
 @@ -4996,6 +5004,13 @@ else here would actually change the claim. There is no partial keep —
  it is this alone, or an ordinary edit naming what changes.
  ```
