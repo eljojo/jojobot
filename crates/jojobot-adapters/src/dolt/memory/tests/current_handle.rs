@@ -11,31 +11,6 @@
 
 use super::*;
 use jojobot_domain::memory::testing::contract;
-use jojobot_domain::memory::{Guarded, guard};
-
-#[derive(Clone)]
-struct Store {
-    writes: jojobot_domain::log::claims::Writes,
-}
-
-impl Store {
-    fn of(folded: std::sync::Arc<crate::fold::Folded>) -> Self {
-        Self::at(folded, jojobot_domain::clock::Clock::Real)
-    }
-
-    fn at(
-        folded: std::sync::Arc<crate::fold::Folded>,
-        clock: jojobot_domain::clock::Clock,
-    ) -> Self {
-        Self {
-            writes: jojobot_domain::log::claims::Writes::over_log(
-                folded.writer().write_port(),
-                clock,
-            )
-            .serialised_by(folded.writer().serial()),
-        }
-    }
-}
 
 /// A database of this case's own on the shared store, with the kinds seeded.
 async fn a_store_of_its_own(tag: &str) -> sqlx::MySqlPool {
@@ -138,38 +113,22 @@ async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
     let pool = a_store_of_its_own("control").await;
     let begun = crate::testing::TestStore::open(&pool).await;
     let dolt = (*begun.store).clone();
-    let writer = Store::of(std::sync::Arc::new(begun.into_folded()));
+    drop(begun);
 
-    // Entities of one family share words, and the guard asks to be told apart.
+    // **The corpus is seeded as rows**: the case compares `current_handle` with the
+    // table's own list, and a write through the log leaves no entity row to compare.
     for n in 0..51 {
         let slug = format!("contract-current-handle-corpus-{n}");
-        let new = NewEntity::new(
-            EntityId(format!("thing:{slug}")),
-            format!("Corpus member {n}"),
-            "contract-fixture",
-        );
-        match writer
-            .writes
-            .add_entity(new.clone())
-            .await
-            .expect("add_entity ok")
-        {
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } => writer
-                .writes
-                .add_entity(NewEntity {
-                    override_token: Some(guard::override_token(&attempted, &candidates)),
-                    override_reason: Some("a fixture of the same family".into()),
-                    ..new
-                })
-                .await
-                .expect("add_entity again")
-                .written()
-                .expect("not blocked twice"),
-            other => other.written().expect("written"),
-        };
+        crate::testing::legacy::seed_entity_rows(
+            &pool,
+            NewEntity::new(
+                EntityId(format!("thing:{slug}")),
+                format!("Corpus member {n}"),
+                "contract-fixture",
+            ),
+        )
+        .await
+        .expect("the entity row is seeded");
     }
 
     let (checked, known) = compared_with_entity_wearing(&dolt, &pool).await;
@@ -195,31 +154,32 @@ async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
 
     let was = EntityId::person("person:contract-current-handle-was");
     let now = EntityId::person("person:contract-current-handle-now");
-    writer
-        .writes
-        .add_entity(NewEntity::new(
+    // **The rename is made as rows**, as the table's own list reads it: the entity row
+    // takes the new handle and keeps its badge, and the old handle is filed as a former one.
+    let seeded = crate::testing::legacy::seed_entity_rows(
+        &pool,
+        NewEntity::new(
             was.clone(),
             "Current Handle Rename Subject",
             "contract-fixture",
-        ))
+        ),
+    )
+    .await
+    .expect("the entity row is seeded");
+    sqlx::query("UPDATE entity SET id = ? WHERE id = ?")
+        .bind(now.as_str())
+        .bind(was.as_str())
+        .execute(&pool)
         .await
-        .expect("add_entity ok")
-        .written()
-        .expect("the guard waves it through");
-    writer
-        .writes
-        .rename_entity(
-            &was,
-            &now,
-            None,
-            date(2026, 8, 10),
-            jojobot_domain::memory::Override::none(),
-            None,
-        )
-        .await
-        .expect("rename_entity ok")
-        .written()
-        .expect("the guard waves it through");
+        .expect("the row takes the new handle");
+    sqlx::query(
+        "INSERT INTO entity_former_handle (former_handle, badge, changed_at, ordinal)          VALUES (?, ?, '2026-08-10', 1)",
+    )
+    .bind(was.as_str())
+    .bind(seeded.badge.expect("the row has a badge"))
+    .execute(&pool)
+    .await
+    .expect("the old handle is filed as a former one");
 
     let mut tx = pool.begin().await.expect("a transaction");
     let known = dolt.known(&mut tx).await.expect("the known rows read");
