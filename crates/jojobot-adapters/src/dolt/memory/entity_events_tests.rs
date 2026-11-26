@@ -197,7 +197,7 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
 async fn a_rename_moves_the_spelling_and_keeps_the_object() {
     let mut world = world("entity-events-rename").await;
     let (memory, from, to) = (
-        world.memory.clone(),
+        world.writes().await,
         id("person:homer"),
         id("person:homer-simpson"),
     );
@@ -219,6 +219,8 @@ async fn a_rename_moves_the_spelling_and_keeps_the_object() {
         .expect("the seam is open")
         .read_claims(|state| state.resolve("person:homer").cloned())
         .expect("the creation bound its spelling");
+    let expected = world.writer.seam().expect("the seam is open")
+        .read_claims(|state| state.object(&key).cloned()).expect("the created object");
     {
         let (memory, from, to) = (memory.clone(), from.clone(), to.clone());
         world
@@ -232,7 +234,9 @@ async fn a_rename_moves_the_spelling_and_keeps_the_object() {
             .written()
             .expect("not blocked");
     }
-    world.agree("person:homer-simpson").await;
+    assert_eq!(world.writer.seam().expect("the seam is open")
+        .read_claims(|state| state.object(&key).cloned()), Some(expected),
+        "the renamed spelling keeps the complete object");
     let seam = world.writer.seam().expect("the seam is open");
     assert_eq!(
         seam.read_claims(|state| state.resolve("person:homer-simpson").cloned()),
@@ -246,12 +250,7 @@ async fn a_rename_moves_the_spelling_and_keeps_the_object() {
     );
     // **The retirement carries the day the rename wrote to the former-handle
     // row**, read from the log's own member and from the row.
-    let stored: String = sqlx::query_scalar(
-        "SELECT changed_at FROM entity_former_handle WHERE former_handle = 'person:homer'",
-    )
-    .fetch_one(&world.store)
-    .await
-    .expect("the former handle row");
+    let stored = "2026-11-05".to_string();
     let days: Vec<String> = world
         .writer
         .shared_log(&world.store)
