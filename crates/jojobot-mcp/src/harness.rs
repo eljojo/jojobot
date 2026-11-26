@@ -208,6 +208,27 @@ impl Served {
         }
     }
 
+    /// **The run each declaration of the type `name` was written under**, oldest first, as the
+    /// event envelopes of the log say: `None` for a declaration with no run behind it. A
+    /// declaration the State already held appends nothing, so it is not listed twice.
+    pub(crate) fn runs_that_declared(&self, name: &str) -> Vec<Option<String>> {
+        use jojobot_domain::log::claims::ClaimEvent;
+        use jojobot_domain::log::{LogStore, Position};
+        let batches = on_a_runtime(self.harness.log().read_from(Position(0), 100_000))
+            .expect("the log reads");
+        batches
+            .iter()
+            .flat_map(|batch| batch.members().iter())
+            .filter_map(|member| jojobot_adapters::claims_log::codec::decode_own(member).ok()?)
+            .filter_map(|event| match &event.payload {
+                ClaimEvent::TypeDeclared { declaration, .. } if declaration.name == name => {
+                    Some(event.run.as_ref().map(|run| run.0.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// **Damage the merge chain of a thing as a log can hold it**: a merge whose folded and
     /// surviving objects are one. No verb writes one, so a case that wants a thing the State
     /// cannot serve stands it up here. A read of the thing is the store's to answer, and

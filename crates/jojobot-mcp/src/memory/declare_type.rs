@@ -614,9 +614,7 @@ fn why_no_field(set: &kinds::KindSet, token: &str) -> McpError {
 mod tests {
     use super::*;
     use crate::harness::*;
-    use jojobot_domain::memory::testing::InMemoryMemory;
     use jojobot_domain::memory::types::Origin;
-    use std::sync::Arc;
 
     fn declare_args(name: &str, keys: &[&str]) -> DeclareTypeArgs {
         DeclareTypeArgs {
@@ -647,8 +645,7 @@ mod tests {
     /// and the refused one left no second write behind it.
     #[tokio::test]
     async fn a_declaration_without_a_session_is_refused_and_one_with_a_session_lands() {
-        let memory = Arc::new(InMemoryMemory::seeded());
-        let jojobot = handler_over(memory.clone());
+        let (jojobot, world) = crate::harness::handler_staged();
         writing_as(&jojobot);
 
         let mut anonymous = declare_args("recipe", &["flavor"]);
@@ -666,7 +663,7 @@ mod tests {
             "the refusal names the way to get a session: {body}"
         );
         assert_eq!(
-            memory.type_write_sessions("recipe"),
+            world.runs_that_declared("recipe"),
             Vec::<Option<String>>::new(),
             "a refused declaration writes nothing"
         );
@@ -676,7 +673,7 @@ mod tests {
             .await
             .expect("declare ok");
         assert_eq!(
-            memory.type_write_sessions("recipe"),
+            world.runs_that_declared("recipe"),
             vec![Some(TEST_RUN.to_string())],
             "the same declaration with a session lands, declared by that run"
         );
