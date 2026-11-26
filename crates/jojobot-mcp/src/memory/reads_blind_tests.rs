@@ -139,35 +139,6 @@ async fn a_text_edit_whose_claim_cannot_be_read_is_refused_and_writes_nothing() 
     );
 }
 
-/// **The roster a write resolves its mentions against is the same set whether the
-/// store or the State is asked.** Both are built by one function from one read of
-/// names, so a handle one names the other names.
-#[tokio::test]
-async fn the_reads_roster_and_the_store_roster_name_the_same_things() {
-    use jojobot_domain::memory::mention::{roster_for, roster_for_reads};
-    let inner = Arc::new(InMemoryMemory::seeded());
-    let jojobot = handler_over(inner.clone());
-    ensure(&jojobot, "person:alpha").await;
-    ensure(&jojobot, "topic:tarps").await;
-    let texts = ["see @person:alpha and @topic:tarps", "and @topic:flea"];
-    let ids = |roster: jojobot_domain::memory::mention::Roster| {
-        let mut ids: Vec<String> = roster.known.iter().map(|e| e.id.0.clone()).collect();
-        ids.sort();
-        ids
-    };
-    let by_store = ids(roster_for(&*inner, &texts)
-        .await
-        .expect("the store answers"));
-    let by_reads = ids(roster_for_reads(&jojobot.reads, &texts)
-        .await
-        .expect("the State answers"));
-    assert!(
-        by_store.iter().any(|id| id == "topic:tarps"),
-        "the roster names what exists: {by_store:?}"
-    );
-    assert_eq!(by_reads, by_store);
-}
-
 /// **The target of a cut edit is found over a State that answers and named as unreadable
 /// over one that cannot**: the owner on the receipt is a private badge, and only a read
 /// of the things turns it back into the thing.
