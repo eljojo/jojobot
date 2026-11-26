@@ -1126,12 +1126,14 @@ async fn a_key_history_of_a_damaged_thing_names_it_as_unreadable() {
 /// positive is in the same answer: the work with no parent is.
 #[tokio::test]
 async fn roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates() {
-    use jojobot_adapters::search::{IndexedMemory, Retrieval};
+    // Judge PORT: roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates.
+    use jojobot_adapters::search::Retrieval;
     use jojobot_domain::memory::{NewEntity, NewFact};
 
-    let indexed = Arc::new(IndexedMemory::new(Arc::new(InMemoryMemory::booted())).expect("index"));
+    let memory = crate::harness::Served::plain();
+    let indexed = memory.indexed().await;
     let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(indexed.memory()),
+        memory.ports(),
         Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()])),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -1146,7 +1148,7 @@ async fn roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates() {
     ] {
         let mut new = NewEntity::new(EntityId(handle.into()), name, "user-named");
         new.parent = parent.map(|p| EntityId(p.into()));
-        let added = indexed.add_entity(new).await;
+        let added = memory.writes.add_entity(new).await;
         assert!(
             matches!(added, Ok(jojobot_domain::memory::Guarded::Written(_))),
             "{added:?}"
@@ -1157,7 +1159,7 @@ async fn roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates() {
                 ..NewFact::about(EntityId(handle.into()), "where it stands", day)
             });
             note.sets = note.fields.keys().cloned().collect();
-            let written = indexed.capture(note).await;
+            let written = memory.writes.capture(note).await;
             assert!(
                 matches!(written, Ok(jojobot_domain::memory::Guarded::Written(_))),
                 "{written:?}"

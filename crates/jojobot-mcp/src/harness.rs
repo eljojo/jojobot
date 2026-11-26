@@ -386,6 +386,41 @@ impl Served {
         self.reindex();
     }
 
+    /// A browse fixture's object, bypassing name admission with the two events
+    /// an admitted creation emits.
+    pub(crate) async fn place_past_the_guard(&self, id: &EntityId) {
+        use jojobot_domain::log::claims::{ClaimEvent, KindId, ObjectBody};
+        use jojobot_domain::log::claims::import::live;
+        let object = jojobot_domain::log::ObjectId(format!("staged-{id}"));
+        let at = jiff::Timestamp::now();
+        self.harness.submit_events(vec![
+            live(ClaimEvent::ObjectCreated {
+                object: object.clone(),
+                body: ObjectBody {
+                    kind: KindId("place".into()), parent: None, name: id.slug().into(),
+                    source: "user-named".into(), aliases: Vec::new(), boot: Some("on-demand".into()),
+                    metadata: Default::default(), archived: false, bound_to: None,
+                },
+            }, at, None),
+            live(ClaimEvent::AddressBound { object, address: id.to_string() }, at, None),
+        ]).await;
+    }
+
+    /// A historical claim under a folded identity, absent from its merge map.
+    pub(crate) fn stray_claim_under(&self, folded: &EntityId, content: &str) -> jojobot_domain::memory::FactAddress {
+        let home = self.harness.read_claims(|state| state.wearer_of(folded.as_str()).cloned())
+            .expect("the folded identity exists");
+        let mut events = staged_fields_events(&self.harness, folded.as_str(), &[]);
+        let jojobot_domain::log::claims::ClaimEvent::RecordCreated { claim, .. } = &mut events[0].payload else {
+            panic!("the staged claim starts with its creation");
+        };
+        claim.home = home;
+        claim.label = "f101".into();
+        claim.content = content.into();
+        on_a_runtime(self.harness.submit_events(events));
+        jojobot_domain::memory::FactAddress::new(folded.clone(), jojobot_domain::memory::FactId("f101".into()))
+    }
+
     /// **This world with a write of keys queued ahead of the next verb's work**, as a second
     /// session writing between what a verb read before it entered the writer and what the
     /// writer decides. The staged write is built over the State as it stands when the verb's
