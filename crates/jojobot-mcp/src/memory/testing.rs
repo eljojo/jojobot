@@ -478,14 +478,6 @@ pub(crate) enum Down {
     /// read on a block it leaves out. A failure would not do, because a list
     /// read swallows one.
     BuiltOn,
-    /// **A second writer lands a resembling thing in the instant before a
-    /// creation with its first claim**: the thing named here is created over the
-    /// screen, so the creation meets a candidate that the refusal a caller got
-    /// earlier did not list, and the token that refusal minted no longer fits.
-    ResemblerBeforeFirstClaim {
-        handle: &'static str,
-        name: &'static str,
-    },
 }
 
 /// **The Reads handle over the State `jojobot` holds, with its gate closed**: every

@@ -53,7 +53,6 @@ impl Memory for DownMemory {
             | Down::ThingFields
             | Down::WorkFields
             | Down::AppEvent
-            | Down::ResemblerBeforeFirstClaim { .. }
             | Down::TypeRosterAfterDeclare(_)
             | Down::FieldsOf(_)
             | Down::WritesAfter(..)
@@ -72,27 +71,6 @@ impl Memory for DownMemory {
         new: NewEntity,
         first: jojobot_domain::memory::NewFact,
     ) -> Result<Guarded<(Entity, jojobot_domain::memory::Fact)>, MemoryError> {
-        if let Down::ResemblerBeforeFirstClaim { handle, name } = self.0 {
-            let racer = NewEntity::new(EntityId(handle.into()), name, "test");
-            if let Guarded::Blocked {
-                attempted,
-                candidates,
-            } = self.1.add_entity(racer.clone()).await?
-            {
-                self.1
-                    .add_entity(NewEntity {
-                        override_token: Some(jojobot_domain::memory::guard::override_token(
-                            &attempted,
-                            &candidates,
-                        )),
-                        override_reason: Some("a second writer of the same family".into()),
-                        ..racer
-                    })
-                    .await?
-                    .written()
-                    .expect("the second writer's thing lands past its own screen");
-            }
-        }
         self.1.add_entity_with_first_claim(new, first).await
     }
     async fn declare_type(
@@ -127,7 +105,6 @@ impl Memory for DownMemory {
             | Down::ThingFields
             | Down::WorkFields
             | Down::AppEvent
-            | Down::ResemblerBeforeFirstClaim { .. }
             | Down::TypeRosterAfterDeclare(_)
             | Down::FieldsOf(_)
             | Down::WritesAfter(..)
@@ -167,7 +144,6 @@ impl Memory for DownMemory {
             | Down::ThingFields
             | Down::WorkFields
             | Down::AppEvent
-            | Down::ResemblerBeforeFirstClaim { .. }
             | Down::TypeRosterAfterDeclare(_) => self.1.capture(fact).await,
         }
     }
@@ -189,7 +165,6 @@ impl Memory for DownMemory {
             | Down::ThingFields
             | Down::WorkFields
             | Down::AppEvent
-            | Down::ResemblerBeforeFirstClaim { .. }
             | Down::TypeRosterAfterDeclare(_) => self.1.recall(subject).await,
         }
     }
@@ -250,7 +225,6 @@ impl Memory for DownMemory {
             | Down::ThingFields
             | Down::WorkFields
             | Down::AppEvent
-            | Down::ResemblerBeforeFirstClaim { .. }
             | Down::TypeRosterAfterDeclare(_) => self.1.update_fact(address, patch, caller).await,
         }
     }

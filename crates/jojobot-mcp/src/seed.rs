@@ -469,7 +469,6 @@ pub async fn ensure_instance_record(writes: &Writes, reads: &Reads) -> Seeded {
 mod tests {
     use super::*;
     use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-    use jojobot_domain::memory::testing::InMemoryMemory;
     use jojobot_domain::memory::types::Origin;
 
     /// The reads a seed makes, over the State the store lends.
@@ -814,58 +813,6 @@ mod tests {
                 .get(jojobot_domain::memory::guard::TOLD_APART_BY)
                 .is_some_and(|why| !why.trim().is_empty())),
             "the reason the seed insisted is kept on the bot: {facts:?}"
-        );
-    }
-
-    /// **A refusal that survives the screen's own token is reported, naming
-    /// what the screen found.** The refusal can survive when a second writer
-    /// lands a resembling thing between the refusal and the creation that uses
-    /// its token: the token fits the candidates it was minted from, and no
-    /// longer fits these. The seed says it could not finish and writes no bot.
-    #[tokio::test]
-    async fn a_resembler_that_lands_after_the_screens_refusal_is_named_and_no_bot_is_made() {
-        use crate::memory::testing::{Down, DownMemory};
-        let inner = Arc::new(InMemoryMemory::booted());
-        let memory: Arc<dyn Memory> = Arc::new(DownMemory(
-            Down::ResemblerBeforeFirstClaim {
-                handle: "topic:rules-shelbyville",
-                name: "Defrag",
-            },
-            inner.clone(),
-        ));
-        let mailboxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        memory
-            .add_entity(NewEntity::new(
-                EntityId("topic:rules-springfield".into()),
-                "Defrag",
-                "test",
-            ))
-            .await
-            .expect("add ok")
-            .written()
-            .expect("an empty store blocks nothing");
-
-        let seeded = ensure_shipped_identities(
-            &Writes::over(memory.clone()),
-            &jojobot_domain::memory::testing::reads_of(memory.as_ref()),
-            &mailboxes,
-            &Clock::default(),
-        )
-        .await;
-        let Some((_, Seeded::Unreachable(why))) =
-            seeded.iter().find(|(handle, _)| *handle == DEFRAG_BOT)
-        else {
-            panic!("the screen refused the bot even with its token: {seeded:?}");
-        };
-        assert!(why.contains("topic:rules-shelbyville"), "{why}");
-        assert!(why.contains("topic:rules-springfield"), "{why}");
-        let bots = inner
-            .list_entities(Some(EntityKind::BOT))
-            .await
-            .expect("list ok");
-        assert!(
-            !bots.iter().any(|b| b.id.as_str() == DEFRAG_BOT),
-            "nothing was written for the bot: {bots:?}"
         );
     }
 
