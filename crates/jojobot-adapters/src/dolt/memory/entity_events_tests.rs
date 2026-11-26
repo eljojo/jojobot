@@ -81,7 +81,9 @@ fn id(handle: &str) -> EntityId {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
     let mut world = world("entity-events-writers").await;
-    let writes = world.writes().await
+    let writes = world
+        .writes()
+        .await
         .drawing(std::sync::Arc::new(|| "alpha001".to_string()));
     let reads = jojobot_domain::log::claims::Reads::new(
         world.writer.seam().expect("the ledgers are open"),
@@ -89,7 +91,10 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
     );
     let homer = id("person:homer");
     let body = || {
-        world.writer.seam().expect("the ledgers are open")
+        world
+            .writer
+            .seam()
+            .expect("the ledgers are open")
             .read_claims(|state| state.object(&ObjectId("alpha001".into())).cloned())
     };
     let held = || async {
@@ -108,17 +113,20 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
         .expect("add")
         .written()
         .expect("not blocked");
-    assert_eq!(body(), Some(jojobot_domain::log::claims::ObjectBody {
-        kind: jojobot_domain::log::claims::KindId("person".into()),
-        parent: None,
-        name: "Homer".into(),
-        source: "fixture".into(),
-        aliases: vec![],
-        boot: Some("on-demand".into()),
-        metadata: std::collections::BTreeMap::from([("badge".into(), "alpha001".into())]),
-        archived: false,
-        bound_to: None,
-    }));
+    assert_eq!(
+        body(),
+        Some(jojobot_domain::log::claims::ObjectBody {
+            kind: jojobot_domain::log::claims::KindId("person".into()),
+            parent: None,
+            name: "Homer".into(),
+            source: "fixture".into(),
+            aliases: vec![],
+            boot: Some("on-demand".into()),
+            metadata: std::collections::BTreeMap::from([("badge".into(), "alpha001".into())]),
+            archived: false,
+            bound_to: None,
+        })
+    );
     let created = held().await;
     assert_eq!(created.name, "Homer", "the creation is read back");
     assert!(created.aliases.is_empty(), "a creation names no alias");
@@ -135,17 +143,20 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
         .expect("update")
         .written()
         .expect("not blocked");
-    assert_eq!(body(), Some(jojobot_domain::log::claims::ObjectBody {
-        kind: jojobot_domain::log::claims::KindId("person".into()),
-        parent: None,
-        name: "Homer Simpson".into(),
-        source: "fixture".into(),
-        aliases: vec!["Homie".into()],
-        boot: Some("on-demand".into()),
-        metadata: std::collections::BTreeMap::from([("badge".into(), "alpha001".into())]),
-        archived: false,
-        bound_to: None,
-    }));
+    assert_eq!(
+        body(),
+        Some(jojobot_domain::log::claims::ObjectBody {
+            kind: jojobot_domain::log::claims::KindId("person".into()),
+            parent: None,
+            name: "Homer Simpson".into(),
+            source: "fixture".into(),
+            aliases: vec!["Homie".into()],
+            boot: Some("on-demand".into()),
+            metadata: std::collections::BTreeMap::from([("badge".into(), "alpha001".into())]),
+            archived: false,
+            bound_to: None,
+        })
+    );
     let edited = held().await;
     assert_eq!(edited.name, "Homer Simpson", "the new name is read back");
     assert_eq!(edited.aliases, ["Homie"], "the aliases are read back");
@@ -156,23 +167,30 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
         .await
         .expect("archive");
     let after_archive = jiff::Timestamp::now();
-    let archived_at = archived.archived.as_ref().expect("the archive has a timestamp").at;
+    let archived_at = archived
+        .archived
+        .as_ref()
+        .expect("the archive has a timestamp")
+        .at;
     assert!(archived_at >= before_archive && archived_at <= after_archive);
-    assert_eq!(body(), Some(jojobot_domain::log::claims::ObjectBody {
-        kind: jojobot_domain::log::claims::KindId("person".into()),
-        parent: None,
-        name: "Homer Simpson".into(),
-        source: "fixture".into(),
-        aliases: vec!["Homie".into()],
-        boot: Some("on-demand".into()),
-        metadata: std::collections::BTreeMap::from([
-            ("badge".into(), "alpha001".into()),
-            ("archived_reason".into(), "done".into()),
-            ("archived_at".into(), archived_at.to_string()),
-        ]),
-        archived: true,
-        bound_to: None,
-    }));
+    assert_eq!(
+        body(),
+        Some(jojobot_domain::log::claims::ObjectBody {
+            kind: jojobot_domain::log::claims::KindId("person".into()),
+            parent: None,
+            name: "Homer Simpson".into(),
+            source: "fixture".into(),
+            aliases: vec!["Homie".into()],
+            boot: Some("on-demand".into()),
+            metadata: std::collections::BTreeMap::from([
+                ("badge".into(), "alpha001".into()),
+                ("archived_reason".into(), "done".into()),
+                ("archived_at".into(), archived_at.to_string()),
+            ]),
+            archived: true,
+            bound_to: None,
+        })
+    );
     assert!(
         held().await.archived.is_some(),
         "the State holds the archive"
@@ -182,17 +200,20 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
         .restore_entity(&homer, None, None)
         .await
         .expect("restore");
-    assert_eq!(body(), Some(jojobot_domain::log::claims::ObjectBody {
-        kind: jojobot_domain::log::claims::KindId("person".into()),
-        parent: None,
-        name: "Homer Simpson".into(),
-        source: "fixture".into(),
-        aliases: vec!["Homie".into()],
-        boot: Some("on-demand".into()),
-        metadata: std::collections::BTreeMap::from([("badge".into(), "alpha001".into())]),
-        archived: false,
-        bound_to: None,
-    }));
+    assert_eq!(
+        body(),
+        Some(jojobot_domain::log::claims::ObjectBody {
+            kind: jojobot_domain::log::claims::KindId("person".into()),
+            parent: None,
+            name: "Homer Simpson".into(),
+            source: "fixture".into(),
+            aliases: vec!["Homie".into()],
+            boot: Some("on-demand".into()),
+            metadata: std::collections::BTreeMap::from([("badge".into(), "alpha001".into())]),
+            archived: false,
+            bound_to: None,
+        })
+    );
     let restored = held().await;
     assert!(restored.archived.is_none(), "the restore is read back");
     assert_eq!(restored.name, "Homer Simpson", "a restore keeps the name");
@@ -202,20 +223,23 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
         .set_prose(&homer, "Lives next door.", None)
         .await
         .expect("prose");
-    assert_eq!(body(), Some(jojobot_domain::log::claims::ObjectBody {
-        kind: jojobot_domain::log::claims::KindId("person".into()),
-        parent: None,
-        name: "Homer Simpson".into(),
-        source: "fixture".into(),
-        aliases: vec!["Homie".into()],
-        boot: Some("on-demand".into()),
-        metadata: std::collections::BTreeMap::from([
-            ("badge".into(), "alpha001".into()),
-            ("prose".into(), "Lives next door.".into()),
-        ]),
-        archived: false,
-        bound_to: None,
-    }));
+    assert_eq!(
+        body(),
+        Some(jojobot_domain::log::claims::ObjectBody {
+            kind: jojobot_domain::log::claims::KindId("person".into()),
+            parent: None,
+            name: "Homer Simpson".into(),
+            source: "fixture".into(),
+            aliases: vec!["Homie".into()],
+            boot: Some("on-demand".into()),
+            metadata: std::collections::BTreeMap::from([
+                ("badge".into(), "alpha001".into()),
+                ("prose".into(), "Lives next door.".into()),
+            ]),
+            archived: false,
+            bound_to: None,
+        })
+    );
     let page = reads
         .scan_entity(&homer)
         .await

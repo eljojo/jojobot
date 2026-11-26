@@ -476,17 +476,27 @@ async fn a_mark_followed_through_a_long_chain_of_merges_reaches_the_survivor() {
 
 #[tokio::test]
 async fn a_names_read_of_a_supplied_record_lists_nothing() {
-    use jojobot_domain::memory::Wanted;
     use jojobot_domain::log::claims::State;
+    use jojobot_domain::memory::Wanted;
 
     let harness = LogHarness::boot(&shipped(), &[]).await;
     let stack = LogMemory::of(&harness);
     let mut missing = Wanted::default();
     missing.handles.insert(EntityId("view:alpha".into()));
     State::reset_listings_examined();
-    let missed = stack.names(&missing).await.expect("names").expect("the State answers");
-    assert!(!missed.missed.is_empty(), "the control names a missing handle");
-    assert!(State::listings_examined() > 0, "a miss lists suggestions, so the counter observes the names path");
+    let missed = stack
+        .names(&missing)
+        .await
+        .expect("names")
+        .expect("the State answers");
+    assert!(
+        !missed.missed.is_empty(),
+        "the control names a missing handle"
+    );
+    assert!(
+        State::listings_examined() > 0,
+        "a miss lists suggestions, so the counter observes the names path"
+    );
     let mut wanted = Wanted::default();
     wanted.handles.insert(loops());
     State::reset_listings_examined();
@@ -497,7 +507,11 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
         .expect("the stack answers a names read");
     assert_eq!(named(&names.known, &loops()), ["The shipped board"]);
     assert!(names.missed.is_empty(), "{:?}", names.missed);
-    assert_eq!(State::listings_examined(), 0, "the names read builds no listing");
+    assert_eq!(
+        State::listings_examined(),
+        0,
+        "the names read builds no listing"
+    );
 
     stack
         .update_entity(
@@ -518,7 +532,11 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
         .expect("names")
         .expect("the stack answers a names read");
     assert_eq!(named(&names.known, &loops()), ["The operator's board"]);
-    assert_eq!(State::listings_examined(), 0, "the names read builds no listing");
+    assert_eq!(
+        State::listings_examined(),
+        0,
+        "the names read builds no listing"
+    );
 
     // A row the store holds at the handle is the answer, and the shipped record is not.
     let historical = LogHarness::boot(&Provisions::default(), &[]).await;
@@ -538,7 +556,11 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
         .expect("names")
         .expect("the stack answers a names read");
     assert_eq!(named(&names.known, &loops()), ["My rounds"]);
-    assert_eq!(State::listings_examined(), 0, "the names read builds no listing");
+    assert_eq!(
+        State::listings_examined(),
+        0,
+        "the names read builds no listing"
+    );
 
     // **A row renamed away leaves the handle to the build.** The handle is a retired
     // address of the renamed row, so the fold answers it with that row and reports no
@@ -563,7 +585,11 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
         .expect("the stack answers a names read");
     assert_eq!(named(&names.known, &renamed), ["My rounds"]);
     assert_eq!(named(&names.known, &loops()), ["The shipped board"]);
-    assert_eq!(State::listings_examined(), 0, "the names read builds no listing");
+    assert_eq!(
+        State::listings_examined(),
+        0,
+        "the names read builds no listing"
+    );
 }
 
 #[tokio::test]

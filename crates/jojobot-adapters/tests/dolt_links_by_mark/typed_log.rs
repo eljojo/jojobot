@@ -210,10 +210,17 @@ async fn world(store: &Store) -> World {
     {
         return w;
     }
-    store.writes.declare_type(
-        DeclaredType::shipped("thing", vec![Field::pointing_at("keeps", EntityKind::DECISION)]),
-        None,
-    ).await.expect("a kind-narrowed reference declaration");
+    store
+        .writes
+        .declare_type(
+            DeclaredType::shipped(
+                "thing",
+                vec![Field::pointing_at("keeps", EntityKind::DECISION)],
+            ),
+            None,
+        )
+        .await
+        .expect("a kind-narrowed reference declaration");
     for (collection, member, title) in [
         (id("topic:contract-typed-venues"), &w.venue, "Venue"),
         (id("place:contract-typed-guests"), &w.guest, "Guest"),
@@ -357,7 +364,8 @@ async fn reference(store: &Store, edit: bool) {
         })
     };
     let result = if edit {
-        store.writes
+        store
+            .writes
             .update_fact(
                 &control.address(),
                 state_patch(FactPatch {
@@ -380,7 +388,8 @@ async fn reference(store: &Store, edit: bool) {
         w.decision.to_string()
     );
     let refused = if edit {
-        store.writes
+        store
+            .writes
             .update_fact(
                 &control.address(),
                 state_patch(FactPatch {
