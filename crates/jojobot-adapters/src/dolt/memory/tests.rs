@@ -176,34 +176,25 @@ async fn a_claim_written_thousands_of_times_is_read_by_its_address_in_linear_tim
         .into_folded();
 
     let subject = EntityId::person("person:milhouse");
-    jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().write_port(),
-        jojobot_domain::clock::Clock::Real,
+    // **The rows are seeded as the table reader finds them**: the case is about the table's
+    // read of one claim written thousands of times, and a write through the log writes no row.
+    let _ = &memory;
+    crate::testing::legacy::seed_entity_rows(
+        &pool,
+        NewEntity::new(subject.clone(), "Milhouse", "contract-fixture"),
     )
-    .serialised_by(memory.writer().serial())
-    .add_entity(NewEntity::new(
-        subject.clone(),
-        "Milhouse",
-        "contract-fixture",
-    ))
     .await
-    .expect("add_entity ok")
-    .written()
-    .expect("the guard waves it through");
-    let claim = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().write_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(memory.writer().serial())
-    .capture(NewFact::about(
-        subject.clone(),
-        "write 1",
-        date(2026, 10, 7),
-    ))
-    .await
-    .expect("capture ok")
-    .written()
-    .expect("the guard waves it through");
+    .expect("the entity row is seeded");
+    let claim = dolt
+        .seed_capture(NewFact::about(
+            subject.clone(),
+            "write 1",
+            date(2026, 10, 7),
+        ))
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("the guard waves it through");
 
     let mut tx = pool.begin().await.expect("a transaction");
     let (key, _) = dolt
