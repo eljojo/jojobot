@@ -224,6 +224,70 @@ impl Served {
         on_a_runtime(self.harness.submit_events(events));
     }
 
+    /// **The records of a bot that the rules index is asked about**: two rules, a review mark, the
+    /// working-on of the bot and a settings sentence, written through the verbs of this world.
+    /// The fixture of the contract, over the log.
+    pub(crate) async fn rules_index_records(&self) -> Vec<jojobot_domain::memory::Fact> {
+        use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+        const BOT: &str = "bot:smithers";
+        let bot = EntityId(BOT.into());
+        for handle in ["work:delta", BOT] {
+            self.writes
+                .add_entity(NewEntity::new(EntityId(handle.into()), handle, "a fixture"))
+                .await
+                .expect("the entity is added")
+                .written()
+                .expect("the entity is not blocked");
+        }
+        let mut written = Vec::new();
+        for (words, fields, sets) in [
+            (
+                "A carried rule".to_string(),
+                vec![("starred", "true")],
+                vec![],
+            ),
+            ("An unseated rule".to_string(), vec![], vec![]),
+            (
+                format!("Reviewed @{BOT}."),
+                vec![("review_mark", "true")],
+                vec![],
+            ),
+            (
+                "What this bot is working on now".to_string(),
+                vec![("working_on", "work:delta")],
+                vec!["working_on"],
+            ),
+            (
+                format!("Set example_mode on @{BOT}."),
+                vec![("example_mode", "on")],
+                vec!["example_mode"],
+            ),
+        ] {
+            let fact = self
+                .writes
+                .capture(NewFact {
+                    fields: fields
+                        .into_iter()
+                        .map(|(key, value)| (key.into(), value.into()))
+                        .collect(),
+                    sets: sets.into_iter().map(String::from).collect(),
+                    ..NewFact::about(bot.clone(), words, jiff::civil::date(2026, 7, 1))
+                })
+                .await
+                .expect("the record is captured")
+                .written()
+                .expect("the record is not blocked");
+            written.push(fact.id.clone());
+        }
+        self.reads
+            .recall(&bot)
+            .await
+            .expect("the bot reads")
+            .into_iter()
+            .filter(|fact| written.contains(&fact.id))
+            .collect()
+    }
+
     /// **The run each declaration of the type `name` was written under**, oldest first, as the
     /// event envelopes of the log say: `None` for a declaration with no run behind it. A
     /// declaration the State already held appends nothing, so it is not listed twice.

@@ -2,17 +2,18 @@
 
 use super::identity::unseated_rules;
 use super::{OrientArgs, Parameters};
-use crate::harness::{boot, handler_over, json_of, make_bot, text_of};
+use crate::harness::{Served, boot, handler_on, handler_over, json_of, make_bot, text_of};
 use crate::memory::testing::{capture_args, capture_ok};
 use crate::session::testing::{fixture_sid, with_sessions};
-use jojobot_domain::memory::testing::{InMemoryMemory, contract::rules_index_records};
+use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::memory::{EntityId, Fact};
 use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::session::{NewEntry, NewSession, SessionState, Sessions};
 use std::sync::Arc;
 
 async fn unseated_rule() -> Fact {
-    rules_index_records(&InMemoryMemory::booted())
+    Served::plain()
+        .rules_index_records()
         .await
         .into_iter()
         .find(|fact| fact.content == "An unseated rule")
@@ -27,9 +28,9 @@ fn line(rule: &Fact) -> String {
 
 #[tokio::test]
 async fn rules_index_boot_counts_and_lists_only_rules() {
-    let memory = Arc::new(InMemoryMemory::booted());
-    let records = rules_index_records(memory.as_ref()).await;
-    let answer = boot(&handler_over(memory), records[0].subject.slug()).await;
+    let world = Served::plain();
+    let records = world.rules_index_records().await;
+    let answer = boot(&handler_on(&world), records[0].subject.slug()).await;
     let identity = &answer["identity"];
     let carried = identity["rules"]
         .as_array()
@@ -58,9 +59,9 @@ async fn rules_index_boot_counts_and_lists_only_rules() {
 /// The table of the condition itself is the domain's (`unfiled_tests` in `seats.rs`).
 #[tokio::test]
 async fn off_the_tree_rides_the_boot_of_a_bot_with_unfiled_rules() {
-    let memory = Arc::new(InMemoryMemory::booted());
-    let records = rules_index_records(memory.as_ref()).await;
-    let answer = boot(&handler_over(memory), records[0].subject.slug()).await;
+    let world = Served::plain();
+    let records = world.rules_index_records().await;
+    let answer = boot(&handler_on(&world), records[0].subject.slug()).await;
     let identity = &answer["identity"];
     assert_eq!(
         identity["attention_rules_off_the_tree"]["count"], 2,

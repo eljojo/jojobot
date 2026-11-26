@@ -323,11 +323,10 @@ async fn orientation(doc: &mut Doc) {
     );
     boot(doc, "Anonymous boot", None).await;
     boot(doc, "Named boot of the shipped identity", Some("assistant")).await;
-    let memory = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
-    let records =
-        jojobot_domain::memory::testing::contract::rules_index_records(memory.as_ref()).await;
+    let world = crate::harness::Served::plain();
+    let records = world.rules_index_records().await;
     let answer = boot_in_zone(
-        &handler_over(memory),
+        &crate::harness::handler_on(&world),
         records[0].subject.slug(),
         "UTC",
         Some("2026-01-01"),
