@@ -2108,16 +2108,27 @@ async fn claims_import_agrees_with_the_stores_history_and_differs_on_its_ages_ov
     let count = |trails: &jojobot_domain::memory::KeyTrails, key: &str| {
         trails.history.get(key).map_or(0, Vec::len)
     };
-    let own_trails = memory.key_trails(&homer).await.expect("the trails read");
+    let reads = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .reads;
+    let own_trails = reads.key_trails(&homer).await.expect("the trails read");
+    let legacy_newest: Option<String> =
+        sqlx::query_scalar("SELECT MAX(written_at) FROM field_write WHERE entity = ?")
+            .bind(&badge)
+            .fetch_one(&pool)
+            .await
+            .expect("the legacy change moment reads");
+    let legacy_newest =
+        legacy_newest.map(|moment| moment.parse::<jiff::Timestamp>().expect("a moment"));
     let state_trails = state.key_trails(&object);
     let observed = [
         (
             "history mood",
-            memory.history(&homer, "mood").await.expect("history").len(),
+            reads.history(&homer, "mood").await.expect("history").len(),
         ),
         (
             "history hair",
-            memory.history(&homer, "hair").await.expect("history").len(),
+            reads.history(&homer, "hair").await.expect("history").len(),
         ),
         ("key_trails mood", count(&own_trails, "mood")),
         ("key_trails hair", count(&own_trails, "hair")),
@@ -2125,7 +2136,7 @@ async fn claims_import_agrees_with_the_stores_history_and_differs_on_its_ages_ov
         ("state trails hair", count(&state_trails, "hair")),
         (
             "field_ages counts the orphan",
-            usize::from(memory.field_ages(&homer).await.expect("ages").newest == Some(ahead)),
+            usize::from(legacy_newest == Some(ahead)),
         ),
         (
             "state ages count the orphan",
