@@ -4367,8 +4367,13 @@ async fn a_capture_on_a_list_waits_for_that_lists_placement_lock_and_no_other() 
 /// An in-memory double answers at once, so two callers on one thread never
 /// interleave and a lost update between a read and the write built on it cannot
 /// happen; this one lets the second caller read before the first has written.
-fn two_connections() -> (Jojobot, Jojobot, Arc<InMemoryMemory>) {
-    two_connections_holding_a_write(None)
+fn two_connections() -> (Jojobot, Jojobot, crate::harness::Served) {
+    let world = crate::harness::Served::plain().over(crate::harness::YieldsAround::wrapping());
+    (
+        crate::harness::handler_on(&world),
+        crate::harness::handler_on(&world),
+        world,
+    )
 }
 
 /// [`two_connections`], over a store whose next claim write can be held before
@@ -4450,6 +4455,7 @@ async fn two_items_added_to_a_list_at_the_same_moment_both_survive() {
     );
 
     let held = memory
+        .reads
         .fields(&EntityId::person("work:tau"))
         .await
         .expect("the thing reads");
@@ -4519,6 +4525,7 @@ async fn two_items_added_through_update_fact_at_the_same_moment_both_survive() {
     tokio::join!(adding(&a, "work:gamma"), adding(&b, "work:phi"));
 
     let held = memory
+        .reads
         .fields(&EntityId::person("work:tau"))
         .await
         .expect("the thing reads");

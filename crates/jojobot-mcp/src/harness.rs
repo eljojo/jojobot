@@ -456,6 +456,61 @@ fn staged_fields_events(
     events
 }
 
+/// **A port that gives up the thread before it settles and before it submits**, so two verbs
+/// started together both read the State before either has committed. It is the interleaving
+/// two calls make when a verb waits on the store, made certain; the log-world twin of a store
+/// that yields between its steps.
+pub(crate) struct YieldsAround {
+    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+}
+
+impl YieldsAround {
+    pub(crate) fn wrapping() -> impl FnOnce(
+        Arc<dyn jojobot_domain::log::claims::WritePort>,
+    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        |inner| Arc::new(YieldsAround { inner })
+    }
+}
+
+impl jojobot_domain::log::claims::ClaimsLender for YieldsAround {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.inner.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::WritePort for YieldsAround {
+    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+        tokio::task::yield_now().await;
+        self.inner.settle().await
+    }
+
+    fn needs_the_writer(&self) -> bool {
+        self.inner.needs_the_writer()
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+        tokio::task::yield_now().await;
+        self.inner.submit(receipt, ledger, claims, at).await
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<
+        Option<(String, jojobot_domain::app::AppReceipt)>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        self.inner.app_attempt(key)
+    }
+}
+
 /// **A port that stops taking writes partway through a run of them**: the commits before
 /// `fails_from` (counting from 1) land and every one from it on fails with a store error,
 /// while every read and every settle answers. It is the log-world twin of a store that
