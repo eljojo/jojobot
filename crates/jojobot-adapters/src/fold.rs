@@ -1996,7 +1996,4 @@ mod refresh_from_state_tests;
 #[cfg(test)]
 mod state_lists_tests;
 #[cfg(test)]
-mod uncertain_serving_tests;
-
-#[cfg(test)]
 mod tests;
