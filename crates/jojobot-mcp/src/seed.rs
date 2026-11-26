@@ -816,6 +816,49 @@ mod tests {
         );
     }
 
+    /// **A creation refused even with the token the screen's own refusal minted is
+    /// reported, naming what the screen found, and no bot is written.** The token fits
+    /// the candidates it was minted from; handed the candidates the screen found at
+    /// an earlier moment, it no longer fits the ones the decision finds now, and the
+    /// decision refuses. The report is the one a boot logs as unreachable, so the
+    /// person who reads it sees the thing that holds the handle's name.
+    #[tokio::test]
+    async fn a_creation_the_screen_still_refuses_with_its_token_is_named_and_writes_no_bot() {
+        let (memory, _) = ports();
+        memory
+            .writes
+            .add_entity(NewEntity::new(
+                EntityId("topic:rules-springfield".into()),
+                "Defrag",
+                "test",
+            ))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("an empty store blocks nothing");
+        let id = EntityId(DEFRAG_BOT.to_string());
+
+        // The candidates the earlier refusal named: none of the thing the screen finds now.
+        let why =
+            create_past_the_screen(&writes_for(&memory), &Clock::default(), &id, "Defrag", &[])
+                .await
+                .expect_err("the token of another refusal lifts nothing");
+        assert!(
+            why.contains("refused even with the screen's own token"),
+            "{why}"
+        );
+        assert!(why.contains("topic:rules-springfield"), "{why}");
+        let bots = memory
+            .reads
+            .list_entities(Some(EntityKind::BOT))
+            .await
+            .expect("list ok");
+        assert!(
+            !bots.iter().any(|b| b.id.as_str() == DEFRAG_BOT),
+            "nothing was written for the bot: {bots:?}"
+        );
+    }
+
     /// **A bot that exists, over a box listing that fails, is reported as
     /// unreachable and gets no box; the same bot over a healthy listing gets
     /// it.** A failed listing is not "no box": reading it so would open a second
