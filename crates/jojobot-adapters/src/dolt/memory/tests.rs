@@ -1141,6 +1141,82 @@ async fn a_claims_history_serves_its_kept_marks_through_a_chain_of_merges() {
 }
 
 #[tokio::test]
+async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
+    use jojobot_domain::log::Event;
+    use jojobot_domain::log::claims::{ClaimEvent, MovedRecord};
+    let harness = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let survivor = EntityId::person("person:homer");
+    let folded = EntityId::person("person:apu");
+    for (handle, name) in [(&survivor, "Homer"), (&folded, "Apu")] {
+        harness.writes.add_entity(NewEntity::new(handle.clone(), name, "fixture"))
+            .await.expect("add").written().expect("allowed");
+    }
+    for text in ["keeps bees", "keeps a car"] {
+        harness.writes.capture(NewFact::about(survivor.clone(), text, date(2026, 9, 1)))
+            .await.expect("capture").written().expect("allowed");
+    }
+    let mut claims = Vec::new();
+    for text in ["runs the store", "closes at night"] {
+        claims.push(harness.writes.capture(NewFact::about(folded.clone(), text, date(2026, 9, 1)))
+            .await.expect("capture").written().expect("allowed").address());
+    }
+    harness.writes.update_fact(&claims[1], FactPatch {
+        content: Some("closes at midnight".into()), provenance: Some(Provenance::Inference),
+        ..Default::default()
+    }, &EntityId("bot:sigma".into())).await.expect("edit").written().expect("allowed");
+    let (folded_key, survivor_key, record) = harness.read_claims(|state| (
+        state.resolve(folded.as_str()).expect("folded").clone(),
+        state.resolve(survivor.as_str()).expect("survivor").clone(),
+        state.claim_at(&claims[0].to_string()).expect("first claim").record.clone(),
+    ));
+    harness.writes.merge(&folded, &survivor, Some("filed twice"), date(2026, 9, 2),
+        &EntityId(jojobot_domain::memory::ASSISTANT.into()), Some("run-a"))
+        .await.expect("the fold lands");
+    let moved = harness.reads.merge_events(Some(&survivor)).await.expect("events read")
+        .pop().expect("the merge left an event").claims;
+    let (first_was, first_now) = (moved[0].0.to_string(), moved[0].1.to_string());
+    let (second_was, second_now) = (moved[1].0.to_string(), moved[1].1.to_string());
+    // The stored event gives the same permanent record a second served label.
+    harness.submit_events(vec![Event {
+        event_kind: String::new(), meaning_version: 1, actor: None, run: None,
+        session_card: None, request: None, part: None, occurred_at: None,
+        written_at: Some(jiff::Timestamp::now()), imported_source_time: None,
+        payload: ClaimEvent::ObjectsMerged { folded: folded_key, survivor: survivor_key,
+            records: vec![MovedRecord { record, label: "f77".into() }], writes: vec![] },
+    }]).await;
+    let old = FactAddress::new(folded.clone(), FactId(first_was.clone()));
+    let went_to = harness
+        .reads
+        .moved_address(&old)
+        .await
+        .expect("reads")
+        .expect("the address moved");
+    assert_eq!(went_to.local.as_str(), "f77", "the newest event decides");
+    let listed = harness
+        .reads
+        .recall(&survivor)
+        .await
+        .expect("recall reads");
+    assert!(
+        listed
+            .iter()
+            .any(|fact| fact.id.as_str() == "f77" && fact.content == "runs the store"),
+        "the survivor serves the claim where the walk says it went: {listed:?}"
+    );
+    assert!(
+        listed.iter().all(|fact| fact.id.as_str() != first_now),
+        "and not at the id the older event gave it: {listed:?}"
+    );
+    assert!(
+        listed
+            .iter()
+            .any(|fact| fact.id.as_str() == second_now && fact.content == "closes at midnight"),
+        "the claim the second event does not name keeps its id ({second_was}): {listed:?}"
+    );
+}
+
+
+#[tokio::test]
 async fn a_key_write_is_read_once_when_two_runs_share_a_sid() {
     let pool = shared_database("sharedsid")
         .await
