@@ -852,6 +852,7 @@ async fn a_write_whose_commit_was_lost_over_the_real_store_spends_its_id_once() 
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&store).await;
+    crate::testing::declare_shipped_kinds_in_the_log(&store).await;
     let memory = DoltMemory::open(store.clone());
     let dolt = memory.journaled();
     let (bot, homer) = (
