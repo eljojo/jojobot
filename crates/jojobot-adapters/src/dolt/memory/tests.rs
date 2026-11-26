@@ -1141,6 +1141,125 @@ async fn a_claims_history_serves_its_kept_marks_through_a_chain_of_merges() {
 }
 
 #[tokio::test]
+async fn a_pointer_into_a_loop_of_merged_things_is_an_error_and_not_an_answer() {
+    let merged = LoopWorld::make().await;
+    assert!(
+        merged.harness.reads.recall(&merged.pointing).await.is_ok(),
+        "the read answers while the merges end"
+    );
+
+    merged.event(&merged.survivor, &merged.folded).await;
+
+    let pointing = merged.harness.reads.recall(&merged.pointing).await;
+    let what = damage_of(pointing, "a pointer into a loop is damage");
+    assert!(
+        what.contains(merged.folded.as_str()) && what.contains(merged.survivor.as_str()),
+        "the loop names its things: {what}"
+    );
+}
+
+#[tokio::test]
+async fn things_folded_into_each_other_are_damage_and_not_an_empty_thing() {
+    let merged = LoopWorld::make().await;
+    let held = merged
+        .harness.reads
+        .recall(&merged.survivor)
+        .await
+        .expect("the survivor reads while the merges end");
+    assert!(!held.is_empty(), "the survivor holds its claims");
+
+    merged.event(&merged.survivor, &merged.folded).await;
+
+    let what = damage_of(
+        merged.harness.reads.recall(&merged.survivor).await,
+        "a pair folded into each other is damage",
+    );
+    assert!(
+        what.contains(merged.folded.as_str()) && what.contains(merged.survivor.as_str()),
+        "the loop names its things: {what}"
+    );
+}
+
+#[tokio::test]
+async fn a_loop_beneath_a_survivor_is_damage_naming_the_things_in_it() {
+    let merged = LoopWorld::make().await;
+    let held = merged
+        .harness.reads
+        .recall(&merged.survivor)
+        .await
+        .expect("the survivor reads while the merges end");
+    assert!(!held.is_empty(), "the survivor holds its claims");
+
+    merged.event(&merged.pointing, &merged.folded).await;
+    merged.event(&merged.folded, &merged.pointing).await;
+
+    let what = damage_of(
+        merged.harness.reads.recall(&merged.survivor).await,
+        "a loop beneath a survivor is damage",
+    );
+    assert!(
+        what.contains(merged.folded.as_str()) && what.contains(merged.pointing.as_str()),
+        "the loop names the things in it: {what}"
+    );
+    assert!(
+        !what.contains(merged.survivor.as_str()),
+        "and not the survivor, which is in none of it: {what}"
+    );
+}
+
+
+struct LoopWorld {
+    harness: crate::testing::log_harness::LogHarness,
+    survivor: EntityId,
+    folded: EntityId,
+    pointing: EntityId,
+}
+
+impl LoopWorld {
+    async fn make() -> Self {
+        let harness = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+        let survivor = EntityId::person("person:homer");
+        let folded = EntityId::person("person:apu");
+        let pointing = EntityId("bot:moe".into());
+        for (handle, name) in [(&survivor, "Homer"), (&folded, "Apu"), (&pointing, "Moe")] {
+            harness.writes.add_entity(NewEntity::new(handle.clone(), name, "fixture"))
+                .await.expect("add").written().expect("allowed");
+        }
+        harness.writes.capture(NewFact::about(survivor.clone(), "keeps bees", date(2026, 9, 1)))
+            .await.expect("capture").written().expect("allowed");
+        let claim = harness.writes.capture(NewFact::about(folded.clone(), "runs the store", date(2026, 9, 1)))
+            .await.expect("capture").written().expect("allowed").address();
+        let mut pointer = NewFact::about(pointing.clone(), "knows the grocer", date(2026, 9, 1));
+        pointer.edge = Some(Edge::new(EdgeShape::Connection, folded.clone()));
+        pointer.refs = vec![folded.clone()];
+        pointer.derived_from = Some(claim.clone());
+        pointer.fields.insert("friend".into(), folded.to_string());
+        pointer.sets.insert("friend".into());
+        let address = harness.writes.capture(pointer).await.expect("pointer").written().expect("allowed").address();
+        harness.writes.update_fact(&address, FactPatch { stands_for: Some(vec![claim]), ..Default::default() },
+            &EntityId("bot:sigma".into())).await.expect("mark").written().expect("allowed");
+        harness.writes.merge(&folded, &survivor, Some("filed twice"), date(2026, 9, 2),
+            &EntityId(jojobot_domain::memory::ASSISTANT.into()), Some("run-a"))
+            .await.expect("the fold lands");
+        Self { harness, survivor, folded, pointing }
+    }
+
+    async fn event(&self, folded: &EntityId, survivor: &EntityId) {
+        use jojobot_domain::log::{Event, claims::ClaimEvent};
+        let (folded, survivor) = self.harness.read_claims(|state| (
+            state.wearer_of(folded.as_str()).expect("folded").clone(),
+            state.wearer_of(survivor.as_str()).expect("survivor").clone(),
+        ));
+        self.harness.submit_events(vec![Event {
+            event_kind: String::new(), meaning_version: 1, actor: None, run: None,
+            session_card: None, request: None, part: None, occurred_at: None,
+            written_at: Some(jiff::Timestamp::now()), imported_source_time: None,
+            payload: ClaimEvent::ObjectsMerged { folded, survivor, records: vec![], writes: vec![] },
+        }]).await;
+    }
+}
+
+#[tokio::test]
 async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
     use jojobot_domain::log::Event;
     use jojobot_domain::log::claims::{ClaimEvent, MovedRecord};
