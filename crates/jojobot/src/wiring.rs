@@ -939,11 +939,10 @@ pub async fn boot_store_observed(
 
     // **The one handle the process writes memory through**: the verbs that have moved
     // decide over the claims State and commit through the writer's own ledgers, in the
-    // writer's queue; a verb that has not moved still goes to the stack. The run lookup,
-    // the report of the rules' findings and the heartbeat home are the store's, given to
-    // the handle because the domain reaches no store.
-    let writes = jojobot_domain::log::claims::Writes::over(indexed.memory())
-        .through(folded.writer().write_port(), clock)
+    // writer's queue, and the handle holds no memory port. The run lookup, the report of
+    // the rules' findings and the heartbeat home are the store's, given to the handle
+    // because the domain reaches no store.
+    let writes = jojobot_domain::log::claims::Writes::over_log(folded.writer().write_port(), clock)
         .serialised_by(folded.writer().serial())
         .with_run_bots(bare_memory.run_bots())
         .with_must_reporter(Arc::new(jojobot_adapters::report_must))
