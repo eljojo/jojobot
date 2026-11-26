@@ -1038,7 +1038,6 @@ pub async fn boot_store_observed(
             &served.writer(),
             &store,
             &supplied,
-            &bare_memory,
             &served.reads(),
             &clock,
         )),
@@ -1316,7 +1315,6 @@ pub async fn reconcile_claims_supply(
     writer: &jojobot_adapters::writer::Writer,
     store: &Dolt,
     supplied: &jojobot_domain::memory::owned::Provisions,
-    memory: &dyn Memory,
     reads: &jojobot_domain::log::claims::Reads,
     clock: &Clock,
 ) -> Result<usize, jojobot_adapters::claims_import::ClaimsImportError> {
@@ -1324,7 +1322,7 @@ pub async fn reconcile_claims_supply(
         writer,
         store.pool(),
         supplied,
-        &effective_shipped_declarations(memory).await.map_err(|e| {
+        &effective_shipped_declarations(store).await.map_err(|e| {
             jojobot_adapters::claims_import::ClaimsImportError::Store(e.to_string())
         })?,
         &shipped_names(),
@@ -1349,14 +1347,13 @@ pub async fn reconcile_claims_supply(
 /// store's declaration is the one in force; the State is made to hold it, and a
 /// shipped name the store holds no declaration for is left alone.
 async fn effective_shipped_declarations(
-    memory: &dyn Memory,
+    store: &Dolt,
 ) -> anyhow::Result<Vec<jojobot_domain::memory::types::DeclaredType>> {
     let names: std::collections::BTreeSet<String> = shipped_declarations()
         .into_iter()
         .map(|declaration| declaration.name)
         .collect();
-    let held = memory
-        .declared_types()
+    let held = jojobot_adapters::dolt::memory::type_field_rows(store.pool())
         .await
         .map_err(|e| anyhow::anyhow!("the declarations the store holds could not be read: {e}"))?;
     Ok(held
@@ -1774,7 +1771,6 @@ mod tests {
             &writer,
             &store,
             &view("view:board", Some("view:loops")),
-            &memory,
             &jojobot_domain::memory::testing::reads_of(&memory),
             &Clock::Real,
         )
@@ -1802,6 +1798,76 @@ mod tests {
             retired_on,
             vec![instances_day],
             "the boot retires the old spelling on {zone}'s day, not on UTC's {utc_day}"
+        );
+        store.stop().await;
+    }
+
+    /// **The reconcile makes the State hold the declaration the store holds under a shipped
+    /// name**, a key a caller added included. The store is the authority of declarations until
+    /// they are events, and the reconcile reads its type table over the pool.
+    #[tokio::test]
+    async fn the_reconcile_carries_a_callers_key_on_a_shipped_name_into_the_state() {
+        use jojobot_adapters::claims_import::import_claims_once;
+        use jojobot_adapters::dolt::memory::DoltMemory;
+        use jojobot_adapters::testing::{Scratch, free_port};
+        use jojobot_adapters::writer::Writer;
+        use jojobot_domain::memory::owned::Provisions;
+        use jojobot_domain::memory::types::{DeclaredType, Field, Origin, ValueType};
+
+        let shipped = jojobot_mcp::seed::shipped_types()
+            .into_iter()
+            .next()
+            .expect("the build ships a type");
+        let mut kept = shipped.clone();
+        kept.fields
+            .push(Field::new("kept_by_a_caller", ValueType::Text));
+        kept.origin = Origin::Declared;
+
+        let scratch = Scratch::new("reconcile-shipped-name");
+        let (mut store, _) = Dolt::ready(&scratch.0, free_port())
+            .await
+            .expect("the store comes up");
+        let bare = DoltMemory::open(store.pool().clone());
+        jojobot_domain::memory::kinds::seed(&bare)
+            .await
+            .expect("the kinds are seeded");
+        import_claims_once(
+            &Writer::default(),
+            store.pool(),
+            &Provisions::new(vec![]),
+            Clock::Real.now(),
+        )
+        .await
+        .expect("the import runs");
+        // **Declared after the import**, so the State does not hold it: only the reconcile's
+        // read of the store's type table can carry it there.
+        bare.declare_type(kept.clone(), None)
+            .await
+            .expect("the store holds the declaration");
+        let writer = Writer::default();
+        jojobot_adapters::testing::open_seam(&writer, store.pool()).await;
+        let reads = jojobot_adapters::follower::Follower::over(writer.clone()).reads();
+        reconcile_claims_supply(
+            &writer,
+            &store,
+            &Provisions::new(vec![]),
+            &reads,
+            &Clock::Real,
+        )
+        .await
+        .expect("the reconcile runs");
+
+        let held: Vec<DeclaredType> = reads.declared_types().await.expect("the State reads");
+        let found = held
+            .iter()
+            .find(|declared| declared.name == shipped.name)
+            .expect("the State declares the shipped name");
+        assert!(
+            found
+                .fields
+                .iter()
+                .any(|field| field.key == "kept_by_a_caller"),
+            "{found:?}"
         );
         store.stop().await;
     }

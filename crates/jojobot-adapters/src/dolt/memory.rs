@@ -4799,14 +4799,7 @@ impl Memory for DoltMemory {
     /// writer should fill and still matches a record — where dropping it would
     /// quietly shrink a type and report the key as one no record carries.
     async fn declared_types(&self) -> Result<Vec<DeclaredType>, MemoryError> {
-        let rows = sqlx::query(
-            "SELECT type_name, key_name, holds, folds, origin, required, one_of, must FROM type_field
-             ORDER BY type_name, ordinal",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(store)?;
-        gather_types(&rows)
+        type_field_rows(&self.pool).await
     }
 
     async fn displaced_type(&self, name: &str) -> Result<Option<Displaced>, MemoryError> {
@@ -4826,6 +4819,20 @@ impl Memory for DoltMemory {
     async fn declared_kinds(&self) -> Result<Vec<(String, Origin)>, MemoryError> {
         Ok(self.own_kinds().await?.declared())
     }
+}
+
+/// **The type table, read and gathered back into the types it holds.** The boot's reconcile
+/// reads it over the pool, as the store is the authority of the declarations until they are
+/// events.
+pub async fn type_field_rows(pool: &MySqlPool) -> Result<Vec<DeclaredType>, MemoryError> {
+    let rows = sqlx::query(
+        "SELECT type_name, key_name, holds, folds, origin, required, one_of, must FROM type_field
+         ORDER BY type_name, ordinal",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(store)?;
+    gather_types(&rows)
 }
 
 /// **The kind table, read.** The one reader of it: the boot reads it once, as the source
