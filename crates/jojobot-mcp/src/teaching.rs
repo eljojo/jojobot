@@ -797,7 +797,6 @@ mod tests {
     use crate::memory::testing::*;
     use crate::session::testing::resumed;
     use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-    use jojobot_domain::memory::testing::InMemoryMemory;
     use jojobot_domain::session::testing::InMemorySessions;
     use jojobot_domain::teaching::testing::InMemoryTeachings;
     use rmcp::handler::server::wrapper::Parameters;
@@ -1792,9 +1791,9 @@ mod tests {
         // **A fact seeded straight through the store**, not through
         // `capture` — the MCP verb would consume the session's one teaching
         // itself, leaving nothing for this case to observe.
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(memory.clone()),
+            memory.ports(),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -1805,6 +1804,7 @@ mod tests {
         let sid = booted(&jojobot, "gamma").await;
         ensure(&jojobot, "person:alpha").await;
         memory
+            .writes
             .capture(jojobot_domain::memory::NewFact::about(
                 EntityId::person("person:alpha"),
                 "plays go",
@@ -1873,9 +1873,9 @@ mod tests {
     /// day carries none.
     #[tokio::test]
     async fn a_read_returning_an_earlier_days_claim_teaches_answer_today_once() {
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(memory.clone()),
+            memory.ports(),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -1894,6 +1894,7 @@ mod tests {
             ("person:beta", jiff::civil::date(2026, 11, 8)),
         ] {
             memory
+                .writes
                 .capture(jojobot_domain::memory::NewFact::about(
                     EntityId::person(handle),
                     "keeps a spare pair in the hall drawer",
@@ -1964,9 +1965,9 @@ mod tests {
     #[tokio::test]
     async fn a_page_that_holds_back_the_earlier_claim_leaves_the_teaching_for_the_page_that_shows_it()
      {
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(memory.clone()),
+            memory.ports(),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -1992,6 +1993,7 @@ mod tests {
             ),
         ] {
             memory
+                .writes
                 .capture(jojobot_domain::memory::NewFact::about(
                     EntityId::person("person:alpha"),
                     content,
@@ -2054,9 +2056,9 @@ mod tests {
     /// side of the write instead of the write being dated back.
     #[tokio::test]
     async fn a_field_only_read_of_older_fields_teaches_answer_today_once() {
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(memory.clone()),
+            memory.ports(),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -2083,6 +2085,7 @@ mod tests {
             .insert("spare_pair".into(), "hall drawer".into());
         fact.sets.insert("spare_pair".into());
         memory
+            .writes
             .capture(fact)
             .await
             .expect("capture ok")
@@ -2136,14 +2139,14 @@ mod tests {
     /// taught once like any session.
     #[tokio::test]
     async fn a_run_picked_up_by_its_name_is_taught_again_and_once() {
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::plain();
         let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let sessions = Arc::new(InMemorySessions::new());
         let teachings = Arc::new(InMemoryTeachings::new());
         let registry = Arc::new(sid::SessionRegistry::new());
 
         let first = Jojobot::new(
-            crate::MemoryPorts::over(memory.clone()),
+            memory.ports(),
             Arc::new(SpySearch::default()),
             mailboxes.clone(),
             sessions.clone(),
@@ -2165,7 +2168,7 @@ mod tests {
         // what a reconnect is. `resumed` answers the choice this boot is
         // offered rather than starting a fresh session.
         let second = Jojobot::new(
-            crate::MemoryPorts::over(memory),
+            memory.ports(),
             Arc::new(SpySearch::default()),
             mailboxes,
             sessions,
@@ -2403,9 +2406,9 @@ mod tests {
     /// would consume the session's one teaching itself, leaving nothing for
     /// the case under test to observe.
     async fn a_seeded_fact_handler() -> (Jojobot, String) {
-        let memory = Arc::new(InMemoryMemory::booted());
+        let memory = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(memory.clone()),
+            memory.ports(),
             Arc::new(SpySearch::default()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
@@ -2416,6 +2419,7 @@ mod tests {
         let sid = booted(&jojobot, "gamma").await;
         ensure(&jojobot, "person:alpha").await;
         memory
+            .writes
             .capture(jojobot_domain::memory::NewFact::about(
                 EntityId::person("person:alpha"),
                 "plays go",

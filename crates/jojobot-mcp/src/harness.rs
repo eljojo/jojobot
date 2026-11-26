@@ -164,6 +164,14 @@ impl Served {
         }
     }
 
+    /// The two handles a handler is built over: this world's reads and writes.
+    pub(crate) fn ports(&self) -> crate::MemoryPorts {
+        crate::MemoryPorts {
+            reads: self.reads.clone(),
+            writes: self.writes.clone(),
+        }
+    }
+
     /// **The ledger of spent request ids over this world's State**, the port a handler is
     /// built with (`with_requests`) so a call sent again under an id finds what the writes
     /// of the world spent.
