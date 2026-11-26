@@ -14,7 +14,7 @@ use jojobot_adapters::fold::Folded;
 use jojobot_adapters::fold::mail::FoldedMailboxes;
 use jojobot_adapters::fold::sessions::FoldedSessions;
 use jojobot_adapters::testing::shared_database;
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
 use jojobot_domain::request::{Request, RequestId, Requests, Scope, armed, digest_of, within};
 
 /// **The log path over the case's own Dolt writer**: the verbs of `Writes` commit through the
@@ -1201,7 +1201,7 @@ async fn two_merges_under_one_id_leave_one_event() {
     }
     assert_eq!(outcomes, [(true, true), (false, false)], "{outcomes:?}");
     let events = memory
-        .folded
+        .reads
         .merge_events(Some(&survivor))
         .await
         .expect("the events read");
