@@ -26,7 +26,7 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
         ("bot:marge", "Marge"),
         ("thread:alpha", "Alpha"),
     ] {
-        memory
+        jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
             .add_entity(NewEntity::new(EntityId(handle.into()), name, "case"))
             .await
             .expect("added")
@@ -172,7 +172,7 @@ async fn a_claim_written_thousands_of_times_is_read_by_its_address_in_linear_tim
         .into_folded();
 
     let subject = EntityId::person("person:milhouse");
-    memory
+    jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
         .add_entity(NewEntity::new(
             subject.clone(),
             "Milhouse",
@@ -182,7 +182,7 @@ async fn a_claim_written_thousands_of_times_is_read_by_its_address_in_linear_tim
         .expect("add_entity ok")
         .written()
         .expect("the guard waves it through");
-    let claim = memory
+    let claim = jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
         .capture(NewFact::about(
             subject.clone(),
             "write 1",
