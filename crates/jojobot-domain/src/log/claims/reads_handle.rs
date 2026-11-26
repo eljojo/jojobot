@@ -385,9 +385,13 @@ impl Reads {
                     .resolve(&entity.id.0)
                     .ok_or_else(|| declined(&entity.id))?;
                 served_object(state, object, &entity.id)?;
+                // **Each listed thing's own document**, as `scan_entity` serves it: a folded
+                // row stays in the listing and resolves to its survivor, so the survivor's
+                // document would be served twice and the folded thing's forwarding document
+                // never.
                 docs.push(
                     state
-                        .document_scan(object, &declared)
+                        .document_scan_named(&entity.id, &declared)
                         .ok_or_else(|| declined(&entity.id))?,
                 );
             }

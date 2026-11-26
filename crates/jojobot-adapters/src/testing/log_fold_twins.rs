@@ -776,3 +776,47 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
         "the reason an archive recorded served a badge: {reasons:?}"
     );
 }
+
+/// **The corpus scan serves each listed thing's own document, a folded thing's forwarding
+/// document included.** A merge leaves the folded row in the listing. The scan reads the same
+/// document of each thing that `scan_entity` serves for it: the survivor's once, and the folded
+/// thing's forwarding stub, not the survivor's a second time.
+#[tokio::test]
+async fn a_scan_serves_the_forwarding_document_of_a_folded_thing_once_over_the_log() {
+    let (world, port) = world().await;
+    let (homer, marge) = (person("homer"), person("marge"));
+    add(&port, &homer, "Homer").await;
+    add(&port, &marge, "Marge").await;
+    port.set_prose(&marge, "keeps the house", None)
+        .await
+        .expect("prose lands");
+    port.merge(
+        &homer,
+        &marge,
+        Some("filed twice"),
+        date(2026, 9, 3),
+        &person("sigma"),
+        None,
+    )
+    .await
+    .expect("merge ok");
+
+    let scanned = world.reads.scan().await.expect("the corpus scans");
+    for who in [&homer, &marge] {
+        let alone = world
+            .reads
+            .scan_entity(who)
+            .await
+            .expect("the document reads")
+            .expect("the thing has a document");
+        let in_the_scan: Vec<_> = scanned
+            .iter()
+            .filter(|doc| doc.doc_id == alone.doc_id)
+            .collect();
+        assert_eq!(
+            in_the_scan,
+            [&alone],
+            "the scan serves {who}'s document once, as scan_entity serves it"
+        );
+    }
+}
