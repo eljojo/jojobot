@@ -17,7 +17,8 @@ fn paragraphs(page: &str) -> impl Iterator<Item = &str> {
 /// due. Paired in the same read: a view that selects a kind lists that kind.
 #[tokio::test]
 async fn a_view_with_a_blank_selects_is_refused_and_one_that_selects_a_kind_lists_it() {
-    let memory = memory_with_views().await;
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     memory
         .add_entity(NewEntity::new(
             EntityId("view:bare-listing".into()),
@@ -46,8 +47,17 @@ async fn a_view_with_a_blank_selects_is_refused_and_one_that_selects_a_kind_list
         .expect("the question is written");
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_board_over(memory).await;
-    let (addr, ct, _) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
 
@@ -96,7 +106,8 @@ async fn a_view_with_a_blank_selects_is_refused_and_one_that_selects_a_kind_list
 /// view whose day reads draws its answer.
 #[tokio::test]
 async fn a_view_with_a_day_that_is_no_day_is_refused_on_its_page() {
-    let memory = memory_with_views().await;
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     for (handle, name) in [("view:my-projects", "My Projects")] {
         memory
             .add_entity(NewEntity::new(
@@ -129,8 +140,17 @@ async fn a_view_with_a_day_that_is_no_day_is_refused_on_its_page() {
     }
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_board_over(memory).await;
-    let (addr, ct, _) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
 

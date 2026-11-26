@@ -1083,6 +1083,28 @@ async fn page_over(board: Board, path: &str) -> String {
     body
 }
 
+/// [`page_over`] over a board over the log.
+async fn page_over_the_log(board: &LogBoard, path: &str) -> String {
+    let idp = support::TestIdp::new();
+    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
+    let client = browser();
+    let cookie = log_in(&client, addr, "/").await;
+    let body = read_text(&client, addr, path, &cookie).await;
+    ct.cancel();
+    body
+}
+
 /// The count a page says it left out under `id`, or `None` when it says nothing.
 /// Read off the element's own attribute: the sentence around it is the page's
 /// wording and not what a case holds it to.
@@ -2336,10 +2358,9 @@ async fn a_long_body_and_a_long_beat_are_collapsed_to_their_opening_and_still_wh
 /// centuries. **The dates are far from any day this runs on**, because the
 /// page reads the server's clock and a case whose verdict moved with the
 /// calendar would be a case nobody can trust.
-async fn memory_with_views() -> Arc<dyn Memory> {
-    let supplied = jojobot_mcp::provisions();
-    let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted().knowing(supplied));
-    seed(memory.as_ref()).await;
+async fn memory_with_views() -> LogBoard {
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
 
     for (handle, name) in [
         ("rhythm:descale", "Descale the machine"),
@@ -2389,14 +2410,14 @@ async fn memory_with_views() -> Arc<dyn Memory> {
     // The operator's own, beside the two the build ships: one that narrows the
     // same kind to what is late, and one nobody has finished writing.
     put_entity(
-        &*memory,
+        memory,
         EntityId("view:my-week".into()),
         "My Week",
         "the operator",
     )
     .await;
     set_fields(
-        &*memory,
+        memory,
         "view:my-week",
         "what has gone quiet",
         &[("selects", "rhythm"), ("asks", "overdue")],
@@ -2405,14 +2426,14 @@ async fn memory_with_views() -> Arc<dyn Memory> {
     // A question whose selection finds a loop that is not due, so its answer is
     // empty and the page has something to say about why.
     put_entity(
-        &*memory,
+        memory,
         EntityId("view:nothing-owed".into()),
         "Nothing Owed",
         "the operator",
     )
     .await;
     set_fields(
-        &*memory,
+        memory,
         "view:nothing-owed",
         "the loops counted from a far day",
         &[
@@ -2423,35 +2444,35 @@ async fn memory_with_views() -> Arc<dyn Memory> {
     )
     .await;
     put_entity(
-        &*memory,
+        memory,
         EntityId("view:matches-nothing".into()),
         "The Empty Shelf",
         "the operator",
     )
     .await;
     set_fields(
-        &*memory,
+        memory,
         "view:matches-nothing",
         "which pets are here",
         &[("selects", "pet")],
     )
     .await;
     put_entity(
-        &*memory,
+        memory,
         EntityId("view:names-no-kind".into()),
         "The Sandwich Board",
         "the operator",
     )
     .await;
     set_fields(
-        &*memory,
+        memory,
         "view:names-no-kind",
         "which sandwiches are here",
         &[("selects", "sandwich")],
     )
     .await;
     put_entity(
-        &*memory,
+        memory,
         EntityId("view:my-people".into()),
         "My People",
         "the operator",
@@ -2462,50 +2483,40 @@ async fn memory_with_views() -> Arc<dyn Memory> {
     // three loops above share a kind and a cadence but differ in
     // `counts_from`, so a filter on that key keeps exactly one.
     put_entity(
-        &*memory,
+        memory,
         EntityId("view:the-old-loop".into()),
         "The Old Loop",
         "the operator",
     )
     .await;
     set_fields(
-        &*memory,
+        memory,
         "view:the-old-loop",
         "which loop is the old one",
         &[("selects", "rhythm")],
     )
     .await;
     set_fields(
-        &*memory,
+        memory,
         "view:the-old-loop",
         "filters to counts_from 2020-01-06",
         &[("key", "counts_from"), ("value", "2020-01-06")],
     )
     .await;
-
-    // The rhythm kind says `counts_from` holds a date, which is what licenses
-    // an ordering on it. The fake store declares no kind's keys on its own.
-    memory
-        .declare_type(
-            DeclaredType::shipped("rhythm", vec![Field::new("counts_from", ValueType::Date)]),
-            None,
-        )
-        .await
-        .expect("the rhythm kind's date key is declared");
     // **A view that narrows by an expression and orders by a key**, which is
     // what the same page has to run beside a filter record. `counts_from` is a
     // date the rhythm kind declares, so the comparison is licensed; the order
     // runs against handle order, so a page that ignored it would list the other
     // loop first.
     put_entity(
-        &*memory,
+        memory,
         EntityId("view:latest-first".into()),
         "Latest First",
         "the operator",
     )
     .await;
     set_fields(
-        &*memory,
+        memory,
         "view:latest-first",
         "the loops counted from after 2021, latest first",
         &[
@@ -2529,13 +2540,7 @@ async fn memory_with_views() -> Arc<dyn Memory> {
             vec![("status", "next"), ("depends_on", "work:phi")],
         ),
     ] {
-        put_entity(
-            &*memory,
-            EntityId(handle.into()),
-            name,
-            "the fixture roster",
-        )
-        .await;
+        put_entity(memory, EntityId(handle.into()), name, "the fixture roster").await;
         memory
             .capture(set_on(NewFact {
                 fields: fields
@@ -2553,32 +2558,35 @@ async fn memory_with_views() -> Arc<dyn Memory> {
     }
     // **Two colleagues, one reporting to the other**, for the directory view.
     for (handle, name) in [("bot:lisa", "Lisa"), ("bot:marge", "Marge")] {
-        put_entity(
-            &*memory,
-            EntityId(handle.into()),
-            name,
-            "the fixture roster",
-        )
-        .await;
+        put_entity(memory, EntityId(handle.into()), name, "the fixture roster").await;
     }
     set_fields(
-        &*memory,
+        memory,
         "bot:marge",
         "who marge reports to",
         &[("reports_to", "bot:lisa")],
     )
     .await;
 
-    memory
+    board
 }
 
 async fn spawn_over_views(
     idp: &support::TestIdp,
     endpoints: IssuerEndpoints,
 ) -> (SocketAddr, CancellationToken) {
-    let board = seeded_board_over(memory_with_views().await).await;
-    let (addr, ct, _) = spawn_jojobot_over(endpoints, &[READER], idp, board).await;
-    (addr, ct)
+    let board = memory_with_views().await;
+    spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await
 }
 
 /// **The body of a page**, read with the session cookie.
@@ -2597,9 +2605,70 @@ async fn signed_in() -> (SocketAddr, CancellationToken, reqwest::Client, String)
     (addr, ct, client, cookie)
 }
 
+/// **What a fixture writes through**: the memory of the fake board, or the writes of the log.
+/// Both answer the two verbs a fixture needs, with the same answers.
+trait Sink {
+    async fn add_entity(
+        &self,
+        new: NewEntity,
+    ) -> Result<
+        jojobot_domain::memory::Guarded<jojobot_domain::memory::Entity>,
+        jojobot_domain::memory::MemoryError,
+    >;
+    async fn capture(
+        &self,
+        fact: NewFact,
+    ) -> Result<
+        jojobot_domain::memory::Guarded<jojobot_domain::memory::Fact>,
+        jojobot_domain::memory::MemoryError,
+    >;
+}
+
+impl Sink for dyn Memory {
+    async fn add_entity(
+        &self,
+        new: NewEntity,
+    ) -> Result<
+        jojobot_domain::memory::Guarded<jojobot_domain::memory::Entity>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        Memory::add_entity(self, new).await
+    }
+    async fn capture(
+        &self,
+        fact: NewFact,
+    ) -> Result<
+        jojobot_domain::memory::Guarded<jojobot_domain::memory::Fact>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        Memory::capture(self, fact).await
+    }
+}
+
+impl Sink for jojobot_domain::log::claims::Writes {
+    async fn add_entity(
+        &self,
+        new: NewEntity,
+    ) -> Result<
+        jojobot_domain::memory::Guarded<jojobot_domain::memory::Entity>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        jojobot_domain::log::claims::Writes::add_entity(self, new).await
+    }
+    async fn capture(
+        &self,
+        fact: NewFact,
+    ) -> Result<
+        jojobot_domain::memory::Guarded<jojobot_domain::memory::Fact>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        jojobot_domain::log::claims::Writes::capture(self, fact).await
+    }
+}
+
 /// **Write one entity to a store and insist it was written**, not blocked: nothing
 /// on these boards collides with a fixture name.
-async fn put_entity(memory: &dyn Memory, id: EntityId, name: &str, source: &str) {
+async fn put_entity(memory: &(impl Sink + ?Sized), id: EntityId, name: &str, source: &str) {
     memory
         .add_entity(NewEntity::new(id.clone(), name, source))
         .await
@@ -2610,7 +2679,12 @@ async fn put_entity(memory: &dyn Memory, id: EntityId, name: &str, source: &str)
 
 /// **Set keys on a thing through one claim**, written on the suite's fixed day as a
 /// setting, so the keys reach the thing and not only the claim.
-async fn set_fields(memory: &dyn Memory, handle: &str, content: &str, keys: &[(&str, &str)]) {
+async fn set_fields(
+    memory: &(impl Sink + ?Sized),
+    handle: &str,
+    content: &str,
+    keys: &[(&str, &str)],
+) {
     memory
         .capture(set_on(NewFact {
             fields: keys
@@ -2621,6 +2695,28 @@ async fn set_fields(memory: &dyn Memory, handle: &str, content: &str, keys: &[(&
         }))
         .await
         .unwrap_or_else(|error| panic!("{content:?} on {handle} is written: {error:?}"));
+}
+
+/// **A server over a board over the log and a browser signed in to it.**
+async fn signed_in_over_the_log(
+    board: &LogBoard,
+) -> (SocketAddr, CancellationToken, reqwest::Client, String) {
+    let idp = support::TestIdp::new();
+    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
+    let client = browser();
+    let cookie = log_in(&client, addr, "/").await;
+    (addr, ct, client, cookie)
 }
 
 /// **[`signed_in`] over a board the case built.**
@@ -2977,7 +3073,8 @@ async fn the_overdue_page_reads_today_in_the_instances_zone() {
             .expect("a week before a day is a day")
     };
 
-    let memory = memory_with_views().await;
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     for (handle, due) in [("rhythm:polish", later), ("rhythm:swim", earlier)] {
         let mut new = NewEntity::new(EntityId(handle.into()), handle, "the fixture roster");
         new.parent = Some(EntityId("person:alpha".into()));
@@ -3005,13 +3102,6 @@ async fn the_overdue_page_reads_today_in_the_instances_zone() {
             .await
             .expect("the schedule is written");
     }
-    put_entity(
-        &*memory,
-        EntityId("topic:instance".into()),
-        "This instance",
-        "the operator",
-    )
-    .await;
     memory
         .capture(set_on(NewFact {
             fields: [("timezone".to_string(), zone.to_string())]
@@ -3026,8 +3116,7 @@ async fn the_overdue_page_reads_today_in_the_instances_zone() {
         .await
         .expect("the zone is written");
 
-    let board = seeded_board_over(memory).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
 
     let page = read_text(&client, addr, "/view:my-week/", &cookie).await;
     let answer = page
@@ -3056,10 +3145,11 @@ async fn the_overdue_page_reads_today_in_the_instances_zone() {
 /// The page reads the instance's record the way the verbs do.
 #[tokio::test]
 async fn the_overdue_page_reads_the_words_the_instance_maps() {
-    let memory = memory_with_views().await;
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     for (handle, status) in [("project:atlas", "wrapped"), ("project:visa", "adrift")] {
         put_entity(
-            &*memory,
+            memory,
             EntityId(handle.into()),
             handle,
             "the fixture roster",
@@ -3082,13 +3172,6 @@ async fn the_overdue_page_reads_the_words_the_instance_maps() {
             .await
             .expect("the status is written");
     }
-    put_entity(
-        &*memory,
-        EntityId("topic:instance".into()),
-        "This instance",
-        "the operator",
-    )
-    .await;
     memory
         .capture(jojobot_domain::memory::testing::contract::state(NewFact {
             fields: [("status_word/wrapped".to_string(), "done".to_string())]
@@ -3103,7 +3186,7 @@ async fn the_overdue_page_reads_the_words_the_instance_maps() {
         .await
         .expect("the mapping is written");
     put_entity(
-        &*memory,
+        memory,
         EntityId("view:my-projects".into()),
         "My Projects",
         "the operator",
@@ -3126,8 +3209,7 @@ async fn the_overdue_page_reads_the_words_the_instance_maps() {
         .await
         .expect("the question is written");
 
-    let board = seeded_board_over(memory).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
 
     let page = read_text(&client, addr, "/view:my-projects/", &cookie).await;
     let answer = page
@@ -3222,15 +3304,10 @@ async fn recall_body(addr: SocketAddr, arguments: serde_json::Value) -> serde_js
 /// and a left-out optional input is the same as none.
 #[tokio::test]
 async fn a_views_page_renders_its_inputs_as_a_form_and_answers_with_them() {
-    let memory = memory_with_views().await;
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     for (handle, name) in [("project:atlas", "Atlas"), ("project:the-move", "The Move")] {
-        put_entity(
-            &*memory,
-            EntityId(handle.into()),
-            name,
-            "the fixture roster",
-        )
-        .await;
+        put_entity(memory, EntityId(handle.into()), name, "the fixture roster").await;
     }
     for (handle, parent) in [
         ("work:omega", "project:atlas"),
@@ -3256,8 +3333,7 @@ async fn a_views_page_renders_its_inputs_as_a_form_and_answers_with_them() {
             .expect("the status is written");
     }
 
-    let board = seeded_board_over(memory).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let page = |path: String| {
         let client = client.clone();
         let cookie = cookie.clone();
@@ -3351,7 +3427,8 @@ async fn a_views_page_renders_its_inputs_as_a_form_and_answers_with_them() {
 /// the form still on the page, and the page asks for the type before it answers.
 #[tokio::test]
 async fn a_views_page_asks_for_the_type_its_input_names() {
-    let memory = memory_with_views().await;
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     memory
         .declare_type(
             DeclaredType::new("marked", vec![Field::new("flagged", ValueType::Text)]),
@@ -3375,14 +3452,14 @@ async fn a_views_page_asks_for_the_type_its_input_names() {
             .expect("the key is written");
     }
     put_entity(
-        &*memory,
+        memory,
         EntityId("view:my-things-of".into()),
         "My things of a type",
         "the operator",
     )
     .await;
     set_fields(
-        &*memory,
+        memory,
         "view:my-things-of",
         "the loops that answer a type",
         &[
@@ -3392,8 +3469,7 @@ async fn a_views_page_asks_for_the_type_its_input_names() {
         ],
     )
     .await;
-    let board = seeded_board_over(memory).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let page = |path: String| {
         let client = client.clone();
         let cookie = cookie.clone();
@@ -3442,16 +3518,16 @@ async fn a_views_page_asks_for_the_type_its_input_names() {
 #[tokio::test]
 async fn a_ready_view_over_something_that_is_not_work_cannot_be_run() {
     // The half-written view the board already holds, given a question.
-    let memory = memory_with_views().await;
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     set_fields(
-        &*memory,
+        memory,
         "view:my-people",
         "who is ready",
         &[("selects", "person"), ("asks", "ready")],
     )
     .await;
-    let board = seeded_board_over(memory).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
 
     let page = read_text(&client, addr, "/view:my-people/", &cookie).await;
 
@@ -3473,9 +3549,10 @@ async fn a_ready_view_over_something_that_is_not_work_cannot_be_run() {
 /// same and lists nothing, where it once listed the whole kind.
 #[tokio::test]
 async fn a_view_holding_an_empty_type_cannot_be_run_by_the_page_or_the_verb() {
-    let memory = memory_with_views().await;
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     put_entity(
-        &*memory,
+        memory,
         EntityId("view:unscoped".into()),
         "Unscoped",
         "the operator",
@@ -3497,8 +3574,7 @@ async fn a_view_holding_an_empty_type_cannot_be_run_by_the_page_or_the_verb() {
         }))
         .await
         .expect("the question is written");
-    let board = seeded_board_over(memory).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
 
     let refused = recall_body_of_view(addr, "unscoped").await;
     assert_eq!(
@@ -3718,8 +3794,8 @@ fn answer_cells(page: &str) -> (Vec<String>, Vec<(String, Vec<String>)>) {
 /// row with none is too.
 #[tokio::test]
 async fn a_views_page_shows_the_fields_the_view_shows_as_the_verb_serves_them() {
-    let board = seeded_board_over(memory_with_a_board().await).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let board = memory_with_a_board().await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let page = read_text(
         &client,
         addr,
@@ -3772,15 +3848,10 @@ async fn a_views_page_shows_the_fields_the_view_shows_as_the_verb_serves_them() 
 /// one's, and a page that is not a project's carries no such link.
 #[tokio::test]
 async fn a_projects_page_links_to_the_ready_work_of_that_project() {
-    let memory = memory_with_views().await;
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     for (handle, name) in [("project:atlas", "Atlas"), ("project:the-move", "The Move")] {
-        put_entity(
-            &*memory,
-            EntityId(handle.into()),
-            name,
-            "the fixture roster",
-        )
-        .await;
+        put_entity(memory, EntityId(handle.into()), name, "the fixture roster").await;
     }
     for (handle, parent) in [
         ("work:omega", "project:atlas"),
@@ -3805,8 +3876,7 @@ async fn a_projects_page_links_to_the_ready_work_of_that_project() {
             .await
             .expect("the status is written");
     }
-    let board = seeded_board_over(memory).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let page = |path: String| {
         let client = client.clone();
         let cookie = cookie.clone();
@@ -3861,8 +3931,9 @@ async fn a_projects_page_links_to_the_ready_work_of_that_project() {
 /// The board with the reporting lines the org cases read, all built here: a line
 /// three deep (upsilon reports to psi, which reports to rho), a line beside it
 /// (nelson reports to smithers), and a bot nobody reports to or through (moe).
-async fn memory_with_a_reporting_line() -> Arc<dyn Memory> {
-    let memory = memory_with_views().await;
+async fn memory_with_a_reporting_line() -> LogBoard {
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     for (handle, name, boss) in [
         ("bot:rho", "The chief", None),
         ("bot:psi", "The deputy", Some("bot:rho")),
@@ -3897,7 +3968,7 @@ async fn memory_with_a_reporting_line() -> Arc<dyn Memory> {
                 .expect("the reporting line is written");
         }
     }
-    memory
+    board
 }
 
 /// The part of a page between the element with this id and its end tag.
@@ -3914,8 +3985,8 @@ fn element<'a>(page: &'a str, id: &str, tag: &str) -> &'a str {
 
 #[tokio::test]
 async fn a_bots_page_shows_the_chain_it_reports_through_and_who_reports_to_it() {
-    let board = seeded_board_over(memory_with_a_reporting_line().await).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let board = memory_with_a_reporting_line().await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let page = |path: &'static str| {
         let client = client.clone();
         let cookie = cookie.clone();
@@ -3974,8 +4045,18 @@ async fn a_bots_page_shows_the_chain_it_reports_through_and_who_reports_to_it() 
 async fn the_org_chart_page_folds_every_reporting_line_into_one_tree() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_board_over(memory_with_a_reporting_line().await).await;
-    let (addr, ct, _) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let board = memory_with_a_reporting_line().await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
 
     // ── closed to a browser with no session, like every page ─────────────────
@@ -4023,8 +4104,9 @@ async fn the_org_chart_page_folds_every_reporting_line_into_one_tree() {
 /// The board for the homepage: topics written one after another so their last
 /// writes have an order, a topic archived after the newest write, two roots
 /// written last in a known order, and the rhythms and views the build supplies.
-async fn memory_for_the_homepage() -> Arc<dyn Memory> {
-    let memory = memory_with_views().await;
+async fn memory_for_the_homepage() -> LogBoard {
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     let day = Date::constant(2026, 3, 5);
     for (handle, name) in [
         ("topic:stunt-rehearsals", "Rehearsals"),
@@ -4066,6 +4148,17 @@ async fn memory_for_the_homepage() -> Arc<dyn Memory> {
         )
         .await
         .expect("archive_entity ok");
+    // **The instance record is written after every fixture topic**, as the started server's
+    // passes write it in a world that boots after its fixtures. The log board booted before
+    // them, so the record is noted again here and leads the newest-first box.
+    memory
+        .capture(NewFact::about(
+            EntityId("topic:instance".into()),
+            "the instance was noted last",
+            day,
+        ))
+        .await
+        .expect("the instance record is noted");
     // Two roots, written last: the place after the person.
     for handle in ["person:alpha", "place:shelbyville"] {
         memory
@@ -4073,13 +4166,13 @@ async fn memory_for_the_homepage() -> Arc<dyn Memory> {
             .await
             .expect("the note is written");
     }
-    memory
+    board
 }
 
 #[tokio::test]
 async fn the_homepage_has_a_box_for_each_kind_that_has_members_and_counts_them_truly() {
-    let board = seeded_board_over(memory_for_the_homepage().await).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let board = memory_for_the_homepage().await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let home = read_text(&client, addr, "/", &cookie).await;
 
     // ── topics: six stand (widgets, four more and the instance record the start
@@ -4125,14 +4218,14 @@ async fn the_homepage_has_a_box_for_each_kind_that_has_members_and_counts_them_t
 
 #[tokio::test]
 async fn the_homepage_lists_every_top_level_thing_and_sorts_by_name_or_last_write() {
-    let memory = memory_for_the_homepage().await;
-    let children_of_alpha = memory
+    let board = memory_for_the_homepage().await;
+    let children_of_alpha = board
+        .reads()
         .children(&EntityId("person:alpha".into()))
         .await
         .expect("children")
         .len();
-    let board = seeded_board_over(memory).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let page = |path: &'static str| {
         let client = client.clone();
         let cookie = cookie.clone();
@@ -4189,8 +4282,8 @@ async fn the_homepage_lists_every_top_level_thing_and_sorts_by_name_or_last_writ
 
 #[tokio::test]
 async fn the_homepage_has_a_due_box_from_the_due_view_and_a_kind_has_a_page_of_its_own() {
-    let board = seeded_board_over(memory_for_the_homepage().await).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let board = memory_for_the_homepage().await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
 
     let home = read_text(&client, addr, "/", &cookie).await;
     let due = element(&home, "due", "section");
@@ -4243,14 +4336,8 @@ async fn a_last_write_is_the_day_it_fell_on_in_the_instances_zone() {
         .find(|(_, there)| *there != utc)
         .expect("one of the widest zones is on another day than UTC");
 
-    let memory = memory_for_the_homepage().await;
-    put_entity(
-        &*memory,
-        EntityId("topic:instance".into()),
-        "This instance",
-        "the operator",
-    )
-    .await;
+    let board = memory_for_the_homepage().await;
+    let memory = &board.stack.harness.writes;
     memory
         .capture(set_on(NewFact {
             fields: [("timezone".to_string(), zone.to_string())]
@@ -4265,8 +4352,7 @@ async fn a_last_write_is_the_day_it_fell_on_in_the_instances_zone() {
         .await
         .expect("the zone is written");
 
-    let board = seeded_board_over(memory).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let home = read_text(&client, addr, "/", &cookie).await;
 
     // The thing written last, in the box and in the listing: the day in the
@@ -4300,10 +4386,11 @@ async fn a_last_write_is_the_day_it_fell_on_in_the_instances_zone() {
 
 /// A project whose work stands in every status word, a word its own list adds
 /// and a word nobody listed.
-async fn memory_with_a_board() -> Arc<dyn Memory> {
-    let memory = memory_with_views().await;
+async fn memory_with_a_board() -> LogBoard {
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     put_entity(
-        &*memory,
+        memory,
         EntityId("project:atlas".into()),
         "Atlas",
         "the fixture roster",
@@ -4386,13 +4473,13 @@ async fn memory_with_a_board() -> Arc<dyn Memory> {
             .written()
             .unwrap_or_else(|| panic!("the state of {handle} was refused"));
     }
-    memory
+    board
 }
 
 #[tokio::test]
 async fn a_projects_page_is_a_board_with_a_column_for_each_status_word() {
-    let board = seeded_board_over(memory_with_a_board().await).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let board = memory_with_a_board().await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let project = read_text(&client, addr, "/project:atlas/", &cookie).await;
     let board = element(&project, "board", "section");
 
@@ -4463,15 +4550,9 @@ async fn a_projects_page_is_a_board_with_a_column_for_each_status_word() {
 
 /// **A project over the pieces of work given, each holding its status word**, under an
 /// instance that maps `shipped` to `done`.
-async fn memory_with_a_project_of(project: &str, work: &[(&str, &str)]) -> Arc<dyn Memory> {
-    let memory = memory_with_views().await;
-    put_entity(
-        &*memory,
-        EntityId("topic:instance".into()),
-        "This instance",
-        "the operator",
-    )
-    .await;
+async fn memory_with_a_project_of(project: &str, work: &[(&str, &str)]) -> LogBoard {
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     memory
         .capture(jojobot_domain::memory::testing::contract::state(NewFact {
             fields: [("status_word/shipped".to_string(), "done".to_string())]
@@ -4486,7 +4567,7 @@ async fn memory_with_a_project_of(project: &str, work: &[(&str, &str)]) -> Arc<d
         .await
         .expect("the mapping is written");
     put_entity(
-        &*memory,
+        memory,
         EntityId(project.into()),
         "The plant",
         "the fixture roster",
@@ -4517,7 +4598,7 @@ async fn memory_with_a_project_of(project: &str, work: &[(&str, &str)]) -> Arc<d
             .written()
             .unwrap_or_else(|| panic!("the state of {handle} was refused"));
     }
-    memory
+    board
 }
 
 /// **The board counts finished work through the one reader recall uses.** Three
@@ -4545,8 +4626,8 @@ async fn a_board_counts_work_in_a_word_the_instance_maps_to_done() {
             "1 done",
         ),
     ] {
-        let board = seeded_board_over(memory_with_a_project_of(project, &work).await).await;
-        let (addr, ct, client, cookie) = signed_in_over(board).await;
+        let board = memory_with_a_project_of(project, &work).await;
+        let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
         let page = read_text(&client, addr, &format!("/{project}/"), &cookie).await;
         let board = element(&page, "board", "section");
         assert_eq!(
@@ -4564,8 +4645,8 @@ async fn a_board_counts_work_in_a_word_the_instance_maps_to_done() {
 
 #[tokio::test]
 async fn a_pieces_of_work_page_leads_with_its_status_needs_owner_and_history() {
-    let board = seeded_board_over(memory_with_a_board().await).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let board = memory_with_a_board().await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let page = |path: &'static str| {
         let client = client.clone();
         let cookie = cookie.clone();
@@ -4604,7 +4685,7 @@ async fn a_pieces_of_work_page_leads_with_its_status_needs_owner_and_history() {
 
 /// Two loops under a person: one that fell due three days before today and one
 /// that falls due long after.
-async fn memory_with_two_loops() -> (Arc<dyn Memory>, Date, Date) {
+async fn memory_with_two_loops() -> (LogBoard, Date, Date) {
     // **A day the case states, not the machine's**: the page reads today off the
     // server's clock, which the case sets to this day, so "3 days overdue" is
     // three days from a fixed day and not from whichever day the suite runs.
@@ -4614,7 +4695,8 @@ async fn memory_with_two_loops() -> (Arc<dyn Memory>, Date, Date) {
             .checked_add(jiff::Span::new().days(n))
             .expect("a day near today")
     };
-    let memory = memory_with_views().await;
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     for (handle, name, counts_from) in [
         ("rhythm:polish", "Polish the silver", days(-10)),
         ("rhythm:swim", "Swim a length", days(3650)),
@@ -4649,16 +4731,25 @@ async fn memory_with_two_loops() -> (Arc<dyn Memory>, Date, Date) {
             .written()
             .unwrap_or_else(|| panic!("the schedule of {handle} was refused"));
     }
-    (memory, days(-3), today)
+    (board, days(-3), today)
 }
 
 #[tokio::test]
 async fn a_rhythms_page_says_its_cadence_last_check_in_next_due_and_how_late() {
-    let (memory, fell_due, today) = memory_with_two_loops().await;
+    let (board, fell_due, today) = memory_with_two_loops().await;
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_board_over(memory).await;
-    let (addr, ct, _) = spawn_jojobot_on(endpoints, &[READER], &idp, board, today).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::stating(today),
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
     let page = |path: &'static str| {
@@ -4691,11 +4782,12 @@ async fn a_rhythms_page_says_its_cadence_last_check_in_next_due_and_how_late() {
 /// The kitchen thread: two standing decisions, one decision replaced and
 /// archived, and three findings on the thread itself, which is what a thread
 /// holds.
-async fn memory_with_a_kitchen_thread() -> Arc<dyn Memory> {
-    let memory = memory_with_views().await;
+async fn memory_with_a_kitchen_thread() -> LogBoard {
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     let day = Date::constant(2026, 3, 5);
     put_entity(
-        &*memory,
+        memory,
         EntityId("thread:simpson-kitchen".into()),
         "The kitchen renovation",
         "the fixture roster",
@@ -4749,13 +4841,13 @@ async fn memory_with_a_kitchen_thread() -> Arc<dyn Memory> {
             .await
             .expect("the finding is written");
     }
-    memory
+    board
 }
 
 #[tokio::test]
 async fn a_threads_page_puts_its_standing_decisions_first_and_then_its_own_claims() {
-    let board = seeded_board_over(memory_with_a_kitchen_thread().await).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let board = memory_with_a_kitchen_thread().await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let thread = read_text(&client, addr, "/thread:simpson-kitchen/", &cookie).await;
 
     // The standing decisions, each with what it says; the replaced one is not.
@@ -4788,7 +4880,8 @@ async fn a_threads_page_puts_its_standing_decisions_first_and_then_its_own_claim
 /// thread's page does, before the topic's own claims.
 #[tokio::test]
 async fn a_topics_page_puts_its_standing_decisions_first() {
-    let memory = memory_with_views().await;
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     let mut topic = NewEntity::new(EntityId("topic:pegs".into()), "Pegs", "the fixture roster");
     topic.parent = Some(EntityId("person:alpha".into()));
     memory
@@ -4826,7 +4919,7 @@ async fn a_topics_page_puts_its_standing_decisions_first() {
         .await
         .expect("the topic's own claim is written");
 
-    let page = page_over(seeded_board_over(memory).await, "/person:alpha/topic:pegs/").await;
+    let page = page_over_the_log(&board, "/person:alpha/topic:pegs/").await;
     let decisions = element(&page, "decisions", "section");
     assert!(
         decisions.contains("The cabinets are oak, not pine"),
@@ -4845,22 +4938,25 @@ async fn a_topics_page_puts_its_standing_decisions_first() {
 #[tokio::test]
 async fn a_typed_page_keeps_the_generic_sections_behind_one_closed_fold() {
     let fold = "<details><summary>Everything held</summary>";
-    let board = || async { seeded_board_over(memory_with_a_board().await).await };
-    let loops = || async { seeded_board_over(memory_with_two_loops().await.0).await };
-    let kitchen = || async { seeded_board_over(memory_with_a_kitchen_thread().await).await };
+    let board = || async { memory_with_a_board().await };
+    let loops = || async { memory_with_two_loops().await.0 };
+    let kitchen = || async { memory_with_a_kitchen_thread().await };
     let pages = [
-        ("project", page_over(board().await, "/project:atlas/").await),
+        (
+            "project",
+            page_over_the_log(&board().await, "/project:atlas/").await,
+        ),
         (
             "work",
-            page_over(board().await, "/project:atlas/work:omicron/").await,
+            page_over_the_log(&board().await, "/project:atlas/work:omicron/").await,
         ),
         (
             "rhythm",
-            page_over(loops().await, "/person:alpha/rhythm:polish/").await,
+            page_over_the_log(&loops().await, "/person:alpha/rhythm:polish/").await,
         ),
         (
             "thread",
-            page_over(kitchen().await, "/thread:simpson-kitchen/").await,
+            page_over_the_log(&kitchen().await, "/thread:simpson-kitchen/").await,
         ),
     ];
     for (kind, body) in &pages {
@@ -4897,9 +4993,10 @@ async fn a_typed_page_keeps_the_generic_sections_behind_one_closed_fold() {
 /// (crates/jojobot-ui/src/typed.rs), checked beside it.
 #[tokio::test]
 async fn a_projects_page_carries_what_it_is_what_happened_lately_and_what_sits_in_it() {
-    let memory = memory_with_a_board().await;
+    let board = memory_with_a_board().await;
+    let memory = &board.stack.harness.writes;
     set_fields(
-        &*memory,
+        memory,
         "project:atlas",
         "the owner of the atlas",
         &[("owner", "person:alpha")],
@@ -4925,7 +5022,7 @@ async fn a_projects_page_carries_what_it_is_what_happened_lately_and_what_sits_i
         .expect("the bench is written")
         .written()
         .expect("nothing on this board collides with it");
-    let body = page_over(seeded_board_over(memory).await, "/project:atlas/").await;
+    let body = page_over_the_log(&board, "/project:atlas/").await;
 
     assert!(
         element(&body, "about", "section").contains("href=\"/person:alpha/\""),
@@ -5640,7 +5737,8 @@ async fn a_things_page_says_its_parent_and_what_points_at_it_and_what_it_points_
 /// the town's own claim points back at it; both rows must name their neighbour.
 #[tokio::test]
 async fn a_topic_holding_decisions_still_says_what_is_around_it() {
-    let memory = memory_with_views().await;
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
     for (handle, name, said) in [
         (
             "decision:cabinets-oak",
@@ -5684,8 +5782,7 @@ async fn a_topic_holding_decisions_still_says_what_is_around_it() {
         .await
         .expect("the town's claim is written");
 
-    let board = seeded_board_over(memory).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let page = read_text(&client, addr, "/person:alpha/topic:widgets/", &cookie).await;
 
     // The positive: the decisions are on this page, so the read had them in front.
@@ -5875,8 +5972,8 @@ async fn a_bots_page_leaves_out_the_record_of_the_release_notes_it_was_told() {
 /// is cut with an ellipsis.
 #[tokio::test]
 async fn every_grid_track_on_a_page_has_a_minimum_of_zero() {
-    let board = seeded_board_over(memory_with_a_board().await).await;
-    let (addr, ct, client, cookie) = signed_in_over(board).await;
+    let board = memory_with_a_board().await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let page = read_text(&client, addr, "/project:atlas/", &cookie).await;
     ct.cancel();
 
