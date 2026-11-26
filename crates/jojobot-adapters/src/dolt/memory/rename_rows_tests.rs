@@ -7,12 +7,11 @@ use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::ClaimSize;
 use jojobot_domain::log::claims::job::{CaptureJob, within};
-use jojobot_domain::memory::{Entity, EntityId, Guarded, Memory, NewEntity, NewFact, Override};
+use jojobot_domain::memory::{Entity, EntityId, Guarded, NewEntity, NewFact, Override};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 
-use super::DoltMemory;
 use crate::dolt::Dolt;
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::Writer;
@@ -31,7 +30,12 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CountStatements {
     }
 }
 
-async fn rename(memory: &DoltMemory, writer: &Writer, from: &str, to: &str) -> Entity {
+async fn rename(
+    memory: &jojobot_domain::log::claims::Writes,
+    writer: &Writer,
+    from: &str,
+    to: &str,
+) -> Entity {
     let (memory, from, to) = (memory.clone(), id(from), id(to));
     writer
         .run(async move {
@@ -57,10 +61,13 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
     let store = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&store).await;
     crate::testing::declare_shipped_kinds_in_the_log(&store).await;
-    let memory = DoltMemory::open(store.clone())
-        .on_clock(Clock::stating(date(2026, 4, 22)))
-        .journaled();
     let writer = Writer::default();
+    crate::testing::open_seam(&writer, &store).await;
+    let memory = jojobot_domain::log::claims::Writes::over_log(
+        writer.write_port(),
+        Clock::stating(date(2026, 4, 22)),
+    )
+    .serialised_by(writer.serial());
     for (handle, name) in [("person:homer", "Homer"), ("person:marge", "Marge")] {
         let (memory, new) = (memory.clone(), NewEntity::new(id(handle), name, "fixture"));
         writer
