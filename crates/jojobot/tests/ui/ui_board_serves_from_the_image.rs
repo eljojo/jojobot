@@ -1,37 +1,64 @@
-//! **A page served by the shared board reads the filled image, not the store**
-//! (decision log 292). A board that never fills the fold serves from the
-//! store's own reads, so every page case would pass on a path the server never
-//! takes once it has started.
+//! **A page served by the log board reads the claims State** (decision log 292, rule 498).
+//! The board holds no store to fall back to, so a page that showed a thing written after the
+//! server started can only have read the State the write landed in.
 
-use std::sync::Arc;
-
-use jojobot_adapters::counted::Counted;
+use jojobot_domain::memory::{EntityId, NewEntity};
 
 use crate::support;
-use support::ui_board::{
-    CLIENT_ID, READER, read, seeded_board_over, seeded_memory, spawn_jojobot_over,
-};
+use support::ui_board::{CLIENT_ID, READER, read, seeded_log_board, spawn_log_jojobot_clocked};
 use support::{browser, log_in, spawn_idp};
 
 #[tokio::test]
-async fn a_page_over_the_shared_board_issues_no_store_read() {
+async fn a_page_over_the_log_board_shows_a_thing_written_after_the_server_started() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let counted = Arc::new(Counted::new(seeded_memory().await));
-    let board = seeded_board_over(counted.clone()).await;
-    let (addr, ct, _board) = spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let board = seeded_log_board().await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
 
-    counted.reset();
-    let page = read(&client, addr, "/person:alpha/", &cookie).await;
-    assert_eq!(page.status(), reqwest::StatusCode::OK);
-    let page = page.text().await.unwrap();
-
+    let before = read(&client, addr, "/person:alpha/", &cookie).await;
+    assert_eq!(before.status(), reqwest::StatusCode::OK);
+    let before = before.text().await.unwrap();
     assert!(
-        page.contains("href=\"/person:alpha/topic:widgets/\""),
-        "{page}"
+        before.contains("href=\"/person:alpha/topic:widgets/\""),
+        "{before}"
     );
-    assert_eq!(counted.calls(), 0, "store reads: {:?}", counted.seen());
+    assert!(
+        !before.contains("topic:sigma"),
+        "the page cannot show what is not written yet: {before}"
+    );
+
+    let mut sigma = NewEntity::new(
+        EntityId("topic:sigma".into()),
+        "Sigma topic",
+        "the fixture roster",
+    );
+    sigma.parent = Some(EntityId("person:alpha".into()));
+    board
+        .stack
+        .harness
+        .writes
+        .add_entity(sigma)
+        .await
+        .expect("the topic is written");
+
+    let after = read(&client, addr, "/person:alpha/", &cookie).await;
+    assert_eq!(after.status(), reqwest::StatusCode::OK);
+    let after = after.text().await.unwrap();
+    assert!(
+        after.contains("href=\"/person:alpha/topic:sigma/\""),
+        "the page shows a thing written after the server started: {after}"
+    );
     ct.cancel();
 }
