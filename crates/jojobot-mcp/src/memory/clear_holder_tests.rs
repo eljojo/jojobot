@@ -4,7 +4,7 @@
 //! with the store error, because a guess either way names a state that is not the
 //! state held. The case is paired with the same call over a State that can read.
 
-use super::testing::{InMemoryMemory, SpySearch, capture_args, capture_ok, ensure, update_args};
+use super::testing::{capture_args, capture_ok, ensure, update_args};
 use super::*;
 use crate::harness::*;
 use rmcp::handler::server::wrapper::Parameters;
@@ -12,23 +12,16 @@ use std::sync::Arc;
 
 const REQUEST: &str = "bot-request:theta";
 
-/// A handler over `memory` whose State cannot answer (its rail is uncertain), so
+/// A handler over `world` whose State cannot answer (its rail is uncertain), so
 /// it cannot read the backing, writing as the same run the healthy handler wrote as.
-fn blind(memory: &Arc<InMemoryMemory>) -> Jojobot {
-    let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(memory.clone()),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
+fn blind(world: &Served) -> Jojobot {
+    let jojobot = handler_on(world);
     writing_as(&jojobot);
     let closed = jojobot_domain::log::claims::Reads::new(
         jojobot
             .reads
             .claims_lender()
-            .expect("the fake lends a State"),
+            .expect("the world lends a State"),
         Arc::new(|| Err(MemoryError::Store("the rail is uncertain".into()))),
     );
     jojobot.with_reads(closed)
@@ -53,8 +46,9 @@ fn cleared(address: &str, key: &str) -> crate::memory::UpdateFactArgs {
 }
 
 /// Whether the claim at `address` on `thing` still carries `key`.
-async fn carries(memory: &Arc<InMemoryMemory>, thing: &str, address: &str, key: &str) -> bool {
-    memory
+async fn carries(world: &Served, thing: &str, address: &str, key: &str) -> bool {
+    world
+        .reads
         .recall(&EntityId::person(thing))
         .await
         .expect("the claims read")
@@ -70,8 +64,7 @@ async fn carries(memory: &Arc<InMemoryMemory>, thing: &str, address: &str, key: 
 /// holds the spec.
 #[tokio::test]
 async fn a_spec_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_lands() {
-    let memory = Arc::new(InMemoryMemory::booted());
-    let healthy = handler_over(memory.clone());
+    let (healthy, memory) = handler_staged();
     writing_as(&healthy);
     for handle in ["bot:otto", "bot:lisa", REQUEST] {
         ensure(&healthy, handle).await;
@@ -102,10 +95,11 @@ async fn a_spec_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_l
     let mut second = capture_args(REQUEST, "the second spec");
     second.sets = setting("desired", "stopped");
     claim_address(&healthy, second).await;
-    let fields = |memory: &Arc<InMemoryMemory>| {
+    let fields = |memory: &Served| {
         let memory = memory.clone();
         async move {
             memory
+                .reads
                 .fields(&EntityId::person(REQUEST))
                 .await
                 .expect("the fields read")
