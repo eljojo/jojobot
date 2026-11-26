@@ -842,10 +842,9 @@ async fn teaching_definite_native_rollback_keeps_the_published_rail() {
 /// id is refused as spent when the first write landed, and writes it when it did not.
 #[tokio::test]
 async fn a_write_whose_commit_was_lost_over_the_real_store_spends_its_id_once() {
-    use crate::dolt::memory::DoltMemory;
     use jojobot_domain::clock::Clock;
     use jojobot_domain::log::claims::Writes;
-    use jojobot_domain::memory::{EntityId, Memory, MemoryError, NewEntity};
+    use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
     use jojobot_domain::request;
 
     let scratch = Scratch::new("writer-log-lost-write");
@@ -853,13 +852,13 @@ async fn a_write_whose_commit_was_lost_over_the_real_store_spends_its_id_once() 
     let store = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&store).await;
     crate::testing::declare_shipped_kinds_in_the_log(&store).await;
-    let memory = DoltMemory::open(store.clone());
-    let dolt = memory.journaled();
     let (bot, homer) = (
         EntityId("bot:marge".into()),
         EntityId("person:homer".into()),
     );
     let setup = Writer::default();
+    crate::testing::open_seam(&setup, &store).await;
+    let dolt = Writes::over_log(setup.write_port(), Clock::Real).serialised_by(setup.serial());
     {
         let (dolt, bot, homer) = (dolt.clone(), bot.clone(), homer.clone());
         setup
