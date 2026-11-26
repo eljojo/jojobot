@@ -8,6 +8,24 @@ use super::{PartRow, Receipt, Recorded, RequestError, RequestId, Requests, Reser
 use crate::log::{ObjectId, RequestId as LogRequestId};
 use crate::memory::EntityId;
 
+/// The ledger a fake mail or run write spends into.
+pub trait SpendRequests: Send + Sync {
+    /// Spend the reservation in the same step as the store's write.
+    fn spend(&self, reservation: Reservation, landed: String) -> bool;
+    /// Take the rule refusal from a failed spend.
+    fn take_refusal(&self) -> Option<String>;
+}
+
+impl SpendRequests for InMemoryRequests {
+    fn spend(&self, reservation: Reservation, landed: String) -> bool {
+        InMemoryRequests::spend(self, reservation, landed)
+    }
+
+    fn take_refusal(&self) -> Option<String> {
+        InMemoryRequests::take_refusal(self)
+    }
+}
+
 /// A fake ledger, keyed by the bot's handle. A real store keys on the bot's
 /// permanent identity, and the real-store suite holds the rename case; a fake
 /// has no second name for a bot to be renamed to.

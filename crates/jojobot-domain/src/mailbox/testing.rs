@@ -44,7 +44,7 @@ pub struct InMemoryMailboxes {
     /// **The ledger of spent request ids this store spends into**, in the same
     /// step as the write, as the real store's table is written in the write's
     /// transaction. Set once by [`InMemoryMailboxes::attach_requests`].
-    requests: Mutex<Option<std::sync::Arc<crate::request::testing::InMemoryRequests>>>,
+    requests: Mutex<Option<std::sync::Arc<dyn crate::request::testing::SpendRequests>>>,
     quarantined: Mutex<Vec<(MailboxName, MessageId, String)>>,
     /// **Which of `quarantined`'s ids were quarantined ON PURPOSE**, and by
     /// whom — a subset, looked up by id, that turns the shared hiding list
@@ -89,7 +89,7 @@ impl InMemoryMailboxes {
     /// **Spend request ids into `ledger` from now on.** See the field.
     pub fn attach_requests(
         &self,
-        ledger: std::sync::Arc<crate::request::testing::InMemoryRequests>,
+        ledger: std::sync::Arc<dyn crate::request::testing::SpendRequests>,
     ) {
         *self.requests.lock().expect("requests lock") = Some(ledger);
     }

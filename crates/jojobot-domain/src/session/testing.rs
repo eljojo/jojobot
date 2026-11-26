@@ -55,7 +55,7 @@ pub struct InMemorySessions {
     minted: Mutex<Vec<super::MintedRun>>,
     /// The ledger of request ids this store spends into, in the same step as
     /// the write. Set once by [`InMemorySessions::attach_requests`].
-    requests: Mutex<Option<std::sync::Arc<crate::request::testing::InMemoryRequests>>>,
+    requests: Mutex<Option<std::sync::Arc<dyn crate::request::testing::SpendRequests>>>,
     /// How many calls each key has been counted under.
     calls: Mutex<std::collections::BTreeMap<crate::usage::CallKey, u64>>,
     /// How many calls each run made to each verb, and how they ended.
@@ -89,7 +89,7 @@ impl InMemorySessions {
     /// **Spend request ids into `ledger` from now on.** See the field.
     pub fn attach_requests(
         &self,
-        ledger: std::sync::Arc<crate::request::testing::InMemoryRequests>,
+        ledger: std::sync::Arc<dyn crate::request::testing::SpendRequests>,
     ) {
         *self.requests.lock().expect("requests lock") = Some(ledger);
     }
