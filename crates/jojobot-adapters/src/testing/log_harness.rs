@@ -1459,13 +1459,7 @@ mod tests {
     /// **A merge takes the folded thing out of the index.** The write publishes the things it
     /// touched; the folded thing is one of them, so the index reads it again, finds it served
     /// as the survivor and drops the document it held under the folded name.
-    // The proof is red: `touched_by` (after_append.rs) names the object of a merge by
-    // `State::handle`, which answers the survivor's handle for the folded object once the merge
-    // is applied, so the folded handle is never published and the index keeps its document. The
-    // fold published both things (fold/landed_tests, a merge the image cannot follow publishes
-    // both things and a moved handle). It turns green with the fix of that function.
     #[tokio::test]
-    #[ignore = "touched_by publishes the survivor for the folded object, so the index keeps the folded thing's document (after_append.rs)"]
     async fn a_merge_takes_the_folded_thing_out_of_the_index() {
         use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
 

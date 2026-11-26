@@ -1097,6 +1097,14 @@ impl State {
         self.handle_of(object)
     }
 
+    /// **The handle an object wears itself**, and not the survivor's it was merged into:
+    /// [`handle`](State::handle) follows a merge, so a folded object answers the survivor's.
+    /// A merge names both objects, and the folded one's own handle is the name the index
+    /// holds a document under.
+    pub fn own_handle(&self, object: &ObjectId) -> Option<crate::memory::EntityId> {
+        self.own_handle_of(object)
+    }
+
     /// **Whether the log this state was built from holds a completed claims
     /// import.**
     pub fn import_completed(&self) -> bool {

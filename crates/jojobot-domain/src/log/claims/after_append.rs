@@ -92,10 +92,14 @@ pub fn touched_by(state: &State, events: &[Event<ClaimEvent>]) -> (Vec<EntityId>
             }
             | ClaimEvent::ObjectRedirected { folded, survivor } => {
                 names_changed = true;
-                for object in [folded, survivor] {
-                    if let Some(handle) = state.handle(object) {
-                        add(handle);
-                    }
+                // **The folded object by the handle it wears itself**: `State::handle` follows
+                // the merge and would name the survivor twice, so the index would keep the
+                // document it holds under the folded name.
+                if let Some(handle) = state.own_handle(folded) {
+                    add(handle);
+                }
+                if let Some(handle) = state.handle(survivor) {
+                    add(handle);
                 }
             }
             ClaimEvent::RecordCreated { claim, .. } | ClaimEvent::RecordRevised { claim, .. } => {
