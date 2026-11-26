@@ -1438,7 +1438,6 @@ async fn claims_reconcile_declares_a_shipped_kind_the_build_changed() {
 async fn claims_import_holds_a_declared_type_as_the_store_serves_it() {
     use jojobot_domain::memory::types::{Field, ValueType};
     let pool = store("claims-import-declared-type").await;
-    let memory = DoltMemory::open(pool.clone());
     for name in ["sketch", "doodle"] {
         let mut declared = jojobot_domain::memory::types::DeclaredType::new(
             name,
@@ -1447,8 +1446,7 @@ async fn claims_import_holds_a_declared_type_as_the_store_serves_it() {
         if name == "sketch" {
             declared = declared.with_must("mood");
         }
-        memory
-            .declare_type(declared, None)
+        seed_declaration(&pool, declared)
             .await
             .expect("the declaration lands");
     }
@@ -1715,17 +1713,14 @@ async fn claims_import_still_refuses_a_link_row_on_a_live_home_with_no_key_write
 async fn claims_import_holds_the_keys_the_store_serves_over_an_older_account() {
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
     let pool = store("claims-import-older-account").await;
-    let memory = DoltMemory::open(pool.clone());
     for keys in [&["mood"][..], &["mood", "hat"][..]] {
-        memory
-            .declare_type(
+        seed_declaration(&pool,
                 DeclaredType::new(
                     "sketch",
                     keys.iter()
                         .map(|key| Field::new(key, ValueType::Text))
                         .collect(),
                 ),
-                None,
             )
             .await
             .expect("the declaration lands");
@@ -1774,12 +1769,9 @@ async fn claims_reconcile_withdraws_a_shipped_kind_the_build_stopped_shipping() 
     use jojobot_domain::log::ObjectId;
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
     let pool = store("claims-reconcile-removed-kind").await;
-    let memory = DoltMemory::open(pool.clone());
     thing(&pool, "person:homer", "Homer").await;
-    memory
-        .declare_type(
+    seed_declaration(&pool,
             DeclaredType::new("sketch", vec![Field::new("mood", ValueType::Text)]),
-            None,
         )
         .await
         .expect("a caller's type");
@@ -2456,4 +2448,31 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         wanted,
         "the relist after the unrelated write kept the operator's name and aliases"
     );
+}
+
+// Legacy declaration rows are the import input, including the older account without must.
+async fn seed_declaration(
+    pool: &sqlx::MySqlPool,
+    declared: jojobot_domain::memory::types::DeclaredType,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM type_field WHERE type_name = ? AND owner = 'type'")
+        .bind(&declared.name).execute(&mut *tx).await?;
+    for (ordinal, field) in declared.fields.iter().enumerate() {
+        sqlx::query("INSERT INTO type_field (type_name, key_name, ordinal, holds, folds, origin, owner, required, one_of, must) VALUES (?, ?, ?, ?, ?, 'declared', 'type', ?, ?, ?)")
+            .bind(&declared.name).bind(&field.key).bind(ordinal as i64 + 1)
+            .bind(field.holds_token()).bind(field.folds.as_token())
+            .bind(field.required).bind(field.one_of_cell()).bind(declared.must.as_deref())
+            .execute(&mut *tx).await?;
+    }
+    let ordinal: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(ordinal), 0) + 1 FROM type_write WHERE name = ?")
+        .bind(&declared.name).fetch_one(&mut *tx).await?;
+    let fields: Vec<_> = declared.fields.iter().map(|field| serde_json::json!({
+        "key": field.key, "holds": field.holds_token(), "folds": field.folds.as_token(),
+        "required": field.required, "one_of": field.one_of_cell(),
+    })).collect();
+    sqlx::query("INSERT INTO type_write (name, ordinal, written_at, by_session, fields) VALUES (?, ?, ?, NULL, ?)")
+        .bind(&declared.name).bind(ordinal).bind(at().to_string())
+        .bind(serde_json::Value::Array(fields).to_string()).execute(&mut *tx).await?;
+    tx.commit().await
 }
