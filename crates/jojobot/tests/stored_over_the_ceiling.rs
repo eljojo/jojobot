@@ -32,7 +32,7 @@ fn text(len: usize) -> String {
 /// A thing with one ordinary record, and a second thing with one record written
 /// straight into the store (the only way left to make one) over the ceiling.
 /// Returns the address of the big record and the handle of its thing.
-async fn seeded_with_one_over(memory: &dyn Memory) -> (String, String) {
+async fn seeded_with_one_over(memory: &jojobot_domain::log::claims::Writes) -> (String, String) {
     let today = date(2026, 10, 1);
     for (handle, name) in [
         ("thing:jukebox", "Ordinary Spot"),
@@ -64,8 +64,8 @@ async fn seeded_with_one_over(memory: &dyn Memory) -> (String, String) {
 /// The case, over any store: the boot's pass names the one big record, and says
 /// nothing of the ordinary one.
 async fn the_scan_names_exactly_the_record_over_the_ceiling(
-    memory: &dyn Memory,
-    writer: &dyn Memory,
+    memory: &jojobot_domain::log::claims::Reads,
+    writer: &jojobot_domain::log::claims::Writes,
 ) {
     let (address, thing) = seeded_with_one_over(writer).await;
     let scan = memory.scan().await.expect("the store scans");
@@ -122,14 +122,17 @@ async fn a_store_holding_none_reports_none(
 
 #[tokio::test]
 async fn over_the_fake_the_scan_names_exactly_the_record_over_the_ceiling() {
-    let memory = InMemoryMemory::booted();
-    the_scan_names_exactly_the_record_over_the_ceiling(&memory, &memory).await;
+    let memory = std::sync::Arc::new(InMemoryMemory::booted());
+    let reads = jojobot_domain::memory::testing::reads_of(memory.as_ref());
+    let writes = jojobot_domain::log::claims::Writes::over(memory);
+    the_scan_names_exactly_the_record_over_the_ceiling(&reads, &writes).await;
 }
 
 #[tokio::test]
 async fn the_scan_names_only_the_active_record_over_the_ceiling() {
-    let memory = InMemoryMemory::booted();
-    let (active, thing) = seeded_with_one_over(&memory).await;
+    let memory = std::sync::Arc::new(InMemoryMemory::booted());
+    let writes = jojobot_domain::log::claims::Writes::over(memory.clone());
+    let (active, thing) = seeded_with_one_over(&writes).await;
     let subject = EntityId(thing);
     let mut old = NewFact::about(subject.clone(), "an old note", date(2026, 10, 1));
     old.details = Some(text(ANSWER_CEILING + 2_000));
@@ -206,7 +209,13 @@ async fn a_real_store(
 #[tokio::test]
 async fn over_the_real_store_the_scan_names_exactly_the_record_over_the_ceiling() {
     let (mut store, _rows, writer, dir) = a_real_store("names").await;
-    the_scan_names_exactly_the_record_over_the_ceiling(&writer, &writer).await;
+    let rail = writer.writer();
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        rail.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(rail.serial());
+    the_scan_names_exactly_the_record_over_the_ceiling(&writer.reads(), &writes).await;
     store.stop().await;
     let _ = std::fs::remove_dir_all(dir);
 }
