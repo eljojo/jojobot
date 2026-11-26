@@ -1,25 +1,26 @@
 use crate::support;
 
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
+use jojobot_domain::log::claims::Writes;
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 use jojobot_query_api::{Question, ViewOutcome};
-use std::sync::Arc;
-use support::ui_board::{seed, set_on};
+use support::ui_board::{LogBoard, seeded_log_board, set_on};
 
-/// A store held by an `Arc`, which every call goes through to.
-struct SharedStore(Arc<dyn Memory>);
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = 0)]
-impl Memory for SharedStore {}
-
-async fn recall_board(memory: Arc<dyn Memory>, offset: Option<usize>) -> serde_json::Value {
+async fn recall_board(board: &LogBoard, offset: Option<usize>) -> serde_json::Value {
     let idp = support::TestIdp::new();
     let (_, endpoints) =
         support::spawn_idp(idp.token_for(support::ui_board::READER, support::ui_board::CLIENT_ID))
             .await;
-    let board = support::ui_board::seeded_board_over(memory).await;
-    let (addr, cancel, _) =
-        support::ui_board::spawn_jojobot_over(endpoints, &[support::ui_board::READER], &idp, board)
-            .await;
+    let (addr, cancel) = support::ui_board::spawn_log_jojobot_clocked(
+        endpoints,
+        &[support::ui_board::READER],
+        &idp,
+        board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let http = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()
@@ -44,13 +45,14 @@ async fn recall_board(memory: Arc<dyn Memory>, offset: Option<usize>) -> serde_j
 
 #[tokio::test]
 async fn view_read_path_windowed_board_keeps_the_full_count_and_status_words() {
-    let (memory, _) = fixture().await;
+    let (board, _) = fixture().await;
+    let memory = &board.stack.harness.writes;
     // A numeric order lets the graph read only the requested window.
-    put(&*memory, "work:sigma", &[("pitch", "1")]).await;
-    put(&*memory, "work:tau", &[("pitch", "2")]).await;
+    put(memory, "work:sigma", &[("pitch", "1")]).await;
+    put(memory, "work:tau", &[("pitch", "2")]).await;
     let mut seen = std::collections::BTreeSet::new();
     for offset in [1, 0] {
-        let body = recall_board(memory.clone(), Some(offset)).await;
+        let body = recall_board(&board, Some(offset)).await;
         let objects = body["objects"].as_array().unwrap();
         assert_eq!(objects.len(), 1, "offset {offset}: {body}");
         assert_eq!(body["board"]["done"], 1, "offset {offset}: {body}");
@@ -71,18 +73,19 @@ async fn view_read_path_windowed_board_keeps_the_full_count_and_status_words() {
 
 #[tokio::test]
 async fn view_read_path_invalid_default_substitution_is_refused_with_its_form() {
-    let memory = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::seeded());
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     memory
         .add_entity(NewEntity::new(
-            EntityId("view:alpha".into()),
-            "Alpha",
+            EntityId("view:gamma".into()),
+            "The saved view",
             "the fixture roster",
         ))
         .await
         .unwrap();
     put(
-        &*memory,
-        "view:alpha",
+        memory,
+        "view:gamma",
         &[
             ("selects", "work"),
             ("inputs", "q: text? = a\"b"),
@@ -91,29 +94,32 @@ async fn view_read_path_invalid_default_substitution_is_refused_with_its_form() 
     )
     .await;
     let queries = jojobot_mcp::memory::view_run::handle(
-        jojobot_domain::memory::testing::reads_of(memory.as_ref()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::default()),
-        support::ui_board::search_over(memory),
+        board.reads(),
+        board.sessions.clone(),
+        board.stack.search.clone(),
     );
     let answer = queries
         .ask(
             &jojobot_domain::actor::Actor::Operator,
-            named("view:alpha", &[]),
+            named("view:gamma", &[]),
         )
         .await
-        .unwrap_or_else(|_| panic!("saved view refusal"));
+        .unwrap_or_else(|why| {
+            let (stage, error) = match why {
+                jojobot_query_api::Failed::Preparation(stage, error) => (stage, error),
+                jojobot_query_api::Failed::Selection(error) => ("selection", error),
+                jojobot_query_api::Failed::Readiness(error) => ("readiness", error),
+            };
+            panic!("saved view refusal at {stage}: {error:?}")
+        });
     let view = answer.view.unwrap();
     assert_eq!(view.inputs.len(), 1);
     assert!(matches!(view.outcome, ViewOutcome::Refused(_)));
 }
 
-async fn fixture() -> (Arc<dyn Memory>, jojobot_query_api::QueryHandle) {
-    let supplied = jojobot_mcp::provisions();
-    // **The store is told what the build supplies**, and the spawn and the query
-    // handle below both read it from the store's claims State.
-    let memory: Arc<dyn Memory> =
-        Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted().knowing(supplied));
-    seed(memory.as_ref()).await;
+async fn fixture() -> (LogBoard, jojobot_query_api::QueryHandle) {
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     for (handle, parent, fields) in [
         (
             "project:atlas",
@@ -143,18 +149,17 @@ async fn fixture() -> (Arc<dyn Memory>, jojobot_query_api::QueryHandle) {
         let mut entity = NewEntity::new(EntityId(handle.into()), handle, "the fixture roster");
         entity.parent = parent.map(|p| EntityId(p.into()));
         memory.add_entity(entity).await.unwrap();
-        put(&*memory, handle, &fields).await;
+        put(memory, handle, &fields).await;
     }
-    let supplied_memory: Arc<dyn Memory> = Arc::new(SharedStore(memory.clone()));
     let queries = jojobot_mcp::memory::view_run::handle(
-        jojobot_domain::memory::testing::reads_of(supplied_memory.as_ref()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::default()),
-        support::ui_board::search_over(supplied_memory),
+        board.reads(),
+        board.sessions.clone(),
+        board.stack.search.clone(),
     );
-    (memory, queries)
+    (board, queries)
 }
 
-async fn put(memory: &dyn Memory, handle: &str, fields: &[(&str, &str)]) {
+async fn put(memory: &Writes, handle: &str, fields: &[(&str, &str)]) {
     let mut fact = NewFact::about(
         EntityId(handle.into()),
         "the view's values",
@@ -180,7 +185,7 @@ fn named(view: &str, inputs: &[(&str, &str)]) -> Question {
 
 #[tokio::test]
 async fn view_read_path_board_keeps_empty_and_unlisted_columns_and_counts_done() {
-    let (memory, queries) = fixture().await;
+    let (log_board, queries) = fixture().await;
     let answer = queries
         .ask(
             &jojobot_domain::actor::Actor::Operator,
@@ -202,7 +207,7 @@ async fn view_read_path_board_keeps_empty_and_unlisted_columns_and_counts_done()
     assert_eq!(board.done, 1);
     assert_eq!(board.finished, [EntityId("work:sigma".into())].into());
     assert_eq!(answer.selected.objects.len(), 2);
-    let body = recall_board(memory, None).await;
+    let body = recall_board(&log_board, None).await;
     assert_eq!(body["objects"].as_array().unwrap().len(), 2, "{body}");
     assert_eq!(body["board"]["done"], 1, "{body}");
     assert!(
@@ -219,7 +224,8 @@ async fn view_read_path_board_keeps_empty_and_unlisted_columns_and_counts_done()
 
 #[tokio::test]
 async fn view_read_path_inputs_defaults_overrides_days_and_readiness() {
-    let (memory, queries) = fixture().await;
+    let (board, queries) = fixture().await;
+    let memory = &board.stack.harness.writes;
     let mut rhythm = NewEntity::new(
         EntityId("rhythm:descale".into()),
         "Descale the machine",
@@ -228,7 +234,7 @@ async fn view_read_path_inputs_defaults_overrides_days_and_readiness() {
     rhythm.parent = Some(EntityId("person:alpha".into()));
     memory.add_entity(rhythm).await.unwrap();
     put(
-        &*memory,
+        memory,
         "rhythm:descale",
         &[
             ("cadence_days", "7"),
