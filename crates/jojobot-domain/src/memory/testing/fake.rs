@@ -736,6 +736,29 @@ impl InMemoryMemory {
         fake
     }
 
+    /// **[`seeded`](Self::seeded) for the memory contract**, which holds every shipped kind's
+    /// keys but the `reports_to` of a bot. The contract's rules about blank days, words
+    /// under a handle key and a reference with no handle are decided from the kinds' keys,
+    /// and a store that holds none lets those writes land. The chart's cycle case archives
+    /// a claim back to its earlier one, and the fake then types that claim's stored form of
+    /// a manager (a badge mark) against `reference:bot` and refuses it; the real stores
+    /// judge the chart from the folded handle. The fake's chart check is untyped, so the
+    /// key stays out here, and a fake that types it is a change to make with the fake's
+    /// own removal.
+    pub fn seeded_for_the_contract() -> Self {
+        let fake = Self::new();
+        for token in crate::memory::kinds::SHIPPED {
+            let keys = crate::memory::kinds::keys_of(token)
+                .into_iter()
+                .filter(|field| !(token == "bot" && field.key == crate::memory::REPORTS_TO))
+                .collect();
+            fake.keys_of_kind(token, crate::memory::types::Origin::Shipped, keys)
+                .expect("a shipped kind's keys declare on a fresh store");
+        }
+        fake.boot();
+        fake
+    }
+
     /// **Boot a store that is already standing** — the second of the two steps,
     /// on its own, for a case that has to write rows before the set is filled.
     ///

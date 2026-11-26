@@ -9,7 +9,7 @@ use jojobot_domain::memory::testing::contract;
 
 async fn folded_fake_contract_part(part: usize) {
     let ran = contract::run_part(
-        &Folded::new(Arc::new(InMemoryMemory::booted())),
+        &Folded::new(Arc::new(InMemoryMemory::seeded_for_the_contract())),
         part,
         contract::PARTS,
     )

@@ -361,7 +361,7 @@ async fn fake_satisfies_the_contract_when_folded_and_loaded() {
     let mut parts = Vec::new();
     for part in 0..contract::PARTS {
         parts.push(tokio::spawn(async move {
-            let folded = Folded::new(Arc::new(InMemoryMemory::booted()));
+            let folded = Folded::new(Arc::new(InMemoryMemory::seeded_for_the_contract()));
             folded.rebuild().await.expect("an empty store fills");
             contract::run_part(&folded, part, contract::PARTS).await
         }));
