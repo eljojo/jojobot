@@ -107,7 +107,8 @@ async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
         ("thread:gamma", "Gamma"),
         ("person:homer", "Homer"),
     ] {
-        state.writes
+        state
+            .writes
             .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
             .await
             .expect("add")
@@ -117,13 +118,15 @@ async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
     // **The operator is the person the instance's record names**, the one box an
     // app may post to.
     let instance = EntityId("topic:instance".into());
-    if state.reads
+    if state
+        .reads
         .recall(&instance)
         .await
         .map(|f| f.is_empty())
         .unwrap_or(true)
     {
-        state.writes
+        state
+            .writes
             .add_entity(NewEntity::new(instance.clone(), "This instance", "fixture"))
             .await
             .expect("add")
@@ -140,7 +143,11 @@ async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
         .fields
         .insert("operator".to_string(), "person:homer".to_string());
     naming.sets.insert("operator".to_string());
-    state.writes.capture(naming).await.expect("the operator is named");
+    state
+        .writes
+        .capture(naming)
+        .await
+        .expect("the operator is named");
     let ct = CancellationToken::new();
     let reads = state.reads.clone();
     let writes = state.writes.clone();

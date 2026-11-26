@@ -87,7 +87,8 @@ async fn serve_counting(apps: Vec<AppPrincipal>, auth_on: bool, counting: bool) 
     jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads, &state.mailboxes).await;
     let _ = jojobot_mcp::seed::ensure_shipped_types(&state.writes).await;
     let _ = jojobot_mcp::seed::ensure_kinds(&memory).await;
-    state.writes
+    state
+        .writes
         .add_entity(NewEntity::new(
             EntityId(THREAD.into()),
             "Deploys Alpha",

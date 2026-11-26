@@ -129,13 +129,7 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
     // The notes together are more than one message holds, so a start sends as
     // many messages as it takes; each names its notes on its last line and the
     // ledger is every one of those lines together.
-    send_unsent_notes(
-        &memory,
-        &reads,
-        &mailboxes,
-        &Clock::default(),
-    )
-    .await;
+    send_unsent_notes(&memory, &reads, &mailboxes, &Clock::default()).await;
     let first = from_the_system(&mailboxes, "homer").await;
     assert!(
         first.len() > 1,
@@ -215,13 +209,7 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
     // A restart ends the old writer before opening its successor.
     drop((memory, reads, mailboxes));
     let (memory, reads, mailboxes) = a_start(&pool).await;
-    send_unsent_notes(
-        &memory,
-        &reads,
-        &mailboxes,
-        &Clock::default(),
-    )
-    .await;
+    send_unsent_notes(&memory, &reads, &mailboxes, &Clock::default()).await;
     for slug in ["homer", "marge", "lisa"] {
         assert_eq!(
             from_the_system(&mailboxes, slug).await.len(),
@@ -262,13 +250,7 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
         stored[0].body,
         "the real store hands a body back without the whitespace at its end"
     );
-    send_unsent_notes(
-        &memory,
-        &reads,
-        &mailboxes,
-        &Clock::default(),
-    )
-    .await;
+    send_unsent_notes(&memory, &reads, &mailboxes, &Clock::default()).await;
     assert_eq!(
         from_the_system(&mailboxes, "bart").await.len(),
         1,
@@ -316,13 +298,7 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
         .expect("the record is written");
     drop((memory, reads, mailboxes));
     let (memory, reads, mailboxes) = a_start(&pool).await;
-    send_unsent_notes(
-        &memory,
-        &reads,
-        &mailboxes,
-        &Clock::default(),
-    )
-    .await;
+    send_unsent_notes(&memory, &reads, &mailboxes, &Clock::default()).await;
     assert_eq!(
         from_the_system(&mailboxes, "milhouse").await.len(),
         0,

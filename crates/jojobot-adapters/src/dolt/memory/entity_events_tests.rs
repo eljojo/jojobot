@@ -56,8 +56,10 @@ impl World {
     async fn writes(&self) -> jojobot_domain::log::claims::Writes {
         crate::testing::open_seam(&self.writer, &self.store).await;
         jojobot_domain::log::claims::Writes::over_log(
-            self.writer.write_port(), jojobot_domain::clock::Clock::Real,
-        ).serialised_by(self.writer.serial())
+            self.writer.write_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(self.writer.serial())
     }
 
     /// Run a write as a job of the writer, so it joins the log.
@@ -666,7 +668,10 @@ async fn the_fold_reads_what_was_built_on_a_claim_of_an_archived_kind() {
         id(ARCHIVED_THING),
         jojobot_domain::memory::FactId("f1".into()),
     );
-    reads_ok("the fold's built_on", folded.reads().built_on(&source).await);
+    reads_ok(
+        "the fold's built_on",
+        folded.reads().built_on(&source).await,
+    );
     world.writer.drain().await;
     world.server.stop().await;
 }
@@ -747,8 +752,10 @@ async fn a_write_after_a_merge_leaves_the_held_fields_what_a_fold_makes() {
     let mut world = world("folded-write-newest").await;
     crate::testing::open_seam(&world.writer, &world.store).await;
     let memory = jojobot_domain::log::claims::Writes::over_log(
-        world.writer.write_port(), jojobot_domain::clock::Clock::Real,
-    ).serialised_by(world.writer.serial());
+        world.writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(world.writer.serial());
     let (memory, alpha, beta) = (memory, id("person:alpha"), id("person:beta"));
     for handle in [&alpha, &beta] {
         let (memory, new) = (
@@ -939,8 +946,10 @@ async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor()
     let mut world = world("folded-write-chain").await;
     crate::testing::open_seam(&world.writer, &world.store).await;
     let memory = jojobot_domain::log::claims::Writes::over_log(
-        world.writer.write_port(), jojobot_domain::clock::Clock::Real,
-    ).serialised_by(world.writer.serial());
+        world.writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(world.writer.serial());
     let letters = |n: usize| {
         format!(
             "{}{}",

@@ -141,7 +141,11 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
 
     // The merge made before: no claim placed, and the old answer.
     assert_eq!(
-        folded.reads().moved_address(&old_claim).await.expect("reads"),
+        folded
+            .reads()
+            .moved_address(&old_claim)
+            .await
+            .expect("reads"),
         None
     );
     assert!(

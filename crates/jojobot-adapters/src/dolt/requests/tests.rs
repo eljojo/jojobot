@@ -16,12 +16,16 @@ async fn a_calls_fill_does_not_fill_a_newer_attempt() {
         .await
         .into_folded();
     let bot = EntityId("bot:alpha".into());
-    jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
-        .add_entity(NewEntity::new(bot.clone(), "Alpha", "fixture"))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    jojobot_domain::log::claims::Writes::over_log(
+        memory.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(memory.writer().serial())
+    .add_entity(NewEntity::new(bot.clone(), "Alpha", "fixture"))
+    .await
+    .unwrap()
+    .written()
+    .unwrap();
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     let seam = ledger.seam().await.unwrap();
     let scope = Scope::new(Request {
@@ -32,11 +36,18 @@ async fn a_calls_fill_does_not_fill_a_newer_attempt() {
     });
     within(
         scope.clone(),
-        armed(jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial()).capture(NewFact::about(
-            scope.request().bot.clone(),
-            "the first attempt wrote this",
-            jiff::civil::date(2026, 11, 5),
-        ))),
+        armed(
+            jojobot_domain::log::claims::Writes::over_log(
+                memory.writer().write_port(),
+                jojobot_domain::clock::Clock::Real,
+            )
+            .serialised_by(memory.writer().serial())
+            .capture(NewFact::about(
+                scope.request().bot.clone(),
+                "the first attempt wrote this",
+                jiff::civil::date(2026, 11, 5),
+            )),
+        ),
     )
     .await
     .unwrap()
@@ -139,7 +150,8 @@ async fn a_late_finish_does_not_complete_an_expired_part() {
     let bot = EntityId("bot:alpha".into());
     let subject = EntityId("thing:beta".into());
     for (id, name) in [(&bot, "Alpha"), (&subject, "Beta")] {
-        jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), clock(0)).serialised_by(memory.writer().serial())
+        jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), clock(0))
+            .serialised_by(memory.writer().serial())
             .add_entity(NewEntity::new(id.clone(), name, "fixture"))
             .await
             .unwrap()
@@ -161,7 +173,9 @@ async fn a_late_finish_does_not_complete_an_expired_part() {
         armed_part(
             "one",
             None,
-            jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), clock(0)).serialised_by(memory.writer().serial()).capture(NewFact::about(subject, "one part", written_on)),
+            jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), clock(0))
+                .serialised_by(memory.writer().serial())
+                .capture(NewFact::about(subject, "one part", written_on)),
         ),
     )
     .await
@@ -232,12 +246,16 @@ async fn a_bots_identity_is_served_from_the_state_with_the_entity_tables_unreach
         .await
         .into_folded();
     let bot = EntityId("bot:alpha".into());
-    jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
-        .add_entity(NewEntity::new(bot.clone(), "Alpha", "fixture"))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    jojobot_domain::log::claims::Writes::over_log(
+        memory.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(memory.writer().serial())
+    .add_entity(NewEntity::new(bot.clone(), "Alpha", "fixture"))
+    .await
+    .unwrap()
+    .written()
+    .unwrap();
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     ledger.seam().await.unwrap();
     let key = {
@@ -275,12 +293,16 @@ async fn a_folded_thing_keeps_its_own_identity_in_the_ledger() {
         .into_folded();
     let handles = ["person:lisa", "person:nelson", "bot:sigma"];
     for (handle, name) in handles.into_iter().zip(["Lisa", "Nelson", "Sigma"]) {
-        jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
-            .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
+        jojobot_domain::log::claims::Writes::over_log(
+            memory.writer().write_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(memory.writer().serial())
+        .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
     }
     let (folded, survivor, caller) = (
         EntityId(handles[0].into()),
@@ -288,17 +310,21 @@ async fn a_folded_thing_keeps_its_own_identity_in_the_ledger() {
         EntityId(handles[2].into()),
     );
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
-    jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
-        .merge(
-            &folded,
-            &survivor,
-            None,
-            jiff::civil::date(2026, 11, 5),
-            &caller,
-            None,
-        )
-        .await
-        .unwrap();
+    jojobot_domain::log::claims::Writes::over_log(
+        memory.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(memory.writer().serial())
+    .merge(
+        &folded,
+        &survivor,
+        None,
+        jiff::civil::date(2026, 11, 5),
+        &caller,
+        None,
+    )
+    .await
+    .unwrap();
     let seam = ledger.seam().await.unwrap();
     assert!(
         seam.read_claims(|state| state.resolve(folded.as_str()) == state.resolve(survivor.as_str())),

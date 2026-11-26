@@ -26,12 +26,16 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
         ("bot:marge", "Marge"),
         ("thread:alpha", "Alpha"),
     ] {
-        jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
-            .add_entity(NewEntity::new(EntityId(handle.into()), name, "case"))
-            .await
-            .expect("added")
-            .written()
-            .expect("allowed");
+        jojobot_domain::log::claims::Writes::over_log(
+            memory.writer().write_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(memory.writer().serial())
+        .add_entity(NewEntity::new(EntityId(handle.into()), name, "case"))
+        .await
+        .expect("added")
+        .written()
+        .expect("allowed");
     }
     let bart = EntityId("bot:bart".into());
     let thread = EntityId("thread:alpha".into());
@@ -172,26 +176,34 @@ async fn a_claim_written_thousands_of_times_is_read_by_its_address_in_linear_tim
         .into_folded();
 
     let subject = EntityId::person("person:milhouse");
-    jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
-        .add_entity(NewEntity::new(
-            subject.clone(),
-            "Milhouse",
-            "contract-fixture",
-        ))
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("the guard waves it through");
-    let claim = jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
-        .capture(NewFact::about(
-            subject.clone(),
-            "write 1",
-            date(2026, 10, 7),
-        ))
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("the guard waves it through");
+    jojobot_domain::log::claims::Writes::over_log(
+        memory.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(memory.writer().serial())
+    .add_entity(NewEntity::new(
+        subject.clone(),
+        "Milhouse",
+        "contract-fixture",
+    ))
+    .await
+    .expect("add_entity ok")
+    .written()
+    .expect("the guard waves it through");
+    let claim = jojobot_domain::log::claims::Writes::over_log(
+        memory.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(memory.writer().serial())
+    .capture(NewFact::about(
+        subject.clone(),
+        "write 1",
+        date(2026, 10, 7),
+    ))
+    .await
+    .expect("capture ok")
+    .written()
+    .expect("the guard waves it through");
 
     let mut tx = pool.begin().await.expect("a transaction");
     let (key, _) = dolt
@@ -476,8 +488,10 @@ impl Merged {
         let memory = DoltMemory::open(pool.clone());
         let memory = memory.journaled();
         let writes = jojobot_domain::log::claims::Writes::over_log(
-            writer.write_port(), jojobot_domain::clock::Clock::Real,
-        ).serialised_by(writer.serial());
+            writer.write_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(writer.serial());
         let survivor = EntityId::person("person:homer");
         let folded = EntityId::person("person:apu");
         let pointing = EntityId("bot:moe".into());
@@ -657,8 +671,10 @@ impl Merged {
     /// Fold the one thing into the other, and keep the map the merge event holds.
     async fn fold(&mut self) {
         let writes = jojobot_domain::log::claims::Writes::over_log(
-            self.writer.write_port(), jojobot_domain::clock::Clock::Real,
-        ).serialised_by(self.writer.serial());
+            self.writer.write_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(self.writer.serial());
         let (memory, folded, survivor) = (
             self.memory.clone(),
             self.folded.clone(),

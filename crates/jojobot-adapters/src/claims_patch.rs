@@ -226,7 +226,12 @@ mod tests {
             .collect();
         assert_eq!(actors, vec![Some(engine)]);
         assert_eq!(
-            memory.reads().fields(&role).await.expect("fields").get("holder"),
+            memory
+                .reads()
+                .fields(&role)
+                .await
+                .expect("fields")
+                .get("holder"),
             None
         );
     }

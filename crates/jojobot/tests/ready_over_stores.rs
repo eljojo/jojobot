@@ -11,10 +11,10 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database, start_unhurried};
+use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::memory::readiness::{Blocker, Why};
 use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::memory::{EntityId, Guarded, NewEntity, NewFact};
-use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_mcp::memory::ready::{Asked, Verdict, verdicts_of};
 
 /// A piece of work holding these fields, all of them setting the thing.

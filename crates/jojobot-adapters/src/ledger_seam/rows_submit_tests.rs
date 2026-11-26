@@ -236,8 +236,7 @@ async fn set_prose_through_the_writes_handle_commits_through_the_rows_log() {
     let store = crate::testing::TestStore::open(&pool).await;
     let homer = EntityId("person:homer".into());
     let writer = store.folded.writer();
-    let adding = Writes::over_log(writer.write_port(), Clock::Real)
-        .serialised_by(writer.serial());
+    let adding = Writes::over_log(writer.write_port(), Clock::Real).serialised_by(writer.serial());
     adding
         .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
         .await
