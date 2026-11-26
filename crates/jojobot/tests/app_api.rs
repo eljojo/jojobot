@@ -32,7 +32,8 @@ fn spec(name: &str, revoked: bool) -> AppSpec {
 
 struct Served {
     addr: SocketAddr,
-    memory: Arc<dyn Memory>,
+    memory: jojobot_domain::log::claims::Reads,
+    writes: jojobot_domain::log::claims::Writes,
     /// The store under the served stack, to switch a fault on.
     store: Arc<InMemoryMemory>,
     /// Where the metrics router listens, when the case counts.
@@ -86,7 +87,7 @@ async fn serve_counting(apps: Vec<AppPrincipal>, auth_on: bool, counting: bool) 
     jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads, &state.mailboxes).await;
     let _ = jojobot_mcp::seed::ensure_shipped_types(&state.writes).await;
     let _ = jojobot_mcp::seed::ensure_kinds(&memory).await;
-    memory
+    state.writes
         .add_entity(NewEntity::new(
             EntityId(THREAD.into()),
             "Deploys Alpha",
@@ -115,6 +116,8 @@ async fn serve_counting(apps: Vec<AppPrincipal>, auth_on: bool, counting: bool) 
         }
         None => None,
     };
+    let reads = state.reads.clone();
+    let writes = state.writes.clone();
     let app = build_app(state, ct.child_token());
     let shutdown = ct.clone();
     tokio::spawn(async move {
@@ -125,7 +128,8 @@ async fn serve_counting(apps: Vec<AppPrincipal>, auth_on: bool, counting: bool) 
     });
     Served {
         addr,
-        memory,
+        memory: reads,
+        writes,
         store,
         metrics_addr,
         _stop: ct,
@@ -486,7 +490,7 @@ async fn an_apps_event_is_dated_in_the_instances_zone() {
     let served = serve(vec![app], false).await;
     let instance = EntityId("topic:instance".into());
     served
-        .memory
+        .writes
         .add_entity(NewEntity::new(
             instance.clone(),
             "This instance",
@@ -506,7 +510,7 @@ async fn an_apps_event_is_dated_in_the_instances_zone() {
         .collect();
     zoned.sets = zoned.fields.keys().cloned().collect();
     served
-        .memory
+        .writes
         .capture(zoned)
         .await
         .expect("the zone is written");
