@@ -46,15 +46,20 @@ async fn a_restore_and_its_history_claim_land_together() {
     let writer = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        writer.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.writer().serial());
     let kappa = EntityId("work:kappa".to_string());
-    writer
+    writes
         .add_entity(NewEntity::new(kappa.clone(), "Kappa", "contract-fixture"))
         .await
         .expect("the thing is made")
         .written()
         .expect("nothing collides with it");
     // An archive and a restore are decided over the claims State a writer holds.
-    writer
+    writes
         .archive_entity(&kappa, "filed twice", None)
         .await
         .expect("the thing is archived");
@@ -68,7 +73,7 @@ async fn a_restore_and_its_history_claim_land_together() {
         .execute(&pool)
         .await
         .expect("the history table is moved aside");
-    let failed = writer.restore_entity(&kappa, None, None).await;
+    let failed = writes.restore_entity(&kappa, None, None).await;
     sqlx::query("RENAME TABLE entity_write_away TO entity_write")
         .execute(&pool)
         .await
@@ -89,7 +94,7 @@ async fn a_restore_and_its_history_claim_land_together() {
 
     // **The same restore, once the table is back, does both**, so the miss above
     // is the failure and not a thing this store cannot restore.
-    writer
+    writes
         .restore_entity(&kappa, None, None)
         .await
         .expect("the restore is allowed once the store is whole");
