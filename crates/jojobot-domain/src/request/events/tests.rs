@@ -758,9 +758,16 @@ fn a_batch_check_agrees_with_applying_the_batch_to_a_copy() {
     }
 }
 
-/// A claims State that holds one thing, worn under `handle` and filed under `badge`.
+/// A claims State that holds one thing, worn under `handle` and filed under `badge`. It
+/// declares the shipped kinds first, as a booted store's State does: a handle is judged
+/// against the kinds the State holds, and a default State holds none.
 fn claims_holding(handle: &str, badge: &str) -> crate::log::claims::State {
     let mut claims = crate::log::claims::State::default();
+    for event in
+        crate::log::claims::import::reconcile_kinds(&claims, &crate::memory::kinds::SHIPPED, &[])
+    {
+        claims.apply(&event);
+    }
     let new =
         crate::memory::NewEntity::new(crate::memory::EntityId(handle.into()), handle, "fixture");
     let (events, _) = crate::log::claims::entity_write::prepare_add_entity(
