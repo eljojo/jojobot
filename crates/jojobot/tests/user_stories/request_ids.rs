@@ -148,7 +148,8 @@ async fn a_restart_between_the_two_calls_still_recognises_the_repeat() {
 async fn a_reused_id_replays_its_own_receipt_after_a_late_old_fill() {
     use jojobot_domain::request::Requests;
 
-    let story = Story::begin("bot:otto").await;
+    let (story, clock) =
+        Story::begin_on_a_store_clock_that_moves("bot:otto", jiff::civil::date(2026, 8, 1)).await;
     let s = story.session().await.asking_whole();
     s.add("person:milhouse", "Milhouse").await;
     let first = s
@@ -163,6 +164,8 @@ async fn a_reused_id_replays_its_own_receipt_after_a_late_old_fill() {
     assert!(old.key.is_some(), "the first scope holds its generation");
 
     ledger.expire_for_test(&old).await;
+    // The log derives a new generation from the spend's second after retention.
+    clock.stating(jiff::civil::date(2026, 8, 5));
     let second = s
         .call("capture", capture("owns a radio", "r1"))
         .await
