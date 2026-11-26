@@ -381,6 +381,7 @@ async fn a_capture_through_a_former_handle_is_written_under_the_current_one() {
     }
     let memory = declared(
         &writer,
+        &store,
         Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
     )
     .await;
@@ -409,6 +410,7 @@ async fn a_capture_with_no_job_is_refused_when_the_bot_of_its_run_cannot_be_read
     let (_scratch, mut server, store, _pool, writer) = world("capture-jobless-run-unread").await;
     let memory = declared(
         &writer,
+        &store,
         Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
     )
     .await;
@@ -441,6 +443,7 @@ async fn a_capture_with_a_job_is_refused_when_the_sessions_cannot_name_its_run()
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-sessions-down").await;
     let memory = declared(
         &writer,
+        &store,
         Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
     )
     .await;
@@ -492,6 +495,7 @@ async fn a_bots_write_is_filed_under_its_id_and_not_its_handle() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-actor-id").await;
     let memory = declared(
         &writer,
+        &store,
         Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
     )
     .await;
@@ -533,6 +537,7 @@ async fn a_write_made_in_a_bots_run_is_filed_under_the_bot() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-bot").await;
     let memory = declared(
         &writer,
+        &store,
         Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
     )
     .await;
@@ -569,6 +574,7 @@ async fn an_engine_record_made_in_a_bots_run_stays_the_engines() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-engine").await;
     let memory = declared(
         &writer,
+        &store,
         Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
     )
     .await;
@@ -762,6 +768,7 @@ async fn the_ports_capture_with_a_job_is_decided_over_the_state() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-port").await;
     let memory = declared(
         &writer,
+        &store,
         Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
     )
     .await;
@@ -839,6 +846,7 @@ async fn a_key_jojobot_writes_is_admitted_for_the_engine_and_refused_for_a_verb(
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-engine").await;
     let memory = declared(
         &writer,
+        &store,
         Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
     )
     .await;
@@ -919,6 +927,7 @@ async fn a_capture_of_a_request_spec_through_the_port_is_numbered_once() {
     }
     let memory = declared(
         &writer,
+        &store,
         Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
     )
     .await;
@@ -971,6 +980,7 @@ async fn a_star_that_makes_the_boot_too_heavy_is_refused_and_writes_nothing() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-boot-heavy").await;
     let memory = declared(
         &writer,
+        &store,
         Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
     )
     .await;
@@ -1014,6 +1024,7 @@ async fn the_boot_is_asked_only_of_a_write_that_could_grow_it() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-boot-asked").await;
     let memory = declared(
         &writer,
+        &store,
         Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
     )
     .await;
@@ -1047,6 +1058,7 @@ async fn the_runs_of_a_subject_are_asked_of_a_write_that_could_be_a_thought() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-bots").await;
     let memory = declared(
         &writer,
+        &store,
         Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
     )
     .await;
@@ -1154,8 +1166,10 @@ async fn the_bots_a_callback_names_for_runs_reach_the_door() {
 /// store would be refused for want of them.
 async fn declared(
     writer: &Writer,
+    pool: &sqlx::MySqlPool,
     memory: Arc<crate::dolt::memory::DoltMemory>,
 ) -> Arc<jojobot_domain::log::claims::Writes> {
+    crate::testing::open_seam(writer, pool).await;
     Arc::new(
         jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
             .serialised_by(writer.serial())
