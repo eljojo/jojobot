@@ -626,7 +626,7 @@ async fn the_adapter_refuses_a_reference_to_a_kind_its_store_does_not_declare() 
     jojobot_domain::memory::kinds::intern_declared(["retired-walrus-seven"]);
     let kind = jojobot_domain::memory::EntityKind::from_token("retired-walrus-seven")
         .expect("another store declared the kind, so the process parses it");
-    let memory = world.memory.clone();
+    let memory = world.writes().await;
     let refused = world
         .job(async move {
             memory
