@@ -57,7 +57,6 @@ test-contract_scoped_names
 test-course_lock
 test-day_claimed
 test-decisions_room
-test-decorators_forward_thought_writers
 test-desk_lock
 test-dev_command_gate
 test-dev_run
