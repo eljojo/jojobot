@@ -18,9 +18,7 @@ use jojobot_domain::log::claims::import::import;
 use jojobot_domain::log::claims::{ClaimEvent, State};
 
 use jojobot_domain::memory::owned::{Provision, Provisions};
-use jojobot_domain::memory::{
-    Entity, EntityId, EntityKind, Memory, NewEntity, NewFact, Provenance,
-};
+use jojobot_domain::memory::{Entity, EntityId, EntityKind, NewEntity, NewFact, Provenance};
 
 async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
