@@ -2323,7 +2323,6 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::job;
     use jojobot_domain::memory::EntityPatch;
-    use jojobot_domain::memory::mention::Mentioning;
     use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
 
     let pool = store("claims-import-relist-supplied-name").await;
@@ -2346,7 +2345,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         .await
         .folded;
     let indexed = Arc::new(
-        IndexedMemory::with_writer(Arc::new(Mentioning::new(folded.clone())), folded.writer())
+        IndexedMemory::over_reads(folded.reads(), folded.writer())
             .expect("the search index opens"),
     );
     // The boot opens the ledgers before it fills the fold; an edit is decided over
