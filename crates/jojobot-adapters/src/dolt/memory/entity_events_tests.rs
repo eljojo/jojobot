@@ -53,6 +53,13 @@ async fn world_over(name: &str, imported: bool) -> World {
 }
 
 impl World {
+    async fn writes(&self) -> jojobot_domain::log::claims::Writes {
+        crate::testing::open_seam(&self.writer, &self.store).await;
+        jojobot_domain::log::claims::Writes::over_log(
+            self.writer.write_port(), jojobot_domain::clock::Clock::Real,
+        ).serialised_by(self.writer.serial())
+    }
+
     /// Run a write as a job of the writer, so it joins the log.
     async fn job<T: Send + 'static>(
         &self,
@@ -111,7 +118,7 @@ fn id(handle: &str) -> EntityId {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
     let mut world = world("entity-events-writers").await;
-    let (memory, homer) = (world.memory.clone(), id("person:homer"));
+    let (memory, homer) = (world.writes().await, id("person:homer"));
 
     let made = {
         let memory = memory.clone();
@@ -188,7 +195,7 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
 async fn a_rename_moves_the_spelling_and_keeps_the_object() {
     let mut world = world("entity-events-rename").await;
     let (memory, from, to) = (
-        world.memory.clone(),
+        world.writes().await,
         id("person:homer"),
         id("person:homer-simpson"),
     );
@@ -269,7 +276,7 @@ async fn rename_checks_the_boot_measure_after_the_writer_takes_ownership() {
     use jojobot_domain::log::claims::{BootFloor, RenameInputs};
     use jojobot_domain::memory::MemoryError;
     let mut world = world("rename-inputs-writer").await;
-    let memory = world.memory.clone();
+    let memory = world.writes().await;
     world
         .job(async move {
             memory
@@ -289,7 +296,7 @@ async fn rename_checks_the_boot_measure_after_the_writer_takes_ownership() {
         }),
         ..Default::default()
     };
-    let memory = world.memory.clone();
+    let memory = world.writes().await;
     let result = inputs
         .within(world.job(async move {
             memory
@@ -334,8 +341,9 @@ async fn a_type_declaration_emits_only_when_it_differs_from_the_state() {
                 .collect(),
         )
     };
+    let writes = world.writes().await;
     let declare = |keys: &'static [&'static str]| {
-        let (memory, declaration) = (world.memory.clone(), declared(keys));
+        let (memory, declaration) = (writes.clone(), declared(keys));
         world.job(async move { memory.declare_type(declaration, None).await })
     };
     declare(&["witness"]).await.expect("declared");
@@ -402,7 +410,7 @@ async fn a_type_the_import_holds_is_declared_again_with_no_event() {
             .any(|held| held.name == "pledge")),
         "the State holds the imported declaration before the repeat"
     );
-    let (memory, again) = (world.memory.clone(), declaration.clone());
+    let (memory, again) = (world.writes().await, declaration.clone());
     world
         .job(async move { memory.declare_type(again, None).await })
         .await
