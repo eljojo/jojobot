@@ -84,7 +84,6 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
 /// the writer's own log reads do not ask the pool for a second connection.
 #[tokio::test]
 async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
-    use jojobot_adapters::fold::Folded;
     use jojobot_domain::memory::{EntityId, EntityPatch, Memory, NewEntity};
     use std::sync::Arc;
     use std::time::Duration;
@@ -97,23 +96,38 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
         .await
         .expect("a database of its own");
     let homer = EntityId("person:homer".to_string());
-    jojobot_adapters::testing::TestStore::open(&warm)
+    let warm_folded = jojobot_adapters::testing::TestStore::open(&warm)
         .await
-        .into_folded()
+        .into_folded();
+    let warm_writes = jojobot_domain::log::claims::Writes::over_log(
+        warm_folded.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    ).serialised_by(warm_folded.writer().serial());
+    warm_writes
         .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
         .await
         .expect("add")
         .written()
         .expect("not blocked");
 
+    drop(warm_writes);
+    drop(warm_folded);
+
     let cold = server
         .database_with("entityone", 1)
         .await
         .expect("a pool of one connection");
-    let writer = Folded::new(Arc::new(DoltMemory::open(cold).journaled()));
+    let writer = jojobot_adapters::testing::TestStore::over(
+        &cold,
+        Arc::new(DoltMemory::open(cold.clone()).journaled()),
+    ).await.into_folded();
     writer.rebuild().await.expect("the image fills");
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        writer.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    ).serialised_by(writer.writer().serial());
     tokio::time::timeout(Duration::from_secs(60), async {
-        writer
+        writes
             .update_entity(
                 &homer,
                 EntityPatch {
@@ -125,15 +139,15 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
             .expect("the edit answers")
             .written()
             .expect("nothing blocks it");
-        writer
+        writes
             .set_prose(&homer, "A page.", None)
             .await
             .expect("the page is written");
-        writer
+        writes
             .archive_entity(&homer, "filed twice", None)
             .await
             .expect("the archive lands");
-        writer
+        writes
             .restore_entity(&homer, None, None)
             .await
             .expect("the restore lands");
