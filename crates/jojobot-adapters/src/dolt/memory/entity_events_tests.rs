@@ -116,76 +116,86 @@ fn id(handle: &str) -> EntityId {
 }
 
 /// **A creation, a metadata edit, an archive, a restore and a prose write each
-/// leave the State agreeing with the store.**
+/// leave the thing as the verbs of the log say.** The image is read back through
+/// `Reads`, the way a served read is answered: name, aliases, archive state and the
+/// exact prose the page keeps.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
     let mut world = world("entity-events-writers").await;
-    let (memory, homer) = (world.memory.clone(), id("person:homer"));
-
-    let made = {
-        let memory = memory.clone();
-        let new = NewEntity::new(homer.clone(), "Homer", "fixture");
-        world.job(async move { memory.add_entity(new).await }).await
+    let writes = world.writes().await;
+    let reads = jojobot_domain::log::claims::Reads::new(
+        world.writer.seam().expect("the ledgers are open"),
+        std::sync::Arc::new(|| Ok::<(), jojobot_domain::memory::MemoryError>(())),
+    );
+    let homer = id("person:homer");
+    let held = || async {
+        reads
+            .list_entities(None)
+            .await
+            .expect("the roster reads")
+            .into_iter()
+            .find(|entity| entity.id == homer)
+            .expect("the thing is listed")
     };
-    made.expect("add").written().expect("not blocked");
-    world.agree("person:homer").await;
+
+    writes
+        .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
+        .await
+        .expect("add")
+        .written()
+        .expect("not blocked");
+    let created = held().await;
+    assert_eq!(created.name, "Homer", "the creation is read back");
+    assert!(created.aliases.is_empty(), "a creation names no alias");
+    assert!(created.archived.is_none(), "a creation is not archived");
 
     let patch = EntityPatch {
         name: Some("Homer Simpson".into()),
         aliases: Some(vec!["Homie".into()]),
         ..EntityPatch::default()
     };
-    {
-        let (memory, homer) = (memory.clone(), homer.clone());
-        world
-            .job(async move { memory.update_entity(&homer, patch).await })
-            .await
-            .expect("update")
-            .written()
-            .expect("not blocked");
-    }
-    world.agree("person:homer").await;
+    writes
+        .update_entity(&homer, patch)
+        .await
+        .expect("update")
+        .written()
+        .expect("not blocked");
+    let edited = held().await;
+    assert_eq!(edited.name, "Homer Simpson", "the new name is read back");
+    assert_eq!(edited.aliases, ["Homie"], "the aliases are read back");
 
-    {
-        let (memory, homer) = (memory.clone(), homer.clone());
-        world
-            .job(async move { memory.archive_entity(&homer, "done", None).await })
-            .await
-            .expect("archive");
-    }
-    world.agree("person:homer").await;
-    let (_, archived) = world.both("person:homer").await;
+    writes
+        .archive_entity(&homer, "done", None)
+        .await
+        .expect("archive");
     assert!(
-        archived.expect("held").archived,
+        held().await.archived.is_some(),
         "the State holds the archive"
     );
 
-    {
-        let (memory, homer) = (memory.clone(), homer.clone());
-        world
-            .job(async move { memory.restore_entity(&homer, None, None).await })
-            .await
-            .expect("restore");
-    }
-    world.agree("person:homer").await;
+    writes
+        .restore_entity(&homer, None, None)
+        .await
+        .expect("restore");
+    let restored = held().await;
+    assert!(restored.archived.is_none(), "the restore is read back");
+    assert_eq!(restored.name, "Homer Simpson", "a restore keeps the name");
+    assert_eq!(restored.aliases, ["Homie"], "a restore keeps the aliases");
 
-    {
-        let (memory, homer) = (memory.clone(), homer.clone());
-        world
-            .job(async move { memory.set_prose(&homer, "Lives next door.", None).await })
-            .await
-            .expect("prose");
-    }
-    world.agree("person:homer").await;
-    let (_, prose) = world.both("person:homer").await;
+    writes
+        .set_prose(&homer, "Lives next door.", None)
+        .await
+        .expect("prose");
+    let page = reads
+        .scan_entity(&homer)
+        .await
+        .expect("the page reads")
+        .expect("the thing has a page");
+    assert_eq!(page.prose, "Lives next door.", "the prose is kept exactly");
     assert_eq!(
-        prose
-            .expect("held")
-            .metadata
-            .get("prose")
-            .map(String::as_str),
-        Some("Lives next door."),
-        "the prose is in the State"
+        held().await.name,
+        "Homer Simpson",
+        "a prose write keeps the name"
     );
     world.writer.drain().await;
     world.server.stop().await;
