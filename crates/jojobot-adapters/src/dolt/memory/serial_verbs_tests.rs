@@ -286,6 +286,29 @@ async fn an_edit_over_the_real_store_spends_its_id_and_reads_back() {
 #[tokio::test]
 async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_its_key() {
     let world = world("serial-role").await;
+    // The case is about the real table, which files a role under the badge of its entity
+    // row. A write of the log leaves no such row, so the row is seeded.
+    crate::testing::legacy::seed_entity_rows(
+        &world.pool,
+        NewEntity::new(world.role.clone(), "lease-stamp", "contract-fixture"),
+    )
+    .await
+    .expect("the entity row of the role");
+    // The renewal is filed under the object the State names for the role, so the row of
+    // the table carries that id as its badge, as a role filed by the store did.
+    let key: String = world
+        .writer
+        .seam()
+        .expect("the ledgers are open")
+        .read_claims(|state| state.resolve(world.role.as_str()).cloned())
+        .expect("the State holds the role")
+        .0;
+    sqlx::query("UPDATE entity SET badge = ? WHERE id = ?")
+        .bind(&key)
+        .bind(world.role.as_str())
+        .execute(&world.pool)
+        .await
+        .expect("the badge of the role is the object's id");
     let now = jiff::Timestamp::now();
     let claimed = now - jiff::SignedDuration::from_hours(3);
     let renewed = now - jiff::SignedDuration::from_mins(2);
@@ -326,11 +349,6 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
         .expect("the renewal lands")
         .written()
         .expect("not blocked");
-    let key: String = sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
-        .bind(world.role.as_str())
-        .fetch_one(&world.pool)
-        .await
-        .expect("the role is stored");
     assert_eq!(
         world.heartbeat_rows().await,
         vec![(key, renewed.to_string())],
