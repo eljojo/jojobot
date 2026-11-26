@@ -81,13 +81,12 @@ impl State {
     ) {
         self.leases.0.write().expect("lease overlay lock").clear();
         for (key, moment, kept_at, changed_at) in rows {
-            let filed = ObjectId(key.to_string());
-            if self.survivor(&filed) != &filed {
-                continue;
-            }
             let Some(object) = super::patch_write::object_filed_under(self, key) else {
                 continue;
             };
+            if self.survivor(&object) != &object {
+                continue;
+            }
             self.leases
                 .0
                 .write()

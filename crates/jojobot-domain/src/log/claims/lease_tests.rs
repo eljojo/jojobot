@@ -253,6 +253,27 @@ fn a_renewed_role_merged_into_another_thing_does_not_carry_its_renewal() {
     );
 }
 
+/// **A row filed under the handle of a merged-away role loads onto nobody.** A merge whose
+/// clear of the home was lost leaves the row there, and the handle still names the folded
+/// role; following it to the survivor would serve the survivor as renewed at the folded
+/// role's moment.
+#[test]
+fn a_row_filed_under_the_handle_of_a_merged_away_role_is_skipped() {
+    let mut state = a_claimed_role();
+    merged_into_a_survivor(&mut state);
+    state.load_leases([("role:alpha", RENEWED, at(RENEWED), None)]);
+
+    let declared = state.declared_types_shared();
+    assert_eq!(
+        state
+            .fields(&object("k2"), &declared)
+            .get(ROLE_CLAIMED_AT)
+            .map(String::as_str),
+        Some(CLAIMED),
+        "the survivor serves the claim's moment, not a renewal filed under the folded handle"
+    );
+}
+
 /// **A renewal older than a claim the survivor inherited is not served.** Role `alpha`
 /// was renewed, role `beta` was claimed after that, and `beta` was merged into
 /// `alpha`: the newest write of the moment is the claim `alpha` inherited, as it was
