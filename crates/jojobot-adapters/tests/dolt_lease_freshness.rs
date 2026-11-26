@@ -144,8 +144,14 @@ async fn a_role_live_at_a_restart_with_no_heartbeat_row_refuses_a_rival() {
     let before = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
+    let before_writer = before.writer();
+    let before_writes = jojobot_domain::log::claims::Writes::over_log(
+        before_writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(before_writer.serial());
     let bot = EntityId("bot:contract-lease-holder".into());
-    before
+    before_writes
         .add_entity(NewEntity::new(
             bot.clone(),
             "Contract Lease Holder",
@@ -156,7 +162,7 @@ async fn a_role_live_at_a_restart_with_no_heartbeat_row_refuses_a_rival() {
         .written()
         .expect("not blocked");
     let role = EntityId("role:contract-lease-stamp".into());
-    before
+    before_writes
         .add_entity(NewEntity {
             parent: Some(bot.clone()),
             ..NewEntity::new(role.clone(), "lease-stamp", "contract-fixture")
@@ -167,7 +173,7 @@ async fn a_role_live_at_a_restart_with_no_heartbeat_row_refuses_a_rival() {
         .expect("not blocked");
     let now = jiff::Timestamp::now();
     let claimed = now - jiff::SignedDuration::from_mins(10);
-    before
+    before_writes
         .capture(NewFact {
             fields: fields_at("delta", claimed),
             derived: fields_at("delta", claimed).into_keys().collect(),
@@ -189,9 +195,15 @@ async fn a_role_live_at_a_restart_with_no_heartbeat_row_refuses_a_rival() {
     drop(before);
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let after = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
+    let after_writer = after.writer();
+    let after_writes = jojobot_domain::log::claims::Writes::over_log(
+        after_writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(after_writer.serial());
     jojobot_adapters::testing::open_seam(&after.writer(), &pool).await;
     after.rebuild().await.expect("the fold fills");
-    let rival = after
+    let rival = after_writes
         .capture(NewFact {
             fields: fields_at("gamma", now),
             derived: fields_at("gamma", now).into_keys().collect(),
@@ -219,8 +231,14 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
     let before = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();
+    let before_writer = before.writer();
+    let before_writes = jojobot_domain::log::claims::Writes::over_log(
+        before_writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(before_writer.serial());
     let bot = EntityId("bot:contract-lease-holder".into());
-    before
+    before_writes
         .add_entity(NewEntity::new(
             bot.clone(),
             "Contract Lease Holder",
@@ -231,7 +249,7 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
         .written()
         .expect("not blocked");
     let role = EntityId("role:contract-lease-stamp".into());
-    before
+    before_writes
         .add_entity(NewEntity {
             parent: Some(bot.clone()),
             ..NewEntity::new(role.clone(), "lease-stamp", "contract-fixture")
@@ -243,7 +261,7 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
     let now = jiff::Timestamp::now();
     let claimed = now - jiff::SignedDuration::from_hours(3);
     let renewed = now - jiff::SignedDuration::from_mins(5);
-    before
+    before_writes
         .capture(NewFact {
             fields: fields_at("delta", claimed),
             derived: fields_at("delta", claimed).into_keys().collect(),
@@ -274,13 +292,19 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
     drop(before);
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let after = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
+    let after_writer = after.writer();
+    let after_writes = jojobot_domain::log::claims::Writes::over_log(
+        after_writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(after_writer.serial());
     jojobot_adapters::testing::open_seam(&after.writer(), &pool).await;
     after.rebuild().await.expect("the fold fills");
     after
         .load_leases()
         .await
         .expect("the home is laid over the State");
-    let rival = after
+    let rival = after_writes
         .capture(NewFact {
             fields: fields_at("gamma", now),
             derived: fields_at("gamma", now).into_keys().collect(),
@@ -308,8 +332,14 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
     let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
         .await
         .into_folded();
+    let memory_writer = memory.writer();
+    let memory_writes = jojobot_domain::log::claims::Writes::over_log(
+        memory_writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(memory_writer.serial());
     let bot = EntityId("bot:contract-lease-holder".into());
-    memory
+    memory_writes
         .add_entity(NewEntity::new(
             bot.clone(),
             "Contract Lease Holder",
@@ -320,7 +350,7 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
         .written()
         .expect("not blocked");
     let role = EntityId("role:contract-lease-stamp".into());
-    memory
+    memory_writes
         .add_entity(NewEntity {
             parent: Some(bot.clone()),
             ..NewEntity::new(role.clone(), "lease-stamp", "contract-fixture")
@@ -331,7 +361,7 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
         .expect("not blocked");
     let now = jiff::Timestamp::now();
     let claimed = now - jiff::SignedDuration::from_mins(10);
-    let claim = memory
+    let claim = memory_writes
         .capture(NewFact {
             fields: fields_at("delta", claimed),
             derived: fields_at("delta", claimed).into_keys().collect(),
@@ -341,7 +371,7 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
         .expect("capture ok")
         .written()
         .expect("not blocked");
-    let renewed = memory
+    let renewed = memory_writes
         .update_fact(
             &claim.address(),
             RoleWrite::Renew {
@@ -385,8 +415,14 @@ async fn a_renewal_leaves_the_version_rows_of_the_role_as_they_were() {
     let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
         .await
         .into_folded();
+    let memory_writer = memory.writer();
+    let memory_writes = jojobot_domain::log::claims::Writes::over_log(
+        memory_writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(memory_writer.serial());
     let bot = EntityId("bot:contract-lease-holder".into());
-    memory
+    memory_writes
         .add_entity(NewEntity::new(
             bot.clone(),
             "Contract Lease Holder",
@@ -397,7 +433,7 @@ async fn a_renewal_leaves_the_version_rows_of_the_role_as_they_were() {
         .written()
         .expect("not blocked");
     let role = EntityId("role:contract-lease-stamp".into());
-    memory
+    memory_writes
         .add_entity(NewEntity {
             parent: Some(bot.clone()),
             ..NewEntity::new(role.clone(), "lease-stamp", "contract-fixture")
@@ -407,7 +443,7 @@ async fn a_renewal_leaves_the_version_rows_of_the_role_as_they_were() {
         .written()
         .expect("not blocked");
     let now = jiff::Timestamp::now();
-    let claim = memory
+    let claim = memory_writes
         .capture(NewFact {
             fields: fields_at("delta", now - jiff::SignedDuration::from_mins(10)),
             derived: fields_at("delta", now).into_keys().collect(),
@@ -425,7 +461,7 @@ async fn a_renewal_leaves_the_version_rows_of_the_role_as_they_were() {
     };
     let before = versions().await;
 
-    let renewed = memory
+    let renewed = memory_writes
         .update_fact(
             &claim.address(),
             RoleWrite::Renew {
@@ -461,8 +497,14 @@ async fn the_heartbeat_home_keeps_a_renewal_in_place_without_a_version_row() {
     let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone())
         .await
         .into_folded();
+    let memory_writer = memory.writer();
+    let memory_writes = jojobot_domain::log::claims::Writes::over_log(
+        memory_writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(memory_writer.serial());
     let role = EntityId("role:contract-lease-stamp".into());
-    memory
+    memory_writes
         .add_entity(NewEntity::new(
             role.clone(),
             "lease-stamp",
