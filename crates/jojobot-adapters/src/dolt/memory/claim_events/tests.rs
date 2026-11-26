@@ -2,7 +2,7 @@
 //! the seam holds answers what the store answers for the claim it touched.
 
 use jiff::civil::date;
-use jojobot_domain::log::{ObjectId, Position};
+use jojobot_domain::log::Position;
 use jojobot_domain::memory::{EntityId, FactPatch, Memory, NewEntity, NewFact, Provenance};
 use jojobot_domain::request::{self, Request, RequestId, Scope};
 
@@ -89,7 +89,7 @@ async fn world_on_rows(name: &str) -> (Scratch, Dolt, DoltMemory, Writer, sqlx::
 
 #[derive(Clone)]
 struct Store {
-    folded: std::sync::Arc<crate::fold::Folded>,
+    _folded: std::sync::Arc<crate::fold::Folded>,
     writes: jojobot_domain::log::claims::Writes,
     reads: jojobot_domain::log::claims::Reads,
 }
@@ -108,7 +108,7 @@ async fn store_world(name: &str) -> (Scratch, Dolt, Store, Writer, sqlx::MySqlPo
         .serialised_by(writer.serial())
         .with_lease_home(home),
         reads: folded.reads(),
-        folded,
+        _folded: folded,
     };
     (scratch, server, store, writer, pool)
 }
@@ -129,23 +129,27 @@ async fn as_request<T: Send + 'static>(
 /// there, so the seats it held are free to a capture decided over the State.
 #[tokio::test]
 async fn a_label_changed_by_a_rewrite_is_changed_in_the_state() {
-    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-label").await;
+    let (_scratch, mut server, memory, writer, _pool) = store_world("claim-events-label").await;
     let homer = EntityId("person:homer".into());
 
     let made = {
         let (memory, homer) = (memory.clone(), homer.clone());
-        as_request(&writer, "alpha", async move {
-            let mut fact = NewFact::about(homer, "keep every reply short", date(2026, 9, 1));
-            fact.fields = [("starred".to_string(), "true".to_string())].into();
-            memory
-                .writes
-                .capture(fact)
-                .await
-                .expect("capture")
-                .written()
-                .expect("not blocked")
-                .address()
-        })
+        as_request(
+            &writer,
+            "alpha",
+            Box::pin(async move {
+                let mut fact = NewFact::about(homer, "keep every reply short", date(2026, 9, 1));
+                fact.fields = [("starred".to_string(), "true".to_string())].into();
+                memory
+                    .writes
+                    .capture(fact)
+                    .await
+                    .expect("capture")
+                    .written()
+                    .expect("not blocked")
+                    .address()
+            }),
+        )
         .await
     };
     // The thing was filed by the log, so the State names its object.
@@ -161,22 +165,26 @@ async fn a_label_changed_by_a_rewrite_is_changed_in_the_state() {
     assert_eq!(seats(&seam), 1, "the captured claim is starred");
     {
         let (memory, made) = (memory.clone(), made.clone());
-        as_request(&writer, "beta", async move {
-            memory
-                .writes
-                .update_fact(
-                    &made,
-                    FactPatch {
-                        fields: [("starred".to_string(), "false".to_string())].into(),
-                        ..Default::default()
-                    },
-                    &EntityId("bot:sigma".into()),
-                )
-                .await
-                .expect("the claim is rewritten")
-                .written()
-                .expect("not blocked");
-        })
+        as_request(
+            &writer,
+            "beta",
+            Box::pin(async move {
+                memory
+                    .writes
+                    .update_fact(
+                        &made,
+                        FactPatch {
+                            fields: [("starred".to_string(), "false".to_string())].into(),
+                            ..Default::default()
+                        },
+                        &EntityId("bot:sigma".into()),
+                    )
+                    .await
+                    .expect("the claim is rewritten")
+                    .written()
+                    .expect("not blocked");
+            }),
+        )
         .await;
     }
     assert_eq!(seats(&seam), 0, "the rewritten claim is no longer starred");
@@ -194,39 +202,47 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
 
     let made = {
         let (memory, homer) = (memory.clone(), homer.clone());
-        as_request(&writer, "alpha", async move {
-            let mut fact = NewFact::about(homer, "eats donuts", date(2026, 9, 1));
-            fact.provenance = Provenance::Inference;
-            memory
-                .writes
-                .capture(fact)
-                .await
-                .expect("capture")
-                .written()
-                .expect("not blocked")
-                .address()
-        })
+        as_request(
+            &writer,
+            "alpha",
+            Box::pin(async move {
+                let mut fact = NewFact::about(homer, "eats donuts", date(2026, 9, 1));
+                fact.provenance = Provenance::Inference;
+                memory
+                    .writes
+                    .capture(fact)
+                    .await
+                    .expect("capture")
+                    .written()
+                    .expect("not blocked")
+                    .address()
+            }),
+        )
         .await
     };
     {
         let (memory, made) = (memory.clone(), made.clone());
-        as_request(&writer, "beta", async move {
-            memory
-                .writes
-                .update_fact(
-                    &made,
-                    FactPatch {
-                        content: Some("eats donuts daily".into()),
-                        provenance: Some(Provenance::Inference),
-                        ..Default::default()
-                    },
-                    &EntityId("bot:sigma".into()),
-                )
-                .await
-                .expect("the claim is rewritten")
-                .written()
-                .expect("not blocked");
-        })
+        as_request(
+            &writer,
+            "beta",
+            Box::pin(async move {
+                memory
+                    .writes
+                    .update_fact(
+                        &made,
+                        FactPatch {
+                            content: Some("eats donuts daily".into()),
+                            provenance: Some(Provenance::Inference),
+                            ..Default::default()
+                        },
+                        &EntityId("bot:sigma".into()),
+                    )
+                    .await
+                    .expect("the claim is rewritten")
+                    .written()
+                    .expect("not blocked");
+            }),
+        )
         .await;
     }
 
@@ -260,52 +276,60 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
 /// an age and a backing.
 #[tokio::test]
 async fn the_keys_a_claim_sets_are_held_by_the_state() {
-    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-keys").await;
+    let (_scratch, mut server, memory, writer, _pool) = store_world("claim-events-keys").await;
     let homer = EntityId("person:homer".into());
 
     let made = {
         let (memory, homer) = (memory.clone(), homer.clone());
-        as_request(&writer, "alpha", async move {
-            let mut fact = NewFact::about(homer, "eats donuts", date(2026, 9, 1));
-            fact.provenance = Provenance::Inference;
-            fact.fields = [("mood", "happy"), ("hair", "none")]
-                .iter()
-                .map(|(key, value)| (key.to_string(), value.to_string()))
-                .collect();
-            fact.sets = fact.fields.keys().cloned().collect();
-            memory
-                .writes
-                .capture(fact)
-                .await
-                .expect("capture")
-                .written()
-                .expect("not blocked")
-                .address()
-        })
+        as_request(
+            &writer,
+            "alpha",
+            Box::pin(async move {
+                let mut fact = NewFact::about(homer, "eats donuts", date(2026, 9, 1));
+                fact.provenance = Provenance::Inference;
+                fact.fields = [("mood", "happy"), ("hair", "none")]
+                    .iter()
+                    .map(|(key, value)| (key.to_string(), value.to_string()))
+                    .collect();
+                fact.sets = fact.fields.keys().cloned().collect();
+                memory
+                    .writes
+                    .capture(fact)
+                    .await
+                    .expect("capture")
+                    .written()
+                    .expect("not blocked")
+                    .address()
+            }),
+        )
         .await
     };
     {
         let (memory, made) = (memory.clone(), made.clone());
-        as_request(&writer, "beta", async move {
-            memory
-                .writes
-                .update_fact(
-                    &made,
-                    FactPatch {
-                        fields: [("mood".to_string(), "grumpy".to_string())]
-                            .into_iter()
-                            .collect(),
-                        sets: ["mood".to_string()].into_iter().collect(),
-                        provenance: Some(Provenance::Inference),
-                        ..Default::default()
-                    },
-                    &EntityId("bot:sigma".into()),
-                )
-                .await
-                .expect("the claim is rewritten")
-                .written()
-                .expect("not blocked");
-        })
+        as_request(
+            &writer,
+            "beta",
+            Box::pin(async move {
+                memory
+                    .writes
+                    .update_fact(
+                        &made,
+                        FactPatch {
+                            fields: [("mood".to_string(), "grumpy".to_string())]
+                                .into_iter()
+                                .collect(),
+                            sets: ["mood".to_string()].into_iter().collect(),
+                            provenance: Some(Provenance::Inference),
+                            ..Default::default()
+                        },
+                        &EntityId("bot:sigma".into()),
+                    )
+                    .await
+                    .expect("the claim is rewritten")
+                    .written()
+                    .expect("not blocked");
+            }),
+        )
         .await;
     }
 
@@ -340,7 +364,7 @@ async fn the_keys_a_claim_sets_are_held_by_the_state() {
 async fn agrees(
     memory: &Store,
     writer: &Writer,
-    pool: &sqlx::MySqlPool,
+    _pool: &sqlx::MySqlPool,
     thing: &EntityId,
 ) -> std::collections::BTreeMap<String, String> {
     // The thing was filed by the log, so the State names its object.
@@ -395,7 +419,7 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state() {
     let said =
         |about: EntityId, what: &'static str, kept: &'static [(&'static str, &'static str)]| {
             let memory = memory.clone();
-            async move {
+            Box::pin(async move {
                 let mut fact = NewFact::about(about, what, date(2026, 9, 1));
                 fact.provenance = Provenance::Inference;
                 fact.fields = kept
@@ -411,7 +435,7 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state() {
                     .written()
                     .expect("not blocked")
                     .address()
-            }
+            })
         };
     let _happy = as_request(
         &writer,
@@ -437,20 +461,24 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state() {
     .await;
     {
         let (memory, marge, homer) = (memory.clone(), marge.clone(), homer.clone());
-        as_request(&writer, "delta", async move {
-            memory
-                .writes
-                .merge(
-                    &marge,
-                    &homer,
-                    Some("filed twice"),
-                    date(2026, 9, 3),
-                    &EntityId("bot:sigma".into()),
-                    Some("run-a"),
-                )
-                .await
-                .expect("the fold lands");
-        })
+        as_request(
+            &writer,
+            "delta",
+            Box::pin(async move {
+                memory
+                    .writes
+                    .merge(
+                        &marge,
+                        &homer,
+                        Some("filed twice"),
+                        date(2026, 9, 3),
+                        &EntityId("bot:sigma".into()),
+                        Some("run-a"),
+                    )
+                    .await
+                    .expect("the fold lands");
+            }),
+        )
         .await;
     }
     // The merge names the bot that made it as its actor.
@@ -500,7 +528,7 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state() {
         .expect("the merge mapped the claim");
     let rewrite = |at: jojobot_domain::memory::FactAddress, mood: &'static str| {
         let memory = memory.clone();
-        async move {
+        Box::pin(async move {
             memory
                 .writes
                 .update_fact(
@@ -517,7 +545,7 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state() {
                 .expect("the claim is rewritten")
                 .written()
                 .expect("not blocked");
-        }
+        })
     };
     as_request(&writer, "epsilon", rewrite(grumpy.clone(), "restless")).await;
     as_request(
@@ -557,36 +585,44 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
 
     let source = {
         let (memory, marge) = (memory.clone(), marge.clone());
-        as_request(&writer, "alpha", async move {
-            let mut fact = NewFact::about(marge, "keeps the house", date(2026, 9, 1));
-            fact.provenance = Provenance::Inference;
-            memory
-                .writes
-                .capture(fact)
-                .await
-                .expect("capture")
-                .written()
-                .expect("not blocked")
-                .address()
-        })
+        as_request(
+            &writer,
+            "alpha",
+            Box::pin(async move {
+                let mut fact = NewFact::about(marge, "keeps the house", date(2026, 9, 1));
+                fact.provenance = Provenance::Inference;
+                memory
+                    .writes
+                    .capture(fact)
+                    .await
+                    .expect("capture")
+                    .written()
+                    .expect("not blocked")
+                    .address()
+            }),
+        )
         .await
     };
     {
         let (memory, marge, homer) = (memory.clone(), marge.clone(), homer.clone());
-        as_request(&writer, "beta", async move {
-            memory
-                .writes
-                .merge(
-                    &marge,
-                    &homer,
-                    Some("filed twice"),
-                    date(2026, 9, 3),
-                    &EntityId("bot:sigma".into()),
-                    Some("run-a"),
-                )
-                .await
-                .expect("the fold lands");
-        })
+        as_request(
+            &writer,
+            "beta",
+            Box::pin(async move {
+                memory
+                    .writes
+                    .merge(
+                        &marge,
+                        &homer,
+                        Some("filed twice"),
+                        date(2026, 9, 3),
+                        &EntityId("bot:sigma".into()),
+                        Some("run-a"),
+                    )
+                    .await
+                    .expect("the fold lands");
+            }),
+        )
         .await;
     }
     // The claim now wears an id on Homer; a new claim cites it by that id.
@@ -603,40 +639,48 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
     let served = jojobot_domain::memory::FactAddress::new(homer.clone(), served);
     let citing = {
         let (memory, homer, served) = (memory.clone(), homer.clone(), served.clone());
-        as_request(&writer, "gamma", async move {
-            let mut fact = NewFact::about(homer, "is reminded of the house", date(2026, 9, 4));
-            fact.provenance = Provenance::Inference;
-            fact.derived_from = Some(served);
-            memory
-                .writes
-                .capture(fact)
-                .await
-                .expect("capture")
-                .written()
-                .expect("not blocked")
-                .address()
-        })
+        as_request(
+            &writer,
+            "gamma",
+            Box::pin(async move {
+                let mut fact = NewFact::about(homer, "is reminded of the house", date(2026, 9, 4));
+                fact.provenance = Provenance::Inference;
+                fact.derived_from = Some(served);
+                memory
+                    .writes
+                    .capture(fact)
+                    .await
+                    .expect("capture")
+                    .written()
+                    .expect("not blocked")
+                    .address()
+            }),
+        )
         .await
     };
     {
         let (memory, citing, served) = (memory.clone(), citing.clone(), served.clone());
-        as_request(&writer, "delta", async move {
-            memory
-                .writes
-                .update_fact(
-                    &citing,
-                    FactPatch {
-                        stands_for: Some(vec![served]),
-                        provenance: Some(Provenance::Inference),
-                        ..Default::default()
-                    },
-                    &EntityId("bot:sigma".into()),
-                )
-                .await
-                .expect("the mark is set")
-                .written()
-                .expect("not blocked");
-        })
+        as_request(
+            &writer,
+            "delta",
+            Box::pin(async move {
+                memory
+                    .writes
+                    .update_fact(
+                        &citing,
+                        FactPatch {
+                            stands_for: Some(vec![served]),
+                            provenance: Some(Provenance::Inference),
+                            ..Default::default()
+                        },
+                        &EntityId("bot:sigma".into()),
+                    )
+                    .await
+                    .expect("the mark is set")
+                    .written()
+                    .expect("not blocked");
+            }),
+        )
         .await;
     }
 
@@ -966,7 +1010,7 @@ async fn a_clear_is_held_by_the_state() {
 
     let said = |what: &'static str, mood: &'static str| {
         let (memory, homer) = (memory.clone(), homer.clone());
-        async move {
+        Box::pin(async move {
             let mut fact = NewFact::about(homer, what, date(2026, 9, 1));
             fact.provenance = Provenance::Inference;
             fact.fields = [("mood".to_string(), mood.to_string())].into();
@@ -979,11 +1023,11 @@ async fn a_clear_is_held_by_the_state() {
                 .written()
                 .expect("not blocked")
                 .address()
-        }
+        })
     };
     let clear = |at: jojobot_domain::memory::FactAddress| {
         let memory = memory.clone();
-        async move {
+        Box::pin(async move {
             memory
                 .writes
                 .update_fact(
@@ -999,7 +1043,7 @@ async fn a_clear_is_held_by_the_state() {
                 .expect("the clear lands")
                 .written()
                 .expect("not blocked");
-        }
+        })
     };
     let older = as_request(&writer, "alpha", said("felt content", "content")).await;
     let newer = as_request(&writer, "beta", said("felt queasy", "queasy")).await;
@@ -1030,20 +1074,24 @@ async fn a_retraction_is_held_by_the_state() {
 
     let made = {
         let (memory, homer) = (memory.clone(), homer.clone());
-        as_request(&writer, "alpha", async move {
-            let mut fact = NewFact::about(homer, "felt giddy", date(2026, 9, 1));
-            fact.provenance = Provenance::Inference;
-            fact.fields = [("mood".to_string(), "giddy".to_string())].into();
-            fact.sets = fact.fields.keys().cloned().collect();
-            memory
-                .writes
-                .capture(fact)
-                .await
-                .expect("capture")
-                .written()
-                .expect("not blocked")
-                .address()
-        })
+        as_request(
+            &writer,
+            "alpha",
+            Box::pin(async move {
+                let mut fact = NewFact::about(homer, "felt giddy", date(2026, 9, 1));
+                fact.provenance = Provenance::Inference;
+                fact.fields = [("mood".to_string(), "giddy".to_string())].into();
+                fact.sets = fact.fields.keys().cloned().collect();
+                memory
+                    .writes
+                    .capture(fact)
+                    .await
+                    .expect("capture")
+                    .written()
+                    .expect("not blocked")
+                    .address()
+            }),
+        )
         .await
     };
     let held = agrees(&memory, &writer, &pool, &homer).await;
@@ -1051,19 +1099,23 @@ async fn a_retraction_is_held_by_the_state() {
 
     {
         let memory = memory.clone();
-        as_request(&writer, "beta", async move {
-            memory
-                .writes
-                .retract(
-                    &made,
-                    Some("a mistake"),
-                    date(2026, 9, 5),
-                    &EntityId("bot:sigma".into()),
-                    None,
-                )
-                .await
-                .expect("the claim is retracted");
-        })
+        as_request(
+            &writer,
+            "beta",
+            Box::pin(async move {
+                memory
+                    .writes
+                    .retract(
+                        &made,
+                        Some("a mistake"),
+                        date(2026, 9, 5),
+                        &EntityId("bot:sigma".into()),
+                        None,
+                    )
+                    .await
+                    .expect("the claim is retracted");
+            }),
+        )
         .await;
     }
     let held = agrees(&memory, &writer, &pool, &homer).await;
@@ -1086,51 +1138,63 @@ async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
 
     let made = {
         let (memory, homer, sigma) = (memory.clone(), homer.clone(), sigma.clone());
-        as_request(&writer, "alpha", async move {
-            let mut fact = NewFact::about(homer, "felt giddy", date(2026, 9, 1));
-            fact.provenance = Provenance::Inference;
-            fact.written_by_bot = Some(sigma);
-            memory
-                .writes
-                .capture(fact)
-                .await
-                .expect("capture")
-                .written()
-                .expect("not blocked")
-                .address()
-        })
+        as_request(
+            &writer,
+            "alpha",
+            Box::pin(async move {
+                let mut fact = NewFact::about(homer, "felt giddy", date(2026, 9, 1));
+                fact.provenance = Provenance::Inference;
+                fact.written_by_bot = Some(sigma);
+                memory
+                    .writes
+                    .capture(fact)
+                    .await
+                    .expect("capture")
+                    .written()
+                    .expect("not blocked")
+                    .address()
+            }),
+        )
         .await
     };
     {
         let (memory, made, sigma) = (memory.clone(), made.clone(), sigma.clone());
-        as_request(&writer, "beta", async move {
-            memory
-                .writes
-                .update_fact(
-                    &made,
-                    FactPatch {
-                        content: Some("felt giddy all day".into()),
-                        provenance: Some(Provenance::Inference),
-                        ..Default::default()
-                    },
-                    &sigma,
-                )
-                .await
-                .expect("the claim is rewritten")
-                .written()
-                .expect("not blocked");
-        })
+        as_request(
+            &writer,
+            "beta",
+            Box::pin(async move {
+                memory
+                    .writes
+                    .update_fact(
+                        &made,
+                        FactPatch {
+                            content: Some("felt giddy all day".into()),
+                            provenance: Some(Provenance::Inference),
+                            ..Default::default()
+                        },
+                        &sigma,
+                    )
+                    .await
+                    .expect("the claim is rewritten")
+                    .written()
+                    .expect("not blocked");
+            }),
+        )
         .await;
     }
     {
         let (memory, made, sigma) = (memory.clone(), made.clone(), sigma.clone());
-        as_request(&writer, "gamma", async move {
-            memory
-                .writes
-                .retract(&made, Some("a mistake"), date(2026, 9, 5), &sigma, None)
-                .await
-                .expect("the claim is retracted");
-        })
+        as_request(
+            &writer,
+            "gamma",
+            Box::pin(async move {
+                memory
+                    .writes
+                    .retract(&made, Some("a mistake"), date(2026, 9, 5), &sigma, None)
+                    .await
+                    .expect("the claim is retracted");
+            }),
+        )
         .await;
     }
 
@@ -1204,37 +1268,45 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
         ("beta", marge.clone(), "keeps the house"),
     ] {
         let (memory, sigma) = (memory.clone(), sigma.clone());
-        as_request(&writer, id, async move {
-            let mut fact = NewFact::about(about, what, date(2026, 9, 1));
-            fact.provenance = Provenance::Inference;
-            fact.written_by_bot = Some(sigma);
-            memory
-                .writes
-                .capture(fact)
-                .await
-                .expect("capture")
-                .written()
-                .expect("not blocked");
-        })
+        as_request(
+            &writer,
+            id,
+            Box::pin(async move {
+                let mut fact = NewFact::about(about, what, date(2026, 9, 1));
+                fact.provenance = Provenance::Inference;
+                fact.written_by_bot = Some(sigma);
+                memory
+                    .writes
+                    .capture(fact)
+                    .await
+                    .expect("capture")
+                    .written()
+                    .expect("not blocked");
+            }),
+        )
         .await;
     }
     {
         let (memory, homer, marge, sigma) =
             (memory.clone(), homer.clone(), marge.clone(), sigma.clone());
-        as_request(&writer, "gamma", async move {
-            memory
-                .writes
-                .merge(
-                    &marge,
-                    &homer,
-                    Some("filed twice"),
-                    date(2026, 9, 3),
-                    &sigma,
-                    None,
-                )
-                .await
-                .expect("the fold lands");
-        })
+        as_request(
+            &writer,
+            "gamma",
+            Box::pin(async move {
+                memory
+                    .writes
+                    .merge(
+                        &marge,
+                        &homer,
+                        Some("filed twice"),
+                        date(2026, 9, 3),
+                        &sigma,
+                        None,
+                    )
+                    .await
+                    .expect("the fold lands");
+            }),
+        )
         .await;
     }
 
