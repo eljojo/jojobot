@@ -380,7 +380,8 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
         first.has_native_connection(),
         "the first writer took the fence"
     );
-    drop((indexed, mail_index, nudge, mail));
+    // The handle over the first writer's port holds that writer too, so it goes with the rest.
+    drop((indexed, mail_index, nudge, mail, writes));
     drop(first);
 
     let second = crate::writer::Writer::default();

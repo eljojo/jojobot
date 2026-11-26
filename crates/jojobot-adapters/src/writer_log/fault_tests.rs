@@ -888,6 +888,7 @@ async fn a_write_whose_commit_was_lost_over_the_real_store_spends_its_id_once() 
     };
     let before = batches(&setup).await;
     // The writer that made the setup lets the log go: a second one holds it from here.
+    drop(dolt);
     drop(setup);
 
     let plan = Arc::new(Plan::default());
