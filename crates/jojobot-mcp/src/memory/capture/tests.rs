@@ -4333,31 +4333,6 @@ fn two_connections() -> (Jojobot, Jojobot, crate::harness::Served) {
     )
 }
 
-/// [`two_connections`], over a store whose next claim write can be held before
-/// it reaches the store.
-fn two_connections_holding_a_write(
-    write_pause: Option<Arc<ListingPause>>,
-) -> (Jojobot, Jojobot, Arc<InMemoryMemory>) {
-    let memory = Arc::new(InMemoryMemory::seeded());
-    let store: Arc<dyn Memory> = Arc::new(YieldsLikeAStore {
-        inner: memory.clone(),
-        pause: None,
-        write_pause,
-    });
-    let registry = seeded_registry();
-    let on = || {
-        Jojobot::new(
-            crate::MemoryPorts::over(store.clone()),
-            Arc::new(SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            registry.clone(),
-        )
-    };
-    (on(), on(), memory)
-}
-
 /// One item added to the list `work:tau` waits on, by this connection.
 async fn adding_to_depends_on(who: &Jojobot, item: &str) -> serde_json::Value {
     capture_ok(
@@ -4501,8 +4476,9 @@ async fn two_items_added_through_update_fact_at_the_same_moment_both_survive() {
 }
 
 /// The order key of every entry the list holds, as the store keeps them.
-async fn order_keys_of(memory: &InMemoryMemory, list: &str) -> Vec<String> {
+async fn order_keys_of(memory: &crate::harness::Served, list: &str) -> Vec<String> {
     memory
+        .reads
         .recall(&EntityId::person(list))
         .await
         .expect("the list reads")
@@ -4520,7 +4496,11 @@ async fn order_keys_of(memory: &InMemoryMemory, list: &str) -> Vec<String> {
 #[tokio::test]
 async fn a_capture_and_a_merge_into_one_list_at_the_same_moment_give_every_entry_its_own_key() {
     let pause = Arc::new(ListingPause::default());
-    let (a, b, memory) = two_connections_holding_a_write(Some(pause.clone()));
+    let memory = crate::harness::Served::plain()
+        .over(crate::harness::HoldsTheNextCommit::wrapping(pause.clone()));
+    let registry = seeded_registry();
+    let a = crate::harness::handler_on_registry(&memory, registry.clone());
+    let b = crate::harness::handler_on_registry(&memory, registry);
     a_list(&a, "packing").await;
     a_list(&a, "errands").await;
     capture_ok(&a, capture_args("list:packing", "tent")).await;

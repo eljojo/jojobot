@@ -537,6 +537,67 @@ impl jojobot_domain::log::claims::WritePort for YieldsAround {
     }
 }
 
+/// **A port that holds the next commit on a gate the case keeps**, after the verb has decided
+/// and before the commit lands: the log-world twin of a store call held between a read and the
+/// write built on it. It yields like [`YieldsAround`], so a second verb can run meanwhile.
+pub(crate) struct HoldsTheNextCommit {
+    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+    gate: Arc<crate::memory::testing::ListingPause>,
+}
+
+impl HoldsTheNextCommit {
+    pub(crate) fn wrapping(
+        gate: Arc<crate::memory::testing::ListingPause>,
+    ) -> impl FnOnce(
+        Arc<dyn jojobot_domain::log::claims::WritePort>,
+    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        move |inner| {
+            Arc::new(HoldsTheNextCommit {
+                inner: YieldsAround::wrapping()(inner),
+                gate,
+            })
+        }
+    }
+}
+
+impl jojobot_domain::log::claims::ClaimsLender for HoldsTheNextCommit {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.inner.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::WritePort for HoldsTheNextCommit {
+    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+        self.inner.settle().await
+    }
+
+    fn needs_the_writer(&self) -> bool {
+        self.inner.needs_the_writer()
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+        self.gate.hold().await;
+        self.inner.submit(receipt, ledger, claims, at).await
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<
+        Option<(String, jojobot_domain::app::AppReceipt)>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        self.inner.app_attempt(key)
+    }
+}
+
 /// **A port that stops taking writes partway through a run of them**: the commits before
 /// `fails_from` (counting from 1) land and every one from it on fails with a store error,
 /// while every read and every settle answers. It is the log-world twin of a store that

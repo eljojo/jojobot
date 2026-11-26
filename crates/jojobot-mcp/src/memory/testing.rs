@@ -847,22 +847,6 @@ pub(crate) use down_memory::DownMemory;
 pub(crate) mod must_refusing;
 pub(crate) use must_refusing::MustRefusing;
 
-/// **A store that gives up the thread where a real store does**: after a read
-/// has answered, and either side of a write. An in-memory double answers at once,
-/// so two callers on one thread never interleave and a race between a read and
-/// the write built on it cannot happen. This one lets them: the second caller
-/// reads before the first has written.
-pub(crate) struct YieldsLikeAStore {
-    pub(crate) inner: Arc<InMemoryMemory>,
-    /// A listing of the entities that stops once, after it has answered, until
-    /// a case lets it go. `None` for a store that never stops.
-    pub(crate) pause: Option<Arc<ListingPause>>,
-    /// A claim write that stops once, before it reaches the store, until a case
-    /// lets it go. The caller has read, and minted whatever it will store from
-    /// that read, when it waits here. `None` for a store that never stops.
-    pub(crate) write_pause: Option<Arc<ListingPause>>,
-}
-
 /// **One listing of the entities that is held after it has read**, so a case can
 /// land a write between that read and whatever the caller does with its answer.
 /// Armed, it stops the next listing exactly once.
@@ -884,55 +868,18 @@ impl ListingPause {
         self.reached.notified().await;
     }
 
+    /// **Hold here, if armed, until the case lets go**: the armed pause stops this caller
+    /// once, says it has been reached, and waits for [`ListingPause::release`].
+    pub(crate) async fn hold(&self) {
+        if self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.reached.notify_one();
+            self.release.notified().await;
+        }
+    }
+
     /// Let the held listing answer.
     pub(crate) fn release(&self) {
         self.release.notify_one();
-    }
-}
-
-/// Hand the thread to every other task that is ready, a few times over.
-async fn yield_like_a_store() {
-    for _ in 0..4 {
-        tokio::task::yield_now().await;
-    }
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
-impl Memory for YieldsLikeAStore {
-    async fn former_handles(
-        &self,
-    ) -> Result<Vec<jojobot_domain::memory::FormerHandle>, MemoryError> {
-        let read = self.inner.former_handles().await;
-        yield_like_a_store().await;
-        read
-    }
-    async fn list_entities(&self, kind: Option<EntityKind>) -> Result<Vec<Entity>, MemoryError> {
-        let read = self.inner.list_entities(kind).await;
-        if let Some(pause) = &self.pause
-            && pause.armed.swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            pause.reached.notify_one();
-            pause.release.notified().await;
-        }
-        yield_like_a_store().await;
-        read
-    }
-    async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-        yield_like_a_store().await;
-        if let Some(pause) = &self.write_pause
-            && pause.armed.swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            pause.reached.notify_one();
-            pause.release.notified().await;
-        }
-        let written = self.inner.capture(fact).await;
-        yield_like_a_store().await;
-        written
-    }
-    async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        let read = self.inner.recall(subject).await;
-        yield_like_a_store().await;
-        read
     }
 }
 
