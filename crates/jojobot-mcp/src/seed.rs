@@ -474,24 +474,25 @@ mod tests {
 
     /// The reads a seed makes, over the State the store lends.
     /// The handle a seed writes through, over the port the case holds.
-    fn writes_for(memory: &Arc<dyn Memory>) -> Writes {
-        Writes::over(memory.clone())
+    fn writes_for(memory: &crate::harness::Served) -> Writes {
+        memory.writes.clone()
     }
 
-    fn reads_for(memory: &Arc<dyn Memory>) -> Reads {
-        jojobot_domain::memory::testing::reads_of(memory.as_ref())
+    fn reads_for(memory: &crate::harness::Served) -> Reads {
+        memory.reads.clone()
     }
 
-    fn ports() -> (Arc<dyn Memory>, Arc<dyn Mailboxes>) {
+    fn ports() -> (crate::harness::Served, Arc<dyn Mailboxes>) {
         (
-            Arc::new(InMemoryMemory::booted()),
+            crate::harness::Served::bare(),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
         )
     }
 
     /// One type out of the store, by name.
-    async fn stored(memory: &Arc<dyn Memory>, name: &str) -> DeclaredType {
+    async fn stored(memory: &crate::harness::Served, name: &str) -> DeclaredType {
         memory
+            .reads
             .declared_types()
             .await
             .expect("the roster reads")
@@ -566,6 +567,7 @@ mod tests {
         // entitlement above, which this same seed did declare.
         assert!(
             memory
+                .reads
                 .declared_types()
                 .await
                 .expect("the roster reads")
@@ -646,6 +648,7 @@ mod tests {
         let (memory, _) = ports();
         // What an older build shipped: the same name, three keys short.
         memory
+            .writes
             .declare_type(
                 DeclaredType::shipped(
                     "entitlement",
@@ -682,6 +685,7 @@ mod tests {
         );
 
         let bots = memory
+            .reads
             .list_entities(Some(EntityKind::BOT))
             .await
             .expect("list ok");
@@ -754,6 +758,7 @@ mod tests {
         let (memory, mailboxes) = ports();
         let neighbour = EntityId("topic:rules-springfield".into());
         memory
+            .writes
             .add_entity(NewEntity::new(neighbour.clone(), "Defrag", "test"))
             .await
             .expect("add ok")
@@ -767,6 +772,7 @@ mod tests {
         assert!(
             matches!(
                 memory
+                    .writes
                     .add_entity(NewEntity::new(shipped.clone(), "Defrag", "jojobot"))
                     .await
                     .expect("a blocked create is a result, not a failure"),
@@ -791,6 +797,7 @@ mod tests {
             "{seeded:?}"
         );
         let bots = memory
+            .reads
             .list_entities(Some(EntityKind::BOT))
             .await
             .expect("list ok");
@@ -800,7 +807,7 @@ mod tests {
             boxes.iter().any(|b| b.name.0 == shipped.slug()),
             "the bot has its box: {boxes:?}"
         );
-        let facts = memory.recall(&shipped).await.expect("recall ok");
+        let facts = memory.reads.recall(&shipped).await.expect("recall ok");
         assert!(
             facts.iter().any(|f| f
                 .fields
@@ -839,8 +846,8 @@ mod tests {
             .expect("an empty store blocks nothing");
 
         let seeded = ensure_shipped_identities(
-            &writes_for(&memory),
-            &reads_for(&memory),
+            &Writes::over(memory.clone()),
+            &jojobot_domain::memory::testing::reads_of(memory.as_ref()),
             &mailboxes,
             &Clock::default(),
         )
@@ -905,6 +912,7 @@ mod tests {
         let (memory, mailboxes) = ports();
         let shipped = EntityId(DEFRAG_BOT.into());
         memory
+            .writes
             .add_entity(NewEntity::new(shipped.clone(), "Defrag", "jojobot"))
             .await
             .expect("add ok")
@@ -968,6 +976,7 @@ mod tests {
             (survivor.clone(), "Gamma"),
         ] {
             memory
+                .writes
                 .add_entity(NewEntity::new(id, name, "test"))
                 .await
                 .expect("add ok")
@@ -975,6 +984,7 @@ mod tests {
                 .expect("an empty store blocks nothing");
         }
         memory
+            .writes
             .merge(
                 &EntityId(DEFAULT_BOT.into()),
                 &survivor,
@@ -1029,6 +1039,7 @@ mod tests {
         // a rule. Both must survive.
         let id = default_bot();
         memory
+            .writes
             .capture(jojobot_domain::memory::NewFact::about(
                 id.clone(),
                 "answers in one line unless asked otherwise",
@@ -1044,7 +1055,7 @@ mod tests {
         );
 
         // Paired: the identity is still there AND its facts are untouched.
-        let facts = memory.recall(&id).await.expect("recall ok");
+        let facts = memory.reads.recall(&id).await.expect("recall ok");
         assert_eq!(
             facts.len(),
             1,
@@ -1053,6 +1064,7 @@ mod tests {
         assert!(facts[0].content.contains("answers in one line"));
         assert_eq!(
             memory
+                .reads
                 .list_entities(Some(EntityKind::BOT))
                 .await
                 .expect("list ok")
@@ -1073,12 +1085,18 @@ mod tests {
 
         let id = EntityId(INSTANCE_RECORD.to_string());
         let held = memory
+            .reads
             .list_entities(Some(EntityKind::TOPIC))
             .await
             .expect("list ok");
         assert_eq!(held.iter().filter(|t| t.id == id).count(), 1, "{held:?}");
         assert!(
-            memory.fields(&id).await.expect("fields read").is_empty(),
+            memory
+                .reads
+                .fields(&id)
+                .await
+                .expect("fields read")
+                .is_empty(),
             "the record holds no key until somebody writes one"
         );
     }
@@ -1091,6 +1109,7 @@ mod tests {
         let (memory, _) = ports();
         let id = EntityId(INSTANCE_RECORD.to_string());
         memory
+            .writes
             .add_entity(NewEntity::new(id.clone(), "Our instance", "user-named"))
             .await
             .expect("add ok")
@@ -1103,8 +1122,8 @@ mod tests {
         );
         fact.fields.insert("timezone".into(), "Etc/GMT+12".into());
         fact.sets.insert("timezone".into());
-        memory.capture(fact).await.expect("capture ok");
-        let before = memory.fields(&id).await.expect("fields read");
+        memory.writes.capture(fact).await.expect("capture ok");
+        let before = memory.reads.fields(&id).await.expect("fields read");
         assert_eq!(
             before.get("timezone").map(String::as_str),
             Some("Etc/GMT+12")
@@ -1116,11 +1135,12 @@ mod tests {
             "a seed recognises the record rather than remaking it"
         );
         assert_eq!(
-            memory.fields(&id).await.expect("fields read"),
+            memory.reads.fields(&id).await.expect("fields read"),
             before,
             "what was written on the record survived the seed"
         );
         let topics = memory
+            .reads
             .list_entities(Some(EntityKind::TOPIC))
             .await
             .expect("list ok");
@@ -1135,6 +1155,7 @@ mod tests {
     async fn a_neighbouring_topic_that_refuses_the_record_is_named() {
         let (memory, _) = ports();
         memory
+            .writes
             .add_entity(NewEntity::new(
                 EntityId("topic:instance-2".into()),
                 "Instance two",
@@ -1153,6 +1174,7 @@ mod tests {
         assert!(why.contains("topic:instance-2"), "{why}");
         assert_eq!(
             memory
+                .reads
                 .list_entities(Some(EntityKind::TOPIC))
                 .await
                 .expect("list ok")
@@ -1178,6 +1200,7 @@ mod tests {
             jojobot_domain::memory::types::ValueType::Text,
         );
         memory
+            .writes
             .declare_type(
                 DeclaredType::new("pledge", vec![field.clone()]).with_must("witness"),
                 None,
@@ -1185,6 +1208,7 @@ mod tests {
             .await
             .expect("the store keeps it");
         memory
+            .writes
             .declare_type(DeclaredType::new("memo", vec![field]), None)
             .await
             .expect("declared");
@@ -1205,7 +1229,10 @@ mod tests {
     async fn a_seed_over_reads_that_cannot_answer_is_unreachable_and_writes_nothing() {
         let (memory, mailboxes) = ports();
         let closed = Reads::new(
-            memory.claims_lender().expect("the fake lends a State"),
+            memory
+                .reads
+                .claims_lender()
+                .expect("the world lends a State"),
             Arc::new(|| Err(MemoryError::Store("the rail is uncertain".into()))),
         );
 
@@ -1230,6 +1257,7 @@ mod tests {
         for kind in [EntityKind::BOT, EntityKind::TOPIC] {
             assert!(
                 memory
+                    .reads
                     .list_entities(Some(kind))
                     .await
                     .expect("list ok")
