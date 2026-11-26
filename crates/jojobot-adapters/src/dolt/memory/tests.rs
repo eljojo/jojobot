@@ -274,12 +274,14 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
     migrate::run(&pool).await.expect("the schema");
 
     let first = EntityId::person("person:contract-badge-collision-holder");
-    let taken = crate::testing::legacy::seed_entity_rows(
-        &pool,
-        NewEntity::new(first.clone(), "First", "contract-fixture"),
-    )
+    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        memory.writer().write_port(), jojobot_domain::clock::Clock::Real,
+    ).serialised_by(memory.writer().serial());
+    let taken = writes.add_entity(NewEntity::new(first.clone(), "First", "contract-fixture"))
     .await
     .expect("the first row is seeded")
+    .written().expect("the first entity is admitted")
     .badge
     .expect("the first entity was badged");
 
@@ -297,9 +299,7 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
         })
     };
 
-    let colliding_store =
-        std::sync::Arc::new(DoltMemory::open_drawing(pool.clone(), rigged).journaled());
-    let colliding = crate::testing::legacy::writer_over_store(&pool, colliding_store.clone()).await;
+    let colliding = writes.drawing(rigged);
     let second = EntityId::person("person:contract-badge-collision-retried");
     colliding
         .add_entity(NewEntity::new(second.clone(), "Second", "contract-fixture"))
@@ -313,12 +313,10 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
         "the draw must be asked again after each collision, not just once"
     );
 
-    let mut tx = pool.begin().await.expect("a transaction");
-    let known = colliding_store
-        .known(&mut tx)
+    let known = memory.reads()
+        .list_entities(None)
         .await
         .expect("the known rows read");
-    tx.commit().await.expect("the read commits");
     let landed = known
         .iter()
         .find(|e| e.id == second)
@@ -342,12 +340,14 @@ async fn a_badge_draw_that_never_frees_gives_up_rather_than_duplicating() {
     migrate::run(&pool).await.expect("the schema");
 
     let first = EntityId::person("person:contract-badge-collision-blocker");
-    let taken = crate::testing::legacy::seed_entity_rows(
-        &pool,
-        NewEntity::new(first.clone(), "First", "contract-fixture"),
-    )
+    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        memory.writer().write_port(), jojobot_domain::clock::Clock::Real,
+    ).serialised_by(memory.writer().serial());
+    let taken = writes.add_entity(NewEntity::new(first.clone(), "First", "contract-fixture"))
     .await
     .expect("the first row is seeded")
+    .written().expect("the first entity is admitted")
     .badge
     .expect("the first entity was badged");
 
@@ -361,11 +361,7 @@ async fn a_badge_draw_that_never_frees_gives_up_rather_than_duplicating() {
         })
     };
 
-    let stuck = crate::testing::legacy::writer_over_store(
-        &pool,
-        std::sync::Arc::new(DoltMemory::open_drawing(pool.clone(), never_frees).journaled()),
-    )
-    .await;
+    let stuck = writes.drawing(never_frees);
     let second = EntityId::person("person:contract-badge-collision-stuck");
     let result = stuck
         .add_entity(NewEntity::new(second.clone(), "Second", "contract-fixture"))
