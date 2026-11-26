@@ -7,8 +7,13 @@ use jojobot_domain::memory::{EntityId, MemoryError};
 #[tokio::test]
 async fn a_fold_reads_a_kind_its_store_declares_and_refuses_one_it_does_not() {
     let harness = LogHarness::boot(&Provisions::default(), &[]).await;
-    harness.writes.declare_kind("sloth", Origin::Declared, Vec::new())
-        .await.expect("the store declares its kind");
+    let declarations = harness.read_claims(|state| {
+        jojobot_domain::log::claims::import::reconcile_kinds(
+            state, jojobot_domain::memory::kinds::SHIPPED,
+            &[("sloth".to_string(), Origin::Declared)],
+        )
+    });
+    harness.submit_events(declarations).await;
     let admitted = harness.reads
         .referring_to(&EntityId("sloth:slow".to_string())).await;
     assert!(admitted.is_ok(),
