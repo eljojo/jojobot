@@ -929,12 +929,14 @@ impl Story {
         let addr = listener.local_addr().unwrap();
         let world_for_restart = world.clone();
         let requests = match &world {
-            World::Fake(store) => ledger_of(store),
-            World::Log(_) => InMemoryRequests::new(),
+            World::Fake(store) => Some(ledger_of(store)),
+            World::Log(_) => None,
         };
-        mail_store.attach_requests(requests.clone());
-        runs.attach_requests(requests.clone());
-        let mail_ledger = requests.clone();
+        if let Some(requests) = &requests {
+            mail_store.attach_requests(requests.clone());
+            runs.attach_requests(requests.clone());
+        }
+        let mail_ledger = requests.clone().unwrap_or_else(InMemoryRequests::new);
         // **What the story's memory is**: the log's stack, opened and not yet started, or
         // the fake wrapped by the assembly `main.rs` used to call. **The kinds are declared
         // on the bare fake before the image is filled, as `open_provisioned` does for the
@@ -1063,6 +1065,15 @@ impl Story {
             jojobot_adapters::nudge::NudgeOnPost::subscribe(&writer, boxes.clone(), runner)
         });
         let faults = Arc::new(commit_faults::CommitFaults::default());
+        let log_requests = stack.as_ref().map(|stack| {
+            stack
+                .harness
+                .requests_over(faults.over(stack.harness.port()))
+        });
+        if let Some(requests) = &log_requests {
+            mail_store.attach_requests(requests.clone());
+            runs.attach_requests(requests.clone());
+        }
         let (reads, writes, search, ledger): (_, _, _, Arc<dyn jojobot_domain::request::Requests>) =
             match &stack {
                 Some(stack) => (
@@ -1081,9 +1092,14 @@ impl Story {
                         }
                     },
                     search,
-                    stack.harness.requests(),
+                    log_requests.expect("the log stack has its ledger"),
                 ),
-                None => (seed_reads.clone(), seed_writes.clone(), search, requests),
+                None => (
+                    seed_reads.clone(),
+                    seed_writes.clone(),
+                    search,
+                    requests.expect("the fake has its ledger"),
+                ),
             };
         let state = AppState {
             apps,

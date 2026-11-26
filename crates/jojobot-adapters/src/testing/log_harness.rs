@@ -366,11 +366,18 @@ impl LogHarness {
     /// **The ledger of spent request ids over this harness's State**, the port a handler
     /// is built with (`with_requests`) so a call sent again under an id finds the parts and
     /// the spent id the log holds. The write verbs spend ids into the same State.
-    pub fn requests(&self) -> Arc<dyn jojobot_domain::request::Requests> {
+    pub fn requests(&self) -> Arc<SeamRequests> {
+        self.requests_over(self.port())
+    }
+
+    /// The same ledger, with spends passing through the case's faulting port.
+    pub fn requests_over(&self, port: Arc<dyn WritePort>) -> Arc<SeamRequests> {
         Arc::new(SeamRequests {
             seam: self.seam.clone(),
             writer: self.writer.clone(),
             clock: self.clock,
+            port,
+            refusal: std::sync::Mutex::new(None),
         })
     }
 }
@@ -379,10 +386,43 @@ impl LogHarness {
 /// (`dolt::requests`): a lookup and the parts of an id are answered from the State, and a
 /// receipt or a finish is one batch of ledger events appended through the writer. Nothing
 /// goes to a store but the log under the seam.
-struct SeamRequests {
+pub struct SeamRequests {
     seam: Arc<Seam>,
     writer: Writer,
     clock: Clock,
+    port: Arc<dyn WritePort>,
+    refusal: std::sync::Mutex<Option<String>>,
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::request::testing::SpendRequests for SeamRequests {
+    async fn spend(
+        &self,
+        reservation: jojobot_domain::request::Reservation,
+        landed: String,
+    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+        let (port, at) = (self.port.clone(), self.clock.now());
+        let result = self
+            .writer
+            .run(async move {
+                if let Err(error) = port.settle().await {
+                    reservation.failed();
+                    return Err(error);
+                }
+                port.submit(Some((reservation, landed)), Vec::new(), Vec::new(), at)
+                    .await
+            })
+            .await;
+        *self.refusal.lock().expect("the refusal lock") = match &result {
+            Err(jojobot_domain::memory::MemoryError::Refused(words)) => Some(words.clone()),
+            _ => None,
+        };
+        result
+    }
+
+    fn take_refusal(&self) -> Option<String> {
+        self.refusal.lock().expect("the refusal lock").take()
+    }
 }
 
 fn ledger_failed(e: crate::ledger_log::LedgerError) -> jojobot_domain::request::RequestError {
