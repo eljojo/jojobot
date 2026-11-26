@@ -8,40 +8,31 @@
 //!
 //! The first writer here is the one the claims import used and a test kept alive.
 
-use std::sync::Arc;
-
 use jiff::Timestamp;
 use jojobot_adapters::claims_import::{ClaimsImportError, import_claims_once};
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::{Dolt, migrate};
-use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 
-/// A journaled stack over the store: the fold over a store that writes through the
-/// log. The build supplies nothing here, so the layer over the fold has nothing to lay
-/// on and is left out.
-fn stack(pool: &sqlx::MySqlPool) -> Folded {
-    Folded::new(Arc::new(
-        DoltMemory::open(pool.clone())
-            .journaled()
-            .knowing(Provisions::default()),
-    ))
+/// A writer whose ledgers are opened by the write, so a held lock returns through
+/// the same error path as a normal served write.
+fn stack(_pool: &sqlx::MySqlPool) -> Writer {
+    Writer::default()
 }
 
-async fn add(folded: &Folded, pool: &sqlx::MySqlPool, handle: &str) -> Result<(), MemoryError> {
-    let writer = folded.writer();
+async fn add(writer: &Writer, pool: &sqlx::MySqlPool, handle: &str) -> Result<(), MemoryError> {
     writer
         .open_ledgers(pool)
         .await
         .map_err(|error| MemoryError::Store(error.to_string()))?;
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        writer.write_port(),
+    let writes = jojobot_adapters::follower::served_writes(
+        writer,
         jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.serial());
+        &DoltMemory::open(pool.clone()).journaled(),
+    );
     jojobot_domain::log::claims::job::within(
         jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::Operator),
         writes.add_entity(NewEntity::new(
