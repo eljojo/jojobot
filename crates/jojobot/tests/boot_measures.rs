@@ -1357,7 +1357,9 @@ async fn compare_grown_claims(scaled: bool) {
     );
     assert_eq!(facts.iter().any(|fact| fact.id.0.ends_with("x1")), scaled);
     facts.sort_by_key(|fact| !fact.id.0.ends_with("x1"));
-    let seam_writer = Writer::default();
+    // The fold already owns the log lock; inspect it through that same writer.
+    let seam_writer = folded.writer();
+    seam_writer.drain().await;
     let log = WriterLog::open(pool.clone(), seam_writer.clone())
         .await
         .expect("the restored log opens");
