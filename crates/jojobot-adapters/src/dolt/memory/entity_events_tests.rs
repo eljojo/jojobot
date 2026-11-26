@@ -477,12 +477,13 @@ async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
     .await
     .expect("legacy entity rows");
 
-    let memory = world.memory.clone();
+    let reads = the_fold_over(&world).await.reads();
+    let memory = reads.clone();
     let inside = world
         .job(async move { memory.list_entities(None).await })
         .await;
     assert!(inside.is_ok(), "the State's kinds read the row: {inside:?}");
-    let outside = world.memory.list_entities(None).await;
+    let outside = reads.list_entities(None).await;
     assert!(
         outside.is_ok(),
         "a shipped kind reads outside a job too: {outside:?}"
@@ -562,7 +563,7 @@ fn reads_ok<T: std::fmt::Debug>(read: &str, answer: Result<T, MemoryError>) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stored_row_of_an_archived_kind_still_reads() {
     let mut world = a_world_with_an_archived_kind("entity-events-row-archived-kind").await;
-    let memory = world.memory.clone();
+    let memory = the_fold_over(&world).await.reads();
     let read = world
         .job(async move { memory.list_entities(None).await })
         .await;
