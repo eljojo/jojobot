@@ -13,6 +13,28 @@ use super::*;
 use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::{Guarded, guard};
 
+#[derive(Clone)]
+struct Store {
+    folded: std::sync::Arc<crate::fold::Folded>,
+    writes: jojobot_domain::log::claims::Writes,
+    reads: jojobot_domain::log::claims::Reads,
+}
+
+impl Store {
+    fn of(folded: std::sync::Arc<crate::fold::Folded>) -> Self {
+        Self::at(folded, jojobot_domain::clock::Clock::Real)
+    }
+
+    fn at(folded: std::sync::Arc<crate::fold::Folded>, clock: jojobot_domain::clock::Clock) -> Self {
+        Self {
+            writes: jojobot_domain::log::claims::Writes::over_log(folded.writer().write_port(), clock)
+                .serialised_by(folded.writer().serial()),
+            reads: folded.reads(),
+            folded,
+        }
+    }
+}
+
 /// A database of this case's own on the shared store, with the kinds seeded.
 async fn a_store_of_its_own(tag: &str) -> sqlx::MySqlPool {
     let pool = shared_database(&format!("currenthandle{tag}"))
@@ -114,7 +136,7 @@ async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
     let pool = a_store_of_its_own("control").await;
     let begun = crate::testing::TestStore::open(&pool).await;
     let dolt = (*begun.store).clone();
-    let writer = begun.into_folded();
+    let writer = Store::of(begun.into_folded());
 
     // Entities of one family share words, and the guard asks to be told apart.
     for n in 0..51 {
@@ -124,11 +146,11 @@ async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
             format!("Corpus member {n}"),
             "contract-fixture",
         );
-        match writer.add_entity(new.clone()).await.expect("add_entity ok") {
+        match writer.writes.add_entity(new.clone()).await.expect("add_entity ok") {
             Guarded::Blocked {
                 attempted,
                 candidates,
-            } => writer
+            } => writer.writes
                 .add_entity(NewEntity {
                     override_token: Some(guard::override_token(&attempted, &candidates)),
                     override_reason: Some("a fixture of the same family".into()),
@@ -165,7 +187,7 @@ async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
 
     let was = EntityId::person("person:contract-current-handle-was");
     let now = EntityId::person("person:contract-current-handle-now");
-    writer
+    writer.writes
         .add_entity(NewEntity::new(
             was.clone(),
             "Current Handle Rename Subject",
@@ -175,7 +197,7 @@ async fn current_handle_compares_a_nontrivial_corpus_and_follows_a_rename() {
         .expect("add_entity ok")
         .written()
         .expect("the guard waves it through");
-    writer
+    writer.writes
         .rename_entity(
             &was,
             &now,
