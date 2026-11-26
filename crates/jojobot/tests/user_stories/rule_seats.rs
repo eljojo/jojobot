@@ -6,7 +6,6 @@
 //! itself — a ceiling holds only if raising it costs something other than
 //! asking.
 
-use jojobot_domain::memory::{EntityId, Guarded, NewFact};
 use serde_json::json;
 
 use super::dsl::Story;
@@ -22,23 +21,17 @@ async fn starred_beneath(
     bot: &str,
     rules: &[(String, serde_json::Value)],
 ) -> Vec<String> {
-    let memory = story.writes();
     let mut addresses = Vec::new();
     for (content, fields) in rules {
-        let mut rule = NewFact::about(
-            EntityId(bot.into()),
-            content.clone(),
-            jiff::civil::date(2026, 10, 20),
-        );
-        rule.fields.insert("starred".into(), "true".into());
+        let mut written: Vec<(String, String)> = vec![("starred".into(), "true".into())];
         for (key, value) in fields.as_object().into_iter().flatten() {
-            rule.fields
-                .insert(key.clone(), value.as_str().unwrap_or_default().to_string());
+            written.push((key.clone(), value.as_str().unwrap_or_default().to_string()));
         }
-        let Ok(Guarded::Written(rule)) = memory.capture(rule).await else {
-            panic!("a starred rule lands beneath the server");
-        };
-        addresses.push(rule.address().to_string());
+        let keys: Vec<(&str, &str)> = written
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        addresses.push(story.claim_past_the_guard(bot, content, &keys).await);
     }
     story.the_store_changed_underneath().await;
     addresses
@@ -50,7 +43,7 @@ fn plain_rules(contents: impl IntoIterator<Item = String>) -> Vec<(String, serde
 
 #[tokio::test]
 async fn a_bot_whose_floor_is_eight_rules_boots_with_eight_once_somebody_else_says_so() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
 
     s.add("bot:gamma", "Gamma").await;
     s.add("bot:delta", "Delta").await;
@@ -148,7 +141,7 @@ async fn a_bot_whose_floor_is_eight_rules_boots_with_eight_once_somebody_else_sa
 /// the ceiling is refused, naming the key that lowers it.
 #[tokio::test]
 async fn a_floor_the_boot_cannot_carry_is_refused_when_it_is_written() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:epsilon", "Epsilon").await;
 
     // Five seats' worth of rules, each two thousand characters: the floor
@@ -320,7 +313,7 @@ async fn a_floor_the_boot_cannot_carry_is_refused_when_it_is_written() {
 /// naming the overage, and the same edit shrinking the floor lands.
 #[tokio::test]
 async fn an_edit_to_a_bot_that_would_take_its_boot_over_the_ceiling_is_refused() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:epsilon", "Epsilon").await;
     // Eight starred rules at the default five seats: the floor fits, so every
     // one of these lands.
@@ -697,7 +690,7 @@ async fn rule(
 /// rule is never listed, and a listed rule is fetched exactly, by its address.
 #[tokio::test]
 async fn a_boot_lists_each_unseated_rule_and_a_session_fetches_one_by_its_address() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:omega", "Omega").await;
 
     // Eight starred rules and the default five seats: the three oldest are not
@@ -1221,7 +1214,7 @@ async fn a_bot_made_then_starred_is_held_to_the_ceiling() {
 /// it, and the sources of the summary come back when they are asked for.
 #[tokio::test]
 async fn a_refusal_at_the_floor_names_the_summary_that_keeps_its_sources_and_following_it_lands() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:epsilon", "Epsilon").await;
 
     // Eight rules of two thousand characters each, all starred: the floor fits.
@@ -1774,7 +1767,7 @@ async fn a_star_into_full_seats_is_refused_until_the_writer_unstars_one() {
 /// until the bot is back within its seats; unstarring lands.
 #[tokio::test]
 async fn a_bot_over_its_seats_boots_with_the_newest_and_takes_no_star_until_it_fits() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:sigma", "Sigma").await;
     s.call(
         "capture",
@@ -1782,17 +1775,13 @@ async fn a_bot_over_its_seats_boots_with_the_newest_and_takes_no_star_until_it_f
                "provenance": "testimony", "sets": {"rule_seats": "2"}}),
     )
     .await;
-    let memory = story.writes();
-    let sigma = EntityId("bot:sigma".into());
-    let today = jiff::civil::date(2026, 10, 20);
     let mut starred = Vec::new();
     for content in ["sigma rule one", "sigma rule two", "sigma rule three"] {
-        let mut rule = NewFact::about(sigma.clone(), content.to_string(), today);
-        rule.fields.insert("starred".into(), "true".into());
-        let Ok(Guarded::Written(rule)) = memory.capture(rule).await else {
-            panic!("a starred rule lands beneath the server");
-        };
-        starred.push(rule.address().to_string());
+        starred.push(
+            story
+                .claim_past_the_guard("bot:sigma", content, &[("starred", "true")])
+                .await,
+        );
     }
     story.the_store_changed_underneath().await;
     let [oldest, middle, newest] = [&starred[0], &starred[1], &starred[2]];
@@ -1839,7 +1828,7 @@ async fn a_bot_over_its_seats_boots_with_the_newest_and_takes_no_star_until_it_f
 /// show two addresses.
 #[tokio::test]
 async fn a_bot_five_rules_over_two_seats_can_follow_the_refusal_with_only_the_rules_it_names() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:sigma", "Sigma").await;
     s.call(
         "capture",
@@ -1847,9 +1836,6 @@ async fn a_bot_five_rules_over_two_seats_can_follow_the_refusal_with_only_the_ru
                "provenance": "testimony", "sets": {"rule_seats": "2"}}),
     )
     .await;
-    let memory = story.writes();
-    let sigma = EntityId("bot:sigma".into());
-    let today = jiff::civil::date(2026, 10, 20);
     for content in [
         "sigma rule one",
         "sigma rule two",
@@ -1857,11 +1843,9 @@ async fn a_bot_five_rules_over_two_seats_can_follow_the_refusal_with_only_the_ru
         "sigma rule four",
         "sigma rule five",
     ] {
-        let mut rule = NewFact::about(sigma.clone(), content.to_string(), today);
-        rule.fields.insert("starred".into(), "true".into());
-        let Ok(Guarded::Written(_)) = memory.capture(rule).await else {
-            panic!("a starred rule lands beneath the server");
-        };
+        story
+            .claim_past_the_guard("bot:sigma", content, &[("starred", "true")])
+            .await;
     }
     story.the_store_changed_underneath().await;
 

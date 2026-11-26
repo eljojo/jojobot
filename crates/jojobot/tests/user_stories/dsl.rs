@@ -62,6 +62,11 @@ pub struct Story {
     pub(super) memory_fold: Option<Arc<jojobot_adapters::fold::Folded>>,
     /// **The commit faults a story arms** on the writes the server serves over the log.
     faults: Arc<commit_faults::CommitFaults>,
+    /// **The ledger the mail and the run stores spend request ids into**, whose commits a story
+    /// fails for the parts those stores write (a box, a delivery, a focus).
+    ledger: Arc<InMemoryRequests>,
+    /// **The log stack the server serves from**, for what a story stages past the verbs.
+    stack: Option<Arc<crate::support::log_stack::LogStack>>,
     /// **The one writer of this story's server**, which subscribers read the State's
     /// changes from.
     pub(super) writer: jojobot_adapters::writer::Writer,
@@ -633,9 +638,7 @@ impl Story {
     pub fn requests(&self) -> Arc<InMemoryRequests> {
         match &self.world {
             World::Fake(store) => ledger_of(store),
-            // TEMPORARY(9.3.5) `q-935-memory-whole`: the commit-fault switches of the fake
-            // ledger have no counterpart over the log until its faults are written.
-            World::Log(_) => panic!("a story over the log has no fake ledger to fail"),
+            World::Log(_) => self.ledger.clone(),
         }
     }
 
@@ -644,7 +647,10 @@ impl Story {
     /// before it stands.
     pub fn fails_the_next_commit_of(&self, part: &str) {
         match &self.world {
-            World::Log(_) => self.faults.fail_the_next_commit_of(part),
+            World::Log(_) => {
+                self.faults.fail_the_next_commit_of(part);
+                self.ledger.fail_the_next_commit_of(part);
+            }
             World::Fake(_) => self.requests().fail_the_next_commit_of(part),
         }
     }
@@ -652,7 +658,10 @@ impl Story {
     /// A failed whole-call commit leaves every row in its transaction unchanged.
     pub fn fails_the_next_whole_commit(&self) {
         match &self.world {
-            World::Log(_) => self.faults.fail_the_next_whole_commit(),
+            World::Log(_) => {
+                self.faults.fail_the_next_whole_commit();
+                self.ledger.fail_the_next_whole_commit();
+            }
             World::Fake(_) => self.requests().fail_the_next_whole_commit(),
         }
     }
@@ -660,7 +669,10 @@ impl Story {
     /// A constraint refuses the whole-call commit on every attempt.
     pub fn refuses_whole_commits(&self, words: &str) {
         match &self.world {
-            World::Log(_) => self.faults.refuse_whole_commits(words),
+            World::Log(_) => {
+                self.faults.refuse_whole_commits(words);
+                self.ledger.refuse_whole_commits(words);
+            }
             World::Fake(_) => self.requests().refuse_whole_commits(words),
         }
     }
@@ -670,7 +682,10 @@ impl Story {
     /// one that is down. The same call sent again is refused the same way.
     pub fn refuses_every_commit_of(&self, part: &str, words: &str) {
         match &self.world {
-            World::Log(_) => self.faults.refuse_every_commit_of(part, words),
+            World::Log(_) => {
+                self.faults.refuse_every_commit_of(part, words);
+                self.ledger.refuse_every_commit_of(part, words);
+            }
             World::Fake(_) => self.requests().refuse_every_commit_of(part, words),
         }
     }
@@ -919,6 +934,7 @@ impl Story {
         };
         mail_store.attach_requests(requests.clone());
         runs.attach_requests(requests.clone());
+        let mail_ledger = requests.clone();
         // **What the story's memory is**: the log's stack, opened and not yet started, or
         // the fake wrapped by the assembly `main.rs` used to call. **The kinds are declared
         // on the bare fake before the image is filled, as `open_provisioned` does for the
@@ -1118,6 +1134,8 @@ impl Story {
             runs_image,
             memory_fold: folded,
             faults,
+            ledger: mail_ledger,
+            stack: stack.map(Arc::new),
             reads,
             writes,
             writer,

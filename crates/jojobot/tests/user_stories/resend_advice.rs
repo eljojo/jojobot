@@ -34,7 +34,7 @@ fn change_naming_the_rule(sent: &Answer) {
 
 #[tokio::test]
 async fn a_charter_whose_change_record_was_refused_is_told_to_change_and_not_to_resend() {
-    let (story, gamma) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
     gamma.add("bot:delta", "Delta").await;
     let delta = story.as_bot("bot:delta").await;
     let args = json!({
@@ -59,7 +59,7 @@ async fn a_charter_whose_change_record_was_refused_is_told_to_change_and_not_to_
 
 #[tokio::test]
 async fn a_restore_whose_history_claim_was_refused_is_told_to_change() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("person:milhouse", "Milhouse").await;
     s.call(
         "archive_entity",
@@ -84,7 +84,7 @@ async fn a_restore_whose_history_claim_was_refused_is_told_to_change() {
 /// cannot carry.
 #[tokio::test]
 async fn a_restore_whose_claim_was_refused_leaves_the_entity_archived() {
-    let (_story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
     s.add("person:milhouse", "Milhouse").await;
     s.call(
         "archive_entity",
@@ -103,7 +103,7 @@ async fn a_restore_whose_claim_was_refused_leaves_the_entity_archived() {
 
 #[tokio::test]
 async fn a_rename_whose_box_was_refused_is_told_to_change() {
-    let (story, gamma) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
     gamma.add("bot:delta", "Delta").await;
     let args = json!({ "handle": "bot:delta", "to": "bot:epsilon", "request_id": "rename-9" });
 
@@ -115,7 +115,7 @@ async fn a_rename_whose_box_was_refused_is_told_to_change() {
 
 #[tokio::test]
 async fn a_rename_whose_reason_was_refused_is_told_to_change() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("org:moes-tavern", "Moes Tavern").await;
     s.add("place:moes", "Moe's").await;
     s.add("place:gorge-spot", "The back room").await;
@@ -144,7 +144,7 @@ async fn a_rename_whose_reason_was_refused_is_told_to_change() {
 /// at its old handle. The reason is the handle of nothing, which a field cannot hold.
 #[tokio::test]
 async fn a_rename_whose_reason_claim_was_refused_leaves_the_thing_at_its_old_handle() {
-    let (_story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
     s.add("org:moes-tavern", "Moes Tavern").await;
     s.add("place:moes", "Moe's").await;
     s.add("place:gorge-spot", "The back room").await;
@@ -165,6 +165,9 @@ async fn a_rename_whose_reason_claim_was_refused_leaves_the_thing_at_its_old_han
 
 #[tokio::test]
 async fn a_post_whose_delivery_was_refused_is_told_to_change() {
+    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
+    // ledger of their own over the log, so a refusal of this part cannot reach the request
+    // layer there. The story stays on the fake until they move behind the log.
     let (story, gamma) = Story::begin_over_the_fake_with_session("bot:gamma").await;
     gamma.add("bot:delta", "Delta").await;
     let delta = story.as_bot("bot:delta").await;
@@ -184,7 +187,7 @@ async fn a_post_whose_delivery_was_refused_is_told_to_change() {
 
 #[tokio::test]
 async fn a_capture_whose_due_moment_could_not_come_off_is_told_to_change() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("thing:standing-desk", "Standing desk").await;
     s.call(
         "capture",
@@ -213,7 +216,7 @@ const MANUAL: &str = "# Fryer manual\n\nRead this before the first shift.\n\n## 
 /// A rule refusing a document group says change on every attempt and writes no section.
 #[tokio::test]
 async fn sealed_batch_story_a_refused_document_group_is_change_and_keeps_the_page_empty() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("document:homer", "Fryer manual").await;
     let args = json!({"document": "document:homer", "markdown": MANUAL, "request_id": "put-9"});
     story.refuses_whole_commits(RULE);
@@ -233,6 +236,9 @@ async fn sealed_batch_story_a_refused_document_group_is_change_and_keeps_the_pag
 
 #[tokio::test]
 async fn a_beat_whose_focus_was_refused_is_told_to_change() {
+    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
+    // ledger of their own over the log, so a refusal of this part cannot reach the request
+    // layer there. The story stays on the fake until they move behind the log.
     let (story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
     s.journal("opened the run").await;
     let handle = format!("session:{}", s.run());
@@ -249,6 +255,9 @@ async fn a_beat_whose_focus_was_refused_is_told_to_change() {
 
 #[tokio::test]
 async fn a_beat_whose_working_on_was_refused_is_told_to_change() {
+    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
+    // ledger of their own over the log, so a refusal of this part cannot reach the request
+    // layer there. The story stays on the fake until they move behind the log.
     let (story, otto) = Story::begin_over_the_fake_with_session("bot:otto").await;
     otto.add("work:sigma", "Sigma").await;
     let args = json!({
@@ -267,7 +276,7 @@ fn paragraph() -> String {
 
 #[tokio::test]
 async fn a_section_move_whose_first_piece_was_refused_is_told_to_change() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("document:homer", "Fryer manual").await;
     let mut text = String::from("# A\n\nalpha.\n\n# B\n\n");
     for _ in 0..60 {

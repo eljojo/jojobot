@@ -31,7 +31,7 @@ async fn row_versions(s: &super::dsl::Session, handle: &str) -> i64 {
 
 #[tokio::test]
 async fn a_charter_whose_change_record_failed_is_finished_by_sending_it_again() {
-    let (story, gamma) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
     gamma.add("bot:delta", "Delta").await;
     let delta = story.as_bot("bot:delta").await;
     let args = json!({ "bot": "bot:gamma", "prose": CHARTER, "request_id": "charter-1" });
@@ -83,7 +83,7 @@ async fn a_charter_whose_change_record_failed_is_finished_by_sending_it_again() 
 
 #[tokio::test]
 async fn a_restart_between_the_two_calls_still_finishes_the_write() {
-    let (story, gamma) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
     gamma.add("bot:delta", "Delta").await;
     let delta = story.as_bot("bot:delta").await;
     let args = json!({ "bot": "bot:gamma", "prose": CHARTER, "request_id": "charter-2" });
@@ -106,7 +106,7 @@ async fn a_restart_between_the_two_calls_still_finishes_the_write() {
 
 #[tokio::test]
 async fn an_id_sent_with_other_arguments_before_the_write_finished_is_turned_back() {
-    let (story, gamma) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
     gamma.add("bot:delta", "Delta").await;
     let delta = story.as_bot("bot:delta").await;
 
@@ -138,7 +138,7 @@ async fn an_id_sent_with_other_arguments_before_the_write_finished_is_turned_bac
 
 #[tokio::test]
 async fn a_restore_whose_commit_failed_shows_neither_half_and_is_finished_by_sending_it_again() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("person:milhouse", "Milhouse").await;
     s.call(
         "archive_entity",
@@ -207,7 +207,7 @@ async fn a_restore_whose_commit_failed_shows_neither_half_and_is_finished_by_sen
 
 #[tokio::test]
 async fn a_rename_whose_box_repoint_failed_is_finished_by_sending_it_again() {
-    let (story, gamma) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
     gamma.add("bot:delta", "Delta").await;
     gamma
         .post("delta", "for the new name", "mail that has to follow")
@@ -250,7 +250,7 @@ async fn a_rename_whose_box_repoint_failed_is_finished_by_sending_it_again() {
 
 #[tokio::test]
 async fn a_numbered_rename_whose_box_repoint_failed_is_finished_by_sending_it_again() {
-    let story = Story::begin_over_the_fake("bot:gamma").await;
+    let story = Story::begin("bot:gamma").await;
     let gamma = story.session().await.asking_whole();
     gamma
         .call(
@@ -315,7 +315,7 @@ async fn a_numbered_rename_whose_box_repoint_failed_is_finished_by_sending_it_ag
 
 #[tokio::test]
 async fn a_rename_whose_commit_failed_shows_neither_half_and_is_finished_by_sending_it_again() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("org:moes-tavern", "Moes Tavern").await;
     s.add("place:moes", "Moe's").await;
     s.add("place:gorge-spot", "The back room").await;
@@ -366,7 +366,7 @@ async fn has_a_box(story: &Story, name: &str) -> bool {
 
 #[tokio::test]
 async fn a_bot_whose_box_failed_to_open_is_finished_by_sending_it_again() {
-    let (story, gamma) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
     let args = json!({
         "kind": "bot", "handle": "delta", "name": "Delta", "source": "user-named",
         "request_id": "bot-1",
@@ -404,6 +404,9 @@ async fn a_bot_whose_box_failed_to_open_is_finished_by_sending_it_again() {
 
 #[tokio::test]
 async fn a_post_whose_delivery_failed_is_finished_by_sending_it_again_with_the_same_mail() {
+    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
+    // ledger of their own over the log, so this story cannot meet the request layer there.
+    // It stays on the fake until they move behind the log.
     let (story, gamma) = Story::begin_over_the_fake_with_session("bot:gamma").await;
     gamma.add("bot:delta", "Delta").await;
     let delta = story.as_bot("bot:delta").await;
@@ -453,6 +456,9 @@ async fn a_post_whose_delivery_failed_is_finished_by_sending_it_again_with_the_s
 
 #[tokio::test]
 async fn a_first_post_to_the_operator_whose_box_failed_to_open_is_sent_again_and_opens_it_once() {
+    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
+    // ledger of their own over the log, so this story cannot meet the request layer there.
+    // It stays on the fake until they move behind the log.
     let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
     s.names_lisa_the_operator().await;
     let args = json!({
@@ -480,7 +486,7 @@ async fn a_first_post_to_the_operator_whose_box_failed_to_open_is_sent_again_and
 
 #[tokio::test]
 async fn a_capture_that_ends_what_is_owed_is_finished_by_sending_it_again() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("thing:standing-desk", "Standing desk").await;
     s.call(
         "capture",
@@ -542,7 +548,7 @@ async fn a_capture_that_ends_what_is_owed_is_finished_by_sending_it_again() {
 
 #[tokio::test]
 async fn a_capture_that_ends_what_is_owed_and_landed_whole_is_a_repeat_when_sent_again() {
-    let (_story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
     s.add("thing:standing-desk", "Standing desk").await;
     s.call(
         "capture",
@@ -583,7 +589,7 @@ const MANUAL: &str = "# Fryer manual\n\nRead this before the first shift.\n\n## 
 /// A failed document commit leaves no section. Retrying its id writes the whole file once.
 #[tokio::test]
 async fn sealed_batch_story_a_failed_document_group_retries_all_sections_once() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("document:homer", "Fryer manual").await;
     let args = json!({"document": "document:homer", "markdown": MANUAL, "request_id": "put-1"});
     story.fails_the_next_whole_commit();
@@ -624,7 +630,7 @@ async fn sealed_batch_story_a_failed_document_group_retries_all_sections_once() 
 /// A failed group after an anchor changes no neighbour; retry preserves the requested order.
 #[tokio::test]
 async fn sealed_batch_story_a_failed_put_after_an_anchor_keeps_neighbors_until_retry() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("document:homer", "Fryer manual").await;
     let original = "# Intro\n\nHello.\n\n# Outro\n\nBye.\n";
     s.call(
@@ -671,7 +677,7 @@ fn paragraph() -> String {
 /// A failed long-section group writes no pieces. Retry links every chunk to its heading.
 #[tokio::test]
 async fn sealed_batch_story_a_failed_long_section_retries_with_every_chunk_linked() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("document:homer", "Fryer manual").await;
     let mut text = String::from("# Big\n\n");
     for _ in 0..60 {
@@ -738,7 +744,7 @@ async fn sealed_batch_story_a_failed_long_section_retries_with_every_chunk_linke
 
 #[tokio::test]
 async fn a_section_moved_with_its_cut_pieces_is_finished_in_the_places_the_first_call_chose() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("document:homer", "Fryer manual").await;
     let mut text = String::from("# A\n\nalpha.\n\n# B\n\n");
     for _ in 0..60 {
@@ -820,7 +826,7 @@ async fn a_section_moved_with_its_cut_pieces_is_finished_in_the_places_the_first
 
 #[tokio::test]
 async fn a_section_moved_whole_under_an_id_is_a_repeat_when_sent_again() {
-    let (_story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("document:homer", "Fryer manual").await;
     s.call(
         "put_document",
@@ -866,6 +872,9 @@ async fn a_section_moved_whole_under_an_id_is_a_repeat_when_sent_again() {
 
 #[tokio::test]
 async fn a_beat_whose_focus_failed_is_finished_by_sending_it_again_and_the_entry_lands_once() {
+    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
+    // ledger of their own over the log, so this story cannot meet the request layer there.
+    // It stays on the fake until they move behind the log.
     let (story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
     s.journal("opened the run").await;
     let handle = format!("session:{}", s.run());
@@ -903,6 +912,9 @@ async fn a_beat_whose_focus_failed_is_finished_by_sending_it_again_and_the_entry
 
 #[tokio::test]
 async fn a_beat_whose_working_on_failed_is_finished_by_sending_it_again() {
+    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
+    // ledger of their own over the log, so this story cannot meet the request layer there.
+    // It stays on the fake until they move behind the log.
     let (story, otto) = Story::begin_over_the_fake_with_session("bot:otto").await;
     otto.add("work:sigma", "Sigma").await;
     let reader = story.as_bot("bot:assistant").await;
@@ -933,6 +945,9 @@ async fn a_beat_whose_working_on_failed_is_finished_by_sending_it_again() {
 
 #[tokio::test]
 async fn a_compaction_report_whose_total_failed_is_sent_again_and_marks_the_run_once() {
+    // TEMPORARY(9.3.5) `q-935-memory-whole`: the mail and run stores spend request ids into a
+    // ledger of their own over the log, so this story cannot meet the request layer there.
+    // It stays on the fake until they move behind the log.
     let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
     s.add("bot:gamma", "Gamma").await;
     let run = story.as_bot("bot:gamma").await;
@@ -973,7 +988,7 @@ async fn a_compaction_report_whose_total_failed_is_sent_again_and_marks_the_run_
 
 #[tokio::test]
 async fn an_edit_that_ends_what_is_owed_is_finished_by_sending_it_again() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("thing:standing-desk", "Standing desk").await;
     let carrier = s
         .call(
@@ -1021,7 +1036,7 @@ async fn an_edit_that_ends_what_is_owed_is_finished_by_sending_it_again() {
 
 #[tokio::test]
 async fn an_entity_edit_that_ends_what_is_owed_is_finished_by_sending_it_again() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("thing:standing-desk", "Standing desk").await;
     s.call(
         "capture",

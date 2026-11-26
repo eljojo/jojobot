@@ -61,7 +61,7 @@ fn the_packing() -> Vec<String> {
 /// so a read of the list serves each under the address the receipt named.
 #[tokio::test]
 async fn twenty_three_entries_in_one_call_read_back_in_the_order_sent() {
-    let story = Story::begin_over_the_fake("bot:gamma").await;
+    let story = Story::begin("bot:gamma").await;
     let s = story.session().await.asking_whole();
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     let packing = the_packing();
@@ -105,7 +105,7 @@ async fn twenty_three_entries_in_one_call_read_back_in_the_order_sent() {
 /// that were after it come after the run.
 #[tokio::test]
 async fn entries_with_after_place_the_whole_run_behind_that_entry_in_order() {
-    let (_story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     add_entry(&s, "list:packing", "tent", None).await;
     let second = add_entry(&s, "list:packing", "stove", None).await;
@@ -134,7 +134,7 @@ async fn entries_with_after_place_the_whole_run_behind_that_entry_in_order() {
 /// each state. An item may be `dropped`, which is not done.
 #[tokio::test]
 async fn three_ticks_in_one_call_are_three_tick_records() {
-    let (_story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     let tent = add_entry(&s, "list:packing", "tent", None).await;
     add_entry(&s, "list:packing", "stove", None).await;
@@ -169,7 +169,7 @@ async fn three_ticks_in_one_call_are_three_tick_records() {
 /// that wrote as it went would leave the good ones behind.
 #[tokio::test]
 async fn one_bad_item_refuses_the_whole_call_names_its_position_and_writes_nothing() {
-    let story = Story::begin_over_the_fake("bot:gamma").await;
+    let story = Story::begin("bot:gamma").await;
     let s = story.session().await.asking_whole();
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     let tent = add_entry(&s, "list:packing", "tent", None).await;
@@ -218,7 +218,7 @@ async fn one_bad_item_refuses_the_whole_call_names_its_position_and_writes_nothi
 /// rotation list would turn twice if it did.
 #[tokio::test]
 async fn a_resent_batch_writes_nothing_a_second_time() {
-    let story = Story::begin_over_the_fake("bot:gamma").await;
+    let story = Story::begin("bot:gamma").await;
     let s = story.session().await.asking_whole();
     a_list_on_the_trip(&s, "packing", json!({"tick": "back"})).await;
     let entries = json!({"subject": "list:packing", "provenance": "testimony",
@@ -253,7 +253,7 @@ async fn a_resent_batch_writes_nothing_a_second_time() {
 /// naming the cap with nothing written.
 #[tokio::test]
 async fn the_single_forms_are_unchanged_and_a_batch_past_the_cap_is_refused() {
-    let story = Story::begin_over_the_fake("bot:gamma").await;
+    let story = Story::begin("bot:gamma").await;
     let s = story.session().await.asking_whole();
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     let tent = add_entry(&s, "list:packing", "tent", None).await;
@@ -291,7 +291,7 @@ async fn the_single_forms_are_unchanged_and_a_batch_past_the_cap_is_refused() {
 /// A refused item leaves no partial list; repairing its target lets the whole call land once.
 #[tokio::test]
 async fn sealed_batch_story_a_refused_item_leaves_no_entries_and_the_same_id_writes_all_once() {
-    let story = Story::begin_over_the_fake("bot:gamma").await;
+    let story = Story::begin("bot:gamma").await;
     let s = story.session().await.asking_whole();
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     let call = json!({"subject": "list:packing", "provenance": "testimony",
@@ -333,7 +333,7 @@ async fn homer_chores(s: &Session) -> (String, String) {
 /// A failed tick group drops nothing; its retry drops and completes each entry once.
 #[tokio::test]
 async fn sealed_batch_story_a_failed_tick_group_keeps_the_drop_unwritten_until_retry() {
-    let story = Story::begin_over_the_fake("bot:gamma").await;
+    let story = Story::begin("bot:gamma").await;
     let s = story.session().await.asking_whole();
     let (lawn, car) = homer_chores(&s).await;
     let before = read_states(&s, "list:homer-chores").await;
@@ -365,7 +365,7 @@ async fn sealed_batch_story_a_failed_tick_group_keeps_the_drop_unwritten_until_r
 /// ticks before it leave it.
 #[tokio::test]
 async fn a_batch_that_cannot_stand_is_refused_whole_naming_the_second_item() {
-    let story = Story::begin_over_the_fake("bot:gamma").await;
+    let story = Story::begin("bot:gamma").await;
     let s = story.session().await.asking_whole();
     let (lawn, _car) = homer_chores(&s).await;
     let before = read_states(&s, "list:homer-chores").await;
@@ -413,7 +413,7 @@ async fn a_batch_that_cannot_stand_is_refused_whole_naming_the_second_item() {
 /// judged in order too, so it lands and leaves the chore open.
 #[tokio::test]
 async fn ticks_are_judged_in_order_so_a_drop_undone_and_a_done_undone_both_land() {
-    let (_story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
     let (lawn, car) = homer_chores(&s).await;
     s.call(
         "capture",
@@ -446,7 +446,7 @@ async fn ticks_are_judged_in_order_so_a_drop_undone_and_a_done_undone_both_land(
 /// Without an id, a refused group still writes nothing; its repaired whole call lands once.
 #[tokio::test]
 async fn sealed_batch_story_a_refusal_without_an_id_leaves_the_whole_list_unwritten() {
-    let (_story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "homer-chores", json!({"tick": "sink"})).await;
     let call = json!({"subject": "list:homer-chores", "provenance": "testimony",
                       "entries": ["mow the lawn", "wash the car",
@@ -481,7 +481,7 @@ async fn sealed_batch_story_a_refusal_without_an_id_leaves_the_whole_list_unwrit
 /// refusal and none of those arguments.
 #[tokio::test]
 async fn a_capture_with_no_words_on_a_list_names_the_ways_to_write_to_one() {
-    let (_story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     s.add("thing:kettle", "The Kettle").await;
 
@@ -517,7 +517,7 @@ async fn a_capture_with_no_words_on_a_list_names_the_ways_to_write_to_one() {
 /// The presence of an id changes no atomic refusal: both lists remain empty.
 #[tokio::test]
 async fn sealed_batch_story_refusals_with_and_without_ids_agree_that_nothing_landed() {
-    let (_story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "homer-chores", json!({"tick": "sink"})).await;
     s.call(
         "add_entity",
@@ -569,7 +569,7 @@ async fn sealed_batch_story_refusals_with_and_without_ids_agree_that_nothing_lan
 /// An invalid group is change; a failed group commit is retry. Both write nothing.
 #[tokio::test]
 async fn sealed_batch_story_an_invalid_group_is_change_and_a_failed_commit_is_retry() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "homer-chores", json!({"tick": "sink"})).await;
     let invalid = json!({"subject": "list:homer-chores", "provenance": "testimony",
                          "request_id": "r1", "entries": ["mow the lawn", "wash the car",

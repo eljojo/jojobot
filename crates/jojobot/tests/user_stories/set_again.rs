@@ -97,7 +97,7 @@ async fn ours_selects_before_theirs_lands<T>(
 
 #[tokio::test]
 async fn a_bot_setting_the_same_key_again_rewrites_its_own_record() {
-    let story = Story::begin_over_the_fake("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let (gamma, _) = gamma_and_marge(&story).await;
 
     set_agent(&gamma, "role:gamma", "a1").await;
@@ -221,7 +221,7 @@ async fn a_set_selected_before_another_bots_newer_claim_on_the_key_appends() {
 
 #[tokio::test]
 async fn a_record_that_holds_other_keys_is_not_rewritten() {
-    let story = Story::begin_over_the_fake("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let (gamma, _) = gamma_and_marge(&story).await;
 
     gamma
@@ -238,7 +238,7 @@ async fn a_record_that_holds_other_keys_is_not_rewritten() {
 
 #[tokio::test]
 async fn another_bots_record_is_not_rewritten() {
-    let story = Story::begin_over_the_fake("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let (gamma, marge) = gamma_and_marge(&story).await;
 
     set_agent(&gamma, "role:gamma", "a1").await;
@@ -262,7 +262,7 @@ async fn another_bots_record_is_not_rewritten() {
 
 #[tokio::test]
 async fn a_counter_key_set_twice_adds_to_the_sum() {
-    let story = Story::begin_over_the_fake("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let (gamma, _) = gamma_and_marge(&story).await;
     gamma
         .call(
@@ -291,7 +291,7 @@ async fn a_counter_key_set_twice_adds_to_the_sum() {
 
 #[tokio::test]
 async fn a_record_another_bot_edited_since_is_not_rewritten() {
-    let story = Story::begin_over_the_fake("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let (gamma, marge) = gamma_and_marge(&story).await;
 
     set_agent(&gamma, "role:gamma", "a1").await;
@@ -328,7 +328,7 @@ async fn due_on(s: &Session, handle: &str) -> Option<String> {
 /// writes the status no second time.
 #[tokio::test]
 async fn a_cut_rewrite_that_ends_what_is_owed_is_finished_by_the_same_call_again() {
-    let story = Story::begin_over_the_fake("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let (gamma, _) = gamma_and_marge(&story).await;
     gamma.add("work:handcart", "Handcart").await;
     gamma
@@ -386,7 +386,7 @@ async fn a_cut_rewrite_that_ends_what_is_owed_is_finished_by_the_same_call_again
 /// The collection number survives a rename; the old spelling may name a new
 /// member with the same local fact number, but cannot redirect the cut write.
 async fn a_cut_rewrite_after_a_rename(reuse: bool, edit_fact: bool) {
-    let story = Story::begin_over_the_fake("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let (gamma, _) = gamma_and_marge(&story).await;
     for (handle, name) in [("topic:alpha", "Carts"), ("topic:beta", "Boats")] {
         gamma.add(handle, name).await;

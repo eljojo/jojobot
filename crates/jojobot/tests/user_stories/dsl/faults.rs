@@ -1,6 +1,90 @@
 use super::*;
 
 impl Story {
+    /// **A claim written past the guard**, as a store written before the guard held it:
+    /// the claim of `handle` with `content`, and a write of each of `fields` as an own field of the claim,
+    /// appended to the log as events and not through a verb, so no rule of the verbs refuses
+    /// it. The server sees it at once. Answers the address of the claim.
+    pub async fn claim_past_the_guard(
+        &self,
+        handle: &str,
+        content: &str,
+        fields: &[(&str, &str)],
+    ) -> String {
+        use jojobot_domain::log::RecordId;
+        use jojobot_domain::log::claims::import::live;
+        use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, FieldValue, KeyId};
+        use jojobot_domain::memory::{FactStatus, Provenance, Standing, WriteClass};
+
+        let harness = &self
+            .stack
+            .as_ref()
+            .expect("a story over the log stages its claims")
+            .harness;
+        let at = jiff::Timestamp::now();
+        let (home, label, held) = harness.read_claims(|state| {
+            let home = state
+                .resolve(handle)
+                .unwrap_or_else(|| panic!("the thing to stage a claim on is there: {handle}"))
+                .clone();
+            let held: Vec<usize> = fields
+                .iter()
+                .map(|(key, _)| {
+                    state
+                        .write_positions(&home, &KeyId((*key).to_string()))
+                        .len()
+                })
+                .collect();
+            let label = format!("f{}", state.active_records(&home).len() + 1);
+            (home, label, held)
+        });
+        let record = RecordId(format!("staged-{handle}-{}", at.as_nanosecond()));
+        let mut events = vec![live(
+            ClaimEvent::RecordCreated {
+                record: record.clone(),
+                claim: ClaimBody {
+                    label: label.clone(),
+                    home: home.clone(),
+                    content: content.to_string(),
+                    details: None,
+                    provenance: Provenance::Inference,
+                    standing: Standing::Open,
+                    status: FactStatus::Active,
+                    recorded_at: jiff::civil::date(2026, 10, 20),
+                    happened_at: None,
+                    happened_through: None,
+                    stale_after: None,
+                    edge: None,
+                    derived_from: None,
+                    refs: Vec::new(),
+                    stands_for: Vec::new(),
+                    receipt: None,
+                    app: None,
+                    inserted_at: Some(at),
+                },
+            },
+            at,
+            None,
+        )];
+        for ((key, value), held) in fields.iter().zip(held) {
+            events.push(live(
+                ClaimEvent::FieldWritten {
+                    record: record.clone(),
+                    subject: home.clone(),
+                    key: KeyId((*key).to_string()),
+                    ordinal: held as u64 + 1,
+                    class: WriteClass::Stays,
+                    write: FieldValue::Set((*value).to_string()),
+                    targets: Vec::new(),
+                },
+                at,
+                None,
+            ));
+        }
+        harness.submit_events(events).await;
+        format!("{handle}#{label}")
+    }
+
     /// **Read the stores again, as a restart would.** A story that wrote to the
     /// raw stores past the server (`memory_store`, `sessions_store`, `mail_store`) changed
     /// something this server holds in memory and did not see; this is the one

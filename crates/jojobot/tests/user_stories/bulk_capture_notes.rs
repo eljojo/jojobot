@@ -17,7 +17,7 @@ use super::lists::a_list_on_the_trip;
 /// Two errands that name a known person: the note is on the receipt, once.
 #[tokio::test]
 async fn a_batch_carries_the_possible_subject_note_its_items_earned_once() {
-    let (_story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     s.add("person:homer", "Homer").await;
 
@@ -63,7 +63,7 @@ async fn a_batch_carries_the_possible_subject_note_its_items_earned_once() {
 /// Items that each earn a different teaching: every teaching rides, once.
 #[tokio::test]
 async fn a_batch_carries_every_teaching_its_items_earned_once() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     s.add("thing:kettle", "The Kettle").await;
 
@@ -104,7 +104,7 @@ async fn a_batch_carries_every_teaching_its_items_earned_once() {
 /// A failed group spends no note. Its retry delivers the earned note once.
 #[tokio::test]
 async fn sealed_batch_story_a_failed_group_retry_delivers_its_unspent_note() {
-    let (story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     s.add("person:homer", "Homer").await;
     s.add("thing:kettle", "The Kettle").await;
@@ -157,7 +157,7 @@ async fn sealed_batch_story_a_failed_group_retry_delivers_its_unspent_note() {
 /// The step was never shown, so the next capture on the list still offers it.
 #[tokio::test]
 async fn a_batch_serves_one_suggestion_and_the_dropped_one_is_not_spent() {
-    let (_story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     s.add("person:homer", "Homer").await;
     s.call(
@@ -209,7 +209,7 @@ async fn a_batch_serves_one_suggestion_and_the_dropped_one_is_not_spent() {
 /// single capture naming the person still ships the note.
 #[tokio::test]
 async fn a_batch_too_big_for_the_budget_names_its_dropped_note_and_spends_nothing() {
-    let (_story, s) = Story::begin_over_the_fake_with_session("bot:gamma").await;
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     s.add("person:homer", "Homer").await;
     s.past_first_contact().await;
