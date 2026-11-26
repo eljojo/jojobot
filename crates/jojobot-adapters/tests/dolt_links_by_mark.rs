@@ -317,13 +317,20 @@ async fn the_link_contract_runs_on_the_real_store() {
     typed_log::run_all_typed_kinds(&store).await;
     typed_log::a_numbered_reference_keeps_both_existence_gates(&store).await;
     typed_log::run_all_links(&store).await;
-    let mut former: Vec<String> = store.reads.at(|state| {
-        let member = state.resolve("person:contract-typed-renamed-again")
-            .expect("the renamed member is held");
-        state.former_handles().into_iter()
-            .filter(|former| former.badge == member.0)
-            .map(|former| former.former.to_string()).collect()
-    }).expect("the historical handles read");
+    let mut former: Vec<String> = store
+        .reads
+        .at(|state| {
+            let member = state
+                .resolve("person:contract-typed-renamed-again")
+                .expect("the renamed member is held");
+            state
+                .former_handles()
+                .into_iter()
+                .filter(|former| former.badge == member.0)
+                .map(|former| former.former.to_string())
+                .collect()
+        })
+        .expect("the historical handles read");
     former.sort();
     assert_eq!(
         former,
@@ -478,27 +485,42 @@ mod typed_log;
 
 #[tokio::test]
 async fn typed_kind_leaves_run_through_real_log_handles() {
-    let pool = shared_database("links_typed_log").await.expect("a database");
+    let pool = shared_database("links_typed_log")
+        .await
+        .expect("a database");
     migrate::run(&pool).await.expect("the schema");
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let store = typed_log::Store { writes: world.at(jojobot_domain::clock::Clock::Real), reads: world.reads.clone() };
+    let store = typed_log::Store {
+        writes: world.at(jojobot_domain::clock::Clock::Real),
+        reads: world.reads.clone(),
+    };
     typed_log::run_all_typed_kinds(&store).await;
 }
 
 #[tokio::test]
 async fn numbered_reference_existence_runs_through_real_log_handles() {
-    let pool = shared_database("links_reference_log").await.expect("a database");
+    let pool = shared_database("links_reference_log")
+        .await
+        .expect("a database");
     migrate::run(&pool).await.expect("the schema");
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let store = typed_log::Store { writes: world.at(jojobot_domain::clock::Clock::Real), reads: world.reads.clone() };
+    let store = typed_log::Store {
+        writes: world.at(jojobot_domain::clock::Clock::Real),
+        reads: world.reads.clone(),
+    };
     typed_log::a_numbered_reference_keeps_both_existence_gates(&store).await;
 }
 
 #[tokio::test]
 async fn link_leaves_run_through_real_log_handles() {
-    let pool = shared_database("links_leaves_log").await.expect("a database");
+    let pool = shared_database("links_leaves_log")
+        .await
+        .expect("a database");
     migrate::run(&pool).await.expect("the schema");
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let store = typed_log::Store { writes: world.at(jojobot_domain::clock::Clock::Real), reads: world.reads.clone() };
+    let store = typed_log::Store {
+        writes: world.at(jojobot_domain::clock::Clock::Real),
+        reads: world.reads.clone(),
+    };
     typed_log::run_all_links(&store).await;
 }

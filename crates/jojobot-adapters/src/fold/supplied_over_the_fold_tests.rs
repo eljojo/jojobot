@@ -1,13 +1,17 @@
 //! Scoped mention names and admission over the event log.
-use std::sync::Arc;
-use jojobot_domain::memory::{Memory, Entity, EntityKind, EntityPatch, EntityId, NewEntity};
-use jojobot_domain::memory::owned::{Provision, Provisions};
 use crate::testing::log_harness::LogHarness;
 use crate::testing::log_memory::LogMemory;
+use jojobot_domain::memory::owned::{Provision, Provisions};
+use jojobot_domain::memory::{Entity, EntityId, EntityKind, EntityPatch, Memory, NewEntity};
+use std::sync::Arc;
 
 async fn the_mention_stack() -> (LogMemory, (), Arc<LogMemory>) {
     let harness = LogHarness::boot(&shipped(), &[]).await;
-    (LogMemory::of(&harness), (), Arc::new(LogMemory::of(&harness)))
+    (
+        LogMemory::of(&harness),
+        (),
+        Arc::new(LogMemory::of(&harness)),
+    )
 }
 fn loops() -> EntityId {
     EntityId("view:loops".into())
@@ -87,11 +91,7 @@ async fn claim_key(
 ) {
     use jojobot_domain::memory::NewFact;
 
-    let mut fact = NewFact::about(
-        subject.clone(),
-        words,
-        jiff::civil::date(2026, 9, 2),
-    );
+    let mut fact = NewFact::about(subject.clone(), words, jiff::civil::date(2026, 9, 2));
     fact.session = Some("fold-image".into());
     fact.fields.insert(field.into(), value.into());
     fact.sets = std::collections::BTreeSet::from([field.to_string()]);
@@ -287,6 +287,7 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
     for (text, answered) in &texts {
         let names = provisioned
             .names(&jojobot_domain::memory::mention::wanted_by(
+                &jojobot_domain::memory::kinds::KindSet::shipped(),
                 &[text.as_str()],
             ))
             .await
@@ -304,8 +305,16 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
         // A render is held to what a store with no names read serves: the listing and
         // the markers of the collections that number, and no synthetic member.
         assert_eq!(
-            rendered(text, &scoped),
-            rendered(text, &whole),
+            rendered(
+                &jojobot_domain::memory::kinds::KindSet::shipped(),
+                text,
+                &scoped
+            ),
+            rendered(
+                &jojobot_domain::memory::kinds::KindSet::shipped(),
+                text,
+                &whole
+            ),
             "a render of {text:?}"
         );
         let scoped = roster_for(&*provisioned, &[text.as_str()])
@@ -315,8 +324,16 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
             .await
             .expect("the whole roster");
         assert_eq!(
-            resolved(text, &scoped.known),
-            resolved(text, &reference.known),
+            resolved(
+                &jojobot_domain::memory::kinds::KindSet::shipped(),
+                text,
+                &scoped.known
+            ),
+            resolved(
+                &jojobot_domain::memory::kinds::KindSet::shipped(),
+                text,
+                &reference.known
+            ),
             "a write of {text:?}"
         );
     }
@@ -327,12 +344,32 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
     ] {
         let text = format!("saw @{address} again");
         let scoped = known_among(&*provisioned, &[&text]).await.unwrap();
-        assert_eq!(rendered(&text, &scoped), rendered(&text, &whole), "{text}");
+        assert_eq!(
+            rendered(
+                &jojobot_domain::memory::kinds::KindSet::shipped(),
+                &text,
+                &scoped
+            ),
+            rendered(
+                &jojobot_domain::memory::kinds::KindSet::shipped(),
+                &text,
+                &whole
+            ),
+            "{text}"
+        );
         let scoped = roster_for(&*provisioned, &[&text]).await.unwrap();
         let reference = roster_for_whole(&*provisioned, &[&text]).await.unwrap();
         assert_eq!(
-            resolved(&text, &scoped.known),
-            resolved(&text, &reference.known)
+            resolved(
+                &jojobot_domain::memory::kinds::KindSet::shipped(),
+                &text,
+                &scoped.known
+            ),
+            resolved(
+                &jojobot_domain::memory::kinds::KindSet::shipped(),
+                &text,
+                &reference.known
+            )
         );
     }
     for (address, member) in [
@@ -369,8 +406,26 @@ async fn the_names_read_under_an_archived_collection_renders_as_the_whole_roster
     let text = format!("@{collection}/99");
     let whole = render_roster(&*provisioned).await.unwrap();
     let scoped = known_among(&*provisioned, &[&text]).await.unwrap();
-    assert_eq!(rendered(&text, &whole), text);
-    assert_eq!(rendered(&text, &scoped), rendered(&text, &whole));
+    assert_eq!(
+        rendered(
+            &jojobot_domain::memory::kinds::KindSet::shipped(),
+            &text,
+            &whole
+        ),
+        text
+    );
+    assert_eq!(
+        rendered(
+            &jojobot_domain::memory::kinds::KindSet::shipped(),
+            &text,
+            &scoped
+        ),
+        rendered(
+            &jojobot_domain::memory::kinds::KindSet::shipped(),
+            &text,
+            &whole
+        )
+    );
 }
 
 #[tokio::test]
@@ -405,7 +460,18 @@ async fn a_mark_followed_through_a_long_chain_of_merges_reaches_the_survivor() {
     let scoped = known_among(&*provisioned, &[text.as_str()])
         .await
         .expect("names");
-    assert_eq!(rendered(&text, &scoped), rendered(&text, &whole));
+    assert_eq!(
+        rendered(
+            &jojobot_domain::memory::kinds::KindSet::shipped(),
+            &text,
+            &scoped
+        ),
+        rendered(
+            &jojobot_domain::memory::kinds::KindSet::shipped(),
+            &text,
+            &whole
+        )
+    );
 }
 
 #[tokio::test]
@@ -451,7 +517,9 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
 
     // A row the store holds at the handle is the answer, and the shipped record is not.
     let historical = LogHarness::boot(&Provisions::default(), &[]).await;
-    historical.writes.add_entity(NewEntity::new(loops(), "My rounds", "user-named"))
+    historical
+        .writes
+        .add_entity(NewEntity::new(loops(), "My rounds", "user-named"))
         .await
         .expect("the row is stored before the build supplies the handle")
         .written()
@@ -596,7 +664,7 @@ impl World {
         details: Option<String>,
         what: &str,
     ) -> jojobot_domain::memory::Fact {
-            let mut fact = jojobot_domain::memory::NewFact::about(
+        let mut fact = jojobot_domain::memory::NewFact::about(
             self.about.clone(),
             content,
             jiff::civil::date(2026, 9, 2),
@@ -628,6 +696,8 @@ struct SharedCounted(Arc<crate::counted::Counted>);
 impl Memory for SharedCounted {}
 
 fn counted_log(harness: &LogHarness) -> (SharedCounted, Arc<crate::counted::Counted>) {
-    let counted = Arc::new(crate::counted::Counted::new(Arc::new(LogMemory::of(harness))));
+    let counted = Arc::new(crate::counted::Counted::new(Arc::new(LogMemory::of(
+        harness,
+    ))));
     (SharedCounted(counted.clone()), counted)
 }

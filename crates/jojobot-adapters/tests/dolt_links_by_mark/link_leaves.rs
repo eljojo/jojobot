@@ -15,13 +15,7 @@ async fn world(store: &Store) -> (EntityId, EntityId) {
     (target, holder)
 }
 
-async fn written(
-    store: &Store,
-    holder: &EntityId,
-    key: &str,
-    said: &str,
-    value: String,
-) -> String {
+async fn written(store: &Store, holder: &EntityId, key: &str, said: &str, value: String) -> String {
     capture(
         store,
         state(NewFact {
@@ -35,7 +29,8 @@ async fn written(
 }
 
 async fn names(store: &Store, target: &EntityId, claim: &str) -> bool {
-    store.reads
+    store
+        .reads
         .referring_to(target)
         .await
         .expect("a store answers who points here")
@@ -62,7 +57,8 @@ pub(super) async fn a_handle_in_a_mixed_list_links_at_the_write_and_a_later_type
         Some(&value(&target)),
         "the value reads back with its loose item and its handle"
     );
-    store.writes
+    store
+        .writes
         .declare_type(
             DeclaredType::new(
                 "contract-link-tagged",
@@ -93,7 +89,8 @@ pub(super) async fn a_link_in_a_mixed_list_follows_a_rename_of_its_target(store:
         value(&target),
     )
     .await;
-    store.writes
+    store
+        .writes
         .rename_entity(
             &target,
             &renamed,
@@ -119,10 +116,13 @@ pub(super) async fn a_link_in_a_mixed_list_follows_a_rename_of_its_target(store:
 }
 
 async fn badge_of(store: &Store, id: &EntityId) -> String {
-    store.reads.at(|state| {
-        let object = state.resolve(id.as_str()).expect("the target is held");
-        jojobot_domain::log::claims::patch_write::storage_key_in(state, object).to_string()
-    }).expect("the target key reads")
+    store
+        .reads
+        .at(|state| {
+            let object = state.resolve(id.as_str()).expect("the target is held");
+            jojobot_domain::log::claims::patch_write::storage_key_in(state, object).to_string()
+        })
+        .expect("the target key reads")
 }
 
 /// **An edit decides links the way a capture does.** A list edited to name two
@@ -195,7 +195,8 @@ pub(super) async fn an_edit_decides_links_at_the_write_as_a_capture_does(store: 
             ..Default::default()
         };
         let patch = if sets { state_patch(patch) } else { patch };
-        store.writes
+        store
+            .writes
             .update_fact(&address, patch, &other_caller())
             .await
             .unwrap()
@@ -213,14 +214,18 @@ pub(super) async fn an_edit_decides_links_at_the_write_as_a_capture_does(store: 
         );
         assert_eq!(changed.sets.contains(key), sets);
         if sets {
-            assert_eq!(store.reads.fields(&holder).await.unwrap().get(key), Some(&edited));
+            assert_eq!(
+                store.reads.fields(&holder).await.unwrap().get(key),
+                Some(&edited)
+            );
         }
         let patch = FactPatch {
             fields: BTreeMap::from([(key.into(), missing)]),
             ..Default::default()
         };
         let patch = if sets { state_patch(patch) } else { patch };
-        let refused = store.writes
+        let refused = store
+            .writes
             .update_fact(&address, patch, &other_caller())
             .await
             .unwrap();
@@ -259,7 +264,8 @@ pub(super) async fn a_merge_names_the_survivor_once_in_a_mixed_list(store: &Stor
         format!("kitchen, {folded}, {survivor}"),
     )
     .await;
-    store.writes
+    store
+        .writes
         .merge(
             &folded,
             &survivor,
@@ -293,7 +299,8 @@ pub(super) async fn mixed_rename_reuse_and_merge_preserve_the_history(store: &St
         add(store, NewEntity::new(id.clone(), name, "contract-fixture")).await;
     }
     let old_mark = jojobot_domain::memory::marked_stored_handle(&badge_of(store, &old).await);
-    let survivor_mark = jojobot_domain::memory::marked_stored_handle(&badge_of(store, &survivor).await);
+    let survivor_mark =
+        jojobot_domain::memory::marked_stored_handle(&badge_of(store, &survivor).await);
     let claim = written(
         store,
         &holder,
@@ -302,7 +309,8 @@ pub(super) async fn mixed_rename_reuse_and_merge_preserve_the_history(store: &St
         format!("kitchen, {old}, kitchen, {survivor}"),
     )
     .await;
-    let address = store.reads
+    let address = store
+        .reads
         .recall(&holder)
         .await
         .unwrap()
@@ -310,7 +318,8 @@ pub(super) async fn mixed_rename_reuse_and_merge_preserve_the_history(store: &St
         .find(|fact| fact.address().to_string() == claim)
         .unwrap()
         .address();
-    store.writes
+    store
+        .writes
         .update_fact(
             &address,
             state_patch(FactPatch {
@@ -328,7 +337,8 @@ pub(super) async fn mixed_rename_reuse_and_merge_preserve_the_history(store: &St
     for stage in 0..4 {
         match stage {
             1 => {
-                store.writes
+                store
+                    .writes
                     .rename_entity(
                         &old,
                         &renamed,
@@ -343,7 +353,8 @@ pub(super) async fn mixed_rename_reuse_and_merge_preserve_the_history(store: &St
                     .unwrap();
             }
             2 => {
-                let recreated = store.writes
+                let recreated = store
+                    .writes
                     .add_entity(NewEntity::new(old.clone(), "Newcomer", "contract-fixture"))
                     .await
                     .unwrap();
@@ -353,7 +364,8 @@ pub(super) async fn mixed_rename_reuse_and_merge_preserve_the_history(store: &St
                 );
             }
             3 => {
-                store.writes
+                store
+                    .writes
                     .merge(
                         &renamed,
                         &survivor,
@@ -394,7 +406,8 @@ pub(super) async fn mixed_rename_reuse_and_merge_preserve_the_history(store: &St
         } else {
             vec![current.clone(), survivor.clone()]
         };
-        let fact = store.reads
+        let fact = store
+            .reads
             .recall(&holder)
             .await
             .unwrap()
@@ -443,7 +456,8 @@ pub(super) async fn a_bare_id_links_only_under_a_declared_reference_key(store: &
         !names(store, &target, &word).await,
         "an id under an undeclared key is a word and links nothing"
     );
-    store.writes
+    store
+        .writes
         .declare_type(
             DeclaredType::new(
                 "contract-link-by-id",
@@ -482,7 +496,8 @@ pub(super) async fn a_bare_id_links_only_under_a_declared_reference_key(store: &
         .unwrap();
     assert!(words.field_handles().is_empty());
     assert_eq!(words.fields["contract_link_by_id"], "pantry shelves");
-    let changed = store.writes
+    let changed = store
+        .writes
         .update_fact(
             &words.address(),
             state_patch(FactPatch {
@@ -508,7 +523,8 @@ pub(super) async fn a_bare_id_links_only_under_a_declared_reference_key(store: &
     let archived = EntityId("thing:contract-moved-nowhere".into());
     ensure(store, &archived).await;
     let archived_id = badge_of(store, &archived).await;
-    let archived_row = store.writes
+    let archived_row = store
+        .writes
         .archive_entity(&archived, "a fixture no longer active", None)
         .await
         .unwrap();
@@ -533,7 +549,8 @@ pub(super) async fn a_bare_id_links_only_under_a_declared_reference_key(store: &
 
     let bot = EntityId("bot:gamma".into());
     ensure(store, &bot).await;
-    store.writes
+    store
+        .writes
         .declare_type(
             DeclaredType::new(
                 "contract-link-by-line",
@@ -556,7 +573,8 @@ pub(super) async fn a_bare_id_links_only_under_a_declared_reference_key(store: &
         fields: [("line".into(), "dev7".into())].into_iter().collect(),
         ..Default::default()
     });
-    let result = store.writes
+    let result = store
+        .writes
         .update_fact(&address, patch, &other_caller())
         .await;
     assert!(
@@ -565,7 +583,8 @@ pub(super) async fn a_bare_id_links_only_under_a_declared_reference_key(store: &
     );
     assert_eq!(store.reads.recall(&holder).await.unwrap(), before);
     assert_eq!(store.reads.fields(&holder).await.unwrap(), fields);
-    let result = store.writes
+    let result = store
+        .writes
         .capture(state(NewFact {
             fields: [("line".into(), "dev7".into())].into_iter().collect(),
             ..NewFact::about(holder.clone(), "names no line", date(2026, 8, 4))
@@ -585,8 +604,12 @@ pub(super) async fn a_bare_id_links_only_under_a_declared_reference_key(store: &
 pub(super) async fn a_caller_cannot_send_the_mark(store: &Store) {
     let (first, holder) = world(store).await;
     let badge = badge_of(store, &first).await;
-    let forged = format!("kitchen, {}", jojobot_domain::memory::marked_stored_handle(&badge));
-    let sent = store.writes
+    let forged = format!(
+        "kitchen, {}",
+        jojobot_domain::memory::marked_stored_handle(&badge)
+    );
+    let sent = store
+        .writes
         .capture(state(NewFact {
             fields: BTreeMap::from([("contract_link_forged".to_string(), forged.clone())]),
             ..NewFact::about(holder.clone(), "sends a mark", date(2026, 8, 5))
@@ -604,7 +627,8 @@ pub(super) async fn a_caller_cannot_send_the_mark(store: &Store) {
         value(&first),
     )
     .await;
-    let address = store.reads
+    let address = store
+        .reads
         .recall(&holder)
         .await
         .expect("the claims read")
@@ -612,7 +636,8 @@ pub(super) async fn a_caller_cannot_send_the_mark(store: &Store) {
         .find(|fact| fact.address().to_string() == claim)
         .expect("the claim reads back")
         .address();
-    let edited = store.writes
+    let edited = store
+        .writes
         .update_fact(
             &address,
             state_patch(FactPatch {
@@ -643,7 +668,11 @@ pub(super) async fn a_declaration_replacement_and_key_removal_change_no_link(sto
         let reference =
             DeclaredType::new(type_name, vec![Field::listing(key, ValueType::Reference)]);
         if declared_first {
-            store.writes.declare_type(reference.clone(), None).await.unwrap();
+            store
+                .writes
+                .declare_type(reference.clone(), None)
+                .await
+                .unwrap();
         }
         let claims = [
             written(
@@ -680,8 +709,12 @@ pub(super) async fn a_declaration_replacement_and_key_removal_change_no_link(sto
                 store.writes.declare_type(declared, None).await.unwrap();
             }
             for owner in [&holder, &other_holder] {
-                assert_eq!(store.reads.fields(owner).await.unwrap().get(key), Some(&value));
-                let fact = store.reads
+                assert_eq!(
+                    store.reads.fields(owner).await.unwrap().get(key),
+                    Some(&value)
+                );
+                let fact = store
+                    .reads
                     .recall(owner)
                     .await
                     .unwrap()
@@ -696,7 +729,8 @@ pub(super) async fn a_declaration_replacement_and_key_removal_change_no_link(sto
             }
             let mut order = Vec::new();
             for target in [&first, &second] {
-                let returned: Vec<String> = store.reads
+                let returned: Vec<String> = store
+                    .reads
                     .referring_to(target)
                     .await
                     .unwrap()

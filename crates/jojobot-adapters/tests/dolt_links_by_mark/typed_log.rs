@@ -1,6 +1,8 @@
 use super::*;
+use jojobot_domain::memory::{
+    Edge, EdgeShape, Entity, EntityKind, Fact, FactPatch, Guarded, MemoryError, guard,
+};
 use std::collections::BTreeMap;
-use jojobot_domain::memory::{Edge, EdgeShape, Entity, EntityKind, Fact, FactPatch, Guarded, MemoryError, guard};
 
 pub(super) struct Store {
     pub(super) writes: jojobot_domain::log::claims::Writes,
@@ -13,7 +15,8 @@ fn state(mut fact: NewFact) -> NewFact {
 }
 
 pub(super) async fn ensure(store: &Store, id: &EntityId) {
-    let known = store.reads
+    let known = store
+        .reads
         .list_entities(None)
         .await
         .expect("list_entities should succeed");
@@ -56,7 +59,8 @@ pub(super) async fn capture(store: &Store, fact: NewFact) -> Fact {
         ensure(store, &edge.object).await;
     }
     let subject = fact.subject.clone();
-    store.writes
+    store
+        .writes
         .capture(fact)
         .await
         .expect("capture should succeed")
@@ -74,7 +78,8 @@ pub(super) async fn capture(store: &Store, fact: NewFact) -> Fact {
 /// reason still fails the case.
 pub(super) async fn add(store: &Store, new: NewEntity) -> Entity {
     let id = new.id.clone();
-    let first = store.writes
+    let first = store
+        .writes
         .add_entity(new.clone())
         .await
         .expect("add_entity should succeed");
@@ -86,7 +91,8 @@ pub(super) async fn add(store: &Store, new: NewEntity) -> Entity {
             .iter()
             .all(|m| m.reason == guard::MatchReason::SharedWord) =>
         {
-            store.writes
+            store
+                .writes
                 .add_entity(NewEntity {
                     override_token: Some(guard::override_token(&attempted, &candidates)),
                     override_reason: Some("a fixture of the same family".into()),
@@ -102,9 +108,22 @@ pub(super) async fn add(store: &Store, new: NewEntity) -> Entity {
 }
 
 async fn decision_world(store: &Store) -> EntityId {
-    let handles = ["topic:contract-ordinances-mention", "decision:contract-ordinance-mention-curfew", "decision:contract-ordinance-mention-parking", "decision:contract-ordinance-mention-leaves", "decision:contract-ordinance-mention-fireworks"];
+    let handles = [
+        "topic:contract-ordinances-mention",
+        "decision:contract-ordinance-mention-curfew",
+        "decision:contract-ordinance-mention-parking",
+        "decision:contract-ordinance-mention-leaves",
+        "decision:contract-ordinance-mention-fireworks",
+    ];
     let name = "Typed ordinances";
-    if store.reads.list_entities(None).await.expect("the store lists").iter().any(|entity| entity.id.as_str() == handles[0]) {
+    if store
+        .reads
+        .list_entities(None)
+        .await
+        .expect("the store lists")
+        .iter()
+        .any(|entity| entity.id.as_str() == handles[0])
+    {
         return EntityId(handles[2].into());
     }
     let [collection, curfew, parking, leaves, fireworks] = handles.map(|h| EntityId(h.to_string()));
@@ -151,7 +170,8 @@ async fn decision_world(store: &Store) -> EntityId {
         )
         .await;
     }
-    store.writes
+    store
+        .writes
         .archive_entity(&leaves, "repealed", None)
         .await
         .expect("archive ok");
@@ -178,7 +198,8 @@ async fn world(store: &Store) -> World {
         guest: id("person:contract-typed-guest"),
         guest_number: id("place:contract-typed-guests/2"),
     };
-    if store.reads
+    if store
+        .reads
         .list_entities(None)
         .await
         .unwrap()
@@ -252,7 +273,8 @@ async fn location(store: &Store, edit: bool, inverse: bool) {
         &w.venue_number
     };
     let result = if edit {
-        store.writes
+        store
+            .writes
             .update_fact(
                 &control.address(),
                 FactPatch {
@@ -336,7 +358,8 @@ pub(super) async fn b5_numbered_rename(store: &Store) {
         }),
     )
     .await;
-    let renamed = store.writes
+    let renamed = store
+        .writes
         .rename_entity(
             &w.guest,
             &first,
@@ -350,7 +373,8 @@ pub(super) async fn b5_numbered_rename(store: &Store) {
         .written()
         .unwrap();
     assert_eq!(renamed.id, first);
-    let renamed = store.writes
+    let renamed = store
+        .writes
         .rename_entity(
             &w.guest_number,
             &last,
@@ -369,7 +393,8 @@ pub(super) async fn b5_numbered_rename(store: &Store) {
         held.iter().find(|f| f.id == claim.id).unwrap().refs,
         vec![last.clone()]
     );
-    let former = store.writes
+    let former = store
+        .writes
         .rename_entity(
             &first,
             &w.guest,
@@ -384,7 +409,8 @@ pub(super) async fn b5_numbered_rename(store: &Store) {
         "a literal former handle remains refused: {former:?}"
     );
     let missing = EntityId("place:contract-typed-guests/999".into());
-    let missing = store.writes
+    let missing = store
+        .writes
         .rename_entity(
             &missing,
             &w.guest,
@@ -412,7 +438,8 @@ pub(super) async fn a_numbered_reference_keeps_both_existence_gates(store: &Stor
     let author = EntityId("decision:contract-ordinance-mention-curfew".into());
     let fireworks = EntityId("decision:contract-ordinance-mention-fireworks".into());
     let numbered = |number: u64| EntityId(format!("{collection}/{number}"));
-    store.writes
+    store
+        .writes
         .declare_type(
             DeclaredType::new(
                 "typed-rule-keeper",
@@ -440,13 +467,10 @@ pub(super) async fn a_numbered_reference_keeps_both_existence_gates(store: &Stor
                 fields: BTreeMap::from([("keeps".into(), value)]),
                 ..Default::default()
             };
-            if sets {
-                state_patch(patch)
-            } else {
-                patch
-            }
+            if sets { state_patch(patch) } else { patch }
         };
-        let written = store.writes
+        let written = store
+            .writes
             .capture(make(numbered(2).to_string()))
             .await
             .unwrap()
@@ -458,12 +482,9 @@ pub(super) async fn a_numbered_reference_keeps_both_existence_gates(store: &Stor
         assert_eq!(captured.fields["keeps"], parking.to_string());
         assert_eq!(captured.field_handles(), vec![parking.clone()]);
         assert_eq!(captured.sets.contains("keeps"), sets);
-        store.writes
-            .update_fact(
-                &address,
-                patch(numbered(4).to_string()),
-                &author,
-            )
+        store
+            .writes
+            .update_fact(&address, patch(numbered(4).to_string()), &author)
             .await
             .unwrap()
             .written()
@@ -482,7 +503,8 @@ pub(super) async fn a_numbered_reference_keeps_both_existence_gates(store: &Stor
             matches!(&captured, Err(MemoryError::InvalidFact(_))),
             "the numbered gate must not admit a lone unknown name: {captured:?}"
         );
-        let edited = store.writes
+        let edited = store
+            .writes
             .update_fact(&address, patch("dev7".into()), &author)
             .await;
         assert!(
@@ -494,7 +516,8 @@ pub(super) async fn a_numbered_reference_keeps_both_existence_gates(store: &Stor
         addresses.push((sets, address));
     }
     let renamed = EntityId("decision:contract-ordinance-typed-moved".into());
-    store.writes
+    store
+        .writes
         .rename_entity(
             &parking,
             &renamed,
@@ -518,7 +541,8 @@ pub(super) async fn a_numbered_reference_keeps_both_existence_gates(store: &Stor
                 date(2026, 6, 10),
             )
         };
-        let captured = store.writes
+        let captured = store
+            .writes
             .capture(if sets { state(fact) } else { fact })
             .await
             .unwrap();
@@ -530,12 +554,12 @@ pub(super) async fn a_numbered_reference_keeps_both_existence_gates(store: &Stor
             fields: BTreeMap::from([("keeps".into(), parking.to_string())]),
             ..Default::default()
         };
-        let patch = if sets {
-            state_patch(patch)
-        } else {
-            patch
-        };
-        let edited = store.writes.update_fact(&address, patch, &author).await.unwrap();
+        let patch = if sets { state_patch(patch) } else { patch };
+        let edited = store
+            .writes
+            .update_fact(&address, patch, &author)
+            .await
+            .unwrap();
         assert!(
             matches!(&edited, Guarded::Blocked { attempted, .. } if attempted == &parking),
             "an edit refuses the former handle whole too: {edited:?}"
@@ -545,7 +569,9 @@ pub(super) async fn a_numbered_reference_keeps_both_existence_gates(store: &Stor
     }
 }
 
-fn other_caller() -> EntityId { EntityId("bot:sigma".into()) }
+fn other_caller() -> EntityId {
+    EntityId("bot:sigma".into())
+}
 
 #[path = "link_leaves.rs"]
 mod link_leaves;

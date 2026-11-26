@@ -7,7 +7,6 @@
 
 use jiff::civil::date;
 use jojobot_domain::log::ObjectId;
-use jojobot_domain::log::claims::import::object_body;
 use jojobot_domain::memory::{EntityId, EntityPatch, Memory, MemoryError, NewEntity, Override};
 
 use super::DoltMemory;
@@ -68,46 +67,6 @@ impl World {
         work: impl std::future::Future<Output = T> + Send + 'static,
     ) -> T {
         self.writer.run(work).await
-    }
-
-    /// **The store's reading of `handle` by the import, and the State's reading of
-    /// the same thing**, as `(from the store, from the State)`.
-    async fn both(
-        &self,
-        handle: &str,
-    ) -> (
-        Option<jojobot_domain::log::claims::ObjectBody>,
-        Option<jojobot_domain::log::claims::ObjectBody>,
-    ) {
-        let rows = self.memory.import_rows().await.expect("the import reads");
-        let row = rows.rows.entities.iter().find(|row| row.handle == handle);
-        let from_store = row.map(object_body);
-        let seam = self
-            .writer
-            .seam()
-            .expect("the seam opened with the first begin");
-        let from_state = row.and_then(|row| {
-            seam.read_claims(|state| {
-                // The State finds the thing by the spelling it answers to now.
-                let key = state.resolve(handle)?;
-                assert_eq!(
-                    key,
-                    &ObjectId(row.key.0.clone()),
-                    "{handle} answers to its key"
-                );
-                state.object(key).cloned()
-            })
-        });
-        (from_store, from_state)
-    }
-
-    async fn agree(&self, handle: &str) {
-        let (store, state) = self.both(handle).await;
-        assert!(store.is_some(), "the store holds {handle}");
-        assert_eq!(
-            store, state,
-            "the State answers what the store answers for {handle}"
-        );
     }
 }
 

@@ -6829,18 +6829,25 @@ impl jojobot_domain::memory::search::Search for RecordingSearch {
 /// thing holds and not what its records say.
 /// The case, over any store: the answers and what the index was asked.
 /// Judge PORT: `over_the_real_store_a_field_filtered_recall_asks_the_index_and_answers_as_before`.
-async fn a_field_filtered_recall_asks_for_the_carriers(store: jojobot_adapters::testing::TestStore) {
+async fn a_field_filtered_recall_asks_for_the_carriers(
+    store: jojobot_adapters::testing::TestStore,
+) {
     use jojobot_adapters::search::{IndexedMemory, Retrieval};
     use jojobot_domain::memory::{NewEntity, NewFact};
 
-    let indexed = Arc::new(IndexedMemory::over_reads(store.reads.clone(), store.folded.writer()).expect("index opens"));
+    let indexed = Arc::new(
+        IndexedMemory::over_reads(store.reads.clone(), store.folded.writer()).expect("index opens"),
+    );
     indexed.rebuild().await.expect("index fills");
     let port = Arc::new(RecordingSearch {
         inner: Retrieval::new(indexed.index(), vec![indexed.clone()]),
         asked: std::sync::Mutex::new(Vec::new()),
     });
     let jojobot = Jojobot::new(
-        crate::MemoryPorts { reads: store.reads.clone(), writes: store.writes.clone() },
+        crate::MemoryPorts {
+            reads: store.reads.clone(),
+            writes: store.writes.clone(),
+        },
         port.clone(),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),
@@ -6867,7 +6874,8 @@ async fn a_field_filtered_recall_asks_for_the_carriers(store: jojobot_adapters::
             })
             .collect();
         let id = EntityId::new(EntityKind::THING, word.clone());
-        let added = store.writes
+        let added = store
+            .writes
             .add_entity(NewEntity::new(
                 id.clone(),
                 format!("Spot {word}"),
@@ -7253,7 +7261,9 @@ async fn a_browse_that_does_not_fit_reads_only_what_it_serves_and_counts_the_res
     memory.reads = memory.reads.clone().with_after_read({
         let reads = reads.clone();
         move |name| {
-            if name == "recall" { reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+            if name == "recall" {
+                reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
             async {}
         }
     });
@@ -7266,7 +7276,8 @@ async fn a_browse_that_does_not_fit_reads_only_what_it_serves_and_counts_the_res
         // Staged past the near-miss screen, which would hold sixty numbered
         // names against each other; what is under test here is the read.
         memory.place_past_the_guard(&id).await;
-        memory.writes
+        memory
+            .writes
             .capture(NewFact {
                 details: Some("a long account of the visit ".repeat(30)),
                 ..NewFact::about(id, "was visited", jiff::civil::date(2026, 10, 1))
@@ -7285,7 +7296,10 @@ async fn a_browse_that_does_not_fit_reads_only_what_it_serves_and_counts_the_res
     let first = recall_json(&jojobot, browse(None)).await;
     let reads = reads.load(std::sync::atomic::Ordering::SeqCst) - before;
     let shown = first["objects"].as_array().expect("objects").len();
-    assert!(reads >= shown, "the probe observed the served records: {shown} served, {reads} read");
+    assert!(
+        reads >= shown,
+        "the probe observed the served records: {shown} served, {reads} read"
+    );
     assert!(
         shown > 1 && shown < 60,
         "the fixture must overflow the ceiling and still serve several: {shown}"
@@ -8099,10 +8113,7 @@ async fn a_stored_where_past_a_cap_is_refused_naming_the_view_and_the_fix() {
         ")".repeat(MAX_DEPTH + 1)
     );
     for (what, line, cap) in [("long", long, MAX_LENGTH), ("deep", deep, MAX_DEPTH)] {
-        memory.fields_past_the_guard(
-            "view:urgent-things",
-            &[("where", line.as_str())],
-        );
+        memory.fields_past_the_guard("view:urgent-things", &[("where", line.as_str())]);
         let refused = jojobot
             .recall(Parameters(by_view("urgent-things")))
             .await
@@ -10281,7 +10292,8 @@ async fn an_app_written_claim_says_so_on_a_records_read_and_on_its_history_and_a
     };
     let memory = crate::harness::Served::plain();
     let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
-    memory.writes
+    memory
+        .writes
         .add_entity(NewEntity::new(
             EntityId("thread:springfield-deploys".into()),
             "Springfield deploys",
@@ -10320,7 +10332,8 @@ async fn an_app_written_claim_says_so_on_a_records_read_and_on_its_history_and_a
         "2026-10-19T12:00:00Z".into(),
         jiff::civil::date(2026, 10, 19),
     );
-    let (_, fact) = memory.writes
+    let (_, fact) = memory
+        .writes
         .record_app_event(event)
         .await
         .expect("the store takes it")
