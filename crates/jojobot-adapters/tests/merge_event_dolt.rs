@@ -134,7 +134,7 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
         "the address from before the merge resolves"
     );
     assert!(
-        folded.claim_history(&new_claim).await.is_ok(),
+        folded.reads().claim_history(&new_claim).await.is_ok(),
         "and reads its claim's history through the fold"
     );
 
@@ -142,7 +142,7 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
     assert_eq!(folded.moved_address(&old_claim).await.expect("reads"), None);
     assert!(
         matches!(
-            folded.claim_history(&old_claim).await,
+            folded.reads().claim_history(&old_claim).await,
             Err(MemoryError::AlreadyMerged { .. })
         ),
         "an address into a merge with no event says the thing was merged away"
