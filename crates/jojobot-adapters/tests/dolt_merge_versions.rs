@@ -7,9 +7,119 @@ use jojobot_adapters::dolt::{memory::DoltMemory, migrate};
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{TestStore, shared_database, without_stamps};
 use jojobot_domain::memory::{
-    EntityId, EntityPatch, EntityVersion, FactAddress, FactId, FactPatch, FieldAges, Memory,
+    EntityId, EntityPatch, EntitySnapshot, EntityVersion, FactAddress, FactId, FactPatch, FieldAges,
     NewEntity, NewFact,
 };
+use sqlx::Row;
+
+// Read the persisted snapshots independently of the importer and claims State.
+// These fixtures keep their handles; only the child's display name changes.
+async fn persisted_history(
+    pool: &sqlx::MySqlPool,
+    entity: &EntityId,
+) -> Result<Vec<EntityVersion>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT w.*, e.id AS current_handle, \
+         COALESCE(p.id, w.parent) AS parent_handle, \
+         COALESCE(m.id, w.merged_into) AS merged_handle \
+         FROM entity_write w JOIN entity e ON e.badge = w.badge \
+         OR (w.badge IS NULL AND e.id = w.entity) \
+         LEFT JOIN entity p ON p.badge = w.parent OR p.id = w.parent \
+         LEFT JOIN entity m ON m.badge = w.merged_into OR m.id = w.merged_into \
+         WHERE e.id = ? OR e.badge IN \
+         (SELECT folded FROM merge_event WHERE ordinal = 0 AND survivor = \
+         (SELECT badge FROM entity WHERE id = ?)) \
+         ORDER BY w.written_at, w.entity, w.ordinal",
+    )
+    .bind(entity.as_str())
+    .bind(entity.as_str())
+    .fetch_all(pool)
+    .await?;
+    let mut versions = Vec::new();
+    for row in rows {
+        let text = |key: &str| row.try_get::<Option<String>, _>(key);
+        let snapshot = text("name")?
+            .map(|name| -> Result<EntitySnapshot, sqlx::Error> {
+                Ok(EntitySnapshot {
+                    kind: text("kind")?.unwrap_or_default(),
+                    name,
+                    source: text("source")?.unwrap_or_default(),
+                    crm: text("crm")?,
+                    parent: text("parent_handle")?.map(EntityId),
+                    boot: text("boot")?.unwrap_or_default(),
+                    archived_reason: text("archived_reason")?,
+                    archived_at: text("archived_at")?,
+                    merged_into: text("merged_handle")?.map(EntityId),
+                    aliases: text("aliases")?.map_or_else(Vec::new, |raw| {
+                        serde_json::from_str(&raw).expect("the fixture aliases decode")
+                    }),
+                    prose: text("prose")?.unwrap_or_default(),
+                })
+            })
+            .transpose()?;
+        versions.push(EntityVersion {
+            ordinal: 0,
+            thing: EntityId(row.try_get("current_handle")?),
+            written_at: text("written_at")?.map(|stamp| stamp.parse().expect("a fixture moment")),
+            session: text("session")?,
+            snapshot,
+        });
+    }
+    versions.sort_by_key(|version| version.written_at);
+    for (ordinal, version) in versions.iter_mut().enumerate() {
+        version.ordinal = ordinal + 1;
+    }
+    Ok(versions)
+}
+
+async fn persisted_child_ages(
+    pool: &sqlx::MySqlPool,
+    child: &EntityId,
+) -> Result<FieldAges, sqlx::Error> {
+    let history = persisted_history(pool, child).await?;
+    let stamps: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT written_at FROM fact_write WHERE entity = (SELECT badge FROM entity WHERE id = ?) \
+         UNION ALL SELECT written_at FROM field_write WHERE entity = (SELECT badge FROM entity WHERE id = ?)",
+    )
+    .bind(child.as_str())
+    .bind(child.as_str())
+    .fetch_all(pool)
+    .await?;
+    let newest = history
+        .iter()
+        .filter_map(|version| version.written_at)
+        .chain(
+            stamps
+                .into_iter()
+                .flatten()
+                .map(|stamp| stamp.parse().expect("a fixture moment")),
+        )
+        .max();
+    let fields: Vec<(String, String)> = sqlx::query_as(
+        "SELECT `key`, written_at FROM field_write WHERE entity = (SELECT badge FROM entity WHERE id = ?)",
+    )
+    .bind(child.as_str())
+    .fetch_all(pool)
+    .await?;
+    let keys = fields
+        .into_iter()
+        .map(|(key, stamp)| (key, stamp.parse().expect("a fixture moment")))
+        .collect();
+    Ok(FieldAges { newest, keys })
+}
+
+// This State comes from persisted historical rows, not the live writer's lender
+// or its event stream. Re-import after the moved-claim rewrite to keep that edge.
+async fn persisted_reads(store: &DoltMemory) -> jojobot_domain::log::claims::Reads {
+    let rows = store.import_rows().await.expect("the historical rows read");
+    let events = jojobot_domain::log::claims::import::import(&rows.rows)
+        .expect("the historical rows map");
+    let state = jojobot_domain::log::claims::State::replay(&events);
+    jojobot_domain::log::claims::Reads::new(
+        Arc::new(std::sync::Mutex::new(state)),
+        Arc::new(|| Ok(())),
+    )
+}
 
 async fn merged(label: &str) -> (sqlx::MySqlPool, Arc<DoltMemory>, Folded) {
     let pool = shared_database(label).await.expect("a database of its own");
@@ -112,9 +222,8 @@ fn from_state(folded: &Folded, handle: &str) -> (Vec<EntityVersion>, FieldAges) 
 /// The six versions include the merge row even after a later survivor claim.
 #[tokio::test]
 async fn merge_versions_live_history_matches_the_six_store_versions() {
-    let (_pool, store, folded) = merged("merge-versions-live").await;
-    let expected = store
-        .entity_history(&EntityId("person:homer".into()))
+    let (pool, _store, folded) = merged("merge-versions-live").await;
+    let expected = persisted_history(&pool, &EntityId("person:homer".into()))
         .await
         .expect("store history");
     assert_eq!(expected.len(), 6, "{expected:?}");
@@ -128,9 +237,9 @@ async fn merge_versions_live_history_matches_the_six_store_versions() {
 /// A moved child's versions and newest change come from the same merge.
 #[tokio::test]
 async fn merge_versions_live_child_history_and_ages_match_the_store() {
-    let (_pool, store, folded) = merged("merge-versions-child").await;
+    let (pool, _store, folded) = merged("merge-versions-child").await;
     let child = EntityId("work:gamma".into());
-    let expected = store.entity_history(&child).await.expect("child history");
+    let expected = persisted_history(&pool, &child).await.expect("child history");
     assert_eq!(expected.len(), 2, "{expected:?}");
     let (versions, ages) = from_state(&folded, "work:gamma");
     assert_eq!(
@@ -141,14 +250,14 @@ async fn merge_versions_live_child_history_and_ages_match_the_store() {
         without_stamps(&format!("{ages:?}")),
         without_stamps(&format!(
             "{:?}",
-            store.field_ages(&child).await.expect("child ages")
+            persisted_child_ages(&pool, &child).await.expect("child ages")
         ))
     );
 }
 
 #[tokio::test]
 async fn merge_versions_import_matches_the_same_six_store_versions() {
-    let (_pool, store, _folded) = merged("merge-versions-import").await;
+    let (pool, store, _folded) = merged("merge-versions-import").await;
     let read = store.import_rows().await.expect("read the stored rows");
     let events = jojobot_domain::log::claims::import::import(&read.rows).expect("map the rows");
     let state = jojobot_domain::log::claims::State::replay(&events);
@@ -157,8 +266,7 @@ async fn merge_versions_import_matches_the_same_six_store_versions() {
     assert_eq!(versions.len(), 6);
     assert_eq!(
         versions,
-        store
-            .entity_history(&EntityId("person:homer".into()))
+        persisted_history(&pool, &EntityId("person:homer".into()))
             .await
             .expect("store history")
     );
@@ -171,7 +279,7 @@ async fn merge_versions_import_matches_the_same_six_store_versions() {
 
 #[tokio::test]
 async fn merge_versions_import_keeps_the_childs_historic_snapshot_and_ages() {
-    let (_pool, store, folded) = merged("merge-versions-import-child").await;
+    let (pool, store, folded) = merged("merge-versions-import-child").await;
     let child = EntityId("work:gamma".into());
     let writes = jojobot_domain::log::claims::Writes::over_log(
         folded.writer().write_port(),
@@ -204,7 +312,7 @@ async fn merge_versions_import_keeps_the_childs_historic_snapshot_and_ages() {
         without_stamps(&format!("{versions:?}")),
         without_stamps(&format!(
             "{:?}",
-            store.entity_history(&child).await.expect("store history")
+            persisted_history(&pool, &child).await.expect("store history")
         ))
     );
     assert_eq!(
@@ -214,7 +322,7 @@ async fn merge_versions_import_keeps_the_childs_historic_snapshot_and_ages() {
         )),
         without_stamps(&format!(
             "{:?}",
-            store.field_ages(&child).await.expect("store ages")
+            persisted_child_ages(&pool, &child).await.expect("store ages")
         ))
     );
 }
@@ -235,7 +343,7 @@ async fn merge_versions_folded_reads_match_the_store() {
     macro_rules! same {
         ($method:ident $(, $arg:expr)*) => {{
             let actual = format!("{:?}", reads.$method(&gone $(, $arg)*).await);
-            let expected = format!("{:?}", store.$method(&gone $(, $arg)*).await);
+            let expected = format!("{:?}", persisted_reads(&store).await.$method(&gone $(, $arg)*).await);
             let (actual, expected) = if matches!(stringify!($method), "entity_history" | "field_ages") {
                 (without_stamps(&actual), without_stamps(&expected))
             } else {
