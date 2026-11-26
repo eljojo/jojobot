@@ -12,12 +12,9 @@ use jiff::civil::Date;
 use jojobot::config::UiConfig;
 use jojobot::ui::Ui;
 use jojobot::{AppState, build_app};
-use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::mailbox::{MailboxName, Mailboxes, MessageId, NewMessage};
-use jojobot_domain::memory::search::Search;
-use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
 use jojobot_domain::session::Sessions;
 use jojobot_domain::session::testing::InMemorySessions;
 use tokio_util::sync::CancellationToken;
@@ -43,33 +40,59 @@ struct Served {
 /// An instance whose record names `operator`, with a person and a bot that each
 /// own a box holding one message. `homer_boxes` is how many boxes the person owns.
 async fn serve(operator: &str, homer_boxes: usize) -> Served {
-    let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
+    let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
+    let sessions: Arc<dyn Sessions> = Arc::new(InMemorySessions::new());
+    let opened =
+        support::log_stack::LogStack::open(jojobot_domain::clock::Clock::default(), None).await;
+    let memory = opened.harness.writes.clone();
     let homer = EntityId("person:homer".into());
     let gamma = EntityId("bot:gamma".into());
+    let instance = EntityId("topic:instance".into());
     for new in [
         NewEntity::new(homer.clone(), "Homer", "the fixture roster"),
         NewEntity::new(gamma.clone(), "Gamma", "the fixture roster"),
-        NewEntity::new(
-            EntityId("topic:instance".into()),
-            "This instance",
-            "the fixture roster",
-        ),
+        NewEntity::new(instance.clone(), "This instance", "the fixture roster"),
     ] {
         memory.add_entity(new).await.expect("written");
     }
-    let mut naming = NewFact::about(
-        EntityId("topic:instance".into()),
-        "who the operator is",
-        Date::constant(2026, 3, 4),
-    );
-    naming.provenance = Provenance::Testimony;
-    naming
-        .fields
-        .insert("operator".to_string(), operator.to_string());
-    naming.sets.insert("operator".to_string());
-    memory.capture(naming).await.expect("the operator is named");
+    // **A record that names a bot as the operator is one an older store holds**: the
+    // `topic` kind refuses it at a write, so it is planted as events, and the page has to
+    // answer it all the same. A record that names a person is an ordinary write.
+    match operator.starts_with("bot:") {
+        true => {
+            opened
+                .harness
+                .plant_a_claim_past_the_kind(
+                    &instance,
+                    "who the operator is",
+                    "operator",
+                    operator,
+                    Some(&EntityId(operator.to_string())),
+                )
+                .await;
+        }
+        false => {
+            let mut naming = NewFact::about(
+                instance.clone(),
+                "who the operator is",
+                Date::constant(2026, 3, 4),
+            );
+            naming.provenance = Provenance::Testimony;
+            naming
+                .fields
+                .insert("operator".to_string(), operator.to_string());
+            naming.sets.insert("operator".to_string());
+            memory.capture(naming).await.expect("the operator is named");
+        }
+    }
+    let stack = opened
+        .start(
+            jojobot_domain::clock::Clock::default(),
+            &sessions,
+            &(mailboxes.clone() as Arc<dyn Mailboxes>),
+        )
+        .await;
 
-    let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
     let homers = MailboxName::named_for(&homer);
     let gammas = MailboxName::named_for(&gamma);
     mailboxes
@@ -116,8 +139,6 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let indexed = Arc::new(IndexedMemory::new(memory.clone()).expect("the search index opens"));
-    let search: Arc<dyn Search> = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
     let ui = Ui::new(
         &UiConfig {
             client_id: CLIENT_ID.to_string(),
@@ -134,14 +155,14 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
         issuer: Some(support::ISS.to_string()),
         validator: None,
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
-        reads: jojobot_domain::memory::testing::reads_of(indexed.memory().as_ref()),
-        writes: jojobot_domain::log::claims::Writes::over(indexed.memory()),
-        search,
+        reads: stack.harness.reads.clone(),
+        writes: stack.harness.writes.clone(),
+        search: stack.search.clone(),
         mailboxes: mailboxes.clone() as Arc<dyn Mailboxes>,
-        sessions: Arc::new(InMemorySessions::new()) as Arc<dyn Sessions>,
+        sessions,
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         requests: None,
-        registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
+        registry: stack.registry.clone(),
         ui: Some(Arc::new(ui)),
         clock: jojobot_domain::clock::Clock::default(),
         quiet_after: None,

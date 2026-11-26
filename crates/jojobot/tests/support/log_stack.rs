@@ -90,10 +90,18 @@ impl LogStack {
             .into_iter()
             .chain(jojobot_mcp::seed::shipped_types())
             .collect();
+        Self::open_declaring(clock, log, &shipped).await
+    }
+
+    async fn open_declaring(
+        clock: Clock,
+        log: Option<InMemoryLog>,
+        shipped: &[jojobot_domain::memory::types::DeclaredType],
+    ) -> Opened {
         let supplied = jojobot_mcp::provisions();
         let harness = match log {
-            None => LogHarness::boot_at(clock, &supplied, &shipped).await,
-            Some(log) => LogHarness::boot_over_at(clock, log, &supplied, &shipped).await,
+            None => LogHarness::boot_at(clock, &supplied, shipped).await,
+            Some(log) => LogHarness::boot_over_at(clock, log, &supplied, shipped).await,
         };
         let indexed = Arc::new(harness.indexed().await);
         let search: Arc<dyn Search> =
