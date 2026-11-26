@@ -465,6 +465,7 @@ impl Merged {
     async fn before(pool: sqlx::MySqlPool) -> Merged {
         crate::testing::TestStore::open(&pool).await;
         let writer = crate::writer::Writer::default();
+        crate::testing::open_seam(&writer, &pool).await;
         let inside = writer.clone();
         writer
             .run(async move { Merged::building(pool, inside).await })
@@ -474,6 +475,9 @@ impl Merged {
     async fn building(pool: sqlx::MySqlPool, writer: crate::writer::Writer) -> Merged {
         let memory = DoltMemory::open(pool.clone());
         let memory = memory.journaled();
+        let writes = jojobot_domain::log::claims::Writes::over_log(
+            writer.write_port(), jojobot_domain::clock::Clock::Real,
+        ).serialised_by(writer.serial());
         let survivor = EntityId::person("person:homer");
         let folded = EntityId::person("person:apu");
         let pointing = EntityId("bot:moe".into());
@@ -482,7 +486,7 @@ impl Merged {
             if handle == &folded {
                 entity.aliases = vec!["Squishee Man".into()];
             }
-            memory
+            writes
                 .add_entity(entity)
                 .await
                 .expect("add_entity ok")
@@ -492,7 +496,7 @@ impl Merged {
         // A thing under the folded one, which the merge re-points at the survivor.
         let mut child = NewEntity::new(EntityId("place:leftorium".into()), "Leftorium", "fixture");
         child.parent = Some(folded.clone());
-        memory
+        writes
             .add_entity(child)
             .await
             .expect("add_entity ok")
@@ -518,7 +522,7 @@ impl Merged {
                 .collect();
             fact
         };
-        let own = memory
+        let own = writes
             .capture(said(
                 &survivor,
                 "keeps bees",
@@ -541,27 +545,27 @@ impl Merged {
         );
         // A reference of the claim's own, which moves with the claim.
         first_claim.refs = vec![pointing.clone()];
-        let first = memory
+        let first = writes
             .capture(first_claim)
             .await
             .expect("capture ok")
             .written()
             .expect("the guard waves it through")
             .address();
-        let second = memory
+        let second = writes
             .capture(said(&folded, "closes at night", &[("own_shift", "night")]))
             .await
             .expect("capture ok")
             .written()
             .expect("the guard waves it through")
             .address();
-        memory
+        writes
             .capture(said(&survivor, "keeps a car", &[("mood", "cheerful")]))
             .await
             .expect("capture ok")
             .written()
             .expect("the guard waves it through");
-        memory
+        writes
             .update_fact(
                 &second,
                 FactPatch {
@@ -582,7 +586,7 @@ impl Merged {
         // derived from, and a mark naming that claim.
         // Two lists that name both sides of the merge, one under a key nothing
         // declares and one under a declared reference list.
-        memory
+        writes
             .declare_type(
                 jojobot_domain::memory::types::DeclaredType::new(
                     "regulars-fixture",
@@ -607,14 +611,14 @@ impl Merged {
         pointer.edge = Some(Edge::new(EdgeShape::Connection, folded.clone()));
         pointer.refs = vec![folded.clone()];
         pointer.derived_from = Some(first.clone());
-        let pointing_claim = memory
+        let pointing_claim = writes
             .capture(pointer)
             .await
             .expect("capture ok")
             .written()
             .expect("the guard waves it through")
             .address();
-        memory
+        writes
             .update_fact(
                 &pointing_claim,
                 FactPatch {
@@ -652,6 +656,9 @@ impl Merged {
 
     /// Fold the one thing into the other, and keep the map the merge event holds.
     async fn fold(&mut self) {
+        let writes = jojobot_domain::log::claims::Writes::over_log(
+            self.writer.write_port(), jojobot_domain::clock::Clock::Real,
+        ).serialised_by(self.writer.serial());
         let (memory, folded, survivor) = (
             self.memory.clone(),
             self.folded.clone(),
@@ -660,7 +667,7 @@ impl Merged {
         self.moved = self
             .writer
             .run(async move {
-                memory
+                writes
                     .merge(
                         &folded,
                         &survivor,
