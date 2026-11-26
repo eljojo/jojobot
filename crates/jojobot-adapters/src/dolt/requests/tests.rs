@@ -1,7 +1,7 @@
 use super::*;
 use crate::dolt::memory::DoltMemory;
 use crate::testing::{Scratch, free_port, migrated_database, start_unhurried};
-use jojobot_domain::memory::{Memory, NewEntity, NewFact};
+use jojobot_domain::memory::{NewEntity, NewFact};
 use jojobot_domain::request::{Request, Scope, armed, within};
 
 /// A fill belongs to the commit of its call, even after the State has accepted
@@ -139,7 +139,7 @@ async fn a_late_finish_does_not_complete_an_expired_part() {
     let bot = EntityId("bot:alpha".into());
     let subject = EntityId("thing:beta".into());
     for (id, name) in [(&bot, "Alpha"), (&subject, "Beta")] {
-        jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
+        jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), clock(0)).serialised_by(memory.writer().serial())
             .add_entity(NewEntity::new(id.clone(), name, "fixture"))
             .await
             .unwrap()
@@ -161,7 +161,7 @@ async fn a_late_finish_does_not_complete_an_expired_part() {
         armed_part(
             "one",
             None,
-            jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial()).capture(NewFact::about(subject, "one part", written_on)),
+            jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), clock(0)).serialised_by(memory.writer().serial()).capture(NewFact::about(subject, "one part", written_on)),
         ),
     )
     .await
@@ -288,7 +288,7 @@ async fn a_folded_thing_keeps_its_own_identity_in_the_ledger() {
         EntityId(handles[2].into()),
     );
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
-    memory
+    jojobot_domain::log::claims::Writes::over_log(memory.writer().write_port(), jojobot_domain::clock::Clock::Real).serialised_by(memory.writer().serial())
         .merge(
             &folded,
             &survivor,
