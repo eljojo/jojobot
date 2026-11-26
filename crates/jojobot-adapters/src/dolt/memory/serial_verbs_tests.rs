@@ -48,7 +48,8 @@ async fn world(name: &str) -> World {
         EntityId("person:homer".into()),
         EntityId("role:contract-lease-stamp".into()),
     );
-    let adding = dolt.clone();
+    crate::testing::open_seam(&writer, &pool).await;
+    let adding = Writes::over_log(writer.write_port(), Clock::Real).serialised_by(writer.serial());
     let (b, h, r) = (bot.clone(), homer.clone(), role.clone());
     writer
         .run(async move {
