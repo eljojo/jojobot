@@ -14,9 +14,7 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{free_port, migrated_database};
-use jojobot_domain::memory::{
-    EntityId, FactAddress, Memory, MemoryError, NewEntity, NewFact, Provenance,
-};
+use jojobot_domain::memory::{EntityId, FactAddress, MemoryError, NewEntity, NewFact, Provenance};
 
 use jojobot_adapters::testing::Scratch;
 
@@ -155,9 +153,10 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
         ),
         "an address into a merge with no event says the thing was merged away"
     );
+    let store = jojobot_adapters::testing::TestStore::over(&pool, store).await;
     assert!(
         matches!(
-            store.claim_history(&old_claim).await,
+            store.reads.claim_history(&old_claim).await,
             Err(MemoryError::AlreadyMerged { .. })
         ),
         "and so does the store"
