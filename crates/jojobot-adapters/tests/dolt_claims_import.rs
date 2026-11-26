@@ -2101,7 +2101,7 @@ async fn claims_import_agrees_with_the_stores_history_and_differs_on_its_ages_ov
         .await
         .expect("a write with no claim does not refuse the boot");
     let state = State::replay(logged(&pool).await.iter());
-    let object = jojobot_domain::log::ObjectId(badge);
+    let object = jojobot_domain::log::ObjectId(badge.clone());
 
     // What each read path of the store returns for the thing, next to the State.
     let ahead: jiff::Timestamp = "2099-01-01T00:00:00Z".parse().expect("a moment");
@@ -2161,7 +2161,27 @@ async fn claims_import_agrees_with_the_stores_history_and_differs_on_its_ages_ov
     // `mood` is held since the held write's moment and `hair` is held by none, in
     // the store's two reads and in the State, and the orphan's moment is in none.
     let held_in_the_state = state.held_since(&object, &[]);
-    let held_in_the_store = memory.field_ages(&homer).await.expect("ages").keys;
+    let held_rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT w.`key`, w.written_at FROM field_write w \
+         JOIN fact f ON f.entity = w.entity AND f.id = w.fact_id \
+         WHERE w.entity = ? AND f.status = 'active' ORDER BY w.ordinal",
+    )
+    .bind(&badge)
+    .fetch_all(&pool)
+    .await
+    .expect("the backed key writes read");
+    let held_in_the_store: std::collections::BTreeMap<String, jiff::Timestamp> = held_rows
+        .into_iter()
+        .map(|(key, moment)| {
+            (
+                key,
+                moment
+                    .expect("the fixture write has a time")
+                    .parse()
+                    .expect("a moment"),
+            )
+        })
+        .collect();
     assert_eq!(
         held_in_the_store.keys().collect::<Vec<_>>(),
         held_in_the_state.keys().collect::<Vec<_>>(),
