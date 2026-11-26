@@ -12,7 +12,6 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database, start_unhurried};
-use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::memory::{
     EntityId, FactPatch, FactStatus, Guarded, Memory, NewEntity, NewFact,
 };
@@ -135,16 +134,16 @@ async fn over_the_log_the_scan_names_exactly_the_record_over_the_ceiling() {
 
 #[tokio::test]
 async fn the_scan_names_only_the_active_record_over_the_ceiling() {
-    let memory = std::sync::Arc::new(InMemoryMemory::booted());
-    let writes = jojobot_domain::log::claims::Writes::over(memory.clone());
+    let opened = log_stack::LogStack::open(jojobot_domain::clock::Clock::default(), None).await;
+    let (writes, memory) = (opened.harness.writes.clone(), opened.harness.reads.clone());
     let (active, thing) = seeded_with_one_over(&writes).await;
     let subject = EntityId(thing);
     let mut old = NewFact::about(subject.clone(), "an old note", date(2026, 10, 1));
     old.details = Some(text(ANSWER_CEILING + 2_000));
-    let Guarded::Written(old) = memory.capture(old).await.expect("the record lands") else {
+    let Guarded::Written(old) = writes.capture(old).await.expect("the record lands") else {
         panic!("the direct store accepts the old record");
     };
-    let archived = memory
+    let archived = writes
         .update_fact(
             &old.address(),
             FactPatch {
@@ -179,11 +178,9 @@ async fn the_scan_names_only_the_active_record_over_the_ceiling() {
 }
 
 #[tokio::test]
-async fn over_the_fake_a_store_holding_none_reports_none() {
-    let memory = std::sync::Arc::new(InMemoryMemory::booted());
-    let reads = jojobot_domain::memory::testing::reads_of(memory.as_ref());
-    let writes = jojobot_domain::log::claims::Writes::over(memory);
-    a_store_holding_none_reports_none(&reads, &writes).await;
+async fn over_the_log_a_store_holding_none_reports_none() {
+    let opened = log_stack::LogStack::open(jojobot_domain::clock::Clock::default(), None).await;
+    a_store_holding_none_reports_none(&opened.harness.reads, &opened.harness.writes).await;
 }
 
 /// A real store of this case's own, migrated and seeded with the kinds.
