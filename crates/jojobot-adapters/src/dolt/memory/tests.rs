@@ -13,61 +13,7 @@ mod merge_numbering;
 #[tokio::test]
 async fn legacy_claim_readers_use_the_imports_run_selector() {
     use jojobot_domain::memory::{Edge, EdgeShape};
-    let pool = shared_database("legacyselector")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("schema");
-    let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    // **The rows are seeded as the table reader finds them**: the case is about the run
-    // selector over legacy rows, and a write through the log writes no row.
-    for (handle, name) in [
-        ("bot:bart", "Bart"),
-        ("bot:marge", "Marge"),
-        ("thread:alpha", "Alpha"),
-    ] {
-        crate::testing::legacy::seed_entity_rows(
-            &pool,
-            NewEntity::new(EntityId(handle.into()), name, "case"),
-        )
-        .await
-        .expect("the entity row is seeded");
-    }
-    let bart = EntityId("bot:bart".into());
-    let thread = EntityId("thread:alpha".into());
-    let thought = dolt
-        .seed_capture(NewFact {
-            session: Some("run-alpha".into()),
-            edge: Some(Edge::new(EdgeShape::Connection, thread.clone())),
-            ..NewFact::about(bart.clone(), "follows alpha", date(2026, 10, 1))
-        })
-        .await
-        .expect("capture")
-        .written()
-        .expect("allowed");
-    dolt.seed_capture(NewFact {
-        session: Some("run-alpha".into()),
-        ..NewFact::about(thread.clone(), "alpha note", date(2026, 10, 1))
-    })
-    .await
-    .expect("capture")
-    .written()
-    .expect("allowed");
-    // Older writes carry only the run; its rows are the remaining origin.
-    sqlx::query("UPDATE fact_write SET bot = NULL")
-        .execute(&pool)
-        .await
-        .expect("legacy writes");
-    for (id, bot) in [("alpha", "bot:bart"), ("beta", "bot:marge")] {
-        sqlx::query("INSERT INTO session (id, sid, bot, focus, started_at, state) VALUES (?, 'run-alpha', ?, 'writing', '2026-10-01T00:00:00Z', 'wrapped')")
-            .bind(id).bind(bot).execute(&pool).await.expect("session row");
-    }
-    let key = dolt
-        .resolve(&mut pool.begin().await.expect("tx"), &bart)
-        .await
-        .expect("resolve")
-        .expect("bot")
-        .0;
-    for (beta_run, state, alpha_time, beta_time, expected) in [
+    for (case, (beta_run, state, alpha_time, beta_time, expected)) in [
         (
             None,
             "wrapped",
@@ -96,7 +42,63 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
             "2026-10-01T00:00:00Z",
             "bot:bart",
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pool = shared_database(&format!("legacyselector{case}"))
+            .await
+            .expect("a database of its own");
+        migrate::run(&pool).await.expect("schema");
+        let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
+        for (handle, name) in [
+            ("bot:bart", "Bart"),
+            ("bot:marge", "Marge"),
+            ("thread:alpha", "Alpha"),
+        ] {
+            crate::testing::legacy::seed_entity_rows(
+                &pool,
+                NewEntity::new(EntityId(handle.into()), name, "case"),
+            )
+            .await
+            .expect("added");
+        }
+        let bart = EntityId("bot:bart".into());
+        let thread = EntityId("thread:alpha".into());
+        let thought = dolt
+            .seed_capture(NewFact {
+                session: Some("run-alpha".into()),
+                edge: Some(Edge::new(EdgeShape::Connection, thread.clone())),
+                ..NewFact::about(bart.clone(), "follows alpha", date(2026, 10, 1))
+            })
+            .await
+            .expect("capture")
+            .written()
+            .expect("allowed");
+        dolt.seed_capture(NewFact {
+            session: Some("run-alpha".into()),
+            ..NewFact::about(thread.clone(), "alpha note", date(2026, 10, 1))
+        })
+        .await
+        .expect("capture")
+        .written()
+        .expect("allowed");
+        // Older writes carry only the run; its rows are the remaining origin.
+        sqlx::query("UPDATE fact_write SET bot = NULL")
+            .execute(&pool)
+            .await
+            .expect("legacy writes");
+        for (id, bot) in [("alpha", "bot:bart"), ("beta", "bot:marge")] {
+            sqlx::query("INSERT INTO session (id, sid, bot, focus, started_at, state) VALUES (?, 'run-alpha', ?, 'writing', '2026-10-01T00:00:00Z', 'wrapped')")
+            .bind(id).bind(bot).execute(&pool).await.expect("session row");
+        }
+        let key = dolt
+            .resolve(&mut pool.begin().await.expect("tx"), &bart)
+            .await
+            .expect("resolve")
+            .expect("bot")
+            .0;
+
         sqlx::query("UPDATE session SET started_at = ? WHERE id = 'alpha'")
             .bind(alpha_time)
             .execute(&pool)
@@ -131,7 +133,15 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
             "single reader: {state}, {alpha_time}, {beta_time}"
         );
         tx.rollback().await.expect("rollback");
-        let recalled = dolt.recall(&bart).await.expect("assembled claims");
+        crate::testing::legacy::import_claims_now(&pool).await;
+        let memory = std::sync::Arc::new(crate::fold::Folded::new(dolt.clone()));
+        crate::testing::open_seam(&memory.writer(), &pool).await;
+        memory.rebuild().await.expect("the imported image fills");
+        let recalled = memory
+            .reads()
+            .recall(&bart)
+            .await
+            .expect("assembled claims");
         assert_eq!(
             recalled
                 .iter()
