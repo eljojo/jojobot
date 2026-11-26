@@ -19,19 +19,24 @@ async fn merged(label: &str) -> (sqlx::MySqlPool, Arc<DoltMemory>, Folded) {
     let folded = Folded::new(store.clone());
     open_seam(&folded.writer(), &pool).await;
     folded.rebuild().await.expect("the State fills");
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        folded.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(folded.writer().serial());
     for (handle, name) in [
         ("bot:beta", "Beta"),
         ("person:homer", "Homer"),
         ("person:bart", "Bart"),
     ] {
-        folded
+        writes
             .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
             .await
             .expect("create")
             .written()
             .expect("not blocked");
     }
-    folded
+    writes
         .add_entity(NewEntity {
             parent: Some(EntityId("person:bart".into())),
             ..NewEntity::new(EntityId("work:gamma".into()), "Gamma", "fixture")
@@ -45,7 +50,7 @@ async fn merged(label: &str) -> (sqlx::MySqlPool, Arc<DoltMemory>, Folded) {
         ("person:bart", "Bart beta"),
         ("person:homer", "Homer gamma"),
     ] {
-        folded
+        writes
             .update_entity(
                 &EntityId(handle.into()),
                 EntityPatch {
@@ -58,7 +63,7 @@ async fn merged(label: &str) -> (sqlx::MySqlPool, Arc<DoltMemory>, Folded) {
             .written()
             .expect("not blocked");
     }
-    folded
+    writes
         .capture(NewFact::about(
             EntityId("person:bart".into()),
             "before the merge",
@@ -68,7 +73,7 @@ async fn merged(label: &str) -> (sqlx::MySqlPool, Arc<DoltMemory>, Folded) {
         .expect("claim")
         .written()
         .expect("not blocked");
-    folded
+    writes
         .merge(
             &EntityId("person:bart".into()),
             &EntityId("person:homer".into()),
@@ -79,7 +84,7 @@ async fn merged(label: &str) -> (sqlx::MySqlPool, Arc<DoltMemory>, Folded) {
         )
         .await
         .expect("merge");
-    folded
+    writes
         .capture(NewFact::about(
             EntityId("person:homer".into()),
             "after the merge",
