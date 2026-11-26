@@ -22,7 +22,7 @@ pub(super) async fn a_board(s: &Session) {
     s.call(
         "declare_type",
         json!({
-            "name": "thing",
+            "name": "board",
             "fields": [
                 { "key": "due", "holds": "date" },
                 { "key": "size", "holds": "number" },
@@ -31,7 +31,7 @@ pub(super) async fn a_board(s: &Session) {
         }),
     )
     .await
-    .says("\"name\":\"thing\"");
+    .says("\"name\":\"board\"");
     s.add("person:milhouse", "Milhouse").await;
     for (handle, name) in [
         ("thing:gamma", "Gamma"),
@@ -326,30 +326,10 @@ async fn a_comparison_needs_the_declaration_of_the_kind_named_and_every_mistake_
     undated.says("declare_type");
     undated.says("date");
 
-    // …and a declaration named for ANOTHER kind belongs to that kind: a person's
-    // `rank` is not a thing's. A call naming the kind is refused, and a call
-    // naming none leaves the things out and counts them rather than shrinking in
-    // silence.
-    s.call(
-        "declare_type",
-        json!({
-            "name": "person",
-            "fields": [{ "key": "rank", "holds": "number" }],
-        }),
-    )
-    .await
-    .says("\"name\":\"person\"");
-    refused("rank > 1").await.says("declare_type");
-    let by_kind = s
-        .shape(
-            "everything ranked above one, naming no kind",
-            json!({ "where": "rank > 1" }),
-        )
-        .await;
-    assert!(handles_of(&by_kind).is_empty(), "{}", by_kind.raw());
-    let left_out = &by_kind.json()["left_out_unlicensed"];
-    assert_eq!(left_out[0]["kind"], "thing", "{}", by_kind.raw());
-    assert_eq!(left_out[0]["count"], 2, "{}", by_kind.raw());
+    // **A declaration named for a kind belongs to that kind, and a caller cannot make one**:
+    // the kinds with a type of their own ship with the software, and a shipped type is closed
+    // to callers. A caller's vocabulary is a type under a name that is no kind, as the next
+    // beat declares.
 
     // A type under a name that is no kind is vocabulary: it licenses any thing
     // carrying its key, with the kind named or not.
