@@ -388,3 +388,131 @@ async fn a_prose_write_is_served_as_a_state_rebuilt_from_the_log_serves_it() {
         Some("walks the quokka at dawn")
     );
 }
+
+/// Keeps every change the writer delivers, in the order it delivers them.
+#[derive(Default)]
+struct Delivered(std::sync::Mutex<Vec<crate::writer::publish::Change>>);
+
+#[async_trait::async_trait]
+impl crate::writer::publish::Subscriber for Delivered {
+    async fn changed(&self, changes: &[crate::writer::publish::Change]) {
+        self.0.lock().expect("delivered").extend_from_slice(changes);
+    }
+}
+
+/// The publications that name a thing, each as the things it names and whether a handle moved.
+fn things_delivered(seen: &Delivered) -> Vec<(Vec<EntityId>, bool)> {
+    seen.0
+        .lock()
+        .expect("delivered")
+        .iter()
+        .filter_map(|change| match change {
+            crate::writer::publish::Change::Things {
+                touched,
+                names_changed,
+                ..
+            } if !touched.is_empty() => Some((touched.clone(), *names_changed)),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn a_world_that_is_heard() -> (LogHarness, LogMemory, std::sync::Arc<Delivered>) {
+    let (harness, port) = world().await;
+    let seen = std::sync::Arc::new(Delivered::default());
+    harness
+        .writer()
+        .subscribe_borrowed(std::sync::Arc::downgrade(&seen) as _);
+    (harness, port, seen)
+}
+
+/// Judge report row: fold/landed_tests.rs `a_merge_the_image_cannot_follow_publishes_both_things_and_a_moved_handle`.
+/// **A merge tells the subscribers once, naming both the folded thing and its survivor, and that a
+/// handle moved.** (The order of the two names is not held: the fold named the folded thing first,
+/// the log names them in the order of its events, and a subscriber reads each.)
+#[tokio::test]
+async fn a_merge_publishes_both_things_once_and_a_moved_handle_over_the_log() {
+    let (_world, port, seen) = a_world_that_is_heard().await;
+    let (survivor, gone) = (person("alpha"), person("beta"));
+    add(&port, &survivor, "Alpha").await;
+    add(&port, &gone, "Beta").await;
+    let before = things_delivered(&seen).len();
+    port.merge(
+        &gone,
+        &survivor,
+        Some("the same"),
+        date(2026, 9, 11),
+        &person("sigma"),
+        None,
+    )
+    .await
+    .expect("merge ok");
+    let published = &things_delivered(&seen)[before..];
+    assert_eq!(published.len(), 1, "one publication: {published:?}");
+    let (mut touched, names_changed) = published[0].clone();
+    touched.sort();
+    assert_eq!(
+        touched,
+        [survivor, gone],
+        "both ends, each once: {published:?}"
+    );
+    assert!(names_changed, "a merge says a handle moved");
+}
+
+/// Judge report row: fold/landed_tests.rs `a_rename_the_image_cannot_follow_publishes_both_handles_and_a_moved_handle`.
+#[tokio::test]
+async fn a_rename_publishes_both_handles_once_and_a_moved_handle_over_the_log() {
+    let (_world, port, seen) = a_world_that_is_heard().await;
+    let (old, new) = (person("alpha"), person("beta"));
+    add(&port, &old, "Alpha").await;
+    let before = things_delivered(&seen).len();
+    port.rename_entity(&old, &new, None, date(2026, 9, 10), Override::none(), None)
+        .await
+        .expect("rename ok")
+        .written()
+        .expect("not blocked");
+    let published = &things_delivered(&seen)[before..];
+    assert_eq!(published.len(), 1, "one publication: {published:?}");
+    let (mut touched, names_changed) = published[0].clone();
+    touched.sort();
+    assert_eq!(
+        touched,
+        [old, new],
+        "both handles, each once: {published:?}"
+    );
+    assert!(names_changed, "a rename says a handle moved");
+}
+
+/// Judge report row: fold/landed_tests.rs `a_write_of_the_log_path_publishes_what_it_touched`.
+/// A capture publishes the one thing it touched, says no handle moved, and moves the
+/// generation the write summary serves.
+#[tokio::test]
+async fn a_capture_publishes_the_one_thing_it_touched_over_the_log() {
+    let (harness, port, seen) = a_world_that_is_heard().await;
+    let alpha = person("alpha");
+    add(&port, &alpha, "Alpha").await;
+    let before = things_delivered(&seen).len();
+    let generations = |seen: &Delivered| -> Vec<Option<u64>> {
+        seen.0
+            .lock()
+            .expect("delivered")
+            .iter()
+            .filter_map(|change| match change {
+                crate::writer::publish::Change::Things { generation, .. } => Some(*generation),
+                _ => None,
+            })
+            .collect()
+    };
+    let before_generation = generations(&seen).last().copied().flatten();
+    say(&port, &alpha, "a claim", 1, ("due_on", "2026-09-14")).await;
+    assert_eq!(
+        things_delivered(&seen)[before..],
+        [(vec![alpha], false)],
+        "one publication naming the thing, no handle moved"
+    );
+    assert!(
+        generations(&seen).last().copied().flatten() > before_generation,
+        "the generation the publication carries moved"
+    );
+    let _ = harness;
+}
