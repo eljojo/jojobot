@@ -465,3 +465,15 @@ async fn the_record_and_the_fold_link_by_the_marks_and_not_by_the_words() {
         assert_eq!(stored(&pool, &holder_badge, "legacy").await, legacy_raw);
     }
 }
+
+#[path = "dolt_links_by_mark/typed_log.rs"]
+mod typed_log;
+
+#[tokio::test]
+async fn typed_kind_leaves_run_through_real_log_handles() {
+    let pool = shared_database("links_typed_log").await.expect("a database");
+    migrate::run(&pool).await.expect("the schema");
+    let world = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let store = typed_log::Store { writes: world.at(jojobot_domain::clock::Clock::Real), reads: world.reads.clone() };
+    typed_log::run_all_typed_kinds(&store).await;
+}
