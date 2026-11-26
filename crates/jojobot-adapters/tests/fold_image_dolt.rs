@@ -12,7 +12,7 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::shared_database;
-use jojobot_domain::memory::{EntityId, Memory};
+use jojobot_domain::memory::EntityId;
 
 /// **A fold over the real store, loaded, with a counter between them.**
 async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Arc<Counted>, Folded) {
@@ -26,7 +26,11 @@ async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Arc<Counted>, Folded
     // **The shipped declarations the store holds are declared in the log**, as the
     // boot's reconcile makes them before anything is served, so the State holds the
     // declarations the store answers with.
-    let shipped = store.declared_types().await.expect("the store's types");
+    let shipped = folded
+        .reads()
+        .declared_types()
+        .await
+        .expect("the store's types");
     // Every name the build ships, kinds and types, as the boot hands the reconcile.
     let mut names: Vec<String> = shipped.iter().map(|held| held.name.clone()).collect();
     names.extend(
