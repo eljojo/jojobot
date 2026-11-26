@@ -284,6 +284,13 @@ impl m::Memory for LogMemory {
         self.reads.field_ages(entity).await
     }
 
+    async fn record_app_event(
+        &self,
+        event: jojobot_domain::app::AppEvent,
+    ) -> Result<jojobot_domain::app::AppOutcome, MemoryError> {
+        self.writes.record_app_event(event).await
+    }
+
     async fn echoed_defaults(
         &self,
         entity: &EntityId,
@@ -492,5 +499,56 @@ mod tests {
     #[ignore = "the case holds a store below the mention layer refuses an unapplied text edit; the write handle applies it"]
     async fn the_contract_holds_over_the_log_part_11() {
         log_contract_part(11).await;
+    }
+
+    /// **The families of the contract that are not dealt into its parts**, each over a world of
+    /// its own: numbering, typed kinds and addresses, links at write, receipts, record capacity,
+    /// what a claim stands for, apps and role claims. They ran against the real store alone.
+    macro_rules! family_over_the_log {
+        ($($name:ident = $run:path),* $(,)?) => {
+            $(
+                #[tokio::test]
+                async fn $name() {
+                    use jojobot_domain::memory::testing::contract;
+                    let shipped = jojobot_domain::memory::kinds::shipped_declarations();
+                    let world = LogHarness::boot(&Provisions::default(), &shipped).await;
+                    $run(&LogMemory::of(&world)).await;
+                    let _ = contract::PARTS;
+                }
+            )*
+        };
+    }
+
+    family_over_the_log!(
+        numbering_holds_over_the_log =
+            jojobot_domain::memory::testing::contract::numbered::run_all_numbered,
+        typed_kinds_hold_over_the_log =
+            jojobot_domain::memory::testing::contract::typed_kinds::run_all_typed_kinds,
+        typed_addresses_hold_over_the_log =
+            jojobot_domain::memory::testing::contract::typed_addresses::run_all_typed_addresses,
+        links_at_write_hold_over_the_log =
+            jojobot_domain::memory::testing::contract::link_at_write::run_all_link_at_write,
+        receipts_hold_over_the_log =
+            jojobot_domain::memory::testing::contract::receipt::run_all_receipt,
+        record_capacity_holds_over_the_log =
+            jojobot_domain::memory::testing::contract::record_capacity::run_all_record_capacity,
+        what_a_claim_stands_for_holds_over_the_log =
+            jojobot_domain::memory::testing::contract::stands_for::run_all_stands_for,
+        apps_hold_over_the_log = jojobot_domain::memory::testing::contract::app::run_all_app,
+    );
+
+    /// The role-claim family writes a role's `holder` and `claimed_at` straight through the
+    /// port's `update_fact`, as the claim path does over a store. On the log path the same call
+    /// is the caller-facing write, which guards those two keys, so the first claim is refused
+    /// with `RoleFieldGuarded`. The cases after it have not run over the log.
+    #[tokio::test]
+    #[ignore = "the family claims a role through update_fact, which the log path's write handle guards; the claim path's own door is not a Memory verb"]
+    async fn role_claims_hold_over_the_log() {
+        let shipped = jojobot_domain::memory::kinds::shipped_declarations();
+        let world = LogHarness::boot(&Provisions::default(), &shipped).await;
+        jojobot_domain::memory::testing::contract::role_claims::run_all_role_claims(
+            &LogMemory::of(&world),
+        )
+        .await;
     }
 }
