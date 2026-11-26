@@ -249,6 +249,75 @@ impl LogHarness {
             .expect("the events commit");
     }
 
+    /// **Plant a claim that sets one key to a value its kind refuses**, as raw events past the
+    /// type check: the claim is created at the thing and one write of `key` follows it,
+    /// pointing at `points_at` when the value names a thing. Nothing is decided over the
+    /// State, so what the kind refuses to write is held.
+    ///
+    /// A write through the verbs cannot make this state, because the kind refuses a value
+    /// that breaks it; only a store an older build wrote can hold one. A case that needs a
+    /// page or a read to answer such a record plants it here.
+    pub async fn plant_a_claim_past_the_kind(
+        &self,
+        subject: &jojobot_domain::memory::EntityId,
+        content: &str,
+        key: &str,
+        value: &str,
+        points_at: Option<&jojobot_domain::memory::EntityId>,
+    ) {
+        use jojobot_domain::log::claims::{ClaimBody, FieldValue, KeyId};
+        use jojobot_domain::log::{ObjectId, RecordId};
+        use jojobot_domain::memory::{FactStatus, Provenance, Standing, WriteClass};
+
+        let object = |handle: &jojobot_domain::memory::EntityId| -> ObjectId {
+            self.read_claims(|state| state.resolve(handle.as_str()).cloned())
+                .unwrap_or_else(|| panic!("{handle} is held by the State"))
+        };
+        let home = object(subject);
+        let record = RecordId(format!(
+            "planted-{key}-{}",
+            self.clock.now().as_nanosecond()
+        ));
+        let at = self.clock.now();
+        let claim = ClaimBody {
+            label: format!("planted-{key}"),
+            home: home.clone(),
+            content: content.to_string(),
+            details: None,
+            provenance: Provenance::Testimony,
+            standing: Standing::Settled,
+            status: FactStatus::Active,
+            recorded_at: self.clock.today_in(&jiff::tz::TimeZone::UTC),
+            happened_at: None,
+            happened_through: None,
+            stale_after: None,
+            edge: None,
+            derived_from: None,
+            refs: Vec::new(),
+            stands_for: Vec::new(),
+            receipt: None,
+            app: None,
+            inserted_at: None,
+        };
+        let live = |event| jojobot_domain::log::claims::import::live(event, at, None);
+        self.submit_events(vec![
+            live(ClaimEvent::RecordCreated {
+                record: record.clone(),
+                claim,
+            }),
+            live(ClaimEvent::FieldWritten {
+                record,
+                subject: home,
+                key: KeyId(key.to_string()),
+                ordinal: 1,
+                class: WriteClass::Sets,
+                write: FieldValue::Set(value.to_string()),
+                targets: points_at.map(object).into_iter().collect(),
+            }),
+        ])
+        .await;
+    }
+
     /// The log under the seam, for a case that reads it back.
     pub fn log(&self) -> &InMemoryLog {
         self.log
@@ -619,6 +688,89 @@ mod tests {
         assert_eq!(
             again[0].content, "likes pretzels",
             "the next read holds the write the hook made"
+        );
+    }
+
+    /// **A claim planted past the kind is held as written, and the verbs still refuse it.**
+    /// A write cannot name a bot under `operator` of a topic, because the kind points that
+    /// key at a person; only a store an older build wrote holds one. The helper plants it as
+    /// raw events, a read serves it, and the same write sent through the verbs is refused as
+    /// it always was.
+    #[tokio::test]
+    async fn a_claim_planted_past_the_kind_is_held_as_written_and_the_verbs_still_refuse_it() {
+        use jojobot_domain::memory::Provenance;
+
+        let shipped = jojobot_domain::memory::kinds::shipped_declarations();
+        let harness = LogHarness::boot(&Provisions::default(), &shipped).await;
+        let instance = EntityId("topic:instance".into());
+        let gamma = EntityId("bot:gamma".into());
+        for new in [
+            NewEntity::new(instance.clone(), "This instance", "fixture"),
+            NewEntity::new(gamma.clone(), "Gamma", "fixture"),
+            NewEntity::new(EntityId("bot:delta".into()), "Delta", "fixture"),
+        ] {
+            harness
+                .writes
+                .add_entity(new)
+                .await
+                .expect("the entity is added")
+                .written()
+                .expect("the entity is not blocked");
+        }
+        let naming = |operator: &str| {
+            let mut naming = NewFact::about(
+                instance.clone(),
+                "who the operator is",
+                jiff::civil::date(2026, 3, 4),
+            );
+            naming.provenance = Provenance::Testimony;
+            naming
+                .fields
+                .insert("operator".to_string(), operator.to_string());
+            naming.sets.insert("operator".to_string());
+            naming
+        };
+        let refused = harness.writes.capture(naming("bot:gamma")).await;
+        assert!(
+            matches!(refused, Err(MemoryError::BreaksType { .. })),
+            "the kind refuses a bot as the operator: {refused:?}"
+        );
+
+        harness
+            .plant_a_claim_past_the_kind(
+                &instance,
+                "who the operator is",
+                "operator",
+                "bot:gamma",
+                Some(&gamma),
+            )
+            .await;
+
+        let fields = harness
+            .reads
+            .fields(&instance)
+            .await
+            .expect("the reads answer");
+        assert_eq!(
+            fields.get("operator").map(String::as_str),
+            Some("bot:gamma"),
+            "the planted claim is what the thing holds: {fields:?}"
+        );
+        let recalled = harness
+            .reads
+            .recall(&instance)
+            .await
+            .expect("the reads answer");
+        assert!(
+            recalled
+                .iter()
+                .any(|fact| fact.content == "who the operator is"),
+            "the planted claim is served as a claim: {recalled:?}"
+        );
+        let again = harness.writes.capture(naming("bot:delta")).await;
+        assert!(
+            matches!(again, Err(MemoryError::BreaksType { .. })),
+            "the verbs still refuse it after the plant: {again:?}"
         );
     }
 
