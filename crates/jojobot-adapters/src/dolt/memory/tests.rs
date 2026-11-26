@@ -18,24 +18,19 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("schema");
     let dolt = std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = crate::testing::TestStore::over(&pool, dolt.clone())
-        .await
-        .into_folded();
+    // **The rows are seeded as the table reader finds them**: the case is about the run
+    // selector over legacy rows, and a write through the log writes no row.
     for (handle, name) in [
         ("bot:bart", "Bart"),
         ("bot:marge", "Marge"),
         ("thread:alpha", "Alpha"),
     ] {
-        jojobot_domain::log::claims::Writes::over_log(
-            memory.writer().write_port(),
-            jojobot_domain::clock::Clock::Real,
+        crate::testing::legacy::seed_entity_rows(
+            &pool,
+            NewEntity::new(EntityId(handle.into()), name, "case"),
         )
-        .serialised_by(memory.writer().serial())
-        .add_entity(NewEntity::new(EntityId(handle.into()), name, "case"))
         .await
-        .expect("added")
-        .written()
-        .expect("allowed");
+        .expect("the entity row is seeded");
     }
     let bart = EntityId("bot:bart".into());
     let thread = EntityId("thread:alpha".into());
