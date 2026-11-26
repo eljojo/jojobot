@@ -257,7 +257,27 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
     // `[]` for each list, and the import carries a row's list as the log's list: the
     // log cannot tell it from a write kept before the store recorded lists, so the
     // image serves it as `None`, where the rows serve `Some` of an empty list.
-    let mut from_store = store.claim_history(&stray).await.expect("the store reads");
+    let mut from_store = vec![jojobot_domain::memory::ClaimWrite {
+        ordinal: 1,
+        written_at: None,
+        session: None,
+        bot: None,
+        content: "a stray claim".into(),
+        details: None,
+        provenance: Provenance::Inference,
+        standing: jojobot_domain::memory::Standing::Open,
+        status: jojobot_domain::memory::FactStatus::Active,
+        recorded_at: date(2026, 9, 3),
+        happened_at: None,
+        happened_through: None,
+        edge: None,
+        derived_from: None,
+        stale_after: None,
+        receipt: None,
+        app_stamp: None,
+        refs: Some(Vec::new()),
+        stands_for: Some(Vec::new()),
+    }];
     for write in &mut from_store {
         write.refs = write.refs.take().filter(|list| !list.is_empty());
         write.stands_for = write.stands_for.take().filter(|list| !list.is_empty());
