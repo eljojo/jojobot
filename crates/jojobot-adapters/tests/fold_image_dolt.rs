@@ -12,7 +12,8 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::shared_database;
-use jojobot_domain::memory::EntityId;
+use jiff::civil::date;
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact, FactPatch, Guarded};
 
 /// **A fold over the real store, loaded, with a counter between them.**
 async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Arc<Counted>, Folded) {
@@ -71,11 +72,11 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
     let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
         "jojobot".into(),
     ));
+    let writer = folded.writer();
+    let writes = jojobot_domain::log::claims::Writes::over_log(writer.write_port(), jojobot_domain::clock::Clock::Real).serialised_by(writer.serial());
     Box::pin(jojobot_domain::log::claims::job::within(
         job,
-        jojobot_domain::memory::testing::contract::a_renewal_that_carries_more_than_the_lease_is_applied_whole(
-            &folded,
-        ),
+        renewal(&writes, &folded.reads()),
     ))
     .await;
     let role = EntityId("role:contract-renew-whole".into());
@@ -98,4 +99,140 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
         "after fill"
     );
     assert_eq!(counted.calls(), 0, "the filled age read uses the image");
+}
+
+async fn renewal(writes: &jojobot_domain::log::claims::Writes, reads: &jojobot_domain::log::claims::Reads) {
+    let bot = EntityId("bot:contract-role-renew-whole".into());
+    let role = EntityId("role:contract-renew-whole".into());
+    for entity in [
+        NewEntity::new(bot.clone(), bot.slug(), "contract-fixture"),
+        NewEntity { parent: Some(bot.clone()), ..NewEntity::new(role.clone(), role.slug(), "contract-fixture") },
+    ] {
+        writes.add_entity(entity).await.expect("add").written().expect("not blocked");
+    }
+    let role_fields = |claimant: &str, at: jiff::Timestamp| -> std::collections::BTreeMap<String, String> {
+        [(jojobot_domain::session::ROLE_HOLDER.to_string(), claimant.to_string()),
+         (jojobot_domain::session::ROLE_CLAIMED_AT.to_string(), at.to_string())].into_iter().collect()
+    };
+    let t0 = jojobot_domain::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let claimed = writes.capture(
+        computed(NewFact {
+            fields: role_fields("delta", t0),
+            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 7, 1))
+        }),
+    ).await.expect("capture").written().expect("not blocked");
+    let renewing = |at, extra: FactPatch| {
+        computed_patch(FactPatch {
+            fields: role_fields("delta", at)
+                .into_iter()
+                .chain(extra.fields.clone())
+                .collect(),
+            role_move: Some(jojobot_domain::session::RoleMove {
+                kind: jojobot_domain::session::RoleMoveKind::Renew,
+                role: role.slug().to_string(),
+                claimant: "delta".to_string(),
+            }),
+            ..extra
+        })
+    };
+    let plain = FactPatch::default();
+
+    // The claim's own words ride in the renewal.
+    let at = t0 + jiff::SignedDuration::from_mins(5);
+    let worded = writes
+        .update_fact(
+            &claimed.address(),
+            renewing(
+                at,
+                FactPatch {
+                    details: Some("renewed with a note".to_string()),
+                    ..plain.clone()
+                },
+            ),
+            &bot,
+        )
+        .await;
+    assert!(
+        matches!(worded, Ok(Guarded::Written(_))),
+        "a renewal with a note must land: {worded:?}"
+    );
+    let recalled = reads.recall(&role).await.expect("recall");
+    let record = recalled
+        .iter()
+        .find(|f| f.id == claimed.id)
+        .expect("the claim is still there");
+    assert_eq!(
+        record.details.as_deref(),
+        Some("renewed with a note"),
+        "the note the renewal carried was dropped: {record:?}"
+    );
+
+    // Another key rides in the renewal.
+    let at = t0 + jiff::SignedDuration::from_mins(10);
+    let keyed = writes
+        .update_fact(
+            &claimed.address(),
+            renewing(
+                at,
+                computed_patch(FactPatch {
+                    fields: [("agent".to_string(), "an-agent-id".to_string())]
+                        .into_iter()
+                        .collect(),
+                    ..plain.clone()
+                }),
+            ),
+            &bot,
+        )
+        .await;
+    assert!(
+        matches!(keyed, Ok(Guarded::Written(_))),
+        "a renewal with another key must land: {keyed:?}"
+    );
+    let fields = reads.fields(&role).await.expect("fields");
+    assert_eq!(
+        fields.get("agent"),
+        Some(&"an-agent-id".to_string()),
+        "the key the renewal carried was dropped: {fields:?}"
+    );
+    assert_eq!(
+        fields.get(jojobot_domain::session::ROLE_CLAIMED_AT),
+        Some(&at.to_string()),
+        "and the lease moved with it: {fields:?}"
+    );
+
+    // The plain renewal still adds no write to the claim.
+    let before = reads
+        .claim_history(&claimed.address())
+        .await
+        .expect("the claim's writes are readable")
+        .len();
+    let renewed = writes
+        .update_fact(
+            &claimed.address(),
+            renewing(t0 + jiff::SignedDuration::from_mins(15), plain),
+            &bot,
+        )
+        .await;
+    assert!(
+        matches!(renewed, Ok(Guarded::Written(_))),
+        "the plain renewal must land: {renewed:?}"
+    );
+    let after = reads
+        .claim_history(&claimed.address())
+        .await
+        .expect("the claim's writes are readable")
+        .len();
+    assert_eq!(
+        before, after,
+        "a plain renewal adds no write to the claim: {before} then {after}"
+    );
+}
+
+fn computed(mut fact: NewFact) -> NewFact {
+    fact.derived = fact.fields.keys().cloned().collect();
+    fact
+}
+fn computed_patch(mut patch: FactPatch) -> FactPatch {
+    patch.derived = patch.fields.keys().cloned().collect();
+    patch
 }
