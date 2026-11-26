@@ -9,7 +9,7 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{Scratch, booted, free_port, migrated_database};
 use jojobot_domain::memory::testing::contract as memory;
-use jojobot_domain::memory::{EntityId, Memory, MemoryError, NewFact};
+use jojobot_domain::memory::{EntityId, MemoryError, NewFact};
 
 /// **A retracted member's number is still issued after a restart.** The spec
 /// runs against the store, then a second store and a second fold are built over
@@ -36,15 +36,22 @@ async fn dolt_keeps_a_retracted_members_number_issued_across_a_restart() {
     let restarted = Folded::new(Arc::new(DoltMemory::open(pool.clone())));
     jojobot_adapters::testing::open_seam(&restarted.writer(), &pool).await;
     restarted.rebuild().await.expect("the image fills");
+    let writer = restarted.writer();
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
+    let reads = restarted.reads();
     let collection = EntityId("topic:contract-ordinances-retired".into());
-    let numbering = jojobot_domain::memory::testing::reads_of(&restarted)
+    let numbering = reads
         .numbering_of(&collection)
         .await
         .expect("the collection reads")
         .expect("it numbers its members");
     assert_eq!(numbering.next_number, 7, "1 to 4, the retracted 5, and 6");
     let signs = EntityId("decision:contract-ordinance-retired-signs".into());
-    let refused = restarted
+    let refused = writes
         .capture(memory::state(NewFact {
             fields: std::collections::BTreeMap::from([("number".to_string(), "5".to_string())]),
             ..NewFact::about(signs, "signs ask for five again", date(2026, 6, 6))
