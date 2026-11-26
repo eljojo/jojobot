@@ -245,3 +245,48 @@ fn watcher_names_the_job_that_failed_first_and_not_one_that_was_only_stopped() {
         "without task times the first listed failure is named: {stderr:?}"
     );
 }
+
+/// **Two jobs that ended in the same second are named in the order the jobs endpoint
+/// lists them**, not in the order of their names. `report` is listed before `check`.
+#[test]
+fn watcher_breaks_a_tie_of_task_times_by_the_order_of_the_jobs_list() {
+    let jobs = [
+        job(3208, 1, "report", "failure"),
+        job(3209, 1, "check", "failure"),
+        job(3210, 1, "rooms", "running"),
+    ];
+    let tasks = [
+        task(1630, "report", "failure", "2026-11-25T12:41:10-05:00"),
+        task(1630, "check", "failure", "2026-11-25T12:41:10-05:00"),
+        task(1630, "rooms", "running", "2026-11-25T12:41:31-05:00"),
+    ];
+    let (_, _, stderr, code) = watched_with_tasks("tie", &jobs, Some(&tasks), "sleep 3");
+    assert_eq!(code, 75, "{stderr:?}");
+    assert!(
+        stderr.contains("stopped: report failed first"),
+        "a tie was broken by the job's name, not by the list: {stderr:?}"
+    );
+}
+
+/// **Times are compared as moments, not as text.** `check` ended at 12:00 in a zone five
+/// hours behind, which is 17:00 UTC; `report` ended at 16:01 UTC, an hour earlier. Text
+/// order puts `check` first.
+#[test]
+fn watcher_orders_task_times_across_offsets_as_moments() {
+    let jobs = [
+        job(3208, 1, "check", "failure"),
+        job(3209, 1, "report", "failure"),
+        job(3210, 1, "rooms", "running"),
+    ];
+    let tasks = [
+        task(1630, "check", "failure", "2026-11-25T12:00:00-05:00"),
+        task(1630, "report", "failure", "2026-11-25T16:01:00Z"),
+        task(1630, "rooms", "running", "2026-11-25T17:30:00Z"),
+    ];
+    let (_, _, stderr, code) = watched_with_tasks("offsets", &jobs, Some(&tasks), "sleep 3");
+    assert_eq!(code, 75, "{stderr:?}");
+    assert!(
+        stderr.contains("stopped: report failed first"),
+        "the later moment was named because its text sorts first: {stderr:?}"
+    );
+}
