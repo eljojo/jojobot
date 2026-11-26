@@ -9,6 +9,8 @@
 //! message, a handle and a request id. Each read must answer for the id it was
 //! given and for no other.
 
+use jojobot_adapters::fold::Folded;
+
 use std::sync::Arc;
 
 use jiff::civil::date;
@@ -18,8 +20,36 @@ use jojobot_adapters::dolt::requests::DoltRequests;
 use jojobot_adapters::testing::AnyOwner;
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::mailbox::{MailboxName, Mailboxes, MessageId, NewMessage};
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
 use jojobot_domain::request::{Request, RequestId, Requests, Scope, armed, digest_of, within};
+
+#[derive(Clone)]
+struct Store {
+    folded: Arc<Folded>,
+    writes: jojobot_domain::log::claims::Writes,
+    reads: jojobot_domain::log::claims::Reads,
+}
+
+impl Store {
+    fn of(folded: impl Into<Arc<Folded>>) -> Store {
+        Store::at(folded, jojobot_domain::clock::Clock::Real)
+    }
+
+    fn at(folded: impl Into<Arc<Folded>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<Folded> = folded.into();
+        let writer = folded.writer();
+        Store {
+            writes: jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+                .serialised_by(writer.serial()),
+            reads: folded.reads(),
+            folded,
+        }
+    }
+
+    fn writer(&self) -> jojobot_adapters::writer::Writer {
+        self.folded.writer()
+    }
+}
 
 fn sent(mailbox: &MailboxName, sender: &str, body: &str) -> NewMessage {
     NewMessage {
@@ -134,12 +164,15 @@ async fn a_handle_spelled_with_a_capital_does_not_read_the_thing_the_lower_case_
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
 
     let lower = EntityId("thing:kettle".into());
     memory
+        .writes
         .add_entity(NewEntity::new(lower.clone(), "Kettle", "fixture"))
         .await
         .expect("add")
@@ -148,6 +181,7 @@ async fn a_handle_spelled_with_a_capital_does_not_read_the_thing_the_lower_case_
     let mut fact = NewFact::about(lower.clone(), "boils water", date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     memory
+        .writes
         .capture(fact)
         .await
         .expect("capture")
@@ -156,11 +190,11 @@ async fn a_handle_spelled_with_a_capital_does_not_read_the_thing_the_lower_case_
 
     let upper = EntityId("thing:KETTLE".into());
     assert_eq!(
-        memory.recall(&lower).await.expect("recall").len(),
+        memory.reads.recall(&lower).await.expect("recall").len(),
         1,
         "the lower-case handle reads its claim"
     );
-    match memory.recall(&upper).await {
+    match memory.reads.recall(&upper).await {
         Ok(found) => assert!(
             found.is_empty(),
             "the capital spelling must not read the lower-case thing's claims: {found:?}"
@@ -175,6 +209,7 @@ async fn a_handle_spelled_with_a_capital_does_not_read_the_thing_the_lower_case_
         ),
     }
     let created = memory
+        .writes
         .add_entity(NewEntity::new(upper, "Teapot", "fixture"))
         .await;
     assert!(
@@ -195,18 +230,22 @@ async fn request_ids_that_differ_only_in_case_are_two_in_the_real_ledger() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     let subject = EntityId("thing:kettle".into());
     memory
+        .writes
         .add_entity(NewEntity::new(subject.clone(), "Kettle", "fixture"))
         .await
         .expect("add")
         .written()
         .expect("not blocked");
     memory
+        .writes
         .add_entity(NewEntity::new(
             EntityId("bot:sigma".into()),
             "Sigma",
@@ -227,7 +266,7 @@ async fn request_ids_that_differ_only_in_case_are_two_in_the_real_ledger() {
     let mut fact = NewFact::about(subject, "boils water", date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     let scope = Scope::new(upper.clone());
-    within(Arc::clone(&scope), armed(memory.capture(fact)))
+    within(Arc::clone(&scope), armed(memory.writes.capture(fact)))
         .await
         .expect("the write lands");
     assert!(scope.was_spent(), "the write spent its id");
