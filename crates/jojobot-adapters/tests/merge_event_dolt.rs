@@ -108,7 +108,11 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
     // **The import writes an event for each merge**, so the merge made before events
     // were kept has one too, with no moment and no claims to place; the merge made
     // now holds the claim it moved.
-    let events = folded.reads().merge_events(None).await.expect("events read");
+    let events = folded
+        .reads()
+        .merge_events(None)
+        .await
+        .expect("events read");
     assert_eq!(events.len(), 2, "{events:?}");
     assert!(
         events

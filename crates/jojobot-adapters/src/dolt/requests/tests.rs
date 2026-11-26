@@ -221,18 +221,6 @@ async fn a_late_finish_does_not_complete_an_expired_part() {
     store.stop().await;
 }
 
-/// **The key the entity rows file a handle's thing under**, the badge when it wears one:
-/// what the State's answer is compared with, now that no request path reads the rows.
-async fn stored_key(
-    conn: &mut sqlx::MySqlConnection,
-    handle: &EntityId,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
-        .bind(handle.as_str())
-        .fetch_optional(&mut *conn)
-        .await
-}
-
 /// The identity a handle answers to is served from the State: with the entity
 /// tables out of reach, a bot the State holds still answers its object id, and a
 /// handle nothing ever wore answers `None`.

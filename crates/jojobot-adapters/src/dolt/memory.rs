@@ -246,16 +246,6 @@ impl DoltMemory {
         self
     }
 
-    /// **Hold the first merge between the read of the State for its number and the
-    /// write of the claim that carries it**, until the test releases it.
-    #[cfg(test)]
-    pub(crate) fn pausing_merges(
-        &self,
-        pause: std::sync::Arc<jojobot_domain::memory::testing::MergePause>,
-    ) {
-        *self.merge_pause.lock().expect("pause mutex poisoned") = Some(pause);
-    }
-
     #[cfg(test)]
     async fn hold_the_merge_here(&self) {
         let pause = self

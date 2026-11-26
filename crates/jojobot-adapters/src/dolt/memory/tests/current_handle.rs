@@ -15,9 +15,7 @@ use jojobot_domain::memory::{Guarded, guard};
 
 #[derive(Clone)]
 struct Store {
-    folded: std::sync::Arc<crate::fold::Folded>,
     writes: jojobot_domain::log::claims::Writes,
-    reads: jojobot_domain::log::claims::Reads,
 }
 
 impl Store {
@@ -35,8 +33,6 @@ impl Store {
                 clock,
             )
             .serialised_by(folded.writer().serial()),
-            reads: folded.reads(),
-            folded,
         }
     }
 }
