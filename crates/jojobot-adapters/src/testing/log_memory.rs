@@ -613,6 +613,53 @@ mod tests {
         apps_hold_over_the_log = jojobot_domain::memory::testing::contract::app::run_all_app,
     );
 
+    // The bot-request and holder cases of the contract, one test each over a log world, so a
+    // case the parts of the contract stop short of is still run over the write handle and the
+    // reads of a log.
+    family_over_the_log!(
+        a_bot_requests_spec_is_judged_by_the_chain_above_its_target_over_the_log =
+            jojobot_domain::memory::testing::contract::bot_request::a_bot_requests_spec_is_judged_by_the_chain_above_its_target,
+        a_bot_request_is_not_folded_into_another_thing_over_the_log =
+            jojobot_domain::memory::testing::contract::bot_request::a_bot_request_is_not_folded_into_another_thing,
+        a_first_target_is_judged_by_the_target_and_not_a_held_manager_over_the_log =
+            jojobot_domain::memory::testing::contract::bot_request::a_first_target_is_judged_by_the_target_and_not_a_held_manager,
+        a_retraction_under_a_former_handle_carries_its_generation_claim_over_the_log =
+            jojobot_domain::memory::testing::contract::bot_request::a_retraction_under_a_former_handle_carries_its_generation_claim,
+        a_retracted_generation_is_still_the_highest_ever_written_over_the_log =
+            jojobot_domain::memory::testing::contract::bot_request::a_retracted_generation_is_still_the_highest_ever_written,
+        a_merge_into_a_request_carries_its_generation_over_the_log =
+            jojobot_domain::memory::testing::contract::bot_request::a_merge_into_a_request_carries_its_generation,
+        a_retraction_and_its_generation_claim_land_as_one_act_over_the_log =
+            jojobot_domain::memory::testing::contract::bot_request::a_retraction_and_its_generation_claim_land_as_one_act,
+        a_claim_that_sets_only_the_generation_is_not_taken_back_over_the_log =
+            jojobot_domain::memory::testing::contract::bot_request::a_claim_that_sets_only_the_generation_is_not_taken_back,
+        a_merge_judges_a_guarded_key_its_duplicate_set_and_cleared_over_the_log =
+            jojobot_domain::memory::testing::contract::bot_request::a_merge_judges_a_guarded_key_its_duplicate_set_and_cleared,
+        keys_holding_finds_the_decisions_that_name_a_handle_over_the_log =
+            jojobot_domain::memory::testing::contract::holders::keys_holding_finds_the_decisions_that_name_a_handle,
+        a_retired_chain_of_decisions_reads_on_to_the_one_that_stands_over_the_log =
+            jojobot_domain::memory::testing::contract::holders::a_retired_chain_of_decisions_reads_on_to_the_one_that_stands,
+        two_replacers_are_chosen_by_standing_then_by_handle_over_the_log =
+            jojobot_domain::memory::testing::contract::holders::two_replacers_are_chosen_by_standing_then_by_handle,
+        a_chain_of_replacements_is_followed_to_its_bound_and_no_further_over_the_log =
+            jojobot_domain::memory::testing::contract::holders::a_chain_of_replacements_is_followed_to_its_bound_and_no_further,
+        keys_holding_answers_each_leaf_as_a_filter_reads_it_over_the_log =
+            jojobot_domain::memory::testing::contract::holders::keys_holding_answers_each_leaf_as_a_filter_reads_it,
+        ordered_first_k_places_things_by_value_and_never_cuts_a_tie_over_the_log =
+            jojobot_domain::memory::testing::contract::holders::ordered_first_k_places_things_by_value_and_never_cuts_a_tie,
+    );
+
+    /// An archive and the claim beside it use `update_fact_with_claim`, which the write handle
+    /// still answers through a memory port the log-only handle does not hold (the cause that
+    /// stops part 04).
+    #[tokio::test]
+    #[ignore = "Writes::update_fact_with_claim still delegates to a memory port (writes_handle.rs); no served verb calls it"]
+    async fn an_archive_and_its_generation_claim_land_as_one_act_over_the_log() {
+        let shipped = jojobot_domain::memory::kinds::shipped_declarations();
+        let world = LogHarness::boot(&Provisions::default(), &shipped).await;
+        jojobot_domain::memory::testing::contract::bot_request::an_archive_and_its_generation_claim_land_as_one_act(&LogMemory::of(&world)).await;
+    }
+
     /// The role-claim family writes a role's `holder` and `claimed_at` straight through the
     /// port's `update_fact`, as the claim path does over a store. On the log path the same call
     /// is the caller-facing write, which guards those two keys, so the first claim is refused
