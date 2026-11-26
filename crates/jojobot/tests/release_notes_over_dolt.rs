@@ -50,7 +50,9 @@ async fn a_start(
     // The ledger opens before the reads are built, as it does at boot.
     jojobot_adapters::testing::open_seam(&writer, pool).await;
     let reads = jojobot_domain::log::claims::Reads::new(
-        writer.claims_lender().expect("the opened ledger lends its State"),
+        writer
+            .claims_lender()
+            .expect("the opened ledger lends its State"),
         Arc::new(|| Ok(())),
     );
     let memory = jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)

@@ -396,13 +396,7 @@ pub(super) async fn assert_log_links(
             });
             // The walk reads the claims State only, so a layer that lends none (the
             // store itself) has no walk to compare.
-            let answer = graph::walk(
-                &memory,
-                &[],
-                &query,
-            )
-            .await
-            .unwrap();
+            let answer = graph::walk(&memory, &[], &query).await.unwrap();
             assert_eq!(answer.objects.len(), 1);
             assert_eq!(
                 answer.objects[0]

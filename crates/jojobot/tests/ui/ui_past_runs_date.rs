@@ -7,8 +7,8 @@
 //! `working_on_page` holds the page itself.
 
 use jiff::Timestamp;
-use jojobot_domain::clock::Clock;
 use jojobot_adapters::testing::log_harness::LogHarness;
+use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 use jojobot_mcp::orientation::instance_zone::unzoned_frame;
 
@@ -38,7 +38,11 @@ async fn instance(zone: Option<&str>) -> LogHarness {
             .into_iter()
             .collect();
         stated.sets = ["timezone".to_string()].into_iter().collect();
-        memory.writes.capture(stated).await.expect("the zone is written");
+        memory
+            .writes
+            .capture(stated)
+            .await
+            .expect("the zone is written");
     }
     memory
 }

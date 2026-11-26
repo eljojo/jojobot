@@ -703,7 +703,6 @@ mod tests {
 
     use crate::harness::*;
     use crate::memory::testing::*;
-    use jojobot_domain::memory::testing::InMemoryMemory;
 
     #[tokio::test]
     async fn sealed_batch_a_list_store_refusal_keeps_every_entry_unwritten() {

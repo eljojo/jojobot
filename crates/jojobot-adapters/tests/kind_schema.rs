@@ -28,7 +28,10 @@ fn state(mut fact: NewFact) -> NewFact {
 }
 
 /// The entities a selection answers with.
-async fn selected(reads: &jojobot_domain::log::claims::Reads, select: graph::Selection) -> Vec<EntityId> {
+async fn selected(
+    reads: &jojobot_domain::log::claims::Reads,
+    select: graph::Selection,
+) -> Vec<EntityId> {
     graph::walk(
         reads,
         &[],

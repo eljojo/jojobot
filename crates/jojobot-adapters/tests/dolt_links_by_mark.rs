@@ -211,10 +211,12 @@ async fn a_bare_id_under_a_declared_key_links_at_the_write() {
         )
         .await
         .expect("declare_type ok");
-    let alpha_badge = reads.at(|state| {
-        let object = state.resolve(alpha.as_str()).expect("the target is held");
-        jojobot_domain::log::claims::patch_write::storage_key_in(state, object).to_string()
-    }).expect("the target key reads");
+    let alpha_badge = reads
+        .at(|state| {
+            let object = state.resolve(alpha.as_str()).expect("the target is held");
+            jojobot_domain::log::claims::patch_write::storage_key_in(state, object).to_string()
+        })
+        .expect("the target key reads");
     let held = writes
         .capture(NewFact {
             fields: [("friends".to_string(), alpha_badge)].into_iter().collect(),
@@ -267,11 +269,14 @@ async fn unmarked_handle_text_is_served_as_written_and_follows_no_rename() {
     let renamed = EntityId("work:contract-links-now".into());
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let folded = jojobot_adapters::testing::TestStore::over(&pool, std::sync::Arc::new(memory))
-        .await.into_folded();
+        .await
+        .into_folded();
     let port = folded.writer();
     let writer = jojobot_domain::log::claims::Writes::over_log(
-        port.write_port(), jojobot_domain::clock::Clock::Real,
-    ).serialised_by(port.serial());
+        port.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(port.serial());
     writer
         .rename_entity(
             &alpha,
@@ -285,7 +290,11 @@ async fn unmarked_handle_text_is_served_as_written_and_follows_no_rename() {
         .expect("the rename lands")
         .written()
         .expect("nothing collides with the new handle");
-    let served = folded.reads().fields(&holder).await.expect("the fields read");
+    let served = folded
+        .reads()
+        .fields(&holder)
+        .await
+        .expect("the fields read");
     assert_eq!(
         served.get("owner_of").map(String::as_str),
         Some(alpha.as_str()),
@@ -375,20 +384,27 @@ async fn the_record_and_the_fold_link_by_the_marks_and_not_by_the_words() {
         .expect("and it drew no row");
 
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let folded = std::sync::Arc::new(jojobot_adapters::testing::TestStore::over(
-        &pool, std::sync::Arc::new(store_memory.clone()),
-    ).await.into_folded());
+    let folded = std::sync::Arc::new(
+        jojobot_adapters::testing::TestStore::over(
+            &pool,
+            std::sync::Arc::new(store_memory.clone()),
+        )
+        .await
+        .into_folded(),
+    );
     let reads = folded.reads();
     let port = folded.writer();
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        port.write_port(), jojobot_domain::clock::Clock::Real,
-    ).serialised_by(port.serial());
+        port.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(port.serial());
     for (what, claims) in [
+        ("the store", reads.recall(&holder).await.expect("recall")),
         (
-            "the store",
-            reads.recall(&holder).await.expect("recall"),
+            "the fold",
+            folded.reads().recall(&holder).await.expect("recall"),
         ),
-        ("the fold", folded.reads().recall(&holder).await.expect("recall")),
     ] {
         let linked: Vec<String> = claims
             .iter()
@@ -416,14 +432,7 @@ async fn the_record_and_the_fold_link_by_the_marks_and_not_by_the_words() {
             "{what}: nothing points at alpha: {pointing:?}"
         );
     }
-    readers::assert_log_links(
-        reads.clone(), port.clone(),
-        &holder,
-        &alpha,
-        &beta,
-        false,
-    )
-    .await;
+    readers::assert_log_links(reads.clone(), port.clone(), &holder, &alpha, &beta, false).await;
     readers::assert_log_links(folded.reads(), port.clone(), &holder, &alpha, &beta, false).await;
     for fields in [
         vec![
@@ -447,14 +456,12 @@ async fn the_record_and_the_fold_link_by_the_marks_and_not_by_the_words() {
             .await
             .unwrap();
         folded.rebuild().await.unwrap();
-        for layer in [
-            reads.clone(),
-            folded.reads(),
-        ] {
+        for layer in [reads.clone(), folded.reads()] {
             readers::assert_log_links(layer, port.clone(), &holder, &alpha, &beta, false).await;
         }
         folded.rebuild().await.unwrap();
-        readers::assert_log_links(folded.reads(), port.clone(), &holder, &alpha, &beta, false).await;
+        readers::assert_log_links(folded.reads(), port.clone(), &holder, &alpha, &beta, false)
+            .await;
         assert_eq!(stored(&pool, &holder_badge, "legacy").await, legacy_raw);
     }
 }

@@ -219,8 +219,12 @@ async fn a_rename_moves_the_spelling_and_keeps_the_object() {
         .expect("the seam is open")
         .read_claims(|state| state.resolve("person:homer").cloned())
         .expect("the creation bound its spelling");
-    let expected = world.writer.seam().expect("the seam is open")
-        .read_claims(|state| state.object(&key).cloned()).expect("the created object");
+    let expected = world
+        .writer
+        .seam()
+        .expect("the seam is open")
+        .read_claims(|state| state.object(&key).cloned())
+        .expect("the created object");
     {
         let (memory, from, to) = (memory.clone(), from.clone(), to.clone());
         world
@@ -234,9 +238,15 @@ async fn a_rename_moves_the_spelling_and_keeps_the_object() {
             .written()
             .expect("not blocked");
     }
-    assert_eq!(world.writer.seam().expect("the seam is open")
-        .read_claims(|state| state.object(&key).cloned()), Some(expected),
-        "the renamed spelling keeps the complete object");
+    assert_eq!(
+        world
+            .writer
+            .seam()
+            .expect("the seam is open")
+            .read_claims(|state| state.object(&key).cloned()),
+        Some(expected),
+        "the renamed spelling keeps the complete object"
+    );
     let seam = world.writer.seam().expect("the seam is open");
     assert_eq!(
         seam.read_claims(|state| state.resolve("person:homer-simpson").cloned()),
