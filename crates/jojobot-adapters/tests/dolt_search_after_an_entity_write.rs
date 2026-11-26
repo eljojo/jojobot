@@ -126,7 +126,8 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     let writes = jojobot_domain::log::claims::Writes::over_log(
         folded.writer().write_port(),
         jojobot_domain::clock::Clock::Real,
-    ).serialised_by(folded.writer().serial());
+    )
+    .serialised_by(folded.writer().serial());
     indexed.rebuild().await.expect("the boot scan reads");
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 
