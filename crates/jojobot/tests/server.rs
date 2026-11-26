@@ -1186,6 +1186,13 @@ impl std::io::Write for LogBuffer {
 }
 
 impl LogBuffer {
+    /// **Drop what the start-up logged**, so a case asserting that a call logs no
+    /// fault reads only that call's lines: the state the server starts over boots a
+    /// log stack, and a boot over a fresh store says that no snapshot was held.
+    fn forget_the_start(&self) {
+        self.0.lock().unwrap().clear();
+    }
+
     /// Every WARN-or-worse line logged so far.
     fn warnings(&self) -> String {
         String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
@@ -1307,6 +1314,7 @@ async fn wait_for_the_log(log: &LogBuffer, needle: &str) {
 async fn a_client_on_the_newest_revision_may_listen() {
     let (log, _log) = capture_process_log();
     let (addr, ct) = spawn_server(no_auth_state).await;
+    log.forget_the_start();
     let url = format!("http://{addr}/mcp");
     let http = reqwest::Client::new();
 
@@ -1376,6 +1384,7 @@ async fn a_listen_is_ended_by_jojobot_when_its_budget_runs_out() {
     let (log, _log) = capture_process_log();
     let (addr, ct) =
         spawn_server_listening(no_auth_state, std::time::Duration::from_millis(400)).await;
+    log.forget_the_start();
     let url = format!("http://{addr}/mcp");
     let http = reqwest::Client::new();
 
