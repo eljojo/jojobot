@@ -2332,12 +2332,17 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
     // handle, and the listing reads the name back.
     let writer = folded.writer();
     {
-        let (indexed, view) = (indexed.clone(), view.clone());
+        let (writes, view) = (
+            jojobot_domain::log::claims::Writes::over_log(
+                writer.write_port(), jojobot_domain::clock::Clock::Real,
+            ).serialised_by(writer.serial()),
+            view.clone(),
+        );
         writer
             .run_as_a_job(async move {
                 job::within(
                     job::test_job(&Actor::Operator),
-                    indexed.update_entity(
+                    writes.update_entity(
                         &view,
                         EntityPatch {
                             name: Some("Weekly rounds".into()),
@@ -2369,7 +2374,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
     };
     let wanted = Some(("Weekly rounds".to_string(), vec!["rounds".to_string()]));
     assert_eq!(
-        named(&folded.list_entities(None).await.expect("lists")),
+        named(&folded.reads().list_entities(None).await.expect("lists")),
         wanted,
         "the control: the listing wears the operator's name before the unrelated write"
     );
@@ -2378,7 +2383,9 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         "the control: a search finds the record by the operator's name before the write"
     );
 
-    let unrelated = indexed.clone();
+    let unrelated = jojobot_domain::log::claims::Writes::over_log(
+        writer.write_port(), jojobot_domain::clock::Clock::Real,
+    ).serialised_by(writer.serial());
     writer
         .run_as_a_job(async move {
             job::within(
@@ -2400,7 +2407,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         "a search by the operator's name no longer finds the record after the unrelated write"
     );
     assert_eq!(
-        named(&folded.list_entities(None).await.expect("lists")),
+        named(&folded.reads().list_entities(None).await.expect("lists")),
         wanted,
         "the relist after the unrelated write kept the operator's name and aliases"
     );
