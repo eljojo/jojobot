@@ -897,10 +897,106 @@ async fn a_bot_folded_into_another_reads_as_the_survivor_in_the_real_stores_hist
     migrate::run(&pool).await.expect("the schema");
     let memory = crate::testing::TestStore::open(&pool).await.into_folded();
 
-    jojobot_domain::memory::testing::contract::a_bot_folded_into_another_reads_as_the_survivor_in_a_claims_history(
-        &memory,
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        memory.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
     )
-    .await;
+    .serialised_by(memory.writer().serial());
+    let reads = memory.reads();
+    async fn add(
+        store: &jojobot_domain::log::claims::Writes,
+        new: NewEntity,
+    ) -> jojobot_domain::memory::Entity {
+        let id = new.id.clone();
+        let first = store
+            .add_entity(new.clone())
+            .await
+            .expect("add_entity should succeed");
+        let written = match first {
+            jojobot_domain::memory::Guarded::Blocked {
+                attempted,
+                candidates,
+            } if candidates
+                .iter()
+                .all(|m| m.reason == jojobot_domain::memory::guard::MatchReason::SharedWord) =>
+            {
+                store
+                    .add_entity(NewEntity {
+                        override_token: Some(jojobot_domain::memory::guard::override_token(
+                            &attempted,
+                            &candidates,
+                        )),
+                        override_reason: Some("a fixture of the same family".into()),
+                        ..new
+                    })
+                    .await
+                    .expect("add_entity should succeed")
+                    .written()
+            }
+            other => other.written(),
+        };
+        written.unwrap_or_else(|| panic!("the guard must not block {id}"))
+    }
+
+    let folded = EntityId("bot:contract-identity-folded".into());
+    let survivor = EntityId("bot:contract-identity-survivor".into());
+    let other = EntityId("bot:contract-identity-bystander".into());
+    let home = EntityId("thing:contract-identity-folded-home".into());
+    for id in [&folded, &survivor, &other, &home] {
+        add(
+            &writes,
+            NewEntity::new(id.clone(), id.slug(), "contract-fixture"),
+        )
+        .await;
+    }
+    let by_folded = writes
+        .capture(NewFact {
+            written_by_bot: Some(folded.clone()),
+            ..NewFact::about(home.clone(), "the folded bot wrote this", date(2026, 10, 8))
+        })
+        .await
+        .expect("capture should succeed")
+        .written()
+        .expect("the guard must not block the fixture");
+    let by_other = writes
+        .capture(NewFact {
+            written_by_bot: Some(other.clone()),
+            ..NewFact::about(home.clone(), "the bystander wrote this", date(2026, 10, 8))
+        })
+        .await
+        .expect("capture should succeed")
+        .written()
+        .expect("the guard must not block the fixture");
+    writes
+        .merge(
+            &folded,
+            &survivor,
+            None,
+            date(2026, 10, 9),
+            &EntityId("bot:sigma".into()),
+            None,
+        )
+        .await
+        .expect("the bots fold into one");
+
+    let history = reads
+        .claim_history(&by_folded.address())
+        .await
+        .expect("the history reads");
+    assert_eq!(
+        history[0].bot,
+        Some(survivor.clone()),
+        "the first write names the folded bot, not the bot it was folded into"
+    );
+    let history = reads
+        .claim_history(&by_other.address())
+        .await
+        .expect("the history reads");
+    assert_eq!(
+        history[0].bot,
+        Some(other),
+        "another bot's write is untouched"
+    );
 }
 
 /// **A record filed by a bot that was folded into another makes the survivor a
