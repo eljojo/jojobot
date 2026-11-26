@@ -2337,7 +2337,7 @@ mod tests {
     /// did.
     #[tokio::test]
     async fn migrate_mentions_rewrites_a_handle_stored_before_resolution_existed() {
-        use jojobot_domain::memory::{Memory, NewEntity};
+        use jojobot_domain::memory::NewEntity;
 
         let pool = shared_database("migrate-mentions-mailbox")
             .await
@@ -2348,7 +2348,13 @@ mod tests {
         let memory = crate::testing::TestStore::over(&pool, dolt.clone())
             .await
             .into_folded();
-        memory
+        let writer = memory.writer();
+        let writes = jojobot_domain::log::claims::Writes::over_log(
+            writer.write_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(writer.serial());
+        writes
             .add_entity(NewEntity::new(
                 EntityId("thing:contract-migrate-mentions-was".to_string()),
                 "was",
@@ -2360,6 +2366,7 @@ mod tests {
             .expect("the guard must not block a fresh handle");
         dolt.badge_the_unbadged().await.expect("badges are drawn");
         let known = memory
+            .reads()
             .list_entities(None)
             .await
             .expect("list_entities should succeed");
@@ -2457,7 +2464,7 @@ mod tests {
 
     #[tokio::test]
     async fn migrate_sender_column_rewrites_a_handle_stored_before_resolution_existed() {
-        use jojobot_domain::memory::{Memory, NewEntity};
+        use jojobot_domain::memory::NewEntity;
 
         let pool = shared_database("migrate-sender-column-mailbox")
             .await
@@ -2467,7 +2474,13 @@ mod tests {
         let begun = crate::testing::TestStore::open(&pool).await;
         let direct = (*begun.store).clone();
         let memory = begun.into_folded();
-        memory
+        let writer = memory.writer();
+        let writes = jojobot_domain::log::claims::Writes::over_log(
+            writer.write_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(writer.serial());
+        writes
             .add_entity(NewEntity::new(
                 EntityId("bot:contract-migrate-sender-column-gamma".to_string()),
                 "gamma",
@@ -2507,7 +2520,7 @@ mod tests {
             .expect("not blocked");
 
         // Renamed twice, so the row's stored sender is now two moves stale.
-        memory
+        writes
             .rename_entity(
                 &EntityId("bot:contract-migrate-sender-column-gamma".to_string()),
                 &EntityId("bot:contract-migrate-sender-column-delta".to_string()),
@@ -2520,7 +2533,7 @@ mod tests {
             .expect("rename_entity should succeed")
             .written()
             .expect("the guard must not block the rename");
-        memory
+        writes
             .rename_entity(
                 &EntityId("bot:contract-migrate-sender-column-delta".to_string()),
                 &EntityId("bot:contract-migrate-sender-column-sigma".to_string()),
