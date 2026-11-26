@@ -160,55 +160,25 @@ async fn a_shared_stored_row_keeps_both_former_owners_histories() {
     }
     // The rows above are the importer's input, so the writer is the importing one: a
     // fresh log would skip the orphan `entity_write` rows without a word.
-    let writer = jojobot_adapters::testing::legacy::writer_over(&pool).await;
     for (from, old_name, to) in [
         ("person:bart", "Bart", "person:homer"),
         ("person:bart", "Bart", "person:lisa"),
         ("person:nelson", "Nelson", "person:ralph"),
     ] {
-        let before = current_thing(&writer, from, old_name).await;
-        let after = EntityId(to.into());
-        let rename = |token: Option<String>| {
-            let (memory, before, after) = (&writer, &before, &after);
-            async move {
-                memory
-                    .rename_entity(
-                        before,
-                        after,
-                        None,
-                        date(2026, 9, 4),
-                        Override::new(
-                            token.as_deref(),
-                            token.as_ref().map(|_| "a fixture of one family"),
-                        ),
-                        None,
-                    )
-                    .await
-                    .expect("the rename answers")
-            }
-        };
-        match rename(None).await {
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } => {
-                rename(Some(guard::override_token(&attempted, &candidates)))
-                    .await
-                    .written()
-                    .expect("the rename lands");
-            }
-            other => {
-                other.written().expect("the rename lands");
-            }
-        }
+        thing(&pool, from, old_name).await;
+        rename_rows(&pool, from, to).await;
     }
     for (handle, name) in [("person:bart", "Bart"), ("person:marge", "Marge")] {
-        current_thing(&writer, handle, name).await;
+        thing(&pool, handle, name).await;
     }
 
     let read = memory.import_rows().await.expect("the reader reads");
     let events = import::import(&read.rows).expect("the rows map to events");
     let state = State::replay(&events);
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let folded = jojobot_adapters::testing::legacy::writer_over_store(&pool, std::sync::Arc::new(memory.clone())).await;
+    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
+    let reads = folded.reads();
     for (handle, name, legacy, owns_legacy) in [
         ("person:homer", "Bart", "2026-01-01T00:00:00Z", true),
         ("person:lisa", "Bart", "2026-01-01T00:00:00Z", true),
@@ -217,7 +187,7 @@ async fn a_shared_stored_row_keeps_both_former_owners_histories() {
         ("person:marge", "Marge", "2026-01-03T00:00:00Z", true),
     ] {
         let legacy = legacy.parse::<jiff::Timestamp>().expect("a moment");
-        let history = memory
+        let history = reads
             .entity_history(&EntityId(handle.into()))
             .await
             .expect("history");
@@ -921,4 +891,15 @@ async fn an_imported_write_keeps_the_bot_behind_its_public_run_name() {
             Some("kept")
         );
     }
+}
+
+async fn rename_rows(pool: &sqlx::MySqlPool, from: &str, to: &str) {
+    let badge: String = sqlx::query_scalar("SELECT badge FROM entity WHERE id = ?")
+        .bind(from).fetch_one(pool).await.expect("the former wearer");
+    sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) SELECT ?, COALESCE(MAX(ordinal), 0) + 1, ?, '2026-09-04' FROM entity_former_handle WHERE former_handle = ?")
+        .bind(from).bind(&badge).bind(from).execute(pool).await.expect("the former handle");
+    sqlx::query("UPDATE entity SET id = ? WHERE badge = ?")
+        .bind(to).bind(&badge).execute(pool).await.expect("the renamed row");
+    sqlx::query("INSERT INTO entity_write (entity, ordinal, written_at, kind, name, source, crm, parent, boot, aliases, prose, badge) SELECT id, 1, '2026-09-04T00:00:00Z', kind, name, source, crm, parent, boot, '[]', prose, badge FROM entity WHERE badge = ?")
+        .bind(&badge).execute(pool).await.expect("the renamed snapshot");
 }
