@@ -64,6 +64,7 @@ impl Story {
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
+                hand: None,
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: Some(jiff::SignedDuration::ZERO),
             },

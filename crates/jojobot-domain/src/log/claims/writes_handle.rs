@@ -53,6 +53,9 @@ pub struct Writes {
 struct LogPath {
     port: Arc<dyn WritePort>,
     clock: Clock,
+    /// **A clock a case moves between two writes.** When it is held, the log path reads the
+    /// clock from it at each write, and the fixed `clock` is the one it was made with.
+    hand: Option<Arc<std::sync::Mutex<Clock>>>,
     /// Which bot each run belongs to, for a capture that carries no job.
     // TEMPORARY(9.3.7): sessions reach the log then, and the door reads the State.
     run_bots: Option<Arc<job::RunBotsMeasure>>,
@@ -115,10 +118,19 @@ const KEY_LEN: usize = 6;
 const KEY_ATTEMPTS: usize = 64;
 
 impl LogPath {
+    /// The clock this write stamps with: the hand's, when a case holds one.
+    fn clock(&self) -> Clock {
+        match &self.hand {
+            Some(hand) => *hand.lock().expect("the hand of the clock is not poisoned"),
+            None => self.clock,
+        }
+    }
+
     fn new(port: Arc<dyn WritePort>, clock: Clock) -> LogPath {
         LogPath {
             port,
             clock,
+            hand: None,
             run_bots: None,
             must_reporter: None,
             lease_home: None,
@@ -248,14 +260,14 @@ impl LogPath {
                 (Some(run_bots), false) => run_bots(asked.into_iter().collect()).await?,
                 _ => Default::default(),
             };
-            let at = self.clock.now();
+            let at = self.clock().now();
             let request = patch_write::request_of(
                 address,
                 archive,
                 caller,
                 runs,
                 None,
-                self.clock.today_in(&jiff::tz::TimeZone::UTC),
+                self.clock().today_in(&jiff::tz::TimeZone::UTC),
             );
             let landed = match patch_write::admit_act(
                 &Lent(self.port.as_ref()),
@@ -503,6 +515,15 @@ impl Writes {
         self
     }
 
+    /// **Stamp with a clock a case moves.** The handle reads the clock from `hand` at each
+    /// write, so a case that moves the hand between two writes has them stamped on two days.
+    pub fn on_a_clock_that_moves(mut self, hand: Arc<std::sync::Mutex<Clock>>) -> Writes {
+        if let Some(log) = &mut self.log {
+            log.hand = Some(hand);
+        }
+        self
+    }
+
     /// **Tell the log path which bot each run belongs to**, for a capture that
     /// carries no job: a lookup that fails refuses the write (rule 130).
     // TEMPORARY(9.3.7): sessions reach the log then, and the door reads the State.
@@ -696,7 +717,7 @@ impl Writes {
         log.commit(
             &call,
             events,
-            log.clock.now(),
+            log.clock().now(),
             new.session.as_deref(),
             landed,
         )
@@ -787,7 +808,7 @@ impl Writes {
                 }
                 Err(refused) => return Err(refused.error()),
             };
-            let at = log.clock.now();
+            let at = log.clock().now();
             let mut batch = log.begin(events, at, new.session.as_deref())?;
             let job = job::current().unwrap_or_else(|| log.jobless_for(&first));
             let engine = jobless_job(&crate::actor::Actor::System("first_claim".into()));
@@ -871,7 +892,7 @@ impl Writes {
                 },
             });
         }
-        let at = log.clock.now();
+        let at = log.clock().now();
         let session = patch.session.clone();
         let (events, entity) = match log.read(|state| {
             prepare_update_entity(state, handle.as_str(), &patch, &job::current_actor())
@@ -1005,7 +1026,7 @@ impl Writes {
                     Err(refused) => return Err(refused.error()),
                 }
             };
-            let at = log.clock.now();
+            let at = log.clock().now();
             let mut batch = log.begin(events, at, session.as_deref())?;
             let job = job::current().unwrap_or_else(|| log.jobless_for(&claim));
             let record = match Box::pin(batch.admit(&claim, &job)).await? {
@@ -1121,7 +1142,7 @@ impl Writes {
             ClaimEvent::ObjectRevised { object, .. } => Some(object.clone()),
             _ => None,
         });
-        let at = log.clock.now();
+        let at = log.clock().now();
         let mut batch = log.begin(events, at, session)?;
         // The reason a rename was let through is kept as a claim, decided over the State
         // the rename staged: made from the thing as it stands and the reasons it holds.
@@ -1195,7 +1216,7 @@ impl Writes {
         memory::validate_write_subject_in(&log.kinds()?, id)?;
         let (reason, _) = mention::prepared_reason(log, Some(reason), false).await?;
         let reason = reason.unwrap_or_default();
-        let at = log.clock.now();
+        let at = log.clock().now();
         let request = ArchiveRequest {
             handle: id.to_string(),
             reason,
@@ -1272,7 +1293,7 @@ impl Writes {
         if let Some(claim) = &claim {
             memory::validate_new_fact_in(&kinds, claim)?;
         }
-        let at = log.clock.now();
+        let at = log.clock().now();
         let mut batch = log.begin(events, at, session)?;
         let made = match &claim {
             None => None,
@@ -1396,7 +1417,7 @@ impl Writes {
             caller: caller.clone(),
             runs,
         };
-        let at = log.clock.now();
+        let at = log.clock().now();
         let (plan, events) = log.read(|state| {
             let plan =
                 prepare_merge(state, &state.declared_types(), &request).map_err(|declined| {
@@ -1544,7 +1565,7 @@ impl Writes {
             })?
             .map_err(EntityRefusal::error)?;
         let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
-        let at = log.clock.now();
+        let at = log.clock().now();
         let events: Vec<Event<ClaimEvent>> = events
             .into_iter()
             .map(|payload| live(payload, at, session.map(str::to_string)))
@@ -1638,7 +1659,7 @@ impl Writes {
             let mut fact = NewFact::about(
                 handle.clone(),
                 format!("Set the {} of this record.", edit.what),
-                log.clock.today_in(&jiff::tz::TimeZone::UTC),
+                log.clock().today_in(&jiff::tz::TimeZone::UTC),
             );
             fact.session = patch.session.clone();
             fact
@@ -1691,7 +1712,7 @@ impl Writes {
                 }
             };
             let job = job::current().unwrap_or_else(|| log.jobless_for(&fact));
-            let at = log.clock.now();
+            let at = log.clock().now();
             let admitted = match admit_fact(&Lent(log.port.as_ref()), &fact, &job, at).await? {
                 Ok(admitted) => admitted,
                 Err(Declined::Blocked {
@@ -1779,7 +1800,7 @@ impl Writes {
             .ok_or_else(|| MemoryError::Store("a capture group has no admission job".into()))?;
         let call = log.entered("capture_many").await?;
         let kinds = log.kinds()?;
-        let at = log.clock.now();
+        let at = log.clock().now();
         let mut working = log.read(Clone::clone)?;
         let mut written: Vec<Fact> = Vec::with_capacity(facts.len());
         let mut events = Vec::new();
@@ -1919,7 +1940,7 @@ impl Writes {
                 }
             };
             let renewal = renewal_moment(&patch);
-            let at = log.clock.now();
+            let at = log.clock().now();
             let mut asked = log.read(|state| state.first_runs_on(address.home.as_str()))?;
             asked.extend(patch.session.clone().map(crate::log::RunId));
             let runs = match (&log.run_bots, asked.is_empty()) {
@@ -1932,7 +1953,7 @@ impl Writes {
                 caller,
                 runs,
                 None,
-                log.clock.today_in(&jiff::tz::TimeZone::UTC),
+                log.clock().today_in(&jiff::tz::TimeZone::UTC),
             );
             let patched = match patch_write::admit_patch(&Lent(log.port.as_ref()), request, at)? {
                 Ok(patched) => patched,
@@ -2227,7 +2248,7 @@ impl Writes {
                 }
                 Err(refused) => return Err(refused.error()),
             };
-        let at = log.clock.now();
+        let at = log.clock().now();
         let mut batch = log.begin(events, at, event.entity.session.as_deref())?;
         let record = match Box::pin(batch.admit(&event.first, &job)).await? {
             Ok(record) => record,
@@ -2308,7 +2329,7 @@ impl Writes {
             return self.memory()?.declare_type(declared, by_session).await;
         };
         let call = log.entered("declare_type").await?;
-        let at = log.clock.now();
+        let at = log.clock().now();
         let kinds = log.kinds()?;
         let (declared, events) = log.read(|state| {
             super::type_change::prepare_declare_type(

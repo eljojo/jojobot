@@ -444,6 +444,9 @@ fn ledger_of(store: &Arc<dyn jojobot_domain::memory::Memory>) -> Arc<InMemoryReq
 struct Timing {
     clock: jojobot_domain::clock::Clock,
     quiet_after: Option<jiff::SignedDuration>,
+    /// **A clock the story moves**, which the served writes stamp with. `None` stamps with
+    /// `clock`.
+    hand: Option<Arc<std::sync::Mutex<jojobot_domain::clock::Clock>>>,
 }
 
 impl Story {
@@ -508,6 +511,7 @@ impl Story {
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
+                hand: None,
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: Some(jiff::SignedDuration::ZERO),
             },
@@ -555,6 +559,7 @@ impl Story {
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
+                hand: None,
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: Some(jiff::SignedDuration::ZERO),
             },
@@ -786,13 +791,28 @@ impl Story {
         bot: &str,
         day: &str,
     ) -> (Self, jojobot_domain::memory::testing::ClockHandle) {
-        let clock = jojobot_domain::clock::Clock::stating(day.parse().expect("a story's day"));
-        let memory = InMemoryMemory::seeded().on_clock(clock);
-        let hand = memory.clock_handle();
-        (
-            Self::serve(bot, World::Fake(Self::wired(memory))).await,
-            hand,
+        let day: jiff::civil::Date = day.parse().expect("a story's day");
+        let hand = jojobot_domain::memory::testing::ClockHandle::on(day);
+        let bot = bot
+            .strip_prefix("bot:")
+            .expect("a bot handle carries its kind prefix");
+        // **The log boots on the day the story starts**, so the stamps the writes make after the
+        // hand moves are never before the ones the boot made.
+        let story = Self::spawn_with(
+            bot,
+            World::fresh(),
+            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            Arc::new(InMemorySessions::new()),
+            Timing {
+                clock: jojobot_domain::clock::Clock::stating(day),
+                quiet_after: Some(jiff::SignedDuration::ZERO),
+                hand: Some(hand.shared()),
+            },
+            None,
         )
+        .await;
+        story.stand_up_the_bot().await;
+        (story, hand)
     }
 
     /// **Serve a jojobot that runs with the lease an instance really has**: a
@@ -808,6 +828,7 @@ impl Story {
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
+                hand: None,
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: None,
             },
@@ -832,6 +853,7 @@ impl Story {
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
+                hand: None,
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: Some(
                     jiff::SignedDuration::try_from(lease).expect("a lease is a duration"),
@@ -976,6 +998,7 @@ impl Story {
             self.mail.clone(),
             self.runs.clone(),
             Timing {
+                hand: None,
                 clock,
                 quiet_after: None,
             },
@@ -1046,6 +1069,7 @@ impl Story {
             mail_store,
             runs,
             Timing {
+                hand: None,
                 clock,
                 quiet_after: Some(jiff::SignedDuration::ZERO),
             },
@@ -1103,7 +1127,11 @@ impl Story {
         skills: &'static [jojobot_mcp::orientation::skills::Skill],
         apps: Arc<jojobot::app_api::Apps>,
     ) -> Self {
-        let Timing { clock, quiet_after } = timing;
+        let Timing {
+            clock,
+            quiet_after,
+            hand,
+        } = timing;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let world_for_restart = world.clone();
@@ -1244,7 +1272,10 @@ impl Story {
             match &stack {
                 Some(stack) => (
                     stack.harness.reads.clone(),
-                    stack.harness.writes.clone(),
+                    match hand {
+                        Some(hand) => stack.harness.writes.clone().on_a_clock_that_moves(hand),
+                        None => stack.harness.writes.clone(),
+                    },
                     search,
                     stack.harness.requests(),
                 ),

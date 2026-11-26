@@ -42,6 +42,7 @@ impl Story {
             self.mail.clone(),
             self.runs.clone(),
             Timing {
+                hand: None,
                 clock,
                 quiet_after: Some(
                     jiff::SignedDuration::try_from(lease).expect("a lease is a duration"),
