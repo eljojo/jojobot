@@ -6,7 +6,9 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, TestStore, booted, free_port, migrated_database};
-use jojobot_domain::memory::{Entity, EntityId, Fact, Guarded, MemoryError, NewEntity, NewFact, guard};
+use jojobot_domain::memory::{
+    Entity, EntityId, Fact, Guarded, MemoryError, NewEntity, NewFact, guard,
+};
 
 fn state(mut fact: NewFact) -> NewFact {
     fact.sets = fact.fields.keys().cloned().collect();
@@ -125,7 +127,8 @@ async fn prepare(store: &TestStore) {
     )
     .await;
     async fn next_of(store: &TestStore, collection: &EntityId) -> u64 {
-        store.reads
+        store
+            .reads
             .numbering_of(collection)
             .await
             .expect("the collection reads")

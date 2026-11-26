@@ -2345,8 +2345,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         .await
         .folded;
     let indexed = Arc::new(
-        IndexedMemory::over_reads(folded.reads(), folded.writer())
-            .expect("the search index opens"),
+        IndexedMemory::over_reads(folded.reads(), folded.writer()).expect("the search index opens"),
     );
     // The boot opens the ledgers before it fills the fold; an edit is decided over
     // the State they hold.

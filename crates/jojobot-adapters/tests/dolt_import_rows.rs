@@ -33,7 +33,6 @@ async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
     id
 }
 
-
 fn claim(about: &EntityId, what: &str, fields: &[(&str, &str)], day: i8) -> NewFact {
     let mut fact = NewFact::about(about.clone(), what, date(2026, 9, day));
     fact.provenance = Provenance::Inference;
@@ -149,7 +148,11 @@ async fn a_shared_stored_row_keeps_both_former_owners_histories() {
     let events = import::import(&read.rows).expect("the rows map to events");
     let state = State::replay(&events);
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let folded = jojobot_adapters::testing::legacy::writer_over_store(&pool, std::sync::Arc::new(memory.clone())).await;
+    let folded = jojobot_adapters::testing::legacy::writer_over_store(
+        &pool,
+        std::sync::Arc::new(memory.clone()),
+    )
+    .await;
     jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
     let reads = folded.reads();
     for (handle, name, legacy, owns_legacy) in [
@@ -330,9 +333,14 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
     rename_rows(&pool, nelson.as_str(), renamed.as_str()).await;
     sqlx::query("UPDATE entity SET archived_reason = 'off the air', archived_at = '2026-09-04T00:00:00Z' WHERE id = ?")
         .bind(krusty.as_str()).execute(&pool).await.expect("the archive lands");
-    jojobot_adapters::testing::legacy::seed_kind_row(&pool, "sketch",
-        jojobot_domain::memory::types::Origin::Declared, &[Field::new("mood", ValueType::Text)])
-        .await.expect("the declaration lands");
+    jojobot_adapters::testing::legacy::seed_kind_row(
+        &pool,
+        "sketch",
+        jojobot_domain::memory::types::Origin::Declared,
+        &[Field::new("mood", ValueType::Text)],
+    )
+    .await
+    .expect("the declaration lands");
     sqlx::query("INSERT INTO type_write (name, ordinal, written_at, by_session, fields) VALUES ('sketch', 1, '2026-09-04T00:00:00Z', NULL, ?)")
         .bind(r#"[{"key":"mood","holds":"text","folds":"","required":false}]"#)
         .execute(&pool).await.expect("the declaration history");
@@ -441,10 +449,25 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
     import::import(rows).expect("the rows map through the import with no error");
 
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let folded = jojobot_adapters::testing::legacy::writer_over_store(&pool, std::sync::Arc::new(memory.clone())).await;
+    let folded = jojobot_adapters::testing::legacy::writer_over_store(
+        &pool,
+        std::sync::Arc::new(memory.clone()),
+    )
+    .await;
     jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
-    let served = folded.reads().list_entities(None).await.expect("the imported roster reads");
-    assert_eq!(served.iter().find(|entity| entity.id == homer).expect("Homer is imported").aliases, ["Homie"]);
+    let served = folded
+        .reads()
+        .list_entities(None)
+        .await
+        .expect("the imported roster reads");
+    assert_eq!(
+        served
+            .iter()
+            .find(|entity| entity.id == homer)
+            .expect("Homer is imported")
+            .aliases,
+        ["Homie"]
+    );
 
     // ── what the counts cannot see: a fold, a declaration and a reference ──
     let key_of = |rows: &import::Rows, handle: &str| {
@@ -834,11 +857,18 @@ async fn an_imported_write_keeps_the_bot_behind_its_public_run_name() {
 
 async fn rename_rows(pool: &sqlx::MySqlPool, from: &str, to: &str) {
     let badge: String = sqlx::query_scalar("SELECT badge FROM entity WHERE id = ?")
-        .bind(from).fetch_one(pool).await.expect("the former wearer");
+        .bind(from)
+        .fetch_one(pool)
+        .await
+        .expect("the former wearer");
     sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) SELECT ?, COALESCE(MAX(ordinal), 0) + 1, ?, '2026-09-04' FROM entity_former_handle WHERE former_handle = ?")
         .bind(from).bind(&badge).bind(from).execute(pool).await.expect("the former handle");
     sqlx::query("UPDATE entity SET id = ? WHERE badge = ?")
-        .bind(to).bind(&badge).execute(pool).await.expect("the renamed row");
+        .bind(to)
+        .bind(&badge)
+        .execute(pool)
+        .await
+        .expect("the renamed row");
     sqlx::query("INSERT INTO entity_write (entity, ordinal, written_at, kind, name, source, crm, parent, boot, aliases, prose, badge) SELECT id, 1, '2026-09-04T00:00:00Z', kind, name, source, crm, parent, boot, '[]', prose, badge FROM entity WHERE badge = ?")
         .bind(&badge).execute(pool).await.expect("the renamed snapshot");
 }

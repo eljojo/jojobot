@@ -12,8 +12,8 @@
 use std::sync::Arc;
 
 use jiff::civil::date;
-use jojobot_adapters::fold::Folded;
 use jojobot_adapters::dolt::Dolt;
+use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact, Provenance};
 use sqlx::MySqlPool;
@@ -30,8 +30,10 @@ impl Store {
         let writer = folded.writer();
         Self {
             writes: jojobot_domain::log::claims::Writes::over_log(
-                writer.write_port(), jojobot_domain::clock::Clock::Real,
-            ).serialised_by(writer.serial()),
+                writer.write_port(),
+                jojobot_domain::clock::Clock::Real,
+            )
+            .serialised_by(writer.serial()),
             reads: folded.reads(),
         }
     }
@@ -111,7 +113,10 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
     let thing = EntityId("work:theta".to_string());
     let (entity, first) = creation(&thing, "1");
     let before = row_counts(&pool).await;
-    let refused = memory.writes.add_entity_with_first_claim(entity, first).await;
+    let refused = memory
+        .writes
+        .add_entity_with_first_claim(entity, first)
+        .await;
     assert!(
         matches!(
             &refused,
@@ -120,7 +125,11 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
         ),
         "the companion goes over the ceiling of one, inside the batch: {refused:?}"
     );
-    let roster = memory.reads.list_entities(None).await.expect("the roster reads");
+    let roster = memory
+        .reads
+        .list_entities(None)
+        .await
+        .expect("the roster reads");
     assert!(
         roster.iter().all(|entity| entity.id != thing),
         "a companion refused inside the batch left {thing} on the roster: {roster:?}"
@@ -142,7 +151,8 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
     // miss above is the refusal and not a handle this store turns away.
     let roomy = EntityId("work:iota".to_string());
     let (entity, first) = creation(&roomy, "2");
-    memory.writes
+    memory
+        .writes
         .add_entity_with_first_claim(entity, first)
         .await
         .expect("the creation is allowed")
@@ -166,7 +176,8 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
         );
     }
     assert!(
-        memory.reads
+        memory
+            .reads
             .list_entities(None)
             .await
             .expect("the roster reads")
@@ -174,7 +185,11 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
             .any(|entity| entity.id == roomy),
         "the thing is made when its companion fits"
     );
-    let stored = memory.reads.recall(&roomy).await.expect("the claims read back");
+    let stored = memory
+        .reads
+        .recall(&roomy)
+        .await
+        .expect("the claims read back");
     for words in ["the first claim", "the companion"] {
         assert!(
             stored.iter().any(|fact| fact.content == words),

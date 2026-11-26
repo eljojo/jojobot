@@ -130,10 +130,7 @@ fn caller() -> EntityId {
 /// A capture that must land.
 async fn put(memory: &jojobot_domain::log::claims::Writes, mut fact: NewFact) -> Fact {
     fact.sets = fact.fields.keys().cloned().collect();
-    let landed = memory
-        .capture(fact)
-        .await
-        .expect("the capture lands");
+    let landed = memory.capture(fact).await.expect("the capture lands");
     let said = format!("{landed:?}");
     landed
         .written()
@@ -170,8 +167,10 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
         .expect("the store comes up");
     let (seed, counter) = store_of(&store, "writecost").await;
     let memory_store = jojobot_domain::log::claims::Writes::over_log(
-        seed.writer().write_port(), jojobot_domain::clock::Clock::Real,
-    ).serialised_by(seed.writer().serial());
+        seed.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(seed.writer().serial());
     let owner = EntityId("bot:assistant".into());
     let anchor = EntityId("topic:write-cost-anchor".into());
     let empty = EntityId("work:write-cost-empty".into());
@@ -215,19 +214,24 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
             .journaled()
             .knowing(supplied),
     );
-    let folded = Arc::new(jojobot_adapters::testing::TestStore::over(&counter, provisioned).await.into_folded());
+    let folded = Arc::new(
+        jojobot_adapters::testing::TestStore::over(&counter, provisioned)
+            .await
+            .into_folded(),
+    );
     // The index reads the claims State, which the writer holds once its ledgers are
     // open, as the boot opens them before the fill.
     jojobot_adapters::testing::open_seam(&folded.writer(), &counter).await;
     folded.rebuild().await.expect("the image fills");
     let indexed = Arc::new(
-        IndexedMemory::over_reads(folded.reads(), folded.writer())
-            .expect("the search index opens"),
+        IndexedMemory::over_reads(folded.reads(), folded.writer()).expect("the search index opens"),
     );
     indexed.rebuild().await.expect("the boot scan reads");
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        folded.writer().write_port(), jojobot_domain::clock::Clock::Real,
-    ).serialised_by(folded.writer().serial());
+        folded.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(folded.writer().serial());
 
     // **The first capture of a run is the cold one** (24 statements against 11), so
     // each layer takes one the count does not read. Without it the thing of none
@@ -310,7 +314,8 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     let writes = jojobot_domain::log::claims::Writes::over_log(
         bare.writer().write_port(),
         jojobot_domain::clock::Clock::Real,
-    ).serialised_by(bare.writer().serial());
+    )
+    .serialised_by(bare.writer().serial());
     let owner = EntityId("bot:assistant".into());
     let other = EntityId("bot:delta".into());
     let subject = EntityId("work:write-cost-subject".into());
@@ -337,7 +342,11 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     // cannot agree with itself.
     let held = async |when: &str| {
         for name in [&owner, &other] {
-            let patched = folded.reads().referring_to(name).await.expect("the fold answers");
+            let patched = folded
+                .reads()
+                .referring_to(name)
+                .await
+                .expect("the fold answers");
             let mut asked: Vec<jojobot_domain::memory::Fact> = Vec::new();
             for thing in [&owner, &other, &subject, &sibling] {
                 for fact in folded
@@ -490,10 +499,7 @@ async fn add_log(memory: &jojobot_domain::log::claims::Writes, new: NewEntity) {
 
 async fn put_log(memory: &jojobot_domain::log::claims::Writes, mut fact: NewFact) -> Fact {
     fact.sets = fact.fields.keys().cloned().collect();
-    let landed = memory
-        .capture(fact)
-        .await
-        .expect("the capture lands");
+    let landed = memory.capture(fact).await.expect("the capture lands");
     let said = format!("{landed:?}");
     landed
         .written()

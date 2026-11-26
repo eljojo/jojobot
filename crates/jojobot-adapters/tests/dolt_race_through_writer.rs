@@ -49,13 +49,16 @@ impl jojobot_domain::log::claims::WritePort for Rendezvous {
         if self.armed.load(Ordering::SeqCst) {
             let _ = timeout(WAIT_FOR_THE_OTHER, self.meet.wait()).await;
         }
-        self.peak.fetch_max(self.inside.load(Ordering::SeqCst), Ordering::SeqCst);
+        self.peak
+            .fetch_max(self.inside.load(Ordering::SeqCst), Ordering::SeqCst);
         let answer = self.inner.settle().await;
         self.inside.fetch_sub(1, Ordering::SeqCst);
         answer
     }
 
-    fn needs_the_writer(&self) -> bool { self.inner.needs_the_writer() }
+    fn needs_the_writer(&self) -> bool {
+        self.inner.needs_the_writer()
+    }
 
     async fn submit(
         &self,
@@ -96,7 +99,9 @@ async fn the_race() {
     migrate::run(&pool).await.expect("the schema");
     jojobot_adapters::testing::TestStore::open(&pool).await;
 
-    let served = jojobot_adapters::testing::TestStore::open(&pool).await.into_folded();
+    let served = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
     let writer = served.writer();
     let door = Arc::new(Rendezvous {
         inner: writer.write_port(),
