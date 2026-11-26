@@ -1273,10 +1273,136 @@ async fn a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer_in_the_real_
     migrate::run(&pool).await.expect("the schema");
     let memory = crate::testing::TestStore::open(&pool).await.into_folded();
 
-    jojobot_domain::memory::testing::contract::a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer(
-        &memory,
+    use jojobot_domain::memory::MemoryError;
+    use jojobot_domain::memory::capacity::RECORD_CAPACITY;
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        memory.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(memory.writer().serial());
+    async fn add(
+        store: &jojobot_domain::log::claims::Writes,
+        new: NewEntity,
+    ) -> jojobot_domain::memory::Entity {
+        let id = new.id.clone();
+        let first = store
+            .add_entity(new.clone())
+            .await
+            .expect("add_entity should succeed");
+        let written = match first {
+            jojobot_domain::memory::Guarded::Blocked {
+                attempted,
+                candidates,
+            } if candidates
+                .iter()
+                .all(|m| m.reason == jojobot_domain::memory::guard::MatchReason::SharedWord) =>
+            {
+                store
+                    .add_entity(NewEntity {
+                        override_token: Some(jojobot_domain::memory::guard::override_token(
+                            &attempted,
+                            &candidates,
+                        )),
+                        override_reason: Some("a fixture of the same family".into()),
+                        ..new
+                    })
+                    .await
+                    .expect("add_entity should succeed")
+                    .written()
+            }
+            other => other.written(),
+        };
+        written.unwrap_or_else(|| panic!("the guard must not block {id}"))
+    }
+
+    fn state(mut fact: NewFact) -> NewFact {
+        fact.sets = fact.fields.keys().cloned().collect();
+        fact
+    }
+    async fn capture(
+        writes: &jojobot_domain::log::claims::Writes,
+        fact: NewFact,
+    ) -> jojobot_domain::memory::Fact {
+        writes
+            .capture(fact)
+            .await
+            .expect("capture should succeed")
+            .written()
+            .expect("the guard must not block the fixture")
+    }
+    fn state_patch(mut patch: FactPatch) -> FactPatch {
+        patch.sets = patch.fields.keys().cloned().collect();
+        patch
+    }
+
+    let thread = EntityId("thread:contract-folded-filled".into());
+    let filler = EntityId("bot:contract-folded-filler".into());
+    let heir = EntityId("bot:contract-folded-heir".into());
+    let boss = EntityId("bot:contract-folded-boss".into());
+    let outsider = EntityId("bot:contract-folded-outsider".into());
+    for id in [&thread, &filler, &heir, &boss, &outsider] {
+        add(
+            &writes,
+            NewEntity::new(id.clone(), id.slug(), "contract-fixture"),
+        )
+        .await;
+    }
+    for below in [&filler, &heir] {
+        capture(
+            &writes,
+            state(NewFact {
+                fields: [(
+                    jojobot_domain::memory::REPORTS_TO.to_string(),
+                    boss.to_string(),
+                )]
+                .into_iter()
+                .collect(),
+                ..NewFact::about(below.clone(), "reports up", date(2026, 10, 1))
+            }),
+        )
+        .await;
+    }
+    let room = capture(
+        &writes,
+        NewFact::about(thread.clone(), "the thread's room", date(2026, 10, 2)),
     )
     .await;
+    capture(
+        &writes,
+        NewFact {
+            written_by_bot: Some(filler.clone()),
+            session: Some("no-such-run".to_string()),
+            ..NewFact::about(thread.clone(), "a record filed", date(2026, 10, 3))
+        },
+    )
+    .await;
+    writes
+        .merge(&filler, &heir, None, date(2026, 10, 4), &boss, None)
+        .await
+        .expect("the bots fold into one");
+
+    let capacity = |value: &str| {
+        state_patch(FactPatch {
+            fields: [(RECORD_CAPACITY.to_string(), value.to_string())]
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        })
+    };
+    let refused = writes
+        .update_fact(&room.address(), capacity("5"), &outsider)
+        .await
+        .expect_err("an outsider does not set the capacity of a thread a bot filled");
+    assert!(
+        matches!(refused, MemoryError::KeyNotYours { ref key, .. } if key == RECORD_CAPACITY),
+        "{refused:?}"
+    );
+    writes
+        .update_fact(&room.address(), capacity("5"), &boss)
+        .await
+        .expect("the manager of the survivor sets the capacity")
+        .written()
+        .expect("nothing blocks it");
 }
 
 /// **A record that sets a bot request's key makes its filer a writer of the
@@ -1290,8 +1416,144 @@ async fn a_record_setting_a_request_key_makes_its_filer_a_writer_in_the_real_sto
     migrate::run(&pool).await.expect("the schema");
     let memory = crate::testing::TestStore::open(&pool).await.into_folded();
 
-    jojobot_domain::memory::testing::contract::a_record_setting_a_request_key_makes_its_filer_a_writer_of_the_thread(
-        &memory,
+    use jojobot_domain::memory::MemoryError;
+    use jojobot_domain::memory::capacity::RECORD_CAPACITY;
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        memory.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(memory.writer().serial());
+    async fn add(
+        store: &jojobot_domain::log::claims::Writes,
+        new: NewEntity,
+    ) -> jojobot_domain::memory::Entity {
+        let id = new.id.clone();
+        let first = store
+            .add_entity(new.clone())
+            .await
+            .expect("add_entity should succeed");
+        let written = match first {
+            jojobot_domain::memory::Guarded::Blocked {
+                attempted,
+                candidates,
+            } if candidates
+                .iter()
+                .all(|m| m.reason == jojobot_domain::memory::guard::MatchReason::SharedWord) =>
+            {
+                store
+                    .add_entity(NewEntity {
+                        override_token: Some(jojobot_domain::memory::guard::override_token(
+                            &attempted,
+                            &candidates,
+                        )),
+                        override_reason: Some("a fixture of the same family".into()),
+                        ..new
+                    })
+                    .await
+                    .expect("add_entity should succeed")
+                    .written()
+            }
+            other => other.written(),
+        };
+        written.unwrap_or_else(|| panic!("the guard must not block {id}"))
+    }
+
+    fn state(mut fact: NewFact) -> NewFact {
+        fact.sets = fact.fields.keys().cloned().collect();
+        fact
+    }
+    async fn capture(
+        writes: &jojobot_domain::log::claims::Writes,
+        fact: NewFact,
+    ) -> jojobot_domain::memory::Fact {
+        writes
+            .capture(fact)
+            .await
+            .expect("capture should succeed")
+            .written()
+            .expect("the guard must not block the fixture")
+    }
+    fn state_patch(mut patch: FactPatch) -> FactPatch {
+        patch.sets = patch.fields.keys().cloned().collect();
+        patch
+    }
+
+    let [filler, boss, outsider] = [
+        "bot:contract-stocker",
+        "bot:contract-overseer",
+        "bot:contract-visitor",
+    ]
+    .map(|handle| EntityId(handle.into()));
+    for id in [&filler, &boss, &outsider] {
+        add(
+            &writes,
+            NewEntity::new(id.clone(), id.slug(), "contract-fixture"),
+        )
+        .await;
+    }
+    capture(
+        &writes,
+        state(NewFact {
+            fields: [(
+                jojobot_domain::memory::REPORTS_TO.to_string(),
+                boss.to_string(),
+            )]
+            .into_iter()
+            .collect(),
+            ..NewFact::about(filler.clone(), "reports up", date(2026, 10, 1))
+        }),
     )
     .await;
+    // One thread for each key, no two sharing a word: a near name is refused at
+    // creation, and these are three cases of one shape.
+    for (key, thread) in [
+        ("desired", "thread:contract-lathe-shelf"),
+        ("observed_state", "thread:contract-quarry-ledger"),
+        ("generation", "thread:contract-harbor-dock"),
+    ] {
+        let thread = EntityId(thread.into());
+        add(
+            &writes,
+            NewEntity::new(thread.clone(), thread.slug(), "contract-fixture"),
+        )
+        .await;
+        let room = capture(
+            &writes,
+            NewFact::about(thread.clone(), "the thread's room", date(2026, 10, 2)),
+        )
+        .await;
+        capture(
+            &writes,
+            state(NewFact {
+                fields: [(key.to_string(), "1".to_string())].into_iter().collect(),
+                written_by_bot: Some(filler.clone()),
+                session: Some("no-such-run".to_string()),
+                ..NewFact::about(thread.clone(), "a record filed", date(2026, 10, 3))
+            }),
+        )
+        .await;
+
+        let capacity = |value: &str| {
+            state_patch(FactPatch {
+                fields: [(RECORD_CAPACITY.to_string(), value.to_string())]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            })
+        };
+        let refused = writes
+            .update_fact(&room.address(), capacity("5"), &outsider)
+            .await
+            .expect_err("an outsider does not set the capacity of a thread a bot filled");
+        assert!(
+            matches!(refused, MemoryError::KeyNotYours { key: ref held, .. } if held == RECORD_CAPACITY),
+            "{key}: {refused:?}"
+        );
+        writes
+            .update_fact(&room.address(), capacity("5"), &boss)
+            .await
+            .unwrap_or_else(|e| panic!("{key}: the manager of the filler sets the capacity: {e:?}"))
+            .written()
+            .expect("nothing blocks it");
+    }
 }
