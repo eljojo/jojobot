@@ -17,7 +17,7 @@ use jojobot_adapters::owners::MemoryOwners;
 use jojobot_adapters::testing::{begin_fresh_log, free_port, migrated_database, start_unhurried};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::mailbox::{MailboxName, Mailboxes, Message, NewMessage};
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 use jojobot_mcp::release_notes::{SYSTEM_SENDER, send_unsent_notes};
 
 /// A real store of this case's own, migrated and seeded with the kinds.
@@ -40,7 +40,7 @@ async fn a_real_store() -> (Dolt, sqlx::MySqlPool, std::path::PathBuf) {
 async fn a_start(
     pool: &sqlx::MySqlPool,
 ) -> (
-    Arc<dyn Memory>,
+    jojobot_domain::log::claims::Writes,
     jojobot_domain::log::claims::Reads,
     Arc<dyn Mailboxes>,
 ) {
@@ -57,7 +57,8 @@ async fn a_start(
     jojobot_adapters::testing::open_seam(&writer, pool).await;
     folded.rebuild().await.expect("the image fills");
     let reads = folded.reads();
-    let memory: Arc<dyn Memory> = folded;
+    let memory = jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
+        .serialised_by(writer.serial());
     let owners = Arc::new(MemoryOwners::new(reads.clone()));
     let bare_mail: Arc<dyn Mailboxes> =
         Arc::new(DoltMailboxes::open(pool.clone(), owners).with_writer(writer.clone()));
@@ -129,7 +130,7 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
     // many messages as it takes; each names its notes on its last line and the
     // ledger is every one of those lines together.
     send_unsent_notes(
-        &jojobot_domain::log::claims::Writes::over(memory.clone()),
+        &memory,
         &reads,
         &mailboxes,
         &Clock::default(),
@@ -192,7 +193,7 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
     // wrote with `sets` is held by the thing, and lists the notes the message
     // lists. A store that lost the key would send every note again at the next
     // start, over a box that no longer held the message.
-    let told_on_the_bot = memory
+    let told_on_the_bot = reads
         .fields(&EntityId("bot:marge".into()))
         .await
         .expect("the bot's fields read");
@@ -215,7 +216,7 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
     drop((memory, reads, mailboxes));
     let (memory, reads, mailboxes) = a_start(&pool).await;
     send_unsent_notes(
-        &jojobot_domain::log::claims::Writes::over(memory.clone()),
+        &memory,
         &reads,
         &mailboxes,
         &Clock::default(),
@@ -262,7 +263,7 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
         "the real store hands a body back without the whitespace at its end"
     );
     send_unsent_notes(
-        &jojobot_domain::log::claims::Writes::over(memory.clone()),
+        &memory,
         &reads,
         &mailboxes,
         &Clock::default(),
@@ -316,7 +317,7 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
     drop((memory, reads, mailboxes));
     let (memory, reads, mailboxes) = a_start(&pool).await;
     send_unsent_notes(
-        &jojobot_domain::log::claims::Writes::over(memory.clone()),
+        &memory,
         &reads,
         &mailboxes,
         &Clock::default(),
