@@ -302,6 +302,10 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
         .await
         .expect("the store comes up");
     let (bare, pool) = store_of(&store, "writecostdiff").await;
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        bare.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    ).serialised_by(bare.writer().serial());
     let owner = EntityId("bot:assistant".into());
     let other = EntityId("bot:delta".into());
     let subject = EntityId("work:write-cost-subject".into());
@@ -312,12 +316,12 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
         (&subject, "Subject ledger"),
         (&sibling, "Sibling ledger"),
     ] {
-        add(&bare, NewEntity::new(id.clone(), name, "cost-fixture")).await;
+        add_log(&writes, NewEntity::new(id.clone(), name, "cost-fixture")).await;
     }
     // Another thing names the owner too, so a patch that dropped the other
     // holders would show.
-    put(&bare, claim(&sibling, &owner, 0, None)).await;
-    let first = put(&bare, claim(&subject, &owner, 1, None)).await;
+    put_log(&writes, claim(&sibling, &owner, 0, None)).await;
+    let first = put_log(&writes, claim(&subject, &owner, 1, None)).await;
 
     let folded = Arc::new(bare);
     folded.rebuild().await.expect("the image fills");
@@ -328,7 +332,7 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     // cannot agree with itself.
     let held = async |when: &str| {
         for name in [&owner, &other] {
-            let patched = folded.referring_to(name).await.expect("the fold answers");
+            let patched = folded.reads().referring_to(name).await.expect("the fold answers");
             let mut asked: Vec<jojobot_domain::memory::Fact> = Vec::new();
             for thing in [&owner, &other, &subject, &sibling] {
                 for fact in folded
@@ -383,22 +387,23 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     // the fold refreshes from never learns of. So the capture runs inside one.
     let second = jojobot_domain::log::claims::job::within(
         jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::Operator),
-        put(folded.as_ref(), claim(&subject, &owner, 2, None)),
+        put_log(&writes, claim(&subject, &owner, 2, None)),
     )
     .await;
     held("after a capture").await;
 
     // The claim stops naming the owner and names the other bot.
-    let moved = folded
+    let moved = writes
         .update_fact(
             &second.address(),
-            memory::state_patch(FactPatch {
+            FactPatch {
+                sets: ["owner".to_string()].into_iter().collect(),
                 fields: [("owner".to_string(), other.as_str().to_string())]
                     .into_iter()
                     .collect(),
                 provenance: Some(Provenance::Inference),
                 ..Default::default()
-            }),
+            },
             &caller(),
         )
         .await
@@ -406,16 +411,17 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     assert!(moved.written().is_some(), "the edit was blocked");
     held("after an edit that moves the claim to another name").await;
 
-    folded
+    writes
         .update_fact(
             &second.address(),
-            memory::state_patch(FactPatch {
+            FactPatch {
+                sets: ["owner".to_string()].into_iter().collect(),
                 fields: [("owner".to_string(), owner.as_str().to_string())]
                     .into_iter()
                     .collect(),
                 provenance: Some(Provenance::Inference),
                 ..Default::default()
-            }),
+            },
             &caller(),
         )
         .await
@@ -424,7 +430,7 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
         .expect("not blocked");
     held("after an edit that puts it back").await;
 
-    folded
+    writes
         .update_fact(
             &first.address(),
             FactPatch {
@@ -439,7 +445,7 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
         .expect("not blocked");
     held("after an archive").await;
 
-    folded
+    writes
         .retract(
             &second.address(),
             Some("a fixture taken back"),
@@ -452,4 +458,39 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     held("after a retraction").await;
 
     store.stop().await;
+}
+
+async fn add_log(memory: &jojobot_domain::log::claims::Writes, new: NewEntity) {
+    match memory.add_entity(new.clone()).await.expect("add") {
+        Guarded::Blocked {
+            attempted,
+            candidates,
+        } => {
+            memory
+                .add_entity(NewEntity {
+                    override_token: Some(guard::override_token(&attempted, &candidates)),
+                    override_reason: Some("a fixture of the same family".into()),
+                    ..new
+                })
+                .await
+                .expect("add again")
+                .written()
+                .expect("not blocked twice");
+        }
+        other => {
+            other.written().expect("written");
+        }
+    }
+}
+
+async fn put_log(memory: &jojobot_domain::log::claims::Writes, mut fact: NewFact) -> Fact {
+    fact.sets = fact.fields.keys().cloned().collect();
+    let landed = memory
+        .capture(fact)
+        .await
+        .expect("the capture lands");
+    let said = format!("{landed:?}");
+    landed
+        .written()
+        .unwrap_or_else(|| panic!("blocked: {}", said.chars().take(400).collect::<String>()))
 }
