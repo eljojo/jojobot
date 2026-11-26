@@ -63,9 +63,15 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
     let folded = Folded::new(flaky.clone());
     jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
     folded.rebuild().await.expect("the fold loads");
+    let writer = folded.writer();
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
 
     let bot = EntityId("bot:contract-lease-holder".into());
-    folded
+    writes
         .add_entity(NewEntity::new(
             bot.clone(),
             "Contract Lease Holder",
@@ -76,7 +82,7 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         .written()
         .expect("not blocked");
     let role = EntityId("role:contract-lease-stamp".into());
-    folded
+    writes
         .add_entity(NewEntity {
             parent: Some(bot.clone()),
             ..NewEntity::new(role.clone(), "lease-stamp", "contract-fixture")
@@ -88,7 +94,7 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
     let now = jiff::Timestamp::now();
     let claimed = now - jiff::SignedDuration::from_mins(60);
     let renewed_at = now - jiff::SignedDuration::from_mins(5);
-    let claim = folded
+    let claim = writes
         .capture(NewFact {
             fields: fields_at("delta", claimed),
             derived: fields_at("delta", claimed).into_keys().collect(),
@@ -101,7 +107,7 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
 
     // The renewal lands on the home and the read that tells the State of it fails.
     flaky.armed.store(true, Ordering::SeqCst);
-    let renewed = folded
+    let renewed = writes
         .update_fact(
             &claim.address(),
             RoleWrite::Renew {
@@ -117,7 +123,7 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         "the failed read was swallowed: {renewed:?}"
     );
 
-    let rival = folded
+    let rival = writes
         .capture(NewFact {
             fields: fields_at("gamma", now),
             derived: fields_at("gamma", now).into_keys().collect(),
