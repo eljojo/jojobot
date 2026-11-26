@@ -13,7 +13,7 @@ use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 /// connection the transaction holds, so the merge would never finish.
 #[tokio::test]
 async fn a_cold_store_merges_on_a_pool_of_one_connection() {
-    use jojobot_domain::memory::{EntityId, Memory, NewEntity};
+    use jojobot_domain::memory::{EntityId, NewEntity};
     use std::time::Duration;
 
     let scratch = Scratch::new("kinds-cold-merge");
@@ -35,7 +35,8 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
     let homer = EntityId("person:homer".to_string());
     let marge = EntityId("person:marge".to_string());
     for handle in [&homer, &marge] {
-        warm_writes.add_entity(NewEntity::new(handle.clone(), handle.as_str(), "fixture"))
+        warm_writes
+            .add_entity(NewEntity::new(handle.clone(), handle.as_str(), "fixture"))
             .await
             .expect("add")
             .written()
@@ -54,12 +55,15 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
     let writer = jojobot_adapters::testing::TestStore::over(
         &cold,
         std::sync::Arc::new(DoltMemory::open(cold.clone()).journaled()),
-    ).await.into_folded();
+    )
+    .await
+    .into_folded();
     writer.rebuild().await.expect("the image fills");
     let writes = jojobot_domain::log::claims::Writes::over_log(
         writer.writer().write_port(),
         jojobot_domain::clock::Clock::Real,
-    ).serialised_by(writer.writer().serial());
+    )
+    .serialised_by(writer.writer().serial());
     let merged = tokio::time::timeout(
         Duration::from_secs(60),
         writes.merge(
@@ -84,7 +88,7 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
 /// the writer's own log reads do not ask the pool for a second connection.
 #[tokio::test]
 async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
-    use jojobot_domain::memory::{EntityId, EntityPatch, Memory, NewEntity};
+    use jojobot_domain::memory::{EntityId, EntityPatch, NewEntity};
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -102,7 +106,8 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
     let warm_writes = jojobot_domain::log::claims::Writes::over_log(
         warm_folded.writer().write_port(),
         jojobot_domain::clock::Clock::Real,
-    ).serialised_by(warm_folded.writer().serial());
+    )
+    .serialised_by(warm_folded.writer().serial());
     warm_writes
         .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
         .await
@@ -120,12 +125,15 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
     let writer = jojobot_adapters::testing::TestStore::over(
         &cold,
         Arc::new(DoltMemory::open(cold.clone()).journaled()),
-    ).await.into_folded();
+    )
+    .await
+    .into_folded();
     writer.rebuild().await.expect("the image fills");
     let writes = jojobot_domain::log::claims::Writes::over_log(
         writer.writer().write_port(),
         jojobot_domain::clock::Clock::Real,
-    ).serialised_by(writer.writer().serial());
+    )
+    .serialised_by(writer.writer().serial());
     tokio::time::timeout(Duration::from_secs(60), async {
         writes
             .update_entity(
