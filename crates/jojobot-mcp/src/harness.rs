@@ -340,25 +340,44 @@ impl Served {
         on_a_runtime(self.harness.submit_events(events));
     }
 
-    /// **This world with a write of keys landing in the instant before the next commit**, as
-    /// a second session writing between what a verb read and what it commits. The racing
-    /// write is staged as [`Served::fields_past_the_guard`] stages one, built over the State
-    /// as it stands when the commit comes, and it lands once.
-    pub(crate) fn racing_a_write_before_the_next_commit(
+    /// **This world with a write of keys queued ahead of the next verb's work**, as a second
+    /// session writing between what a verb read before it entered the writer and what the
+    /// writer decides. The staged write is built over the State as it stands when the verb's
+    /// work comes to the front of the queue, lands once, and the work then decides over the
+    /// State it left. A write landing after the decision and before the commit is not a state
+    /// the one writer produces, so there is no helper for it.
+    pub(crate) fn racing_a_write_ahead_in_the_queue(
         &self,
         handle: &'static str,
         fields: &'static [(&'static str, &'static str)],
     ) -> Served {
         let harness = self.harness.clone();
-        self.over(move |inner| {
-            Arc::new(RacesBeforeTheCommit {
-                inner,
-                harness,
-                handle,
-                fields,
-                armed: std::sync::atomic::AtomicBool::new(true),
+        let queue = harness.writer().serial();
+        let armed = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let raced: jojobot_domain::log::claims::Serial = {
+            let harness = harness.clone();
+            Arc::new(move |work| {
+                let (queue, harness, armed) = (queue.clone(), harness.clone(), armed.clone());
+                Box::pin(async move {
+                    if armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                        harness
+                            .submit_events(staged_fields_events(&harness, handle, fields))
+                            .await;
+                    }
+                    queue(work).await
+                })
             })
-        })
+        };
+        let writes = jojobot_domain::log::claims::Writes::over_log(
+            self.harness.port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(raced);
+        Served {
+            reads: self.reads.clone(),
+            writes,
+            harness: self.harness.clone(),
+        }
     }
 }
 
@@ -437,57 +456,6 @@ fn staged_fields_events(
         ));
     }
     events
-}
-
-/// **A port whose first commit is met by a write of another writer**: the racing write lands
-/// first, then the commit goes through the inner port.
-struct RacesBeforeTheCommit {
-    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
-    harness: Arc<jojobot_adapters::testing::log_harness::LogHarness>,
-    handle: &'static str,
-    fields: &'static [(&'static str, &'static str)],
-    armed: std::sync::atomic::AtomicBool,
-}
-
-impl jojobot_domain::log::claims::ClaimsLender for RacesBeforeTheCommit {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        self.inner.lend(read)
-    }
-}
-
-#[async_trait::async_trait]
-impl jojobot_domain::log::claims::WritePort for RacesBeforeTheCommit {
-    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
-        self.inner.settle().await
-    }
-
-    fn needs_the_writer(&self) -> bool {
-        self.inner.needs_the_writer()
-    }
-
-    async fn submit(
-        &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
-        at: jiff::Timestamp,
-    ) -> Result<(), jojobot_domain::memory::MemoryError> {
-        if self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            let racing = staged_fields_events(&self.harness, self.handle, self.fields);
-            self.harness.submit_events(racing).await;
-        }
-        self.inner.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<
-        Option<(String, jojobot_domain::app::AppReceipt)>,
-        jojobot_domain::memory::MemoryError,
-    > {
-        self.inner.app_attempt(key)
-    }
 }
 
 /// **A port that stops taking writes partway through a run of them**: the commits before

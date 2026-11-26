@@ -930,11 +930,11 @@ mod tests {
         use crate::memory::testing::{ensure, fields_of};
 
         let (jojobot, world) = crate::harness::handler_staged();
-        // A second session of the bot writes the ceiling in the instant before the merge
-        // commits; the first commit of the racing handler is the merge's.
+        // A second session of the bot has its ceiling written ahead of the merge in the
+        // writer's queue, after the verb read what it read and before the merge decides.
         let racing = |armed: bool| {
             if armed {
-                crate::harness::handler_on(&world.racing_a_write_before_the_next_commit(
+                crate::harness::handler_on(&world.racing_a_write_ahead_in_the_queue(
                     "bot:milhouse",
                     &[(jojobot_domain::memory::THOUGHT_CAPACITY, "5")],
                 ))
