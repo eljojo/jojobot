@@ -362,18 +362,17 @@ pub fn overlaid(shipped: &Entity, fields: &BTreeMap<String, String>) -> Entity {
 /// keys the row holds. An upgrade never stops the server over one (rule 508).
 ///
 /// **Read from the store's own listing**, which names a handle a stored row
-/// wears and nothing else.
-pub async fn stored_rows_under_supplied_handles<M: super::Memory + ?Sized>(
-    store: &M,
+/// wears and nothing else. The caller reads the listing and hands it over.
+pub fn stored_rows_under_supplied_handles(
+    held: &[Entity],
     provisions: &Provisions,
-) -> Result<Vec<EntityId>, MemoryError> {
-    let held = store.list_entities(None).await?;
-    Ok(provisions
+) -> Vec<EntityId> {
+    provisions
         .records()
         .map(|(entity, _)| &entity.id)
         .filter(|id| held.iter().any(|row| &row.id == *id))
         .cloned()
-        .collect())
+        .collect()
 }
 
 /// **What the build supplies, then what the operator wrote.**

@@ -2490,6 +2490,54 @@ impl DoltMemory {
 
     /// **The heartbeat home as the write bodies ask of it** (rule 743): the same rows
     /// this store keeps them in, written outside any write's transaction.
+    /// **The renewals the heartbeat home holds**, of the role named or of every role. The State
+    /// has them laid over it at the boot, and again when a read of a role finds them missing
+    /// (rule 743).
+    pub async fn lease_renewal_rows(
+        &self,
+        only: Option<&EntityId>,
+    ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
+        let mut tx = self.pool.begin().await.map_err(store)?;
+        let wanted = match only {
+            Some(role) => match self.resolve(&mut tx, role).await? {
+                Some((key, _)) => Some(key),
+                None => return Ok(Vec::new()),
+            },
+            None => None,
+        };
+        let rows: Vec<(String, String, String)> =
+            sqlx::query_as("SELECT role, moment, written_at FROM role_lease_heartbeat")
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(store)?;
+        let mut renewals = Vec::with_capacity(rows.len());
+        for (role, moment, written_at) in rows {
+            let role = EntityId(role);
+            if wanted.as_ref().is_some_and(|wanted| *wanted != role) {
+                continue;
+            }
+            // **The row is filed under the storage key**, the badge when the role
+            // wears one, which is no handle a resolver answers to: the handle it
+            // answers to now is read from the key, as every stored pointer's is.
+            let handle = self.pointer_handle(&mut tx, &role).await?;
+            let Some(kept_at) = parse_stamp(Some(written_at), role.as_str()) else {
+                continue;
+            };
+            // **A renewal is a change of the role at the moment the home kept it.** The
+            // role's other writes are the State's own, and the State orders this one
+            // against them.
+            renewals.push(jojobot_domain::session::LeaseRenewal {
+                role: handle,
+                key: role,
+                moment,
+                kept_at,
+                changed_at: Some(kept_at),
+            });
+        }
+        commit_native(tx).await.map_err(store)?;
+        Ok(renewals)
+    }
+
     pub fn heartbeat_home(&self) -> lease_note::HeartbeatHome {
         lease_note::HeartbeatHome {
             pool: self.pool.clone(),
@@ -3646,45 +3694,7 @@ impl Memory for DoltMemory {
         &self,
         only: Option<&EntityId>,
     ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let wanted = match only {
-            Some(role) => match self.resolve(&mut tx, role).await? {
-                Some((key, _)) => Some(key),
-                None => return Ok(Vec::new()),
-            },
-            None => None,
-        };
-        let rows: Vec<(String, String, String)> =
-            sqlx::query_as("SELECT role, moment, written_at FROM role_lease_heartbeat")
-                .fetch_all(&mut *tx)
-                .await
-                .map_err(store)?;
-        let mut renewals = Vec::with_capacity(rows.len());
-        for (role, moment, written_at) in rows {
-            let role = EntityId(role);
-            if wanted.as_ref().is_some_and(|wanted| *wanted != role) {
-                continue;
-            }
-            // **The row is filed under the storage key**, the badge when the role
-            // wears one, which is no handle a resolver answers to: the handle it
-            // answers to now is read from the key, as every stored pointer's is.
-            let handle = self.pointer_handle(&mut tx, &role).await?;
-            let Some(kept_at) = parse_stamp(Some(written_at), role.as_str()) else {
-                continue;
-            };
-            // **A renewal is a change of the role at the moment the home kept it.** The
-            // role's other writes are the State's own, and the State orders this one
-            // against them.
-            renewals.push(jojobot_domain::session::LeaseRenewal {
-                role: handle,
-                key: role,
-                moment,
-                kept_at,
-                changed_at: Some(kept_at),
-            });
-        }
-        commit_native(tx).await.map_err(store)?;
-        Ok(renewals)
+        self.lease_renewal_rows(only).await
     }
 
     async fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {

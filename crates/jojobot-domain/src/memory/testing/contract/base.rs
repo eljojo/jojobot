@@ -10204,9 +10204,11 @@ pub async fn a_stored_row_at_a_supplied_handle_is_named_and_left_alone<M: Memory
         shipped(&alone, "Shipped Alone"),
     ]);
 
-    let named = crate::memory::owned::stored_rows_under_supplied_handles(store, &supplied)
+    let held = store
+        .list_entities(None)
         .await
         .expect("finding the stored rows under a supplied handle is not a refusal");
+    let named = crate::memory::owned::stored_rows_under_supplied_handles(&held, &supplied);
     assert_eq!(
         named,
         vec![real.clone()],

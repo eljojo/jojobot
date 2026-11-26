@@ -101,11 +101,11 @@ async fn timed<T>(step: &'static str, work: impl std::future::Future<Output = T>
 /// `bare` must already carry `.knowing(supplied)` — see the module doc for
 /// why that step stays with the caller.
 ///
-pub async fn open_provisioned<M: Memory + Clone + 'static>(
-    bare: M,
+pub async fn open_provisioned(
+    bare: &DoltMemory,
     supplied: Provisions,
     held_kinds: &Result<Vec<(String, jojobot_domain::memory::types::Origin)>, MemoryError>,
-) -> anyhow::Result<Arc<dyn Memory>> {
+) -> anyhow::Result<()> {
     // **The kinds this build ships are the kinds the process knows**, from the build's
     // own list: no store is asked, so a store that cannot be reached cannot leave the
     // process with no kinds. The claims State holds a kind object for each, made by the
@@ -140,10 +140,11 @@ pub async fn open_provisioned<M: Memory + Clone + 'static>(
     // **Read against the bare store, before `Provisioned` is laid over it**:
     // the wrapped store would resolve the handle to the supplied record and
     // report nothing.
-    match jojobot_domain::memory::owned::stored_rows_under_supplied_handles(&bare, &supplied).await
-    {
-        Ok(handles) => {
-            for handle in handles {
+    match bare.list_entities(None).await {
+        Ok(held) => {
+            for handle in
+                jojobot_domain::memory::owned::stored_rows_under_supplied_handles(&held, &supplied)
+            {
                 tracing::info!(
                     %handle,
                     "store: a stored row is already at a handle this build supplies; the stored \
@@ -158,7 +159,7 @@ pub async fn open_provisioned<M: Memory + Clone + 'static>(
              wrongly; a restart once the store is reachable names them."
         ),
     }
-    Ok(Arc::new(bare))
+    Ok(())
 }
 
 /// **Stage one: open the fold over the store, the layer that supplies what the
@@ -714,7 +715,7 @@ pub async fn boot_store_observed(
     // declared: the first read of a stored row and the reconcile below are both given this
     // answer, and nothing writes the table.
     let held_kinds = jojobot_adapters::dolt::memory::kind_table_rows(store.pool()).await;
-    open_provisioned(bare_memory.clone(), supplied.clone(), &held_kinds).await?;
+    open_provisioned(&bare_memory, supplied.clone(), &held_kinds).await?;
 
     // **Wrapped in the decorators the story harness shares too** — see this
     // module's own doc for why this is two stages rather than one. The search
@@ -1828,9 +1829,6 @@ mod tests {
             .await
             .expect("the store comes up");
         let bare = DoltMemory::open(store.pool().clone());
-        jojobot_domain::memory::kinds::seed(&bare)
-            .await
-            .expect("the kinds are seeded");
         import_claims_once(
             &Writer::default(),
             store.pool(),

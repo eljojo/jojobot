@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use jojobot_domain::log::claims::{ClaimsLender, LeaseGate, Reads};
-use jojobot_domain::memory::{Memory, MemoryError};
+use jojobot_domain::memory::MemoryError;
 use jojobot_domain::session::LeaseRenewal;
 
 use crate::dolt::memory::DoltMemory;
@@ -30,7 +30,7 @@ pub trait LeaseSource: Send + Sync {
 #[async_trait]
 impl LeaseSource for DoltMemory {
     async fn renewals(&self) -> Result<Vec<LeaseRenewal>, MemoryError> {
-        Memory::lease_renewals(self, None).await
+        self.lease_renewal_rows(None).await
     }
 }
 
