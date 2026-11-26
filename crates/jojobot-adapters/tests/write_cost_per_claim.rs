@@ -310,7 +310,7 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     let mut store = Dolt::start(&scratch.0, free_port())
         .await
         .expect("the store comes up");
-    let (bare, pool) = store_of(&store, "writecostdiff").await;
+    let (bare, _pool) = store_of(&store, "writecostdiff").await;
     let writes = jojobot_domain::log::claims::Writes::over_log(
         bare.writer().write_port(),
         jojobot_domain::clock::Clock::Real,
@@ -366,12 +366,10 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
             // The sort is stable, so the order within a holder is kept.
             let mut filed_under = std::collections::BTreeMap::new();
             for fact in &asked {
-                let key: String =
-                    sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
-                        .bind(fact.home.as_str())
-                        .fetch_one(&pool)
-                        .await
-                        .expect("the holder is stored");
+                let key = folded.reads().at(|state| {
+                    let object = state.resolve(fact.home.as_str()).expect("the holder is held");
+                    jojobot_domain::log::claims::patch_write::storage_key_in(state, object).to_string()
+                }).expect("the holder key reads");
                 filed_under.insert(fact.home.to_string(), key);
             }
             asked.sort_by(|a, b| filed_under[a.home.as_str()].cmp(&filed_under[b.home.as_str()]));
