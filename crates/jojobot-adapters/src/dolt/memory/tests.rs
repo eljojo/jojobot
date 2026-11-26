@@ -137,6 +137,11 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
         let memory = std::sync::Arc::new(crate::fold::Folded::new(dolt.clone()));
         crate::testing::open_seam(&memory.writer(), &pool).await;
         memory.rebuild().await.expect("the imported image fills");
+        assert_eq!(
+            memory.reads().thought_writers(&thread).await.expect("thread writers"),
+            vec![EntityId(expected.to_string())],
+            "the thread writer list uses the import's run selector"
+        );
         let recalled = memory
             .reads()
             .recall(&bart)
