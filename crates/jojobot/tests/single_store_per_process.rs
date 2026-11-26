@@ -12,7 +12,6 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
-use jojobot_domain::memory::Memory;
 use jojobot_domain::memory::owned::Provisions;
 
 use jojobot_adapters::testing::Scratch;
@@ -38,7 +37,10 @@ async fn a_second_provision_in_the_same_process_is_allowed() {
     jojobot::wiring::open_provisioned(&bare_a, Provisions::new(vec![]), &held_a)
         .await
         .expect("the first provision in a process succeeds");
-    bare_a
+    let state_a = jojobot_adapters::testing::TestStore::knowing(
+        server_a.pool(), Provisions::new(vec![]),
+    ).await;
+    state_a.reads
         .list_entities(None)
         .await
         .expect("the first store answers reads");
@@ -48,7 +50,10 @@ async fn a_second_provision_in_the_same_process_is_allowed() {
     jojobot::wiring::open_provisioned(&bare_b, Provisions::new(vec![]), &held_b)
         .await
         .expect("a second store provisioned in the same process succeeds");
-    bare_b
+    let state_b = jojobot_adapters::testing::TestStore::knowing(
+        server_b.pool(), Provisions::new(vec![]),
+    ).await;
+    state_b.reads
         .list_entities(None)
         .await
         .expect("the second store answers reads");
