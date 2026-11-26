@@ -932,3 +932,106 @@ async fn a_holder_query_finds_a_role_a_survivor_and_a_plain_holder_over_the_log(
         "the folded thing holds nothing of its own: {held:?}"
     );
 }
+
+/// Judge report row: fold/reads_differential_tests.rs `reads_children_matches_the_port`.
+/// The children of a thing are exactly the thing filed under it, not an empty or unrelated list.
+#[tokio::test]
+async fn the_children_of_a_thing_are_the_thing_filed_under_it_over_the_log() {
+    let (world, port) = world().await;
+    let (things, _) = a_graph_with_mentions(&port).await;
+    assert_eq!(
+        world.reads.children(&things[0]).await.expect("children"),
+        vec![EntityId("thing:alpha".into())]
+    );
+    assert!(
+        world
+            .reads
+            .children(&things[1])
+            .await
+            .expect("children")
+            .is_empty(),
+        "a thing with nothing filed under it has no children"
+    );
+}
+
+/// Judge report row: fold/reads_differential_tests.rs `reads_thought_writers_matches_the_port`.
+/// The writers of a thread are the exact bot whose thought points at it, not only a count.
+#[tokio::test]
+async fn the_writers_of_a_thread_are_the_bot_whose_thought_points_at_it_over_the_log() {
+    use jojobot_domain::memory::{Edge, EdgeShape};
+    let (world, port) = world().await;
+    let bot = EntityId("bot:contract-order-lease-bot".into());
+    let thread = EntityId("thread:contract-order-ceiling".into());
+    for (id, name) in [(&bot, "Beta"), (&thread, "Gamma")] {
+        add(&port, id, name).await;
+    }
+    let mut thought = NewFact::about(bot.clone(), "follow the thread", date(2026, 7, 1));
+    thought.edge = Some(Edge::new(EdgeShape::Connection, thread.clone()));
+    port.capture(thought)
+        .await
+        .expect("captures thought")
+        .written()
+        .expect("lands");
+    assert_eq!(
+        world.reads.thought_writers(&thread).await.expect("writers"),
+        vec![bot]
+    );
+}
+
+/// Judge report row: fold/reads_differential_tests.rs `reads_numbering_matches_the_port_with_a_taken_back_number`.
+/// After a number 7 is issued, taken back, and 3 is assigned, the next number stays 8, the
+/// member keeps 7 as retired, and the rename history holds the numbered spelling `/3`.
+#[tokio::test]
+async fn a_taken_back_number_is_not_issued_again_over_the_log() {
+    let (world, port) = world().await;
+    let (things, _) = a_graph_with_mentions(&port).await;
+    let root = &things[0];
+    let child = EntityId("thing:alpha".into());
+    let mut founding = NewFact::about(root.clone(), "numbers the collection", date(2026, 7, 1));
+    founding.fields.insert("numbers_by".into(), "rank".into());
+    founding.sets.insert("numbers_by".into());
+    port.capture(founding)
+        .await
+        .expect("founds")
+        .written()
+        .expect("lands");
+    let mut first = NewFact::about(child.clone(), "holds the first number", date(2026, 7, 1));
+    first.fields.insert("rank".into(), "7".into());
+    first.sets.insert("rank".into());
+    let first = port
+        .capture(first)
+        .await
+        .expect("numbers")
+        .written()
+        .expect("lands");
+    port.retract(&first.address(), None, date(2026, 7, 1), root, None)
+        .await
+        .expect("takes back number");
+    let mut second = NewFact::about(child.clone(), "holds another number", date(2026, 7, 1));
+    second.fields.insert("rank".into(), "3".into());
+    second.sets.insert("rank".into());
+    port.capture(second)
+        .await
+        .expect("numbers again")
+        .written()
+        .expect("lands");
+
+    let numbering = world.reads.numbering_of(root).await.expect("numbering");
+    assert_eq!(numbering.as_ref().map(|scope| scope.next_number), Some(8));
+    let all = port.list_entities(None).await.expect("lists");
+    let scope = world.reads.numbered_scope(root, &all).await.expect("scope");
+    assert!(
+        scope.as_ref().is_some_and(|scope| scope
+            .members
+            .iter()
+            .any(|member| member.retired.contains(&7))),
+        "the member keeps the taken-back number as retired: {scope:?}"
+    );
+    let formers = world.reads.former_handles().await.expect("formers");
+    assert!(
+        formers
+            .iter()
+            .any(|former| former.former == EntityId(format!("{root}/3"))),
+        "the numbered spelling is a former handle: {formers:?}"
+    );
+}
