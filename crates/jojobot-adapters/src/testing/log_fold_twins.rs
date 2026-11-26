@@ -820,3 +820,115 @@ async fn a_scan_serves_the_forwarding_document_of_a_folded_thing_once_over_the_l
         );
     }
 }
+
+/// Judge report row: fold_image_tests.rs `the_history_of_a_claim_with_no_mention_reads_no_roster`.
+/// **The history of a claim keeps plain words as written and serves a mention, in the content or
+/// in the details, as the handle it names.** The branch with no mention and the branch with one
+/// are held as a pair.
+#[tokio::test]
+async fn the_history_of_a_claim_serves_plain_words_and_mentions_over_the_log() {
+    let (_world, port) = world().await;
+    let (plain, mentioning, other, in_details) = (
+        person("lisa"),
+        person("marge"),
+        person("homer"),
+        person("bart"),
+    );
+    for id in [&plain, &mentioning, &other, &in_details] {
+        add(&port, id, &id.0).await;
+    }
+    let mut written = Vec::new();
+    for (about, words, details) in [
+        (&plain, "plays the saxophone".to_string(), None),
+        (&mentioning, format!("saw @{}", other.0), None),
+        (
+            &in_details,
+            "keeps bees".to_string(),
+            Some(format!("met @{}", other.0)),
+        ),
+    ] {
+        let mut fact = contract::state(NewFact::about(about.clone(), words, date(2026, 9, 2)));
+        fact.details = details;
+        written.push(
+            port.capture(fact)
+                .await
+                .expect("captured")
+                .written()
+                .expect("not blocked"),
+        );
+    }
+
+    let chains = port.claim_histories(&plain).await.expect("histories");
+    assert_eq!(chains.len(), 1, "{chains:?}");
+    assert_eq!(
+        chains[&written[0].id][0].content, "plays the saxophone",
+        "plain words come back as written"
+    );
+    for (about, fact) in [(&mentioning, &written[1]), (&in_details, &written[2])] {
+        let chains = port.claim_histories(about).await.expect("histories");
+        let rendered = &chains[&fact.id][0];
+        let text = format!(
+            "{} {}",
+            rendered.content,
+            rendered.details.clone().unwrap_or_default()
+        );
+        assert!(
+            text.contains(&format!("@{}", other.0)),
+            "the mention reads as its handle: {text}"
+        );
+    }
+}
+
+/// Judge report row: fold_image_tests.rs `a_holder_query_serves_every_thing_from_the_state`.
+/// **One key query finds the ordinary holders, a role that holds the key and the survivor of a
+/// merge**, with the folded thing among them left out.
+#[tokio::test]
+async fn a_holder_query_finds_a_role_a_survivor_and_a_plain_holder_over_the_log() {
+    use jojobot_domain::memory::filter::Test;
+    let (_world, port) = world().await;
+    let (role, survivor, folded_away, plain) = (
+        EntityId("role:kappa".into()),
+        person("marge"),
+        person("homer"),
+        person("lisa"),
+    );
+    for id in [&role, &survivor, &folded_away, &plain] {
+        add(&port, id, &id.0).await;
+    }
+    for id in [&role, &survivor, &plain] {
+        let mut fact = contract::state(NewFact::about(
+            id.clone(),
+            "holds an agent",
+            date(2026, 9, 2),
+        ));
+        fact.fields.insert("agent".into(), "a1".into());
+        fact.sets.insert("agent".into());
+        port.capture(fact)
+            .await
+            .expect("captured")
+            .written()
+            .expect("not blocked");
+    }
+    port.merge(
+        &folded_away,
+        &survivor,
+        Some("filed twice"),
+        date(2026, 9, 3),
+        &person("sigma"),
+        None,
+    )
+    .await
+    .expect("merged");
+
+    let held = port
+        .keys_holding("agent", &Test::NotEquals(String::new()), None)
+        .await
+        .expect("who holds");
+    for id in [&role, &survivor, &plain] {
+        assert!(held.contains(id), "{id:?} holds: {held:?}");
+    }
+    assert!(
+        !held.contains(&folded_away),
+        "the folded thing holds nothing of its own: {held:?}"
+    );
+}
