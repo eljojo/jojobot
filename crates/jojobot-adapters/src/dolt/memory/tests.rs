@@ -137,12 +137,21 @@ async fn legacy_claim_readers_use_the_imports_run_selector() {
         let memory = std::sync::Arc::new(crate::fold::Folded::new(dolt.clone()));
         crate::testing::open_seam(&memory.writer(), &pool).await;
         memory.rebuild().await.expect("the imported image fills");
+        // **The bots behind the thread's records are told by the selector the import
+        // used**: the State names the runs that first wrote the thread's claims, and the
+        // session rows say which bot each run belongs to. (`thought_writers` answers a
+        // different question, the bots whose own thoughts point at the thread.)
+        let runs = memory
+            .writer()
+            .seam()
+            .expect("the ledgers are open")
+            .read_claims(|state| state.first_runs_on(thread.as_str()));
         assert_eq!(
-            memory
-                .reads()
-                .thought_writers(&thread)
+            dolt.bots_of_the_runs(runs)
                 .await
-                .expect("thread writers"),
+                .expect("the bots of the runs")
+                .into_values()
+                .collect::<Vec<_>>(),
             vec![EntityId(expected.to_string())],
             "the thread writer list uses the import's run selector"
         );
