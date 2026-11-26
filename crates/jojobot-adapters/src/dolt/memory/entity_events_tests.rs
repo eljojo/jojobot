@@ -657,7 +657,7 @@ async fn the_fold_reads_what_was_built_on_a_claim_of_an_archived_kind() {
         id(ARCHIVED_THING),
         jojobot_domain::memory::FactId("f1".into()),
     );
-    reads_ok("the fold's built_on", folded.built_on(&source).await);
+    reads_ok("the fold's built_on", folded.reads().built_on(&source).await);
     world.writer.drain().await;
     world.server.stop().await;
 }
@@ -668,7 +668,7 @@ async fn the_fold_reads_who_points_at_a_thing_of_an_archived_kind() {
     let folded = the_fold_over(&world).await;
     reads_ok(
         "the fold's referring_to",
-        folded.referring_to(&id(ARCHIVED_THING)).await,
+        folded.reads().referring_to(&id(ARCHIVED_THING)).await,
     );
     world.writer.drain().await;
     world.server.stop().await;
@@ -680,7 +680,7 @@ async fn the_fold_reads_the_thought_writers_of_a_thing_of_an_archived_kind() {
     let folded = the_fold_over(&world).await;
     reads_ok(
         "the fold's thought_writers",
-        folded.thought_writers(&id(ARCHIVED_THING)).await,
+        folded.reads().thought_writers(&id(ARCHIVED_THING)).await,
     );
     world.writer.drain().await;
     world.server.stop().await;
