@@ -154,3 +154,364 @@ async fn a_fill_after_a_failed_load_reads_the_home_again() {
         .await
         .expect("the renewals are laid, so a read of roles answers");
 }
+
+/// **A state over a log that holds a role**, the home it reads the renewals from, the switch
+/// that takes the home down and the count of reads the home was asked.
+async fn served_with_a_role() -> (
+    ServedState,
+    jojobot_domain::memory::EntityId,
+    Arc<AtomicBool>,
+    Arc<AtomicUsize>,
+) {
+    let (_writes, _reads, seam, _log, _home) = super::logstore_tests::writes_over_a_role().await;
+    let down = Arc::new(AtomicBool::new(false));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let state = ServedState::over_lender(
+        Writer::default(),
+        seam as Arc<dyn ClaimsLender>,
+        Arc::new(Home {
+            down: down.clone(),
+            calls: calls.clone(),
+        }),
+    );
+    state.rebuild().await.expect("the fill reads nothing");
+    (
+        state,
+        jojobot_domain::memory::EntityId("role:alpha".into()),
+        down,
+        calls,
+    )
+}
+
+/// **A read that can serve a role's lease is held while the State lacks the renewals,
+/// whatever it names** (rule 130): one role's document, every document and a role's
+/// fields carry a role at the moment of its claim, which reads a lapsed lease as live.
+#[tokio::test]
+async fn a_failed_lease_load_holds_every_read_that_can_serve_a_role() {
+    let (state, role, down, _calls) = served_with_a_role().await;
+    state
+        .reads()
+        .fields(&role)
+        .await
+        .expect("the control: the role reads");
+    down.store(true, Ordering::SeqCst);
+    state
+        .load_leases()
+        .await
+        .expect_err("the heartbeat home is down");
+
+    let reads = state.reads();
+    reads
+        .fields(&role)
+        .await
+        .expect_err("a role's fields are held");
+    reads
+        .scan_entity(&role)
+        .await
+        .expect_err("a role's document is held");
+    reads.scan().await.expect_err("every document is held");
+}
+
+/// **While the home is down, reads of roles share one reload** and none starts another
+/// within the backoff after a failure, so a walk over many roles does not queue a writer
+/// job per read: the first read asks the home once and the other fifteen are answered from
+/// its failure.
+#[tokio::test]
+async fn reads_of_roles_while_the_home_is_down_share_one_reload() {
+    let (state, role, down, calls) = served_with_a_role().await;
+    down.store(true, Ordering::SeqCst);
+    state
+        .load_leases()
+        .await
+        .expect_err("the heartbeat home is down");
+    state.backing_off_for(3_600_000);
+    state.forget_the_failure();
+    let before = calls.load(Ordering::SeqCst);
+
+    let reads = state.reads();
+    let mut readers = Vec::new();
+    for _ in 0..8 {
+        let (reads, role) = (reads.clone(), role.clone());
+        readers.push(tokio::spawn(async move { reads.fields(&role).await }));
+    }
+    for reader in readers {
+        reader
+            .await
+            .expect("joined")
+            .expect_err("the role is held while the home is down");
+    }
+    for _ in 0..8 {
+        reads
+            .fields(&role)
+            .await
+            .expect_err("the role is held while the home is down");
+    }
+    let asked = calls.load(Ordering::SeqCst) - before;
+    assert_eq!(asked, 1, "the home was asked {asked} times by 16 reads");
+}
+
+/// **The failure the backoff counts from is recorded by the load that failed and cleared by
+/// any load that succeeds.** A read within the backoff asks the home nothing; a fill that
+/// recovers the renewals lets the next read answer; a failure after a recovery holds the
+/// reads at once, so the read after it does not ask the home again.
+#[tokio::test]
+async fn a_load_records_its_failure_and_a_recovery_clears_it() {
+    let (state, role, down, calls) = served_with_a_role().await;
+    state.backing_off_for(3_600_000);
+    down.store(true, Ordering::SeqCst);
+    state
+        .load_leases()
+        .await
+        .expect_err("the heartbeat home is down");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    state
+        .reads()
+        .fields(&role)
+        .await
+        .expect_err("a read within the backoff is held");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "a read within the backoff asks the home nothing"
+    );
+
+    down.store(false, Ordering::SeqCst);
+    state
+        .rebuild()
+        .await
+        .expect("a fill lays the renewals over the State");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    state
+        .reads()
+        .fields(&role)
+        .await
+        .expect("the role reads once the fill has recovered it");
+
+    down.store(true, Ordering::SeqCst);
+    state
+        .load_leases()
+        .await
+        .expect_err("the home is down again");
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    state
+        .reads()
+        .fields(&role)
+        .await
+        .expect_err("the failure after a recovery holds the read at once");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        3,
+        "the failure was recorded when it happened, so the read asked the home nothing"
+    );
+}
+
+/// **A role read made inside a writer job does not wait for a reload queued behind that
+/// job.** A task outside the job reads a role and holds the one reload while it waits for
+/// the writer; the job reads a role while it holds the writer. If the job waited for the
+/// reload the two would wait on each other for good. Each is bounded by a timeout.
+#[tokio::test]
+async fn a_role_read_inside_a_job_does_not_wait_for_a_reload_queued_behind_that_job() {
+    use std::time::Duration;
+    let (state, role, down, _calls) = served_with_a_role().await;
+    down.store(true, Ordering::SeqCst);
+    state
+        .load_leases()
+        .await
+        .expect_err("the heartbeat home is down");
+    state.forget_the_failure();
+    let writer = state.writer();
+    let submitted = writer.submitted_jobs();
+    let reads = state.reads();
+
+    // The job holds the writer until the outside task's reload is queued behind it, then
+    // reads a role from inside.
+    let job = {
+        let (reads, role, writer) = (reads.clone(), role.clone(), writer.clone());
+        tokio::spawn(async move {
+            let queued = writer.clone();
+            writer
+                .run_as_a_job(async move {
+                    while queued.submitted_jobs() < submitted + 2 {
+                        tokio::task::yield_now().await;
+                    }
+                    reads.fields(&role).await
+                })
+                .await
+        })
+    };
+    while writer.submitted_jobs() < submitted + 1 {
+        tokio::task::yield_now().await;
+    }
+    let outside = {
+        let (reads, role) = (reads.clone(), role.clone());
+        tokio::spawn(async move { reads.fields(&role).await })
+    };
+
+    tokio::time::timeout(Duration::from_secs(5), job)
+        .await
+        .expect("the read inside the job does not wait for the reload queued behind it")
+        .expect("joined")
+        .expect_err("the role is held while the home is down");
+    tokio::time::timeout(Duration::from_secs(5), outside)
+        .await
+        .expect("the read outside the job finishes once the job has")
+        .expect("joined")
+        .expect_err("the role is held while the home is down");
+}
+
+/// **A role read made from inside a writer job retries the lease load in that job** and
+/// neither waits on the job it runs in nor hangs. While the home is down the read is an
+/// error, and once it is up the same read answers.
+#[tokio::test]
+async fn a_role_read_inside_a_writer_job_retries_the_lease_load_without_waiting_on_it() {
+    use std::time::Duration;
+    let (state, role, down, _calls) = served_with_a_role().await;
+    down.store(true, Ordering::SeqCst);
+    state
+        .load_leases()
+        .await
+        .expect_err("the heartbeat home is down");
+    let reads = state.reads();
+    let writer = state.writer();
+    let in_a_job = |reads: jojobot_domain::log::claims::Reads,
+                    role: jojobot_domain::memory::EntityId| {
+        writer.run_as_a_job(async move { reads.fields(&role).await })
+    };
+
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        in_a_job(reads.clone(), role.clone()),
+    )
+    .await
+    .expect("the read inside the job does not wait on the job it runs in")
+    .expect_err("the role is not served while the renewals are missing");
+
+    down.store(false, Ordering::SeqCst);
+    state.forget_the_failure();
+    tokio::time::timeout(Duration::from_secs(5), in_a_job(reads, role))
+        .await
+        .expect("the read inside the job does not wait on the job it runs in")
+        .expect("the retried load answers the role");
+}
+
+/// **A filled State answers every read while the rail is uncertain, and says whole what a
+/// merge left** (rule 130): a read that learns whether a write landed is told the State at its
+/// last applied batch, never the store's, and the state owns no store to ask. The case holds a
+/// thing and its claim, a merge survivor with the folded thing's claim and holder, and a role.
+#[tokio::test]
+async fn a_filled_state_answers_every_read_while_the_rail_is_uncertain() {
+    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+
+    let (writes, _reads, seam, _log, _home) = super::logstore_tests::writes_over_a_role().await;
+    let (thing, gone) = (
+        EntityId("person:lisa".into()),
+        EntityId("person:bart".into()),
+    );
+    for (handle, name) in [(&thing, "Lisa"), (&gone, "Bart")] {
+        writes
+            .add_entity(NewEntity::new(handle.clone(), name, "fixture"))
+            .await
+            .expect("added")
+            .written()
+            .expect("not blocked");
+    }
+    writes
+        .capture(NewFact::about(
+            thing.clone(),
+            "before the unknown commit",
+            jiff::civil::date(2026, 9, 1),
+        ))
+        .await
+        .expect("captured")
+        .written()
+        .expect("not blocked");
+    let mut assigned = NewFact::about(gone.clone(), "assigned", jiff::civil::date(2026, 9, 2));
+    assigned.fields = [("agent".to_string(), "bot:homer".to_string())].into();
+    assigned.sets = ["agent".to_string()].into();
+    writes
+        .capture(assigned)
+        .await
+        .expect("captured")
+        .written()
+        .expect("not blocked");
+    writes
+        .merge(
+            &gone,
+            &thing,
+            Some("filed twice"),
+            jiff::civil::date(2026, 9, 3),
+            &EntityId("bot:homer".into()),
+            None,
+        )
+        .await
+        .expect("the merge lands");
+
+    let state = ServedState::over_lender(
+        Writer::default(),
+        seam as Arc<dyn ClaimsLender>,
+        Arc::new(Home {
+            down: Arc::default(),
+            calls: Arc::default(),
+        }),
+    );
+    state.rebuild().await.expect("the fill reads nothing");
+    state.writer().mark_uncertain("memory");
+    let reads = state.reads();
+
+    let claims = reads.recall(&thing).await.expect("served from the State");
+    assert!(
+        claims
+            .iter()
+            .any(|fact| fact.content == "before the unknown commit"),
+        "{claims:?}"
+    );
+    reads
+        .recall(&EntityId("role:alpha".into()))
+        .await
+        .expect("a role is served from the State");
+    let documents = reads
+        .scan()
+        .await
+        .expect("the whole scan comes from the State");
+    let survivor = documents
+        .iter()
+        .find(|doc| doc.entity.as_ref().is_some_and(|entity| entity.id == thing))
+        .expect("the survivor is listed");
+    assert!(survivor.facts.iter().any(|fact| fact.content == "assigned"));
+    let holders = reads
+        .keys_holding("agent", &Test::NotEquals(String::new()), None)
+        .await
+        .expect("holders from the State");
+    assert_eq!(holders, vec![thing]);
+}
+
+/// **An address the State cannot follow is refused, not read from elsewhere.** A State that
+/// lends nothing, as the seam does while it is behind the log, answers no read: the read of
+/// where an address went is an error.
+#[tokio::test]
+async fn an_address_the_state_cannot_follow_is_refused() {
+    use jojobot_domain::memory::{EntityId, FactAddress, FactId};
+
+    struct Untrusted;
+    impl ClaimsLender for Untrusted {
+        fn lend(&self, _read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+            false
+        }
+    }
+    let state = ServedState::over_lender(
+        Writer::default(),
+        Arc::new(Untrusted),
+        Arc::new(Home {
+            down: Arc::default(),
+            calls: Arc::default(),
+        }),
+    );
+    state.rebuild().await.expect("the fill reads nothing");
+    state.writer().mark_uncertain("memory");
+    let asked = FactAddress::new(EntityId("person:alpha".into()), FactId("f1".into()));
+    state
+        .reads()
+        .moved_address(&asked)
+        .await
+        .expect_err("a State that lends nothing answers no read");
+}

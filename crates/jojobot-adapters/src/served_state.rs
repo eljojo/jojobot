@@ -96,6 +96,18 @@ impl ServedState {
         self.writer.clone()
     }
 
+    /// How long after a failed load a read of a role waits before it tries the load again.
+    #[cfg(test)]
+    pub(crate) fn backing_off_for(&self, millis: u64) {
+        self.retry.backoff_ms.store(millis, Ordering::SeqCst);
+    }
+
+    /// Forget when the last load failed, so the next read of a role reloads at once.
+    #[cfg(test)]
+    pub(crate) fn forget_the_failure(&self) {
+        *self.retry.failed_at.lock().expect("never poisoned") = None;
+    }
+
     /// **The reads of the State**, behind the gate and the lease gate this state holds.
     pub fn reads(&self) -> Reads {
         let this = self.clone();

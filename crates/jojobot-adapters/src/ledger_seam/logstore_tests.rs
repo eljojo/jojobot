@@ -1408,7 +1408,7 @@ async fn an_edit_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat()
 /// A heartbeat home kept in a list, with a clear that can be made to fail, so a case
 /// reads what a write told it and in which order.
 #[derive(Default)]
-struct HomeDouble {
+pub(super) struct HomeDouble {
     told: std::sync::Mutex<Vec<String>>,
     clear_fails: std::sync::atomic::AtomicBool,
     keep_fails: std::sync::atomic::AtomicBool,
@@ -1482,7 +1482,7 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for HomeDouble {
 
 /// A handle over a log holding `role:alpha` (filed under `badge-r`, a child of
 /// `bot:homer`) and the heartbeat home double it tells.
-async fn writes_over_a_role() -> (
+pub(super) async fn writes_over_a_role() -> (
     jojobot_domain::log::claims::Writes,
     Reads,
     Arc<Seam>,
