@@ -5,7 +5,7 @@ use std::sync::Arc;
 use jiff::civil::date;
 use jojobot_adapters::dolt::{memory::DoltMemory, migrate};
 use jojobot_adapters::fold::Folded;
-use jojobot_adapters::testing::{TestStore, open_seam, shared_database, without_stamps};
+use jojobot_adapters::testing::{TestStore, shared_database, without_stamps};
 use jojobot_domain::memory::{
     EntityId, EntityPatch, EntityVersion, FactAddress, FactId, FactPatch, FieldAges, Memory,
     NewEntity, NewFact,
@@ -16,8 +16,7 @@ async fn merged(label: &str) -> (sqlx::MySqlPool, Arc<DoltMemory>, Folded) {
     migrate::run(&pool).await.expect("the schema");
     let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
     TestStore::open(&pool).await;
-    let folded = Folded::new(store.clone());
-    open_seam(&folded.writer(), &pool).await;
+    let folded = TestStore::over(&pool, store.clone()).await.into_folded();
     folded.rebuild().await.expect("the State fills");
     let writes = jojobot_domain::log::claims::Writes::over_log(
         folded.writer().write_port(),
