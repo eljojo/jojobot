@@ -1,22 +1,16 @@
-//! Contract: scoped names survive the memory stack the binary assembles.
+//! Contract: scoped names are served from the claims State a write landed in, to the handles
+//! asked for and to no others.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
-use jojobot_adapters::observe::{Observation, Observer, Operation, Outcome};
-use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, Wanted};
-
-struct Observe;
-impl Observer for Observe {
-    fn finished(&self, _: Operation, _: Outcome, _: std::time::Duration) {}
-}
+use jojobot_adapters::testing::log_harness::LogHarness;
+use jojobot_domain::memory::{EntityId, NewEntity, Wanted};
 
 #[tokio::test]
-async fn filled_fold_names_survive_the_whole_served_stack() {
-    let supplied = jojobot_mcp::provisions();
-    let store = Arc::new(InMemoryMemory::booted().knowing(supplied));
-    store
+async fn scoped_names_are_served_from_the_state_a_write_landed_in() {
+    let harness = LogHarness::boot(&jojobot_mcp::provisions(), &[]).await;
+    harness
+        .writes
         .add_entity(NewEntity::new(
             EntityId("thing:alpha".into()),
             "Alpha",
@@ -26,28 +20,40 @@ async fn filled_fold_names_survive_the_whole_served_stack() {
         .expect("the entity lands")
         .written()
         .expect("the fixture name is distinct");
-    let observation = Observation::new(Arc::new(Observe));
-    let (folded, indexed) = jojobot::wiring::assemble_memory(observation.memory(store))
-        .await
-        .expect("the production assembly opens");
-    jojobot::wiring::fill_memory(&folded, &indexed).await;
-    let wanted = Wanted {
-        handles: BTreeSet::from([EntityId("thing:alpha".into())]),
+
+    let asking = |handle: &str| Wanted {
+        handles: BTreeSet::from([EntityId(handle.into())]),
         ..Wanted::default()
     };
-    let served = indexed.memory().names(&wanted).await.unwrap();
-    let observed = observation.memory(folded).names(&wanted).await.unwrap();
+    let served = harness
+        .reads
+        .names(&asking("thing:alpha"))
+        .await
+        .expect("the State answers")
+        .expect("the State says what the handle wears");
     assert!(
-        served.is_some(),
-        "the memory returned by the production index must forward names"
+        served
+            .known
+            .iter()
+            .any(|entity| entity.id == EntityId("thing:alpha".into())),
+        "the name of the thing a write landed is served"
     );
-    assert!(observed.is_some(), "the observer must forward names");
-    for names in [served.unwrap(), observed.unwrap()] {
-        assert!(
-            names
-                .known
-                .iter()
-                .any(|entity| entity.id == EntityId("thing:alpha".into()))
-        );
-    }
+
+    assert!(
+        served.missed.is_empty(),
+        "a handle a write landed is not missed: {:?}",
+        served.missed
+    );
+
+    let scoped = harness
+        .reads
+        .names(&asking("thing:omega"))
+        .await
+        .expect("the State answers")
+        .expect("the State says what the handle wears");
+    assert_eq!(
+        scoped.missed,
+        vec![EntityId("thing:omega".into())],
+        "a handle nothing wears is named as missed"
+    );
 }
