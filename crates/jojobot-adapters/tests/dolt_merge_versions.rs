@@ -174,7 +174,12 @@ async fn merge_versions_import_matches_the_same_six_store_versions() {
 async fn merge_versions_import_keeps_the_childs_historic_snapshot_and_ages() {
     let (_pool, store, folded) = merged("merge-versions-import-child").await;
     let child = EntityId("work:gamma".into());
-    folded
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        folded.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(folded.writer().serial());
+    writes
         .update_entity(
             &child,
             EntityPatch {
@@ -220,11 +225,17 @@ async fn merge_versions_import_keeps_the_childs_historic_snapshot_and_ages() {
 #[tokio::test]
 async fn merge_versions_folded_reads_match_the_store() {
     let (_pool, store, folded) = merged("merge-versions-folded-reads").await;
+    let reads = folded.reads();
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        folded.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(folded.writer().serial());
     let gone = EntityId("person:bart".into());
     let mut differences = Vec::new();
     macro_rules! same {
         ($method:ident $(, $arg:expr)*) => {{
-            let actual = format!("{:?}", folded.$method(&gone $(, $arg)*).await);
+            let actual = format!("{:?}", reads.$method(&gone $(, $arg)*).await);
             let expected = format!("{:?}", store.$method(&gone $(, $arg)*).await);
             let (actual, expected) = if matches!(stringify!($method), "entity_history" | "field_ages") {
                 (without_stamps(&actual), without_stamps(&expected))
@@ -248,7 +259,7 @@ async fn merge_versions_folded_reads_match_the_store() {
     same!(thought_writers);
     same!(history, "engine_record");
     assert_eq!(folded.image_field(&gone, "engine_record"), Some(None));
-    folded
+    writes
         .update_fact(
             &FactAddress::new(EntityId("person:homer".into()), FactId("f1".into())),
             FactPatch {
