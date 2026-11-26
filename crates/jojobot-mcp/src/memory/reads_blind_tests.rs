@@ -78,8 +78,7 @@ async fn a_text_edit_at_a_merged_away_address_lands_on_the_moved_claim() {
 /// the claim on any other record is.
 #[tokio::test]
 async fn a_text_edit_on_a_claim_of_a_supplied_record_is_answered() {
-    let store = InMemoryMemory::seeded().knowing(crate::provisions());
-    let jojobot = handler_over_mentions(Arc::new(store));
+    let jojobot = handler_shipped();
     writing_as(&jojobot);
     let address = {
         let claim = capture_ok(
@@ -115,11 +114,10 @@ async fn a_text_edit_on_a_claim_of_a_supplied_record_is_answered() {
 /// **A text edit whose claim history cannot be read is refused and writes nothing.**
 #[tokio::test]
 async fn a_text_edit_whose_claim_cannot_be_read_is_refused_and_writes_nothing() {
-    let store = Arc::new(InMemoryMemory::seeded());
-    let healthy = handler_over_mentions(store.clone());
+    let (healthy, store) = handler_staged();
     writing_as(&healthy);
     let address = claim_on(&healthy, "person:alpha").await;
-    let blind = handler_over_mentions(store).with_reads(blind_reads(&healthy));
+    let blind = handler_on(&store).with_reads(blind_reads(&healthy));
     writing_as(&blind);
     let refused = blind
         .update_fact(Parameters(typo_fix(&address)))
@@ -144,8 +142,7 @@ async fn a_text_edit_whose_claim_cannot_be_read_is_refused_and_writes_nothing() 
 /// of the things turns it back into the thing.
 #[tokio::test]
 async fn the_target_of_a_cut_edit_is_found_only_by_a_state_that_answers() {
-    let store = Arc::new(InMemoryMemory::seeded());
-    let healthy = handler_over_mentions(store.clone());
+    let (healthy, store) = handler_staged();
     writing_as(&healthy);
     let captured = capture_ok(&healthy, capture_args("work:handcart", "the cart is due")).await;
     let address = captured["address"].as_str().expect("the claim address");
@@ -163,7 +160,7 @@ async fn the_target_of_a_cut_edit_is_found_only_by_a_state_that_answers() {
         .expect("a State that answers finds the thing");
     assert_eq!(found.id.as_str(), "work:handcart");
 
-    let blind = handler_over_mentions(store).with_reads(blind_reads(&healthy));
+    let blind = handler_on(&store).with_reads(blind_reads(&healthy));
     let refused = blind
         .recorded_claim_target(&recorded)
         .await
