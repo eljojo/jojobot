@@ -257,21 +257,21 @@ async fn a_bots_identity_is_served_from_the_state_with_the_entity_tables_unreach
     .written()
     .unwrap();
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
-    ledger.seam().await.unwrap();
-    let key = {
-        let mut conn = pool.acquire().await.unwrap();
-        stored_key(&mut conn, &bot)
-            .await
-            .unwrap()
-            .expect("the store knows the bot")
-    };
+    // **The identity the bot wears is what the State resolves it to**: a write through the log
+    // writes no entity row, so the table holds no key to compare with.
+    let key = ledger
+        .seam()
+        .await
+        .unwrap()
+        .read_claims(|state| state.resolve(bot.as_str()).cloned())
+        .expect("the State holds the bot");
     sqlx::query(
         "RENAME TABLE entity TO entity_out_of_reach, entity_former_handle TO former_out_of_reach",
     )
     .execute(&pool)
     .await
     .unwrap();
-    assert_eq!(ledger.actor(&bot).await.unwrap(), Some(ObjectId(key)));
+    assert_eq!(ledger.actor(&bot).await.unwrap(), Some(key));
     assert_eq!(
         ledger.actor(&EntityId("bot:lisa".into())).await.unwrap(),
         None
@@ -310,6 +310,20 @@ async fn a_folded_thing_keeps_its_own_identity_in_the_ledger() {
         EntityId(handles[2].into()),
     );
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    // **The identities the two things wore before the merge**, as the State resolves them: a
+    // write through the log writes no entity row, so the table holds no key to compare with.
+    let (folded_key, survivor_key) = ledger.seam().await.unwrap().read_claims(|state| {
+        (
+            state
+                .resolve(folded.as_str())
+                .cloned()
+                .expect("the State holds the folded thing"),
+            state
+                .resolve(survivor.as_str())
+                .cloned()
+                .expect("the State holds the survivor"),
+        )
+    });
     jojobot_domain::log::claims::Writes::over_log(
         memory.writer().write_port(),
         jojobot_domain::clock::Clock::Real,
@@ -330,21 +344,8 @@ async fn a_folded_thing_keeps_its_own_identity_in_the_ledger() {
         seam.read_claims(|state| state.resolve(folded.as_str()) == state.resolve(survivor.as_str())),
         "the State follows the merge, so a read that followed it would answer the survivor"
     );
-    let (folded_key, survivor_key) = {
-        let mut conn = pool.acquire().await.unwrap();
-        (
-            stored_key(&mut conn, &folded).await.unwrap().unwrap(),
-            stored_key(&mut conn, &survivor).await.unwrap().unwrap(),
-        )
-    };
     assert_ne!(folded_key, survivor_key);
-    assert_eq!(
-        ledger.actor(&folded).await.unwrap(),
-        Some(ObjectId(folded_key))
-    );
-    assert_eq!(
-        ledger.actor(&survivor).await.unwrap(),
-        Some(ObjectId(survivor_key))
-    );
+    assert_eq!(ledger.actor(&folded).await.unwrap(), Some(folded_key));
+    assert_eq!(ledger.actor(&survivor).await.unwrap(), Some(survivor_key));
     store.stop().await;
 }
