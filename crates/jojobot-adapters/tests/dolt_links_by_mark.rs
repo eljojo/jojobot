@@ -82,7 +82,7 @@ async fn seeded(pool: &sqlx::MySqlPool) -> (DoltMemory, [EntityId; 3]) {
 /// case.
 struct Written {
     verbs: jojobot_domain::log::claims::Writes,
-    folded: jojobot_adapters::fold::Folded,
+    _folded: jojobot_adapters::fold::Folded,
 }
 
 impl std::ops::Deref for Written {
@@ -91,6 +91,38 @@ impl std::ops::Deref for Written {
     fn deref(&self) -> &Self::Target {
         &self.verbs
     }
+}
+
+/// **The same world, written through the fold's own `Memory` calls**, for the case that reads the
+/// badge a thing's row keeps: the verbs of the log leave no such row.
+async fn written_world_on_rows(
+    name: &str,
+) -> (
+    sqlx::MySqlPool,
+    jojobot_adapters::fold::Folded,
+    jojobot_domain::log::claims::Reads,
+    [EntityId; 3],
+) {
+    let pool = shared_database(name).await.expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = begun.reads.clone();
+    let writes = begun.into_folded();
+    let things = [
+        "thing:contract-links-holder",
+        "work:contract-links-alpha",
+        "work:contract-links-beta",
+    ]
+    .map(|handle| EntityId(handle.into()));
+    for (id, label) in things.iter().zip(["Holder", "Alpha", "Beta"]) {
+        writes
+            .add_entity(NewEntity::new(id.clone(), label, "contract-fixture"))
+            .await
+            .expect("add")
+            .written()
+            .expect("created");
+    }
+    (pool, writes, reads, things)
 }
 
 /// **A world written through a real writer**, so the claims State holds the
@@ -115,7 +147,7 @@ async fn written_world(
             jojobot_domain::clock::Clock::Real,
         )
         .serialised_by(writer.serial()),
-        folded,
+        _folded: folded,
     };
     let things = [
         "thing:contract-links-holder",
@@ -200,9 +232,7 @@ async fn a_mixed_list_links_its_handle_and_a_later_declaration_moves_no_link() {
 /// of an existing thing is a link when the key is declared a reference.
 #[tokio::test]
 async fn a_bare_id_under_a_declared_key_links_at_the_write() {
-    let (pool, writes, reads, [holder, alpha, _]) = written_world("links-by-mark-r3").await;
-    // The id of a thing is its row's badge, which only the fold's own writes leave in the table.
-    let writes = &writes.folded;
+    let (pool, writes, reads, [holder, alpha, _]) = written_world_on_rows("links-by-mark-r3").await;
     writes
         .declare_type(
             DeclaredType::new(
