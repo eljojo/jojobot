@@ -12,7 +12,7 @@ use jojobot_adapters::testing::{Scratch, claims_events, free_port};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::ClaimEvent;
 use jojobot_domain::memory::types::{Field, Origin, ValueType};
-use jojobot_domain::memory::{Memory, kinds};
+use jojobot_domain::memory::kinds;
 
 /// Every declaration of `name` the log holds, in order.
 async fn declarations_of(pool: &sqlx::MySqlPool, name: &str) -> Vec<Vec<Field>> {
@@ -72,7 +72,7 @@ async fn a_boot_keeps_a_key_a_caller_added_to_a_shipped_kind() {
         .map(|declaration| declaration.name)
         .collect();
     let held: Vec<_> = booted
-        .served
+        .reads
         .declared_types()
         .await
         .expect("the store reads its declarations")
