@@ -18,7 +18,7 @@ use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::owned::Provisions;
-use jojobot_domain::memory::{EntityId, Memory, MemoryError, NewEntity};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 
 /// A journaled stack over the store: the fold over a store that writes through the
 /// log. The build supplies nothing here, so the layer over the fold has nothing to lay
@@ -31,10 +31,20 @@ fn stack(pool: &sqlx::MySqlPool) -> Folded {
     ))
 }
 
-async fn add(folded: &Folded, handle: &str) -> Result<(), MemoryError> {
+async fn add(folded: &Folded, pool: &sqlx::MySqlPool, handle: &str) -> Result<(), MemoryError> {
+    let writer = folded.writer();
+    writer
+        .open_ledgers(pool)
+        .await
+        .map_err(|error| MemoryError::Store(error.to_string()))?;
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
     jojobot_domain::log::claims::job::within(
         jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::Operator),
-        folded.add_entity(NewEntity::new(
+        writes.add_entity(NewEntity::new(
             EntityId(handle.to_string()),
             "A name",
             "fixture",
@@ -91,7 +101,7 @@ async fn a_held_log(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, Writer) {
 async fn a_journaled_write_beside_a_held_log_says_another_writer_holds_it() {
     let (_scratch, mut server, pool, first) = a_held_log("lock-wait-names-the-writer").await;
 
-    let refused = add(&stack(&pool), "person:homer").await;
+    let refused = add(&stack(&pool), &pool, "person:homer").await;
     match &refused {
         Err(MemoryError::Store(said)) => {
             assert!(
@@ -109,7 +119,7 @@ async fn a_journaled_write_beside_a_held_log_says_another_writer_holds_it() {
     // The pair: the lock is the cause. Once the first writer is gone, a fresh stack
     // writes.
     drop(first);
-    add(&stack(&pool), "person:marge")
+    add(&stack(&pool), &pool, "person:marge")
         .await
         .expect("the write lands once no other writer holds the log");
 
