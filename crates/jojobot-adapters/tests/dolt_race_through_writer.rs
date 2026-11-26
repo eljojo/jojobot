@@ -12,12 +12,8 @@ use std::time::Duration;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
-use jojobot_adapters::writer::Writer;
-use jojobot_domain::memory::testing::contract as memory;
 use jojobot_domain::memory::{EntityId, FactStatus, MemoryError, NewEntity, NewFact};
 use tokio::sync::Barrier;
 use tokio::time::timeout;
@@ -30,7 +26,7 @@ use tokio::time::timeout;
 /// bound costs time only when the writer works. The count is the evidence that
 /// the race was run and not merely started.
 struct Rendezvous {
-    inner: Arc<DoltMemory>,
+    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
     armed: AtomicBool,
     meet: Barrier,
     inside: AtomicUsize,
@@ -40,18 +36,42 @@ struct Rendezvous {
 /// How long a capture waits for a second one when the writer keeps them apart.
 const WAIT_FOR_THE_OTHER: Duration = Duration::from_secs(2);
 
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
-impl Memory for Rendezvous {
-    async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
+impl jojobot_domain::log::claims::ClaimsLender for Rendezvous {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.inner.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::WritePort for Rendezvous {
+    async fn settle(&self) -> Result<(), MemoryError> {
         self.inside.fetch_add(1, Ordering::SeqCst);
         if self.armed.load(Ordering::SeqCst) {
             let _ = timeout(WAIT_FOR_THE_OTHER, self.meet.wait()).await;
         }
-        self.peak
-            .fetch_max(self.inside.load(Ordering::SeqCst), Ordering::SeqCst);
-        let answer = self.inner.capture(fact).await;
+        self.peak.fetch_max(self.inside.load(Ordering::SeqCst), Ordering::SeqCst);
+        let answer = self.inner.settle().await;
         self.inside.fetch_sub(1, Ordering::SeqCst);
         answer
+    }
+
+    fn needs_the_writer(&self) -> bool { self.inner.needs_the_writer() }
+
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), MemoryError> {
+        self.inner.submit(receipt, ledger, claims, at).await
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
+        self.inner.app_attempt(key)
     }
 }
 
@@ -76,20 +96,20 @@ async fn the_race() {
     migrate::run(&pool).await.expect("the schema");
     jojobot_adapters::testing::TestStore::open(&pool).await;
 
-    let writer = Writer::default();
+    let served = jojobot_adapters::testing::TestStore::open(&pool).await.into_folded();
+    let writer = served.writer();
     let door = Arc::new(Rendezvous {
-        inner: Arc::new(DoltMemory::open(pool.clone()).journaled()),
+        inner: writer.write_port(),
         armed: AtomicBool::new(false),
         meet: Barrier::new(2),
         inside: AtomicUsize::new(0),
         peak: AtomicUsize::new(0),
     });
-    let served = Folded::new(door.clone()).with_writer(writer.clone());
     jojobot_adapters::testing::open_seam(&writer, &pool).await;
     served.rebuild().await.expect("the image fills");
 
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        writer.write_port(),
+        door.clone(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(writer.serial());
@@ -102,12 +122,13 @@ async fn the_race() {
         .written()
         .expect("nothing collides");
     writes
-        .capture(memory::state(NewFact {
+        .capture(NewFact {
+            sets: ["record_capacity".to_string()].into_iter().collect(),
             fields: [("record_capacity".to_string(), "2".to_string())]
                 .into_iter()
                 .collect(),
             ..NewFact::about(thread.clone(), "the thread holds two", date(2026, 10, 1))
-        }))
+        })
         .await
         .expect("the first record lands");
 
