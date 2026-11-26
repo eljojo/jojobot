@@ -544,6 +544,7 @@ impl jojobot_domain::log::claims::WritePort for YieldsAround {
 pub(crate) struct FailsFromCommit {
     inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
     fails_from: usize,
+    cause: crate::memory::testing::Cause,
     seen: std::sync::atomic::AtomicUsize,
 }
 
@@ -553,10 +554,22 @@ impl FailsFromCommit {
     ) -> impl FnOnce(
         Arc<dyn jojobot_domain::log::claims::WritePort>,
     ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        FailsFromCommit::wrapping_for(fails_from, crate::memory::testing::Cause::Outage)
+    }
+
+    /// [`FailsFromCommit::wrapping`], failing with the stated cause: an outage, stored damage or
+    /// a refusal by a rule.
+    pub(crate) fn wrapping_for(
+        fails_from: usize,
+        cause: crate::memory::testing::Cause,
+    ) -> impl FnOnce(
+        Arc<dyn jojobot_domain::log::claims::WritePort>,
+    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
         move |inner| {
             Arc::new(FailsFromCommit {
                 inner,
                 fails_from,
+                cause,
                 seen: Default::default(),
             })
         }
@@ -593,9 +606,22 @@ impl jojobot_domain::log::claims::WritePort for FailsFromCommit {
             if let Some((reservation, _)) = receipt {
                 reservation.failed();
             }
-            return Err(jojobot_domain::memory::MemoryError::Store(
-                "the store stopped taking writes".into(),
-            ));
+            return Err(match self.cause {
+                crate::memory::testing::Cause::Outage => {
+                    jojobot_domain::memory::MemoryError::Store(
+                        "the store stopped taking writes".into(),
+                    )
+                }
+                crate::memory::testing::Cause::Damage(what) => {
+                    jojobot_domain::memory::MemoryError::StoredDamage {
+                        what: what.into(),
+                        things: Vec::new(),
+                    }
+                }
+                crate::memory::testing::Cause::Refusal(what) => {
+                    jojobot_domain::memory::MemoryError::Refused(what.into())
+                }
+            });
         }
         self.inner.submit(receipt, ledger, claims, at).await
     }

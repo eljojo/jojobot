@@ -498,13 +498,68 @@ pub(crate) fn blind_reads(jojobot: &Jojobot) -> jojobot_domain::log::claims::Rea
 /// the store, the mail, the sessions and the registry, so a record the first
 /// writes is the record the second is asked to take back — and a write the blind
 /// one lets through is visible through the healthy one.
-pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
+type Wrapper = Box<
+    dyn FnOnce(
+        Arc<dyn jojobot_domain::log::claims::WritePort>,
+    ) -> Arc<dyn jojobot_domain::log::claims::WritePort>,
+>;
+
+/// [`healthy_and_down`] over the double of a store for every fault, for the cases that depend
+/// on a read the double declines and the log does not.
+pub(crate) fn healthy_and_down_over_the_double(down: Down) -> (Jojobot, Jojobot) {
     let memory = Arc::new(InMemoryMemory::booted());
     let pair = pair_of_handlers();
     (
         pair(memory.clone()),
         pair(Arc::new(DownMemory(down, memory))),
     )
+}
+
+pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
+    use crate::harness::{FailsFromCommit, Served};
+    // The faults a log commit can express run over a world: nothing down is a second
+    // connection to the same world, every write failing is a port that refuses every commit,
+    // and writes failing after some number of claims is a port that refuses the commits after.
+    // The rest still run over the double of a store.
+    let over_a_world = |wrap: Option<Wrapper>| {
+        let world = Served::bare();
+        let second = match wrap {
+            Some(wrap) => world.over(wrap),
+            None => world.clone(),
+        };
+        pair_over(&world, &second)
+    };
+    match down {
+        Down::Nothing => over_a_world(None),
+        Down::Writes => over_a_world(Some(Box::new(FailsFromCommit::wrapping(1)))),
+        Down::WritesAfter(allowed, _, cause) => over_a_world(Some(Box::new(
+            FailsFromCommit::wrapping_for(allowed + 1, cause),
+        ))),
+        down => healthy_and_down_over_the_double(down),
+    }
+}
+
+/// **Two handlers over two views of one world**, sharing the mail, the sessions, the teachings
+/// and the registry, as two connections of one process do.
+fn pair_over(
+    first: &crate::harness::Served,
+    second: &crate::harness::Served,
+) -> (Jojobot, Jojobot) {
+    let boxes = Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
+    let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
+    let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
+    let registry = seeded_registry();
+    let on = |world: &crate::harness::Served| {
+        Jojobot::new(
+            world.ports(),
+            Arc::new(SpySearch::default()),
+            boxes.clone(),
+            sessions.clone(),
+            teachings.clone(),
+            registry.clone(),
+        )
+    };
+    (on(first), on(second))
 }
 
 /// **Two handlers over one store, the second unable to read a role**: the heartbeat
@@ -584,7 +639,9 @@ pub(crate) fn healthy_and_failing_at(
     reads: usize,
     fault: fn() -> MemoryError,
 ) -> (Jojobot, Jojobot) {
-    let (healthy, blind) = healthy_and_down(Down::Nothing);
+    // Over the double of a store: the cases that sweep the read at which the State declines to
+    // serve a thing find, over the log, no read at which a declined read lets a write pass.
+    let (healthy, blind) = healthy_and_down_over_the_double(Down::Nothing);
     let gated = reads_failing_read_with(&healthy, reads, fault);
     (healthy, blind.with_reads(gated))
 }
