@@ -865,8 +865,133 @@ async fn a_dropped_thought_is_archived_by_the_capturing_session_in_the_real_stor
     migrate::run(&pool).await.expect("the schema");
     let memory = crate::testing::TestStore::open(&pool).await.into_folded();
 
-    jojobot_domain::memory::testing::contract::a_dropped_thought_is_archived_by_the_session_that_captured(&memory)
-        .await;
+    use jojobot_domain::memory::THOUGHT_CAPACITY;
+    use jojobot_domain::memory::{Edge, EdgeShape};
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        memory.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(memory.writer().serial());
+    let reads = memory.reads();
+    async fn add(
+        store: &jojobot_domain::log::claims::Writes,
+        new: NewEntity,
+    ) -> jojobot_domain::memory::Entity {
+        let id = new.id.clone();
+        let first = store
+            .add_entity(new.clone())
+            .await
+            .expect("add_entity should succeed");
+        let written = match first {
+            jojobot_domain::memory::Guarded::Blocked {
+                attempted,
+                candidates,
+            } if candidates
+                .iter()
+                .all(|m| m.reason == jojobot_domain::memory::guard::MatchReason::SharedWord) =>
+            {
+                store
+                    .add_entity(NewEntity {
+                        override_token: Some(jojobot_domain::memory::guard::override_token(
+                            &attempted,
+                            &candidates,
+                        )),
+                        override_reason: Some("a fixture of the same family".into()),
+                        ..new
+                    })
+                    .await
+                    .expect("add_entity should succeed")
+                    .written()
+            }
+            other => other.written(),
+        };
+        written.unwrap_or_else(|| panic!("the guard must not block {id}"))
+    }
+
+    fn state(mut fact: NewFact) -> NewFact {
+        fact.sets = fact.fields.keys().cloned().collect();
+        fact
+    }
+    async fn capture(
+        writes: &jojobot_domain::log::claims::Writes,
+        fact: NewFact,
+    ) -> jojobot_domain::memory::Fact {
+        writes
+            .capture(fact)
+            .await
+            .expect("capture should succeed")
+            .written()
+            .expect("the guard must not block the fixture")
+    }
+    let bot = EntityId("bot:contract-drop-session".into());
+    let object = EntityId("thing:contract-drop-session-object".into());
+    add(
+        &writes,
+        NewEntity::new(bot.clone(), bot.slug(), "contract-fixture"),
+    )
+    .await;
+    add(
+        &writes,
+        NewEntity::new(object.clone(), object.slug(), "contract-fixture"),
+    )
+    .await;
+    capture(
+        &writes,
+        state(NewFact {
+            fields: [(THOUGHT_CAPACITY.to_string(), "2".to_string())]
+                .into_iter()
+                .collect(),
+            ..NewFact::about(bot.clone(), "capacity is two", date(2026, 10, 8))
+        }),
+    )
+    .await;
+    let kept = capture(
+        &writes,
+        NewFact {
+            edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
+            session: Some("session-wrote".to_string()),
+            written_by_bot: Some(bot.clone()),
+            ..NewFact::about(bot.clone(), "the first thought", date(2026, 10, 8))
+        },
+    )
+    .await;
+    capture(
+        &writes,
+        NewFact {
+            edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
+            ..NewFact::about(bot.clone(), "the second thought", date(2026, 10, 8))
+        },
+    )
+    .await;
+    capture(
+        &writes,
+        NewFact {
+            edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
+            drop: Some(kept.address()),
+            drop_because: Some("the third thought replaces it".into()),
+            session: Some("session-dropped".to_string()),
+            written_by_bot: Some(bot.clone()),
+            ..NewFact::about(bot.clone(), "the third thought", date(2026, 10, 9))
+        },
+    )
+    .await;
+
+    let history = reads
+        .claim_history(&kept.address())
+        .await
+        .expect("the history reads");
+    let sessions: Vec<Option<&str>> = history.iter().map(|w| w.session.as_deref()).collect();
+    assert_eq!(
+        sessions,
+        vec![Some("session-wrote"), Some("session-dropped")],
+        "the archive names the run that dropped the thought: {history:?}"
+    );
+    let bots: Vec<Option<&EntityId>> = history.iter().map(|w| w.bot.as_ref()).collect();
+    assert_eq!(
+        bots,
+        vec![Some(&bot), Some(&bot)],
+        "the archive names the bot that dropped the thought"
+    );
 }
 
 /// **A foreign thought keeps its author through a chain of merges**, on the
