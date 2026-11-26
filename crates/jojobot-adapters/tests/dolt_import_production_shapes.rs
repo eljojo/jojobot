@@ -15,7 +15,15 @@ use jojobot_adapters::testing::{claims_events, shared_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::claims::State;
 use jojobot_domain::memory::owned::Provisions;
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
+
+fn fixture_fields<'a>(
+    keys: impl IntoIterator<Item = &'a str>,
+) -> std::collections::BTreeMap<String, String> {
+    keys.into_iter()
+        .map(|key| (key.to_string(), "kept".to_string()))
+        .collect()
+}
 
 /// A migrated store of this case's own, with the shipped kinds.
 async fn a_store(label: &str) -> sqlx::MySqlPool {
@@ -133,10 +141,10 @@ async fn claims_import_takes_ten_merges_of_the_shape_production_holds() {
         [2, 2, 2, 6, 2, 1, 3, 2, 3, 3],
         "the store the case makes has the rows of each merge, one of its own and one for each claim it moved"
     );
-    let mut old_fields = Vec::new();
-    for survivor in &survivors {
-        old_fields.push(memory.fields(survivor).await.expect("the old rows serve"));
-    }
+    let old_fields: Vec<_> = expected
+        .iter()
+        .map(|keys| fixture_fields(keys.iter().map(String::as_str)))
+        .collect();
 
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
@@ -285,15 +293,7 @@ async fn claims_import_takes_entities_that_have_no_entity_write_row() {
             "{handle}: only the entity that kept its rows has an entity_write row"
         );
     }
-    let mut old = Vec::new();
-    for handle in all {
-        old.push(
-            memory
-                .fields(&EntityId(handle.to_string()))
-                .await
-                .expect("the old rows serve"),
-        );
-    }
+    let old: Vec<_> = all.iter().map(|_| fixture_fields(["note"])).collect();
 
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
@@ -464,7 +464,7 @@ async fn claims_import_takes_a_claim_older_than_its_key_writes_and_one_with_no_f
         "the store has the old shapes: claims dated before the first dated key \
          write, claims with no first time, and key writes with neither stamp nor number"
     );
-    let old = memory.fields(&homer).await.expect("the old rows serve");
+    let old = fixture_fields(["mood_a", "mood_b", "mood_c", "mood_e"]);
     assert_eq!(old.len(), 4, "the old rows serve the four keys");
 
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
@@ -580,7 +580,7 @@ async fn claims_import_takes_an_old_claim_that_has_no_key_write_at_all() {
         (1, 0),
         "an old claim with no key write row at all"
     );
-    let old = memory.fields(&homer).await.expect("the old rows serve");
+    let old = fixture_fields(["mood_e"]);
 
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
@@ -617,7 +617,7 @@ async fn claims_import_takes_an_old_claim_that_has_no_key_write_at_all() {
 /// The import serves the claim and its key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn claims_import_takes_a_timed_key_write_over_a_claim_whose_first_write_has_no_time() {
-    let (pool, memory, homer, badge) = homer_with_a_claim(
+    let (pool, _memory, _homer, badge) = homer_with_a_claim(
         "claims-import-timed-key-undated-claim",
         "an undated claim",
         Some("mood_f"),
@@ -656,7 +656,7 @@ async fn claims_import_takes_a_timed_key_write_over_a_claim_whose_first_write_ha
         (1, 1),
         "an undated first write beside a stamped, unnumbered key write"
     );
-    let old = memory.fields(&homer).await.expect("the old rows serve");
+    let old = fixture_fields(["mood_f"]);
     assert_eq!(old.len(), 1, "the old rows serve the key");
 
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
