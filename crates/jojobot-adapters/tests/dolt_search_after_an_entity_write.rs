@@ -123,6 +123,10 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     // they hold.
     jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
     folded.rebuild().await.expect("the fold loads");
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        folded.writer().write_port(),
+        jojobot_domain::clock::Clock::Real,
+    ).serialised_by(folded.writer().serial());
     indexed.rebuild().await.expect("the boot scan reads");
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 
@@ -135,7 +139,7 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
         (&holder, "Bell Ringer"),
         (&pager, "Lamp Lighter"),
     ] {
-        indexed
+        writes
             .add_entity(NewEntity::new(id.clone(), name, "contract-fixture"))
             .await
             .expect("add_entity ok")
@@ -145,7 +149,7 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     // Three things name the pet: a person by a field, the build's own view by a
     // field on a claim written about it, and a page of prose by a mention.
     for subject in [&holder, &view] {
-        indexed
+        writes
             .capture(NewFact {
                 fields: [("companion".to_string(), pet.as_str().to_string())]
                     .into_iter()
@@ -158,7 +162,7 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
             .written()
             .expect("lands");
     }
-    indexed
+    writes
         .capture(NewFact::about(
             view.clone(),
             "watches @pet:contract-quokka-kept sleep",
@@ -168,7 +172,7 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
         .expect("capture ok")
         .written()
         .expect("lands");
-    indexed
+    writes
         .set_prose(&pager, "walks @pet:contract-quokka-kept at dawn", None)
         .await
         .expect("prose lands");
@@ -187,7 +191,7 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     );
 
     // ── an edit, an edit carrying a claim, a page of prose ───────────────────
-    let (edited, write) = counted(indexed.update_entity(
+    let (edited, write) = counted(writes.update_entity(
         &pet,
         EntityPatch {
             name: Some("Marmalade Quokka".into()),
@@ -208,7 +212,7 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     eprintln!("STATEMENTS update_entity write={write} search={after} idle={idle}");
     assert_eq!(after, idle, "a search after update_entity");
 
-    let (edited, write) = counted(indexed.update_entity_with_claim(
+    let (edited, write) = counted(writes.update_entity_with_claim(
         &pet,
         EntityPatch {
             name: Some("Pistachio Quokka".into()),
@@ -232,7 +236,7 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     assert_eq!(after, idle, "a search after update_entity_with_claim");
 
     let (stored, write) =
-        counted(indexed.set_prose(&pet, "sleeps under the marmalade tree", None)).await;
+        counted(writes.set_prose(&pet, "sleeps under the marmalade tree", None)).await;
     stored.expect("prose lands");
     let (hits, after) = counted(retrieval.search(&SearchQuery::text("tree"))).await;
     assert!(
@@ -246,12 +250,12 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     assert_eq!(after, idle, "a search after set_prose");
 
     // ── an archive and a restore ─────────────────────────────────────────────
-    let (archived, write) = counted(indexed.archive_entity(&pet, "no longer kept", None)).await;
+    let (archived, write) = counted(writes.archive_entity(&pet, "no longer kept", None)).await;
     archived.expect("archives");
     let (_, after) = counted(retrieval.search(&holding_companion(&pet))).await;
     eprintln!("STATEMENTS archive_entity write={write} search={after} idle={idle}");
     assert_eq!(after, idle, "a search after archive_entity");
-    let (restored, write) = counted(indexed.restore_entity(&pet, None, None)).await;
+    let (restored, write) = counted(writes.restore_entity(&pet, None, None)).await;
     restored.expect("restores");
     let (hits, after) = counted(retrieval.search(&holding_companion(&pet))).await;
     assert!(
@@ -263,7 +267,7 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
 
     // ── a rename, and everything that names the renamed thing ────────────────
     let renamed = EntityId("pet:contract-wombat-renamed".into());
-    let (moved, write) = counted(indexed.rename_entity(
+    let (moved, write) = counted(writes.rename_entity(
         &pet,
         &renamed,
         None,
