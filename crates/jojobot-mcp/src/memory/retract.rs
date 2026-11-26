@@ -1145,14 +1145,23 @@ mod tests {
     /// ran.
     #[tokio::test]
     async fn a_retraction_does_not_list_every_entity_to_resolve_one_handle() {
-        let store = Arc::new(InMemoryMemory::booted());
-        let jojobot = handler_over(store.clone());
+        let jojobot = handler();
+        let listings = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = listings.clone();
+        let jojobot = jojobot
+            .clone()
+            .with_reads(jojobot.reads.clone().with_read_fault(move |read| {
+                if read == "list_entities" {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                Ok(())
+            }));
         for handle in ["person:alpha", "person:beta", "person:delta"] {
             ensure(&jojobot, handle).await;
         }
         let held = capture_ok(&jojobot, capture_args("person:alpha", "was at the party")).await;
 
-        let before = store.listings();
+        let before = listings.load(std::sync::atomic::Ordering::SeqCst);
         let landed = json_of(
             &jojobot
                 .retract(Parameters(retract_args(
@@ -1164,7 +1173,7 @@ mod tests {
         );
         assert_eq!(landed["retracted"]["status"], "archived", "{landed}");
         assert_eq!(
-            store.listings(),
+            listings.load(std::sync::atomic::Ordering::SeqCst),
             before,
             "the retraction listed every entity in the store"
         );
