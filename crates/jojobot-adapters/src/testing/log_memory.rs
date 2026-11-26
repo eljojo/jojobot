@@ -649,6 +649,41 @@ mod tests {
             jojobot_domain::memory::testing::contract::holders::ordered_first_k_places_things_by_value_and_never_cuts_a_tie,
     );
 
+    /// **Every case of the memory contract, alone on a log world of its own.** A part of the
+    /// contract stops at its first failing case, and parts 04 and 11 each stop at a case whose
+    /// premise the log path does not have (the two ignored tests below). The cases after a stop
+    /// never ran in their parts, so each case runs here by itself, and the two that cannot hold
+    /// over the log are the only ones that fail. A third failure, or one of the two holding,
+    /// fails this case.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn every_case_of_the_contract_holds_alone_over_the_log_but_two() {
+        use jojobot_domain::memory::testing::contract;
+        let total = contract::case_count();
+        let names = contract::case_names();
+        assert_eq!(names.len(), total, "the list of names is the list of cases");
+        let mut failed = Vec::new();
+        for (i, name) in names.iter().enumerate() {
+            let handle = tokio::spawn(async move {
+                let shipped = jojobot_domain::memory::kinds::shipped_declarations();
+                let world = LogHarness::boot(&Provisions::default(), &shipped).await;
+                contract::run_part(&LogMemory::of(&world), i, total).await
+            });
+            match handle.await {
+                Ok(1) => {}
+                Ok(n) => failed.push(format!("{name}: ran {n} cases")),
+                Err(_) => failed.push(name.trim_end_matches("(nothing)").to_string()),
+            }
+        }
+        assert_eq!(
+            failed,
+            [
+                "an_archive_and_its_generation_claim_land_as_one_act",
+                "a_store_refuses_a_text_edit_nothing_applied",
+            ],
+            "the cases that fail alone over the log"
+        );
+    }
+
     /// An archive and the claim beside it use `update_fact_with_claim`, which the write handle
     /// still answers through a memory port the log-only handle does not hold (the cause that
     /// stops part 04).

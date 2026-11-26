@@ -19317,6 +19317,19 @@ pub async fn a_claim_names_the_bot_that_wrote_it_whether_or_not_its_run_has_a_ro
     assert_eq!(first[0].bot, Some(beta), "the first write names its bot");
 }
 
+/// **The names of the cases the memory contract lists**, in the order it runs them, each as
+/// its call is written (`name(store)`).
+pub fn case_names() -> Vec<&'static str> {
+    let mut names = Vec::new();
+    macro_rules! named {
+        ($case:expr) => {
+            names.push(stringify!($case));
+        };
+    }
+    all_cases!(named, nothing);
+    names
+}
+
 /// **How many cases the memory contract lists.**
 pub fn case_count() -> usize {
     let mut total = 0usize;
