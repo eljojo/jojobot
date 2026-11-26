@@ -66,7 +66,9 @@ pub struct Story {
     /// checks what the served surface cannot reach.
     pub(super) reads: jojobot_domain::log::claims::Reads,
     pub(super) writes: jojobot_domain::log::claims::Writes,
-    pub(super) memory_index: Arc<jojobot_adapters::search::IndexedMemory>,
+    /// **The index, kept alive for the story's length**: the writer holds its subscriber
+    /// weakly, so dropping this stops the index hearing the State's changes.
+    _memory_index: Arc<jojobot_adapters::search::IndexedMemory>,
     /// **The task that pushes the operator's mail**, when this server was set
     /// up to push. Kept so a story can stop it, as stopping the process would.
     runner: Option<Arc<jojobot::push::Runner>>,
@@ -994,7 +996,7 @@ impl Story {
             reads,
             writes,
             writer,
-            memory_index,
+            _memory_index: memory_index,
             runner,
             _nudge: nudge,
             index,

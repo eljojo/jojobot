@@ -9,7 +9,7 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database, shared_database};
-use jojobot_domain::memory::{EntityId, EntityPatch, Memory, NewEntity};
+use jojobot_domain::memory::{EntityId, EntityPatch, NewEntity};
 
 use jojobot_adapters::testing::Scratch;
 
