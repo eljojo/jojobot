@@ -152,7 +152,12 @@ async fn a_role_live_at_a_restart_with_no_heartbeat_row_refuses_a_rival() {
     // **The restart, as the boot does it**: the first fold is gone, the new writer's
     // ledgers are opened so the fold holds a State built from the log, and the fold is
     // filled.
+    // The first writer holds the log's one-writer lock until every handle of it is gone.
+    let before_writer = before.writer();
+    before_writer.drain().await;
+    drop(before_writes);
     drop(before);
+    drop(before_writer);
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let after = jojobot_adapters::testing::TestStore::over_begun_log(
         &pool,
@@ -247,7 +252,12 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
 
     // **The restart, as the boot does it**, then the boot's load of the home over the
     // State.
+    // The first writer holds the log's one-writer lock until every handle of it is gone.
+    let before_writer = before.writer();
+    before_writer.drain().await;
+    drop(before_writes);
     drop(before);
+    drop(before_writer);
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let after = jojobot_adapters::testing::TestStore::over_begun_log(
         &pool,
