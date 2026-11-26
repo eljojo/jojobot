@@ -9,12 +9,14 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use jojobot::app_api::Apps;
-use jojobot::{AppState, build_app};
-use jojobot_adapters::search::{IndexedMemory, Retrieval};
+use jojobot::build_app;
 use jojobot_domain::app::{AppPrincipal, AppSpec, hash_token, mint_token};
-use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::memory::{EntityId, EntityKind, Memory, NewEntity};
+use jojobot_domain::clock::Clock;
+use jojobot_domain::memory::{EntityId, EntityKind, NewEntity};
 use tokio_util::sync::CancellationToken;
+
+#[path = "support/log_stack.rs"]
+mod log_stack;
 
 const THREAD: &str = "thread:deploys-alpha";
 
@@ -34,8 +36,6 @@ struct Served {
     addr: SocketAddr,
     memory: jojobot_domain::log::claims::Reads,
     writes: jojobot_domain::log::claims::Writes,
-    /// The store under the served stack, to switch a fault on.
-    store: Arc<InMemoryMemory>,
     /// Where the metrics router listens, when the case counts.
     metrics_addr: Option<SocketAddr>,
     _stop: CancellationToken,
@@ -44,20 +44,30 @@ struct Served {
 /// Serve the router with the given apps. `validator` turns the `/mcp` token
 /// check on, with a validator that holds no keys.
 async fn serve(apps: Vec<AppPrincipal>, auth_on: bool) -> Served {
-    serve_counting(apps, auth_on, false).await
+    serve_counting(apps, auth_on, false, false).await
+}
+
+/// [`serve`] over a handle whose commits are not followed: the write lands in the log and
+/// nothing after it (the index, the counters) hears of it, as when publication fails.
+async fn serve_unpublished(apps: Vec<AppPrincipal>) -> Served {
+    serve_counting(apps, false, false, true).await
 }
 
 /// [`serve`], and with `counting` the metrics router on a listener of its own,
 /// over the same state, as the binary mounts it.
-async fn serve_counting(apps: Vec<AppPrincipal>, auth_on: bool, counting: bool) -> Served {
+async fn serve_counting(
+    apps: Vec<AppPrincipal>,
+    auth_on: bool,
+    counting: bool,
+    unpublished: bool,
+) -> Served {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let store = Arc::new(InMemoryMemory::booted());
-    let indexed = Arc::new(IndexedMemory::new(store.clone()).expect("the search index opens"));
-    let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
-    let memory: Arc<dyn Memory> = indexed.memory();
     let mailboxes: Arc<dyn jojobot_domain::mailbox::Mailboxes> =
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
+    let sessions: Arc<dyn jojobot_domain::session::Sessions> =
+        Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
+    let stack = log_stack::LogStack::boot(Clock::default(), &sessions, &mailboxes).await;
     let validator = auth_on.then(|| {
         Arc::new(jojobot::auth::Validator::from_keys(
             "https://issuer.example",
@@ -65,28 +75,16 @@ async fn serve_counting(apps: Vec<AppPrincipal>, auth_on: bool, counting: bool) 
             std::collections::HashMap::new(),
         ))
     });
-    let state = AppState {
-        resource: format!("http://{addr}/mcp"),
-        issuer: auth_on.then(|| "https://issuer.example".to_string()),
-        validator,
-        metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
-        reads: jojobot_domain::memory::testing::reads_of(memory.as_ref()),
-        writes: jojobot_domain::log::claims::Writes::over(memory.clone()),
-        search,
-        mailboxes,
-        sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        requests: None,
-        registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
-        ui: None,
-        clock: jojobot_domain::clock::Clock::default(),
-        quiet_after: None,
-        apps: Apps::new(apps),
-        metrics: counting.then(|| Arc::new(jojobot::metrics::Metrics::new())),
-    };
-    jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads, &state.mailboxes).await;
-    let _ = jojobot_mcp::seed::ensure_shipped_types(&state.writes).await;
-    let _ = jojobot_mcp::seed::ensure_kinds(&memory).await;
+    let mut state = stack.app_state(addr, mailboxes, sessions, Clock::default());
+    state.issuer = auth_on.then(|| "https://issuer.example".to_string());
+    state.validator = validator;
+    state.apps = Apps::new(apps);
+    state.metrics = counting.then(|| Arc::new(jojobot::metrics::Metrics::new()));
+    if unpublished {
+        state.writes =
+            jojobot_domain::log::claims::Writes::over_log(stack.harness.port(), Clock::default())
+                .serialised_by(stack.harness.writer().serial());
+    }
     state
         .writes
         .add_entity(NewEntity::new(
@@ -131,7 +129,6 @@ async fn serve_counting(apps: Vec<AppPrincipal>, auth_on: bool, counting: bool) 
         addr,
         memory: reads,
         writes,
-        store,
         metrics_addr,
         _stop: ct,
     }
@@ -187,7 +184,7 @@ async fn events(served: &Served) -> Vec<jojobot_domain::memory::Entity> {
 #[tokio::test]
 async fn an_apps_write_is_counted_under_its_name_and_a_refused_token_under_no_app() {
     let (app, token) = enrolled("springfield-ci", false);
-    let served = serve_counting(vec![app], false, true).await;
+    let served = serve_counting(vec![app], false, true, false).await;
     let (status, body) = post_event(&served, &token, deploy("a1", "alpha")).await;
     assert_eq!(status, 201, "{body}");
     let (status, _) = post_event(&served, &mint_token(), deploy("a2", "alpha")).await;
@@ -269,19 +266,18 @@ async fn a_retry_answers_the_first_receipt_and_another_body_is_a_conflict() {
     );
 }
 
-/// **A write that landed is never reported as failed** (rule 130). The fold behind
-/// the store can fail to refresh after the event is stored; the app is told the
+/// **A write that landed is never reported as failed** (rule 130). The layers after
+/// the log can miss a commit (here the handle has none), and the event is stored; the app is told the
 /// event landed, with the receipt an ordinary success gives, and a retry of the
 /// attempt answers that receipt again. A body the grant refuses still answers 422.
 #[tokio::test]
 async fn an_event_that_landed_is_answered_as_landed_when_the_fold_refresh_fails() {
     let (app, token) = enrolled("alpha-deployer", false);
-    let served = serve(vec![app], false).await;
+    let served = serve_unpublished(vec![app]).await;
 
     let (status, ordinary) = post_event(&served, &token, deploy("run-0", "host-alpha")).await;
     assert_eq!(status, 201, "{ordinary}");
 
-    served.store.land_app_events_behind();
     let (status, behind) = post_event(&served, &token, deploy("run-1", "host-beta")).await;
     assert_eq!(status, 201, "{behind}");
     assert_eq!(behind["repeat"], false, "{behind}");
@@ -486,21 +482,10 @@ async fn an_apps_event_is_dated_in_the_instances_zone() {
         .find(|(_, there)| *there != utc)
         .expect("one of the widest zones is on another day than UTC");
 
-    // The instance names its zone.
+    // The instance names its zone; the boot has already made its record.
     let (app, token) = enrolled("springfield-ci", false);
     let served = serve(vec![app], false).await;
     let instance = EntityId("topic:instance".into());
-    served
-        .writes
-        .add_entity(NewEntity::new(
-            instance.clone(),
-            "This instance",
-            "the operator",
-        ))
-        .await
-        .expect("the instance's record is written")
-        .written()
-        .expect("nothing collides with it");
     let mut zoned = jojobot_domain::memory::NewFact::about(
         instance,
         "where the operator lives",
