@@ -3,19 +3,20 @@
 
 use crate::support;
 
-use support::ui_board::{CLIENT_ID, READER, read, seeded_board_over, seeded_memory, set_on};
+use support::ui_board::{
+    CLIENT_ID, READER, read, seeded_log_board, set_on, spawn_log_jojobot_clocked,
+};
 use support::{browser, log_in, spawn_idp};
 
-use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
-use std::sync::Arc;
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
 /// **A piece of work's page lists the writes of its status, newest first, and
 /// takes them from the one answer it asks for.** The list is on the page, so a
 /// page that dropped it cannot pass.
 #[tokio::test]
 async fn a_works_status_history_comes_with_the_pages_one_answer() {
-    let memory = seeded_memory().await;
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     let work = EntityId("work:omicron".into());
     memory
         .add_entity(NewEntity::new(
@@ -40,11 +41,19 @@ async fn a_works_status_history_comes_with_the_pages_one_answer() {
             .await
             .unwrap();
     }
-    let board = seeded_board_over(memory.clone()).await.unfilled();
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _) =
-        support::ui_board::spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
 
@@ -70,7 +79,8 @@ async fn a_works_status_history_comes_with_the_pages_one_answer() {
 /// the numbers' and not the handles'.
 #[tokio::test]
 async fn a_threads_decisions_come_with_the_pages_one_answer() {
-    let memory = seeded_memory().await;
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     let day = jiff::civil::Date::constant(2026, 3, 10);
     let thread = EntityId("thread:simpson-kitchen".into());
     memory
@@ -120,11 +130,19 @@ async fn a_threads_decisions_come_with_the_pages_one_answer() {
         )
         .await
         .unwrap();
-    let board = seeded_board_over(memory.clone()).await;
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _) =
-        support::ui_board::spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
 
@@ -153,7 +171,8 @@ async fn a_threads_decisions_come_with_the_pages_one_answer() {
 /// thread's page does.
 #[tokio::test]
 async fn a_topics_standing_decision_comes_with_the_pages_one_answer() {
-    let memory = seeded_memory().await;
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
     let day = jiff::civil::Date::constant(2026, 3, 10);
     let mut new = NewEntity::new(
         EntityId("decision:cabinets-oak".into()),
@@ -170,11 +189,19 @@ async fn a_topics_standing_decision_comes_with_the_pages_one_answer() {
         ))
         .await
         .unwrap();
-    let board = seeded_board_over(memory.clone()).await;
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _) =
-        support::ui_board::spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
     let page = read(&client, addr, "/person:alpha/topic:widgets/", &cookie)
@@ -195,9 +222,9 @@ async fn a_topics_standing_decision_comes_with_the_pages_one_answer() {
 /// bot by the name it wears now, as the node page's ancestry does.
 #[tokio::test]
 async fn the_org_chart_takes_each_bots_path_from_the_graphs_ancestry() {
-    let supplied = jojobot_mcp::provisions();
-    let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted().knowing(supplied));
-    let staff = EntityId("topic:widgets".into());
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
+    let staff = EntityId("topic:lambda".into());
     memory
         .add_entity(NewEntity::new(staff.clone(), "Staff", "the fixture roster"))
         .await
@@ -234,11 +261,19 @@ async fn the_org_chart_takes_each_bots_path_from_the_graphs_ancestry() {
         )
         .await
         .unwrap();
-    let board = seeded_board_over(memory.clone()).await;
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, _) =
-        support::ui_board::spawn_jojobot_over(endpoints, &[READER], &idp, board).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
 
