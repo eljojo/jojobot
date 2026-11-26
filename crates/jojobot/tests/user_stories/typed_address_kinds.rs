@@ -14,7 +14,7 @@ pub(super) async fn world(story: &Story) -> Session {
         .writes()
         .declare_type(
             DeclaredType::new(
-                "thing",
+                "ledger",
                 vec![Field::pointing_at("keeps", EntityKind::DECISION)],
             ),
             None,

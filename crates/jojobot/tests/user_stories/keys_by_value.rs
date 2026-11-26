@@ -25,7 +25,7 @@ async fn a_board(s: &Session) -> Vec<String> {
     s.call(
         "declare_type",
         json!({
-            "name": "thing",
+            "name": "board",
             "fields": [
                 { "key": "due", "holds": "date" },
                 { "key": "size", "holds": "number" },
@@ -34,7 +34,7 @@ async fn a_board(s: &Session) -> Vec<String> {
         }),
     )
     .await
-    .says("\"name\":\"thing\"");
+    .says("\"name\":\"board\"");
     s.add("person:milhouse", "Milhouse").await;
     for (handle, name) in [
         ("thing:fix-the-gate", "Fix the gate"),

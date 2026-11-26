@@ -46,7 +46,7 @@ async fn lean_receipts_derivations_survive_an_elided_old_list_value() {
         let (_story, s) = Story::begin_with_session("bot:otto").await;
         s.call(
             "declare_type",
-            json!({"name":"thing", "fields":[
+            json!({"name":"board", "fields":[
                 {"key":"tags", "holds":"list:text"},
                 {"key":"short_tags", "holds":"list:text"}
             ]}),

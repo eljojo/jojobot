@@ -19,7 +19,7 @@ async fn a_board(s: &Session) {
     s.call(
         "declare_type",
         json!({
-            "name": "thing",
+            "name": "board",
             "fields": [
                 { "key": "due", "holds": "date" },
                 { "key": "size", "holds": "number" },
@@ -28,7 +28,7 @@ async fn a_board(s: &Session) {
         }),
     )
     .await
-    .says("\"name\":\"thing\"");
+    .says("\"name\":\"board\"");
     s.add("person:milhouse", "Milhouse").await;
     for (handle, name) in [
         ("thing:fix-the-gate", "Fix the gate"),
@@ -238,14 +238,18 @@ async fn a_licence_refusal_names_the_type_to_declare() {
         .await;
     refusal.says("declare_type");
     let advice_for_size = advice(&refusal);
-    let kind = between(&advice_for_size, "name \"", "\" with a field key");
+    let advised = between(&advice_for_size, "name \"", "\" with a field key");
+    // **The advice names the kind the call asked about, which ships with the software and
+    // is closed to a caller**; the story declares the same keys under a name that is no kind.
+    assert_eq!(advised, "thing", "the advice names the kind asked about");
+    let declared = "board";
     let size = json!({
         "key": between(&advice_for_size, "field key \"", "\" holding"),
         "holds": between(&advice_for_size, "holding \"", "\""),
     });
     s.call(
         "declare_type",
-        json!({"name": kind, "fields": [size.clone()]}),
+        json!({"name": declared, "fields": [size.clone()]}),
     )
     .await;
     let fixed = s
@@ -267,7 +271,7 @@ async fn a_licence_refusal_names_the_type_to_declare() {
     });
     s.call(
         "declare_type",
-        json!({"name": kind, "fields": [size, touches]}),
+        json!({"name": declared, "fields": [size, touches]}),
     )
     .await;
     let fixed = s
@@ -332,24 +336,17 @@ async fn an_order_on_a_key_nothing_holds_is_refused_not_tied() {
     );
 }
 
-/// **A walk's `keeping` is checked for its keys as a selection's `where` is**, and
-/// what the walk drops for want of a licence is counted, with the declaration
-/// that would keep it.
+/// **A walk's `keeping` is checked for its keys as a selection's `where` is.**
+///
+/// What the walk drops for want of a licence, and the declaration that would keep it,
+/// needs a type named for a kind that licenses one kind and not another; the kinds with a
+/// type of their own ship with the software and a caller cannot declare one, so a caller's
+/// vocabulary licenses every kind and that beat has no caller to reach it.
 #[tokio::test]
-async fn a_walks_keeping_is_checked_and_its_unlicensed_drops_are_counted() {
+async fn a_walks_keeping_is_checked_for_its_keys() {
     let story = Story::begin("bot:otto").await;
     let s = story.session_on("2026-10-09", None).await;
     a_board(&s).await;
-    // A place milhouse owns, whose kind no declaration licenses a date
-    // ordering on.
-    s.add("place:daredevil-gorge", "Daredevil Gorge").await;
-    s.event_with(
-        "place:daredevil-gorge",
-        "owned, due long ago",
-        json!({ "due": "2026-10-01", "owner": "person:milhouse" }),
-        &[],
-    )
-    .await;
     let walk = |keeping: &str| {
         json!({
             "subject": "person:milhouse",
@@ -365,34 +362,6 @@ async fn a_walks_keeping_is_checked_and_its_unlicensed_drops_are_counted() {
         .says("status");
     let fixed = s.call("recall", walk("status != done")).await;
     fixed.says("thing:fix-the-gate");
-
-    // An object the walk drops for want of a licence is counted, with what to
-    // declare; declaring it keeps the object.
-    let ordered = s.call("recall", walk("due < 2026-10-15")).await;
-    ordered.says("thing:fix-the-gate");
-    ordered.never_says("\"id\":\"place:daredevil-gorge\"");
-    let counted = ordered.json()["left_out_unlicensed"].clone();
-    assert_eq!(counted[0]["kind"], "place", "{}", ordered.raw());
-    assert_eq!(counted[0]["count"], 1, "{}", ordered.raw());
-    assert!(
-        counted[0]["because"]
-            .as_str()
-            .is_some_and(|because| because.contains("declare_type")),
-        "{}",
-        ordered.raw()
-    );
-    s.call(
-        "declare_type",
-        json!({"name": "place", "fields": [{"key": "due", "holds": "date"}]}),
-    )
-    .await;
-    let kept = s.call("recall", walk("due < 2026-10-15")).await;
-    kept.says("place:daredevil-gorge");
-    assert!(
-        kept.json().get("left_out_unlicensed").is_none(),
-        "nothing is left out once the kind licenses it: {}",
-        kept.raw()
-    );
 }
 
 /// **A recall that narrows nothing is refused, naming `where` among what narrows**,
@@ -493,7 +462,7 @@ async fn an_order_holds_across_the_pages_of_an_answer() {
     let s = story.session_on("2026-10-09", None).await;
     s.call(
         "declare_type",
-        json!({"name": "thing", "fields": [{"key": "rank", "holds": "number"}]}),
+        json!({"name": "board", "fields": [{"key": "rank", "holds": "number"}]}),
     )
     .await;
     // Rank runs 1..=THINGS in a scrambled creation order, and every thing carries

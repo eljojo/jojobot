@@ -102,7 +102,7 @@ async fn a_declared_reference_key_answers_the_questions_about_the_pets() {
     s.call(
         "declare_type",
         json!({
-            "name": "pet",
+            "name": "pettype",
             "fields": [
                 { "key": "name", "holds": "text", "required": true },
                 { "key": "born", "holds": "date", "required": true },
@@ -112,7 +112,7 @@ async fn a_declared_reference_key_answers_the_questions_about_the_pets() {
         }),
     )
     .await
-    .says("\"name\":\"pet\"");
+    .says("\"name\":\"pettype\"");
 
     // ── forward · from the pet, out to whoever owns it ──────────────────────
     //
@@ -179,7 +179,7 @@ async fn a_declared_reference_key_answers_the_questions_about_the_pets() {
             json!({
                 "subject": "person:bart",
                 "facts": false,
-                "follow": { "relation": "owner", "direction": "in", "fits_type": "pet" },
+                "follow": { "relation": "owner", "direction": "in", "fits_type": "pettype" },
             }),
         )
         .await;
