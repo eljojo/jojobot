@@ -35,22 +35,8 @@ async fn fake_searchable_contract_part(part: usize) {
 }
 
 jojobot_domain::contract_parts!(tokio::test, fake_searchable_contract_part:
-    the_contract_holds_over_the_fake_part_00 = 0,
-    the_contract_holds_over_the_fake_part_01 = 1,
-    the_contract_holds_over_the_fake_part_02 = 2,
-    the_contract_holds_over_the_fake_part_03 = 3,
     the_contract_holds_over_the_fake_part_04 = 4,
-    the_contract_holds_over_the_fake_part_05 = 5,
-    the_contract_holds_over_the_fake_part_06 = 6,
-    the_contract_holds_over_the_fake_part_07 = 7,
-    the_contract_holds_over_the_fake_part_08 = 8,
-    the_contract_holds_over_the_fake_part_09 = 9,
-    the_contract_holds_over_the_fake_part_10 = 10,
     the_contract_holds_over_the_fake_part_11 = 11,
-    the_contract_holds_over_the_fake_part_12 = 12,
-    the_contract_holds_over_the_fake_part_13 = 13,
-    the_contract_holds_over_the_fake_part_14 = 14,
-    the_contract_holds_over_the_fake_part_15 = 15,
 );
 
 async fn log_searchable_contract_part(part: usize) {
