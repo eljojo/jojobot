@@ -78,13 +78,28 @@ async fn seeded(pool: &sqlx::MySqlPool) -> (DoltMemory, [EntityId; 3]) {
     (memory, things)
 }
 
+/// **The verbs of the log over a real writer**, and the fold that holds the writer up for the
+/// case.
+struct Written {
+    verbs: jojobot_domain::log::claims::Writes,
+    folded: jojobot_adapters::fold::Folded,
+}
+
+impl std::ops::Deref for Written {
+    type Target = jojobot_domain::log::claims::Writes;
+
+    fn deref(&self) -> &Self::Target {
+        &self.verbs
+    }
+}
+
 /// **A world written through a real writer**, so the claims State holds the
 /// things and the links its writes make: the case reads those, and not rows.
 async fn written_world(
     name: &str,
 ) -> (
     sqlx::MySqlPool,
-    jojobot_adapters::fold::Folded,
+    Written,
     jojobot_domain::log::claims::Reads,
     [EntityId; 3],
 ) {
@@ -92,7 +107,16 @@ async fn written_world(
     migrate::run(&pool).await.expect("the schema");
     let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
     let reads = begun.reads.clone();
-    let writes = begun.into_folded();
+    let folded = begun.into_folded();
+    let writer = folded.writer();
+    let writes = Written {
+        verbs: jojobot_domain::log::claims::Writes::over_log(
+            writer.write_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(writer.serial()),
+        folded,
+    };
     let things = [
         "thing:contract-links-holder",
         "work:contract-links-alpha",
@@ -177,6 +201,8 @@ async fn a_mixed_list_links_its_handle_and_a_later_declaration_moves_no_link() {
 #[tokio::test]
 async fn a_bare_id_under_a_declared_key_links_at_the_write() {
     let (pool, writes, reads, [holder, alpha, _]) = written_world("links-by-mark-r3").await;
+    // The id of a thing is its row's badge, which only the fold's own writes leave in the table.
+    let writes = &writes.folded;
     writes
         .declare_type(
             DeclaredType::new(

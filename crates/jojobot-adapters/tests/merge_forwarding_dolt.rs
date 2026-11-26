@@ -12,27 +12,40 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::shared_database;
 
-use jojobot_domain::memory::{
-    EntityId, FactAddress, Memory, MemoryError, NewEntity, NewFact, Provenance,
-};
+use jojobot_domain::memory::{EntityId, FactAddress, MemoryError, NewEntity, NewFact, Provenance};
 
-/// A database of its own on the shared store, and the memory over it.
-async fn store_of(name: &str) -> jojobot_adapters::fold::Folded {
-    let pool = shared_database(name).await.expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded()
+/// **The log path over the case's own Dolt writer**: the verbs of `Writes` commit through the
+/// writer's seam in its queue, and `Reads` answer from the State the seam holds.
+struct Store {
+    writes: jojobot_domain::log::claims::Writes,
+    reads: jojobot_domain::log::claims::Reads,
+    /// Held so the writer and the State behind the verbs stay up for the case.
+    _folded: jojobot_adapters::fold::Folded,
 }
 
-async fn thing(
-    memory: &dyn Memory,
-    handle: &str,
-    name: &str,
-    parent: Option<&EntityId>,
-) -> EntityId {
+/// A database of its own on the shared store, and the verbs and reads over it.
+async fn store_of(name: &str) -> Store {
+    let pool = shared_database(name).await.expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let folded = jojobot_adapters::testing::TestStore::open(&pool)
+        .await
+        .into_folded();
+    let writer = folded.writer();
+    Store {
+        writes: jojobot_domain::log::claims::Writes::over_log(
+            writer.write_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(writer.serial()),
+        reads: folded.reads(),
+        _folded: folded,
+    }
+}
+
+async fn thing(memory: &Store, handle: &str, name: &str, parent: Option<&EntityId>) -> EntityId {
     let id = EntityId(handle.to_string());
     memory
+        .writes
         .add_entity(NewEntity {
             parent: parent.cloned(),
             ..NewEntity::new(id.clone(), name, "fixture")
@@ -44,12 +57,7 @@ async fn thing(
     id
 }
 
-async fn say(
-    memory: &dyn Memory,
-    about: &EntityId,
-    what: &str,
-    fields: &[(&str, &str)],
-) -> FactAddress {
+async fn say(memory: &Store, about: &EntityId, what: &str, fields: &[(&str, &str)]) -> FactAddress {
     let mut fact = NewFact::about(about.clone(), what, date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     fact.fields = fields
@@ -58,6 +66,7 @@ async fn say(
         .collect();
     fact.sets = fact.fields.keys().cloned().collect();
     memory
+        .writes
         .capture(fact)
         .await
         .expect("capture")
@@ -66,8 +75,9 @@ async fn say(
         .address()
 }
 
-async fn merge(memory: &dyn Memory, folded: &EntityId, survivor: &EntityId) {
+async fn merge(memory: &Store, folded: &EntityId, survivor: &EntityId) {
     memory
+        .writes
         .merge(
             folded,
             survivor,
@@ -100,7 +110,8 @@ async fn the_children_of_a_fold_are_served_under_its_survivor() {
     say(&memory, &child, "holds seven", &[("number", "7")]).await;
     merge(&memory, &folded, &survivor).await;
 
-    let next = jojobot_domain::memory::testing::reads_of(&memory)
+    let next = memory
+        .reads
         .numbering_of(&survivor)
         .await
         .expect("reads")
@@ -109,6 +120,7 @@ async fn the_children_of_a_fold_are_served_under_its_survivor() {
     assert_eq!(next, 8, "a child of a fold is a member of its survivor");
 
     let taken = memory
+        .writes
         .capture({
             let mut fact = NewFact::about(
                 thing(&memory, "person:apu", "Apu", Some(&survivor)).await,
