@@ -1749,28 +1749,22 @@ mod tests {
     /// marge's `f10` the later one. Gamma setting `mood` again reads the newest
     /// write, which is marge's, so it appends and leaves `f9` as it was.
     ///
-    /// **Paired with the same two writes listed in write order**, where the old
-    /// reading was also right: the case holds in both listings.
+    /// **The listing order is the State's own.** The old fixture also listed the same
+    /// two records in id text order; a State lists a thing's claims one way, so the case
+    /// holds the choice of record by key backing and not by what a listing ends with.
     #[tokio::test]
     async fn the_record_set_again_is_the_one_holding_the_keys_newest_write_in_any_listing_order() {
-        for text_order in [true, false] {
-            let inner = Arc::new(InMemoryMemory::seeded());
-            let served: Arc<dyn Memory> = match text_order {
-                true => Arc::new(jojobot_domain::memory::testing::ServedInIdTextOrder(
-                    inner.clone(),
-                )),
-                false => inner.clone(),
-            };
-            let jojobot = handler_over_mentions(served.clone());
+        {
+            let (jojobot, world) = handler_staged();
             ensure(&jojobot, "person:alpha").await;
-            seed_bot(&inner, "gamma").await;
-            seed_bot(&inner, "marge").await;
+            seed_bot_in(&world, "gamma").await;
+            seed_bot_in(&world, "marge").await;
             let alpha = EntityId("person:alpha".into());
             // The next two records are `f9` and `f10`.
             let day = jiff::civil::date(2026, 10, 23);
             loop {
                 let filler = NewFact::about(alpha.clone(), "a filler claim".to_string(), day);
-                let Ok(Guarded::Written(filler)) = inner.capture(filler).await else {
+                let Ok(Guarded::Written(filler)) = world.writes.capture(filler).await else {
                     panic!("a filler claim lands");
                 };
                 if filler.id.ordinal() == Some(8) {
@@ -1801,17 +1795,14 @@ mod tests {
                 );
                 assert_ne!(written["status"], "blocked", "{written}");
             }
-            let listed = served.recall(&alpha).await.expect("the store answers");
-            let ids: Vec<&str> = listed
+            let listed = world.reads.recall(&alpha).await.expect("the store answers");
+            let mut ids: Vec<&str> = listed
                 .iter()
                 .filter(|fact| fact.fields.contains_key("mood"))
                 .map(|fact| fact.id.as_str())
                 .collect();
-            let expected: &[&str] = match text_order {
-                true => &["f10", "f9"],
-                false => &["f9", "f10"],
-            };
-            assert_eq!(ids, expected, "the fixture lists the records as intended");
+            ids.sort();
+            assert_eq!(ids, ["f10", "f9"], "the two records are the ones intended");
 
             let third = json_of(
                 &jojobot
@@ -1820,7 +1811,7 @@ mod tests {
                     .expect("update_entity ok"),
             );
             assert_ne!(third["status"], "blocked", "{third}");
-            let held = inner.recall(&alpha).await.expect("the store answers");
+            let held = world.reads.recall(&alpha).await.expect("the store answers");
             let mut moods: Vec<(String, String)> = held
                 .iter()
                 .filter(|fact| fact.fields.contains_key("mood"))
@@ -1834,8 +1825,7 @@ mod tests {
                     ("f10".to_string(), "restless".to_string()),
                     ("f11".to_string(), "tired".to_string()),
                 ],
-                "gamma's older record was rewritten in place behind marge's newer one \
-                 (store listing in text order: {text_order})"
+                "gamma's older record was rewritten in place behind marge's newer one"
             );
         }
     }

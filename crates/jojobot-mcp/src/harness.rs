@@ -1017,20 +1017,6 @@ pub(crate) fn handler_with_mentions() -> Jojobot {
     handler()
 }
 
-/// [`handler_with_mentions`], over a store the caller keeps a handle to.
-pub(crate) fn handler_over_mentions(memory: Arc<dyn Memory>) -> Jojobot {
-    Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(jojobot_domain::memory::mention::Mentioning::new(
-            memory,
-        ))),
-        Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(InMemorySessions::new()),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
-}
-
 /// **A handler wrapped in what this crate's OWN `provisions()` ships**, the
 /// same decorator `main.rs` wraps the real store in.
 ///
@@ -1453,20 +1439,6 @@ pub(crate) async fn make_bot(jojobot: &Jojobot, slug: &str) {
 pub(crate) async fn seed_bot_in(served: &Served, slug: &str) {
     served
         .writes
-        .add_entity(jojobot_domain::memory::NewEntity::new(
-            EntityId::new(EntityKind::BOT, slug),
-            slug,
-            "test-fixture",
-        ))
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("the fixture bot is not blocked");
-}
-
-/// [`seed_bot_in`], over the fake a case still holds.
-pub(crate) async fn seed_bot(memory: &Arc<InMemoryMemory>, slug: &str) {
-    memory
         .add_entity(jojobot_domain::memory::NewEntity::new(
             EntityId::new(EntityKind::BOT, slug),
             slug,
