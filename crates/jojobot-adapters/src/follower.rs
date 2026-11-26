@@ -21,7 +21,7 @@ use crate::writer::publish::Change;
 
 /// The lender of the writer's State, found at each lend because the ledgers open on the
 /// writer's first job: a [`Reads`] made before they open answers once they do.
-struct WriterState(Writer);
+pub(crate) struct WriterState(pub(crate) Writer);
 
 impl ClaimsLender for WriterState {
     fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
