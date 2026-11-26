@@ -4207,16 +4207,39 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
         Some(&(t0 + jiff::SignedDuration::from_mins(6)).to_string()),
         "the thing serves the renewed moment"
     );
-    let home: (String,) =
-        sqlx::query_as("SELECT moment FROM role_lease_heartbeat WHERE role = (SELECT COALESCE(badge, id) FROM entity WHERE id = ?)")
-            .bind(role.as_str())
-            .fetch_one(&pool)
+    // **The row is filed under the role's storage key, which the State gives.** The role was
+    // born on the log, so no entity row answers to that key.
+    let key = memory
+        .reads
+        .at(|state| {
+            let object = state
+                .resolve(role.as_str())
+                .expect("the State holds the role")
+                .clone();
+            jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
+        })
+        .expect("the State is read");
+    let homes: Vec<(String, String)> =
+        sqlx::query_as("SELECT role, moment FROM role_lease_heartbeat")
+            .fetch_all(&pool)
             .await
-            .expect("the renewal is held in the heartbeat home");
+            .expect("the home's rows read");
     assert_eq!(
-        home.0,
-        (t0 + jiff::SignedDuration::from_mins(6)).to_string(),
-        "the home holds the renewed moment"
+        homes,
+        vec![(
+            key.as_str().to_string(),
+            (t0 + jiff::SignedDuration::from_mins(6)).to_string()
+        )],
+        "the home holds one row, filed under the role's storage key, with the renewed moment"
+    );
+    let rows: Vec<(String,)> = sqlx::query_as("SELECT id FROM entity WHERE badge = ?")
+        .bind(key.as_str())
+        .fetch_all(&pool)
+        .await
+        .expect("the entity rows read");
+    assert!(
+        rows.is_empty(),
+        "an entity row answers to the key: {rows:?}"
     );
 }
 
