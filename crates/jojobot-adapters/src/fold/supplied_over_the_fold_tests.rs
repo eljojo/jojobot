@@ -1,0 +1,633 @@
+//! Scoped mention names and admission over the event log.
+use std::sync::Arc;
+use jojobot_domain::memory::{Memory, Entity, EntityKind, EntityPatch, EntityId, NewEntity};
+use jojobot_domain::memory::owned::{Provision, Provisions};
+use crate::testing::log_harness::LogHarness;
+use crate::testing::log_memory::LogMemory;
+
+async fn the_mention_stack() -> (LogMemory, (), Arc<LogMemory>) {
+    let harness = LogHarness::boot(&shipped(), &[]).await;
+    (LogMemory::of(&harness), (), Arc::new(LogMemory::of(&harness)))
+}
+fn loops() -> EntityId {
+    EntityId("view:loops".into())
+}
+
+fn shipped() -> Provisions {
+    let record = Provision::record(
+        Entity {
+            folded_names: Vec::new(),
+            id: loops(),
+            kind: EntityKind::VIEW,
+            name: "The shipped board".into(),
+            aliases: Vec::new(),
+            source: "jojobot".into(),
+            crm: None,
+            parent: None,
+            boot: Default::default(),
+            merged_into: None,
+            badge: None,
+            archived: None,
+        },
+        std::collections::BTreeMap::from([("selects".to_string(), "work".to_string())]),
+    );
+    Provisions::new(vec![record])
+}
+
+fn named(rows: &[Entity], id: &EntityId) -> Vec<String> {
+    rows.iter()
+        .filter(|row| row.id == *id)
+        .map(|row| row.name.clone())
+        .collect()
+}
+
+fn spelled_thing(n: usize) -> EntityId {
+    let mut state = (n as u64 + 1).wrapping_mul(6364136223846793005);
+    let slug: String = (0..12)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (b'a' + ((state >> 33) % 26) as u8) as char
+        })
+        .collect();
+    EntityId(format!("{}:{}", "thing", slug))
+}
+
+fn spelled_slug(n: usize) -> String {
+    spelled_thing(n)
+        .0
+        .split_once(':')
+        .expect("a handle")
+        .1
+        .to_string()
+}
+
+async fn add_things(layer: &impl jojobot_domain::memory::Memory, ids: &[&EntityId]) {
+    for id in ids {
+        layer
+            .add_entity(jojobot_domain::memory::NewEntity::new(
+                (*id).clone(),
+                &id.0,
+                "fold-image",
+            ))
+            .await
+            .expect("add")
+            .written()
+            .expect("not blocked");
+    }
+}
+
+async fn claim_key(
+    layer: &impl jojobot_domain::memory::Memory,
+    subject: &EntityId,
+    words: &str,
+    field: &str,
+    value: &str,
+) {
+    use jojobot_domain::memory::NewFact;
+
+    let mut fact = NewFact::about(
+        subject.clone(),
+        words,
+        jiff::civil::date(2026, 9, 2),
+    );
+    fact.session = Some("fold-image".into());
+    fact.fields.insert(field.into(), value.into());
+    fact.sets = std::collections::BTreeSet::from([field.to_string()]);
+    layer
+        .capture(fact)
+        .await
+        .expect("captured")
+        .written()
+        .expect("not blocked");
+}
+
+async fn numbers_its_members(layer: &impl jojobot_domain::memory::Memory, container: &EntityId) {
+    let key = jojobot_domain::memory::numbered::NUMBERS_BY;
+    claim_key(layer, container, "numbers its members", key, "number").await;
+}
+
+async fn numbered_under(
+    layer: &impl jojobot_domain::memory::Memory,
+    container: &EntityId,
+    members: &[(&EntityId, &str)],
+) {
+    use jojobot_domain::memory::NewEntity;
+
+    for (member, number) in members {
+        layer
+            .add_entity(NewEntity {
+                parent: Some(container.clone()),
+                ..NewEntity::new((*member).clone(), &member.0, "fold-image")
+            })
+            .await
+            .expect("add")
+            .written()
+            .expect("not blocked");
+        claim_key(layer, member, "is a member", "number", number).await;
+    }
+}
+
+async fn numbered_collection(
+    layer: &impl jojobot_domain::memory::Memory,
+    collection: &EntityId,
+    members: &[(&EntityId, &str)],
+) {
+    add_things(layer, &[collection]).await;
+    numbers_its_members(layer, collection).await;
+    numbered_under(layer, collection, members).await;
+}
+
+#[tokio::test]
+async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
+    use jojobot_domain::memory::mention::{
+        known_among, render_roster, rendered, resolved, roster_for, roster_for_whole,
+    };
+
+    let (layer, _, provisioned) = the_mention_stack().await;
+    let make = |n: usize| EntityId(format!("{}:{}", "person", spelled_slug(n)));
+    let (renamed, merged_a, merged_b, merged_c, archived, plain) =
+        (make(1), make(2), make(3), make(4), make(5), make(6));
+    add_things(
+        &layer,
+        &[&renamed, &merged_a, &merged_b, &merged_c, &archived, &plain],
+    )
+    .await;
+    let new_name = EntityId(format!("{}:{}", "person", spelled_slug(7)));
+    layer
+        .rename_entity(
+            &renamed,
+            &new_name,
+            None,
+            jiff::civil::date(2026, 9, 3),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .expect("renamed");
+    for (gone, kept) in [(&merged_a, &merged_b), (&merged_b, &merged_c)] {
+        layer
+            .merge(
+                gone,
+                kept,
+                Some("filed twice"),
+                jiff::civil::date(2026, 9, 3),
+                &EntityId("bot:sigma".into()),
+                None,
+            )
+            .await
+            .expect("merged");
+    }
+    layer
+        .archive_entity(&archived, "done", None)
+        .await
+        .expect("archived");
+    // A numbered collection and its members.
+    let collection = EntityId(format!("{}:{}", "topic", spelled_slug(8)));
+    let (first, second) = (
+        EntityId(format!("{}:{}", "topic", spelled_slug(9))),
+        EntityId(format!("{}:{}", "topic", spelled_slug(10))),
+    );
+    numbered_collection(&layer, &collection, &[(&first, "1"), (&second, "2")]).await;
+    // Member 1 numbers members of its own, and a second collection is read by the
+    // handle it gave up.
+    let inner = EntityId(format!("{}:{}", "topic", spelled_slug(11)));
+    numbers_its_members(&layer, &first).await;
+    numbered_under(&layer, &first, &[(&inner, "3")]).await;
+    let (before, after, kept) = (
+        EntityId(format!("{}:{}", "topic", spelled_slug(12))),
+        EntityId(format!("{}:{}", "topic", spelled_slug(13))),
+        EntityId(format!("{}:{}", "topic", spelled_slug(14))),
+    );
+    numbered_collection(&layer, &before, &[(&kept, "1")]).await;
+    layer
+        .rename_entity(
+            &before,
+            &after,
+            None,
+            jiff::civil::date(2026, 9, 3),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .expect("renamed");
+
+    let (folded_collection, surviving_collection, folded_member) = (
+        EntityId(format!("{}:{}", "topic", spelled_slug(15))),
+        EntityId(format!("{}:{}", "topic", spelled_slug(16))),
+        EntityId(format!("{}:{}", "topic", spelled_slug(17))),
+    );
+    numbered_collection(&layer, &folded_collection, &[]).await;
+    add_things(&layer, &[&surviving_collection]).await;
+    numbers_its_members(&layer, &surviving_collection).await;
+    layer
+        .merge(
+            &folded_collection,
+            &surviving_collection,
+            Some("filed twice"),
+            jiff::civil::date(2026, 9, 3),
+            &EntityId("bot:sigma".into()),
+            None,
+        )
+        .await
+        .expect("merged");
+    numbered_under(&layer, &surviving_collection, &[(&folded_member, "1")]).await;
+
+    // The texts: every kind of name, typed and as a stored mark.
+    let whole = render_roster(&*provisioned).await.expect("the roster");
+    let badge_of = |id: &EntityId| {
+        whole
+            .iter()
+            .find(|entity| entity.id == *id)
+            .and_then(|entity| entity.badge.clone())
+            .unwrap_or_else(|| panic!("{id:?} wears a badge"))
+    };
+    // Each text, and whether the names read answers every name it holds. A name that
+    // is no thing is a miss, and a write of it takes the whole roster for the offers a
+    // refusal carries; every other text is answered by the scoped read alone.
+    let mut texts: Vec<(String, bool)> = Vec::new();
+    for (handle, answered) in [
+        (new_name.0.clone(), true),
+        (renamed.0.clone(), true),
+        (merged_a.0.clone(), true),
+        (merged_b.0.clone(), true),
+        (merged_c.0.clone(), true),
+        (archived.0.clone(), true),
+        (plain.0.clone(), true),
+        (format!("{}/2", collection.0), true),
+        (format!("{}/9", collection.0), false),
+        // A slash and digits that are no number: the mention ends at the slash, and
+        // the collection it ends at is what the text names.
+        (format!("{}/01", collection.0), false),
+        (format!("{}/0", collection.0), false),
+        (format!("{}/99999999999999999999999", collection.0), false),
+        (format!("{}/01", plain.0), false),
+        (format!("{}/1/3", collection.0), true),
+        (format!("{}/1/4", collection.0), false),
+        (format!("{}/1", before.0), true),
+        (format!("{}/9", before.0), false),
+        (format!("{}/1", after.0), true),
+        ("view:loops".to_string(), true),
+        (format!("{}:{}", "person", spelled_slug(99)), false),
+    ] {
+        texts.push((format!("saw @{handle} again"), answered));
+    }
+    for id in [
+        &new_name, &merged_a, &merged_b, &merged_c, &archived, &plain,
+    ] {
+        texts.push((format!("kept @#{} here", badge_of(id)), true));
+    }
+    texts.push(("a mark nothing wears @#zzzzzz here".to_string(), true));
+    texts.push((
+        format!("both @{} and @#{}", plain.0, badge_of(&merged_a)),
+        true,
+    ));
+
+    for (text, answered) in &texts {
+        let names = provisioned
+            .names(&jojobot_domain::memory::mention::wanted_by(
+                &[text.as_str()],
+            ))
+            .await
+            .expect("names")
+            .expect("the stack answers a names read");
+        assert_eq!(
+            names.missed.is_empty(),
+            *answered,
+            "the names read answers every name of {text:?}: {:?}",
+            names.missed
+        );
+        let scoped = known_among(&*provisioned, &[text.as_str()])
+            .await
+            .expect("names");
+        // A render is held to what a store with no names read serves: the listing and
+        // the markers of the collections that number, and no synthetic member.
+        assert_eq!(
+            rendered(text, &scoped),
+            rendered(text, &whole),
+            "a render of {text:?}"
+        );
+        let scoped = roster_for(&*provisioned, &[text.as_str()])
+            .await
+            .expect("a scoped roster");
+        let reference = roster_for_whole(&*provisioned, &[text.as_str()])
+            .await
+            .expect("the whole roster");
+        assert_eq!(
+            resolved(text, &scoped.known),
+            resolved(text, &reference.known),
+            "a write of {text:?}"
+        );
+    }
+    for address in [
+        format!("{folded_collection}/1"),
+        format!("{folded_collection}/9"),
+        format!("{surviving_collection}/1"),
+    ] {
+        let text = format!("saw @{address} again");
+        let scoped = known_among(&*provisioned, &[&text]).await.unwrap();
+        assert_eq!(rendered(&text, &scoped), rendered(&text, &whole), "{text}");
+        let scoped = roster_for(&*provisioned, &[&text]).await.unwrap();
+        let reference = roster_for_whole(&*provisioned, &[&text]).await.unwrap();
+        assert_eq!(
+            resolved(&text, &scoped.known),
+            resolved(&text, &reference.known)
+        );
+    }
+    for (address, member) in [
+        (format!("{collection}/2"), &second),
+        (format!("{collection}/1/3"), &inner),
+        (format!("{before}/1"), &kept),
+        (format!("{after}/1"), &kept),
+    ] {
+        let text = format!("@{address}");
+        let expression = format!("ruled_by = {address}");
+        let scoped = roster_for(&*provisioned, &[&text]).await.unwrap();
+        let reference = roster_for_whole(&*provisioned, &[&text]).await.unwrap();
+        let named =
+            jojobot_domain::memory::mention::roster::members_named(&expression, &scoped.known);
+        assert_eq!(named, format!("ruled_by = {member}"));
+        assert_eq!(
+            named,
+            jojobot_domain::memory::mention::roster::members_named(&expression, &reference.known)
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_names_read_under_an_archived_collection_renders_as_the_whole_roster() {
+    use jojobot_domain::memory::mention::{known_among, render_roster, rendered};
+
+    let (layer, _, provisioned) = the_mention_stack().await;
+    let collection = EntityId(format!("topic:{}", spelled_slug(18)));
+    numbered_collection(&layer, &collection, &[]).await;
+    layer
+        .archive_entity(&collection, "done", None)
+        .await
+        .unwrap();
+    let text = format!("@{collection}/99");
+    let whole = render_roster(&*provisioned).await.unwrap();
+    let scoped = known_among(&*provisioned, &[&text]).await.unwrap();
+    assert_eq!(rendered(&text, &whole), text);
+    assert_eq!(rendered(&text, &scoped), rendered(&text, &whole));
+}
+
+#[tokio::test]
+async fn a_mark_followed_through_a_long_chain_of_merges_reaches_the_survivor() {
+    use jojobot_domain::memory::mention::{known_among, render_roster, rendered};
+
+    let (layer, _, provisioned) = the_mention_stack().await;
+    let chain: Vec<EntityId> = (1..=70)
+        .map(|n| EntityId(format!("{}:{}", "person", spelled_slug(n))))
+        .collect();
+    add_things(&layer, &chain.iter().collect::<Vec<_>>()).await;
+    for pair in chain.windows(2) {
+        layer
+            .merge(
+                &pair[0],
+                &pair[1],
+                Some("filed twice"),
+                jiff::civil::date(2026, 9, 3),
+                &EntityId("bot:sigma".into()),
+                None,
+            )
+            .await
+            .expect("merged");
+    }
+    let whole = render_roster(&*provisioned).await.expect("the roster");
+    let badge = whole
+        .iter()
+        .find(|entity| entity.id == chain[0])
+        .and_then(|entity| entity.badge.clone())
+        .expect("the first of the chain wears a badge");
+    let text = format!("kept @#{badge} here");
+    let scoped = known_among(&*provisioned, &[text.as_str()])
+        .await
+        .expect("names");
+    assert_eq!(rendered(&text, &scoped), rendered(&text, &whole));
+}
+
+#[tokio::test]
+async fn a_names_read_of_a_supplied_record_lists_nothing() {
+    use jojobot_domain::memory::Wanted;
+
+    let harness = LogHarness::boot(&shipped(), &[]).await;
+    let (stack, counted) = counted_log(&harness);
+    let mut wanted = Wanted::default();
+    wanted.handles.insert(loops());
+    counted.reset();
+    let names = stack
+        .names(&wanted)
+        .await
+        .expect("names")
+        .expect("the stack answers a names read");
+    assert_eq!(named(&names.known, &loops()), ["The shipped board"]);
+    assert!(names.missed.is_empty(), "{:?}", names.missed);
+    let seen = counted.seen();
+    assert_eq!(seen.get("list_entities"), None, "{seen:?}");
+
+    stack
+        .update_entity(
+            &loops(),
+            EntityPatch {
+                name: Some("The operator's board".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("the operator names the record")
+        .written()
+        .expect("not blocked");
+    counted.reset();
+    let names = stack
+        .names(&wanted)
+        .await
+        .expect("names")
+        .expect("the stack answers a names read");
+    assert_eq!(named(&names.known, &loops()), ["The operator's board"]);
+    let seen = counted.seen();
+    assert_eq!(seen.get("list_entities"), None, "{seen:?}");
+
+    // A row the store holds at the handle is the answer, and the shipped record is not.
+    let historical = LogHarness::boot(&Provisions::default(), &[]).await;
+    historical.writes.add_entity(NewEntity::new(loops(), "My rounds", "user-named"))
+        .await
+        .expect("the row is stored before the build supplies the handle")
+        .written()
+        .expect("not blocked");
+    let supplied = LogHarness::boot_over(historical.log().clone(), &shipped(), &[]).await;
+    let (stack, counted) = counted_log(&supplied);
+    counted.reset();
+    let names = stack
+        .names(&wanted)
+        .await
+        .expect("names")
+        .expect("the stack answers a names read");
+    assert_eq!(named(&names.known, &loops()), ["My rounds"]);
+    let seen = counted.seen();
+    assert_eq!(seen.get("list_entities"), None, "{seen:?}");
+
+    // **A row renamed away leaves the handle to the build.** The handle is a retired
+    // address of the renamed row, so the fold answers it with that row and reports no
+    // miss; the record the build supplies there is still what the listing serves.
+    let renamed = EntityId("view:alpha".into());
+    stack
+        .rename_entity(
+            &loops(),
+            &renamed,
+            None,
+            jiff::civil::date(2026, 9, 3),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .expect("renamed");
+    counted.reset();
+    let names = stack
+        .names(&wanted)
+        .await
+        .expect("names")
+        .expect("the stack answers a names read");
+    assert_eq!(named(&names.known, &renamed), ["My rounds"]);
+    assert_eq!(named(&names.known, &loops()), ["The shipped board"]);
+    let seen = counted.seen();
+    assert_eq!(seen.get("list_entities"), None, "{seen:?}");
+}
+
+#[tokio::test]
+async fn a_handle_outside_code_only_when_content_and_details_are_read_together_is_named() {
+    use jojobot_domain::memory::FactPatch;
+    use jojobot_domain::memory::text_edit::{TextEdit, TextField};
+
+    let world = World::new().await;
+    let fence = "`".repeat(3);
+    let opening = format!("{fence}text");
+    // The details that close the fence the content opened, then hold the handle.
+    let closing = |handle: &str| format!("{fence}\n@{handle}\n{fence}\n{fence}\n{fence}");
+    let named = world.named.0.clone();
+
+    let written = world
+        .capture(&opening, Some(closing(&named)), "a capture of the pair")
+        .await;
+    let served = world.layer.recall(&world.about).await.expect("recalled");
+    assert_eq!(served.len(), 1);
+    assert_eq!(served[0].content, opening);
+    assert_eq!(
+        served[0].details, written.details,
+        "a recall serves the write"
+    );
+    assert!(
+        served[0]
+            .details
+            .as_deref()
+            .is_some_and(|details| details.contains(&format!("@{named}"))),
+        "{:?}",
+        served[0].details
+    );
+
+    let plain = world
+        .capture(&opening, Some("nothing here".into()), "a plain capture")
+        .await;
+    let patch = FactPatch {
+        details: Some(closing(&named)),
+        ..Default::default()
+    };
+    world
+        .edit(&plain, patch, "an edit of the details alone")
+        .await;
+
+    let plain = world
+        .capture(&opening, Some("nothing here".into()), "a plain capture")
+        .await;
+    let patch = FactPatch {
+        text_edit: Some(TextEdit {
+            field: TextField::Details,
+            find: "nothing here".into(),
+            replace: closing(&named),
+        }),
+        ..Default::default()
+    };
+    world.edit(&plain, patch, "a find and replace").await;
+
+    // The pair exposes `/2` outside code and the details alone expose a `/01`, which names
+    // nothing and sends the write to the whole roster.
+    let c = &world.collection.0;
+    let numbered = format!("{fence}\n@{c}/2\n{fence}\n@{c}/01\n{fence}\n{fence}");
+    world
+        .capture(
+            &opening,
+            Some(numbered),
+            "the held member, through the fallback",
+        )
+        .await;
+}
+
+struct World {
+    layer: LogMemory,
+    about: EntityId,
+    named: EntityId,
+    collection: EntityId,
+}
+
+impl World {
+    async fn new() -> World {
+        let (layer, _, _) = the_mention_stack().await;
+        let (about, named, collection, member) = (
+            spelled_thing(1),
+            spelled_thing(2),
+            spelled_thing(3),
+            spelled_thing(4),
+        );
+        add_things(&layer, &[&about, &named]).await;
+        numbered_collection(&layer, &collection, &[(&member, "2")]).await;
+        World {
+            layer,
+            about,
+            named,
+            collection,
+        }
+    }
+
+    /// A claim about the thing; `what` names the write when it is refused.
+    async fn capture(
+        &self,
+        content: &str,
+        details: Option<String>,
+        what: &str,
+    ) -> jojobot_domain::memory::Fact {
+            let mut fact = jojobot_domain::memory::NewFact::about(
+            self.about.clone(),
+            content,
+            jiff::civil::date(2026, 9, 2),
+        );
+        fact.session = Some("fold-image".into());
+        fact.details = details;
+        let captured = self.layer.capture(fact).await.expect("captured");
+        captured.written().unwrap_or_else(|| panic!("{what}"))
+    }
+
+    async fn edit(
+        &self,
+        fact: &jojobot_domain::memory::Fact,
+        patch: jojobot_domain::memory::FactPatch,
+        what: &str,
+    ) -> jojobot_domain::memory::Fact {
+        let edited = self
+            .layer
+            .update_fact(&fact.address(), patch, &EntityId("bot:sigma".into()))
+            .await
+            .expect("edited");
+        edited.written().unwrap_or_else(|| panic!("{what}"))
+    }
+}
+
+struct SharedCounted(Arc<crate::counted::Counted>);
+
+#[jojobot_domain::forward(jojobot_domain::forward_memory, via = 0)]
+impl Memory for SharedCounted {}
+
+fn counted_log(harness: &LogHarness) -> (SharedCounted, Arc<crate::counted::Counted>) {
+    let counted = Arc::new(crate::counted::Counted::new(Arc::new(LogMemory::of(harness))));
+    (SharedCounted(counted.clone()), counted)
+}
