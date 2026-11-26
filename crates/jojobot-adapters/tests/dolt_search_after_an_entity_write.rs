@@ -17,7 +17,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
-use jojobot_adapters::fold::Folded;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::testing::{free_port, migrated_database};
 use jojobot_domain::memory::mention::Mentioning;
@@ -112,9 +111,12 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     // **The fold serves the supplied half from the claims State**, as the server
     // wires it. **Mentions resolve above it and below the index**: the layer over
     // the fold renders a mention as a handle, and the index scans what a reader sees.
-    let folded = Arc::new(Folded::new(Arc::new(
-        DoltMemory::open(pool.clone()).journaled().knowing(supplied),
-    )));
+    let folded = jojobot_adapters::testing::TestStore::over(
+        &pool,
+        Arc::new(DoltMemory::open(pool.clone()).journaled().knowing(supplied)),
+    )
+    .await
+    .folded;
     let indexed = Arc::new(
         IndexedMemory::with_writer(Arc::new(Mentioning::new(folded.clone())), folded.writer())
             .expect("the search index opens"),
