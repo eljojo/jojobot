@@ -8,15 +8,17 @@
 
 use jiff::Timestamp;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
+use jojobot_adapters::testing::log_harness::LogHarness;
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 use jojobot_mcp::orientation::instance_zone::unzoned_frame;
 
 /// An instance whose record states `zone`, or states none.
-async fn instance(zone: Option<&str>) -> InMemoryMemory {
-    let memory = InMemoryMemory::booted();
+async fn instance(zone: Option<&str>) -> LogHarness {
+    let shipped = jojobot_domain::memory::kinds::shipped_declarations();
+    let memory = LogHarness::boot(&Default::default(), &shipped).await;
     let record = EntityId("topic:instance".to_string());
     memory
+        .writes
         .add_entity(NewEntity::new(
             record.clone(),
             "Our instance",
@@ -36,7 +38,7 @@ async fn instance(zone: Option<&str>) -> InMemoryMemory {
             .into_iter()
             .collect();
         stated.sets = ["timezone".to_string()].into_iter().collect();
-        memory.capture(stated).await.expect("the zone is written");
+        memory.writes.capture(stated).await.expect("the zone is written");
     }
     memory
 }
@@ -44,7 +46,7 @@ async fn instance(zone: Option<&str>) -> InMemoryMemory {
 /// The day the page would give a run at `moment`, on an instance in `zone`.
 async fn dated(zone: Option<&str>, moment: &str) -> String {
     let memory = instance(zone).await;
-    let frame = unzoned_frame(&jojobot_domain::memory::testing::reads_of(&memory)).await;
+    let frame = unzoned_frame(&memory.reads).await;
     Clock::default()
         .day_of(moment.parse::<Timestamp>().expect("a moment"), &frame)
         .to_string()

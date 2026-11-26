@@ -15,7 +15,7 @@ use jojobot_domain::clock::Clock;
 use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{Edge, EdgeShape, EntityId, Memory, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact, Provenance};
 use jojobot_domain::session::{NewEntry, NewSession, Sessions, Sid};
 use tokio_util::sync::CancellationToken;
 
@@ -2643,27 +2643,6 @@ trait Sink {
         jojobot_domain::memory::Guarded<jojobot_domain::memory::Fact>,
         jojobot_domain::memory::MemoryError,
     >;
-}
-
-impl Sink for dyn Memory {
-    async fn add_entity(
-        &self,
-        new: NewEntity,
-    ) -> Result<
-        jojobot_domain::memory::Guarded<jojobot_domain::memory::Entity>,
-        jojobot_domain::memory::MemoryError,
-    > {
-        Memory::add_entity(self, new).await
-    }
-    async fn capture(
-        &self,
-        fact: NewFact,
-    ) -> Result<
-        jojobot_domain::memory::Guarded<jojobot_domain::memory::Fact>,
-        jojobot_domain::memory::MemoryError,
-    > {
-        Memory::capture(self, fact).await
-    }
 }
 
 impl Sink for jojobot_domain::log::claims::Writes {
