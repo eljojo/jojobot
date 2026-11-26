@@ -329,7 +329,9 @@ async fn a_comparison_needs_the_declaration_of_the_kind_named_and_every_mistake_
     // **A declaration named for a kind belongs to that kind, and a caller cannot make one**:
     // the kinds with a type of their own ship with the software, and a shipped type is closed
     // to callers. A caller's vocabulary is a type under a name that is no kind, as the next
-    // beat declares.
+    // beat declares. What a kind's own type licenses, and the count of what a kind without a
+    // licence left out, is held by `a_call_naming_no_kind_counts_what_a_kind_without_a_licence_left_out`
+    // in jojobot-mcp's recall tests, over a world declared as the build declares it.
 
     // A type under a name that is no kind is vocabulary: it licenses any thing
     // carrying its key, with the kind named or not.

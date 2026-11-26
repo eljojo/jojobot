@@ -882,6 +882,29 @@ pub(crate) fn handler_bare() -> Jojobot {
     )
 }
 
+/// **A handler over a world that declares `shipped` and nothing else.** A type named for a
+/// kind licenses that kind alone, and no caller can declare one, so a case about what a
+/// kind's type licenses declares it here, as the build does.
+pub(crate) fn handler_declaring(
+    shipped: &[jojobot_domain::memory::types::DeclaredType],
+) -> Jojobot {
+    let served = served_declaring(
+        &jojobot_domain::memory::owned::Provisions::default(),
+        shipped,
+    );
+    Jojobot::new(
+        crate::MemoryPorts {
+            reads: served.reads,
+            writes: served.writes,
+        },
+        Arc::new(SpySearch::default()),
+        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        Arc::new(InMemorySessions::new()),
+        Arc::new(InMemoryTeachings::new()),
+        seeded_registry(),
+    )
+}
+
 /// **A handler over a store the case holds**, so a case can stage a state the
 /// verbs refuse to write — see `InMemoryMemory::fields_past_the_guard`.
 pub(crate) fn handler_over(memory: Arc<InMemoryMemory>) -> Jojobot {

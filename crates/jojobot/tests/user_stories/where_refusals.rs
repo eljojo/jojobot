@@ -341,7 +341,9 @@ async fn an_order_on_a_key_nothing_holds_is_refused_not_tied() {
 /// What the walk drops for want of a licence, and the declaration that would keep it,
 /// needs a type named for a kind that licenses one kind and not another; the kinds with a
 /// type of their own ship with the software and a caller cannot declare one, so a caller's
-/// vocabulary licenses every kind and that beat has no caller to reach it.
+/// vocabulary licenses every kind and that beat has no caller to reach it. It is held by
+/// `a_walks_keeping_counts_what_a_kind_without_a_licence_dropped` in jojobot-mcp's recall
+/// tests, over a world declared as the build declares it.
 #[tokio::test]
 async fn a_walks_keeping_is_checked_for_its_keys() {
     let story = Story::begin("bot:otto").await;
