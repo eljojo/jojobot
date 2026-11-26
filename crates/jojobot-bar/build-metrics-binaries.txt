@@ -100,7 +100,6 @@ test-fair_lock
 test-fixture_roster
 test-fold_agreement_dolt
 test-fold_image_dolt
-test-fold_merge_patch_dolt
 test-fold_rails_image_dolt
 test-fold_read_statements
 test-formatting
