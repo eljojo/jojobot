@@ -17,9 +17,7 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 struct Store {
-    folded: Arc<Folded>,
     writes: jojobot_domain::log::claims::Writes,
-    reads: jojobot_domain::log::claims::Reads,
 }
 
 impl Store {
@@ -33,13 +31,7 @@ impl Store {
         Store {
             writes: jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
                 .serialised_by(writer.serial()),
-            reads: folded.reads(),
-            folded,
         }
-    }
-
-    fn writer(&self) -> jojobot_adapters::writer::Writer {
-        self.folded.writer()
     }
 }
 
