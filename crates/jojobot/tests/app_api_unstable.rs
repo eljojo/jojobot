@@ -59,7 +59,8 @@ fn watcher() -> (AppPrincipal, String) {
 
 struct Served {
     addr: SocketAddr,
-    memory: Arc<dyn Memory>,
+    memory: jojobot_domain::log::claims::Reads,
+    writes: jojobot_domain::log::claims::Writes,
     mailboxes: Arc<dyn jojobot_domain::mailbox::Mailboxes>,
     sessions: Arc<jojobot_domain::session::testing::InMemorySessions>,
     _stop: CancellationToken,
@@ -106,7 +107,7 @@ async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
         ("thread:gamma", "Gamma"),
         ("person:homer", "Homer"),
     ] {
-        memory
+        state.writes
             .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
             .await
             .expect("add")
@@ -116,13 +117,13 @@ async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
     // **The operator is the person the instance's record names**, the one box an
     // app may post to.
     let instance = EntityId("topic:instance".into());
-    if memory
+    if state.reads
         .recall(&instance)
         .await
         .map(|f| f.is_empty())
         .unwrap_or(true)
     {
-        memory
+        state.writes
             .add_entity(NewEntity::new(instance.clone(), "This instance", "fixture"))
             .await
             .expect("add")
@@ -139,8 +140,10 @@ async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
         .fields
         .insert("operator".to_string(), "person:homer".to_string());
     naming.sets.insert("operator".to_string());
-    memory.capture(naming).await.expect("the operator is named");
+    state.writes.capture(naming).await.expect("the operator is named");
     let ct = CancellationToken::new();
+    let reads = state.reads.clone();
+    let writes = state.writes.clone();
     let app = build_app_operating(state, ct.child_token(), registry);
     let shutdown = ct.clone();
     tokio::spawn(async move {
@@ -151,7 +154,8 @@ async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
     });
     Served {
         addr,
-        memory,
+        memory: reads,
+        writes,
         mailboxes,
         sessions,
         _stop: ct,
@@ -486,7 +490,7 @@ fn reader() -> (AppPrincipal, String) {
 /// A work item with a status the reader can ask for.
 async fn work_with_status(served: &Served, handle: &str, name: &str, status: &str) {
     served
-        .memory
+        .writes
         .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
         .await
         .expect("add")
@@ -499,7 +503,7 @@ async fn work_with_status(served: &Served, handle: &str, name: &str, status: &st
     );
     fact.fields.insert("status".to_string(), status.to_string());
     fact.sets.insert("status".to_string());
-    served.memory.capture(fact).await.expect("status lands");
+    served.writes.capture(fact).await.expect("status lands");
 }
 
 #[tokio::test]
@@ -631,7 +635,7 @@ async fn set_key(served: &Served, handle: &str, key: &str, value: &str) {
     );
     fact.fields.insert(key.to_string(), value.to_string());
     fact.sets.insert(key.to_string());
-    served.memory.capture(fact).await.expect("the key lands");
+    served.writes.capture(fact).await.expect("the key lands");
 }
 
 /// **An app asks the ready view on work and gets the queued card that waits on
@@ -872,7 +876,7 @@ async fn unstable_a_capture_is_judged_by_the_kind_the_store_holds_and_not_the_sp
     assert_eq!(status, 200, "{landed}");
 
     served
-        .memory
+        .writes
         .rename_entity(
             &EntityId("role:alpha".into()),
             &EntityId("thread:alpha".into()),
@@ -1026,7 +1030,7 @@ async fn unstable_a_callers_mistake_is_unprocessable_and_names_the_mistake() {
 /// refusal must not give away.
 async fn an_unreadable_person(served: &Served) {
     served
-        .memory
+        .writes
         .add_entity(NewEntity::new(
             EntityId("person:lambda".into()),
             "Lambda",
