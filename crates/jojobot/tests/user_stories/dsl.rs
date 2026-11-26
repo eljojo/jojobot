@@ -12,8 +12,6 @@ use std::sync::Arc;
 
 use jojobot::AppState;
 use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::request::testing::InMemoryRequests;
 use jojobot_domain::session::testing::InMemorySessions;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientInfo, Implementation};
@@ -56,15 +54,8 @@ pub struct Story {
     /// as a restart would.
     mail_image: Arc<jojobot_adapters::fold::mail::FoldedMailboxes>,
     runs_image: Arc<jojobot_adapters::fold::sessions::FoldedSessions>,
-    /// TEMPORARY(9.3.5) `q-935-memory-whole`: the fold of a story that still serves the
-    /// in-memory fake. A story over the log holds none; the fake arm goes with the
-    /// constructors that seed it.
-    pub(super) memory_fold: Option<Arc<jojobot_adapters::fold::Folded>>,
     /// **The commit faults a story arms** on the writes the server serves over the log.
     faults: Arc<commit_faults::CommitFaults>,
-    /// **The ledger the mail and the run stores spend request ids into**, whose commits a story
-    /// fails for the parts those stores write (a box, a delivery, a focus).
-    ledger: Arc<InMemoryRequests>,
     log_ledger: Option<Arc<jojobot_adapters::testing::log_harness::SeamRequests>>,
     /// **The log stack the server serves from**, for what a story stages past the verbs.
     stack: Option<Arc<crate::support::log_stack::LogStack>>,
@@ -94,9 +85,6 @@ pub(crate) enum World {
     /// are one [`LogStack`](crate::support::log_stack::LogStack) over this log, and a restart
     /// boots a second stack over the same log.
     Log(jojobot_domain::log::testing::InMemoryLog),
-    /// TEMPORARY(9.3.5) `q-935-memory-whole`: the in-memory fake behind the decorators, for
-    /// the constructors that seed or fail it past the surface. It goes with them.
-    Fake(Arc<dyn jojobot_domain::memory::Memory>),
 }
 
 impl World {
@@ -168,32 +156,6 @@ impl DocumentGate {
     }
 }
 
-/// **The ledger each wired store spends into**, found again by the store when a
-/// restart serves over it. Held by a weak reference, so a store that is gone
-/// takes its entry with it, and an address a later store reuses is never matched
-/// to an earlier one's ledger.
-static LEDGERS: std::sync::Mutex<Vec<WiredLedger>> = std::sync::Mutex::new(Vec::new());
-
-/// A wired store, held weakly, and the ledger it spends into.
-type WiredLedger = (
-    std::sync::Weak<dyn jojobot_domain::memory::Memory>,
-    Arc<InMemoryRequests>,
-);
-
-/// The ledger `store` spends into. A store that was not wired here (a
-/// stand-in that can go away, say) spends into none, and its server gets an
-/// empty ledger of its own.
-fn ledger_of(store: &Arc<dyn jojobot_domain::memory::Memory>) -> Arc<InMemoryRequests> {
-    let mut table = LEDGERS.lock().expect("the ledger table is poisoned");
-    table.retain(|(held, _)| held.strong_count() > 0);
-    let wanted = Arc::downgrade(store);
-    table
-        .iter()
-        .find(|(held, _)| held.ptr_eq(&wanted))
-        .map(|(_, ledger)| ledger.clone())
-        .unwrap_or_else(InMemoryRequests::new)
-}
-
 /// **When a served jojobot thinks it is, and how long a run must be quiet
 /// before its name can pick it up.** `None` is the lease an instance really
 /// runs with.
@@ -242,20 +204,6 @@ impl Story {
     /// it stands for, and would report the fixture's limits as the software's.
     pub async fn begin(bot: &str) -> Self {
         Self::serve_over_runs(bot, World::fresh(), Arc::new(InMemorySessions::new())).await
-    }
-
-    /// **[`begin`](Story::begin) over the in-memory fake**, for the story whose subject is
-    /// the fake's own request ledger: a verb of the mail or the runs spends its id into the
-    /// ledger the fake mail store holds, which the log's ledger does not see.
-    ///
-    /// TEMPORARY(9.3.5) `q-935-memory-whole`: it goes with the mail and run stores moving
-    /// behind the log, and with the fake arm of [`World`].
-    pub async fn begin_over_the_fake(bot: &str) -> Self {
-        // **The store reads which bot a run belongs to from the runs this server
-        // keeps**, as the real store reads it from its session table.
-        let runs = Arc::new(InMemorySessions::new());
-        let memory = Self::wired(InMemoryMemory::seeded().with_run_bots(runs.clone()));
-        Self::serve_over_runs(bot, World::Fake(memory), runs).await
     }
 
     /// **Serve a fresh jojobot over a list of skills other than the shipped one**,
@@ -439,27 +387,6 @@ impl Story {
         .await
     }
 
-    /// The store, told what this build supplies — everything short of
-    /// `jojobot::wiring::assemble_memory`'s own `Folded` and `Mentioning`
-    /// wraps, which `spawn` calls, exactly as `main.rs` does, so the
-    /// two cannot drift.
-    fn wired(store: InMemoryMemory) -> Arc<dyn jojobot_domain::memory::Memory> {
-        // **The store is told what the build supplies**, and serves it from
-        // its claims State as the binary's fold does.
-        let supplied = jojobot_mcp::provisions();
-        // **The store spends request ids into a ledger of its own**, as the real
-        // store does in its own table, and the server reads the same ledger. A
-        // restart serves over the same store, so it finds the same ledger.
-        let ledger = InMemoryRequests::new();
-        let memory: Arc<dyn jojobot_domain::memory::Memory> =
-            Arc::new(store.with_requests(ledger.clone()).knowing(supplied));
-        LEDGERS
-            .lock()
-            .expect("the ledger table is poisoned")
-            .push((Arc::downgrade(&memory), ledger));
-        memory
-    }
-
     /// **Serve a jojobot on an instance an older build left behind** — a store
     /// already holding a kind the software shipped once and this build does
     /// not.
@@ -635,14 +562,6 @@ impl Story {
         story
     }
 
-    /// **The ledger of request ids this story's stores spend into.**
-    pub fn requests(&self) -> Arc<InMemoryRequests> {
-        match &self.world {
-            World::Fake(store) => ledger_of(store),
-            World::Log(_) => self.ledger.clone(),
-        }
-    }
-
     pub fn log_requests(&self) -> Arc<jojobot_adapters::testing::log_harness::SeamRequests> {
         self.log_ledger
             .clone()
@@ -653,48 +572,24 @@ impl Story {
     /// nothing**, as a store that stops between two parts of one write. The part
     /// before it stands.
     pub fn fails_the_next_commit_of(&self, part: &str) {
-        match &self.world {
-            World::Log(_) => {
-                self.faults.fail_the_next_commit_of(part);
-                self.ledger.fail_the_next_commit_of(part);
-            }
-            World::Fake(_) => self.requests().fail_the_next_commit_of(part),
-        }
+        self.faults.fail_the_next_commit_of(part);
     }
 
     /// A failed whole-call commit leaves every row in its transaction unchanged.
     pub fn fails_the_next_whole_commit(&self) {
-        match &self.world {
-            World::Log(_) => {
-                self.faults.fail_the_next_whole_commit();
-                self.ledger.fail_the_next_whole_commit();
-            }
-            World::Fake(_) => self.requests().fail_the_next_whole_commit(),
-        }
+        self.faults.fail_the_next_whole_commit();
     }
 
     /// A constraint refuses the whole-call commit on every attempt.
     pub fn refuses_whole_commits(&self, words: &str) {
-        match &self.world {
-            World::Log(_) => {
-                self.faults.refuse_whole_commits(words);
-                self.ledger.refuse_whole_commits(words);
-            }
-            World::Fake(_) => self.requests().refuse_whole_commits(words),
-        }
+        self.faults.refuse_whole_commits(words);
     }
 
     /// **Every commit of the part called `part` is refused by a rule**, with
     /// `words`, and stores nothing: a store that answers and says no, as against
     /// one that is down. The same call sent again is refused the same way.
     pub fn refuses_every_commit_of(&self, part: &str, words: &str) {
-        match &self.world {
-            World::Log(_) => {
-                self.faults.refuse_every_commit_of(part, words);
-                self.ledger.refuse_every_commit_of(part, words);
-            }
-            World::Fake(_) => self.requests().refuse_every_commit_of(part, words),
-        }
+        self.faults.refuse_every_commit_of(part, words);
     }
 
     /// **The sessions store under this story's server**, for the one thing a
@@ -935,40 +830,10 @@ impl Story {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let world_for_restart = world.clone();
-        let requests = match &world {
-            World::Fake(store) => Some(ledger_of(store)),
-            World::Log(_) => None,
-        };
-        if let Some(requests) = &requests {
-            mail_store.attach_requests(requests.clone());
-            runs.attach_requests(requests.clone());
-        }
-        let mail_ledger = requests.clone().unwrap_or_else(InMemoryRequests::new);
-        // **What the story's memory is**: the log's stack, opened and not yet started, or
-        // the fake wrapped by the assembly `main.rs` used to call. **The kinds are declared
-        // on the bare fake before the image is filled, as `open_provisioned` does for the
-        // binary**; declared after the fill, each declaration changed the store under a
-        // filled image and cost a second fill on every started or restarted Story.
-        let (indexed, names, folded, opened) = match world {
-            World::Fake(store) => {
-                let _ = jojobot_mcp::seed::ensure_kinds(&store).await;
-                let (folded, indexed) = jojobot::wiring::assemble_memory(store)
-                    .await
-                    .expect("index opens");
-                jojobot::wiring::fill_memory(&folded, &indexed).await;
-                let names = folded.reads();
-                (indexed, names, Some(folded), None)
-            }
-            World::Log(log) => {
-                let opened = crate::support::log_stack::LogStack::open(clock, Some(log)).await;
-                (
-                    opened.indexed.clone(),
-                    opened.harness.reads.clone(),
-                    None,
-                    Some(opened),
-                )
-            }
-        };
+        let World::Log(log) = world;
+        let opened = crate::support::log_stack::LogStack::open(clock, Some(log)).await;
+        let indexed = opened.indexed.clone();
+        let names = opened.harness.reads.clone();
         let index = indexed.index();
         let memory_index = indexed.clone();
         let wired = jojobot::wiring::assemble_ports(
@@ -997,37 +862,15 @@ impl Story {
         // store that already holds runs from an earlier spawn, so the registry
         // must be filled as a real restart fills it. Run before anything serves,
         // as the binary does.
-        let stack = match opened {
-            Some(opened) => Some(
-                opened
-                    .start(clock, &sessions_mentioned, &boxes_for_seed)
-                    .await,
-            ),
-            None => None,
-        };
-        let (seed_writes, seed_reads) = match &stack {
-            Some(stack) => (stack.harness.writes.clone(), stack.harness.reads.clone()),
-            None => {
-                let seed_memory: Arc<dyn jojobot_domain::memory::Memory> = indexed.memory();
-                (
-                    jojobot_domain::log::claims::Writes::over(seed_memory.clone()),
-                    jojobot_domain::memory::testing::reads_of(seed_memory.as_ref()),
-                )
-            }
-        };
-        let registry = match &stack {
-            Some(stack) => stack.registry.clone(),
-            None => {
-                jojobot::wiring::run_startup_passes(
-                    &sessions_mentioned,
-                    &seed_writes,
-                    &seed_reads,
-                    &boxes_for_seed,
-                    &clock,
-                )
-                .await
-            }
-        };
+        let stack = Some(
+            opened
+                .start(clock, &sessions_mentioned, &boxes_for_seed)
+                .await,
+        );
+        let served_stack = stack.as_ref().expect("the story serves the log");
+        let seed_writes = served_stack.harness.writes.clone();
+        let seed_reads = served_stack.harness.reads.clone();
+        let registry = served_stack.registry.clone();
         // **The binary sends the release notes after its listener is open, in a
         // task of its own.** A story is deterministic, so it sends them here and
         // waits, which leaves every box as a started binary leaves it a moment
@@ -1055,11 +898,7 @@ impl Story {
             idp.validator_for(UI_CLIENT, &[READER]),
             reqwest::Client::new(),
         );
-        let writer = match (&stack, &folded) {
-            (Some(stack), _) => stack.harness.writer(),
-            (None, Some(folded)) => folded.writer(),
-            (None, None) => unreachable!("a story serves the log or the fake"),
-        };
+        let writer = served_stack.harness.writer();
         let runner = push.map(|(notifier, policy)| {
             Arc::new(jojobot::push::Runner::start(
                 mail_store.outbox(),
@@ -1081,33 +920,27 @@ impl Story {
             mail_store.attach_requests(requests.clone());
             runs.attach_requests(requests.clone());
         }
-        let (reads, writes, search, ledger): (_, _, _, Arc<dyn jojobot_domain::request::Requests>) =
-            match &stack {
-                Some(stack) => (
-                    stack.harness.reads.clone(),
-                    {
-                        let writes = stack
-                            .harness
-                            .writes_over(faults.over(stack.harness.port()), clock);
-                        let writes = match hand {
-                            Some(hand) => writes.on_a_clock_that_moves(hand),
-                            None => writes,
-                        };
-                        match after {
-                            Some(after) => writes.with_after_append(after),
-                            None => writes,
-                        }
-                    },
-                    search,
-                    log_requests.clone().expect("the log stack has its ledger"),
-                ),
-                None => (
-                    seed_reads.clone(),
-                    seed_writes.clone(),
-                    search,
-                    requests.expect("the fake has its ledger"),
-                ),
-            };
+        let (reads, writes, search, ledger): (_, _, _, Arc<dyn jojobot_domain::request::Requests>) = {
+            let stack = served_stack;
+            (
+                stack.harness.reads.clone(),
+                {
+                    let writes = stack
+                        .harness
+                        .writes_over(faults.over(stack.harness.port()), clock);
+                    let writes = match hand {
+                        Some(hand) => writes.on_a_clock_that_moves(hand),
+                        None => writes,
+                    };
+                    match after {
+                        Some(after) => writes.with_after_append(after),
+                        None => writes,
+                    }
+                },
+                search,
+                log_requests.clone().expect("the log stack has its ledger"),
+            )
+        };
         let state = AppState {
             apps,
             metrics: None,
@@ -1155,9 +988,7 @@ impl Story {
             runs,
             mail_image,
             runs_image,
-            memory_fold: folded,
             faults,
-            ledger: mail_ledger,
             log_ledger: log_requests,
             stack: stack.map(Arc::new),
             reads,
@@ -1486,18 +1317,6 @@ impl Story {
     /// stories begin with: [`begin`](Story::begin), then [`session`](Story::session).
     pub async fn begin_with_session(bot: &str) -> (Self, Session) {
         let story = Self::begin(bot).await;
-        let session = story.session().await;
-        (story, session)
-    }
-
-    /// [`begin_with_session`](Story::begin_with_session) over the fake, for the story whose
-    /// premise is a store state the log's own guard refuses to write (a rule starred past
-    /// its seats, as an older store holds them).
-    ///
-    /// TEMPORARY(9.3.5) `q-935-memory-whole`: it goes with the fake arm of [`World`], when
-    /// such a state is seeded into a log past the guard.
-    pub async fn begin_over_the_fake_with_session(bot: &str) -> (Self, Session) {
-        let story = Self::begin_over_the_fake(bot).await;
         let session = story.session().await;
         (story, session)
     }

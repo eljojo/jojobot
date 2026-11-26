@@ -366,7 +366,7 @@ impl LogHarness {
     /// **The ledger of spent request ids over this harness's State**, the port a handler
     /// is built with (`with_requests`) so a call sent again under an id finds the parts and
     /// the spent id the log holds. The write verbs spend ids into the same State.
-    pub fn requests(&self) -> Arc<SeamRequests> {
+    pub fn requests(&self) -> Arc<dyn jojobot_domain::request::Requests> {
         self.requests_over(self.port())
     }
 
