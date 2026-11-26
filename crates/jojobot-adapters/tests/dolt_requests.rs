@@ -826,9 +826,12 @@ async fn an_id_is_a_repeat_only_while_it_is_kept() {
     };
     jojobot_adapters::testing::TestStore::open(&pool).await;
     let memory = Store::at(
-        Folded::new(Arc::new(
-            DoltMemory::open(pool.clone()).journaled().on_clock(at(0)),
-        )),
+        jojobot_adapters::testing::TestStore::over(
+            &pool,
+            Arc::new(DoltMemory::open(pool.clone()).journaled().on_clock(at(0))),
+        )
+        .await
+        .into_folded(),
         at(0),
     );
     let writer = memory.writer();
@@ -1911,10 +1914,16 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let rails = |pool: &sqlx::MySqlPool| {
-        let memory = Store::of(Folded::new(Arc::new(
-            DoltMemory::open(pool.clone()).journaled(),
-        )));
+    let rails = |pool: sqlx::MySqlPool| async move {
+        let pool = &pool;
+        let memory = Store::of(
+            jojobot_adapters::testing::TestStore::over(
+                pool,
+                Arc::new(DoltMemory::open(pool.clone()).journaled()),
+            )
+            .await
+            .into_folded(),
+        );
         let mail = FoldedMailboxes::new(Arc::new(
             DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner)).with_writer(memory.writer()),
         ))
@@ -1945,7 +1954,7 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
     let milhouse;
     {
         jojobot_adapters::testing::TestStore::open(&pool).await;
-        let (memory, mail, sessions, ledger) = rails(&pool);
+        let (memory, mail, sessions, ledger) = rails(pool.clone()).await;
         milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
         thing(&memory, "bot:sigma", "Sigma").await;
         mail.create_mailbox(&inbox, &EntityId("bot:sigma".into()), None)
@@ -2001,7 +2010,7 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
     }
 
     // A new process: every rail anew, nothing held, the log replayed.
-    let (memory, mail, sessions, ledger) = rails(&pool);
+    let (memory, mail, sessions, ledger) = rails(pool.clone()).await;
     let bot = EntityId("bot:sigma".into());
     for (verb, id) in [
         ("capture", "r-memory"),
