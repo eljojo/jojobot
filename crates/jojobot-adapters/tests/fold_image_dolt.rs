@@ -7,22 +7,22 @@
 
 use std::sync::Arc;
 
-use jojobot_adapters::counted::Counted;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
-use jojobot_adapters::testing::shared_database;
+use jojobot_adapters::dolt::Dolt;
+use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jiff::civil::date;
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact, FactPatch, Guarded};
 
-/// **A fold over the real store, loaded, with a counter between them.**
-async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Arc<Counted>, Folded) {
+/// **A fold over the real store, loaded from its log.**
+async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Folded) {
     let store = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .store;
-    let counted = Arc::new(Counted::new(store.clone()));
-    let folded = Folded::new(counted.clone());
-    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
+    let folded = jojobot_adapters::testing::TestStore::over(&pool, store.clone())
+        .await
+        .into_folded();
     folded.rebuild().await.expect("the fold loads");
     // **The shipped declarations the store holds are declared in the log**, as the
     // boot's reconcile makes them before anything is served, so the State holds the
@@ -61,14 +61,16 @@ async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Arc<Counted>, Folded
     )
     .await
     .expect("the shipped declarations reach the log");
-    (store, counted, folded)
+    (store, folded)
 }
 
 #[tokio::test]
 async fn a_renewals_ages_match_the_native_store_after_fill() {
-    let pool = shared_database("renewalages").await.expect("a database");
+    let scratch = Scratch::new("renewalages");
+    let mut server = Dolt::start(&scratch.0, free_port()).await.expect("the store comes up");
+    let pool = migrated_database(&server, "renewalages").await.expect("a database");
     migrate::run(&pool).await.expect("the schema");
-    let (_store, counted, folded) = loaded(pool).await;
+    let (_store, folded) = loaded(pool.clone()).await;
     let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
         "jojobot".into(),
     ));
@@ -80,7 +82,7 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
     ))
     .await;
     let role = EntityId("role:contract-renew-whole".into());
-    counted.reset();
+    let before = answered(&pool).await;
     let live = folded
         .reads()
         .field_ages(&role)
@@ -90,15 +92,19 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
         live.newest.expect("the signal") >= live.keys[jojobot_domain::session::ROLE_CLAIMED_AT],
         "the signal follows the heartbeat: {live:?}"
     );
-    assert_eq!(counted.calls(), 0, "the live age read uses the image");
-    folded.rebuild().await.expect("the image fills");
-    counted.reset();
+    assert_eq!(answered(&pool).await - before - 1, 0, "the live age read uses the image");
+    drop(writes);
+    drop(writer);
+    drop(folded);
+    let (_store, folded) = loaded(pool.clone()).await;
+    let before = answered(&pool).await;
     assert_eq!(
         folded.reads().field_ages(&role).await.unwrap(),
         live,
         "after fill"
     );
-    assert_eq!(counted.calls(), 0, "the filled age read uses the image");
+    assert_eq!(answered(&pool).await - before - 1, 0, "the filled age read uses the image");
+    server.stop().await;
 }
 
 async fn renewal(writes: &jojobot_domain::log::claims::Writes, reads: &jojobot_domain::log::claims::Reads) {
@@ -235,4 +241,12 @@ fn computed(mut fact: NewFact) -> NewFact {
 fn computed_patch(mut patch: FactPatch) -> FactPatch {
     patch.derived = patch.fields.keys().cloned().collect();
     patch
+}
+
+async fn answered(pool: &sqlx::MySqlPool) -> i64 {
+    let (_, count): (String, String) = sqlx::query_as("SHOW GLOBAL STATUS LIKE 'Questions'")
+        .fetch_one(pool)
+        .await
+        .expect("the server counts its statements");
+    count.parse().expect("a count")
 }
