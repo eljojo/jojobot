@@ -751,6 +751,18 @@ impl InMemoryMemory {
             .map(|(token, _)| token.clone())
             .collect();
         crate::memory::kinds::intern_declared(held);
+        // **The boot's kind step takes back what this build no longer ships**, as the
+        // reconcile does over a State: a kind an older build wrote as the software's and
+        // this one does not ship stops being declared, while a caller's kind stays. The
+        // process still parses it, because the process before this boot did.
+        let mut kinds = self.kinds.lock().expect("fake mutex poisoned");
+        let stale = crate::memory::owned::reclaimed(
+            kinds
+                .iter()
+                .map(|(token, origin)| (token.as_str(), *origin)),
+            crate::memory::kinds::SHIPPED,
+        );
+        kinds.retain(|(token, _)| !stale.contains(token));
     }
 
     /// **A kind's keys, in the same place a schema's keys live.** Declaring
