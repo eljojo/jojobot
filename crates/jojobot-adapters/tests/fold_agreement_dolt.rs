@@ -4,7 +4,7 @@
 //! patched is compared, read by read and in order, with a fold whose claims State
 //! is replayed from the event log those writes left, as a boot builds it. The
 //! claim rows are not asked: a write no longer keeps them. A failure names the
-//! seed; the same seed replays it over the fake in `fold_agreement_fake`.
+//! seed, and the seed alone replays it.
 
 use std::sync::Arc;
 
