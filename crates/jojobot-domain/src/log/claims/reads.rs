@@ -23,10 +23,21 @@ use crate::memory::{
 #[cfg(any(test, feature = "testing"))]
 thread_local! {
     pub(super) static STREAMS_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LISTINGS_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(any(test, feature = "testing"))]
 impl State {
+    /// Whole-State listings on this thread, including listings inside a scoped read.
+    pub fn listings_examined() -> usize {
+        LISTINGS_EXAMINED.with(std::cell::Cell::get)
+    }
+
+    /// Start a new observation on this thread.
+    pub fn reset_listings_examined() {
+        LISTINGS_EXAMINED.with(|n| n.set(0));
+    }
+
     /// The count of streams the reads looked at on this thread, for a case.
     pub fn streams_examined() -> usize {
         STREAMS_EXAMINED.with(std::cell::Cell::get)
@@ -165,6 +176,8 @@ impl State {
     }
 
     fn listing_where(&self) -> Vec<memory::Entity> {
+        #[cfg(any(test, feature = "testing"))]
+        LISTINGS_EXAMINED.with(|n| n.set(n.get() + 1));
         let mut rows: Vec<memory::Entity> = self
             .objects
             .iter()
