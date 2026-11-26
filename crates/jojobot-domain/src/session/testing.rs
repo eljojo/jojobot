@@ -97,13 +97,14 @@ impl InMemorySessions {
     /// **Claim the id of the call in flight**, when it carries one and this write
     /// is a part of the verb's own: a write that finds its claim refused stores
     /// nothing.
-    fn spend_request(&self, landed: impl FnOnce() -> String) -> Result<(), SessionError> {
+    async fn spend_request(&self, landed: String) -> Result<(), SessionError> {
         let Some(claim) = crate::request::take() else {
             return Ok(());
         };
-        match self.requests.lock().expect("requests lock").as_ref() {
+        let ledger = self.requests.lock().expect("requests lock").clone();
+        match ledger {
             Some(ledger) => {
-                if ledger.spend(claim, landed()) {
+                if ledger.spend(claim, landed).await.is_ok() {
                     Ok(())
                 } else {
                     Err(match ledger.take_refusal() {
@@ -470,15 +471,18 @@ impl Sessions for InMemorySessions {
     async fn append(&self, id: &SessionId, entry: NewEntry) -> Result<JournalEntry, SessionError> {
         validate_session_id(id)?;
         validate_entry(&entry.text)?;
+        {
+            let mut sessions = self.sessions.lock().expect("session lock");
+            Self::writable(&mut sessions, id)?;
+        }
+        let minted = EntryId(self.mint());
+        self.spend_request(format!(
+            "{{\"entry\":{}}}",
+            crate::request::json_text(minted.as_str())
+        ))
+        .await?;
         let mut sessions = self.sessions.lock().expect("session lock");
         let at = Self::writable(&mut sessions, id)?;
-        let minted = EntryId(self.mint());
-        self.spend_request(|| {
-            format!(
-                "{{\"entry\":{}}}",
-                crate::request::json_text(minted.as_str())
-            )
-        })?;
         let recorded = JournalEntry {
             id: minted,
             at: entry.at,
@@ -552,11 +556,17 @@ impl Sessions for InMemorySessions {
     async fn set_focus(&self, id: &SessionId, focus: &str) -> Result<Session, SessionError> {
         validate_session_id(id)?;
         validate_focus(focus)?;
+        {
+            let mut sessions = self.sessions.lock().expect("session lock");
+            Self::writable(&mut sessions, id)?;
+        }
+        self.spend_request(format!(
+            "{{\"focus\":{}}}",
+            crate::request::json_text(focus.trim())
+        ))
+        .await?;
         let mut sessions = self.sessions.lock().expect("session lock");
         let at = Self::writable(&mut sessions, id)?;
-        self.spend_request(|| {
-            format!("{{\"focus\":{}}}", crate::request::json_text(focus.trim()))
-        })?;
         sessions[at].focus = focus.trim().to_string();
         self.record(id, Change::Focus(&sessions[at].focus));
         Ok(sessions[at].clone())
@@ -718,13 +728,21 @@ impl Sessions for InMemorySessions {
 
     async fn reset_served(&self, id: &SessionId) -> Result<(), SessionError> {
         validate_session_id(id)?;
+        let total = {
+            let sessions = self.sessions.lock().expect("session lock");
+            let at = sessions.iter().position(|s| &s.id == id).ok_or_else(|| {
+                SessionError::UnknownSession {
+                    attempted: id.to_string(),
+                }
+            })?;
+            sessions[at].served_chars
+        };
+        self.spend_request(format!("{{\"reset\":{total}}}")).await?;
         let mut sessions = self.sessions.lock().expect("session lock");
-        let at = sessions.iter().position(|s| &s.id == id).ok_or_else(|| {
-            SessionError::UnknownSession {
-                attempted: id.to_string(),
-            }
-        })?;
-        self.spend_request(|| format!("{{\"reset\":{}}}", sessions[at].served_chars))?;
+        let at = sessions
+            .iter()
+            .position(|s| &s.id == id)
+            .expect("the checked run exists");
         let total = std::mem::take(&mut sessions[at].served_chars);
         self.record(id, Change::ServedReset(total));
         Ok(())
@@ -888,7 +906,7 @@ impl Sessions for InMemorySessions {
         change: CharterChange,
         _by_session: Option<&str>,
     ) -> Result<(), SessionError> {
-        self.spend_request(|| format!("{{\"bot\":\"{bot}\"}}"))?;
+        self.spend_request(format!("{{\"bot\":\"{bot}\"}}")).await?;
         if change.by != *bot {
             self.charter_changes
                 .lock()

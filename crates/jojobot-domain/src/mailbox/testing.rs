@@ -96,13 +96,14 @@ impl InMemoryMailboxes {
 
     /// **Spend the id of the call in flight**, when it carries one and this write
     /// is the verb's own. A write that finds the id already spent stores nothing.
-    fn spend_request(&self, landed: impl FnOnce() -> String) -> Result<(), MailboxError> {
+    async fn spend_request(&self, landed: String) -> Result<(), MailboxError> {
         let Some(claim) = crate::request::take() else {
             return Ok(());
         };
-        match self.requests.lock().expect("requests lock").as_ref() {
+        let ledger = self.requests.lock().expect("requests lock").clone();
+        match ledger {
             Some(ledger) => {
-                if ledger.spend(claim, landed()) {
+                if ledger.spend(claim, landed).await.is_ok() {
                     Ok(())
                 } else {
                     Err(match ledger.take_refusal() {
@@ -343,7 +344,7 @@ impl Mailboxes for InMemoryMailboxes {
             }
         }
 
-        let mut boxes = self.boxes.lock().expect("mailbox lock");
+        let boxes = self.names();
         if let guard::Decision::Block(candidates) =
             guard::decide_create_for(name, Some(owner.slug()), &boxes, override_token)
         {
@@ -352,13 +353,12 @@ impl Mailboxes for InMemoryMailboxes {
                 candidates,
             });
         }
-        self.spend_request(|| {
-            format!(
-                "{{\"mailbox\":{}}}",
-                crate::request::json_text(name.as_str())
-            )
-        })?;
-        boxes.push(name.clone());
+        self.spend_request(format!(
+            "{{\"mailbox\":{}}}",
+            crate::request::json_text(name.as_str())
+        ))
+        .await?;
+        self.boxes.lock().expect("mailbox lock").push(name.clone());
         self.owners
             .lock()
             .expect("owner lock")
@@ -419,12 +419,11 @@ impl Mailboxes for InMemoryMailboxes {
                 });
             }
         }
-        self.spend_request(|| {
-            format!(
-                "{{\"mailbox\":{}}}",
-                crate::request::json_text(new_name.as_str())
-            )
-        })?;
+        self.spend_request(format!(
+            "{{\"mailbox\":{}}}",
+            crate::request::json_text(new_name.as_str())
+        ))
+        .await?;
         {
             let mut owners = self.owners.lock().expect("owner lock");
             for entry in owners.iter_mut() {
@@ -582,7 +581,8 @@ impl Mailboxes for InMemoryMailboxes {
             superseded_by: None,
             supersedes: message.supersedes,
         };
-        self.spend_request(|| format!("{{\"id\":\"{}\"}}", stored.id))?;
+        self.spend_request(format!("{{\"id\":\"{}\"}}", stored.id))
+            .await?;
         self.messages
             .lock()
             .expect("message lock")
@@ -627,7 +627,7 @@ impl Mailboxes for InMemoryMailboxes {
             .iter()
             .map(|(_, card, _)| card.clone())
             .collect();
-        let mut messages = self.messages.lock().expect("message lock");
+        let messages = self.messages.lock().expect("message lock").clone();
         // **A message nobody has taken, that a later one replaced, is superseded**
         // and is not delivered or named. Taken before the replacement, it is owed
         // like any other.
@@ -647,7 +647,9 @@ impl Mailboxes for InMemoryMailboxes {
             .filter(|m| !quarantined.contains(&m.id) && !withheld.contains(&m.id))
             .map(|m| crate::request::json_text(m.id.as_str()))
             .collect();
-        self.spend_request(|| format!("{{\"ids\":[{}]}}", taken.join(",")))?;
+        self.spend_request(format!("{{\"ids\":[{}]}}", taken.join(",")))
+            .await?;
+        let mut messages = self.messages.lock().expect("message lock");
         let snapshot = messages.clone();
         let mut moved_to_read: Vec<MessageId> = Vec::new();
         let mut delivered: Vec<Delivered> = messages
@@ -797,7 +799,7 @@ impl Mailboxes for InMemoryMailboxes {
         validate_notes(notes)?;
         self.refuse_if_quarantined(id)?;
 
-        let mut messages = self.messages.lock().expect("message lock");
+        let mut messages = self.messages.lock().expect("message lock").clone();
         let replaced = replacing(&messages, id).is_some();
         let message = messages.iter_mut().find(|m| &m.id == id).ok_or_else(|| {
             MailboxError::UnknownMessage {
@@ -821,7 +823,12 @@ impl Mailboxes for InMemoryMailboxes {
             return Ok(read_as_stored(&messages, &closed));
         }
         let prior = message.state;
-        self.spend_request(|| format!("{{\"id\":\"{id}\"}}"))?;
+        self.spend_request(format!("{{\"id\":\"{id}\"}}")).await?;
+        let mut messages = self.messages.lock().expect("message lock");
+        let message = messages
+            .iter_mut()
+            .find(|m| &m.id == id)
+            .expect("the checked message exists");
         message.state = MessageState::Processed;
         let given = normalize_notes(notes);
         if let Some(notes) = &given {
@@ -845,7 +852,7 @@ impl Mailboxes for InMemoryMailboxes {
     ) -> Result<Quarantined, MailboxError> {
         validate_message_id(id)?;
         self.refuse_if_quarantined(id)?;
-        let messages = self.messages.lock().expect("message lock");
+        let messages = self.messages.lock().expect("message lock").clone();
         let message =
             messages
                 .iter()
@@ -869,7 +876,7 @@ impl Mailboxes for InMemoryMailboxes {
         drop(messages);
         let reason = reason.trim().to_string();
         let at = acting.at;
-        self.spend_request(|| format!("{{\"id\":\"{id}\"}}"))?;
+        self.spend_request(format!("{{\"id\":\"{id}\"}}")).await?;
         self.keep_event(
             id,
             Change::new(MessageEventKind::Quarantined, acting, by, prior).with_reason(&reason),
