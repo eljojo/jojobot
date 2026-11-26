@@ -816,7 +816,7 @@ async fn names_an_older_merge_moved_read_cleanly_and_are_not_named_twice() {
     let mut merged = Merged::before(pool.clone()).await;
     merged.fold().await;
 
-    let listed = |memory: &DoltMemory, id: &EntityId| {
+    let listed = |memory: &jojobot_domain::log::claims::Reads, id: &EntityId| {
         let id = id.clone();
         let memory = memory.clone();
         async move {
@@ -829,7 +829,9 @@ async fn names_an_older_merge_moved_read_cleanly_and_are_not_named_twice() {
                 .expect("the thing is listed")
         }
     };
-    let now = listed(&merged.memory, &merged.survivor).await;
+    let reads = crate::fold::Folded::new(std::sync::Arc::new(merged.memory.clone()))
+        .with_writer(merged.writer.clone()).reads();
+    let now = listed(&reads, &merged.survivor).await;
     assert!(
         now.aliases.is_empty(),
         "a merge made now moves nothing: {now:?}"
@@ -840,10 +842,23 @@ async fn names_an_older_merge_moved_read_cleanly_and_are_not_named_twice() {
         "and names the folded thing's names apart: {now:?}"
     );
 
+    let pool = shared_database("merge_older_names_import").await.expect("a historical database");
+    migrate::run(&pool).await.expect("the schema");
+    let survivor = crate::testing::legacy::seed_entity_rows(&pool,
+        NewEntity::new(merged.survivor.clone(), "Homer", "fixture"))
+        .await.expect("the historical survivor");
+    let mut folded = NewEntity::new(merged.folded.clone(), "Apu", "fixture");
+    folded.aliases = vec!["Squishee Man".into()];
+    let folded = crate::testing::legacy::seed_entity_rows(&pool, folded)
+        .await.expect("the historical folded thing");
+    let survivor_key = survivor.badge.expect("survivor identity");
+    let folded_key = folded.badge.expect("folded identity");
+    sqlx::query("UPDATE entity SET merged_into = ? WHERE badge = ?")
+        .bind(&survivor_key).bind(&folded_key).execute(&pool).await.expect("the historical fold");
     // The store the older build filled: the names are the survivor's own rows.
     for (ordinal, alias) in [(1_i64, "Apu"), (2, "Squishee Man")] {
         sqlx::query("INSERT INTO entity_alias (entity, ordinal, alias) VALUES (?, ?, ?)")
-            .bind(merged.survivor_key.as_str())
+            .bind(&survivor_key)
             .bind(ordinal)
             .bind(alias)
             .execute(&pool)
@@ -851,12 +866,17 @@ async fn names_an_older_merge_moved_read_cleanly_and_are_not_named_twice() {
             .expect("the older merge's alias row lands");
     }
     sqlx::query("DELETE FROM entity_alias WHERE entity = ?")
-        .bind(merged.folded_key.as_str())
+        .bind(&folded_key)
         .execute(&pool)
         .await
         .expect("the older merge cleared the folded thing's aliases");
 
-    let older = listed(&merged.memory, &merged.survivor).await;
+    crate::testing::legacy::import_claims_now(&pool).await;
+    let memory = std::sync::Arc::new(crate::fold::Folded::new(std::sync::Arc::new(
+        DoltMemory::open(pool.clone()).journaled())));
+    crate::testing::open_seam(&memory.writer(), &pool).await;
+    memory.rebuild().await.expect("the imported image fills");
+    let older = listed(&memory.reads(), &merged.survivor).await;
     assert_eq!(
         older.aliases,
         ["Apu", "Squishee Man"],
