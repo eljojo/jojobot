@@ -3,12 +3,10 @@
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::*;
-use std::sync::Arc;
 
 #[tokio::test]
 async fn sealed_batch_a_store_error_keeps_the_original_due_moment() {
-    let inner = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::seeded());
-    let healthy = handler_over(inner.clone());
+    let (healthy, inner) = crate::harness::handler_staged();
     ensure(&healthy, "list:homer-chores").await;
     capture_ok(
         &healthy,
@@ -19,10 +17,11 @@ async fn sealed_batch_a_store_error_keeps_the_original_due_moment() {
     )
     .await;
     let list = EntityId("list:homer-chores".into());
-    let due = |memory: Arc<jojobot_domain::memory::testing::InMemoryMemory>| {
+    let due = |world: crate::harness::Served| {
         let list = list.clone();
         async move {
-            jojobot_domain::memory::testing::reads_of(&*memory)
+            world
+                .reads
                 .fields(&list)
                 .await
                 .expect("the fields read")
@@ -32,22 +31,9 @@ async fn sealed_batch_a_store_error_keeps_the_original_due_moment() {
     };
     let before_due = due(inner.clone()).await;
     assert!(before_due.is_some(), "the list holds a due moment");
-    let before_records = inner.recall(&list).await.unwrap();
+    let before_records = inner.reads.recall(&list).await.unwrap();
 
-    let failing = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(FailsOnCapture {
-            inner: inner.clone(),
-            fails_from: 2,
-            seen: Default::default(),
-            edits_fail_from: usize::MAX,
-            edits_seen: Default::default(),
-        })),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
+    let failing = handler_on(&inner.over(FailsFromCommit::wrapping(1)));
     let cut = failing
         .capture(Parameters(CaptureArgs {
             entries: Some(
@@ -62,7 +48,7 @@ async fn sealed_batch_a_store_error_keeps_the_original_due_moment() {
         .await;
     assert!(cut.is_err() || json_of(&cut.unwrap())["status"] == "blocked");
     assert_eq!(due(inner.clone()).await, before_due);
-    assert_eq!(inner.recall(&list).await.unwrap(), before_records);
+    assert_eq!(inner.reads.recall(&list).await.unwrap(), before_records);
 }
 
 /// A refused later item leaves the due moment owed before the call.

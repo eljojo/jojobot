@@ -707,25 +707,10 @@ mod tests {
 
     #[tokio::test]
     async fn sealed_batch_a_list_store_refusal_keeps_every_entry_unwritten() {
-        let inner = Arc::new(InMemoryMemory::seeded());
-        let healthy = handler_over(inner.clone());
+        let (healthy, world) = handler_staged();
         ensure(&healthy, "list:alpha").await;
-        let store = Arc::new(FailsOnCapture {
-            inner: inner.clone(),
-            fails_from: 2,
-            seen: Default::default(),
-            edits_fail_from: usize::MAX,
-            edits_seen: Default::default(),
-        });
-        let failing = Jojobot::new(
-            crate::MemoryPorts::over(store.clone()),
-            Arc::new(SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            seeded_registry(),
-        );
-        let _answered = failing
+        let failing = handler_on(&world.over(FailsFromCommit::wrapping(1)));
+        let answered = failing
             .capture(Parameters(CaptureArgs {
                 entries: Some(vec![
                     EntryItem::Text("alpha".into()),
@@ -735,9 +720,13 @@ mod tests {
                 ..capture_args("list:alpha", "")
             }))
             .await;
-        assert!(store.seen.load(std::sync::atomic::Ordering::SeqCst) >= 2);
         assert!(
-            inner
+            answered.is_err() || json_of(&answered.unwrap())["wrote"] != true,
+            "the refused group is not answered as landed"
+        );
+        assert!(
+            world
+                .reads
                 .recall(&EntityId("list:alpha".into()))
                 .await
                 .unwrap()
@@ -1006,7 +995,7 @@ mod tests {
 
     #[tokio::test]
     async fn sealed_batch_grouped_captures_keep_the_overlay_key_guard() {
-        let jojobot = handler_over_mentions(Arc::new(InMemoryMemory::seeded()));
+        let jojobot = handler_with_mentions();
         ensure(&jojobot, "list:alpha").await;
         let single = served(
             &jojobot,
@@ -1323,10 +1312,9 @@ mod tests {
         jojobot_adapters::dolt::migrate::run(store.pool())
             .await
             .unwrap();
-        let memory = jojobot_adapters::testing::TestStore::open(store.pool())
-            .await
-            .folded;
-        memory
+        let world = jojobot_adapters::testing::TestStore::open(store.pool()).await;
+        world
+            .writes
             .add_entity(jojobot_domain::memory::NewEntity::new(
                 EntityId("bot:gamma".into()),
                 "Gamma",
@@ -1337,7 +1325,10 @@ mod tests {
             .written()
             .unwrap();
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(memory),
+            crate::MemoryPorts {
+                reads: world.reads.clone(),
+                writes: world.writes.clone(),
+            },
             Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),

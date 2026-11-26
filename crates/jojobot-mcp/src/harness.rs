@@ -100,7 +100,7 @@ pub(crate) fn writing_as_bot(jojobot: &Jojobot, bot: &str) -> String {
 /// wait on**: `Writes` and `Reads` over one seam over an in-memory log, booted on a
 /// thread of its own so a constructor stays a plain function. Nothing in the boot waits
 /// on anything but the log in memory.
-fn served(
+pub(crate) fn served(
     supplied: &jojobot_domain::memory::owned::Provisions,
 ) -> jojobot_adapters::testing::log_harness::LogHarness {
     let shipped: Vec<_> = jojobot_domain::memory::kinds::shipped_declarations()
@@ -197,6 +197,17 @@ impl Served {
             harness: self.harness.clone(),
             indexes: self.indexes.clone(),
         }
+    }
+
+    /// **The index over this world's State**, filled from it now, and filled again after a
+    /// staged write like the others a case builds.
+    pub(crate) async fn indexed(&self) -> Arc<jojobot_adapters::search::IndexedMemory> {
+        let indexed = Arc::new(self.harness.indexed().await);
+        self.indexes
+            .lock()
+            .expect("the indexes are not poisoned")
+            .push(indexed.clone());
+        indexed
     }
 
     /// The two handles a handler is built over: this world's reads and writes.
@@ -694,6 +705,9 @@ impl jojobot_domain::log::claims::WritePort for FailsFromCommit {
                 crate::memory::testing::Cause::Refusal(what) => {
                     jojobot_domain::memory::MemoryError::Refused(what.into())
                 }
+                crate::memory::testing::Cause::Conflict => {
+                    jojobot_domain::memory::MemoryError::Conflict
+                }
             });
         }
         self.inner.submit(receipt, ledger, claims, at).await
@@ -818,6 +832,9 @@ impl jojobot_domain::log::claims::WritePort for FailsPart {
                 }
                 crate::memory::testing::Cause::Refusal(what) => {
                     jojobot_domain::memory::MemoryError::Refused(what.into())
+                }
+                crate::memory::testing::Cause::Conflict => {
+                    jojobot_domain::memory::MemoryError::Conflict
                 }
             });
         }

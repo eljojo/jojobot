@@ -9,15 +9,18 @@ use crate::memory::testing::*;
 use std::sync::Arc;
 
 /// A handler whose store takes the first edit and refuses every one after it.
-fn stops_after_the_first_edit(inner: Arc<dyn jojobot_domain::memory::Memory>) -> Jojobot {
+fn stops_after_the_first_edit(world: &jojobot_adapters::testing::TestStore) -> Jojobot {
+    let rail = world.folded.writer();
+    let stopped = FailsFromCommit::wrapping(2)(rail.write_port());
     Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(FailsOnCapture {
-            inner,
-            fails_from: usize::MAX,
-            seen: Default::default(),
-            edits_fail_from: 2,
-            edits_seen: Default::default(),
-        })),
+        crate::MemoryPorts {
+            reads: world.reads.clone(),
+            writes: jojobot_domain::log::claims::Writes::over_log(
+                stopped,
+                jojobot_domain::clock::Clock::Real,
+            )
+            .serialised_by(rail.serial()),
+        },
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
@@ -178,19 +181,19 @@ async fn over_dolt_a_forward_move_resent_without_an_id_writes_the_leads_the_firs
         .await
         .expect("the schema");
     // An edit is decided over the State a writer holds, so the store writes through one.
-    let memory: Arc<dyn jojobot_domain::memory::Memory> =
-        jojobot_adapters::testing::TestStore::open(store.pool())
-            .await
-            .folded;
+    let world = jojobot_adapters::testing::TestStore::open(store.pool()).await;
     let healthy = Jojobot::new(
-        crate::MemoryPorts::over(memory.clone()),
+        crate::MemoryPorts {
+            reads: world.reads.clone(),
+            writes: world.writes.clone(),
+        },
         Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
         Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
     );
-    let stopped = stops_after_the_first_edit(memory);
+    let stopped = stops_after_the_first_edit(&world);
     assert_eq!(
         stalled_then_resent(&healthy, &stopped, || {}, || {}).await,
         MOVED

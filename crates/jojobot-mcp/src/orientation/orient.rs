@@ -1470,9 +1470,9 @@ mod tests {
     #[tokio::test]
     async fn a_claim_that_conflicts_tells_the_caller_to_retry() {
         let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(ConflictingMemory(Arc::new(
-                InMemoryMemory::booted(),
-            )))),
+            Served::plain()
+                .over(FailsFromCommit::wrapping_for(2, Cause::Conflict))
+                .ports(),
             Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),

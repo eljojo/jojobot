@@ -416,6 +416,8 @@ pub(crate) enum Cause {
     Outage,
     Damage(&'static str),
     Refusal(&'static str),
+    /// A write that met another at the same instant: the caller sends it again.
+    Conflict,
 }
 
 /// **Which ONE read a [`DownMemory`] cannot answer.** One at a time, because a
@@ -879,101 +881,6 @@ impl ListingPause {
     /// Let the held listing answer.
     pub(crate) fn release(&self) {
         self.release.notify_one();
-    }
-}
-
-/// **Every `capture` and `update_fact` collides — the shape a real store's
-/// optimistic concurrency takes** (SQLSTATE `40001`), for a caller that
-/// needs `MemoryError::Conflict` without spinning up a real store to race
-/// against itself.
-pub(crate) struct ConflictingMemory(pub(crate) Arc<InMemoryMemory>);
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = 0)]
-impl Memory for ConflictingMemory {
-    async fn capture(&self, _fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-        Err(MemoryError::Conflict)
-    }
-    async fn update_fact(
-        &self,
-        _address: &FactAddress,
-        _patch: FactPatch,
-        _caller: &EntityId,
-    ) -> Result<Guarded<Fact>, MemoryError> {
-        Err(MemoryError::Conflict)
-    }
-}
-
-/// **A store that stops taking writes partway through a run of them**: the
-/// captures before `fails_from` land and every one from it on fails with a store
-/// error, and so do the edits from `edits_fail_from`, while every read answers.
-pub(crate) struct FailsOnCapture {
-    pub(crate) inner: Arc<dyn Memory>,
-    /// The capture, counting from 1, from which every capture fails.
-    pub(crate) fails_from: usize,
-    pub(crate) seen: std::sync::atomic::AtomicUsize,
-    /// The edit, counting from 1, from which every edit fails.
-    pub(crate) edits_fail_from: usize,
-    pub(crate) edits_seen: std::sync::atomic::AtomicUsize,
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
-impl Memory for FailsOnCapture {
-    async fn capture_many(
-        &self,
-        facts: Vec<NewFact>,
-        continuation_of: std::collections::BTreeMap<usize, usize>,
-    ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
-        let first = self
-            .seen
-            .fetch_add(facts.len(), std::sync::atomic::Ordering::SeqCst)
-            + 1;
-        if first.saturating_add(facts.len().saturating_sub(1)) >= self.fails_from {
-            return Err(MemoryError::Store("the store stopped taking writes".into()));
-        }
-        self.inner.capture_many(facts, continuation_of).await
-    }
-
-    async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-        let nth = self.seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        if nth >= self.fails_from {
-            return Err(MemoryError::Store("the store stopped taking writes".into()));
-        }
-        self.inner.capture(fact).await
-    }
-    async fn update_fact(
-        &self,
-        address: &FactAddress,
-        patch: FactPatch,
-        caller: &EntityId,
-    ) -> Result<Guarded<Fact>, MemoryError> {
-        let nth = self
-            .edits_seen
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            + 1;
-        if nth >= self.edits_fail_from {
-            return Err(MemoryError::Store("the store stopped taking edits".into()));
-        }
-        self.inner.update_fact(address, patch, caller).await
-    }
-    /// **An edit of a thing with a claim is an edit**: it counts toward
-    /// `edits_fail_from` and fails with the store error the other edits fail with,
-    /// not with the refusal the trait's default gives a store that cannot do it.
-    async fn update_entity_with_claim(
-        &self,
-        handle: &EntityId,
-        patch: EntityPatch,
-        claim: NewFact,
-    ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        let nth = self
-            .edits_seen
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            + 1;
-        if nth >= self.edits_fail_from {
-            return Err(MemoryError::Store("the store stopped taking edits".into()));
-        }
-        self.inner
-            .update_entity_with_claim(handle, patch, claim)
-            .await
     }
 }
 

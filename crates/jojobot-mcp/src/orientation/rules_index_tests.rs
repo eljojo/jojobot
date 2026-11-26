@@ -2,10 +2,9 @@
 
 use super::identity::unseated_rules;
 use super::{OrientArgs, Parameters};
-use crate::harness::{Served, boot, handler_on, handler_over, json_of, make_bot, text_of};
+use crate::harness::{Served, boot, handler_on, json_of, make_bot, text_of};
 use crate::memory::testing::{capture_args, capture_ok};
 use crate::session::testing::{fixture_sid, with_sessions};
-use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::memory::{EntityId, Fact};
 use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::session::{NewEntry, NewSession, SessionState, Sessions};
@@ -188,11 +187,9 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
     use crate::harness::{json_of, writing_as};
     use crate::memory::testing::{add_args, capture_args, capture_ok};
     use crate::memory::{AddEntityArgs, CaptureArgs, UpdateEntityArgs};
-    use jojobot_domain::memory::Memory;
     use rmcp::handler::server::wrapper::Parameters;
 
-    let memory = Arc::new(InMemoryMemory::booted());
-    let jojobot = handler_over(memory.clone());
+    let (jojobot, memory) = crate::harness::handler_staged();
     let created = json_of(
         &jojobot
             .add_entity(Parameters(AddEntityArgs {
@@ -204,7 +201,7 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
     );
     assert_ne!(created["status"], "blocked", "{created}");
     let gamma = EntityId("bot:gamma".into());
-    let records = memory.recall(&gamma).await.unwrap();
+    let records = memory.reads.recall(&gamma).await.unwrap();
     let first = records
         .iter()
         .find(|f| f.content == "Gamma rule index fixture")
@@ -221,7 +218,7 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
         let answer = json_of(&jojobot.update_entity(Parameters(args)).await.unwrap());
         assert_ne!(answer["status"], "blocked", "{answer}");
     }
-    let records = memory.recall(&gamma).await.unwrap();
+    let records = memory.reads.recall(&gamma).await.unwrap();
     let updates: Vec<_> = records
         .iter()
         .filter(|f| f.content == "Set example_mode on @bot:gamma.")
@@ -246,7 +243,7 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
         },
     )
     .await;
-    let records = memory.recall(&gamma).await.unwrap();
+    let records = memory.reads.recall(&gamma).await.unwrap();
     let rules = jojobot_domain::memory::rules_in_force(&records);
     assert_eq!(rules.len(), 1, "{rules:?}");
     assert_eq!(
@@ -255,6 +252,7 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
     );
     assert!(
         !memory
+            .reads
             .fields(&gamma)
             .await
             .unwrap()

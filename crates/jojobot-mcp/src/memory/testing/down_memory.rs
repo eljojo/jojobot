@@ -129,6 +129,7 @@ impl Memory for DownMemory {
                         things: Vec::new(),
                     },
                     Cause::Refusal(what) => MemoryError::Refused(what.into()),
+                    Cause::Conflict => MemoryError::Conflict,
                 })
             }
             Down::Recall
