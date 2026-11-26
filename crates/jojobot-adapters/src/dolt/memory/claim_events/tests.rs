@@ -726,7 +726,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
     let (_scratch, mut server, memory, writer, pool) =
-        world_on_rows("claim-events-lease-paths").await;
+        store_world("claim-events-lease-paths").await;
     let seat = |at: &str| -> std::collections::BTreeMap<String, String> {
         [
             (ROLE_HOLDER.to_string(), "delta".to_string()),
@@ -745,7 +745,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
             writer
                 .run(async move {
                     memory
-                        .add_entity(NewEntity::new(
+                        .writes.add_entity(NewEntity::new(
                             role.clone(),
                             role.as_str().trim_start_matches("role:"),
                             "fixture",
@@ -755,7 +755,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                         .written()
                         .expect("written");
                     memory
-                        .capture(NewFact::about(role, "a note", date(2026, 4, 20)))
+                        .writes.capture(NewFact::about(role, "a note", date(2026, 4, 20)))
                         .await
                         .expect("capture")
                         .written()
@@ -764,12 +764,9 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                 })
                 .await
         };
-        let filed: String =
-            sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
-                .bind(role.as_str())
-                .fetch_one(&pool)
-                .await
-                .expect("the role is filed");
+        let filed = writer.seam().expect("the open seam")
+            .read_claims(|state| state.resolve(role.as_str()).cloned())
+            .expect("the role is filed").0;
         sqlx::query("INSERT INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)")
             .bind(&filed)
             .bind("2026-04-21T10:00:00Z")
@@ -803,7 +800,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                             fact.sets = sets.clone();
                             fact.derived = sets;
                             memory
-                                .capture_many(vec![fact], Default::default())
+                                .writes.capture_many(vec![fact], Default::default())
                                 .await
                                 .expect("the batch")
                                 .written()
@@ -811,7 +808,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                         }
                         "a patch of a claim" => {
                             memory
-                                .update_fact(
+                                .writes.update_fact(
                                     &note,
                                     FactPatch {
                                         fields: claimed,
@@ -833,7 +830,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                             claim.sets = sets.clone();
                             claim.derived = sets;
                             memory
-                                .update_fact_with_claim(
+                                .writes.update_fact_with_claim(
                                     &note,
                                     FactPatch {
                                         content: Some("a note, edited".into()),
@@ -1383,7 +1380,7 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
     use jojobot_domain::memory::Guarded;
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
 
-    let (_scratch, mut server, memory, writer, pool) = world_on_rows("claim-events-renewal").await;
+    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-renewal").await;
     let bot = EntityId("bot:sigma".into());
     let role = EntityId("role:contract-lease-version".into());
     let t0 = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10);
@@ -1399,13 +1396,13 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
         writer
             .run(async move {
                 memory
-                    .add_entity(NewEntity::new(bot.clone(), "Sigma", "user-named"))
+                    .writes.add_entity(NewEntity::new(bot.clone(), "Sigma", "user-named"))
                     .await
                     .expect("add")
                     .written()
                     .expect("written");
                 memory
-                    .add_entity(NewEntity {
+                    .writes.add_entity(NewEntity {
                         parent: Some(bot),
                         ..NewEntity::new(role.clone(), "lease-version", "fixture")
                     })
@@ -1417,7 +1414,7 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
                 fact.derived = fields.keys().cloned().collect();
                 fact.fields = fields;
                 memory
-                    .capture(fact)
+                    .writes.capture(fact)
                     .await
                     .expect("capture")
                     .written()
@@ -1462,7 +1459,7 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
                 );
                 jojobot_domain::log::claims::job::within(
                     job,
-                    memory.update_fact_with_claim(
+                    memory.writes.update_fact_with_claim(
                         &claimed,
                         patch,
                         &bot,
