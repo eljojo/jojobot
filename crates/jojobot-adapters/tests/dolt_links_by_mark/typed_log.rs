@@ -544,3 +544,12 @@ pub(super) async fn a_numbered_reference_keeps_both_existence_gates(store: &Stor
         assert_eq!(store.reads.fields(&author).await.unwrap(), fields);
     }
 }
+
+fn other_caller() -> EntityId { EntityId("bot:sigma".into()) }
+
+#[path = "link_leaves.rs"]
+mod link_leaves;
+
+pub(super) async fn run_all_links(store: &Store) {
+    link_leaves::run_all_link_at_write(store).await;
+}

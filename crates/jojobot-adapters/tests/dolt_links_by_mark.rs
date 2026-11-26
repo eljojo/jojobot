@@ -486,3 +486,12 @@ async fn numbered_reference_existence_runs_through_real_log_handles() {
     let store = typed_log::Store { writes: world.at(jojobot_domain::clock::Clock::Real), reads: world.reads.clone() };
     typed_log::a_numbered_reference_keeps_both_existence_gates(&store).await;
 }
+
+#[tokio::test]
+async fn link_leaves_run_through_real_log_handles() {
+    let pool = shared_database("links_leaves_log").await.expect("a database");
+    migrate::run(&pool).await.expect("the schema");
+    let world = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let store = typed_log::Store { writes: world.at(jojobot_domain::clock::Clock::Real), reads: world.reads.clone() };
+    typed_log::run_all_links(&store).await;
+}
