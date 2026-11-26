@@ -2,13 +2,43 @@
 //! store: no link is made for it, on a capture or on an edit. The links are read
 //! from the claims State.
 
+use jojobot_adapters::fold::Folded;
+use std::sync::Arc;
+
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{booted, shared_database};
 use jojobot_domain::memory::EntityId;
-use jojobot_domain::memory::Memory;
 use jojobot_domain::memory::types::{DeclaredType, Field};
 use jojobot_domain::memory::{FactPatch, MemoryError, NewEntity, NewFact};
+
+#[derive(Clone)]
+struct Store {
+    folded: Arc<Folded>,
+    writes: jojobot_domain::log::claims::Writes,
+    reads: jojobot_domain::log::claims::Reads,
+}
+
+impl Store {
+    fn of(folded: impl Into<Arc<Folded>>) -> Store {
+        Store::at(folded, jojobot_domain::clock::Clock::Real)
+    }
+
+    fn at(folded: impl Into<Arc<Folded>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<Folded> = folded.into();
+        let writer = folded.writer();
+        Store {
+            writes: jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+                .serialised_by(writer.serial()),
+            reads: folded.reads(),
+            folded,
+        }
+    }
+
+    fn writer(&self) -> jojobot_adapters::writer::Writer {
+        self.folded.writer()
+    }
+}
 
 #[path = "support/state_links.rs"]
 #[allow(dead_code)]
@@ -21,8 +51,9 @@ async fn a_bare_line_name_is_refused_without_a_dangling_link() {
     booted(&pool).await;
     let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
     let reads = begun.reads.clone();
-    let memory = begun.into_folded();
+    let memory = Store::of(begun.into_folded());
     memory
+        .writes
         .declare_type(
             DeclaredType::new(
                 "dispatch",
@@ -39,6 +70,7 @@ async fn a_bare_line_name_is_refused_without_a_dangling_link() {
     let bot = EntityId("bot:gamma".into());
     for (id, name) in [(&work, "Alpha"), (&bot, "Gamma")] {
         memory
+            .writes
             .add_entity(NewEntity::new(id.clone(), name, "fixture"))
             .await
             .expect("add")
@@ -51,7 +83,7 @@ async fn a_bare_line_name_is_refused_without_a_dangling_link() {
         fact.sets.insert("line".into());
         fact
     };
-    let result = memory.capture(line("dev7")).await;
+    let result = memory.writes.capture(line("dev7")).await;
     let refused = result.expect_err("a bare name needs a full handle");
     assert!(
         matches!(&refused, MemoryError::InvalidFact(_)),
@@ -65,15 +97,23 @@ async fn a_bare_line_name_is_refused_without_a_dangling_link() {
         "{refused}"
     );
     assert!(refused.to_string().contains("line"), "{refused}");
-    assert!(memory.recall(&work).await.expect("records").is_empty());
+    assert!(
+        memory
+            .reads
+            .recall(&work)
+            .await
+            .expect("records")
+            .is_empty()
+    );
     memory
+        .writes
         .capture(line(bot.as_str()))
         .await
         .expect("capture")
         .written()
         .expect("the handle lands");
     assert_eq!(
-        memory.fields(&work).await.expect("fields")["line"],
+        memory.reads.fields(&work).await.expect("fields")["line"],
         bot.as_str()
     );
     assert_eq!(
@@ -90,8 +130,9 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
     booted(&pool).await;
     let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
     let reads = begun.reads.clone();
-    let memory = begun.into_folded();
+    let memory = Store::of(begun.into_folded());
     memory
+        .writes
         .declare_type(
             DeclaredType::new(
                 "dispatch",
@@ -109,6 +150,7 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
     let next = EntityId("bot:beta".into());
     for (id, name) in [(&work, "Alpha"), (&first, "Gamma"), (&next, "Beta")] {
         memory
+            .writes
             .add_entity(NewEntity::new(id.clone(), name, "fixture"))
             .await
             .expect("add")
@@ -119,12 +161,13 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
     fact.fields.insert("line".into(), first.to_string());
     fact.sets.insert("line".into());
     let captured = memory
+        .writes
         .capture(fact)
         .await
         .expect("capture")
         .written()
         .expect("the initial handle lands");
-    let before = memory.recall(&work).await.expect("records");
+    let before = memory.reads.recall(&work).await.expect("records");
     let links_before = state_links::links_from(&reads, &work, &[&first, &next]);
     let patch = |value: &str| FactPatch {
         fields: [("line".into(), value.into())].into_iter().collect(),
@@ -132,6 +175,7 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
         ..Default::default()
     };
     let result = memory
+        .writes
         .update_fact(
             &captured.address(),
             patch("dev7"),
@@ -151,13 +195,14 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
         )),
         "{refused}"
     );
-    assert_eq!(memory.recall(&work).await.expect("records"), before);
+    assert_eq!(memory.reads.recall(&work).await.expect("records"), before);
     assert_eq!(
         state_links::links_from(&reads, &work, &[&first, &next]),
         links_before,
         "the refused edit made no link"
     );
     let edited = memory
+        .writes
         .update_fact(
             &captured.address(),
             patch(next.as_str()),
@@ -169,7 +214,7 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
         .expect("the corrected handle lands");
     assert_eq!(edited.fields["line"], next.as_str());
     assert_eq!(
-        memory.fields(&work).await.expect("fields")["line"],
+        memory.reads.fields(&work).await.expect("fields")["line"],
         next.as_str()
     );
     assert_eq!(
