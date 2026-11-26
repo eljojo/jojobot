@@ -5,7 +5,7 @@ use crate::support;
 
 use jiff::civil::Date;
 use jojobot_domain::memory::{EntityId, Guarded, NewEntity, NewFact};
-use support::ui_board::{CLIENT_ID, READER, read, seeded_board, spawn_jojobot_over};
+use support::ui_board::{CLIENT_ID, READER, read, seeded_log_board, spawn_log_jojobot_clocked};
 use support::{browser, log_in, spawn_idp};
 
 /// **A handle inside a fence that opens on a claim's content and closes in its
@@ -17,16 +17,26 @@ use support::{browser, log_in, spawn_idp};
 async fn a_fence_across_content_and_details_is_not_a_link_on_the_page() {
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct, board) =
-        spawn_jojobot_over(endpoints, &[READER], &idp, seeded_board().await).await;
+    let board = seeded_log_board().await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
+    let memory = &board.stack.harness.writes;
 
     for (handle, name) in [
         ("person:milhouse", "Milhouse"),
         ("thing:handcart", "Handcart"),
         ("person:marge", "Marge"),
     ] {
-        let written = board
-            .memory
+        let written = memory
             .add_entity(NewEntity::new(
                 EntityId(handle.into()),
                 name,
@@ -39,8 +49,7 @@ async fn a_fence_across_content_and_details_is_not_a_link_on_the_page() {
             "{handle} was blocked rather than written: {written:?}",
         );
     }
-    board
-        .memory
+    memory
         .capture(NewFact {
             details: Some("run @person:milhouse here\n```\nthen @person:marge".into()),
             ..NewFact::about(
@@ -51,8 +60,7 @@ async fn a_fence_across_content_and_details_is_not_a_link_on_the_page() {
         })
         .await
         .expect("the fenced claim is written");
-    board
-        .memory
+    memory
         .capture(NewFact::about(
             EntityId("topic:widgets".into()),
             "@person:alpha rode @thing:handcart",

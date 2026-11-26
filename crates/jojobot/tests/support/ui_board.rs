@@ -14,16 +14,11 @@ use jojobot::auth::IssuerEndpoints;
 use jojobot::config::UiConfig;
 use jojobot::ui::Ui;
 use jojobot::{AppState, build_app};
-use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
-use jojobot_domain::memory::mention;
 use jojobot_domain::memory::search::Search;
-use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{
-    Boot, Edge, EdgeShape, Entity, EntityId, EntityKind, Memory, NewEntity, NewFact, Provenance,
-};
+use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact, Provenance};
 use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::session::{NewEntry, NewSession, Sessions, Sid};
 use tokio_util::sync::CancellationToken;
@@ -90,177 +85,8 @@ pub fn set_on(mut fact: NewFact) -> NewFact {
     fact
 }
 
-pub async fn seeded_memory() -> Arc<dyn Memory> {
-    seeded_memory_over_the_fake().await.0
-}
-
-/// [`seeded_memory`] and the fake beneath it, for a case that damages the State.
-pub async fn seeded_memory_over_the_fake() -> (Arc<dyn Memory>, Arc<InMemoryMemory>) {
-    let fake = Arc::new(InMemoryMemory::booted());
-    let store: Arc<dyn Memory> = Arc::new(mention::Mentioning::new(fake.clone()));
-    seed(store.as_ref()).await;
-    (store, fake)
-}
-
-/// The seeded roster plus one entity whose parent names nothing.
-///
-/// **It is staged past the guard because that is the only way this state
-/// arises.** `add_entity` refuses a parent that is not there, in the fake and
-/// in the real store alike, so a record holding one came from a hand edit
-/// outside jojobot rather than from a verb.
-pub async fn memory_with_an_orphan() -> Arc<dyn Memory> {
-    let store = Arc::new(InMemoryMemory::booted());
-    seed(store.as_ref()).await;
-    store.past_the_guard(Entity {
-        folded_names: Vec::new(),
-        id: EntityId("thing:sigma".into()),
-        kind: EntityKind::THING,
-        name: "Sigma".to_string(),
-        aliases: Vec::new(),
-        source: "the fixture roster".to_string(),
-        crm: None,
-        parent: Some(EntityId("person:contract-ghost".into())),
-        boot: Boot::default(),
-        merged_into: None,
-        badge: None,
-        archived: None,
-    });
-    store
-}
-
-/// The seeded roster with one root and one child archived, through the real
-/// verb rather than a hand-built record — archiving is a write, not a shape
-/// this store would otherwise produce.
-pub async fn memory_with_an_archived_entity() -> Arc<dyn Memory> {
-    let store = Arc::new(InMemoryMemory::booted());
-    seed(store.as_ref()).await;
-    store
-        .archive_entity(
-            &EntityId("place:shelbyville".into()),
-            "a mistaken write",
-            None,
-        )
-        .await
-        .expect("archive_entity ok");
-    store
-        .archive_entity(&EntityId("topic:widgets".into()), "a mistaken write", None)
-        .await
-        .expect("archive_entity ok");
-    store
-}
-
-pub async fn seed(store: &dyn Memory) {
-    for new in [
-        NewEntity::new(
-            EntityId("person:alpha".into()),
-            "Alpha",
-            "the fixture roster",
-        ),
-        NewEntity::new(
-            EntityId("place:shelbyville".into()),
-            // A name is free text a person wrote, and this one bites: it is
-            // rendered in a root's row on the index and in the record table on
-            // its own page.
-            format!("Shelbyville {}", typed("place-name")),
-            "the fixture roster",
-        ),
-    ] {
-        store.add_entity(new).await.expect("the roster is written");
-    }
-    let mut child = NewEntity::new(
-        EntityId("topic:widgets".into()),
-        "Widgets",
-        "the fixture roster",
-    );
-    child.parent = Some(EntityId("person:alpha".into()));
-    store.add_entity(child).await.expect("the child is written");
-
-    // A fact held at the child, drawing a relation out of the subtree — so a
-    // page can be asserted to follow a relation somewhere its own branch does
-    // not reach.
-    let mut fact = NewFact::about(
-        EntityId("topic:widgets".into()),
-        "The widget stall runs on Thursdays",
-        Date::constant(2026, 3, 4),
-    );
-    fact.provenance = Provenance::Testimony;
-    fact.edge = Some(Edge::new(
-        EdgeShape::Location,
-        EntityId("place:shelbyville".into()),
-    ));
-    store.capture(fact).await.expect("the fact is written");
-
-    // **Two records carrying one key each**, so the page has to fold them to
-    // show what the thing is — which is the whole reason a thing's fields are
-    // not the same as a record's.
-    for (key, value, said) in [
-        ("opens", "2026-03-05", "somebody wrote down when it opens"),
-        ("pitch", "14", "and somebody else counted the pitches"),
-    ] {
-        let mut piece = NewFact::about(
-            EntityId("topic:widgets".into()),
-            said,
-            Date::constant(2026, 3, 6),
-        );
-        piece.fields = [(key.to_string(), value.to_string())].into_iter().collect();
-        piece.sets = [key.to_string()].into_iter().collect();
-        store.capture(piece).await.expect("the field is written");
-    }
-    // **One key written twice, on two different days.** The fold shows what it
-    // holds now; the writes behind it are what the history half of the page is
-    // for, and a key written once cannot tell the two apart.
-    for (value, said, day) in [
-        ("40", "the stall took forty on the first day", 7),
-        ("45", "and forty-five on the second", 8),
-    ] {
-        let mut takings = NewFact::about(
-            EntityId("topic:widgets".into()),
-            said,
-            Date::constant(2026, 3, day),
-        );
-        takings.fields = [("takings".to_string(), value.to_string())]
-            .into_iter()
-            .collect();
-        takings.sets = ["takings".to_string()].into_iter().collect();
-        store.capture(takings).await.expect("the field is written");
-    }
-    // A type the fold makes the stall answer whole, which no one of its records
-    // answers alone.
-    store
-        .declare_type(
-            DeclaredType::new(
-                "stall",
-                vec![
-                    Field::new("opens", ValueType::Date),
-                    Field::new("pitch", ValueType::Number),
-                ],
-            ),
-            None,
-        )
-        .await
-        .expect("the type is declared");
-
-    // A claim and a portrait are free text too, and they land in different
-    // parts of a node page — the fact table and the prose block.
-    store
-        .capture(NewFact::about(
-            EntityId("topic:widgets".into()),
-            typed("fact-content"),
-            Date::constant(2026, 3, 5),
-        ))
-        .await
-        .expect("the markup-bearing fact is written");
-    store
-        .set_prose(
-            &EntityId("topic:widgets".into()),
-            &format!("What the stall is for {}", typed("prose")),
-            None,
-        )
-        .await
-        .expect("the prose is written");
-}
-
-/// [`seed`] over the writes of the log, which is how a served process writes.
+/// The roster every board starts from, written through the writes of the log, which is how a
+/// served process writes.
 pub async fn seed_over_writes(store: &jojobot_domain::log::claims::Writes) {
     for new in [
         NewEntity::new(
@@ -372,35 +198,6 @@ pub async fn seed_over_writes(store: &jojobot_domain::log::claims::Writes) {
         .expect("the prose is written");
 }
 
-/// Every store the server is spawned over, kept so a test can read the records
-/// back **after** a page has been served. Asserting that a page changed nothing
-/// needs the store, not the page.
-pub struct Board {
-    /// Before the spawn, the store beneath the server; after it, the memory the
-    /// server serves through, so a write the case makes after the start
-    /// publishes into the image as a served write does.
-    pub memory: Arc<dyn Memory>,
-    pub mailboxes: Arc<InMemoryMailboxes>,
-    pub sessions: Arc<InMemorySessions>,
-    /// Whether the spawn fills the image. Off only for a case that injects a
-    /// store failure and reads the fallback on purpose.
-    pub filled: bool,
-    /// **Set to make the State unable to answer**: the served reads are held behind
-    /// a gate that is closed while this is set, as the fold's is while its rail is
-    /// uncertain and unfilled.
-    pub state_down: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl Board {
-    /// **The degraded path, chosen by name**: the image is never filled, so a
-    /// read falls through to the store, as it does before the first fill or
-    /// after a refresh that failed. A case that makes the store fail asks for it.
-    pub fn unfilled(mut self) -> Self {
-        self.filled = false;
-        self
-    }
-}
-
 /// **The mail and the runs of the board's bot**: the box it owns, three messages waiting in
 /// `new`, one run of it and two beats in that run's chronology.
 async fn seed_mail_and_runs(
@@ -500,29 +297,6 @@ async fn seed_mail_and_runs(
         .expect("the markup-bearing beat is recorded");
 }
 
-/// A bot with the three record types hanging off it: the mailbox it owns, one
-/// message waiting in `new`, one run of it, and a beat in that run's
-/// chronology.
-pub async fn seeded_board_over(memory: Arc<dyn Memory>) -> Board {
-    let bot = EntityId("bot:otto".into());
-    memory
-        .add_entity(NewEntity::new(bot.clone(), "Otto", "the fixture roster"))
-        .await
-        .expect("the bot is written");
-
-    let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
-    let sessions = Arc::new(InMemorySessions::new());
-    seed_mail_and_runs(&bot, &mailboxes, &sessions).await;
-
-    Board {
-        memory,
-        mailboxes,
-        sessions,
-        filled: true,
-        state_down: Default::default(),
-    }
-}
-
 /// **The board over the log**: the writes, the reads and the search index of one log stack,
 /// with the mail and the runs the pages read. No memory port stands anywhere in it.
 pub struct LogBoard {
@@ -617,7 +391,7 @@ impl LogBoard {
     }
 }
 
-/// **The seeded board over the log**: the roster of [`seed`] written through the writes of a
+/// **The seeded board over the log**: the roster of [`seed_over_writes`] written through the writes of a
 /// booted log stack, then the bot with its box, its messages and its run.
 pub async fn seeded_log_board() -> LogBoard {
     seeded_log_board_at(jojobot_domain::clock::Clock::Real).await
@@ -662,7 +436,7 @@ pub async fn otto_without_mail_over_the_log_at(clock: jojobot_domain::clock::Clo
     }
 }
 
-/// [`spawn_jojobot_clocked`] over a [`LogBoard`]: the state the stack serves, behind the UI.
+/// A server over a [`LogBoard`]: the state the stack serves, behind the UI.
 #[allow(clippy::too_many_arguments)]
 pub async fn spawn_log_jojobot_clocked(
     endpoints: IssuerEndpoints,
@@ -739,16 +513,6 @@ pub async fn spawn_log_jojobot_searching(
     (addr, ct)
 }
 
-/// A real search over the store, for a test that builds the query handle itself.
-pub fn search_over(memory: Arc<dyn Memory>) -> Arc<dyn Search> {
-    let indexed = Arc::new(IndexedMemory::new(memory).expect("the search index opens"));
-    Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]))
-}
-
-pub async fn seeded_board() -> Board {
-    seeded_board_over(seeded_memory().await).await
-}
-
 pub async fn spawn_jojobot(
     endpoints: IssuerEndpoints,
     allowed: &[&str],
@@ -767,60 +531,6 @@ pub async fn spawn_jojobot(
     .await
 }
 
-pub async fn spawn_jojobot_over(
-    endpoints: IssuerEndpoints,
-    allowed: &[&str],
-    idp: &support::TestIdp,
-    board: Board,
-) -> (SocketAddr, CancellationToken, Board) {
-    spawn_jojobot_at(endpoints, allowed, idp, board, "http").await
-}
-
-/// The same, with the **configured origin's scheme** as a knob. It decides one
-/// thing this suite cares about — whether the session cookie is marked `Secure`
-/// — and a real instance behind a tunnel is configured `https` while the process
-/// itself still listens on plain TCP.
-pub async fn spawn_jojobot_at(
-    endpoints: IssuerEndpoints,
-    allowed: &[&str],
-    idp: &support::TestIdp,
-    board: Board,
-    scheme: &str,
-) -> (SocketAddr, CancellationToken, Board) {
-    spawn_jojobot_guarding(endpoints, allowed, idp, board, scheme, None).await
-}
-
-/// The same, with **`/mcp` guarded by a bearer validator** as well, which is how
-/// a real instance runs: the UI and the MCP surface behind one issuer, each
-/// checking its own credential. `None` leaves `/mcp` open, as every other case
-/// in this file has it.
-pub async fn spawn_jojobot_guarding(
-    endpoints: IssuerEndpoints,
-    allowed: &[&str],
-    idp: &support::TestIdp,
-    board: Board,
-    scheme: &str,
-    mcp: Option<Arc<jojobot::auth::Validator>>,
-) -> (SocketAddr, CancellationToken, Board) {
-    spawn_jojobot_serving(endpoints, allowed, idp, board, scheme, mcp, "").await
-}
-
-/// The same, with **the path the configured base URL carries** as a knob. A
-/// real instance is configured with the URL its people reach it at, which may
-/// have a path, and a reverse proxy takes the path off before the request gets
-/// here; this process serves at its root either way.
-pub async fn spawn_jojobot_serving(
-    endpoints: IssuerEndpoints,
-    allowed: &[&str],
-    idp: &support::TestIdp,
-    board: Board,
-    scheme: &str,
-    mcp: Option<Arc<jojobot::auth::Validator>>,
-    base_path: &str,
-) -> (SocketAddr, CancellationToken, Board) {
-    spawn_jojobot_serving_over(endpoints, allowed, idp, board, scheme, mcp, base_path, None).await
-}
-
 /// **A search that answers as the real one does and reports its memory index as
 /// behind the store.** The state a server is in until a read has filled the index.
 struct BehindSearch {
@@ -833,151 +543,6 @@ impl Search for BehindSearch {
     fn memory_coverage(&self) -> jojobot_domain::memory::search::Coverage {
         jojobot_domain::memory::search::Coverage::Partial(self.behind)
     }
-}
-
-/// The same, with **the search's memory index reported as behind the store** when
-/// `behind` names how.
-#[allow(clippy::too_many_arguments)]
-pub async fn spawn_jojobot_serving_over(
-    endpoints: IssuerEndpoints,
-    allowed: &[&str],
-    idp: &support::TestIdp,
-    board: Board,
-    scheme: &str,
-    mcp: Option<Arc<jojobot::auth::Validator>>,
-    base_path: &str,
-    behind: Option<jojobot_domain::memory::search::Behind>,
-) -> (SocketAddr, CancellationToken, Board) {
-    let clock = jojobot_domain::clock::Clock::default();
-    spawn_jojobot_clocked(
-        endpoints, allowed, idp, board, scheme, mcp, base_path, behind, clock,
-    )
-    .await
-}
-
-/// The same server **on a day the case states**, so a page that reads today does
-/// not read the machine's.
-pub async fn spawn_jojobot_on(
-    endpoints: IssuerEndpoints,
-    allowed: &[&str],
-    idp: &support::TestIdp,
-    board: Board,
-    day: Date,
-) -> (SocketAddr, CancellationToken, Board) {
-    let clock = jojobot_domain::clock::Clock::stating(day);
-    spawn_jojobot_clocked(
-        endpoints, allowed, idp, board, "http", None, "", None, clock,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-pub async fn spawn_jojobot_clocked(
-    endpoints: IssuerEndpoints,
-    allowed: &[&str],
-    idp: &support::TestIdp,
-    board: Board,
-    scheme: &str,
-    mcp: Option<Arc<jojobot::auth::Validator>>,
-    base_path: &str,
-    behind: Option<jojobot_domain::memory::search::Behind>,
-    clock: jojobot_domain::clock::Clock,
-) -> (SocketAddr, CancellationToken, Board) {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-
-    // **Assembled and filled by the calls the binary makes**, so a page case
-    // reads the image a started server reads, with mentions resolved above the
-    // fold as there, and not the store fallback.
-    let (folded, indexed) = jojobot::wiring::assemble_memory(board.memory.clone())
-        .await
-        .expect("the search index opens");
-    if board.filled {
-        jojobot::wiring::fill_memory(&folded, &indexed).await;
-    }
-    let real: Arc<dyn Search> = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
-    let search: Arc<dyn Search> = match behind {
-        Some(behind) => Arc::new(BehindSearch {
-            inner: real,
-            behind,
-        }),
-        None => real,
-    };
-
-    let ui_cfg = UiConfig {
-        client_id: CLIENT_ID.to_string(),
-        base_url: format!("{scheme}://{addr}{base_path}"),
-    };
-    let ui = Ui::new(
-        &ui_cfg,
-        endpoints,
-        idp.validator_for(CLIENT_ID, allowed),
-        reqwest::Client::new(),
-    );
-
-    let served = indexed.memory();
-    let registry = if board.filled {
-        jojobot::wiring::run_startup_passes(
-            &(board.sessions.clone() as Arc<dyn Sessions>),
-            &jojobot_domain::log::claims::Writes::over(indexed.memory()),
-            &jojobot_domain::memory::testing::reads_of(indexed.memory().as_ref()),
-            &(board.mailboxes.clone() as Arc<dyn Mailboxes>),
-            &clock,
-        )
-        .await
-    } else {
-        Arc::new(jojobot_mcp::sid::SessionRegistry::new())
-    };
-    let state = AppState {
-        apps: Default::default(),
-        metrics: None,
-        resource: format!("http://{addr}/mcp"),
-        issuer: Some(support::ISS.to_string()),
-        validator: mcp,
-        metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
-        reads: {
-            let down = board.state_down.clone();
-            jojobot_domain::log::claims::Reads::new(
-                jojobot_domain::memory::testing::reads_of(served.as_ref())
-                    .claims_lender()
-                    .expect("the store under test lends a claims State"),
-                Arc::new(move || {
-                    if down.load(std::sync::atomic::Ordering::SeqCst) {
-                        Err(jojobot_domain::memory::MemoryError::Store(
-                            "the rail is uncertain".into(),
-                        ))
-                    } else {
-                        Ok(())
-                    }
-                }),
-            )
-        },
-        writes: jojobot_domain::log::claims::Writes::over(served.clone()),
-        search,
-        mailboxes: board.mailboxes.clone() as Arc<dyn Mailboxes>,
-        sessions: board.sessions.clone() as Arc<dyn Sessions>,
-        teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        requests: None,
-        registry,
-        ui: Some(Arc::new(ui)),
-        clock,
-        quiet_after: None,
-    };
-
-    let ct = CancellationToken::new();
-    let app = build_app(state, ct.child_token());
-    let shutdown = ct.clone();
-    tokio::spawn(async move {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async move { shutdown.cancelled().await })
-            .await
-            .unwrap();
-    });
-    let board = Board {
-        memory: served,
-        ..board
-    };
-    (addr, ct, board)
 }
 
 /// Fetch a page as a logged-in browser.
@@ -1004,47 +569,6 @@ pub struct OperatorMail {
 
 pub const OPERATOR_BODY: &str = "the operator-only figure is 4242";
 pub const OPERATOR_SUBJECT: &str = "A report for the operator";
-
-/// The seeded board plus an operator: a person the instance's record names, a
-/// second person who is not, and the operator's box with one message waiting in
-/// `new`. The bot otto's box holds a message too, which is the control: the
-/// operator's page must not carry it, and a bot's mail is not the operator's to
-/// process.
-pub async fn with_an_operators_mail(board: &Board) -> OperatorMail {
-    let operator = EntityId("person:lisa".into());
-    for new in [
-        NewEntity::new(operator.clone(), "Lisa", "the fixture roster"),
-        NewEntity::new(
-            EntityId("person:milhouse".into()),
-            "Milhouse",
-            "the fixture roster",
-        ),
-        NewEntity::new(
-            EntityId("topic:instance".into()),
-            "This instance",
-            "the fixture roster",
-        ),
-    ] {
-        board.memory.add_entity(new).await.expect("written");
-    }
-    let mut naming = NewFact::about(
-        EntityId("topic:instance".into()),
-        "who the operator is",
-        Date::constant(2026, 3, 4),
-    );
-    naming.provenance = Provenance::Testimony;
-    naming
-        .fields
-        .insert("operator".to_string(), "person:lisa".to_string());
-    naming.sets.insert("operator".to_string());
-    board
-        .memory
-        .capture(naming)
-        .await
-        .expect("the operator is named");
-
-    operator_mail(&board.mailboxes, &operator).await
-}
 
 /// **The operator's box and two messages**: one to the operator and one to a bot.
 async fn operator_mail(mailboxes: &InMemoryMailboxes, operator: &EntityId) -> OperatorMail {
@@ -1088,7 +612,7 @@ async fn operator_mail(mailboxes: &InMemoryMailboxes, operator: &EntityId) -> Op
     }
 }
 
-/// [`with_an_operators_mail`] over the log: the operator and the instance record are written
+/// The seeded board plus an operator: the operator and the instance record are written
 /// through the writes of the stack.
 pub async fn with_an_operators_mail_over_the_log(board: &LogBoard) -> OperatorMail {
     let operator = EntityId("person:lisa".into());
