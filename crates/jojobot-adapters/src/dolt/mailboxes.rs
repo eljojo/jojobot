@@ -2464,7 +2464,7 @@ mod tests {
 
     #[tokio::test]
     async fn migrate_sender_column_rewrites_a_handle_stored_before_resolution_existed() {
-        use jojobot_domain::memory::NewEntity;
+        use jojobot_domain::memory::{Memory, NewEntity};
 
         let pool = shared_database("migrate-sender-column-mailbox")
             .await
