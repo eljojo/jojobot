@@ -860,10 +860,17 @@ async fn names_an_older_merge_moved_read_cleanly_and_are_not_named_twice() {
         .expect("the historical folded thing");
     let survivor_key = survivor.badge.expect("survivor identity");
     let folded_key = folded.badge.expect("folded identity");
-    sqlx::query("UPDATE entity SET merged_into = ? WHERE badge = ?")
-        .bind(&survivor_key)
-        .bind(&folded_key)
-        .execute(&pool)
+    // The older build recorded its fold as a merge event, which the import places.
+    DoltMemory::open(pool.clone())
+        .journaled()
+        .seed_merge(
+            &merged.folded,
+            &merged.survivor,
+            Some("filed twice"),
+            date(2026, 9, 3),
+            &EntityId("bot:sigma".into()),
+            Some("run-a"),
+        )
         .await
         .expect("the historical fold");
     // The store the older build filled: the names are the survivor's own rows.
