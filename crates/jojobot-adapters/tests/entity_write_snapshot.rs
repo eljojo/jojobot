@@ -24,15 +24,23 @@ type Version = (
     Option<String>,
 );
 
-async fn versions(pool: &sqlx::MySqlPool, handle: &str) -> Vec<Version> {
-    sqlx::query_as(
-        "SELECT ordinal, name, aliases, prose, archived_reason, archived_at IS NOT NULL, session \
-         FROM entity_write WHERE entity = ? ORDER BY ordinal",
-    )
-    .bind(handle)
-    .fetch_all(pool)
-    .await
-    .expect("the versions are readable")
+async fn versions(reads: &jojobot_domain::log::claims::Reads, handle: &str) -> Vec<Version> {
+    reads.entity_history(&EntityId(handle.into())).await.expect("the versions are readable")
+        .into_iter().map(|version| {
+            let snapshot = version.snapshot.expect("a current write keeps its snapshot");
+            (version.ordinal as i64, Some(snapshot.name),
+                Some(serde_json::to_string(&snapshot.aliases).expect("aliases")),
+                Some(snapshot.prose), snapshot.archived_reason,
+                snapshot.archived_at.is_some(), version.session)
+        }).collect()
+}
+
+async fn log_handles(pool: &sqlx::MySqlPool, store: DoltMemory) -> (jojobot_domain::log::claims::Writes, jojobot_domain::log::claims::Reads) {
+    let folded = jojobot_adapters::testing::legacy::writer_over_store(pool, std::sync::Arc::new(store)).await;
+    jojobot_adapters::testing::open_seam(&folded.writer(), pool).await;
+    let writes = jojobot_domain::log::claims::Writes::over_log(folded.writer().write_port(), jojobot_domain::clock::Clock::Real)
+        .serialised_by(folded.writer().serial());
+    (writes, folded.reads())
 }
 
 fn version(
@@ -63,20 +71,12 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
-
+    let (writer, memory) = log_handles(&pool, DoltMemory::open(pool.clone())).await;
     let handcart = EntityId("thing:handcart".into());
-    jojobot_adapters::testing::legacy::seed_entity_rows(
-        &pool,
-        NewEntity {
-            session: Some("mk01".into()),
-            ..NewEntity::new(handcart.clone(), "The Handcart", "test")
-        },
-    )
-    .await
-    .expect("the legacy entity row is seeded");
-    // Edits, prose and archives are decided over the claims State a writer holds.
-    let writer = jojobot_adapters::testing::legacy::writer_over(&pool).await;
+    writer.add_entity(NewEntity {
+        session: Some("mk01".into()),
+        ..NewEntity::new(handcart.clone(), "The Handcart", "test")
+    }).await.expect("created").written().expect("nothing collides");
     writer
         .update_entity(
             &handcart,
@@ -116,6 +116,7 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
         .await
         .expect("a restore");
 
+    let kept = versions(&memory, handcart.as_str()).await;
     // A rename moves the handle and files its version under the new one.
     let moved = EntityId("thing:shelf".into());
     writer
@@ -132,8 +133,7 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
         .written()
         .expect("nothing collides");
 
-    let kept = versions(&pool, handcart.as_str()).await;
-    let after_the_move = versions(&pool, moved.as_str()).await;
+    let after_the_move = versions(&memory, moved.as_str()).await;
     let current = memory
         .list_entities(None)
         .await
@@ -156,7 +156,7 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
     );
     assert_eq!(
         after_the_move,
-        vec![version(1, "The Cart", "[\"wagon\"]", prose, None, "mk07")]
+        [kept.clone(), vec![version(7, "The Cart", "[\"wagon\"]", prose, None, "mk07")]].concat()
     );
     // The projection answers as it always did.
     assert_eq!(current.name, "The Cart");
@@ -183,7 +183,6 @@ async fn the_history_of_an_entity_follows_its_handle_and_marks_what_an_older_bui
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
 
     let writer = jojobot_adapters::testing::TestStore::open(&pool)
         .await
@@ -192,18 +191,19 @@ async fn the_history_of_an_entity_follows_its_handle_and_marks_what_an_older_bui
         .await;
 
     let lisa = EntityId("person:lisa".into());
-    writer
-        .add_entity(NewEntity::new(lisa.clone(), "Lisa", "test"))
-        .await
-        .expect("add_entity ok")
-        .written()
-        .expect("nothing collides");
+    let legacy_pool = shared_database("entity_history_legacy").await.expect("a legacy database");
+    migrate::run(&legacy_pool).await.expect("the schema");
+    let pool = legacy_pool;
+    jojobot_adapters::testing::legacy::seed_entity_rows(&pool, NewEntity::new(lisa.clone(), "Lisa", "test"))
+        .await.expect("the legacy entity");
     // The version an older build would have left first: a write and a moment,
     // and none of the values.
     sqlx::query("UPDATE entity_write SET name = NULL, kind = NULL, source = NULL, boot = NULL, aliases = NULL, prose = NULL, badge = NULL, session = NULL WHERE entity = 'person:lisa'")
         .execute(&pool)
         .await
         .expect("the version is stripped to the old shape");
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let (writer, memory) = log_handles(&pool, DoltMemory::open(pool.clone())).await;
     let renamed = EntityId("person:homer".into());
     writer
         .rename_entity(
@@ -275,16 +275,6 @@ async fn on_log(memory: &jojobot_domain::log::claims::Writes, handle: &str, name
     );
 }
 
-async fn make(memory: &dyn Memory, handle: &str, name: &str) {
-    let made = memory
-        .add_entity(NewEntity::new(EntityId(handle.into()), name, "test"))
-        .await
-        .expect("add_entity ok");
-    assert!(
-        made.clone().written().is_some(),
-        "{handle} was blocked: {made:?}"
-    );
-}
 
 /// **A version an older build filed under a handle that has since been freed and
 /// taken by a new thing belongs to the thing that wore the handle then.** The
@@ -294,16 +284,16 @@ async fn make(memory: &dyn Memory, handle: &str, name: &str) {
 /// new thing's holds none of the old writes.
 #[tokio::test]
 async fn an_old_version_filed_under_a_reused_handle_belongs_to_the_thing_that_wore_it_then() {
-    let (_scratch, mut store, pool, memory) = store_with_old_rows("reused").await;
-    let writer = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let (_scratch, mut store, pool, _memory) = store_with_old_rows("reused").await;
     let krusty = EntityId("person:krusty".into());
-    make(&writer, "person:krusty", "Clown").await;
+    jojobot_adapters::testing::legacy::seed_entity_rows(&pool, NewEntity::new(krusty.clone(), "Clown", "test"))
+        .await.expect("the legacy entity");
     sqlx::query("UPDATE entity_write SET name = NULL, kind = NULL, source = NULL, boot = NULL, aliases = NULL, prose = NULL, badge = NULL, session = NULL WHERE entity = 'person:krusty'")
         .execute(&pool)
         .await
         .expect("the version is stripped to the old shape");
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let (writer, memory) = log_handles(&pool, DoltMemory::open(pool.clone())).await;
     let renamed = EntityId("person:barney-gumble".into());
     writer
         .rename_entity(
@@ -318,7 +308,7 @@ async fn an_old_version_filed_under_a_reused_handle_belongs_to_the_thing_that_wo
         .expect("a rename of the handle")
         .written()
         .expect("nothing collides");
-    make(&writer, "person:krusty", "Showman").await;
+    on_log(&writer, "person:krusty", "Showman").await;
 
     let of_renamed = memory.entity_history(&renamed).await.expect("history");
     let of_new = memory.entity_history(&krusty).await.expect("history");
