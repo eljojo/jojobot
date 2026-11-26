@@ -1870,6 +1870,23 @@ pub async fn a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles<
         "the folded role's renewal is dropped, not left under its own key: {held:?}"
     );
     assert_eq!(gone[0].moment, minute(3).to_string());
+    // Nothing is added and nothing else changes: the rows now are the rows before, less
+    // the folded role's one, each equal by value.
+    let kept: Vec<_> = before_the_merge
+        .iter()
+        .filter(|before| before.key != gone[0].key)
+        .collect();
+    assert_eq!(
+        held.len(),
+        kept.len(),
+        "the merge added a row to the home: {held:?} against {before_the_merge:?}"
+    );
+    for row in &kept {
+        assert!(
+            held.contains(row),
+            "a row the merge had no part in changed: {row:?} not in {held:?}"
+        );
+    }
     assert!(
         held.iter().any(|now| now.moment == minute(1).to_string()),
         "the survivor's own row is kept: {held:?}"
