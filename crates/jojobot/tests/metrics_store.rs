@@ -110,7 +110,7 @@ const STORE_CALLS: &[(&str, &str)] = &[
 /// boundary. The closed pool reproduces real adapter errors without a server.
 async fn observed_calls() -> String {
     use jojobot_adapters::dolt::{
-        mailboxes::DoltMailboxes, memory::DoltMemory, requests::DoltRequests,
+        mailboxes::DoltMailboxes, requests::DoltRequests,
         sessions::DoltSessions,
     };
     use jojobot_adapters::observe::Observation;
@@ -187,9 +187,17 @@ async fn observed_calls() -> String {
     let owners = Arc::new(jojobot_adapters::owners::MemoryOwners::new(
         jojobot_domain::memory::testing::reads_of(&*memory),
     ));
+    let harness = jojobot_adapters::testing::log_harness::LogHarness::boot(
+        &Default::default(),
+        &[],
+    )
+    .await;
+    let failed_reads = harness.reads.clone().with_read_fault(|_| {
+        Err(MemoryError::Store("pool closed".into()))
+    });
     assert!(
         observation
-            .memory(Arc::new(DoltMemory::open(pool.clone())))
+            .memory(Arc::new(failed_reads))
             .list_entities(None)
             .await
             .is_err()
