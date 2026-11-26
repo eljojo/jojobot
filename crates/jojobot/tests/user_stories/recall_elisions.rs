@@ -100,7 +100,7 @@ async fn a_bots_charter_note_is_not_said_twice() {
 /// deployed build filled holds such pages.
 async fn with_a_page(story: &Story, handle: &str, page: &str) {
     story
-        .memory_store()
+        .writes()
         .set_prose(&EntityId(handle.into()), page, None)
         .await
         .expect("the page is set");

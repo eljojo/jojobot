@@ -230,7 +230,7 @@ async fn an_old_bot(story: &Story, slug: &str, name: &str) {
     use jojobot_domain::memory::{EntityId, NewEntity};
     let id = EntityId(format!("bot:{slug}"));
     story
-        .memory_store()
+        .writes()
         .add_entity(NewEntity::new(id.clone(), name, "user-named"))
         .await
         .expect("the bot is written")
@@ -437,8 +437,9 @@ async fn set_told_underneath(story: &Story, bot: &str, told: &[String], what: &s
     use jojobot_domain::memory::review::is_release_notes_record;
     use jojobot_domain::memory::{EntityId, FactPatch};
     let handle = EntityId(bot.into());
-    let memory = story.memory_store();
-    let ledger = memory
+    let memory = story.writes();
+    let reads = story.reads();
+    let ledger = reads
         .recall(&handle)
         .await
         .expect("delta reads")
@@ -863,11 +864,7 @@ async fn archiving_a_bots_first_claim_leaves_its_ledger_and_it_is_sent_nothing()
 
     // The caller's claim carries no ledger key.
     let marge = EntityId("bot:marge".into());
-    let held = story
-        .memory_store()
-        .recall(&marge)
-        .await
-        .expect("marge reads");
+    let held = story.reads().recall(&marge).await.expect("marge reads");
     let first = held
         .iter()
         .find(|fact| fact.address().to_string() == claim)
@@ -983,7 +980,7 @@ async fn a_start_that_sends_a_note_leaves_a_reviewed_bot_reviewed() {
 #[tokio::test]
 async fn a_bot_is_never_left_without_the_record_of_what_it_was_told() {
     for failing in ["entity", "box"] {
-        let story = Story::begin("bot:otto").await;
+        let story = Story::begin_over_the_fake("bot:otto").await;
         // `held` and `told_ids` make the same keys-only recall with no write
         // between, so the second must be served whole, not as a handle.
         let s = story.session().await.asking_whole();

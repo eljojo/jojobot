@@ -11,7 +11,7 @@ pub(super) const RULES: &str = "topic:rules-springfield";
 pub(super) async fn world(story: &Story) -> Session {
     // This instance's schema narrows the ledger's pointer to decisions.
     story
-        .memory_store()
+        .writes()
         .declare_type(
             DeclaredType::new(
                 "thing",

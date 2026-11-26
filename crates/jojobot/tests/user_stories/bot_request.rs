@@ -53,7 +53,7 @@ async fn a_bot_and_a_machine(marge: &Session) {
 
 #[tokio::test]
 async fn a_manager_asks_for_a_bot_and_only_its_app_reports_on_it() {
-    let (story, token) = Story::begin_serving_an_app_on_the_log(
+    let (story, token) = Story::begin_serving_an_app(
         "bot:marge",
         APP,
         vec![
@@ -351,7 +351,7 @@ async fn observed(story: &Story, token: &str, handle: &str) -> serde_json::Value
 /// generation, so a change it cannot see would leave the bot unchanged.
 #[tokio::test]
 async fn clearing_a_spec_key_raises_the_generation_and_the_generation_stays() {
-    let story = Story::begin_on_the_log("bot:marge").await;
+    let story = Story::begin("bot:marge").await;
     let marge = story.session().await.asking_whole();
     a_bot_and_a_machine(&marge).await;
     let created = marge
@@ -389,7 +389,7 @@ async fn clearing_a_spec_key_raises_the_generation_and_the_generation_stays() {
 /// the spec again.
 #[tokio::test]
 async fn clearing_an_older_desired_claim_keeps_the_generation() {
-    let (story, token) = Story::begin_serving_an_app_on_the_log(
+    let (story, token) = Story::begin_serving_an_app(
         "bot:marge",
         APP,
         vec![
@@ -479,7 +479,7 @@ async fn clearing_an_older_desired_claim_keeps_the_generation() {
 /// is the third verb that writes the keys.
 #[tokio::test]
 async fn updating_the_entity_raises_the_generation_of_a_request() {
-    let (_story, marge) = Story::begin_with_session_on_the_log("bot:marge").await;
+    let (_story, marge) = Story::begin_with_session("bot:marge").await;
     a_bot_and_a_machine(&marge).await;
     marge
         .call("add_entity", creating(spec("bot:homer", "machine:theta")))
@@ -669,7 +669,7 @@ async fn naming_a_manager_beside_the_target_does_not_change_who_judges_it() {
 /// changes no key.
 #[tokio::test]
 async fn taking_back_an_older_partial_spec_carries_the_next_generation() {
-    let (_story, marge) = Story::begin_with_session_on_the_log("bot:marge").await;
+    let (_story, marge) = Story::begin_with_session("bot:marge").await;
     a_bot_and_a_machine(&marge).await;
     marge
         .call("add_entity", creating(spec("bot:homer", "machine:theta")))
@@ -743,7 +743,7 @@ async fn taking_back_an_older_partial_spec_carries_the_next_generation() {
 /// named, so the number goes up to 5 and never falls back to an older one.
 #[tokio::test]
 async fn archiving_a_claim_of_a_request_carries_the_next_generation() {
-    let (_story, marge) = Story::begin_with_session_on_the_log("bot:marge").await;
+    let (_story, marge) = Story::begin_with_session("bot:marge").await;
     a_bot_and_a_machine(&marge).await;
     marge
         .call("add_entity", creating(spec("bot:homer", "machine:theta")))
@@ -812,7 +812,7 @@ async fn archiving_a_claim_of_a_request_carries_the_next_generation() {
 /// spec key leaves the spec as it was and carries none.
 #[tokio::test]
 async fn merging_a_spec_onto_a_request_carries_the_next_generation() {
-    let (_story, marge) = Story::begin_with_session_on_the_log("bot:marge").await;
+    let (_story, marge) = Story::begin_with_session("bot:marge").await;
     a_bot_and_a_machine(&marge).await;
     marge
         .call("add_entity", creating(spec("bot:homer", "machine:theta")))
@@ -876,7 +876,7 @@ async fn merging_a_spec_onto_a_request_carries_the_next_generation() {
 /// such a carrier does the same.
 #[tokio::test]
 async fn taking_back_a_covered_carrier_carries_the_next_generation() {
-    let (_story, marge) = Story::begin_with_session_on_the_log("bot:marge").await;
+    let (_story, marge) = Story::begin_with_session("bot:marge").await;
     a_bot_and_a_machine(&marge).await;
     marge
         .call("add_entity", creating(spec("bot:homer", "machine:theta")))

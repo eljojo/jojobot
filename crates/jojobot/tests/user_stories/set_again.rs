@@ -62,7 +62,7 @@ async fn ours_selects_before_theirs_lands<T>(
     theirs: impl std::future::Future<Output = T>,
     ours: impl std::future::Future<Output = Value>,
 ) -> Value {
-    let writer = story.memory_fold.writer();
+    let writer = story.writer.clone();
     let gate = store.holds_the_next_write();
     let theirs_may_start = tokio::sync::Notify::new();
     let ours_may_start = tokio::sync::Notify::new();

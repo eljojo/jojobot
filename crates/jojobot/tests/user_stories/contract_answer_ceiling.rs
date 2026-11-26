@@ -192,7 +192,7 @@ async fn world(aged: bool, handle_the_notes: bool) -> World {
     let opening = first.session().await;
     opening.add("bot:sigma", "Sigma").await;
 
-    let memory = first.memory_store();
+    let memory = first.writes();
     let today: jiff::civil::Date = "2026-10-01".parse().expect("a day");
     let mut handles = Vec::new();
     for i in 0..ENTITIES {
@@ -355,7 +355,7 @@ async fn world(aged: bool, handle_the_notes: bool) -> World {
         use jojobot_domain::memory::capacity::{ENGINE_RECORD, RELEASE_NOTES_RECORD};
         use jojobot_domain::memory::{FactPatch, FactStatus};
         let otto = EntityId("bot:otto".into());
-        for fact in memory.recall(&otto).await.expect("otto reads") {
+        for fact in first.reads().recall(&otto).await.expect("otto reads") {
             if fact.fields.get(ENGINE_RECORD).map(String::as_str) == Some(RELEASE_NOTES_RECORD) {
                 memory
                     .update_fact(
@@ -927,8 +927,7 @@ async fn a_walk_of_list_entities_returns_each_entity_once_under_the_ceiling() {
     // State, and the store beneath may hold rows the State was not told of.
     let mut stored: Vec<String> = world
         ._story
-        .memory_index
-        .memory()
+        .reads()
         .list_entities(None)
         .await
         .expect("the store lists its entities")
@@ -1335,7 +1334,7 @@ async fn a_fact_larger_than_the_ceiling_is_served_whole_and_the_pointer_says_so(
     use jojobot_domain::memory::{EntityId, EntityKind, Guarded, NewEntity, NewFact};
 
     let first = Story::begin("bot:otto").await;
-    let memory = first.memory_store();
+    let memory = first.writes();
     let today: jiff::civil::Date = "2026-10-01".parse().expect("a day");
     let huge = filler(ANSWER_CEILING + 5_000, 3);
     let mut written_len = 0;

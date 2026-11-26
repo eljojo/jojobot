@@ -144,7 +144,7 @@ async fn a_thing_the_old_build_left_holding_both_runs_out_and_ended_is_not_owed(
     use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
     let (story, s) = Story::begin_with_session("bot:otto").await;
-    let store = story.memory_store();
+    let store = story.writes();
     let desk = EntityId(DESK.into());
     store
         .add_entity(NewEntity::new(desk.clone(), "Standing desk", "user-named"))

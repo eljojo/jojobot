@@ -19,7 +19,7 @@ async fn an_old_bot(story: &Story, slug: &str, name: &str) {
     use jojobot_domain::memory::{EntityId, NewEntity};
     let id = EntityId(format!("bot:{slug}"));
     story
-        .memory_store()
+        .writes()
         .add_entity(NewEntity::new(id.clone(), name, "user-named"))
         .await
         .expect("the bot is written")

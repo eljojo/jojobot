@@ -5,7 +5,7 @@
 use jojobot_domain::app::operations::OperationSpec;
 use serde_json::Value;
 
-use super::{Arc, InMemoryMailboxes, InMemoryMemory, InMemorySessions, Story, Timing};
+use super::{Arc, InMemoryMailboxes, InMemorySessions, Story, Timing, World};
 
 impl Story {
     /// **Serve a jojobot with one unstable-tier app registered**, wired as the
@@ -27,26 +27,6 @@ impl Story {
         bot: &str,
         apps: Vec<(&str, Vec<OperationSpec>)>,
     ) -> (Self, Vec<String>) {
-        Self::begin_serving_apps_over(bot, apps, false).await
-    }
-
-    /// [`begin_serving_an_app`](Story::begin_serving_an_app) with memory on the log, as
-    /// [`begin_on_the_log`](Story::begin_on_the_log) serves it.
-    pub async fn begin_serving_an_app_on_the_log(
-        bot: &str,
-        app: &str,
-        operations: Vec<OperationSpec>,
-    ) -> (Self, String) {
-        let (story, mut tokens) =
-            Self::begin_serving_apps_over(bot, vec![(app, operations)], true).await;
-        (story, tokens.remove(0))
-    }
-
-    async fn begin_serving_apps_over(
-        bot: &str,
-        apps: Vec<(&str, Vec<OperationSpec>)>,
-        on_log: bool,
-    ) -> (Self, Vec<String>) {
         let bare = bot
             .strip_prefix("bot:")
             .expect("a bot handle carries its kind prefix");
@@ -56,7 +36,6 @@ impl Story {
         // table for the whole test process, so a story cannot hold it empty to pin
         // that order; `tests/app_grant_kinds_start.rs` starts the real binary and
         // does.
-        let memory = InMemoryMemory::booted();
         let mut tokens = Vec::new();
         let mut principals = Vec::new();
         for (app, operations) in apps {
@@ -79,9 +58,9 @@ impl Story {
             );
             tokens.push(token);
         }
-        let story = Self::spawn_serving_over(
+        let story = Self::spawn_serving(
             bare,
-            Self::wired(memory),
+            World::fresh(),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
@@ -91,7 +70,6 @@ impl Story {
             None,
             jojobot_mcp::orientation::skills::SKILLS,
             jojobot::app_api::Apps::new(principals),
-            on_log,
         )
         .await;
         story.stand_up_the_bot().await;

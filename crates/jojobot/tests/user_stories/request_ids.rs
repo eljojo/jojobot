@@ -149,7 +149,7 @@ async fn a_reused_id_replays_its_own_receipt_after_a_late_old_fill() {
     use jojobot_domain::memory::EntityId;
     use jojobot_domain::request::{RequestId, Requests};
 
-    let story = Story::begin("bot:otto").await;
+    let story = Story::begin_over_the_fake("bot:otto").await;
     let s = story.session().await.asking_whole();
     s.add("person:milhouse", "Milhouse").await;
     let first = s
@@ -424,7 +424,8 @@ async fn a_type_and_a_charter_sent_twice_under_one_id_keep_the_first() {
 
 #[tokio::test]
 async fn a_message_posted_and_retired_twice_under_one_id_is_posted_and_retired_once() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
+    let story = Story::begin_over_the_fake("bot:otto").await;
+    let s = story.session().await;
     let other = story.as_bot("bot:assistant").await;
 
     let post = json!({

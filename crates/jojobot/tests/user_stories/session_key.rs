@@ -17,7 +17,7 @@ async fn voucher_held_by(story: &Story, slug: &str, holder: &str) -> EntityId {
     let voucher = EntityId(format!("voucher:{slug}"));
     let today: jiff::civil::Date = "2026-10-09".parse().expect("a day");
     let issued = story
-        .memory_store()
+        .writes()
         .add_entity_with_first_claim(
             NewEntity::new(voucher.clone(), format!("Grant {slug}"), "jojobot"),
             {

@@ -8,7 +8,9 @@ impl Story {
     pub async fn the_store_changed_underneath(&self) {
         self.runs_image.rebuild().await.expect("the runs load");
         self.mail_image.rebuild().await.expect("the board loads");
-        jojobot::wiring::fill_memory(&self.memory_fold, &self.memory_index).await;
+        if let Some(folded) = &self.memory_fold {
+            jojobot::wiring::fill_memory(folded, &self.memory_index).await;
+        }
     }
 
     /// **A message in a box the store cannot read**, planted past the served

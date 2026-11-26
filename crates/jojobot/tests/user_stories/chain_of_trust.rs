@@ -38,7 +38,7 @@ pub(super) async fn issue_through_the_store(story: &Story, voucher: &EntityId) -
         .collect(),
         ..NewFact::about(voucher.clone(), "a voucher for boot-as on patty", today)
     });
-    let memory = story.memory_store();
+    let memory = story.writes();
     let mut issued = memory
         .add_entity_with_first_claim(new.clone(), first.clone())
         .await

@@ -22,7 +22,7 @@ async fn entries_with_one_order_key_read_by_claim_number_not_by_text() {
     a_list_on_the_trip(&s, "homer-chores", json!({"tick": "sink"})).await;
     // The list's own first claim is `f1`: nine more entries make the last two
     // `f9` and `f10`.
-    let memory = story.memory_store();
+    let memory = story.writes();
     let today: jiff::civil::Date = "2026-10-01".parse().expect("a day");
     let list = EntityId("list:homer-chores".into());
     let keys = ["b", "c", "d", "e", "f", "g", "h", "n", "n"];
@@ -69,7 +69,7 @@ async fn document_sections_with_one_order_key_read_by_claim_number_not_by_text()
 
     let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("document:homer", "Homer").await;
-    let memory = story.memory_store();
+    let memory = story.writes();
     let today: jiff::civil::Date = "2026-10-01".parse().expect("a day");
     let document = EntityId("document:homer".into());
     let keys = ["a", "b", "c", "d", "e", "f", "g", "h", "n", "n"];

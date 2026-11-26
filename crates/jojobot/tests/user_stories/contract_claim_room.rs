@@ -206,7 +206,7 @@ async fn the_limit_for_a_claim_is_where_a_read_of_it_stops_fitting() {
     let served = |len: usize| {
         let (story, otto) = (&story, &otto);
         async move {
-            let memory = story.memory_store();
+            let memory = story.writes();
             let id = EntityId::new(EntityKind::THING, word(60_000 + len));
             let added = memory
                 .add_entity(NewEntity::new(
@@ -621,7 +621,7 @@ async fn a_thing_whose_own_row_is_over_names_the_row_and_the_way_out_of_it() {
     use jojobot_domain::memory::{EntityId, EntityKind, Guarded, NewEntity};
 
     let first = Story::begin("bot:otto").await;
-    let memory = first.memory_store();
+    let memory = first.writes();
     let id = EntityId::new(EntityKind::THING, word(120_000));
     let mut full = NewEntity::new(id.clone(), format!("Spot {}", word(120_000)), "user-named");
     full.aliases = aliases(120_000, 200);
@@ -828,7 +828,7 @@ async fn a_thing_whose_aliases_are_past_one_answer(
     let id = EntityId::new(EntityKind::THING, word(seed));
     let mut full = NewEntity::new(id.clone(), format!("Spot {}", word(seed)), "user-named");
     full.aliases = aliases(seed, count);
-    let added = first.memory_store().add_entity(full).await;
+    let added = first.writes().add_entity(full).await;
     assert!(matches!(added, Ok(Guarded::Written(_))), "{added:?}");
     let story = first.restarted().await;
     (first, story, id.as_str().to_string())
