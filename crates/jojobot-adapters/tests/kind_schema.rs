@@ -28,9 +28,9 @@ fn state(mut fact: NewFact) -> NewFact {
 }
 
 /// The entities a selection answers with.
-async fn selected(store: &TestStore, select: graph::Selection) -> Vec<EntityId> {
+async fn selected(reads: &jojobot_domain::log::claims::Reads, select: graph::Selection) -> Vec<EntityId> {
     graph::walk(
-        &store.reads,
+        reads,
         &[],
         &graph::GraphQuery {
             select,
@@ -361,7 +361,7 @@ async fn an_ordering_on_the_schedule_date_is_licensed_by_the_kind() {
     }
 
     let after_june = selected(
-        &store,
+        &store.reads,
         graph::Selection {
             kind: Some(EntityKind::RHYTHM),
             fields: vec![graph::FieldFilter {
@@ -464,7 +464,7 @@ async fn the_required_keys_are_the_ones_the_loop_actually_writes() {
         .expect("nothing blocked it");
 
     let carried = selected(
-        &store,
+        &store.reads,
         graph::Selection {
             subject: Some(descale.clone()),
             ..graph::Selection::default()
