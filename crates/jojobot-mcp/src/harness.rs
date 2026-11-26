@@ -726,6 +726,25 @@ pub(crate) fn handler_on(served: &Served) -> Jojobot {
     )
 }
 
+/// [`handler_on`] over the registry the case gives it, so two connections that share one
+/// registry share what hangs on it, as two connections of one process do.
+pub(crate) fn handler_on_registry(
+    served: &Served,
+    registry: Arc<crate::sid::SessionRegistry>,
+) -> Jojobot {
+    Jojobot::new(
+        crate::MemoryPorts {
+            reads: served.reads.clone(),
+            writes: served.writes.clone(),
+        },
+        Arc::new(SpySearch::default()),
+        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        Arc::new(InMemorySessions::new()),
+        Arc::new(InMemoryTeachings::new()),
+        registry,
+    )
+}
+
 /// [`handler_on`] with the search port a case gives it, so a type-only question is answered
 /// by the port with the hits the case chose.
 pub(crate) fn handler_on_searching(served: &Served, search: Arc<SpySearch>) -> Jojobot {

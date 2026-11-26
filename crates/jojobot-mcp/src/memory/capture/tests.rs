@@ -4369,9 +4369,10 @@ async fn a_capture_on_a_list_waits_for_that_lists_placement_lock_and_no_other() 
 /// happen; this one lets the second caller read before the first has written.
 fn two_connections() -> (Jojobot, Jojobot, crate::harness::Served) {
     let world = crate::harness::Served::plain().over(crate::harness::YieldsAround::wrapping());
+    let registry = seeded_registry();
     (
-        crate::harness::handler_on(&world),
-        crate::harness::handler_on(&world),
+        crate::harness::handler_on_registry(&world, registry.clone()),
+        crate::harness::handler_on_registry(&world, registry),
         world,
     )
 }
