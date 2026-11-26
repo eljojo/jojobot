@@ -22,7 +22,11 @@ async fn an_object_names_the_claims_it_cannot_serve_beside_the_claims_it_can() {
     )
     .await;
     let milhouse = captured(&memory, "person:milhouse").await;
-    let facts = memory.recall(&milhouse.id).await.expect("recall reads");
+    let facts = memory
+        .reads
+        .recall(&milhouse.id)
+        .await
+        .expect("recall reads");
     let doc = |unmapped: Vec<UnmappedClaim>| DocScan {
         doc_id: "milhouse".into(),
         title: milhouse.name.clone(),

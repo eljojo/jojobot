@@ -13,14 +13,19 @@ use jojobot_domain::teaching::testing::InMemoryTeachings;
 /// so both see the same entities — the shape the search-routed path needs
 /// proving against: a store real writes landed in, and a search port
 /// configured separately from it.
-fn shared_memory() -> Arc<InMemoryMemory> {
-    Arc::new(InMemoryMemory::booted())
+fn shared_memory() -> crate::harness::Served {
+    crate::harness::Served::bare()
 }
 
 /// A handler over a given store and a given search port — the two halves
 /// [`shared_memory`] and a caller-configured [`SpySearch`] let a test hold
 /// apart, where [`handler`] fixes both.
-fn handler_on(memory: Arc<InMemoryMemory>, search: Arc<SpySearch>) -> Jojobot {
+fn handler_on(memory: crate::harness::Served, search: Arc<SpySearch>) -> Jojobot {
+    crate::harness::handler_on_searching(&memory, search)
+}
+
+/// [`handler_on`] over a store double, for the cases that use a helper only the double has.
+fn handler_on_fake(memory: Arc<InMemoryMemory>, search: Arc<SpySearch>) -> Jojobot {
     Jojobot::new(
         crate::MemoryPorts::over(memory),
         search,
@@ -35,8 +40,9 @@ fn handler_on(memory: Arc<InMemoryMemory>, search: Arc<SpySearch>) -> Jojobot {
 /// store rather than hand-built — so the `Hit` a configured [`SpySearch`]
 /// answers with is the thing that was actually written, not a guess at
 /// its shape.
-async fn captured(memory: &InMemoryMemory, id: &str) -> Entity {
+async fn captured(memory: &crate::harness::Served, id: &str) -> Entity {
     memory
+        .reads
         .list_entities(None)
         .await
         .expect("list ok")
@@ -4671,6 +4677,7 @@ async fn a_query_naming_a_displaced_type_names_it_once_in_the_answer() {
     let memory = shared_memory();
     let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
     memory
+        .writes
         .declare_type(
             DeclaredType::new(
                 "roster",
@@ -4681,6 +4688,7 @@ async fn a_query_naming_a_displaced_type_names_it_once_in_the_answer() {
         .await
         .expect("the caller's own declaration lands");
     memory
+        .writes
         .declare_type(
             DeclaredType::shipped("roster", vec![Field::new("starts", ValueType::Date)]),
             None,
@@ -4716,6 +4724,7 @@ async fn a_query_naming_a_type_never_displaced_names_nothing() {
     let memory = shared_memory();
     let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
     memory
+        .writes
         .declare_type(
             DeclaredType::shipped(
                 "always-shipped-recall",
@@ -6589,6 +6598,7 @@ async fn a_subject_recall_counts_the_block_it_adds_when_it_cuts_at_every_size_of
         let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
         let subject = EntityId::new(EntityKind::THING, spread_slug(0));
         memory
+            .writes
             .add_entity(NewEntity::new(subject.clone(), "Gizmo", "user-named"))
             .await
             .expect("a thing lands");
@@ -6598,7 +6608,7 @@ async fn a_subject_recall_counts_the_block_it_adds_when_it_cuts_at_every_size_of
                 format!("{i:04} {}", "x".repeat(content_len)),
                 "2026-10-01".parse().expect("a day"),
             );
-            memory.capture(fact).await.expect("a fact lands");
+            memory.writes.capture(fact).await.expect("a fact lands");
         }
         let body = recall_json(&jojobot, of(subject.as_str())).await;
         let size = crate::answer::served_len(&body);
@@ -6628,6 +6638,7 @@ async fn a_kind_recall_counts_the_block_it_adds_when_it_cuts_at_every_size_of_ob
         for i in 0..held {
             let id = EntityId::new(EntityKind::THING, spread_slug(i));
             let added = memory
+                .writes
                 .add_entity(NewEntity::new(
                     id.clone(),
                     format!("Gizmo {}", spread_slug(i)),
@@ -6647,7 +6658,7 @@ async fn a_kind_recall_counts_the_block_it_adds_when_it_cuts_at_every_size_of_ob
                 .into_iter()
                 .collect();
             fact.sets = ["note".to_string()].into_iter().collect();
-            let noted = memory.capture(fact).await;
+            let noted = memory.writes.capture(fact).await;
             assert!(
                 matches!(noted, Ok(Guarded::Written(_))),
                 "a note lands: {noted:?}"
@@ -6702,6 +6713,7 @@ async fn a_subject_recall_is_full_to_within_one_fact_as_the_answer_is_served() {
         let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
         let subject = EntityId::new(EntityKind::THING, spread_slug(0));
         memory
+            .writes
             .add_entity(NewEntity::new(subject.clone(), "Gizmo", "user-named"))
             .await
             .expect("a thing lands");
@@ -6711,7 +6723,7 @@ async fn a_subject_recall_is_full_to_within_one_fact_as_the_answer_is_served() {
                 format!("{i:04} {}", "x".repeat(content_len)),
                 "2026-10-01".parse().expect("a day"),
             );
-            memory.capture(fact).await.expect("a fact lands");
+            memory.writes.capture(fact).await.expect("a fact lands");
         }
         let mut page = recall_json(&jojobot, of(subject.as_str())).await;
         let shown = page["objects"][0]["facts"].as_array().expect("facts").len();
@@ -6759,6 +6771,7 @@ async fn a_kind_recall_is_full_to_within_one_object_as_the_answer_is_served() {
         for i in 0..held {
             let id = EntityId::new(EntityKind::THING, spread_slug(i));
             memory
+                .writes
                 .add_entity(NewEntity::new(
                     id.clone(),
                     format!("Gizmo {}", spread_slug(i)),
@@ -6775,7 +6788,7 @@ async fn a_kind_recall_is_full_to_within_one_object_as_the_answer_is_served() {
                 .into_iter()
                 .collect();
             fact.sets = ["note".to_string()].into_iter().collect();
-            memory.capture(fact).await.expect("a note lands");
+            memory.writes.capture(fact).await.expect("a note lands");
         }
         let recalled = |offset: Option<u32>| RecallArgs {
             kind: Some("thing".into()),
@@ -6970,13 +6983,6 @@ async fn a_field_filtered_recall_asks_for_the_carriers(inner: Arc<dyn Memory>) {
         asked.iter().all(|q| q.holding.is_empty()),
         "the index is not asked about what only a record says: {asked:?}"
     );
-}
-
-/// **A recall that filters on a key answers the things that carry it**, over the
-/// fake.
-#[tokio::test]
-async fn over_the_fake_a_field_filtered_recall_answers_the_things_carrying_the_key() {
-    a_field_filtered_recall_asks_for_the_carriers(shared_memory()).await;
 }
 
 /// The same case over the real store: the answers are the same, and the index
@@ -7253,7 +7259,7 @@ async fn a_recall_reads_everyone_when_the_index_is_behind_the_store() {
 /// not read, fails.
 #[tokio::test]
 async fn a_browse_that_does_not_fit_reads_only_what_it_serves_and_counts_the_rest() {
-    let memory = shared_memory();
+    let memory = Arc::new(InMemoryMemory::booted());
     let jojobot = handler_over(memory.clone());
     let handles: Vec<String> = (0..60)
         .map(|i| EntityId::new(EntityKind::PLACE, format!("browse-{i:02}")).to_string())
@@ -8287,8 +8293,8 @@ mod unmapped;
 /// nothing either.
 #[tokio::test]
 async fn recall_of_a_survivor_names_the_claim_the_merge_did_not_list() {
-    let memory = shared_memory();
-    let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
+    let memory = Arc::new(InMemoryMemory::booted());
+    let jojobot = handler_on_fake(memory.clone(), Arc::new(SpySearch::default()));
     let sid = writing_as(&jojobot);
     for handle in [
         "person:milhouse",
@@ -10285,8 +10291,8 @@ async fn an_app_written_claim_says_so_on_a_records_read_and_on_its_history_and_a
     use jojobot_domain::app::{
         AppPrincipal, AppSpec, DeployEvent, RECORD_DEPLOY_EVENT, authorize, hash_token, mint_token,
     };
-    let memory = shared_memory();
-    let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
+    let memory = Arc::new(InMemoryMemory::booted());
+    let jojobot = handler_on_fake(memory.clone(), Arc::new(SpySearch::default()));
     memory
         .add_entity(NewEntity::new(
             EntityId("thread:springfield-deploys".into()),
@@ -10398,6 +10404,7 @@ async fn recall_serves_recorded_by_on_an_app_claim_and_the_claim_is_not_rewritte
         received_at: "2026-10-18T12:00:00Z".into(),
     });
     let landed = memory
+        .writes
         .capture(by_an_app)
         .await
         .expect("the app's claim lands");
@@ -10514,7 +10521,7 @@ async fn a_list_whose_linked_work_cannot_be_read_answers_an_outage_not_a_finishe
         .expect("the healthy handler answers");
     assert_eq!(whole["reads"], "2 of 3 done", "{whole}");
 
-    memory.damage_the_merge_chain_of(&EntityId("work:gamma".into()));
+    memory.damage_the_merge_chain_of("work:gamma");
     let outage = progress_of_errands(&jojobot)
         .await
         .expect_err("a failed read of linked work is an error, not a shorter bundle");
