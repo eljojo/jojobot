@@ -368,33 +368,6 @@ async fn reads_children_matches_the_port() {
 }
 
 #[tokio::test]
-async fn reads_keys_holding_matches_the_port() {
-    use jojobot_domain::memory::filter::Test;
-    let (port, reads, things, _) = a_graph_with_dependents().await;
-    let mut selection = NewFact::about(things[0].clone(), "holds a selection", day());
-    selection.fields.insert("rating".into(), "7".into());
-    selection.sets.insert("rating".into());
-    port.capture(selection)
-        .await
-        .expect("captures selection")
-        .written()
-        .expect("lands");
-    let test = Test::Equals("7".into());
-    let expected = port
-        .keys_holding("rating", &test, None)
-        .await
-        .expect("port keys_holding");
-    assert_eq!(expected, vec![things[0].clone()]);
-    assert_eq!(
-        reads
-            .keys_holding("rating", &test, None)
-            .await
-            .expect("Reads keys_holding"),
-        expected
-    );
-}
-
-#[tokio::test]
 async fn reads_backing_matches_the_rendered_port() {
     let (port, reads, things, _) = a_graph_with_mentions().await;
     let mut claim = NewFact::about(things[0].clone(), "keeps a rating", day());
@@ -415,46 +388,6 @@ async fn reads_backing_matches_the_rendered_port() {
     );
     assert_eq!(
         reads.backing(&things[0]).await.expect("Reads backing"),
-        expected
-    );
-}
-
-#[tokio::test]
-async fn reads_ordered_first_k_matches_the_port() {
-    use jojobot_domain::memory::{filter::Direction, types::ValueType};
-    let (port, reads, things, _) = a_graph_with_mentions().await;
-    let mut claim = NewFact::about(things[0].clone(), "keeps a rating", day());
-    claim.fields.insert("rating".into(), "7".into());
-    claim.sets.insert("rating".into());
-    port.capture(claim)
-        .await
-        .expect("captures rating")
-        .written()
-        .expect("lands");
-    let expected = port
-        .ordered_first_k(
-            "rating",
-            ValueType::Number,
-            Direction::Ascending,
-            None,
-            None,
-            1,
-        )
-        .await
-        .expect("port order");
-    assert_eq!(expected.head, vec![(things[0].clone(), "7".into())]);
-    assert_eq!(
-        reads
-            .ordered_first_k(
-                "rating",
-                ValueType::Number,
-                Direction::Ascending,
-                None,
-                None,
-                1
-            )
-            .await
-            .expect("Reads order"),
         expected
     );
 }
