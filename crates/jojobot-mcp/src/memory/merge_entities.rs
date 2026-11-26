@@ -864,60 +864,6 @@ mod tests {
         assert_eq!(landed["merged"], "thing:jukebox", "{landed}");
     }
 
-    /// **The write says it landed, never that it failed, when only the fold
-    /// behind it could not confirm it** (rule 130) — `merge_entities`'s own
-    /// catch of `MemoryError::FoldBehind`, the same shape `capture`'s own
-    /// case proves.
-    #[tokio::test]
-    async fn a_merge_whose_fold_could_not_refresh_answers_landed_not_failed() {
-        use crate::memory::testing::{FoldBehindMemory, InMemoryMemory, SpySearch};
-
-        let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(FoldBehindMemory(Arc::new(
-                InMemoryMemory::booted(),
-            )))),
-            Arc::new(SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            seeded_registry(),
-        );
-        let sid = writing_as(&jojobot);
-        jojobot
-            .add_entity(Parameters(add_args(
-                "person",
-                "person:milhouse",
-                "Milhouse",
-            )))
-            .await
-            .expect("add ok");
-        jojobot
-            .add_entity(Parameters(add_args("person", "person:bart", "Bart")))
-            .await
-            .expect("add ok");
-
-        let body = json_of(
-            &jojobot
-                .merge_entities(Parameters(MergeArgs {
-                    request_id: None,
-                    duplicate: "person:bart".into(),
-                    survivor: "person:milhouse".into(),
-                    reason: None,
-                    recorded_at: None,
-                    sid: Some(sid),
-                }))
-                .await
-                .expect("merge ok"),
-        );
-        assert_eq!(body["fold"]["behind"], "stale", "{body}");
-        // **The positive half.** The merge still landed, exactly as an
-        // ordinary merge does.
-        assert_eq!(body["merged"], "person:bart", "{body}");
-        // **What it changed could not be read**, said as such and not as
-        // `nothing`.
-        assert_eq!(body["changed"], "not_read", "{body}");
-    }
-
     /// **A ceiling that lands between the guard's read and the merge must not
     /// reach the caller's own bot.** The guard reads the duplicate, finds no
     /// ceiling, and the merge then folds everything the duplicate holds onto

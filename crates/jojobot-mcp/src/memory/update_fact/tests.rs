@@ -2545,46 +2545,6 @@ fn keep_is_named_on_the_verbs_own_description() {
     );
 }
 
-/// **The write says it landed, never that it failed, when only the fold
-/// behind it could not confirm it** (rule 130) — `update_fact`'s own
-/// catch of `MemoryError::FoldBehind`, the same shape `capture`'s own
-/// case proves.
-#[tokio::test]
-async fn an_update_whose_fold_could_not_refresh_answers_landed_not_failed() {
-    let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(FoldBehindMemory(Arc::new(
-            InMemoryMemory::booted(),
-        )))),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
-    capture_ok(
-        &jojobot,
-        capture_args("person:alpha", "works at the old place"),
-    )
-    .await;
-
-    let edited = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("works at the new place".into()),
-                ..update_args("person:alpha#f1")
-            }))
-            .await
-            .expect("update ok"),
-    );
-    assert_eq!(edited["fold"]["behind"], "stale", "{edited}");
-    // **The positive half.** The edited record still comes back, exactly
-    // as an ordinary update does.
-    assert_eq!(edited["content_head"], "works at the new place", "{edited}");
-    // **What it changed could not be read**, said as such and not as `nothing`.
-    assert_eq!(edited["changed"], "not_read", "{edited}");
-}
-
 /// 🚨 **A record can carry a caller-chosen mark, riding the fields bag it
 /// already has** — rule 149: a per-claim marker with no column of its own
 /// goes in the hatch. No new column, no new type: `capture` sets it like

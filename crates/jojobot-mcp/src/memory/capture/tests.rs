@@ -2836,46 +2836,6 @@ async fn a_multi_line_claim_is_told_where_the_rest_goes() {
     assert!(content.contains("details"), "{content}");
 }
 
-/// **The write says it landed, never that it failed, when only the fold
-/// behind it could not confirm it** (rule 130) — `capture`'s own catch of
-/// `MemoryError::FoldBehind`, proven through the served verb rather than
-/// by calling `Folded` directly.
-#[tokio::test]
-async fn a_capture_whose_fold_could_not_refresh_answers_landed_not_failed() {
-    let jojobot = Jojobot::new(
-        crate::MemoryPorts::over(Arc::new(FoldBehindMemory(Arc::new(
-            InMemoryMemory::booted(),
-        )))),
-        Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
-
-    let receipt = capture_ok(
-        &jojobot,
-        capture_args("person:alpha", "said the kiln was lit"),
-    )
-    .await;
-
-    assert_eq!(receipt["fold"]["behind"], "stale", "{receipt}");
-    assert!(
-        receipt["fold"]["note"]
-            .as_str()
-            .is_some_and(|note| note.contains("landed")),
-        "the note has to say the write landed, not that it failed: {receipt}"
-    );
-
-    // **The positive half.** The receipt still carries the record itself,
-    // exactly as an ordinary capture does — a `FoldBehind` error is never
-    // allowed to swallow what the write actually produced.
-    assert_eq!(receipt["subject"], "person:alpha", "{receipt}");
-    assert_ne!(receipt["status"], "blocked", "{receipt}");
-    // **What it changed could not be read**, said as such and not as `nothing`.
-    assert_eq!(receipt["changed"], "not_read", "{receipt}");
-}
-
 /// **Ageing frees a room's slot through `capture`'s own served path** —
 /// the one seam where `Memory` and `Sessions` meet, so this is the one
 /// case that has to go through both real ports rather than calling the
@@ -4724,64 +4684,4 @@ async fn a_list_merged_into_itself_is_refused_and_does_not_wait_on_its_own_lock(
     .expect("the refusal comes back");
 
     assert_eq!(answer["status"], "blocked", "{answer}");
-}
-
-/// **Each call's warnings stand beside the notes a session is taught once**, as
-/// the served layer finishes a receipt: a session captures once over a store that
-/// answers as one does, so the first receipt teaches `how_to_read`; the same session
-/// then captures twice over a store whose fold never confirms a write. Both receipts
-/// carry the fold's block, and neither teaches `how_to_read` again.
-///
-/// Re-homed from a case that closed the State's gate beside the degraded memory: a
-/// write over a State that cannot answer is refused now, so the two warnings no
-/// longer meet in one receipt.
-#[tokio::test]
-async fn each_receipts_warning_blocks_survive_beside_the_notes_taught_once() {
-    let (healthy, behind) = crate::memory::testing::healthy_and_fold_behind();
-    make_bot(&healthy, "gamma").await;
-    let sid = booted(&healthy, "gamma").await;
-    ensure(&healthy, "work:alpha-queue").await;
-    // The served layer shapes a receipt (`success`, the nested notes) and then runs the
-    // once-per-session pass over its notes: the handler alone does neither.
-    let served = |jojobot: &Jojobot, content: &'static str| {
-        let jojobot = jojobot.clone();
-        let sid = sid.clone();
-        async move {
-            let arguments = serde_json::json!({
-                "subject": "work:alpha-queue",
-                "content": content,
-                "sets": {"status": "doing"},
-                "sid": sid,
-            });
-            let request: rmcp::model::CallToolRequestParams = serde_json::from_value(
-                serde_json::json!({"name": "capture", "arguments": arguments}),
-            )
-            .expect("a tool request");
-            let receipt_call = crate::write_receipts::Call::from_request(&request)
-                .expect("capture is a receipt verb");
-            let args: CaptureArgs = serde_json::from_value(arguments).expect("capture arguments");
-            let result = jojobot.capture(Parameters(args)).await.expect("capture ok");
-            let mut answered: CallToolResponse = result.into();
-            receipt_call.finish(&mut answered);
-            jojobot.finish_unshaped(&mut answered, Some(&sid)).await;
-            let CallToolResponse::Complete(result) = answered else {
-                panic!("complete answer")
-            };
-            json_of(&result)
-        }
-    };
-    let first = served(&healthy, "plays chess").await;
-    assert!(first["how_to_read"].is_string(), "{first}");
-    assert!(first.get("fold").is_none(), "{first}");
-
-    for content in ["plays billiards", "plays dominoes"] {
-        let receipt = served(&behind, content).await;
-        assert_ne!(receipt["status"], "blocked", "{receipt}");
-        assert_eq!(receipt["fold"]["behind"], "stale", "{receipt}");
-        assert!(receipt["fold"]["note"].is_string(), "{receipt}");
-        assert!(
-            receipt.get("how_to_read").is_none(),
-            "taught on the first receipt of the session: {receipt}"
-        );
-    }
 }

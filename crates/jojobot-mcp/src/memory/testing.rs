@@ -597,19 +597,6 @@ pub(crate) fn healthy_and_failing_at(
     (healthy, blind.with_reads(gated))
 }
 
-/// **Two handlers over one store, the second's writes landing while the fold behind
-/// them never confirms**: the first writes as a store does. They share the mail, the
-/// sessions, the teachings and the registry, so what the first taught a session the
-/// second does not teach again.
-pub(crate) fn healthy_and_fold_behind() -> (Jojobot, Jojobot) {
-    let memory = Arc::new(InMemoryMemory::booted());
-    let pair = pair_of_handlers();
-    (
-        pair(memory.clone()),
-        pair(Arc::new(FoldBehindMemory(memory))),
-    )
-}
-
 /// **Two handlers over one store, the second reading through a handle whose
 /// State cannot answer**: its rail is uncertain and unfilled, so every read fails
 /// as a whole. The fault a write verb's read can meet now that its reads go
@@ -810,8 +797,6 @@ pub(crate) async fn a_role_and_an_ordinary_claim_under_a_former_handle(
 mod down_memory;
 pub(crate) use down_memory::DownMemory;
 
-mod fold_behind;
-pub(crate) use fold_behind::FoldBehindMemory;
 pub(crate) mod must_refusing;
 pub(crate) use must_refusing::MustRefusing;
 

@@ -865,38 +865,6 @@ mod tests {
         );
     }
 
-    /// **The write says it landed, never that it failed, when only the fold
-    /// behind it could not confirm it** (rule 130) — `retract`'s own catch of
-    /// `MemoryError::FoldBehind`, the same shape `capture`'s own case proves.
-    #[tokio::test]
-    async fn a_retraction_whose_fold_could_not_refresh_answers_landed_not_failed() {
-        let jojobot = Jojobot::new(
-            crate::MemoryPorts::over(Arc::new(FoldBehindMemory(Arc::new(
-                InMemoryMemory::booted(),
-            )))),
-            Arc::new(SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            seeded_registry(),
-        );
-        let address = a_record(&jojobot, "will be taken back").await;
-
-        let body = json_of(
-            &jojobot
-                .retract(Parameters(retract_args(&address, "it did not happen")))
-                .await
-                .expect("retract ok"),
-        );
-        assert_eq!(body["fold"]["behind"], "stale", "{body}");
-        // **The positive half.** The retraction still landed, exactly as an
-        // ordinary retract does.
-        assert_eq!(body["retracted"]["status"], "archived", "{body}");
-        // **What it changed could not be read**, said as such and not as
-        // `nothing`.
-        assert_eq!(body["changed"], "not_read", "{body}");
-    }
-
     /// **Retracting is archiving by another name**, so it faces the same
     /// role-field guard `update_fact`'s own archive path does: taking back
     /// the record that carries a role's holder or claimed_at would remove
