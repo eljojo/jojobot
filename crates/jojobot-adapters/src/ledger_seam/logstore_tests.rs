@@ -1884,6 +1884,11 @@ async fn retract_with_claim_through_the_writes_handle_commits_both_in_one_append
 /// **A port that lends no State until a verb has settled it**, as a seam does while its
 /// claims State is behind the log (see `ClaimsLender::lend`): the first `settle` after
 /// the State was withheld brings it back.
+///
+/// **An invented double, not an observed one.** It follows the documented contract of
+/// `lend` and nothing the seam emitted: a seam lends its State at the last applied batch
+/// while it is behind, and withholds it only while a claims member cannot be read, which no
+/// case here builds.
 struct WithholdsUntilSettled {
     port: crate::ledger_seam::SeamPort,
     withheld: std::sync::atomic::AtomicBool,
