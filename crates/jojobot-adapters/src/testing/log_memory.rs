@@ -480,6 +480,82 @@ mod tests {
         the_contract_holds_over_the_log_part_15 = 15,
     );
 
+    /// **A member renamed by its number is renamed, and the claim that holds it as a reference
+    /// follows the member** through the write handle and the reads of a log.
+    #[tokio::test]
+    async fn a_numbered_rename_refreshes_the_members_reference_holders() {
+        let world = LogHarness::boot(&Provisions::default(), &[]).await;
+        jojobot_domain::memory::testing::contract::typed_kinds::b5_numbered_rename(&LogMemory::of(
+            &world,
+        ))
+        .await;
+    }
+
+    /// **An address under a handle a thing wore is followed to where its claim is now.** The
+    /// thing is renamed and then merged into another, and the claim is asked for by the first
+    /// handle it wore: the reads find the thing through its rename history and the claim
+    /// through the merge.
+    #[tokio::test]
+    async fn an_address_under_a_former_handle_follows_the_thing_through_a_merge() {
+        use jojobot_domain::memory::{FactAddress, Memory, NewEntity, NewFact, Override};
+        let world = LogHarness::boot(&Provisions::default(), &[]).await;
+        let port = LogMemory::of(&world);
+        let id = |slug: &str| EntityId::person(format!("person:{slug}"));
+        let (alpha, renamed, survivor) = (id("alpha"), id("lisa"), id("marge"));
+        for who in [&alpha, &survivor] {
+            port.add_entity(NewEntity::new(who.clone(), &who.0, "user-named"))
+                .await
+                .expect("add ok")
+                .written()
+                .expect("not blocked");
+        }
+        let claim = port
+            .capture(NewFact::about(
+                alpha.clone(),
+                "plays chess",
+                jiff::civil::date(2026, 9, 1),
+            ))
+            .await
+            .expect("capture ok")
+            .written()
+            .expect("not blocked");
+        port.rename_entity(
+            &alpha,
+            &renamed,
+            None,
+            jiff::civil::date(2026, 9, 2),
+            Override::none(),
+            None,
+        )
+        .await
+        .expect("renamed")
+        .written()
+        .expect("not blocked");
+        port.merge(
+            &renamed,
+            &survivor,
+            Some("filed twice"),
+            jiff::civil::date(2026, 9, 3),
+            &EntityId("bot:sigma".into()),
+            None,
+        )
+        .await
+        .expect("merged");
+
+        let asked = FactAddress::new(alpha.clone(), claim.id.clone());
+        let moved = port
+            .moved_address(&asked)
+            .await
+            .expect("followed")
+            .expect("the claim was moved by the merge");
+        assert_eq!(moved.home, survivor, "the claim is on the survivor now");
+        let served = port.recall(&survivor).await.expect("recall ok");
+        assert!(
+            served.iter().any(|fact| fact.address() == moved),
+            "the moved address names a claim the survivor serves: {served:?}"
+        );
+    }
+
     /// Part 4 stops at the case of an archive with a companion claim: `update_fact_with_claim`
     /// of the write handle still answers through a memory port and the log-only handle holds
     /// none ("this write has not moved behind the log port"). No verb of the served surface
