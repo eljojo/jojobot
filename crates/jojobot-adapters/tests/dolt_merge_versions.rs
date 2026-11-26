@@ -257,7 +257,7 @@ async fn merge_versions_folded_reads_match_the_store() {
     same!(children);
     same!(thought_writers);
     same!(history, "engine_record");
-    assert_eq!(folded.image_field(&gone, "engine_record"), Some(None));
+    assert_eq!(reads.image_field(&gone, "engine_record"), Some(None));
     writes
         .update_fact(
             &FactAddress::new(EntityId("person:homer".into()), FactId("f1".into())),
