@@ -6,6 +6,9 @@
 //! empty database writes. These cases hold the two to the same events, hold the
 //! second call to nothing, and serve a write made through the store.
 
+use jojobot_adapters::fold::Folded;
+use std::sync::Arc;
+
 use std::collections::BTreeMap;
 
 use jojobot_adapters::claims_import::{
@@ -16,7 +19,35 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{TestStore, claims_events, shared_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::owned::{Provision, Provisions};
-use jojobot_domain::memory::{Entity, EntityId, EntityKind, Memory, NewEntity};
+use jojobot_domain::memory::{Entity, EntityId, EntityKind, NewEntity};
+
+#[derive(Clone)]
+struct Store {
+    folded: Arc<Folded>,
+    writes: jojobot_domain::log::claims::Writes,
+    reads: jojobot_domain::log::claims::Reads,
+}
+
+impl Store {
+    fn of(folded: impl Into<Arc<Folded>>) -> Store {
+        Store::at(folded, jojobot_domain::clock::Clock::Real)
+    }
+
+    fn at(folded: impl Into<Arc<Folded>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<Folded> = folded.into();
+        let writer = folded.writer();
+        Store {
+            writes: jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+                .serialised_by(writer.serial()),
+            reads: folded.reads(),
+            folded,
+        }
+    }
+
+    fn writer(&self) -> jojobot_adapters::writer::Writer {
+        self.folded.writer()
+    }
+}
 
 fn the_build_supplies_a_view() -> Provisions {
     Provisions::new(vec![Provision::record(
@@ -116,10 +147,10 @@ async fn a_store_over_a_fresh_log_serves_what_is_written_through_it() {
     let pool = empty_database("fresh_log_store").await;
     // The kinds the process parses a handle against are loaded, as a booted store's are.
     jojobot_adapters::testing::booted(&pool).await;
-    let world = TestStore::open(&pool).await;
+    let world = Store::of(TestStore::open(&pool).await.into_folded());
     let homer = EntityId("person:homer".into());
     world
-        .folded
+        .writes
         .add_entity(NewEntity::new(homer.clone(), "Homer", "user-named"))
         .await
         .expect("the write answers")
