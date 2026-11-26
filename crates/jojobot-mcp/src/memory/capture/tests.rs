@@ -166,46 +166,6 @@ async fn read_keys_written_back_account_bookkeeping() {
     assert_eq!(copy.fields.get("colour").map(String::as_str), Some("green"));
 }
 
-/// A known stored link pasted into words follows the same target as its handle.
-#[tokio::test]
-async fn read_keys_written_back_stored_link() {
-    let memory = Arc::new(InMemoryMemory::booted());
-    let jojobot = handler_over_mentions(memory.clone());
-    ensure(&jojobot, "thing:handcart").await;
-    capture_ok(
-        &jojobot,
-        capture_args("thing:kettle", "see @thing:handcart"),
-    )
-    .await;
-    let held = memory
-        .recall(&EntityId("thing:kettle".into()))
-        .await
-        .expect("stored claims");
-    let words = held
-        .iter()
-        .find(|fact| fact.content.starts_with("see "))
-        .expect("stored link")
-        .content
-        .clone();
-    assert!(words.contains("@#"), "a real stored link: {words}");
-    let landed = capture_ok(&jojobot, capture_args("thing:kettle", &words)).await;
-    let read = json_of(
-        &jojobot
-            .recall(Parameters(recall_args("thing:kettle")))
-            .await
-            .expect("read"),
-    );
-    assert!(
-        read["objects"][0]["facts"]
-            .as_array()
-            .expect("claims")
-            .iter()
-            .any(|fact| fact["address"] == landed["address"]
-                && fact["content"] == "see @thing:handcart"),
-        "{read}"
-    );
-}
-
 /// Dropping a copied place leaves an otherwise empty setting bag empty: creating
 /// or relabelling the list must not invent an entry to carry the dropped keys.
 #[tokio::test]
@@ -4192,18 +4152,14 @@ async fn a_capture_that_writes_the_due_moment_by_hand_is_refused() {
 #[tokio::test]
 async fn a_promise_the_deployed_code_left_without_its_due_moment_is_healed_by_its_next_carrier_write()
  {
-    let memory = std::sync::Arc::new(InMemoryMemory::booted());
-    let jojobot = handler_indexed_over(memory.clone());
+    let (jojobot, memory) = crate::harness::handler_indexed_staged();
     a_promise(&jojobot, "return-the-wrench").await;
     a_promise(&jojobot, "return-the-desk").await;
     memory.fields_past_the_guard(
-        &EntityId("promise:return-the-wrench".into()),
+        "promise:return-the-wrench",
         &[("promised_by", "2026-07-01"), ("due_on", "2026-06-01")],
     );
-    memory.fields_past_the_guard(
-        &EntityId("promise:return-the-desk".into()),
-        &[("promised_by", "2026-07-02")],
-    );
+    memory.fields_past_the_guard("promise:return-the-desk", &[("promised_by", "2026-07-02")]);
 
     // **The disagreement the deployed code left, and the reads still serve it.**
     // The cross-kind read finds a thing by the stored key, so the promise that

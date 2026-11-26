@@ -139,6 +139,9 @@ pub(crate) struct Served {
     pub(crate) reads: jojobot_domain::log::claims::Reads,
     pub(crate) writes: jojobot_domain::log::claims::Writes,
     harness: Arc<jojobot_adapters::testing::log_harness::LogHarness>,
+    /// The indexes built over this world, filled again after a staged write: a staged write
+    /// is raw events in the log, which the write verbs' publication never tells them of.
+    indexes: Arc<std::sync::Mutex<Vec<Arc<jojobot_adapters::search::IndexedMemory>>>>,
 }
 
 impl Served {
@@ -167,6 +170,20 @@ impl Served {
             reads: harness.reads.clone(),
             writes: harness.writes.clone(),
             harness: Arc::new(harness),
+            indexes: Default::default(),
+        }
+    }
+
+    /// Fill the indexes built over this world from the State as it stands, after a write
+    /// staged as raw events.
+    fn reindex(&self) {
+        let indexes = self
+            .indexes
+            .lock()
+            .expect("the indexes are not poisoned")
+            .clone();
+        for index in indexes {
+            on_a_runtime(index.rebuild()).expect("the index fills");
         }
     }
 
@@ -209,6 +226,7 @@ impl Served {
             reads: self.reads.clone(),
             writes,
             harness: self.harness.clone(),
+            indexes: self.indexes.clone(),
         }
     }
 
@@ -342,6 +360,7 @@ impl Served {
     pub(crate) fn fields_past_the_guard(&self, handle: &str, fields: &[(&str, &str)]) {
         let events = staged_fields_events(&self.harness, handle, fields);
         on_a_runtime(self.harness.submit_events(events));
+        self.reindex();
     }
 
     /// **This world with a write of keys queued ahead of the next verb's work**, as a second
@@ -381,6 +400,7 @@ impl Served {
             reads: self.reads.clone(),
             writes,
             harness: self.harness.clone(),
+            indexes: self.indexes.clone(),
         }
     }
 }
@@ -1095,6 +1115,11 @@ fn indexed_over_reads(
         IndexedMemory::over_reads(reads.clone(), served.harness.writer()).expect("the index opens"),
     );
     on_a_runtime(indexed.rebuild()).expect("the index fills");
+    served
+        .indexes
+        .lock()
+        .expect("the indexes are not poisoned")
+        .push(indexed.clone());
     let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
     Jojobot::carrying(
         crate::MemoryPorts {
