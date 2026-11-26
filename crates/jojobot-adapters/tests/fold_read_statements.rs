@@ -12,8 +12,36 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
-use jojobot_domain::memory::{Edge, EdgeShape, EntityId, Memory, NewEntity, NewFact};
+use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact};
 use std::sync::Arc;
+
+#[derive(Clone)]
+struct Store {
+    folded: Arc<Folded>,
+    writes: jojobot_domain::log::claims::Writes,
+    reads: jojobot_domain::log::claims::Reads,
+}
+
+impl Store {
+    fn of(folded: impl Into<Arc<Folded>>) -> Store {
+        Store::at(folded, jojobot_domain::clock::Clock::Real)
+    }
+
+    fn at(folded: impl Into<Arc<Folded>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<Folded> = folded.into();
+        let writer = folded.writer();
+        Store {
+            writes: jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+                .serialised_by(writer.serial()),
+            reads: folded.reads(),
+            folded,
+        }
+    }
+
+    fn writer(&self) -> jojobot_adapters::writer::Writer {
+        self.folded.writer()
+    }
+}
 
 const GREEK: [&str; 8] = [
     "alpha", "kappa", "omega", "sigma", "lambda", "rho", "tau", "psi",
@@ -47,15 +75,18 @@ async fn fill_the_pool(pool: &sqlx::MySqlPool) {
 async fn statements_of_a_full_read(store: &Dolt, name: &str, things: usize, claims: usize) -> i64 {
     let pool = migrated_database(store, name).await.expect("a database");
     migrate::run(&pool).await.expect("the schema");
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
     let ids: Vec<EntityId> = GREEK[..things]
         .iter()
         .map(|slug| EntityId(format!("thing:{slug}")))
         .collect();
     for (at, id) in ids.iter().enumerate() {
         let added = memory
+            .writes
             .add_entity(NewEntity::new(
                 id.clone(),
                 GREEK[at].to_uppercase(),
@@ -78,7 +109,7 @@ async fn statements_of_a_full_read(store: &Dolt, name: &str, things: usize, clai
             );
             fact.edge = Some(Edge::new(EdgeShape::Connection, target));
             fact.fields.insert("note".into(), format!("n{claim}"));
-            memory.capture(fact).await.expect("the claim is captured");
+            memory.writes.capture(fact).await.expect("the claim is captured");
         }
     }
     let folded = Folded::new(Arc::new(DoltMemory::open(pool.clone())));
