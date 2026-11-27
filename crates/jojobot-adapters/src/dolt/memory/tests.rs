@@ -37,14 +37,28 @@ async fn imported_kept_marks_with_writer(
     let folded = EntityId::person("person:apu");
     let pointing = EntityId("bot:moe".into());
     let mut keys = Vec::new();
-    for (handle, name) in [(&survivor, "Homer"), (&folded, "Apu"), (&pointing, "Moe")] {
+    let child = EntityId("place:leftorium".into());
+    for ((handle, name), badge) in [(&survivor, "Homer"), (&folded, "Apu"), (&pointing, "Moe"), (&child, "Leftorium")]
+        .into_iter().zip(["alpha1", "beta22", "gamma3", "delta4"]) {
+        let mut entity = NewEntity::new(handle.clone(), name, "fixture");
+        if handle == &folded { entity.aliases = vec!["Squishee Man".into()]; }
+        if handle == &child { entity.parent = Some(folded.clone()); }
         let row = crate::testing::legacy::seed_entity_rows(
             &pool,
-            NewEntity::new(handle.clone(), name, "fixture"),
+            entity,
         )
         .await
         .expect("legacy entity");
-        keys.push(EntityId(row.badge.expect("a permanent identity")));
+        let drawn = row.badge.expect("a permanent identity");
+        // Both independent imports describe the same identities, as the old
+        // case compared two layouts of one historical database.
+        sqlx::query("UPDATE entity SET badge = ? WHERE id = ?")
+            .bind(badge).bind(handle.as_str()).execute(&pool).await.expect("the fixture identity");
+        sqlx::query("UPDATE entity_write SET badge = ? WHERE entity = ?")
+            .bind(badge).bind(handle.as_str()).execute(&pool).await.expect("the kept fixture identity");
+        sqlx::query("UPDATE entity_alias SET entity = ? WHERE entity = ?")
+            .bind(badge).bind(drawn).execute(&pool).await.expect("the alias identity");
+        keys.push(EntityId(badge.into()));
     }
     for text in ["keeps bees", "keeps a car"] {
         memory
@@ -130,6 +144,8 @@ async fn imported_kept_marks_with_writer(
     ).bind(keys[1].as_str()).bind(keys[0].as_str())
         .fetch_all(&pool).await.expect("the legacy merge mappings");
     if moved {
+        sqlx::query("UPDATE entity SET parent = ? WHERE id = ?")
+            .bind(keys[0].as_str()).bind(child.as_str()).execute(&pool).await.expect("the older merge moves the child");
         // These are the row-home rewrites made by the older merge writer.
         for (was, now) in &mappings {
             for sql in [
@@ -231,6 +247,9 @@ async fn imported_kept_marks_with_writer(
         .await
         .expect("the fixture's field moments");
     if !moved {
+        let parent: Option<String> = sqlx::query_scalar("SELECT parent FROM entity WHERE id = ?")
+            .bind(child.as_str()).fetch_one(&pool).await.expect("the parent reads");
+        assert_eq!(parent.as_deref(), Some(keys[1].as_str()));
         let stored_under_folded: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM fact_write WHERE entity = ?")
             .bind(keys[1].as_str()).fetch_one(&pool).await.expect("counts");
         assert!(stored_under_folded > 0, "the rows are back under the folded key");
@@ -264,6 +283,35 @@ async fn imported_kept_marks_with_writer(
 }
 
 type KeptMarks = (Option<Vec<String>>, Option<Vec<String>>);
+
+#[tokio::test]
+async fn names_and_children_left_by_a_merge_read_like_ones_it_moved() {
+    let mut before: Option<Vec<String>> = None;
+    for moved in [true, false] {
+        let (reads, _, _) = imported_kept_marks(moved, false).await;
+        let survivor = EntityId::person("person:homer");
+        let folded = EntityId::person("person:apu");
+        let child = EntityId("place:leftorium".into());
+        let mut said = vec![
+            format!("{:?}", reads.list_entities(None).await),
+            format!("{:?}", reads.children(&survivor).await),
+            format!("{:?}", reads.children(&folded).await),
+        ];
+        for handle in [&survivor, &folded, &child] {
+            said.push(format!("{:?}", reads.scan_entity(handle).await));
+        }
+        said.push(format!("{:?}", reads.scan().await));
+        if let Some(moved) = &before {
+            for (moved, left) in moved.iter().zip(&said) { assert_eq!(left, moved); }
+        } else {
+            assert!(said[1].contains("place:leftorium") && said[2] == "Ok([])",
+                "the child is the survivor's: {said:?}");
+            assert!(said[0].contains("Squishee Man"),
+                "the survivor answers to the folded thing's alias: {said:?}");
+            before = Some(said);
+        }
+    }
+}
 
 #[tokio::test]
 async fn claims_left_in_place_by_a_merge_read_like_claims_moved_by_it() {
