@@ -2136,14 +2136,14 @@ async fn renaming_a_row_with_no_badge_is_a_readable_error_not_a_panic() {
     .expect("a row from before the column");
 
     let now = EntityId("work:rename-no-badge-now".into());
-    let writer = jojobot_adapters::testing::legacy::writer_over(&pool).await;
-    // Boot opens the ledger before a call; its first snapshot is a separate job.
-    writer
-        .writer()
-        .open_ledgers(&pool)
-        .await
-        .expect("the boot opens the ledger");
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let writer = jojobot_adapters::testing::TestStore::over_begun_log(
+        &pool,
+        Arc::new(DoltMemory::open(pool.clone()).journaled()),
+    )
+    .await;
     let result = writer
+        .writes
         .rename_entity(
             &was,
             &now,
@@ -2158,14 +2158,13 @@ async fn renaming_a_row_with_no_badge_is_a_readable_error_not_a_panic() {
         "renaming a badgeless row did not come back a readable store error: {result:?}",
     );
 
-    let unchanged: (String,) = sqlx::query_as("SELECT id FROM entity WHERE id = ?")
-        .bind(was.as_str())
-        .fetch_one(&pool)
-        .await
-        .expect("the row is still there, untouched");
-    assert_eq!(
-        unchanged.0,
-        was.to_string(),
+    let listed = writer.reads.list_entities(None).await.expect("lists");
+    assert!(
+        listed.iter().any(|entity| entity.id == was),
+        "the refused rename took the original handle away",
+    );
+    assert!(
+        !listed.iter().any(|entity| entity.id == now),
         "the refused rename moved the row anyway",
     );
 }
