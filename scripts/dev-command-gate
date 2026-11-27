@@ -11,12 +11,19 @@ given to `eval`, `env -S` or `sh -c`, and every `$(...)` and backquote
 substitution outside single quotes. A backslash and a newline join two lines, a
 word is cut at whitespace only, and a comment is dropped.
 
+**A here-document body is data, except where a shell runs it.** When the command that
+feeds the body is a shell (`sh`, `bash`, `zsh`, `dash` or `ksh`, also behind `env`,
+`nix develop -c` and the other wrappers), the body is judged as commands. Otherwise the
+body is not read, except that an unquoted delimiter lets the shell run the `$(...)` and
+backquote substitutions of the body, and those are judged. A body whose terminator line
+is missing, and a `<<` inside quotes or `((`, is no here-document and is read as the
+line it is.
+
 **What it does not read, on purpose:** a script file or a make recipe, a
 function or alias defined on the line, `coproc`, `trap`, `declare` and the other
-builtins that store a command for later, here-document bodies as data (they are
-judged as commands, so a body that mentions a refused command is refused), and
-programs that take a command as an argument and are not in WRAPPERS (`find -exec`,
-`git bisect run`, `watch`, `parallel`). A command run through them is not seen.
+builtins that store a command for later, and programs that take a command as an
+argument and are not in WRAPPERS (`find -exec`, `git bisect run`, `watch`,
+`parallel`). A command run through them is not seen.
 """
 
 import json
@@ -358,6 +365,72 @@ def substitutions(command):
     return found, "".join(masked)
 
 
+HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z0-9_]+))")
+
+
+def outside_quotes(text):
+    """Whether the end of `text` is outside quotes and outside an open `((`."""
+    quote = None
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if quote is None and c == "\\":
+            i += 2
+            continue
+        if c in "'\"":
+            quote = None if quote == c else (c if quote is None else quote)
+        i += 1
+    return quote is None and text.count("((") <= text.count("))")
+
+
+def feeds_a_shell(prefix):
+    """Whether a command line up to its `<<` runs a shell on its standard input."""
+    last = re.split(r"[;&|(]", prefix)[-1]
+    try:
+        words = shlex.split(last)
+    except ValueError:
+        words = last.split()
+    return any(os.path.basename(word) in SHELLS for word in words)
+
+
+def heredocs(command):
+    """The command without its here-document bodies, and the texts of the bodies that are
+    judged as commands: a body a shell runs whole, and the substitutions of an unquoted
+    body."""
+    lines = command.split("\n")
+    kept, judged = [], []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        kept.append(line)
+        index += 1
+        pending = []
+        for found in HEREDOC.finditer(line):
+            if not outside_quotes(line[: found.start()]):
+                continue
+            quoted = found.group(2) is not None or found.group(3) is not None
+            word = next(group for group in found.groups()[1:] if group is not None)
+            pending.append((found.group(1) == "-", quoted, word, feeds_a_shell(line[: found.start()])))
+        for strip_tabs, quoted, word, shell in pending:
+            end = next(
+                (
+                    at
+                    for at in range(index, len(lines))
+                    if (lines[at].lstrip("\t") if strip_tabs else lines[at]) == word
+                ),
+                None,
+            )
+            if end is None:
+                continue
+            body = "\n".join(lines[index:end])
+            if shell:
+                judged.append(body)
+            elif not quoted:
+                judged.extend(substitutions(body)[0])
+            index = end + 1
+    return "\n".join(kept), judged
+
+
 def judge(command, depth=0):
     """Whether this command text runs something the gate refuses. A backslash and a
     newline join two lines, as the shell reads them; a substitution, a string given
@@ -367,6 +440,9 @@ def judge(command, depth=0):
         return True
     # Comments are dropped first: an apostrophe in one opens no quote, and the
     # substitutions after it still run.
+    command, bodies = heredocs(command)
+    if any(judge(body, depth + 1) for body in bodies):
+        return True
     found, masked = substitutions(strip_redirections(command))
     if any(judge(inner, depth + 1) for inner in found):
         return True

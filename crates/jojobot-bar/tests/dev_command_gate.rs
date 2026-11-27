@@ -319,3 +319,38 @@ fn dev_command_gate_project_settings_run_the_guard() {
     assert!(out.status.success(), "{out:?}");
     assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
 }
+
+#[test]
+fn dev_command_gate_reads_a_heredoc_body_only_where_a_shell_runs_it() {
+    let allowed = [
+        // A body is data: an unbalanced quote or a refused word in it is no command.
+        "python3 -I - <<'E'\nx = \"it's unbalanced\nprint('a\nE\n",
+        "cat > /tmp/alpha.txt <<'E'\ncargo build\nE\n",
+        "cat > /tmp/alpha.txt <<E\nplain text, cargo build\nE\n",
+        "cat <<'E'\n$(cargo build)\nE\n",
+        "git commit -m \"$(cat <<'E'\nsubject\n\nbody with cargo test\nE\n)\"",
+    ];
+    let refused_commands = [
+        // A shell runs the body, also behind a wrapper.
+        "bash <<'E'\ncargo build\nE\n",
+        "nix develop -c bash <<E\ncargo test\nE\n",
+        // The shell runs the substitutions of an unquoted body.
+        "cat <<E\n$(cargo build)\nE\n",
+        // A command after the terminator is a command.
+        "cat <<'E'\nplain\nE\ncargo test\n",
+        // No terminator, a `<<` in quotes and a shift in arithmetic are no here-document.
+        "cat <<E\ncargo test\n",
+        "echo '<<E'\ncargo test\nE\n",
+        "echo $((1<<2))\ncargo test\n",
+    ];
+    let wrongly_refused: Vec<_> = allowed
+        .iter()
+        .filter(|command| refused(&direct(command)))
+        .collect();
+    assert!(wrongly_refused.is_empty(), "{wrongly_refused:?}");
+    let wrongly_allowed: Vec<_> = refused_commands
+        .iter()
+        .filter(|command| !refused(&direct(command)))
+        .collect();
+    assert!(wrongly_allowed.is_empty(), "{wrongly_allowed:?}");
+}
