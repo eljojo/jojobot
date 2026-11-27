@@ -11,6 +11,86 @@ use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
 
 const REQUEST: &str = "bot-request:theta";
+/// A thing whose expiry was set twice, March then April; returns the address of the
+/// March claim.
+async fn two_expiries(jojobot: &Jojobot, thing: &str) -> String {
+    ensure(jojobot, thing).await;
+    let mut older = capture_args(thing, "Return window runs out 8 Mar 2026.");
+    older.sets = setting("runs_out", "2026-03-08");
+    let older = claim_address(jojobot, older).await;
+    let mut newer = capture_args(thing, "Return window now runs out 8 Apr 2026.");
+    newer.sets = setting("runs_out", "2026-04-08");
+    claim_address(jojobot, newer).await;
+    older
+}
+
+async fn due_on(memory: &Served, thing: &str) -> Option<String> {
+    memory
+        .reads
+        .fields(&EntityId::person(thing))
+        .await
+        .expect("the fields read")
+        .get("due_on")
+        .cloned()
+}
+
+/// **A clear of an older expiry claim over a store that cannot read the backing
+/// is refused and withdraws nothing**: the claim still carries its date and the
+/// stored due moment is where it was. **Paired**: over a store that can read, the
+/// same clear on a second desk lands, and the newer claim keeps the due moment.
+/// Judge PORT: an_expiry_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_keeps_the_due_moment.
+/// Sabotage: ignore a failed backing read and clear the expiry anyway.
+#[tokio::test]
+async fn an_expiry_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_keeps_the_due_moment()
+ {
+    let (healthy, memory) = handler_staged();
+    writing_as(&healthy);
+    let blind_older = two_expiries(&healthy, "thing:standing-desk").await;
+    let sighted_older = two_expiries(&healthy, "thing:boots").await;
+    for desk in ["thing:standing-desk", "thing:boots"] {
+        assert_eq!(due_on(&memory, desk).await.as_deref(), Some("2026-04-08"));
+    }
+
+    let faults = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = faults.clone();
+    let unreadable = healthy.clone().with_reads(healthy.reads.clone().with_read_fault(move |read| {
+        if read == "backing" {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return Err(MemoryError::Store("backing is unavailable".into()));
+        }
+        Ok(())
+    }));
+    let refused = unreadable
+        .update_fact(Parameters(cleared(&blind_older, "runs_out")))
+        .await;
+    assert!(refused.is_err(), "a holder nobody can read is refused");
+    assert!(faults.load(std::sync::atomic::Ordering::SeqCst) > 0, "the clear reached the backing fault");
+    assert!(
+        carries(&memory, "thing:standing-desk", &blind_older, "runs_out").await,
+        "the refused clear withdrew nothing"
+    );
+    assert_eq!(
+        due_on(&memory, "thing:standing-desk").await.as_deref(),
+        Some("2026-04-08")
+    );
+
+    let landed = json_of(
+        &healthy
+            .update_fact(Parameters(cleared(&sighted_older, "runs_out")))
+            .await
+            .expect("the call answers"),
+    );
+    assert_ne!(landed["status"], "blocked", "{landed}");
+    assert!(
+        !carries(&memory, "thing:boots", &sighted_older, "runs_out").await,
+        "the readable clear withdrew the older claim's date"
+    );
+    assert_eq!(
+        due_on(&memory, "thing:boots").await.as_deref(),
+        Some("2026-04-08"),
+        "the newer claim holds the date and the due moment stays"
+    );
+}
 
 /// A handler over `world` whose State cannot answer (its rail is uncertain), so
 /// it cannot read the backing, writing as the same run the healthy handler wrote as.

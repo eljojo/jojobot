@@ -411,6 +411,7 @@ impl Reads {
         &self,
         entity: &EntityId,
     ) -> Result<std::collections::BTreeMap<String, memory::FieldBacking>, MemoryError> {
+        self.named("backing")?;
         self.leased(entity).await?;
         self.served(entity, |state, object, declared| {
             let mut backing = state.backing(object, declared);
