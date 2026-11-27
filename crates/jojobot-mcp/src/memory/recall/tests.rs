@@ -6830,14 +6830,14 @@ impl jojobot_domain::memory::search::Search for RecordingSearch {
 /// The case, over any store: the answers and what the index was asked.
 /// Judge PORT: `over_the_real_store_a_field_filtered_recall_asks_the_index_and_answers_as_before`.
 async fn a_field_filtered_recall_asks_for_the_carriers(
-    store: jojobot_adapters::testing::TestStore,
+    reads: jojobot_domain::log::claims::Reads,
+    writes: jojobot_domain::log::claims::Writes,
+    writer: jojobot_adapters::writer::Writer,
 ) {
     use jojobot_adapters::search::{IndexedMemory, Retrieval};
     use jojobot_domain::memory::{NewEntity, NewFact};
 
-    let indexed = Arc::new(
-        IndexedMemory::over_reads(store.reads.clone(), store.folded.writer()).expect("index opens"),
-    );
+    let indexed = Arc::new(IndexedMemory::over_reads(reads.clone(), writer).expect("index opens"));
     indexed.rebuild().await.expect("index fills");
     let port = Arc::new(RecordingSearch {
         inner: Retrieval::new(indexed.index(), vec![indexed.clone()]),
@@ -6845,8 +6845,8 @@ async fn a_field_filtered_recall_asks_for_the_carriers(
     });
     let jojobot = Jojobot::new(
         crate::MemoryPorts {
-            reads: store.reads.clone(),
-            writes: store.writes.clone(),
+            reads: reads.clone(),
+            writes: writes.clone(),
         },
         port.clone(),
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
@@ -6874,8 +6874,7 @@ async fn a_field_filtered_recall_asks_for_the_carriers(
             })
             .collect();
         let id = EntityId::new(EntityKind::THING, word.clone());
-        let added = store
-            .writes
+        let added = writes
             .add_entity(NewEntity::new(
                 id.clone(),
                 format!("Spot {word}"),
@@ -6900,7 +6899,7 @@ async fn a_field_filtered_recall_asks_for_the_carriers(
             ..NewFact::about(id.clone(), format!("a note about {i}"), day)
         });
         note.sets = note.fields.keys().cloned().collect();
-        let written = store.writes.capture(note).await;
+        let written = writes.capture(note).await;
         assert!(
             matches!(written, Ok(jojobot_domain::memory::Guarded::Written(_))),
             "{written:?}"
@@ -7001,7 +7000,12 @@ async fn over_the_real_store_a_field_filtered_recall_asks_the_index_and_answers_
         .await
         .expect("the schema");
     let writer = jojobot_adapters::testing::TestStore::open(&pool).await;
-    a_field_filtered_recall_asks_for_the_carriers(writer).await;
+    a_field_filtered_recall_asks_for_the_carriers(
+        writer.reads.clone(),
+        writer.writes.clone(),
+        writer.folded.writer(),
+    )
+    .await;
     store.stop().await;
 }
 
@@ -10468,7 +10472,10 @@ async fn a_list_of_three_linked_works(healthy: &Jojobot, delta_waits_on: Option<
             && let Some(dependency) = delta_waits_on
         {
             healthy
-                .add_entity(Parameters(add_args("work", dependency, dependency)))
+                .add_entity(Parameters(AddEntityArgs {
+                    sets: Some([("status".to_string(), "done".to_string())].into()),
+                    ..add_args("work", dependency, dependency)
+                }))
                 .await
                 .expect("add ok");
             sets.insert("depends_on".into(), dependency.into());
@@ -10915,3 +10922,4 @@ async fn a_review_mark_is_left_out_of_the_records_unless_asked_for() {
 }
 
 mod later_cases;
+mod outage_cases;

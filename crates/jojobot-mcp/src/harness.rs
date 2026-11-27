@@ -144,6 +144,11 @@ pub(crate) struct Served {
 }
 
 impl Served {
+    /// The writer this world's verbs commit through.
+    pub(crate) fn writer(&self) -> jojobot_adapters::writer::Writer {
+        self.harness.writer()
+    }
+
     /// A world that declares the shipped kinds and no keys for them, as [`handler_bare`].
     pub(crate) fn bare() -> Served {
         Served::of(served_declaring(

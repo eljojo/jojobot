@@ -737,6 +737,7 @@ impl Reads {
         kind: Option<crate::memory::EntityKind>,
     ) -> Result<Vec<Entity>, MemoryError> {
         self.named("list_entities")?;
+        self.named_of("list_entities", kind.map_or("", |kind| kind.as_token()))?;
         self.leased_kind(kind).await?;
         self.at(|state| {
             let mut listed: Vec<Entity> = state

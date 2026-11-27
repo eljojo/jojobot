@@ -449,6 +449,15 @@ pub(crate) enum Down {
     /// **The fields of ONE handle cannot be read**: that handle's read fails with
     /// a store error, and the fields of every other handle answer.
     FieldsOf(&'static str),
+    /// **The entity index cannot be read**: every listing fails with a store error, and
+    /// every other read answers. The one read ownership of a view depends on.
+    EntityIndex,
+    /// **The scan of ONE handle cannot be read**: that handle's entity scan fails with a
+    /// store error, and every other read answers.
+    ScanOf(&'static str),
+    /// **The listing of ONE kind cannot be read**: a listing that names this kind token
+    /// fails with a store error, and a listing of any other kind or of all of them answers.
+    ListingKind(&'static str),
     /// **Claim writes stop landing after a number of them**: the first `allowed`
     /// captures answer and every later one fails with a store error, while every
     /// read answers. A batch cut partway through is this. The third part is
@@ -550,6 +559,27 @@ pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
                 "the fields of {subject} cannot be read"
             ))),
             _ => Ok(()),
+        }),
+        Down::EntityIndex => faulted_reads(&Served::bare(), |read, _| match read {
+            "list_entities" => Err(MemoryError::Store("the entity index cannot be read".into())),
+            _ => Ok(()),
+        }),
+        Down::ScanOf(handle) => faulted_reads(&Served::bare(), move |read, subject| {
+            match read == "scan_entity" && subject == handle {
+                true => Err(MemoryError::StoredDamage {
+                    what: format!("the scan of {subject} cannot be read"),
+                    things: vec![EntityId(subject.to_string())],
+                }),
+                false => Ok(()),
+            }
+        }),
+        Down::ListingKind(kind) => faulted_reads(&Served::bare(), move |read, subject| {
+            match read == "list_entities" && subject == kind {
+                true => Err(MemoryError::Store(format!(
+                    "the listing of {subject} cannot be read"
+                ))),
+                false => Ok(()),
+            }
         }),
         Down::BuiltOn => faulted_reads(&Served::bare(), |read, source| {
             if read == "built_on" {
@@ -792,8 +822,35 @@ pub(crate) fn healthy_and_down_shipped(down: Down) -> (Jojobot, Jojobot) {
             }
             Ok(())
         }),
+        Down::ScanOf(handle) => faulted_reads(&world, move |read, subject| {
+            match read == "scan_entity" && subject == handle {
+                true => Err(MemoryError::StoredDamage {
+                    what: format!("the scan of {subject} cannot be read"),
+                    things: vec![EntityId(subject.to_string())],
+                }),
+                false => Ok(()),
+            }
+        }),
+        Down::FieldsOf(handle) => faulted_reads(&world, move |read, subject| match read {
+            "fields" if subject == handle => Err(MemoryError::Store(format!(
+                "the fields of {subject} cannot be read"
+            ))),
+            _ => Ok(()),
+        }),
+        Down::EntityIndex => faulted_reads(&world, |read, _| match read {
+            "list_entities" => Err(MemoryError::Store("the entity index cannot be read".into())),
+            _ => Ok(()),
+        }),
+        Down::ListingKind(kind) => faulted_reads(&world, move |read, subject| {
+            match read == "list_entities" && subject == kind {
+                true => Err(MemoryError::Store(format!(
+                    "the listing of {subject} cannot be read"
+                ))),
+                false => Ok(()),
+            }
+        }),
         _ => panic!(
-            "the shipped pair is held down for what was built on a record, and for nothing else"
+            "the shipped pair is held down for what was built on a record, the scan of one, the fields of one, the entity index and the listing of one kind, and for nothing else"
         ),
     }
 }
