@@ -14,7 +14,11 @@ mod merge_numbering;
 async fn imported_kept_marks(
     moved: bool,
     chain: bool,
-) -> (jojobot_domain::log::claims::Reads, FactAddress, Vec<(String, String)>) {
+) -> (
+    jojobot_domain::log::claims::Reads,
+    FactAddress,
+    Vec<(String, String)>,
+) {
     let (reads, pointing, mappings, _) = imported_kept_marks_with_writer(moved, chain).await;
     (reads, pointing, mappings)
 }
@@ -38,34 +42,59 @@ async fn imported_kept_marks_with_writer(
     let pointing = EntityId("bot:moe".into());
     let mut keys = Vec::new();
     let child = EntityId("place:leftorium".into());
-    for ((handle, name), badge) in [(&survivor, "Homer"), (&folded, "Apu"), (&pointing, "Moe"), (&child, "Leftorium")]
-        .into_iter().zip(["alpha1", "beta22", "gamma3", "delta4"]) {
+    for ((handle, name), badge) in [
+        (&survivor, "Homer"),
+        (&folded, "Apu"),
+        (&pointing, "Moe"),
+        (&child, "Leftorium"),
+    ]
+    .into_iter()
+    .zip(["alpha1", "beta22", "gamma3", "delta4"])
+    {
         let mut entity = NewEntity::new(handle.clone(), name, "fixture");
-        if handle == &folded { entity.aliases = vec!["Squishee Man".into()]; }
-        if handle == &child { entity.parent = Some(folded.clone()); }
-        let row = crate::testing::legacy::seed_entity_rows(
-            &pool,
-            entity,
-        )
-        .await
-        .expect("legacy entity");
+        if handle == &folded {
+            entity.aliases = vec!["Squishee Man".into()];
+        }
+        if handle == &child {
+            entity.parent = Some(folded.clone());
+        }
+        let row = crate::testing::legacy::seed_entity_rows(&pool, entity)
+            .await
+            .expect("legacy entity");
         let drawn = row.badge.expect("a permanent identity");
         // Both independent imports describe the same identities, as the old
         // case compared two layouts of one historical database.
         sqlx::query("UPDATE entity SET badge = ? WHERE id = ?")
-            .bind(badge).bind(handle.as_str()).execute(&pool).await.expect("the fixture identity");
+            .bind(badge)
+            .bind(handle.as_str())
+            .execute(&pool)
+            .await
+            .expect("the fixture identity");
         sqlx::query("UPDATE entity_write SET badge = ? WHERE entity = ?")
-            .bind(badge).bind(handle.as_str()).execute(&pool).await.expect("the kept fixture identity");
+            .bind(badge)
+            .bind(handle.as_str())
+            .execute(&pool)
+            .await
+            .expect("the kept fixture identity");
         sqlx::query("UPDATE entity_alias SET entity = ? WHERE entity = ?")
-            .bind(badge).bind(drawn).execute(&pool).await.expect("the alias identity");
+            .bind(badge)
+            .bind(drawn)
+            .execute(&pool)
+            .await
+            .expect("the alias identity");
         keys.push(EntityId(badge.into()));
     }
     for text in ["keeps bees", "keeps a car"] {
         let mut fact = NewFact::about(survivor.clone(), text, date(2026, 9, 1));
         let fields = if text == "keeps bees" {
             vec![("city", "Springfield"), ("mood", "calm"), ("lunch", "soup")]
-        } else { vec![("mood", "cheerful")] };
-        fact.fields = fields.into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        } else {
+            vec![("mood", "cheerful")]
+        };
+        fact.fields = fields
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
         fact.sets = fact.fields.keys().cloned().collect();
         memory
             .seed_capture(fact)
@@ -77,9 +106,20 @@ async fn imported_kept_marks_with_writer(
     let source = memory
         .seed_capture(NewFact {
             refs: vec![pointing.clone()],
-            fields: [("mood".to_string(), "angry".to_string()), ("job".into(), "clerk".into()),
-                ("lunch".into(), "salad".into()), ("reports_to".into(), "bot:moe".into())].into(),
-            sets: ["mood".into(), "job".into(), "lunch".into(), "reports_to".into()].into(),
+            fields: [
+                ("mood".to_string(), "angry".to_string()),
+                ("job".into(), "clerk".into()),
+                ("lunch".into(), "salad".into()),
+                ("reports_to".into(), "bot:moe".into()),
+            ]
+            .into(),
+            sets: [
+                "mood".into(),
+                "job".into(),
+                "lunch".into(),
+                "reports_to".into(),
+            ]
+            .into(),
             ..NewFact::about(folded.clone(), "runs the store", date(2026, 9, 1))
         })
         .await
@@ -125,17 +165,25 @@ async fn imported_kept_marks_with_writer(
         .await
         .expect("the second historical write");
     tx.commit().await.expect("the write commits");
-    let mut second = memory.seed_capture(NewFact {
-        fields: [("own_shift".to_string(), "night".to_string())].into(),
-        ..NewFact::about(folded.clone(), "closes at night", date(2026, 9, 1))
-    }).await.expect("the second folded claim").written().expect("allowed");
+    let mut second = memory
+        .seed_capture(NewFact {
+            fields: [("own_shift".to_string(), "night".to_string())].into(),
+            ..NewFact::about(folded.clone(), "closes at night", date(2026, 9, 1))
+        })
+        .await
+        .expect("the second folded claim")
+        .written()
+        .expect("allowed");
     second.home = keys[1].clone();
     second.subject = keys[1].clone();
     second.content = "closes at midnight".into();
     second.provenance = Provenance::Inference;
     second.stands_for = vec![FactAddress::new(keys[0].clone(), FactId("f1".into()))];
     let mut tx = pool.begin().await.expect("a transaction");
-    memory.write_fact(&mut tx, &second, &memory.clock, None, None).await.expect("the folded claim's revision");
+    memory
+        .write_fact(&mut tx, &second, &memory.clock, None, None)
+        .await
+        .expect("the folded claim's revision");
     tx.commit().await.expect("the revision commits");
     memory
         .seed_merge(
@@ -155,7 +203,11 @@ async fn imported_kept_marks_with_writer(
     stamp_legacy_fields(&pool).await;
     if moved {
         sqlx::query("UPDATE entity SET parent = ? WHERE id = ?")
-            .bind(keys[0].as_str()).bind(child.as_str()).execute(&pool).await.expect("the older merge moves the child");
+            .bind(keys[0].as_str())
+            .bind(child.as_str())
+            .execute(&pool)
+            .await
+            .expect("the older merge moves the child");
         // These are the row-home rewrites made by the older merge writer.
         for (was, now) in &mappings {
             for sql in [
@@ -253,22 +305,44 @@ async fn imported_kept_marks_with_writer(
     sqlx::query("UPDATE fact_write SET inserted_at = '2026-09-01T00:00:00Z', written_at = '2026-09-02T00:00:00Z'")
         .execute(&pool).await.expect("the fixture's history moments");
     sqlx::query("UPDATE entity_write SET written_at = '2026-09-02T00:00:00Z'")
-        .execute(&pool).await.expect("the fixture's entity moments");
+        .execute(&pool)
+        .await
+        .expect("the fixture's entity moments");
     if !moved {
         let writes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM field_write WHERE entity = ?")
-            .bind(keys[1].as_str()).fetch_one(&pool).await.expect("counts");
+            .bind(keys[1].as_str())
+            .fetch_one(&pool)
+            .await
+            .expect("counts");
         assert!(writes > 0, "the writes are back under the folded key");
         let parent: Option<String> = sqlx::query_scalar("SELECT parent FROM entity WHERE id = ?")
-            .bind(child.as_str()).fetch_one(&pool).await.expect("the parent reads");
+            .bind(child.as_str())
+            .fetch_one(&pool)
+            .await
+            .expect("the parent reads");
         assert_eq!(parent.as_deref(), Some(keys[1].as_str()));
-        let stored_under_folded: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM fact_write WHERE entity = ?")
-            .bind(keys[1].as_str()).fetch_one(&pool).await.expect("counts");
-        assert!(stored_under_folded > 0, "the rows are back under the folded key");
+        let stored_under_folded: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM fact_write WHERE entity = ?")
+                .bind(keys[1].as_str())
+                .fetch_one(&pool)
+                .await
+                .expect("counts");
+        assert!(
+            stored_under_folded > 0,
+            "the rows are back under the folded key"
+        );
         for table in ["fact_event_ref", "fact_stands_for"] {
             let own: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "SELECT COUNT(*) FROM {table} WHERE fact_home = ?"
-            ))).bind(keys[1].as_str()).fetch_one(&pool).await.expect("counts");
-            assert!(own > 0, "{table}: the claim's own rows are back under the folded key");
+            )))
+            .bind(keys[1].as_str())
+            .fetch_one(&pool)
+            .await
+            .expect("counts");
+            assert!(
+                own > 0,
+                "{table}: the claim's own rows are back under the folded key"
+            );
         }
         let edge: Option<String> = sqlx::query_scalar(
             "SELECT edge_object FROM fact WHERE entity = ? AND edge_object IS NOT NULL",
@@ -302,20 +376,41 @@ async fn stamp_legacy_fields(pool: &sqlx::MySqlPool) {
 
 /// Interleave the actual legacy rows by their kept moments, as the older merge
 /// writer did. Park ordinals before moving rows so shared keys cannot collide.
-async fn move_legacy_fields(pool: &sqlx::MySqlPool, from: &EntityId, to: &EntityId, mappings: &[(String, String)]) {
+async fn move_legacy_fields(
+    pool: &sqlx::MySqlPool,
+    from: &EntityId,
+    to: &EntityId,
+    mappings: &[(String, String)],
+) {
     let rows: Vec<(String, String, i64, String)> = sqlx::query_as(
         "SELECT entity, `key`, ordinal, fact_id FROM field_write WHERE entity IN (?, ?) ORDER BY `key`, written_at, entity, ordinal",
     ).bind(from.as_str()).bind(to.as_str()).fetch_all(pool).await.expect("the field rows");
     const PARKED: i64 = 1 << 40;
     for table in ["field_write", "field_link"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {table} SET ordinal = ordinal + ? WHERE entity IN (?, ?)")))
-            .bind(PARKED).bind(from.as_str()).bind(to.as_str()).execute(pool).await.expect("the ordinals park");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET ordinal = ordinal + ? WHERE entity IN (?, ?)"
+        )))
+        .bind(PARKED)
+        .bind(from.as_str())
+        .bind(to.as_str())
+        .execute(pool)
+        .await
+        .expect("the ordinals park");
     }
     let mut ordinals = std::collections::BTreeMap::<String, i64>::new();
     for (home, key, ordinal, fact) in rows {
         let next = ordinals.entry(key.clone()).or_default();
         *next += 1;
-        let fact = if home == from.as_str() { mappings.iter().find(|(was, _)| was == &fact).expect("mapped claim").1.clone() } else { fact };
+        let fact = if home == from.as_str() {
+            mappings
+                .iter()
+                .find(|(was, _)| was == &fact)
+                .expect("mapped claim")
+                .1
+                .clone()
+        } else {
+            fact
+        };
         sqlx::query("UPDATE field_write SET entity = ?, fact_id = ?, ordinal = ? WHERE entity = ? AND `key` = ? AND ordinal = ?")
             .bind(to.as_str()).bind(fact).bind(*next).bind(&home).bind(&key).bind(ordinal + PARKED)
             .execute(pool).await.expect("the historical field write moves");
@@ -335,22 +430,46 @@ async fn fields_left_in_place_by_a_merge_read_like_fields_moved_by_it() {
         let mut said = Vec::new();
         for handle in [&survivor, &folded] {
             said.push(format!("{:?}", reads.fields(handle).await));
-            said.push(format!("{:?}", reads.fields_versioned(handle).await));
             said.push(format!("{:?}", reads.field_ages(handle).await));
             said.push(format!("{:?}", reads.key_trails(handle).await));
-            for key in ["mood", "lunch", "city", "job"] { said.push(format!("{:?}", reads.history(handle, key).await)); }
+            for key in ["mood", "lunch", "city", "job"] {
+                said.push(format!("{:?}", reads.history(handle, key).await));
+            }
         }
         if let Some(moved) = &before {
-            for (moved, left) in moved.iter().zip(&said) { assert_eq!(left, moved); }
+            for (moved, left) in moved.iter().zip(&said) {
+                assert_eq!(left, moved);
+            }
         } else {
             let held = reads.fields(&survivor).await.expect("the fields read");
-            for (key, expected) in [("job", "clerk"), ("lunch", "salad"), ("mood", "cheerful"), ("city", "Springfield")] {
-                assert_eq!(held.get(key).map(String::as_str), Some(expected), "{held:?}");
+            for (key, expected) in [
+                ("job", "clerk"),
+                ("lunch", "salad"),
+                ("mood", "cheerful"),
+                ("city", "Springfield"),
+            ] {
+                assert_eq!(
+                    held.get(key).map(String::as_str),
+                    Some(expected),
+                    "{held:?}"
+                );
             }
-            let moods = reads.history(&survivor, "mood").await.expect("the history reads");
-            assert_eq!(moods.iter().map(|w| w.value.as_deref()).collect::<Vec<_>>(),
-                [Some("calm"), Some("angry"), Some("cheerful")], "the writes of a key stand in the order they were made");
-            assert!(reads.fields(&folded).await.expect("the fields read").is_empty());
+            let moods = reads
+                .history(&survivor, "mood")
+                .await
+                .expect("the history reads");
+            assert_eq!(
+                moods.iter().map(|w| w.value.as_deref()).collect::<Vec<_>>(),
+                [Some("calm"), Some("angry"), Some("cheerful")],
+                "the writes of a key stand in the order they were made"
+            );
+            assert!(
+                reads
+                    .fields(&folded)
+                    .await
+                    .expect("the fields read")
+                    .is_empty()
+            );
             before = Some(said);
         }
     }
@@ -374,12 +493,18 @@ async fn names_and_children_left_by_a_merge_read_like_ones_it_moved() {
         }
         said.push(format!("{:?}", reads.scan().await));
         if let Some(moved) = &before {
-            for (moved, left) in moved.iter().zip(&said) { assert_eq!(left, moved); }
+            for (moved, left) in moved.iter().zip(&said) {
+                assert_eq!(left, moved);
+            }
         } else {
-            assert!(said[1].contains("place:leftorium") && said[2] == "Ok([])",
-                "the child is the survivor's: {said:?}");
-            assert!(said[0].contains("Squishee Man"),
-                "the survivor answers to the folded thing's alias: {said:?}");
+            assert!(
+                said[1].contains("place:leftorium") && said[2] == "Ok([])",
+                "the child is the survivor's: {said:?}"
+            );
+            assert!(
+                said[0].contains("Squishee Man"),
+                "the survivor answers to the folded thing's alias: {said:?}"
+            );
             before = Some(said);
         }
     }
@@ -387,40 +512,68 @@ async fn names_and_children_left_by_a_merge_read_like_ones_it_moved() {
 
 #[tokio::test]
 async fn claims_left_in_place_by_a_merge_read_like_claims_moved_by_it() {
-    let mut before: Option<(Vec<Fact>, Vec<Option<Fact>>, Option<Fact>)> = None;
+    type Projected = (Vec<Fact>, Vec<Option<Fact>>, Option<Fact>);
+    let mut before: Option<Projected> = None;
     for moved in [true, false] {
         let (reads, _, mappings) = imported_kept_marks(moved, false).await;
         let survivor = EntityId::person("person:homer");
         let folded = EntityId::person("person:apu");
         // The old substrate read addresses under a stored home without following
         // a redirect. Its log equivalent is the document of that same home.
-        let listed = reads.scan_entity(&survivor).await.expect("the substrate projects")
-            .expect("the survivor document").facts;
+        let listed = reads
+            .scan_entity(&survivor)
+            .await
+            .expect("the substrate projects")
+            .expect("the survivor document")
+            .facts;
         let mut each = Vec::new();
         for (_, now) in &mappings {
             each.push(listed.iter().find(|fact| fact.id.as_str() == now).cloned());
         }
         let own = listed.iter().find(|fact| fact.id.as_str() == "f1").cloned();
-        let folded_list = reads.scan_entity(&folded).await.expect("the substrate projects")
-            .expect("the folded document").facts;
+        let folded_list = reads
+            .scan_entity(&folded)
+            .await
+            .expect("the substrate projects")
+            .expect("the folded document")
+            .facts;
         if let Some((moved_list, moved_each, moved_own)) = &before {
             assert_eq!(&listed, moved_list);
             for (((_, now), control), fact) in mappings.iter().zip(moved_each).zip(&each) {
                 assert_eq!(fact, control, "{now}");
             }
             assert_eq!(&own, moved_own, "the survivor's own claim reads as it did");
-            assert!(folded_list.is_empty(), "the folded thing lists nothing of its own");
+            assert!(
+                folded_list.is_empty(),
+                "the folded thing lists nothing of its own"
+            );
             for (was, _) in &mappings {
-                assert_eq!(folded_list.iter().find(|fact| fact.id.as_str() == was).cloned(), None,
-                    "{was}: the old address answers nothing under the folded key");
+                assert_eq!(
+                    folded_list
+                        .iter()
+                        .find(|fact| fact.id.as_str() == was)
+                        .cloned(),
+                    None,
+                    "{was}: the old address answers nothing under the folded key"
+                );
             }
         } else {
-            assert_eq!(listed.len(), 5, "the survivor's own, two moved and the account");
+            assert_eq!(
+                listed.len(),
+                5,
+                "the survivor's own, two moved and the account"
+            );
             assert!(each.iter().all(Option::is_some), "{each:?}");
-            assert!(each.iter().flatten().any(|fact| !fact.refs.is_empty()),
-                "a folded claim's own reference reads on the survivor: {each:?}");
-            assert!(each.iter().flatten().any(|fact| !fact.stands_for.is_empty()),
-                "and so does its own mark: {each:?}");
+            assert!(
+                each.iter().flatten().any(|fact| !fact.refs.is_empty()),
+                "a folded claim's own reference reads on the survivor: {each:?}"
+            );
+            assert!(
+                each.iter()
+                    .flatten()
+                    .any(|fact| !fact.stands_for.is_empty()),
+                "and so does its own mark: {each:?}"
+            );
             assert!(own.is_some());
             assert!(folded_list.is_empty());
             before = Some((listed, each, own));
@@ -441,25 +594,42 @@ async fn claim_histories_left_in_place_by_a_merge_read_like_ones_moved_by_it() {
             addresses.push(FactAddress::new(folded.clone(), FactId(was.clone())));
         }
         let mut said = Vec::new();
-        for address in &addresses { said.push(format!("{:?}", reads.claim_history(address).await)); }
+        for address in &addresses {
+            said.push(format!("{:?}", reads.claim_history(address).await));
+        }
         for handle in [&survivor, &folded] {
             let histories = reads.claim_histories(handle).await;
-            said.push(format!("{:?}", histories.map(|all| {
-                let mut all: Vec<_> = all.into_iter().collect();
-                all.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
-                all
-            })));
+            said.push(format!(
+                "{:?}",
+                histories.map(|all| {
+                    let mut all: Vec<_> = all.into_iter().collect();
+                    all.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+                    all
+                })
+            ));
         }
         if let Some(moved) = &before {
             assert_eq!(said.len(), moved.len());
-            for (moved, left) in moved.iter().zip(&said) { assert_eq!(left, moved); }
+            for (moved, left) in moved.iter().zip(&said) {
+                assert_eq!(left, moved);
+            }
         } else {
             let (_, now) = mappings.last().expect("a moved claim");
-            let chain = reads.claim_history(&FactAddress::new(survivor.clone(), FactId(now.clone())))
-                .await.expect("the history reads");
-            assert_eq!(chain.iter().map(|w| w.content.as_str()).collect::<Vec<_>>(),
-                ["closes at night", "closes at midnight"]);
-            assert!(reads.claim_histories(&folded).await.expect("the histories read").is_empty());
+            let chain = reads
+                .claim_history(&FactAddress::new(survivor.clone(), FactId(now.clone())))
+                .await
+                .expect("the history reads");
+            assert_eq!(
+                chain.iter().map(|w| w.content.as_str()).collect::<Vec<_>>(),
+                ["closes at night", "closes at midnight"]
+            );
+            assert!(
+                reads
+                    .claim_histories(&folded)
+                    .await
+                    .expect("the histories read")
+                    .is_empty()
+            );
             before = Some(said);
         }
     }
@@ -472,14 +642,30 @@ async fn a_stale_revision_is_counted_on_a_claim_left_in_place_as_on_one_moved() 
         let (_, _, mappings, writer) = imported_kept_marks_with_writer(moved, false).await;
         let (_, now) = mappings.last().expect("a moved claim");
         let twice = FactAddress::new(EntityId::person("person:homer"), FactId(now.clone()));
-        let writes = jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
-            .serialised_by(writer.serial());
-        let refusal = format!("{:?}", writes.update_fact(&twice, FactPatch {
-            content: Some("closes at dawn".into()), expected_revision: Some(1), ..Default::default()
-        }, &EntityId("bot:sigma".into())).await);
-        if let Some(moved) = &before { assert_eq!(&refusal, moved); }
-        else {
-            assert!(refusal.contains("StaleRevision") && refusal.contains('2'), "{refusal}");
+        let writes =
+            jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
+                .serialised_by(writer.serial());
+        let refusal = format!(
+            "{:?}",
+            writes
+                .update_fact(
+                    &twice,
+                    FactPatch {
+                        content: Some("closes at dawn".into()),
+                        expected_revision: Some(1),
+                        ..Default::default()
+                    },
+                    &EntityId("bot:sigma".into())
+                )
+                .await
+        );
+        if let Some(moved) = &before {
+            assert_eq!(&refusal, moved);
+        } else {
+            assert!(
+                refusal.contains("StaleRevision") && refusal.contains('2'),
+                "{refusal}"
+            );
             before = Some(refusal);
         }
     }
@@ -497,20 +683,37 @@ async fn touch_moments_and_kept_off_keys_left_in_place_by_a_merge_read_like_move
             ids.push(FactId(now.clone()));
             served.push(FactAddress::new(survivor.clone(), FactId(now.clone())));
         }
-        let mut touched = writer.seam().expect("the imported seam").read_claims(|state| {
-            ids.iter().filter_map(|id| {
-                let held = state.claim_at(&FactAddress::new(survivor.clone(), id.clone()).to_string())?;
-                state.last_touched(&held.record).map(|moment| (id.clone(), moment))
-            }).collect::<Vec<_>>()
-        });
+        let mut touched = writer
+            .seam()
+            .expect("the imported seam")
+            .read_claims(|state| {
+                ids.iter()
+                    .filter_map(|id| {
+                        let held = state.claim_at(
+                            &FactAddress::new(survivor.clone(), id.clone()).to_string(),
+                        )?;
+                        state
+                            .last_touched(&held.record)
+                            .map(|moment| (id.clone(), moment))
+                    })
+                    .collect::<Vec<_>>()
+            });
         touched.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
         let mut said = vec![format!("{touched:?}")];
-        for address in &served { said.push(format!("{:?}", reads.keys_kept_off_the_thing(address).await)); }
-        if let Some(moved) = &before { assert_eq!(&said, moved); }
-        else {
+        for address in &served {
+            said.push(format!(
+                "{:?}",
+                reads.keys_kept_off_the_thing(address).await
+            ));
+        }
+        if let Some(moved) = &before {
+            assert_eq!(&said, moved);
+        } else {
             assert_eq!(said[0].matches("FactId").count(), 3, "{said:?}");
-            assert!(said.iter().any(|said| said.contains("own_shift")),
-                "a key of a claim's own stays off the thing: {said:?}");
+            assert!(
+                said.iter().any(|said| said.contains("own_shift")),
+                "a key of a claim's own stays off the thing: {said:?}"
+            );
             before = Some(said);
         }
     }

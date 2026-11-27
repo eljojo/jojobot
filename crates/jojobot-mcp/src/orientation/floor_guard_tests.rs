@@ -17,7 +17,9 @@ async fn a_merge_or_rename_over_an_unreadable_bot_says_the_floor_was_not_measure
     let blind = handler_on(&world).with_reads(world.reads.clone().with_read_fault(move |read| {
         if read == "scan_entity" {
             counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            return Err(jojobot_domain::memory::MemoryError::Store("bot scan unavailable".into()));
+            return Err(jojobot_domain::memory::MemoryError::Store(
+                "bot scan unavailable".into(),
+            ));
         }
         Ok(())
     }));

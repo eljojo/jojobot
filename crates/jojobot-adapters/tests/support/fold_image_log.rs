@@ -1,12 +1,15 @@
 //! The directed image battery compares live Reads with a separate cold replay.
+use jiff::civil::date;
+use jojobot_domain::log::claims::{Reads, State, Writes};
+use jojobot_domain::memory::testing::contract::{state, state_patch};
+use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
+use jojobot_domain::memory::{
+    Edge, EdgeShape, EntityId, EntityKind, EntityPatch, FactAddress, FactId, FactPatch, Guarded,
+    MemoryError, NewEntity, NewFact, Provenance,
+};
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::future::Future;
-use jiff::civil::date;
-use jojobot_domain::log::claims::{Reads, Writes, State};
-use jojobot_domain::memory::{EntityId, EntityKind, FactAddress, FactId, MemoryError, Edge, EdgeShape, EntityPatch, FactPatch, Guarded, NewEntity, NewFact, Provenance};
-use jojobot_domain::memory::testing::contract::{state, state_patch};
-use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 
 pub struct ReplayProbe<'a> {
     pub writes: &'a Writes,
@@ -14,17 +17,34 @@ pub struct ReplayProbe<'a> {
     pub pool: &'a sqlx::MySqlPool,
 }
 impl ReplayProbe<'_> {
-    async fn check<T: Debug, A: Future<Output=T>, B: Future<Output=T>>(&self, when: &str, name: &str, subject: &str, live: A, cold: B) {
+    async fn check<T: Debug, A: Future<Output = T>, B: Future<Output = T>>(
+        &self,
+        when: &str,
+        name: &str,
+        subject: &str,
+        live: A,
+        cold: B,
+    ) {
         let before = super::answered(self.pool).await;
         let from_live = format!("{:?}", live.await);
         let after = super::answered(self.pool).await;
-        assert_eq!(after, before + 1, "{when}: {name}({subject}) read the serving store");
+        assert_eq!(
+            after,
+            before + 1,
+            "{when}: {name}({subject}) read the serving store"
+        );
         let from_cold = format!("{:?}", cold.await);
-        assert_eq!(from_live, from_cold, "{when}: {name}({subject}) differs from cold replay");
+        assert_eq!(
+            from_live, from_cold,
+            "{when}: {name}({subject}) differs from cold replay"
+        );
     }
-pub async fn agree(&self, when: &str) {
+    pub async fn agree(&self, when: &str) {
         let events = jojobot_adapters::testing::claims_events(self.pool).await;
-        let cold = Reads::new(std::sync::Arc::new(std::sync::Mutex::new(State::replay(events.iter()))), std::sync::Arc::new(|| Ok(())));
+        let cold = Reads::new(
+            std::sync::Arc::new(std::sync::Mutex::new(State::replay(events.iter()))),
+            std::sync::Arc::new(|| Ok(())),
+        );
         let f = self.reads;
         let d = &cold;
 
@@ -305,8 +325,20 @@ pub async fn walk_every_kind_of_write(p: &ReplayProbe<'_>) {
     add(w, "person:homer", "Homer", None).await;
     add(w, "person:bart", "Bart", None).await;
     add(w, "place:springfield", "Springfield", None).await;
-    add(w, "work:gamma", "Gamma job", Some("thing:contract-moved-first")).await;
-    add(w, "work:sigma", "Sigma job", Some("thing:contract-moved-first")).await;
+    add(
+        w,
+        "work:gamma",
+        "Gamma job",
+        Some("thing:contract-moved-first"),
+    )
+    .await;
+    add(
+        w,
+        "work:sigma",
+        "Sigma job",
+        Some("thing:contract-moved-first"),
+    )
+    .await;
     p.agree("after entities are added").await;
 
     let first = say(
@@ -457,7 +489,13 @@ pub async fn walk_every_kind_of_write(p: &ReplayProbe<'_>) {
     .expect("declare_type");
     p.agree("after a type is declared").await;
 
-    w.declare_type(DeclaredType::new("fold-kind", vec![Field::required("rank", ValueType::Number)]), None)
+    w.declare_type(
+        DeclaredType::new(
+            "fold-kind",
+            vec![Field::required("rank", ValueType::Number)],
+        ),
+        None,
+    )
     .await
     .expect("the shared declaration lands");
     p.agree("after a kind is declared").await;
@@ -480,7 +518,7 @@ pub async fn walk_every_kind_of_write(p: &ReplayProbe<'_>) {
         .await
         .expect("archive_entity");
     p.agree("after an archive").await;
-    w.restore_entity(&id("person:bart"), None)
+    w.restore_entity(&id("person:bart"), None, None)
         .await
         .expect("restore_entity");
     p.agree("after a restore").await;
@@ -651,23 +689,31 @@ pub async fn walk_a_merge_among_holders_of_one_name(p: &ReplayProbe<'_>) {
     let w = p.writes;
     let caller = id("bot:sigma");
     add(w, "work:zeta", "Zeta job", None).await;
-    for handle in ["thing:contract-moved-third", "thing:contract-moved-fourth", "thing:contract-stored-holder"] {
+    for handle in [
+        "thing:contract-moved-third",
+        "thing:contract-moved-fourth",
+        "thing:contract-stored-holder",
+    ] {
         add(w, handle, handle, None).await;
     }
     let listed = p.reads.list_entities(None).await.expect("the store lists");
-    let mut keyed: Vec<(String, &str)> = ["thing:contract-moved-third", "thing:contract-moved-fourth", "thing:contract-stored-holder"]
-        .into_iter()
-        .map(|handle| {
-            let entity = listed
-                .iter()
-                .find(|entity| entity.id == id(handle))
-                .expect("the holder is listed");
-            (
-                entity.badge.clone().unwrap_or_else(|| handle.to_string()),
-                handle,
-            )
-        })
-        .collect();
+    let mut keyed: Vec<(String, &str)> = [
+        "thing:contract-moved-third",
+        "thing:contract-moved-fourth",
+        "thing:contract-stored-holder",
+    ]
+    .into_iter()
+    .map(|handle| {
+        let entity = listed
+            .iter()
+            .find(|entity| entity.id == id(handle))
+            .expect("the holder is listed");
+        (
+            entity.badge.clone().unwrap_or_else(|| handle.to_string()),
+            handle,
+        )
+    })
+    .collect();
     keyed.sort();
     let [(_, folded_away), (_, between), (_, survivor)] = keyed[..] else {
         unreachable!("three holders");
@@ -749,14 +795,32 @@ pub async fn walk_a_merge_and_a_rename_among_holders(p: &ReplayProbe<'_>) {
     let caller = id("bot:sigma");
     add(w, "thing:contract-moved-first", "Theta Lodge", None).await;
     add(w, "thing:contract-moved-second", "Iota Lodge", None).await;
-    add(w, "work:kappa", "Kappa job", Some("thing:contract-moved-first")).await;
+    add(
+        w,
+        "work:kappa",
+        "Kappa job",
+        Some("thing:contract-moved-first"),
+    )
+    .await;
     add(w, "person:marge", "Marge", None).await;
     add(w, "person:lisa", "Lisa", None).await;
     add(w, "person:eta", "Maggie", None).await;
     add(w, "work:lambda", "Lambda Annex", None).await;
     add(w, "place:shelbyville", "Shelbyville", None).await;
-    let basis = say(w, "thing:contract-moved-first", "theta keeps a ledger", &[("rooms", "4")]).await;
-    say(w, "thing:contract-moved-second", "iota keeps a ledger", &[("rooms", "9")]).await;
+    let basis = say(
+        w,
+        "thing:contract-moved-first",
+        "theta keeps a ledger",
+        &[("rooms", "4")],
+    )
+    .await;
+    say(
+        w,
+        "thing:contract-moved-second",
+        "iota keeps a ledger",
+        &[("rooms", "9")],
+    )
+    .await;
     say(w, "work:kappa", "kappa is under way", &[("status", "now")]).await;
     say(w, "place:shelbyville", "shelbyville is quiet", &[]).await;
     let mut at = NewFact::about(id("person:marge"), "marge stays at theta", date(2026, 9, 2));
@@ -825,7 +889,8 @@ pub async fn walk_a_merge_and_a_rename_among_holders(p: &ReplayProbe<'_>) {
         Some(id("thing:contract-moved-second")),
         "the folded handle does not answer as merged"
     );
-    let kept = p.reads
+    let kept = p
+        .reads
         .recall(&id("thing:contract-moved-second"))
         .await
         .expect("the survivor reads");
@@ -874,4 +939,3 @@ pub async fn walk_a_merge_and_a_rename_among_holders(p: &ReplayProbe<'_>) {
     p.agree("after the child is renamed and moved under the renamed survivor")
         .await;
 }
-

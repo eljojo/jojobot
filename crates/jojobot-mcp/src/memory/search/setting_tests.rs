@@ -10,20 +10,27 @@ async fn search_lean_setting_unavailable_image_serves_normal_and_says_why() {
     set_mode(&jojobot, &sid, "bot:otto", "on").await;
     let faulted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = faulted.clone();
-    jojobot = jojobot.clone().with_reads(jojobot.reads.clone().with_read_fault(move |read| {
-        if read == "image_field" {
-            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            return Err(jojobot_domain::memory::MemoryError::Store("setting image unavailable".into()));
-        }
-        Ok(())
-    }));
+    jojobot = jojobot
+        .clone()
+        .with_reads(jojobot.reads.clone().with_read_fault(move |read| {
+            if read == "image_field" {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                return Err(jojobot_domain::memory::MemoryError::Store(
+                    "setting image unavailable".into(),
+                ));
+            }
+            Ok(())
+        }));
     let body = answer(&jojobot, "damper", Some(sid)).await;
     assert_eq!(body["results"].as_array().unwrap().len(), 1, "{body}");
     assert!(body["matching"].is_object(), "{body}");
     assert_eq!(body["token_saving"]["mode"], "normal", "{body}");
     assert_eq!(body["token_saving"]["setting_read"], false, "{body}");
     assert!(body["token_saving"]["note"].is_string(), "{body}");
-    assert!(faulted.load(std::sync::atomic::Ordering::SeqCst) > 0, "search reached the unavailable setting image");
+    assert!(
+        faulted.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "search reached the unavailable setting image"
+    );
 }
 
 pub(super) async fn set_mode(jojobot: &Jojobot, _sid: &str, bot: &str, value: &str) {

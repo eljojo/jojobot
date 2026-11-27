@@ -23,10 +23,18 @@ async fn the_image_answers_as_the_real_store_does_after_every_kind_of_write() {
     // Sabotage: omit one write's live State patch while keeping the log event;
     // the next complete read battery must differ from cold replay.
     let scratch = Scratch::new("image-walk-log");
-    let mut server = Dolt::start(&scratch.0, free_port()).await.expect("the store comes up");
-    let pool = migrated_database(&server, "imagewalk").await.expect("a database of its own");
+    let mut server = Dolt::start(&scratch.0, free_port())
+        .await
+        .expect("the store comes up");
+    let pool = migrated_database(&server, "imagewalk")
+        .await
+        .expect("a database of its own");
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let probe = fold_image_log::ReplayProbe { writes: &world.writes, reads: &world.reads, pool: &pool };
+    let probe = fold_image_log::ReplayProbe {
+        writes: &world.writes,
+        reads: &world.reads,
+        pool: &pool,
+    };
     fold_image_log::walk_every_kind_of_write(&probe).await;
     drop(world);
     server.stop().await;
@@ -37,19 +45,33 @@ async fn a_merge_and_a_rename_among_holders_leave_the_image_as_the_real_store_an
     // Sabotage: preserve a pre-merge holder target or reorder reverse answers
     // only on replay; intermediate and final read batteries must disagree.
     let scratch = Scratch::new("image-holders-log");
-    let mut server = Dolt::start(&scratch.0, free_port()).await.expect("the store comes up");
-    let pool = migrated_database(&server, "imageholders").await.expect("a database of its own");
+    let mut server = Dolt::start(&scratch.0, free_port())
+        .await
+        .expect("the store comes up");
+    let pool = migrated_database(&server, "imageholders")
+        .await
+        .expect("a database of its own");
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let probe = fold_image_log::ReplayProbe { writes: &world.writes, reads: &world.reads, pool: &pool };
+    let probe = fold_image_log::ReplayProbe {
+        writes: &world.writes,
+        reads: &world.reads,
+        pool: &pool,
+    };
     fold_image_log::walk_a_merge_and_a_rename_among_holders(&probe).await;
     fold_image_log::walk_a_merge_among_holders_of_one_name(&probe).await;
     probe.agree("after a cold replay").await;
     let events = jojobot_adapters::testing::claims_events(&pool).await;
     let cold = jojobot_domain::log::claims::Reads::new(
-        Arc::new(std::sync::Mutex::new(jojobot_domain::log::claims::State::replay(events.iter()))),
+        Arc::new(std::sync::Mutex::new(
+            jojobot_domain::log::claims::State::replay(events.iter()),
+        )),
         Arc::new(|| Ok(())),
     );
-    fold_image_log::the_fold_answers_who_points_at_every_name_as_the_store_does(&cold, &world.reads).await;
+    fold_image_log::the_fold_answers_who_points_at_every_name_as_the_store_does(
+        &cold,
+        &world.reads,
+    )
+    .await;
     drop(world);
     server.stop().await;
 }

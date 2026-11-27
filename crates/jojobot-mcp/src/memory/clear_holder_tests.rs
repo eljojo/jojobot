@@ -53,18 +53,23 @@ async fn an_expiry_clear_over_an_unreadable_backing_is_refused_and_a_readable_on
 
     let faults = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = faults.clone();
-    let unreadable = healthy.clone().with_reads(healthy.reads.clone().with_read_fault(move |read| {
-        if read == "backing" {
-            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            return Err(MemoryError::Store("backing is unavailable".into()));
-        }
-        Ok(())
-    }));
+    let unreadable = healthy
+        .clone()
+        .with_reads(healthy.reads.clone().with_read_fault(move |read| {
+            if read == "backing" {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                return Err(MemoryError::Store("backing is unavailable".into()));
+            }
+            Ok(())
+        }));
     let refused = unreadable
         .update_fact(Parameters(cleared(&blind_older, "runs_out")))
         .await;
     assert!(refused.is_err(), "a holder nobody can read is refused");
-    assert!(faults.load(std::sync::atomic::Ordering::SeqCst) > 0, "the clear reached the backing fault");
+    assert!(
+        faults.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "the clear reached the backing fault"
+    );
     assert!(
         carries(&memory, "thing:standing-desk", &blind_older, "runs_out").await,
         "the refused clear withdrew nothing"

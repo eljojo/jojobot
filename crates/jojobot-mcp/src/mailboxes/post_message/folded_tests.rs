@@ -16,34 +16,46 @@ async fn a_fold_from_before_events_reaches_the_survivor_after_its_rename() {
     use jojobot_domain::log::claims::import::{EntityRow, Rows, import};
     let harness = crate::harness::served(&Default::default());
     let rows = Rows {
-        entities: ["marge", "bart", "lisa"].into_iter().map(|slug| EntityRow {
-            key: ObjectId(format!("bot:{slug}")),
-            handle: format!("bot:{slug}"),
-            kind: "bot".into(),
-            name: slug.into(),
-            source: "legacy fixture".into(),
-            boot: Some("on-demand".into()),
-            parent: None,
-            aliases: Vec::new(),
-            crm: None,
-            prose: String::new(),
-            badge: None,
-            archived: None,
-            merged_into: (slug == "lisa").then(|| ObjectId("bot:marge".into())),
-            taken_in: None,
-        }).collect(),
+        entities: ["marge", "bart", "lisa"]
+            .into_iter()
+            .map(|slug| EntityRow {
+                key: ObjectId(format!("bot:{slug}")),
+                handle: format!("bot:{slug}"),
+                kind: "bot".into(),
+                name: slug.into(),
+                source: "legacy fixture".into(),
+                boot: Some("on-demand".into()),
+                parent: None,
+                aliases: Vec::new(),
+                crm: None,
+                prose: String::new(),
+                badge: None,
+                archived: None,
+                merged_into: (slug == "lisa").then(|| ObjectId("bot:marge".into())),
+                taken_in: None,
+            })
+            .collect(),
         ..Rows::default()
     };
-    assert!(rows.merges.is_empty(), "the legacy input has no merge event");
-    harness.submit_events(import(&rows).expect("the old forwarding row imports")).await;
+    assert!(
+        rows.merges.is_empty(),
+        "the legacy input has no merge event"
+    );
+    harness
+        .submit_events(import(&rows).expect("the old forwarding row imports"))
+        .await;
     let memory = crate::harness::Served::of(harness);
     let jojobot = crate::harness::handler_on(&memory);
     for slug in ["marge", "bart"] {
-        jojobot.mailboxes.create_mailbox(
-            &jojobot_domain::mailbox::MailboxName(slug.into()),
-            &EntityId(format!("bot:{slug}")),
-            None,
-        ).await.expect("the retained bot has its box");
+        jojobot
+            .mailboxes
+            .create_mailbox(
+                &jojobot_domain::mailbox::MailboxName(slug.into()),
+                &EntityId(format!("bot:{slug}")),
+                None,
+            )
+            .await
+            .expect("the retained bot has its box");
     }
     assert!(memory.reads.merge_events(None).await.unwrap().is_empty());
     let renamed = json_of(
@@ -59,7 +71,11 @@ async fn a_fold_from_before_events_reaches_the_survivor_after_its_rename() {
     );
     assert_ne!(renamed["status"], "blocked", "{renamed}");
     assert!(memory.reads.merge_events(None).await.unwrap().is_empty());
-    let bots = memory.reads.list_entities(Some(EntityKind::BOT)).await.unwrap();
+    let bots = memory
+        .reads
+        .list_entities(Some(EntityKind::BOT))
+        .await
+        .unwrap();
     assert_eq!(
         bots.iter()
             .find(|bot| bot.id.as_str() == "bot:lisa")
