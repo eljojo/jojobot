@@ -17,6 +17,201 @@ use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
 
 const MARK: &str = "@#";
 
+#[tokio::test]
+async fn link_rule_leftovers_a_finished_pass_keeps_mixed_text_through_name_reuse_and_restarts() {
+    // Sabotage: resolve unmarked comma items when their spelling later gets an
+    // owner; the negative reverse-reference assertions must fail.
+    const DATABASE: &str = "links_by_mark_negative_history";
+    let scratch = Scratch::new(DATABASE);
+    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
+    let mut pool = migrated_database(&server, DATABASE).await.unwrap();
+    let (bare, [holder, alpha, _]) = seeded(&pool).await;
+    let [was, now, ambiguous, moved] = ["work:contract-links-was", "work:contract-links-now", "thing:contract-moved-first", "thing:contract-moved-fourth"].map(|id| EntityId(id.into()));
+    jojobot_adapters::testing::legacy::seed_entity_rows(&pool, NewEntity::new(ambiguous.clone(), "Earlier", "fixture")).await.unwrap();
+    let old_key = badge_of(&pool, ambiguous.as_str()).await;
+    sqlx::query("UPDATE entity_write SET written_at = '2026-08-01T00:00:00Z'").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) VALUES (?, 1, ?, '2026-08-02T00:00:00Z')")
+        .bind(ambiguous.as_str()).bind(&old_key).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE entity SET id = ? WHERE badge = ?").bind(moved.as_str()).bind(&old_key).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO entity_write (entity, ordinal, written_at, kind, name, source, crm, parent, boot, aliases, prose, badge) SELECT id, 1, '2026-08-02T00:00:00Z', kind, name, source, crm, parent, boot, '[]', prose, badge FROM entity WHERE badge = ?")
+        .bind(&old_key).execute(&pool).await.unwrap();
+    jojobot_adapters::testing::legacy::seed_entity_rows(&pool, NewEntity::new(ambiguous.clone(), "Replacement", "fixture")).await.unwrap();
+    bare.seed_capture(memory::state(NewFact {
+        fields: [("labels".into(), alpha.to_string())].into_iter().collect(),
+        ..NewFact::about(holder.clone(), "keeps old negative decisions", date(2026, 8, 1))
+    })).await.unwrap().written().unwrap();
+    let holder_id = badge_of(&pool, holder.as_str()).await;
+    let alpha_id = badge_of(&pool, alpha.as_str()).await;
+    let raw = format!("kitchen, {was}, {ambiguous}, {MARK}{alpha_id}");
+    sqlx::query("UPDATE field_write SET value = ? WHERE entity = ? AND `key` = 'labels'")
+        .bind(&raw).bind(&holder_id).execute(&pool).await.unwrap();
+    // Both deployed passes had finished; these unmarked items were left as text.
+    for pass in ["field value lowering", "field value links marked"] {
+        sqlx::query("INSERT INTO store_pass (name, finished_at) VALUES (?, '2026-06-01T00:00:00Z')")
+            .bind(pass).execute(&pool).await.unwrap();
+    }
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let mut memory = jojobot_adapters::testing::TestStore::over_begun_log(&pool, std::sync::Arc::new(bare.journaled())).await;
+    for stage in 0..4 {
+        match stage {
+            1 => { memory.writes.add_entity(NewEntity::new(was.clone(), "Was", "fixture")).await.unwrap().written().unwrap(); }
+            2 => { memory.writes.rename_entity(&was, &now, None, date(2026, 8, 3), Default::default(), None).await.unwrap().written().unwrap(); }
+            3 => { memory.writes.add_entity(NewEntity::new(was.clone(), "Newcomer", "fixture")).await.unwrap().written().unwrap(); }
+            _ => {}
+        }
+        if stage >= 2 {
+            drop(memory);
+            pool.close().await;
+            server.stop().await;
+            server = Dolt::start(&scratch.0, free_port()).await.unwrap();
+            pool = server.database(DATABASE).await.unwrap();
+            memory = jojobot_adapters::testing::TestStore::over_begun_log(&pool, std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled())).await;
+        }
+        assert_eq!(memory.reads.fields(&holder).await.unwrap()["labels"], format!("kitchen, {was}, {ambiguous}, {alpha}"));
+        let facts = memory.reads.recall(&holder).await.unwrap();
+        assert_eq!(facts.iter().flat_map(|fact| fact.field_handles()).collect::<Vec<_>>(), vec![alpha.clone()]);
+        assert_eq!(memory.reads.referring_to(&alpha).await.unwrap().len(), 1);
+        for text in [&was, &now, &ambiguous, &moved] {
+            assert!(memory.reads.referring_to(text).await.unwrap().is_empty());
+        }
+    }
+    drop(memory);
+    pool.close().await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn link_rule_leftovers_mixed_history_keeps_raw_rows_across_restarts() {
+    // Sabotage: replay the oldest field version as its current value, or bind
+    // an old pointer to the reused spelling; the history/reverse-link checks fail.
+    const DATABASE: &str = "links_by_mark_history";
+    let scratch = Scratch::new(DATABASE);
+    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
+    let mut pool = migrated_database(&server, DATABASE).await.unwrap();
+    let world = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let store = typed_log::Store { writes: world.writes.clone(), reads: world.reads.clone() };
+    typed_log::run_mixed_history(&store).await;
+    let holder = EntityId("person:contract-listed-bystander".into());
+    let survivor = EntityId("work:theta".into());
+    let claim = store.reads.recall(&holder).await.unwrap().into_iter()
+        .find(|fact| fact.fields.contains_key("contract_link_history")).unwrap().address();
+    let before = store.reads.history(&holder, "contract_link_history").await.unwrap();
+    assert_eq!(before.len(), 2);
+    drop(store);
+    drop(world);
+    for boot in 0..3 {
+        if boot > 0 {
+            pool.close().await;
+            server.stop().await;
+            server = Dolt::start(&scratch.0, free_port()).await.unwrap();
+            pool = server.database(DATABASE).await.unwrap();
+        }
+        let memory = jojobot_adapters::testing::TestStore::over_begun_log(
+            &pool, std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled()),
+        ).await;
+        assert_eq!(memory.reads.history(&holder, "contract_link_history").await.unwrap(), before,
+            "boot {boot} keeps both versions and their repeated words");
+        assert_eq!(memory.reads.fields(&holder).await.unwrap()["contract_link_history"], format!("pantry, {survivor}, pantry"));
+        let referring: Vec<_> = memory.reads.referring_to(&survivor).await.unwrap().into_iter()
+            .filter(|fact| fact.fields.contains_key("contract_link_history")).map(|fact| fact.address()).collect();
+        assert_eq!(referring, vec![claim.clone()]);
+        assert!(memory.reads.referring_to(&EntityId("work:omicron".into())).await.unwrap().is_empty());
+    }
+    pool.close().await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn link_rule_leftovers_declarations_keep_rows_across_two_store_restarts() {
+    // Sabotage: recompute stored link targets from the replacement declaration
+    // on replay; values, ordered targets and unsorted reverse answers must change.
+    const DATABASE: &str = "links_by_mark_declarations";
+    let scratch = Scratch::new(DATABASE);
+    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
+    let mut pool = migrated_database(&server, DATABASE).await.unwrap();
+    let mut memory = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let [holder, alpha, beta, other] = ["thing:contract-links-holder", "work:contract-links-alpha", "work:contract-links-beta", "person:contract-listed-bystander"].map(|id| EntityId(id.into()));
+    for (id, name) in [(&holder, "Holder"), (&alpha, "Alpha"), (&beta, "Beta"), (&other, "Bystander")] {
+        memory.writes.add_entity(NewEntity::new(id.clone(), name, "contract-fixture")).await.unwrap().written().unwrap();
+    }
+    let value = format!("kitchen, {beta}, {alpha}, kitchen");
+    let mut claims = Vec::new();
+    for owner in [&holder, &other] {
+        let fact = memory.writes.capture(memory::state(NewFact {
+            fields: [("labels".into(), value.clone())].into_iter().collect(),
+            ..NewFact::about(owner.clone(), "keeps the links", date(2026, 8, 1))
+        })).await.unwrap().written().unwrap();
+        claims.push(fact.address().to_string());
+    }
+    let mut original_order = None;
+    for stage in 0..6 {
+        let fields = match stage {
+            1 => Some(vec![Field::listing("labels", ValueType::Reference)]),
+            2 => Some(vec![Field::new("labels", ValueType::Text)]),
+            3 => Some(vec![Field::new("other_label", ValueType::Text)]),
+            _ => None,
+        };
+        if let Some(fields) = fields {
+            memory.writes.declare_type(DeclaredType::new("contract-link-changes", fields), None).await.unwrap();
+        }
+        if stage >= 4 {
+            drop(memory);
+            pool.close().await;
+            server.stop().await;
+            server = Dolt::start(&scratch.0, free_port()).await.unwrap();
+            pool = server.database(DATABASE).await.unwrap();
+            memory = jojobot_adapters::testing::TestStore::over_begun_log(
+                &pool, std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled()),
+            ).await;
+        }
+        for owner in [&holder, &other] {
+            assert_eq!(memory.reads.fields(owner).await.unwrap()["labels"], value);
+            let facts = memory.reads.recall(owner).await.unwrap();
+            let fact = facts.iter().find(|fact| claims.contains(&fact.address().to_string())).unwrap();
+            assert_eq!(fact.field_handles(), vec![beta.clone(), alpha.clone()]);
+        }
+        let mut order = Vec::new();
+        for target in [&alpha, &beta] {
+            let answers: Vec<_> = memory.reads.referring_to(target).await.unwrap().iter().map(|fact| fact.address().to_string()).collect();
+            assert_eq!(answers.len(), 2);
+            for claim in &claims { assert!(answers.contains(claim)); }
+            order.push(answers);
+        }
+        if let Some(before) = &original_order {
+            assert_eq!(&order, before, "the unsorted answers survive stage {stage}");
+        } else { original_order = Some(order); }
+    }
+    drop(memory);
+    pool.close().await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn marked_engine_accounts_keep_their_rows_without_linking_or_warning() {
+    // Sabotage: treat an imported engine account's merged_from mark as a live
+    // field link; the negative beside the ordinary owner_of link must fail.
+    let pool = shared_database("links_by_mark_old_account").await.unwrap();
+    migrate::run(&pool).await.unwrap();
+    let (bare, [holder, alpha, beta]) = seeded(&pool).await;
+    let merged = bare.seed_merge(&alpha, &beta, None, date(2026, 8, 2), &holder, None).await.unwrap();
+    let survivor = badge_of(&pool, beta.as_str()).await;
+    let folded = badge_of(&pool, alpha.as_str()).await;
+    sqlx::query("UPDATE field_write SET value = ? WHERE entity = ? AND `key` = 'merged_from'")
+        .bind(format!("{MARK}{folded}")).bind(&survivor).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO field_link (entity, `key`, ordinal, target) SELECT entity, `key`, ordinal, ? FROM field_write WHERE entity = ? AND `key` = 'merged_from'")
+        .bind(&folded).bind(&survivor).execute(&pool).await.unwrap();
+    bare.seed_capture(memory::state(NewFact {
+        fields: [("owner_of".into(), beta.to_string())].into(),
+        ..NewFact::about(holder.clone(), "names the survivor", date(2026, 8, 3))
+    })).await.unwrap().written().unwrap();
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::over_begun_log(&pool, std::sync::Arc::new(bare.journaled())).await;
+    let account = memory.reads.recall(&beta).await.unwrap().into_iter().find(|fact| fact.id == merged.record.id).unwrap();
+    assert!(!account.field_links.contains_key("merged_from"), "{account:?}");
+    let ordinary = memory.reads.recall(&holder).await.unwrap();
+    assert_eq!(ordinary[0].field_links["owner_of"], vec![beta.clone()]);
+}
+
 #[path = "dolt_links_by_mark/readers.rs"]
 mod readers;
 

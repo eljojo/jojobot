@@ -670,3 +670,7 @@ mod link_leaves;
 pub(super) async fn run_all_links(store: &Store) {
     link_leaves::run_all_link_at_write(store).await;
 }
+
+pub(super) async fn run_mixed_history(store: &Store) {
+    link_leaves::mixed_rename_reuse_and_merge_preserve_the_history(store).await;
+}
