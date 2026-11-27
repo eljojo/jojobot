@@ -329,11 +329,15 @@ fn dev_command_gate_reads_a_heredoc_body_only_where_a_shell_runs_it() {
         "cat > /tmp/alpha.txt <<E\nplain text, cargo build\nE\n",
         "cat <<'E'\n$(cargo build)\nE\n",
         "git commit -m \"$(cat <<'E'\nsubject\n\nbody with cargo test\nE\n)\"",
+        "cat <<'E' | grep sh\ncargo test\nE\n",
     ];
     let refused_commands = [
         // A shell runs the body, also behind a wrapper.
         "bash <<'E'\ncargo build\nE\n",
         "nix develop -c bash <<E\ncargo test\nE\n",
+        // The shell may come after the here-document word, at the end of a pipe.
+        "cat <<'E' | sh\ncargo test\nE\n",
+        "cat <<E | nix develop -c bash\ncargo build\nE\n",
         // The shell runs the substitutions of an unquoted body.
         "cat <<E\n$(cargo build)\nE\n",
         // A command after the terminator is a command.

@@ -393,6 +393,26 @@ def feeds_a_shell(prefix):
     return any(os.path.basename(word) in SHELLS for word in words)
 
 
+PIPE_WRAPPERS = {"nix", "env", "sudo", "command", "exec", "xargs", "timeout"}
+
+
+def pipes_into_a_shell(rest):
+    """Whether the text after a here-document word pipes it on into a shell: the shell may
+    come after the word, as in `cat <<'E' | sh`. A stage runs a shell when it starts with
+    one, or with a wrapper that names one; `grep sh` only searches for the word."""
+    for stage in re.split(r"(?<!\|)\|(?!\|)", rest)[1:]:
+        try:
+            words = shlex.split(re.split(r"[;&(]", stage)[0])
+        except ValueError:
+            words = stage.split()
+        if not words:
+            continue
+        first = os.path.basename(words[0])
+        if first in SHELLS or (first in PIPE_WRAPPERS and any(os.path.basename(w) in SHELLS for w in words)):
+            return True
+    return False
+
+
 def heredocs(command):
     """The command without its here-document bodies, and the texts of the bodies that are
     judged as commands: a body a shell runs whole, and the substitutions of an unquoted
@@ -410,7 +430,8 @@ def heredocs(command):
                 continue
             quoted = found.group(2) is not None or found.group(3) is not None
             word = next(group for group in found.groups()[1:] if group is not None)
-            pending.append((found.group(1) == "-", quoted, word, feeds_a_shell(line[: found.start()])))
+            shell = feeds_a_shell(line[: found.start()]) or pipes_into_a_shell(line[found.end() :])
+            pending.append((found.group(1) == "-", quoted, word, shell))
         for strip_tabs, quoted, word, shell in pending:
             end = next(
                 (
