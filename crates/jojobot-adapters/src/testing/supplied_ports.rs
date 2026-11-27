@@ -497,6 +497,40 @@ async fn a_stored_row_at_a_supplied_handle_reads_back_only_its_own_keys() {
     );
 }
 
+/// Judge PORT: a_stored_row_at_a_supplied_handle_stays_in_the_stored_listing, for the read that
+/// survives it. **A stored row at a supplied handle is listed once**, under the stored name,
+/// beside the operator's other rows: the supply identity under it is no second row.
+/// Sabotage: list the supply identity as a row of its own.
+#[tokio::test]
+async fn a_stored_row_at_a_supplied_handle_is_listed_once_under_its_stored_name() {
+    let over = stored_over_supplied().await;
+    let listed = over
+        .reads
+        .list_entities(None)
+        .await
+        .expect("the list reads");
+    let at_handle: Vec<_> = listed
+        .iter()
+        .filter(|entity| entity.id.as_str() == "view:loops")
+        .collect();
+    assert_eq!(at_handle.len(), 1, "one row at the handle: {at_handle:?}");
+    assert_eq!(
+        at_handle[0].name, "Mine",
+        "the stored name is the listed one"
+    );
+    let handles: Vec<&str> = listed
+        .iter()
+        .map(|entity| entity.id.as_str())
+        .filter(|handle| handle.starts_with("view:"))
+        .collect();
+    for spare in ["view:due", "view:plan"] {
+        assert!(
+            handles.contains(&spare),
+            "{spare} stays listed: {handles:?}"
+        );
+    }
+}
+
 /// Judge PORT: a_stored_row_at_a_supplied_handle_takes_edit_rename_archive_and_restore.
 /// Sabotage: treat a stored collision as protected supply on archive.
 #[tokio::test]
