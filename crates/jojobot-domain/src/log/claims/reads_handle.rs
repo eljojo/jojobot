@@ -903,15 +903,19 @@ pub(super) fn stored_chain_in(
     served_object(state, object, &address.home)?;
     let declared = state.declared_types_shared();
     let moved = moved_address_in(state, address)?;
+    // A folded thing can hold an unmapped claim with the same local label as a
+    // survivor's own claim. Its listed address names that history, not the survivor's.
+    if moved.is_none()
+        && state
+            .stored_object_named(&address.home)
+            .is_some_and(|home| home != object)
+        && let Some(chain) = state.unmapped_chains_of(object).remove(address)
+    {
+        return Ok(chain);
+    }
     let local = moved.as_ref().map_or(&address.local, |moved| &moved.local);
     match state.claim_chain_of(object, local) {
         Some(chain) if !chain.is_empty() => Ok(chain),
-        // A claim a merge left unmapped is named by the address a read lists it
-        // under, and that address reads its wordings.
-        _ if state.unmapped_chains_of(object).contains_key(address) => Ok(state
-            .unmapped_chains_of(object)
-            .remove(address)
-            .unwrap_or_default()),
         _ => {
             // A thing folded into another has its claims served by the survivor: an address
             // that names none there says where the thing went, as an edit of it does.

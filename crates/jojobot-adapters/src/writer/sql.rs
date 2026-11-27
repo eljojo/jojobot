@@ -215,11 +215,6 @@ pub(crate) fn fenced_reader() -> Option<MySqlPool> {
     READER.try_with(Clone::clone).ok()
 }
 
-#[cfg(test)]
-pub(crate) fn has_fresh_reader() -> bool {
-    READER.try_with(|_| ()).is_ok()
-}
-
 #[derive(Clone)]
 pub(crate) struct Pool(MySqlPool);
 

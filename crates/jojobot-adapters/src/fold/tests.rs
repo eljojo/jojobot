@@ -1,6 +1,7 @@
 use super::*;
 use jiff::civil::date;
-use jojobot_domain::memory::testing::{InMemoryMemory, contract};
+use jojobot_domain::log::claims::{ClaimsLender, State, WritePort, Writes};
+use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::types::{Field, ValueType};
 
 fn alpha() -> EntityId {
@@ -11,7 +12,7 @@ fn beta() -> EntityId {
     EntityId::person("person:beta")
 }
 
-async fn seeded(store: &Folded, id: &EntityId, name: &str) {
+async fn seeded(store: &Writes, id: &EntityId, name: &str) {
     store
         .add_entity(NewEntity::new(id.clone(), name, "user-named"))
         .await
@@ -25,35 +26,45 @@ async fn seeded(store: &Folded, id: &EntityId, name: &str) {
 /// was dropped. A read from the image must still answer as the store does.
 #[tokio::test]
 async fn a_capture_dropped_after_the_store_committed_is_in_the_image() {
-    use crate::counted::Counted;
-    let store = Arc::new(InMemoryMemory::booted());
-    let counted = Arc::new(Counted::new(store.clone()));
-    let folded = Folded::new(counted.clone());
-    folded.rebuild().await.expect("an empty store fills");
-    seeded(&folded, &alpha(), "Alpha").await;
-
-    counted.hang_after_next("capture");
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    seeded(&world.writes, &alpha(), "Alpha").await;
+    let held = Arc::new(HoldsFirstAppend::new(world.port(), true));
+    let writes = world.writes_over(held.clone(), jojobot_domain::clock::Clock::Real);
     let waited = crate::fold_dropped_tests::cancelled_after_commit(
-        counted.hung(),
-        folded.capture(jojobot_domain::memory::testing::contract::state(NewFact {
+        held.stalled.notified(),
+        writes.capture(jojobot_domain::memory::testing::contract::state(NewFact {
             fields: BTreeMap::from([("due_on".to_string(), "2026-09-14".to_string())]),
             ..NewFact::about(alpha(), "written, then the caller left", date(2026, 9, 1))
         })),
     )
     .await;
     assert!(waited.is_err(), "the capture is cancelled: {waited:?}");
-    counted.release_hung();
-    folded.writer().drain().await;
-    let in_store = store.fields(&alpha()).await.expect("the store answers");
+    held.released.notify_one();
+    world.writer().drain().await;
+    let replay = crate::testing::log_harness::LogHarness::boot_over(
+        world.log().clone(),
+        &Default::default(),
+        &[],
+    )
+    .await;
+    let in_store = replay
+        .reads
+        .fields(&alpha())
+        .await
+        .expect("the store answers");
     assert_eq!(
         in_store.get("due_on").map(String::as_str),
         Some("2026-09-14"),
         "the capture committed in the store"
     );
 
-    let in_image = folded.fields(&alpha()).await.expect("the image answers");
+    let in_image = world
+        .reads
+        .fields(&alpha())
+        .await
+        .expect("the image answers");
     assert_eq!(in_image, in_store, "the image misses a committed capture");
-    let claims = folded.recall(&alpha()).await.expect("recall ok");
+    let claims = world.reads.recall(&alpha()).await.expect("recall ok");
     assert!(
         claims.iter().any(|f| f.content.contains("the caller left")),
         "the image does not hold the claim: {claims:?}"
@@ -65,20 +76,18 @@ async fn a_capture_dropped_after_the_store_committed_is_in_the_image() {
 /// the store.
 #[tokio::test]
 async fn the_writes_of_a_claim_a_survivor_cannot_serve_are_read_from_the_state() {
-    use crate::counted::Counted;
-    let store = Arc::new(InMemoryMemory::booted());
-    let counted = Arc::new(Counted::new(store.clone()));
-    let folded = Folded::new(counted.clone());
-    folded.rebuild().await.expect("an empty store fills");
-    seeded(&folded, &alpha(), "Alpha").await;
-    seeded(&folded, &beta(), "Beta").await;
-    folded
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    seeded(&world.writes, &alpha(), "Alpha").await;
+    seeded(&world.writes, &beta(), "Beta").await;
+    let landed = world
+        .writes
         .capture(NewFact::about(beta(), "plays the cornet", date(2026, 9, 1)))
         .await
         .expect("capture ok")
         .written()
         .expect("not blocked");
-    folded
+    world
+        .writes
         .merge(
             &beta(),
             &alpha(),
@@ -89,32 +98,83 @@ async fn the_writes_of_a_claim_a_survivor_cannot_serve_are_read_from_the_state()
         )
         .await
         .expect("merge ok");
-    // A claim lands under the folded key past the fold, as damage does; a
-    // restart reads it.
-    let stray = store.stray_claim_under(&beta(), "a stray claim");
-    folded.rebuild().await.expect("the image fills again");
+    // The emitted claim body is the shape a row writer produces. Damage leaves one
+    // under the folded key after the merge; another on the survivor shares its label.
+    use jojobot_domain::log::RecordId;
+    use jojobot_domain::log::claims::emit::{self, Origin, Served};
+    let stray = FactAddress::new(beta(), FactId("f100".into()));
+    let mut events = Vec::new();
+    for (home, words, record) in [
+        (beta(), "a stray claim", "stray-record"),
+        (alpha(), "a survivor claim", "survivor-record"),
+    ] {
+        let fact = Fact {
+            id: stray.local.clone(),
+            home: home.clone(),
+            subject: home.clone(),
+            content: words.into(),
+            ..landed.clone()
+        };
+        let object =
+            world.read_claims(|state| state.stored_object_named(&home).expect("stored").clone());
+        let body = emit::claim_body(
+            &fact,
+            Served {
+                home: object,
+                label: stray.local.0.clone(),
+                edge: None,
+                derived_from: None,
+                refs: vec![],
+                stands_for: vec![],
+            },
+        );
+        events.push(emit::claim_write(
+            RecordId(record.into()),
+            1,
+            body,
+            &Origin::default(),
+        ));
+    }
+    world.submit_events(events).await;
+    let replay = crate::testing::log_harness::LogHarness::boot_over(
+        world.log().clone(),
+        &Default::default(),
+        &[],
+    )
+    .await;
     assert!(
-        folded.unmapped_claims(&alpha()).await.expect("reads").len() == 1,
+        world
+            .reads
+            .unmapped_claims(&alpha())
+            .await
+            .expect("reads")
+            .len()
+            == 1,
         "the survivor names the stray claim, so the case reaches the branch"
     );
 
-    counted.reset();
-    let from_image = folded
+    let from_image = world
+        .reads
         .claim_history(&stray)
         .await
         .expect("the address reads");
     assert_eq!(
-        counted.calls(),
-        0,
-        "the writes of an unmapped claim reached the store: {:?}",
-        counted.seen()
-    );
-    assert_eq!(
         from_image,
-        store.claim_history(&stray).await.expect("the store reads"),
+        replay
+            .reads
+            .claim_history(&stray)
+            .await
+            .expect("the store reads"),
         "the fold answers what the store answers"
     );
     assert_eq!(from_image.len(), 1, "the claim has its one write");
+    assert_eq!(from_image[0].content, "a stray claim");
+    let survivor = world
+        .reads
+        .claim_history(&FactAddress::new(alpha(), stray.local))
+        .await
+        .expect("survivor history");
+    assert_eq!(survivor[0].content, "a survivor claim");
 }
 
 /// A merged handle serves its survivor's fields and children. Its own document
@@ -226,23 +286,68 @@ async fn the_fold_forwards_the_keys_a_switched_store_holds_off_a_thing() {
     contract::own_fields_stay_while_settings_and_computed_keys_reach(&memory).await;
 }
 
-/// A store whose first capture waits at its door until it is released, so a
-/// second write can try to pass it.
-struct HoldsFirstCapture {
-    inner: Arc<InMemoryMemory>,
-    first: std::sync::atomic::AtomicBool,
-    stalled: Arc<tokio::sync::Notify>,
-    released: Arc<tokio::sync::Notify>,
+/// Holds one append before or after its commit, so each case controls the exact boundary.
+struct HoldsFirstAppend {
+    inner: Arc<dyn WritePort>,
+    first: AtomicBool,
+    after_commit: bool,
+    stalled: tokio::sync::Notify,
+    released: tokio::sync::Notify,
 }
 
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = inner)]
-impl Memory for HoldsFirstCapture {
-    async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-        if self.first.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            self.stalled.notify_one();
-            self.released.notified().await;
+impl HoldsFirstAppend {
+    fn new(inner: Arc<dyn WritePort>, after_commit: bool) -> Self {
+        Self {
+            inner,
+            first: AtomicBool::new(true),
+            after_commit,
+            stalled: tokio::sync::Notify::new(),
+            released: tokio::sync::Notify::new(),
         }
-        self.inner.capture(fact).await
+    }
+
+    async fn hold(&self) {
+        self.stalled.notify_one();
+        self.released.notified().await;
+    }
+}
+
+impl ClaimsLender for HoldsFirstAppend {
+    fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
+        self.inner.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl WritePort for HoldsFirstAppend {
+    async fn settle(&self) -> Result<(), MemoryError> {
+        self.inner.settle().await
+    }
+    fn needs_the_writer(&self) -> bool {
+        self.inner.needs_the_writer()
+    }
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
+        self.inner.app_attempt(key)
+    }
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), MemoryError> {
+        let first = self.first.swap(false, Ordering::SeqCst);
+        if first && !self.after_commit {
+            self.hold().await;
+        }
+        self.inner.submit(receipt, ledger, claims, at).await?;
+        if first && self.after_commit {
+            self.hold().await;
+        }
+        Ok(())
     }
 }
 
@@ -253,30 +358,14 @@ impl Memory for HoldsFirstCapture {
 /// earlier value for ever. The store, the State and the image end at B.
 #[tokio::test]
 async fn a_second_write_waits_for_the_first_and_the_image_ends_at_the_later_value() {
-    let inner = Arc::new(InMemoryMemory::booted());
-    inner
-        .add_entity(NewEntity::new(alpha(), "Alpha", "user-named"))
-        .await
-        .expect("add ok")
-        .written()
-        .expect("not blocked");
-    let stalled = Arc::new(tokio::sync::Notify::new());
-    let released = Arc::new(tokio::sync::Notify::new());
-    let double = Arc::new(HoldsFirstCapture {
-        inner: inner.clone(),
-        first: std::sync::atomic::AtomicBool::new(false),
-        stalled: stalled.clone(),
-        released: released.clone(),
-    });
-    let folded = Arc::new(Folded::new(double.clone()));
-    folded.rebuild().await.expect("the image fills");
-    double
-        .first
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    seeded(&world.writes, &alpha(), "Alpha").await;
+    let held = Arc::new(HoldsFirstAppend::new(world.port(), false));
+    let writes = world.writes_over(held.clone(), jojobot_domain::clock::Clock::Real);
     let write = |value: &'static str, day: i8| {
-        let folded = folded.clone();
+        let writes = writes.clone();
         tokio::spawn(async move {
-            folded
+            writes
                 .capture(jojobot_domain::memory::testing::contract::state(NewFact {
                     fields: BTreeMap::from([("due_on".to_string(), value.to_string())]),
                     ..NewFact::about(alpha(), format!("{value} writes"), date(2026, 9, day))
@@ -285,14 +374,15 @@ async fn a_second_write_waits_for_the_first_and_the_image_ends_at_the_later_valu
         })
     };
     let a = write("A", 1);
-    stalled.notified().await;
+    held.stalled.notified().await;
     let b = write("B", 2);
     for _ in 0..50 {
         tokio::task::yield_now().await;
     }
     assert!(!b.is_finished(), "B ran through while A was held");
     assert_eq!(
-        inner
+        world
+            .reads
             .fields(&alpha())
             .await
             .expect("fields ok")
@@ -300,7 +390,7 @@ async fn a_second_write_waits_for_the_first_and_the_image_ends_at_the_later_valu
         None,
         "B has not reached the store while A holds the door"
     );
-    released.notify_one();
+    held.released.notify_one();
     for task in [a, b] {
         task.await
             .expect("the task did not panic")
@@ -308,9 +398,15 @@ async fn a_second_write_waits_for_the_first_and_the_image_ends_at_the_later_valu
             .written()
             .expect("not blocked");
     }
+    let replay = crate::testing::log_harness::LogHarness::boot_over(
+        world.log().clone(),
+        &Default::default(),
+        &[],
+    )
+    .await;
     for (who, fields) in [
-        ("the image", folded.fields(&alpha()).await),
-        ("the store", inner.fields(&alpha()).await),
+        ("the image", world.reads.fields(&alpha()).await),
+        ("the store", replay.reads.fields(&alpha()).await),
     ] {
         assert_eq!(
             fields.expect("fields ok").get("due_on"),
