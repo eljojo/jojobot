@@ -117,17 +117,26 @@ async fn the_writes_of_a_claim_a_survivor_cannot_serve_are_read_from_the_state()
     assert_eq!(from_image.len(), 1, "the claim has its one write");
 }
 
-/// **A merge moves fields, not only claims — the fold has to follow to
-/// both sides.** The folded thing's key must stop reading and the
-/// survivor's must start.
+/// A merged handle serves its survivor's fields and children. Its own document
+/// remains an empty forwarding stub, rather than a second copy of those claims.
 #[tokio::test]
 async fn merge_moves_the_fold_to_the_survivor() {
-    let inner = Arc::new(InMemoryMemory::booted());
-    let folded = Folded::new(inner);
-    seeded(&folded, &alpha(), "Alpha").await;
-    seeded(&folded, &beta(), "Beta").await;
+    let shipped = jojobot_domain::memory::kinds::shipped_declarations();
+    let world = crate::testing::log_harness::LogHarness::boot(
+        &jojobot_domain::memory::owned::Provisions::default(),
+        &shipped,
+    ).await;
+    for (id, name) in [(alpha(), "Alpha"), (beta(), "Beta")] {
+        world.writes.add_entity(NewEntity::new(id, name, "user-named"))
+            .await.expect("add ok").written().expect("not blocked");
+    }
+    let child = EntityId::person("person:gamma");
+    let mut entity = NewEntity::new(child.clone(), "Gamma", "user-named");
+    entity.parent = Some(alpha());
+    world.writes.add_entity(entity).await.expect("add child ok")
+        .written().expect("not blocked");
 
-    folded
+    world.writes
         .capture(jojobot_domain::memory::testing::contract::state(NewFact {
             fields: BTreeMap::from([("due_on".to_string(), "2026-09-14".to_string())]),
             ..NewFact::about(alpha(), "alpha's own due date", date(2026, 9, 1))
@@ -137,7 +146,7 @@ async fn merge_moves_the_fold_to_the_survivor() {
         .written()
         .expect("not blocked");
 
-    folded
+    world.writes
         .merge(
             &alpha(),
             &beta(),
@@ -149,32 +158,32 @@ async fn merge_moves_the_fold_to_the_survivor() {
         .await
         .expect("merge ok");
 
+    let survivor = world.reads.fields(&beta()).await.expect("fields ok");
+    let duplicate = world.reads.scan_entity(&alpha()).await
+        .expect("scan ok").expect("the duplicate document");
+    assert!(duplicate.facts.is_empty(), "the duplicate has no own claims");
+    assert!(duplicate.fields.is_empty(), "the duplicate has no own fields");
     assert_eq!(
-        folded
-            .fields(&alpha())
-            .await
-            .expect("fields ok")
-            .get("due_on"),
-        None,
-        "the folded handle's own fields must not still show what moved, negative case"
+        world.reads.fields(&alpha()).await.expect("fields ok"),
+        survivor,
+        "the duplicate handle serves the survivor's fields"
     );
     assert_eq!(
-        folded
-            .fields(&beta())
-            .await
-            .expect("fields ok")
-            .get("due_on"),
+        survivor.get("due_on"),
         Some(&"2026-09-14".to_string()),
         "the survivor must now hold what moved, positive case"
     );
     assert_eq!(
-        folded.fields(&beta()).await.expect("fields ok"),
-        folded
-            .inner
-            .fields(&beta())
-            .await
-            .expect("scanned fields ok"),
+        survivor,
+        world.reads.scan_entity(&beta()).await.expect("scan ok")
+            .expect("the survivor document").fields,
         "the folded answer must equal the scanned answer"
+    );
+    assert_eq!(world.reads.children(&beta()).await.expect("children read"), vec![child]);
+    assert_eq!(
+        world.reads.children(&alpha()).await.expect("children read"),
+        world.reads.children(&beta()).await.expect("children read"),
+        "the duplicate handle serves the survivor's children"
     );
 }
 
