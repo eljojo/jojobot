@@ -990,13 +990,7 @@ async fn an_id_is_a_repeat_only_while_it_is_kept() {
     );
 
     // ── and a different write under the same id writes ──────────────────────
-    let later = Store::at(
-        Folded::new(Arc::new(
-            DoltMemory::open(pool.clone()).journaled().on_clock(at(4)),
-        ))
-        .with_writer(writer.clone()),
-        at(4),
-    );
+    let later = Store::at(memory.folded.clone(), at(4));
     assert_eq!(
         captured(
             &later,
@@ -1985,9 +1979,14 @@ async fn an_unknown_kind_of_the_ledgers_own_family_stops_the_first_write() {
         .expect("legacy entity rows");
     }
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let memory = Store::of(Folded::new(Arc::new(
-        DoltMemory::open(pool.clone()).journaled(),
-    )));
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::over_begun_log(
+            &pool,
+            Arc::new(DoltMemory::open(pool.clone()).journaled()),
+        )
+        .await
+        .into_folded(),
+    );
     let _ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     let planted = jojobot_adapters::testing::plant_unknown_ledger_member(&pool, "future").await;
 
