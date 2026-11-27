@@ -1138,6 +1138,16 @@ mod restated_contract_tests {
     }
 
     #[tokio::test]
+    async fn the_heartbeat_home_follows_a_plain_renewal_a_release_and_a_new_claim_over_the_log() {
+        let world = a_world().await;
+        contract::the_heartbeat_home_follows_a_plain_renewal_a_release_and_a_new_claim_and_refuses_a_noted_renewal(
+            &LogMemory::of(&world),
+            &Heartbeats(&world),
+        )
+        .await;
+    }
+
+    #[tokio::test]
     async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was_over_the_log() {
         let world = a_world().await;
         contract::a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was(

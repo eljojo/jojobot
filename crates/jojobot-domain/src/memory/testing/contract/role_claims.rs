@@ -1384,6 +1384,165 @@ pub async fn the_heartbeat_home_follows_a_noted_renewal_a_release_and_a_new_clai
     );
 }
 
+/// **A write run as the engine's own**: a role's claim and its release are the engine's
+/// writes, which the guard of the claim moment lets through.
+async fn engine_job<T>(write: impl std::future::Future<Output = T>) -> T {
+    crate::log::claims::job::within(
+        crate::log::claims::job::test_job(&crate::actor::Actor::System("role".into())),
+        write,
+    )
+    .await
+}
+
+/// **The heartbeat home is true after a plain renewal, a claim and a release, and a
+/// renewal that carries a note is refused.** A store that keeps the claim moment off
+/// a renewal's note refuses the note and leaves the home as it was; a release
+/// empties the home, so the next claimant never meets the last one's moment; and a
+/// claim by that claimant leaves it empty until they renew.
+pub async fn the_heartbeat_home_follows_a_plain_renewal_a_release_and_a_new_claim_and_refuses_a_noted_renewal<
+    M: Memory,
+    H: LeaseHeartbeat,
+>(
+    store: &M,
+    home: &H,
+) {
+    let seat = a_seat(
+        store,
+        "bot:contract-role-lease-turns",
+        "role:contract-lease-turns",
+    )
+    .await;
+    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let claimed = capture(
+        store,
+        computed(NewFact {
+            fields: role_fields("delta", t0),
+            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+        }),
+    )
+    .await;
+    let move_of = |kind| {
+        Some(crate::session::RoleMove {
+            kind,
+            role: seat.name.clone(),
+            claimant: "delta".to_string(),
+        })
+    };
+
+    // A plain renewal first, so the noted one that follows has a moment to replace.
+    let plain_at = t0 + jiff::SignedDuration::from_mins(2);
+    let plain = store
+        .update_fact(
+            &claimed.address(),
+            computed_patch(FactPatch {
+                fields: role_fields("delta", plain_at),
+                role_move: move_of(crate::session::RoleMoveKind::Renew),
+                ..FactPatch::default()
+            }),
+            &seat.bot,
+        )
+        .await;
+    assert!(
+        matches!(plain, Ok(Guarded::Written(_))),
+        "the plain renewal must land: {plain:?}"
+    );
+    assert_eq!(
+        home.heartbeat_of(&seat.role).await,
+        Some(plain_at.to_string())
+    );
+
+    // A renewal that carries a note is a write of the guarded claim moment: refused, and the
+    // home keeps the plain renewal's moment.
+    let noted_at = t0 + jiff::SignedDuration::from_mins(5);
+    let noted = store
+        .update_fact(
+            &claimed.address(),
+            computed_patch(FactPatch {
+                fields: role_fields("delta", noted_at),
+                details: Some("renewed with a note".to_string()),
+                role_move: move_of(crate::session::RoleMoveKind::Renew),
+                ..FactPatch::default()
+            }),
+            &seat.bot,
+        )
+        .await;
+    assert!(
+        matches!(noted, Err(MemoryError::RoleFieldGuarded { .. })),
+        "a renewal that carries a note is refused as a write of the guarded moment: {noted:?}"
+    );
+    assert_eq!(
+        home.heartbeat_of(&seat.role).await,
+        Some(plain_at.to_string()),
+        "the refused note leaves the home as the plain renewal left it"
+    );
+
+    // A claim by patch over a lapsed lease, while the home still holds the last
+    // claimant's moment: the claim empties it.
+    let lapsed_at = t0 + jiff::SignedDuration::from_mins(120);
+    let claim = engine_job(
+        store.update_fact(
+            &claimed.address(),
+            crate::session::role_write::RoleWrite::Claim {
+                claimant: "echo",
+                now: lapsed_at,
+                agent: None,
+                runs_agent: None,
+            }
+            .patch(&seat.name),
+            &seat.bot,
+        ),
+    )
+    .await;
+    assert!(
+        matches!(claim, Ok(Guarded::Written(_))),
+        "a claim over a lapsed lease must land: {claim:?}"
+    );
+    assert_eq!(
+        home.heartbeat_of(&seat.role).await,
+        None,
+        "a claim empties the home, so the last claimant's moment is gone"
+    );
+
+    // The new claimant renews, so the home is populated again before the release.
+    let echo_at = lapsed_at + jiff::SignedDuration::from_mins(5);
+    let renewed = store
+        .update_fact(
+            &claimed.address(),
+            crate::session::role_write::RoleWrite::Renew {
+                claimant: "echo",
+                at: echo_at,
+            }
+            .patch(&seat.name),
+            &seat.bot,
+        )
+        .await;
+    assert!(
+        matches!(renewed, Ok(Guarded::Written(_))),
+        "the new claimant's renewal must land: {renewed:?}"
+    );
+    assert_eq!(
+        home.heartbeat_of(&seat.role).await,
+        Some(echo_at.to_string())
+    );
+
+    // The release empties a populated home.
+    let released = engine_job(store.update_fact(
+        &claimed.address(),
+        crate::session::role_write::RoleWrite::Release { claimant: "echo" }.patch(&seat.name),
+        &seat.bot,
+    ))
+    .await;
+    assert!(
+        matches!(released, Ok(Guarded::Written(_))),
+        "the release must land: {released:?}"
+    );
+    assert_eq!(
+        home.heartbeat_of(&seat.role).await,
+        None,
+        "a release empties the home"
+    );
+}
+
 /// **A write to the lease that is refused leaves the heartbeat home as it was.**
 /// A renewal and a release are each sent with a source that names nothing, which
 /// the store refuses after the role's own checks; the home holds the moment it
