@@ -1722,3 +1722,190 @@ async fn a_claim_on_a_supplied_record_reads_back_over_the_log() {
     )
     .await;
 }
+
+/// Judge PORT: every_claim_write_screens_overlay_keys. A route is one verb of the write handle
+/// that takes caller fields; the merge and the edit with a companion claim have no verb on the
+/// log, so they are not routes. Sabotage: drop the overlay-key refusal of one route and its row
+/// turns red, which names the route.
+#[tokio::test]
+async fn every_claim_write_screens_overlay_keys() {
+    use jojobot_domain::app::{AppPrincipal, AppSpec, DeployEvent, authorize};
+    use jojobot_domain::memory::owned::OVERLAY_NAME;
+
+    let day = Date::constant(2026, 6, 13);
+    let caller = EntityId("bot:sigma".into());
+    let kept = EntityId("thing:merge-kept".into());
+    let thread = EntityId("thread:contract-deploys".into());
+    let principal = AppPrincipal::from_spec(
+        &AppSpec {
+            name: "springfield-ci".into(),
+            operation: "record_deploy_event".into(),
+            thread: thread.to_string(),
+            kind: "event".into(),
+            keys: vec!["commit".into()],
+            operations: vec![],
+            revoked: false,
+        },
+        &jojobot_domain::app::hash_token(&jojobot_domain::app::mint_token()),
+    )
+    .expect("a plain grant");
+    let event = authorize(
+        &principal,
+        &DeployEvent {
+            attempt_id: "run-1".into(),
+            fields: [("commit".into(), "abc1234".into())].into(),
+        },
+    )
+    .expect("inside the grant")
+    .into_event("record_deploy_event", "2026-06-13T12:00:00Z".into(), day);
+
+    for route in [
+        "add_entity_with_first_claim",
+        "update_entity_with_claim",
+        "capture",
+        "update_fact",
+        "retract_with_claim",
+        "record_app_event",
+    ] {
+        let store = fresh(&Provisions::default()).await;
+        for (id, name) in [(&kept, "merge-kept"), (&thread, "contract-deploys")] {
+            add(&store, NewEntity::new(id.clone(), name, "the operator")).await;
+        }
+        let original = capture(&store, NewFact::about(kept.clone(), "original", day)).await;
+        let over = resupply(store, Provisions::new(vec![shipped_record("loops")])).await;
+        let plain = NewFact::about(kept.clone(), "beside", day);
+        let mut claim = plain.clone();
+        claim.fields.insert(OVERLAY_NAME.into(), "Sneaked".into());
+        claim.sets.insert(OVERLAY_NAME.into());
+        let patch = FactPatch {
+            fields: claim.fields.clone(),
+            sets: claim.sets.clone(),
+            ..FactPatch::default()
+        };
+        let address = original.address();
+
+        let refused = match route {
+            "add_entity_with_first_claim" => {
+                claim.subject = event.entity.id.clone();
+                over.writes
+                    .add_entity_with_first_claim(event.entity.clone(), claim)
+                    .await
+                    .map(|_| ())
+            }
+            "update_entity_with_claim" => over
+                .writes
+                .update_entity_with_claim(&kept, EntityPatch::default(), claim)
+                .await
+                .map(|_| ()),
+            "capture" => over.writes.capture(claim).await.map(|_| ()),
+            "update_fact" => over
+                .writes
+                .update_fact(&address, patch, &caller)
+                .await
+                .map(|_| ()),
+            "retract_with_claim" => over
+                .writes
+                .retract_with_claim(&address, None, day, &caller, None, claim)
+                .await
+                .map(|_| ()),
+            "record_app_event" => {
+                let mut event = event.clone();
+                event
+                    .first
+                    .fields
+                    .insert(OVERLAY_NAME.into(), "Sneaked".into());
+                event.first.sets.insert(OVERLAY_NAME.into());
+                over.writes.record_app_event(event).await.map(|_| ())
+            }
+            _ => unreachable!("the table names every route"),
+        };
+        assert!(
+            matches!(refused, Err(MemoryError::InvalidFact(_))),
+            "{route} must screen caller fields before it writes: {refused:?}"
+        );
+        assert!(
+            over.reads
+                .list_entities(Some(EntityKind::EVENT))
+                .await
+                .expect("lists")
+                .is_empty(),
+            "the refused write created no event"
+        );
+        match route {
+            "add_entity_with_first_claim" => {
+                let mut first = plain.clone();
+                first.subject = event.entity.id.clone();
+                over.writes
+                    .add_entity_with_first_claim(event.entity.clone(), first)
+                    .await
+                    .expect("plain first claim passes")
+                    .written()
+                    .expect("the entity and claim landed");
+            }
+            "update_entity_with_claim" => {
+                over.writes
+                    .update_entity_with_claim(&kept, EntityPatch::default(), plain.clone())
+                    .await
+                    .expect("plain companion passes")
+                    .written()
+                    .expect("the edit and claim landed");
+            }
+            "capture" => {
+                over.writes
+                    .capture(plain.clone())
+                    .await
+                    .expect("plain claim passes")
+                    .written()
+                    .expect("the claim landed");
+            }
+            "update_fact" => {
+                over.writes
+                    .update_fact(
+                        &address,
+                        FactPatch {
+                            content: Some("beside".into()),
+                            ..FactPatch::default()
+                        },
+                        &caller,
+                    )
+                    .await
+                    .expect("plain patch passes")
+                    .written()
+                    .expect("the patch landed");
+            }
+            "retract_with_claim" => {
+                over.writes
+                    .retract_with_claim(&address, None, day, &caller, None, plain.clone())
+                    .await
+                    .expect("plain retraction companion passes")
+                    .written()
+                    .expect("the retraction and claim landed");
+            }
+            "record_app_event" => {
+                over.writes
+                    .record_app_event(event.clone())
+                    .await
+                    .expect("plain event passes through")
+                    .landed()
+                    .expect("the refusal did not spend the attempt");
+            }
+            _ => unreachable!("the table names every route"),
+        }
+        let (subject, content) = if route == "add_entity_with_first_claim" {
+            (&event.entity.id, "beside")
+        } else if route == "record_app_event" {
+            (&event.entity.id, event.first.content.as_str())
+        } else {
+            (&kept, "beside")
+        };
+        assert!(
+            over.reads
+                .recall(subject)
+                .await
+                .expect("plain write is readable")
+                .iter()
+                .any(|fact| fact.content == content),
+            "{route} must land its own plain input"
+        );
+    }
+}
