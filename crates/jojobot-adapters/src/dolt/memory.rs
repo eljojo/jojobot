@@ -5456,6 +5456,7 @@ mod entity_admit;
 mod entity_events;
 #[cfg(test)]
 mod entity_events_tests;
+mod fold_reads;
 #[cfg(any(test, feature = "testing"))]
 pub mod import_rows;
 mod key_trails;

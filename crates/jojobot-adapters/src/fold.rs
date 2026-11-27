@@ -48,7 +48,7 @@ use jojobot_domain::memory::{
 #[derive(Clone)]
 pub struct Folded {
     writer: crate::writer::Writer,
-    inner: Arc<dyn Memory>,
+    inner: Arc<crate::dolt::memory::DoltMemory>,
     /// **Set once a [`rebuild`](Folded::rebuild) has filled the fold**, and dropped by a
     /// refresh that failed; `None` sends every read to the store. The fold holds no copy
     /// of what the claims State answers: this is the mark that the State is the answer.
@@ -112,7 +112,7 @@ impl Folded {
     /// filled by [`rebuild`](Folded::rebuild), separately, so a store that is
     /// not reachable yet cannot stop the wrap itself from succeeding. Every
     /// read answers correctly before a rebuild: it goes to the store.
-    pub fn new(inner: Arc<dyn Memory>) -> Self {
+    pub fn new(inner: Arc<crate::dolt::memory::DoltMemory>) -> Self {
         Folded {
             writer: crate::writer::Writer::default(),
             inner,
@@ -134,10 +134,9 @@ impl Folded {
         struct Lent(Folded);
         impl jojobot_domain::log::claims::ClaimsLender for Lent {
             fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-                match (self.0.inner.claims_lender(), self.0.writer.seam()) {
-                    (Some(lender), _) => lender.lend(read),
-                    (None, Some(seam)) => seam.lend(read),
-                    (None, None) => false,
+                match self.0.writer.seam() {
+                    Some(seam) => seam.lend(read),
+                    None => false,
                 }
             }
         }
@@ -207,10 +206,9 @@ impl Folded {
                 out = Some(read(state));
             }
         };
-        let answered = match (self.inner.claims_lender(), self.writer.seam()) {
-            (Some(lender), _) => lender.lend(&mut take),
-            (None, Some(seam)) => seam.lend(&mut take),
-            (None, None) => return Err(Unseen::Missing),
+        let answered = match self.writer.seam() {
+            Some(seam) => seam.lend(&mut take),
+            None => return Err(Unseen::Missing),
         };
         match (answered, out) {
             (true, Some(out)) => Ok(out),
