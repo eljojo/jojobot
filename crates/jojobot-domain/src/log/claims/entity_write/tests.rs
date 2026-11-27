@@ -230,9 +230,10 @@ fn an_archive_and_a_restore_rewrite_only_the_archive_of_the_object() {
             at: at()
         }
     );
-    let [ClaimEvent::ObjectRevised { body, .. }] = restored.as_slice() else {
+    let [ClaimEvent::ObjectRevised { object: key, body }] = restored.as_slice() else {
         panic!("a restore is one revision of the object: {restored:?}");
     };
+    assert_eq!(key, &object("k-marge"));
     assert_eq!(body, &unarchived);
 }
 
