@@ -119,3 +119,66 @@ async fn the_real_server_binary_serves_a_store_a_previous_process_already_wrote_
 
     drop(scratch);
 }
+
+#[tokio::test]
+async fn the_real_server_binary_covers_the_claims_import_with_a_snapshot_at_boot() {
+    let state_dir = jojobot_adapters::testing::scratch_path("jojobot-real-binary-import");
+    std::fs::create_dir_all(&state_dir).expect("a scratch directory");
+    let scratch = Scratch(state_dir.clone());
+    let store_port = free_port();
+
+    // Judge report row 583 uses the supported fresh-log boot. The first boot
+    // must snapshot its import before serving, even if it is killed immediately.
+    let mut seeding_server = Dolt::start(&state_dir.join("db"), store_port)
+        .await
+        .expect("the store comes up");
+    migrate::run(seeding_server.pool())
+        .await
+        .expect("the schema applies");
+    seeding_server.stop().await;
+
+    let boot = |label: &'static str| {
+        let state_dir = state_dir.clone();
+        async move {
+            let mut child = spawn_binary(&state_dir, store_port);
+            let serving = jojobot_adapters::testing::wait_for_serving_line(
+                &mut child,
+                jojobot_exercise::room::READY_TIMEOUT,
+                "serving http://",
+            )
+            .await
+            .unwrap_or_else(|failure| panic!("the {label} boot {failure}"));
+            let seen = serving.seen.clone();
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            seen
+        }
+    };
+    let said = |seen: &[String], what: &str| seen.iter().any(|line| line.contains(what));
+
+    let first = boot("first").await;
+    assert!(
+        said(&first, "imported today's claims into the event log"),
+        "the first boot ran the import:\n{}",
+        first.join("\n")
+    );
+    assert!(
+        said(&first, "snapshot taken after import"),
+        "the first boot covered the import with a snapshot:\n{}",
+        first.join("\n")
+    );
+
+    let second = boot("second").await;
+    assert!(
+        said(&second, "claims import: already done"),
+        "the second boot found the import done:\n{}",
+        second.join("\n")
+    );
+    assert!(
+        !said(&second, "snapshot taken after import"),
+        "a boot whose import was done took a snapshot for it:\n{}",
+        second.join("\n")
+    );
+
+    drop(scratch);
+}
