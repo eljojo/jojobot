@@ -6,6 +6,245 @@ use super::testing::*;
 use super::update_fact::UpdateFactArgs;
 use super::*;
 use crate::harness::*;
+/// Judge PORT: a_status_word_over_an_unreadable_board_is_not_called_unmapped.
+/// Sabotage: report an unmapped word after the board fields read fails.
+#[tokio::test]
+async fn a_status_word_over_an_unreadable_board_is_not_called_unmapped() {
+    let (healthy, blind) = healthy_and_down(Down::FieldsOf("project:atlas"));
+    ensure(&healthy, "project:atlas").await;
+    capture_ok(
+        &healthy,
+        CaptureArgs {
+            sets: Some(
+                [(
+                    "columns".to_string(),
+                    "someday, next, now, waiting, done, review".to_string(),
+                )]
+                .into(),
+            ),
+            ..capture_args("project:atlas", "the board has a review column")
+        },
+    )
+    .await;
+    let mut under = jojobot_domain::memory::NewEntity::new(
+        jojobot_domain::memory::EntityId("work:phi".into()),
+        "Phi",
+        "the fixture roster",
+    );
+    under.parent = Some(jojobot_domain::memory::EntityId("project:atlas".into()));
+    healthy.writes.add_entity(under).await.expect("added");
+    let in_review = || CaptureArgs {
+        sets: Some([("status".to_string(), "review".to_string())].into()),
+        ..capture_args("work:phi", "the roof is in review")
+    };
+
+    let told = capture_ok(&healthy, in_review()).await;
+    assert!(told.get("status_word_note").is_none(), "{told}");
+    assert!(told.get("reads_left").is_none(), "{told}");
+
+    let blind_told = json_of(
+        &blind
+            .capture(rmcp::handler::server::wrapper::Parameters(in_review()))
+            .await
+            .expect("the write lands"),
+    );
+    assert!(
+        blind_told.get("status_word_note").is_none(),
+        "no false note about the word: {blind_told}"
+    );
+    let left: Vec<&str> = blind_told["reads_left"]["not_worked_out"]
+        .as_array()
+        .map(|left| left.iter().filter_map(|l| l["what"].as_str()).collect())
+        .unwrap_or_default();
+    assert!(left.contains(&"status_word_note"), "{blind_told}");
+}
+
+/// Judge PORT: defrags_queue_over_an_unlistable_store_says_it_is_not_known.
+/// Sabotage: report an empty counted queue after a failed listing.
+#[tokio::test]
+async fn defrags_queue_over_an_unlistable_store_says_it_is_not_known() {
+    let (healthy, blind) = healthy_and_down(Down::EntityIndex);
+    make_bot(&healthy, "defrag").await;
+    ensure(&healthy, "thread:alpha").await;
+
+    let well = healthy.review_queue_block().await.expect("a queue block");
+    assert!(well["count"].is_number(), "{well}");
+    assert!(well.get("unread").is_none(), "{well}");
+
+    let told = blind
+        .review_queue_block()
+        .await
+        .expect("a block, not an absence");
+    assert!(
+        told["unread"].is_string(),
+        "the queue is said to be unknown: {told}"
+    );
+    assert!(
+        told.get("count").is_none(),
+        "no count worked out from nothing: {told}"
+    );
+}
+
+/// Judge PORT: a_boot_over_unreadable_fields_names_the_seats_and_the_role_it_assumed.
+/// Sabotage: omit the assumed seat count after the bot fields read fails.
+#[tokio::test]
+async fn a_boot_over_unreadable_fields_names_the_seats_and_the_role_it_assumed() {
+    use crate::orientation::OrientArgs;
+    let boot = || OrientArgs {
+        agent: None,
+        request_id: None,
+        compacted: None,
+        claim: None,
+        timezone: None,
+        bot: Some("gamma".into()),
+        brief: Some(true),
+        skill: None,
+        section: None,
+        resume: None,
+        sid: None,
+        today: None,
+        ask_for_code: None,
+        challenge: None,
+        code: None,
+        offer_code: None,
+    };
+    let (healthy, blind) = healthy_and_down(Down::FieldsOf("bot:gamma"));
+    make_bot(&healthy, "gamma").await;
+    capture_ok(
+        &healthy,
+        CaptureArgs {
+            sets: Some(
+                [
+                    ("rule_seats".to_string(), "20".to_string()),
+                    ("claims_role".to_string(), "dev-dispatch".to_string()),
+                ]
+                .into(),
+            ),
+            ..capture_args("bot:gamma", "twenty seats and a role")
+        },
+    )
+    .await;
+
+    let well = json_of(
+        &healthy
+            .start_here(rmcp::handler::server::wrapper::Parameters(boot()))
+            .await
+            .expect("the boot answers"),
+    );
+    assert_eq!(well["session"]["claim"]["status"], "taken", "{well}");
+    assert!(well.get("reads_left").is_none(), "{well}");
+    assert!(well["identity"].get("reads_left").is_none(), "{well}");
+
+    let told = json_of(
+        &blind
+            .start_here(rmcp::handler::server::wrapper::Parameters(boot()))
+            .await
+            .expect("the boot answers"),
+    );
+    let named = |block: &serde_json::Value| -> Vec<String> {
+        block["not_worked_out"]
+            .as_array()
+            .map(|left| {
+                left.iter()
+                    .filter_map(|l| l["what"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert!(
+        named(&told["reads_left"]).contains(&"carried_role".to_string()),
+        "the boot says it claimed no role for want of a read: {told}"
+    );
+    assert!(
+        named(&told["identity"]["reads_left"]).contains(&"seat_count".to_string()),
+        "the identity says its seats are the default for want of a read: {told}"
+    );
+}
+
+/// Judge PORT: a_boot_naming_a_bot_nobody_created_logs_no_failed_read.
+/// Sabotage: log an unknown bot as a failed read, or suppress the actual read warning.
+#[tokio::test]
+async fn a_boot_naming_a_bot_nobody_created_logs_no_failed_read() {
+    use crate::orientation::OrientArgs;
+    #[derive(Clone, Default)]
+    struct Lines(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Lines {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .expect("the log lock")
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let boot = |bot: &str| OrientArgs {
+        agent: None,
+        request_id: None,
+        compacted: None,
+        claim: None,
+        timezone: None,
+        bot: Some(bot.into()),
+        brief: Some(true),
+        skill: None,
+        section: None,
+        resume: None,
+        sid: None,
+        today: None,
+        ask_for_code: None,
+        challenge: None,
+        code: None,
+        offer_code: None,
+    };
+    let (healthy, blind) = healthy_and_down(Down::FieldsOf("bot:gamma"));
+    make_bot(&healthy, "gamma").await;
+    let lines = Lines::default();
+    let writer = lines.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .finish();
+    let (unknown, known, healthy_log) = {
+        let _for_this_thread = tracing::subscriber::set_default(subscriber);
+        let unknown = json_of(
+            &healthy
+                .start_here(rmcp::handler::server::wrapper::Parameters(boot(
+                    "no-such-bot",
+                )))
+                .await
+                .expect("an unknown bot is an answer"),
+        );
+        let known = json_of(
+            &healthy
+                .start_here(rmcp::handler::server::wrapper::Parameters(boot("gamma")))
+                .await
+                .expect("the boot answers"),
+        );
+        let healthy_log = lines.0.lock().expect("the log lock").clone();
+        blind
+            .start_here(rmcp::handler::server::wrapper::Parameters(boot("gamma")))
+            .await
+            .expect("a failed annotation still answers");
+        (unknown, known, healthy_log)
+    };
+    assert!(unknown.get("identity").is_none(), "{unknown}");
+    assert!(known["session"]["sid"].is_string(), "{known}");
+    let healthy_log = String::from_utf8(healthy_log).expect("text");
+    assert_eq!(
+        healthy_log.matches("a read failed").count(),
+        0,
+        "{healthy_log}"
+    );
+    let failed_log =
+        String::from_utf8(lines.0.lock().expect("the log lock").clone()).expect("text");
+    assert!(
+        failed_log.contains("a read failed") && failed_log.contains("bot:gamma"),
+        "{failed_log}"
+    );
+}
 
 /// A rule starred on a bot, as the bot's own claim.
 fn a_starred_rule(content: &str) -> CaptureArgs {
