@@ -64,6 +64,17 @@ impl WritePort for HoldsAfterTheCommit {
     }
 }
 
+/// Counts the deliveries the writer makes to its subscribers: one per batch it publishes.
+#[derive(Default)]
+struct Deliveries(AtomicUsize);
+
+#[async_trait::async_trait]
+impl crate::writer::publish::Subscriber for Deliveries {
+    async fn changed(&self, _changes: &[crate::writer::publish::Change]) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 /// A log world, its write handle, and the same handle over a port that holds each commit.
 struct Rows {
     world: LogHarness,
@@ -73,6 +84,8 @@ struct Rows {
     hanging: Writes,
     landed: Arc<AtomicUsize>,
     held: Arc<tokio::sync::Semaphore>,
+    /// What the writer delivered to its subscribers, kept alive for the case.
+    delivered: Arc<Deliveries>,
 }
 
 impl Rows {
@@ -91,12 +104,17 @@ impl Rows {
         )
         .serialised_by(world.writer().serial())
         .with_after_append(Arc::new(world.follower.clone()));
+        let delivered = Arc::new(Deliveries::default());
+        world
+            .writer()
+            .subscribe_borrowed(Arc::downgrade(&delivered) as _);
         Rows {
             writes: world.writes.clone(),
             world,
             hanging,
             landed,
             held,
+            delivered,
         }
     }
 
@@ -108,6 +126,7 @@ impl Rows {
         T: Send + 'static,
     {
         let landed_before = self.landed.load(Ordering::SeqCst);
+        let delivered_before = self.delivered.0.load(Ordering::SeqCst);
         let call = tokio::spawn(call);
         for _ in 0..5000 {
             if self.landed.load(Ordering::SeqCst) > landed_before {
@@ -121,12 +140,37 @@ impl Rows {
             "{verb}: the batch is on the log"
         );
         call.abort();
+        let Err(ended) = call.await else {
+            panic!("{verb}: the call is cancelled, it did not end on its own");
+        };
         assert!(
-            call.await.is_err(),
-            "{verb}: the call is cancelled, it did not end on its own"
+            ended.is_cancelled(),
+            "{verb}: the call was cancelled, it did not panic: {ended:?}"
+        );
+        assert_eq!(
+            self.delivered.0.load(Ordering::SeqCst),
+            delivered_before,
+            "{verb}: nothing is delivered while the commit is held"
         );
         self.held.add_permits(1);
         self.world.writer().run(async {}).await;
+        // **The work the writer owns ran to its end after the caller left**: the batch was
+        // delivered to the subscribers once, and no second batch was committed.
+        assert_eq!(
+            self.delivered.0.load(Ordering::SeqCst),
+            delivered_before + 1,
+            "{verb}: the writer delivered the change once after the caller was dropped"
+        );
+        assert_eq!(
+            self.landed.load(Ordering::SeqCst),
+            landed_before + 1,
+            "{verb}: every event of the verb landed in a single batch"
+        );
+        assert_eq!(
+            self.held.available_permits(),
+            0,
+            "{verb}: the held commit consumed its release"
+        );
     }
 
     async fn add(&self, handle: &str, name: &str, parent: Option<&str>) {
@@ -297,6 +341,13 @@ async fn every_claims_write_dropped_after_it_committed_is_served_over_the_log() 
             && fact.status == jojobot_domain::memory::FactStatus::Archived),
         "retract: the claim is served as taken back: {after:?}"
     );
+    assert!(
+        after.iter().any(|fact| fact.content == "written wrong"
+            && fact.status == jojobot_domain::memory::FactStatus::Active
+            && fact.fields.get("retracts").map(String::as_str)
+                == Some(&doomed.address().to_string())),
+        "retract: the account of the retraction is served beside the claim: {after:?}"
+    );
 
     // update_entity
     let hanging = rows.hanging.clone();
@@ -464,14 +515,18 @@ async fn every_claims_write_dropped_after_it_committed_is_served_over_the_log() 
             .await
     })
     .await;
-    assert!(
-        rows.world
-            .reads
-            .declared_types()
-            .await
-            .expect("types")
-            .iter()
-            .any(|declared| declared.name == "fold-ranked"),
-        "declare_type: the declaration is served"
+    let declared = rows
+        .world
+        .reads
+        .declared_types()
+        .await
+        .expect("types")
+        .into_iter()
+        .find(|declared| declared.name == "fold-ranked")
+        .expect("declare_type: the declaration is served");
+    assert_eq!(
+        declared.fields,
+        vec![Field::required("rank", ValueType::Number)],
+        "declare_type: the schema is the one declared, a required number"
     );
 }
