@@ -375,11 +375,13 @@ async fn the_chart_reads_the_same_whether_a_merge_moved_the_writes_or_left_them(
     for moved in [true, false] {
         let (_, _, _, writer) = imported_kept_marks_with_writer(moved, false).await;
         let pointing = EntityId("bot:moe".into());
-        let answer = writer.seam().expect("the imported seam").read_claims(|state| {
-            state.chart_read_for_testing(&pointing)
-        });
-        if let Some(moved) = &before { assert_eq!(&answer, moved); }
-        else {
+        let answer = writer
+            .seam()
+            .expect("the imported seam")
+            .read_claims(|state| state.chart_read_for_testing(&pointing));
+        if let Some(moved) = &before {
+            assert_eq!(&answer, moved);
+        } else {
             assert_eq!(answer.0, vec![pointing]);
             assert!(answer.1);
             before = Some(answer);
@@ -391,39 +393,90 @@ async fn stamp_legacy_fields(pool: &sqlx::MySqlPool) {
     sqlx::query("UPDATE field_write SET written_at = CASE value WHEN 'calm' THEN '2026-09-01T00:00:00Z' WHEN 'soup' THEN '2026-09-01T00:00:00Z' WHEN 'angry' THEN '2026-09-01T01:00:00Z' WHEN 'salad' THEN '2026-09-01T01:00:00Z' WHEN 'cheerful' THEN '2026-09-01T02:00:00Z' ELSE '2026-09-01T01:00:00Z' END")
         .execute(pool).await.expect("the historical field moments");
     sqlx::query("UPDATE field_write SET written_at = '2026-09-01T00:30:00Z' WHERE value = 'bored'")
-        .execute(pool).await.expect("the first folded write precedes the middle one");
+        .execute(pool)
+        .await
+        .expect("the first folded write precedes the middle one");
 }
 
 async fn imported_merge_chain(moved: bool) -> jojobot_domain::log::claims::Reads {
-    let pool = shared_database("imported_merge_chain").await.expect("a database of its own");
+    let pool = shared_database("imported_merge_chain")
+        .await
+        .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let memory = std::sync::Arc::new(DoltMemory::open(pool.clone()));
-    let handles = [EntityId::person("person:homer"), EntityId::person("person:apu"), EntityId::person("person:lisa")];
-    let keys = [EntityId("alpha1".into()), EntityId("beta22".into()), EntityId("gamma3".into())];
+    let handles = [
+        EntityId::person("person:homer"),
+        EntityId::person("person:apu"),
+        EntityId::person("person:lisa"),
+    ];
+    let keys = [
+        EntityId("alpha1".into()),
+        EntityId("beta22".into()),
+        EntityId("gamma3".into()),
+    ];
     for ((handle, name), key) in handles.iter().zip(["Homer", "Apu", "Lisa"]).zip(&keys) {
-        crate::testing::legacy::seed_entity_rows(&pool, NewEntity::new(handle.clone(), name, "fixture"))
-            .await.expect("the historical entity");
-        sqlx::query("UPDATE entity SET badge = ? WHERE id = ?").bind(key.as_str()).bind(handle.as_str())
-            .execute(&pool).await.expect("the stable identity");
-        sqlx::query("UPDATE entity_write SET badge = ? WHERE entity = ?").bind(key.as_str()).bind(handle.as_str())
-            .execute(&pool).await.expect("the kept stable identity");
+        crate::testing::legacy::seed_entity_rows(
+            &pool,
+            NewEntity::new(handle.clone(), name, "fixture"),
+        )
+        .await
+        .expect("the historical entity");
+        sqlx::query("UPDATE entity SET badge = ? WHERE id = ?")
+            .bind(key.as_str())
+            .bind(handle.as_str())
+            .execute(&pool)
+            .await
+            .expect("the stable identity");
+        sqlx::query("UPDATE entity_write SET badge = ? WHERE entity = ?")
+            .bind(key.as_str())
+            .bind(handle.as_str())
+            .execute(&pool)
+            .await
+            .expect("the kept stable identity");
     }
     for (index, text, fields) in [
-        (0, "keeps bees", vec![("city", "Springfield"), ("mood", "calm")]),
-        (2, "plays the saxophone", vec![("mood", "bored"), ("hobby", "jazz")]),
+        (
+            0,
+            "keeps bees",
+            vec![("city", "Springfield"), ("mood", "calm")],
+        ),
+        (
+            2,
+            "plays the saxophone",
+            vec![("mood", "bored"), ("hobby", "jazz")],
+        ),
         (1, "runs the store", vec![("mood", "angry")]),
     ] {
         let mut fact = NewFact::about(handles[index].clone(), text, date(2026, 9, 1));
-        fact.fields = fields.into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        fact.fields = fields
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
         fact.sets = fact.fields.keys().cloned().collect();
-        memory.seed_capture(fact).await.expect("capture").written().expect("allowed");
+        memory
+            .seed_capture(fact)
+            .await
+            .expect("capture")
+            .written()
+            .expect("allowed");
     }
     for (from, to) in [(2, 1), (1, 0)] {
-        memory.seed_merge(&handles[from], &handles[to], Some("filed twice"), date(2026, 9, 2),
-            &EntityId("bot:sigma".into()), Some("run-a")).await.expect("the fold lands");
+        memory
+            .seed_merge(
+                &handles[from],
+                &handles[to],
+                Some("filed twice"),
+                date(2026, 9, 2),
+                &EntityId("bot:sigma".into()),
+                Some("run-a"),
+            )
+            .await
+            .expect("the fold lands");
     }
     let count: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT merge_no) FROM merge_event")
-        .fetch_one(&pool).await.expect("events read");
+        .fetch_one(&pool)
+        .await
+        .expect("events read");
     assert_eq!(count, 2, "the two merge events are present");
     stamp_legacy_fields(&pool).await;
     if moved {
@@ -440,18 +493,29 @@ async fn imported_merge_chain(moved: bool) -> jojobot_domain::log::claims::Reads
                     "UPDATE fact_event_ref SET fact_home = ?, fact_id = ? WHERE fact_home = ? AND fact_id = ?",
                     "UPDATE fact_stands_for SET fact_home = ?, fact_id = ? WHERE fact_home = ? AND fact_id = ?",
                 ] {
-                    sqlx::query(sql).bind(keys[to].as_str()).bind(now).bind(keys[from].as_str()).bind(was)
-                        .execute(&pool).await.expect("the historical claim moves");
+                    sqlx::query(sql)
+                        .bind(keys[to].as_str())
+                        .bind(now)
+                        .bind(keys[from].as_str())
+                        .bind(was)
+                        .execute(&pool)
+                        .await
+                        .expect("the historical claim moves");
                 }
             }
             move_legacy_fields(&pool, &keys[from], &keys[to], &mappings).await;
         }
     }
-    sqlx::query("UPDATE fact SET inserted_at = '2026-09-01T00:00:00Z'").execute(&pool).await.expect("capture moments");
+    sqlx::query("UPDATE fact SET inserted_at = '2026-09-01T00:00:00Z'")
+        .execute(&pool)
+        .await
+        .expect("capture moments");
     sqlx::query("UPDATE fact_write SET inserted_at = '2026-09-01T00:00:00Z', written_at = '2026-09-02T00:00:00Z'")
         .execute(&pool).await.expect("history moments");
     sqlx::query("UPDATE entity_write SET written_at = '2026-09-02T00:00:00Z'")
-        .execute(&pool).await.expect("entity moments");
+        .execute(&pool)
+        .await
+        .expect("entity moments");
     crate::testing::legacy::import_claims_now(&pool).await;
     let folded = crate::testing::legacy::writer_over_store(&pool, memory).await;
     crate::testing::open_seam(&folded.writer(), &pool).await;
@@ -472,10 +536,14 @@ async fn a_chain_of_merges_left_in_place_reads_like_the_chain_moved() {
             format!("{:?}", reads.field_ages(&last).await),
             format!("{:?}", reads.key_trails(&last).await),
             format!("{:?}", reads.history(&last, "mood").await),
-            format!("{:?}", reads.claim_histories(&last).await.map(|all| {
-                let mut all: Vec<_> = all.into_iter().collect();
-                all.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str())); all
-            })),
+            format!(
+                "{:?}",
+                reads.claim_histories(&last).await.map(|all| {
+                    let mut all: Vec<_> = all.into_iter().collect();
+                    all.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+                    all
+                })
+            ),
         ];
         for gone in [&middle, &first] {
             said.push(format!("{:?}", reads.recall(gone).await));
@@ -483,13 +551,26 @@ async fn a_chain_of_merges_left_in_place_reads_like_the_chain_moved() {
         }
         if let Some(left) = &before {
             assert_eq!(said.len(), left.len());
-            for (left, moved) in left.iter().zip(&said) { assert_eq!(moved, left); }
+            for (left, moved) in left.iter().zip(&said) {
+                assert_eq!(moved, left);
+            }
         } else {
             let held = reads.fields(&last).await.expect("the fields read");
-            assert_eq!(held.get("mood").map(String::as_str), Some("angry"), "{held:?}");
-            assert_eq!(held.get("hobby").map(String::as_str), Some("jazz"), "{held:?}");
-            assert_eq!(reads.recall(&last).await.expect("recall reads").len(), 5,
-                "the survivor's claim, the two folded claims and the two accounts");
+            assert_eq!(
+                held.get("mood").map(String::as_str),
+                Some("angry"),
+                "{held:?}"
+            );
+            assert_eq!(
+                held.get("hobby").map(String::as_str),
+                Some("jazz"),
+                "{held:?}"
+            );
+            assert_eq!(
+                reads.recall(&last).await.expect("recall reads").len(),
+                5,
+                "the survivor's claim, the two folded claims and the two accounts"
+            );
             before = Some(said);
         }
     }

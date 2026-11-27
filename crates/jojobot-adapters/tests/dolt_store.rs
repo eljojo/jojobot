@@ -9777,7 +9777,10 @@ async fn a_write_with_no_kept_references_reads_as_not_recorded_and_a_damaged_one
 
     // Sabotage: import the current head for every historical write; the older
     // write's unknown pointers must then differ from (None, None).
-    let mut connection = pool.acquire().await.expect("a connection for the historical edit");
+    let mut connection = pool
+        .acquire()
+        .await
+        .expect("a connection for the historical edit");
     for statement in [
         "CREATE TEMPORARY TABLE kept_refs_edit AS SELECT * FROM fact_write",
         "UPDATE kept_refs_edit SET ordinal = 2, content = 'still points at someone'",
@@ -9785,7 +9788,10 @@ async fn a_write_with_no_kept_references_reads_as_not_recorded_and_a_damaged_one
         "DROP TEMPORARY TABLE kept_refs_edit",
         "UPDATE fact SET content = 'still points at someone'",
     ] {
-        sqlx::query(statement).execute(&mut *connection).await.expect("the second historical write");
+        sqlx::query(statement)
+            .execute(&mut *connection)
+            .await
+            .expect("the second historical write");
     }
     drop(connection);
 
@@ -9816,7 +9822,10 @@ async fn a_write_with_no_kept_references_reads_as_not_recorded_and_a_damaged_one
         .expect("the writes read");
     assert_eq!(older.len(), 2, "{older:?}");
     assert_eq!(older[0].content, "points at someone");
-    assert_eq!((older[0].refs.clone(), older[0].stands_for.clone()), (None, None));
+    assert_eq!(
+        (older[0].refs.clone(), older[0].stands_for.clone()),
+        (None, None)
+    );
     assert_eq!(older[1].content, "still points at someone");
     // **An imported write's empty list reads as not kept.** A NULL cell is a write
     // kept before the store recorded its references or marks, and the import writes
@@ -9845,13 +9854,38 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
         follow: Follow,
         expected: &EntityId,
     ) -> graph::Object {
-        let walked = graph::walk(reads, &[], &graph::GraphQuery {
-            select: graph::Selection { subject: Some(from.clone()), ..Default::default() },
-            include: graph::Include { facts: true, prose: false, stood_for: false, counted: false, status: None },
-            follow: Some(follow), history: None, masked: Default::default(),
-        }).await.expect("the walk runs").objects;
-        walked.first().and_then(|root| root.connected.iter().find(|connected| connected.entity.id == *expected))
-            .cloned().unwrap_or_else(|| panic!("the walk from {from} does not reach {expected}: {walked:?}"))
+        let walked = graph::walk(
+            reads,
+            &[],
+            &graph::GraphQuery {
+                select: graph::Selection {
+                    subject: Some(from.clone()),
+                    ..Default::default()
+                },
+                include: graph::Include {
+                    facts: true,
+                    prose: false,
+                    stood_for: false,
+                    counted: false,
+                    status: None,
+                },
+                follow: Some(follow),
+                history: None,
+                masked: Default::default(),
+            },
+        )
+        .await
+        .expect("the walk runs")
+        .objects;
+        walked
+            .first()
+            .and_then(|root| {
+                root.connected
+                    .iter()
+                    .find(|connected| connected.entity.id == *expected)
+            })
+            .cloned()
+            .unwrap_or_else(|| panic!("the walk from {from} does not reach {expected}: {walked:?}"))
     }
     let scratch = Scratch::new("adopt-columns");
     let mut store = Dolt::start(&scratch.0, free_port())
@@ -9871,8 +9905,11 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
     let writer = DoltMemory::open(pool.clone())
         .knowing(Provisions::new(vec![supplied_view(&outlived, "Outlived")]));
     jojobot_adapters::testing::legacy::seed_entity_rows(
-        &pool, NewEntity::new(drawing.clone(), "Drawing", "contract-fixture"),
-    ).await.expect("the historical entity row");
+        &pool,
+        NewEntity::new(drawing.clone(), "Drawing", "contract-fixture"),
+    )
+    .await
+    .expect("the historical entity row");
     let mut own = NewFact::about(outlived.clone(), "written while shipped", date(2026, 10, 8));
     own.fields.insert("holds".into(), drawing.to_string());
     own.sets.insert("holds".into());
@@ -9959,15 +9996,27 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
         sqlx::query("INSERT INTO fact_stands_for (fact_home, fact_id, ordinal, source_home, source_id) VALUES (?, ?, 0, ?, ?)")
             .bind(&fact_home).bind(claim.id.as_str()).bind(&source_home).bind(stands_for.local.as_str())
             .execute(&pool).await.expect("the historical mark");
-        let marked = serde_json::to_string(&vec![[source_home, stands_for.local.to_string()]]).expect("the historical marks encode");
-        let mut connection = pool.acquire().await.expect("a connection for the historical edit");
+        let marked = serde_json::to_string(&vec![[source_home, stands_for.local.to_string()]])
+            .expect("the historical marks encode");
+        let mut connection = pool
+            .acquire()
+            .await
+            .expect("a connection for the historical edit");
         sqlx::query("CREATE TEMPORARY TABLE adoption_mark_edit AS SELECT * FROM fact_write WHERE entity = ? AND fact_id = ?")
             .bind(&fact_home).bind(claim.id.as_str()).execute(&mut *connection).await.expect("the historical write to edit");
         sqlx::query("UPDATE adoption_mark_edit SET ordinal = 2, stands_for = ?")
-            .bind(marked).execute(&mut *connection).await.expect("the historical mark revision");
+            .bind(marked)
+            .execute(&mut *connection)
+            .await
+            .expect("the historical mark revision");
         sqlx::query("INSERT INTO fact_write SELECT * FROM adoption_mark_edit")
-            .execute(&mut *connection).await.expect("the second historical write");
-        sqlx::query("DROP TEMPORARY TABLE adoption_mark_edit").execute(&mut *connection).await.expect("the copy is no longer needed");
+            .execute(&mut *connection)
+            .await
+            .expect("the second historical write");
+        sqlx::query("DROP TEMPORARY TABLE adoption_mark_edit")
+            .execute(&mut *connection)
+            .await
+            .expect("the copy is no longer needed");
     }
 
     // The deployed build's boot recorded what it supplied.
@@ -10028,16 +10077,24 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
     // The new build supplies nothing at that handle. The input rows are
     // imported once; every later mutation is a log write.
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let upgraded = TestStore::over_begun_log(&pool, Arc::new(DoltMemory::open(pool.clone()).journaled())).await;
+    let upgraded =
+        TestStore::over_begun_log(&pool, Arc::new(DoltMemory::open(pool.clone()).journaled()))
+            .await;
     assert_eq!(
-        upgraded.reads.at(|state| state.resolve(outlived.as_str()).cloned()).expect("the adopted identity reads"),
-        Some(jojobot_domain::log::claims::import::adopted_identity(outlived.as_str())),
+        upgraded
+            .reads
+            .at(|state| state.resolve(outlived.as_str()).cloned())
+            .expect("the adopted identity reads"),
+        Some(jojobot_domain::log::claims::import::adopted_identity(
+            outlived.as_str()
+        )),
     );
 
     // **Renamed, so the handle's text is free.**
     let succeeded = EntityId("view:contract-expired".into());
     upgraded
-        .writes.rename_entity(
+        .writes
+        .rename_entity(
             &outlived,
             &succeeded,
             None,
@@ -10058,12 +10115,17 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
     let jojobot_domain::memory::Guarded::Blocked {
         attempted,
         candidates,
-    } = upgraded.writes.add_entity(newcomer.clone()).await.expect("add ok")
+    } = upgraded
+        .writes
+        .add_entity(newcomer.clone())
+        .await
+        .expect("add ok")
     else {
         panic!("the freed name was expected to meet the screen");
     };
     upgraded
-        .writes.add_entity(NewEntity {
+        .writes
+        .add_entity(NewEntity {
             override_token: Some(jojobot_domain::memory::guard::override_token(
                 &attempted,
                 &candidates,
@@ -10082,14 +10144,27 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
     };
     // A field value elsewhere naming it (`watches`): out from the drawing, and in
     // at the adopted thing.
-    walked_along(&upgraded.reads, &drawing, toward(Direction::Out), &succeeded).await;
+    walked_along(
+        &upgraded.reads,
+        &drawing,
+        toward(Direction::Out),
+        &succeeded,
+    )
+    .await;
     walked_along(&upgraded.reads, &succeeded, toward(Direction::In), &drawing).await;
     // Its own links (`holds`): out from the adopted thing, and in at the drawing.
-    walked_along(&upgraded.reads, &succeeded, toward(Direction::Out), &drawing).await;
+    walked_along(
+        &upgraded.reads,
+        &succeeded,
+        toward(Direction::Out),
+        &drawing,
+    )
+    .await;
     walked_along(&upgraded.reads, &drawing, toward(Direction::In), &succeeded).await;
     assert_eq!(
         upgraded
-            .reads.fields(&drawing)
+            .reads
+            .fields(&drawing)
             .await
             .expect("fields read")
             .get("watches")
@@ -10109,7 +10184,11 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
         vec![FactAddress::new(succeeded.clone(), on_the_view.id.clone())],
         "a mark at a claim of the adopted thing serves its handle now"
     );
-    let claims_on_the_view = upgraded.reads.recall(&succeeded).await.expect("recall reads");
+    let claims_on_the_view = upgraded
+        .reads
+        .recall(&succeeded)
+        .await
+        .expect("recall reads");
     let second = claims_on_the_view
         .iter()
         .find(|fact| fact.content.contains("a second claim"))
@@ -10123,7 +10202,8 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
     // Who points at the drawing: the adopted thing's own claim, found through
     // its link rows, and not the newcomer that took the freed name.
     let pointing: Vec<String> = upgraded
-        .reads.referring_to(&drawing)
+        .reads
+        .referring_to(&drawing)
         .await
         .expect("a store answers who points here")
         .iter()
