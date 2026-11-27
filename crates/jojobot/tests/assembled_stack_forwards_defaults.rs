@@ -320,6 +320,113 @@ async fn a_booted_store_serves_what_the_build_supplies() {
         "a mention in a kept page reads as the handle, never as the stored mark: {page:?}"
     );
 
+    // ── a merge, and the companion of a retraction: the writes the server serves with ──
+    let alpha = created("person:alpha", "Alpha").await;
+    let beta = created("person:beta", "Beta").await;
+    booted
+        .writes
+        .capture(NewFact {
+            fields: fields(&[("due_on", "2026-09-14")]),
+            derived: fields(&[("due_on", "2026-09-14")]).into_keys().collect(),
+            ..NewFact::about(alpha.clone(), "alpha's own due date", date(2026, 9, 1))
+        })
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("nothing collides");
+    assert_eq!(
+        booted
+            .reads
+            .fields(&alpha)
+            .await
+            .expect("fields answer")
+            .get("due_on")
+            .map(String::as_str),
+        Some("2026-09-14"),
+        "the thing holds the key before the merge, which is what the negative below rests on"
+    );
+    booted
+        .writes
+        .merge(
+            &alpha,
+            &beta,
+            Some("same thing"),
+            date(2026, 9, 7),
+            &EntityId("bot:sigma".into()),
+            None,
+        )
+        .await
+        .expect("merge ok");
+    assert_eq!(
+        booted
+            .reads
+            .fields(&beta)
+            .await
+            .expect("fields answer")
+            .get("due_on")
+            .map(String::as_str),
+        Some("2026-09-14"),
+        "the survivor holds what moved"
+    );
+    // The merged-away handle answers as its survivor, from the one State: it serves what the
+    // survivor holds and no copy of its own from before the merge.
+    assert_eq!(
+        booted
+            .reads
+            .fields(&alpha)
+            .await
+            .expect("the merged-away handle still answers"),
+        booted.reads.fields(&beta).await.expect("fields answer"),
+        "the merged-away handle answers as the survivor does"
+    );
+    let events = booted
+        .reads
+        .merge_events(Some(&beta))
+        .await
+        .expect("the events read");
+    assert_eq!(events.len(), 1, "the event the merge kept: {events:?}");
+    let withdrawn = booted
+        .writes
+        .capture(NewFact {
+            fields: fields(&[("pair_note", "first")]),
+            sets: fields(&[("pair_note", "first")]).into_keys().collect(),
+            ..NewFact::about(piano.clone(), "a note to take back", date(2026, 10, 1))
+        })
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("nothing collides");
+    let (taken_back, beside) = booted
+        .writes
+        .retract_with_claim(
+            &withdrawn.address(),
+            Some("written in error"),
+            date(2026, 10, 2),
+            &piano,
+            Some("stack-run"),
+            NewFact {
+                fields: fields(&[("pair_note", "second")]),
+                sets: fields(&[("pair_note", "second")]).into_keys().collect(),
+                ..NewFact::about(piano.clone(), "the note, said again", date(2026, 10, 2))
+            },
+        )
+        .await
+        .expect("a claim is taken back and another written")
+        .written()
+        .expect("nothing blocks it");
+    assert_eq!(taken_back.retracted.address(), withdrawn.address());
+    assert_eq!(
+        booted
+            .reads
+            .fields(&piano)
+            .await
+            .expect("fields")
+            .get("pair_note")
+            .map(String::as_str),
+        Some("second"),
+        "the served reads read the pair as one act: {beside:?}"
+    );
+
     let mut store = booted.store;
     store.stop().await;
     drop(scratch);
