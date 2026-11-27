@@ -447,5 +447,9 @@ async fn an_unreadable_ancestry_refuses_the_org_chart_in_plain_words() {
         !body.contains("&lt;"),
         "escaped markup shows as text: {body}"
     );
+    assert!(
+        body.contains("jojobot could not read where its bots live, so this page would be empty rather than accurate."),
+        "the page explains why the ancestry is refused: {body}"
+    );
     ct.cancel();
 }
