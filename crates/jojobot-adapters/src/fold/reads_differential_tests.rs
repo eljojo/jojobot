@@ -9,15 +9,30 @@ use jojobot_domain::memory::{EntityId, FactAddress, FactPatch, NewEntity, NewFac
 
 use crate::testing::log_harness::LogHarness;
 
-struct Store { harness: Arc<LogHarness> }
+struct Store {
+    harness: Arc<LogHarness>,
+}
 
 impl Store {
     async fn cold(&self) -> Reads {
         use jojobot_domain::log::{LogStore, Position};
-        let batches = self.harness.log().read_from(Position(0), 1000).await.expect("the log reads");
-        let events: Vec<_> = batches.iter().flat_map(|batch| batch.members().iter())
-            .filter_map(|bytes| crate::claims_log::codec::decode_own(bytes).expect("claims decode")).collect();
-        Reads::new(Arc::new(std::sync::Mutex::new(jojobot_domain::log::claims::State::replay(&events))), Arc::new(|| Ok(())))
+        let batches = self
+            .harness
+            .log()
+            .read_from(Position(0), 1000)
+            .await
+            .expect("the log reads");
+        let events: Vec<_> = batches
+            .iter()
+            .flat_map(|batch| batch.members().iter())
+            .filter_map(|bytes| crate::claims_log::codec::decode_own(bytes).expect("claims decode"))
+            .collect();
+        Reads::new(
+            Arc::new(std::sync::Mutex::new(
+                jojobot_domain::log::claims::State::replay(&events),
+            )),
+            Arc::new(|| Ok(())),
+        )
     }
 }
 
@@ -27,20 +42,24 @@ fn day() -> jiff::civil::Date {
 
 async fn a_graph_with_mentions() -> (Store, Reads, Vec<EntityId>, FactAddress) {
     let harness = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
-    let port = Store { harness: harness.clone() };
+    let port = Store {
+        harness: harness.clone(),
+    };
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-    port.harness.writes.declare_type(
-        DeclaredType::new(
-            "alpha",
-            vec![
-                Field::new("rating", ValueType::Number),
-                Field::new("selector", ValueType::Expression),
-            ],
-        ),
-        None,
-    )
-    .await
-    .expect("declares fields");
+    port.harness
+        .writes
+        .declare_type(
+            DeclaredType::new(
+                "alpha",
+                vec![
+                    Field::new("rating", ValueType::Number),
+                    Field::new("selector", ValueType::Expression),
+                ],
+            ),
+            None,
+        )
+        .await
+        .expect("declares fields");
     let homer = EntityId::person("person:homer");
     let marge = EntityId::person("person:marge");
     let dog = EntityId("pet:santas-little-helper".into());
@@ -49,13 +68,17 @@ async fn a_graph_with_mentions() -> (Store, Reads, Vec<EntityId>, FactAddress) {
         (&marge, "Marge"),
         (&dog, "Santas Little Helper"),
     ] {
-        port.harness.writes.add_entity(NewEntity::new(id.clone(), name, "user-named"))
+        port.harness
+            .writes
+            .add_entity(NewEntity::new(id.clone(), name, "user-named"))
             .await
             .expect("adds")
             .written()
             .expect("lands");
     }
-    let claim = port.harness.writes
+    let claim = port
+        .harness
+        .writes
         .capture(NewFact {
             details: Some("checks @pet:santas-little-helper".into()),
             fields: [
@@ -76,30 +99,40 @@ async fn a_graph_with_mentions() -> (Store, Reads, Vec<EntityId>, FactAddress) {
         .written()
         .expect("lands");
     // **A claim worded twice**, so a chain holds an earlier wording with a mention.
-    port.harness.writes.update_fact(
-        &claim.address(),
-        FactPatch {
-            content: Some("feeds @pet:santas-little-helper at dawn".into()),
-            ..FactPatch::default()
-        },
-        &homer,
-    )
-    .await
-    .expect("the claim is re-worded");
-    port.harness.writes.set_prose(&marge, "walks @pet:santas-little-helper at dawn", None)
+    port.harness
+        .writes
+        .update_fact(
+            &claim.address(),
+            FactPatch {
+                content: Some("feeds @pet:santas-little-helper at dawn".into()),
+                ..FactPatch::default()
+            },
+            &homer,
+        )
+        .await
+        .expect("the claim is re-worded");
+    port.harness
+        .writes
+        .set_prose(&marge, "walks @pet:santas-little-helper at dawn", None)
         .await
         .expect("prose lands");
-    port.harness.writes.set_prose(&marge, "walks @pet:santas-little-helper at dusk", None)
+    port.harness
+        .writes
+        .set_prose(&marge, "walks @pet:santas-little-helper at dusk", None)
         .await
         .expect("prose lands again");
     // **An archived thing whose reason holds a mention.**
     let snowball = EntityId("pet:snowball".into());
-    port.harness.writes.add_entity(NewEntity::new(snowball.clone(), "Snowball", "user-named"))
+    port.harness
+        .writes
+        .add_entity(NewEntity::new(snowball.clone(), "Snowball", "user-named"))
         .await
         .expect("adds")
         .written()
         .expect("lands");
-    port.harness.writes.archive_entity(&snowball, "moved in with @person:marge", None)
+    port.harness
+        .writes
+        .archive_entity(&snowball, "moved in with @person:marge", None)
         .await
         .expect("archives");
     let reads = harness.reads.clone();
@@ -118,7 +151,12 @@ async fn a_graph_with_mentions() -> (Store, Reads, Vec<EntityId>, FactAddress) {
 async fn every_read_the_handle_offers_answers_what_the_port_answers() {
     let (port, reads, things, claim) = a_graph_with_mentions().await;
     for thing in &things {
-        let by_port = port.cold().await.field_ages(thing).await.expect("the port reads ages");
+        let by_port = port
+            .cold()
+            .await
+            .field_ages(thing)
+            .await
+            .expect("the port reads ages");
         let by_reads = reads
             .field_ages(thing)
             .await
@@ -131,14 +169,21 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
             "field_ages of {thing} holds no moment: {by_reads:?}"
         );
 
-        let by_port = port.cold().await.key_trails(thing).await.expect("the port reads trails");
+        let by_port = port
+            .cold()
+            .await
+            .key_trails(thing)
+            .await
+            .expect("the port reads trails");
         let by_reads = reads
             .key_trails(thing)
             .await
             .expect("the handle reads trails");
         assert_eq!(by_reads, by_port, "key_trails of {thing}");
 
-        let by_port = port.cold().await
+        let by_port = port
+            .cold()
+            .await
             .history(thing, "name")
             .await
             .expect("the port reads a key");
@@ -148,7 +193,9 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
             .expect("the handle reads a key");
         assert_eq!(by_reads, by_port, "history of {thing}");
 
-        let by_port = port.cold().await
+        let by_port = port
+            .cold()
+            .await
             .claim_histories(thing)
             .await
             .expect("the port reads chains");
@@ -158,7 +205,9 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
             .expect("the handle reads chains");
         assert_eq!(by_reads, by_port, "claim_histories of {thing}");
 
-        let by_port = port.cold().await
+        let by_port = port
+            .cold()
+            .await
             .entity_history(thing)
             .await
             .expect("the port reads versions");
@@ -168,23 +217,48 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
             .expect("the handle reads versions");
         assert_eq!(by_reads, by_port, "entity_history of {thing}");
 
-        let by_port = port.cold().await.recall(thing).await.expect("the port recalls");
+        let by_port = port
+            .cold()
+            .await
+            .recall(thing)
+            .await
+            .expect("the port recalls");
         let by_reads = reads.recall(thing).await.expect("the handle recalls");
         assert_eq!(by_reads, by_port, "recall of {thing}");
 
-        let by_port = port.cold().await.scan_entity(thing).await.expect("the port scans");
+        let by_port = port
+            .cold()
+            .await
+            .scan_entity(thing)
+            .await
+            .expect("the port scans");
         let by_reads = reads.scan_entity(thing).await.expect("the handle scans");
         assert_eq!(by_reads, by_port, "scan_entity of {thing}");
 
-        let by_port = port.cold().await.fields(thing).await.expect("the port reads fields");
+        let by_port = port
+            .cold()
+            .await
+            .fields(thing)
+            .await
+            .expect("the port reads fields");
         let by_reads = reads.fields(thing).await.expect("the handle reads fields");
         assert_eq!(by_reads, by_port, "fields of {thing}");
     }
-    let by_port = port.cold().await.list_entities(None).await.expect("the port lists");
+    let by_port = port
+        .cold()
+        .await
+        .list_entities(None)
+        .await
+        .expect("the port lists");
     let by_reads = reads.list_entities(None).await.expect("the handle lists");
     assert_eq!(by_reads, by_port, "list_entities");
 
-    let by_port = port.cold().await.declared_types().await.expect("the port lists types");
+    let by_port = port
+        .cold()
+        .await
+        .declared_types()
+        .await
+        .expect("the port lists types");
     let by_reads = reads
         .declared_types()
         .await
@@ -192,25 +266,34 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
     assert_eq!(by_reads, by_port, "declared_types");
 
     let old = EntityId("thing:alpha".into());
-    port.harness.writes.add_entity(NewEntity::new(old.clone(), "Alpha", "user-named"))
+    port.harness
+        .writes
+        .add_entity(NewEntity::new(old.clone(), "Alpha", "user-named"))
         .await
         .expect("adds rename source")
         .written()
         .expect("lands");
     let renamed = EntityId("thing:beta".into());
-    port.harness.writes.rename_entity(
-        &old,
-        &renamed,
-        None,
-        day(),
-        jojobot_domain::memory::Override::none(),
-        None,
-    )
-    .await
-    .expect("renames")
-    .written()
-    .expect("lands");
-    let by_port = port.cold().await.former_handles().await.expect("the port lists handles");
+    port.harness
+        .writes
+        .rename_entity(
+            &old,
+            &renamed,
+            None,
+            day(),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .expect("renames")
+        .written()
+        .expect("lands");
+    let by_port = port
+        .cold()
+        .await
+        .former_handles()
+        .await
+        .expect("the port lists handles");
     assert!(!by_port.is_empty());
     let by_reads = reads
         .former_handles()
@@ -218,7 +301,9 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         .expect("the handle lists handles");
     assert_eq!(by_reads, by_port, "former_handles");
 
-    let by_port = port.cold().await
+    let by_port = port
+        .cold()
+        .await
         .keys_kept_off_the_thing(&claim)
         .await
         .expect("the port reads kept keys");
@@ -240,7 +325,12 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
     let mut wanted = jojobot_domain::memory::Wanted::default();
     wanted.handles.insert(things[0].clone());
     wanted.badges.insert("no-such-badge".to_string());
-    let by_port = port.cold().await.names(&wanted).await.expect("the port names things");
+    let by_port = port
+        .cold()
+        .await
+        .names(&wanted)
+        .await
+        .expect("the port names things");
     let by_reads = reads.names(&wanted).await.expect("the handle names things");
     assert_eq!(
         format!("{by_reads:?}"),
@@ -254,7 +344,9 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         "the wanted thing is known: {by_reads:?}"
     );
 
-    let by_port = port.cold().await
+    let by_port = port
+        .cold()
+        .await
         .claim_history(&claim)
         .await
         .expect("the port reads a chain");
@@ -310,14 +402,18 @@ async fn a_graph_with_dependents() -> (Store, Reads, Vec<EntityId>, FactAddress)
     let mut derived = NewFact::about(things[1].clone(), "checks @pet:santas-little-helper", day());
     derived.derived_from = Some(source.clone());
     derived.fields.insert("about".into(), things[2].to_string());
-    port.harness.writes.capture(derived)
+    port.harness
+        .writes
+        .capture(derived)
         .await
         .expect("captures dependent")
         .written()
         .expect("lands");
     let mut child = NewEntity::new(EntityId("thing:alpha".into()), "Alpha", "user-named");
     child.parent = Some(things[0].clone());
-    port.harness.writes.add_entity(child)
+    port.harness
+        .writes
+        .add_entity(child)
         .await
         .expect("adds child")
         .written()
@@ -328,7 +424,12 @@ async fn a_graph_with_dependents() -> (Store, Reads, Vec<EntityId>, FactAddress)
 #[tokio::test]
 async fn reads_built_on_matches_the_rendered_port() {
     let (port, reads, _, source) = a_graph_with_dependents().await;
-    let expected = port.cold().await.built_on(&source).await.expect("port built_on");
+    let expected = port
+        .cold()
+        .await
+        .built_on(&source)
+        .await
+        .expect("port built_on");
     assert!(!expected.is_empty());
     let actual = reads.built_on(&source).await.expect("Reads built_on");
     assert_eq!(actual, expected);
@@ -342,7 +443,9 @@ async fn reads_built_on_matches_the_rendered_port() {
 #[tokio::test]
 async fn reads_referring_to_matches_the_rendered_port() {
     let (port, reads, things, _) = a_graph_with_dependents().await;
-    let expected = port.cold().await
+    let expected = port
+        .cold()
+        .await
         .referring_to(&things[2])
         .await
         .expect("port referring_to");
@@ -362,7 +465,12 @@ async fn reads_referring_to_matches_the_rendered_port() {
 #[tokio::test]
 async fn reads_children_matches_the_port() {
     let (port, reads, things, _) = a_graph_with_dependents().await;
-    let expected = port.cold().await.children(&things[0]).await.expect("port children");
+    let expected = port
+        .cold()
+        .await
+        .children(&things[0])
+        .await
+        .expect("port children");
     assert_eq!(expected, vec![EntityId("thing:alpha".into())]);
     assert_eq!(
         reads.children(&things[0]).await.expect("Reads children"),
@@ -377,12 +485,19 @@ async fn reads_backing_matches_the_rendered_port() {
     claim.fields.insert("rating".into(), "7".into());
     claim.sets.insert("rating".into());
     claim.details = Some("checks @pet:santas-little-helper".into());
-    port.harness.writes.capture(claim)
+    port.harness
+        .writes
+        .capture(claim)
         .await
         .expect("captures rating")
         .written()
         .expect("lands");
-    let expected = port.cold().await.backing(&things[0]).await.expect("port backing");
+    let expected = port
+        .cold()
+        .await
+        .backing(&things[0])
+        .await
+        .expect("port backing");
     assert!(
         expected
             .get("rating")
@@ -402,7 +517,9 @@ async fn reads_thought_writers_matches_the_port() {
     let bot = EntityId("bot:contract-order-lease-bot".into());
     let thread = EntityId("thread:contract-order-ceiling".into());
     for (id, name) in [(&bot, "Beta"), (&thread, "Gamma")] {
-        port.harness.writes.add_entity(NewEntity::new(id.clone(), name, "user-named"))
+        port.harness
+            .writes
+            .add_entity(NewEntity::new(id.clone(), name, "user-named"))
             .await
             .expect("adds")
             .written()
@@ -410,12 +527,19 @@ async fn reads_thought_writers_matches_the_port() {
     }
     let mut thought = NewFact::about(bot.clone(), "follow the thread", day());
     thought.edge = Some(Edge::new(EdgeShape::Connection, thread.clone()));
-    port.harness.writes.capture(thought)
+    port.harness
+        .writes
+        .capture(thought)
         .await
         .expect("captures thought")
         .written()
         .expect("lands");
-    let expected = port.cold().await.thought_writers(&thread).await.expect("port writers");
+    let expected = port
+        .cold()
+        .await
+        .thought_writers(&thread)
+        .await
+        .expect("port writers");
     assert_eq!(expected, vec![bot]);
     assert_eq!(
         reads.thought_writers(&thread).await.expect("Reads writers"),
@@ -431,7 +555,9 @@ async fn reads_numbering_matches_the_port_with_a_taken_back_number() {
     let mut founding = NewFact::about(root.clone(), "numbers the collection", day());
     founding.fields.insert("numbers_by".into(), "rank".into());
     founding.sets.insert("numbers_by".into());
-    port.harness.writes.capture(founding)
+    port.harness
+        .writes
+        .capture(founding)
         .await
         .expect("founds")
         .written()
@@ -439,19 +565,25 @@ async fn reads_numbering_matches_the_port_with_a_taken_back_number() {
     let mut first = NewFact::about(child.clone(), "holds the first number", day());
     first.fields.insert("rank".into(), "7".into());
     first.sets.insert("rank".into());
-    let first = port.harness.writes
+    let first = port
+        .harness
+        .writes
         .capture(first)
         .await
         .expect("numbers")
         .written()
         .expect("lands");
-    port.harness.writes.retract(&first.address(), None, day(), root, None)
+    port.harness
+        .writes
+        .retract(&first.address(), None, day(), root, None)
         .await
         .expect("takes back number");
     let mut second = NewFact::about(child.clone(), "holds another number", day());
     second.fields.insert("rank".into(), "3".into());
     second.sets.insert("rank".into());
-    port.harness.writes.capture(second)
+    port.harness
+        .writes
+        .capture(second)
         .await
         .expect("numbers again")
         .written()
@@ -466,7 +598,12 @@ async fn reads_numbering_matches_the_port_with_a_taken_back_number() {
             .iter()
             .any(|member| member.retired.contains(&7))
     }));
-    let expected = port.cold().await.former_handles().await.expect("port formers");
+    let expected = port
+        .cold()
+        .await
+        .former_handles()
+        .await
+        .expect("port formers");
     assert!(
         expected
             .iter()
@@ -495,7 +632,9 @@ async fn reads_scan_matches_the_rendered_port() {
 #[tokio::test]
 async fn reads_merge_metadata_and_moved_dependencies_match_the_port() {
     let (port, reads, things, _) = a_graph_with_dependents().await;
-    let moved_source = port.cold().await
+    let moved_source = port
+        .cold()
+        .await
         .recall(&things[1])
         .await
         .expect("recalls source")
@@ -509,15 +648,24 @@ async fn reads_merge_metadata_and_moved_dependencies_match_the_port() {
         day(),
     );
     dependent.derived_from = Some(moved_source.clone());
-    port.harness.writes.capture(dependent)
+    port.harness
+        .writes
+        .capture(dependent)
         .await
         .expect("captures dependency")
         .written()
         .expect("lands");
-    port.harness.writes.merge(&things[1], &things[0], None, day(), &things[0], None)
+    port.harness
+        .writes
+        .merge(&things[1], &things[0], None, day(), &things[0], None)
         .await
         .expect("merges");
-    let expected = port.cold().await.merge_events(None).await.expect("port merges");
+    let expected = port
+        .cold()
+        .await
+        .merge_events(None)
+        .await
+        .expect("port merges");
     assert!(!expected.is_empty());
     assert_eq!(
         reads.merge_events(None).await.expect("Reads merges"),
@@ -528,11 +676,15 @@ async fn reads_merge_metadata_and_moved_dependencies_match_the_port() {
             .merge_events(Some(&things[1]))
             .await
             .expect("Reads named merges"),
-        port.cold().await.merge_events(Some(&things[1]))
+        port.cold()
+            .await
+            .merge_events(Some(&things[1]))
             .await
             .expect("port named merges")
     );
-    let expected = port.cold().await
+    let expected = port
+        .cold()
+        .await
         .moved_address(&moved_source)
         .await
         .expect("port moved address");
@@ -544,7 +696,9 @@ async fn reads_merge_metadata_and_moved_dependencies_match_the_port() {
             .expect("Reads moved address"),
         expected
     );
-    let expected = port.cold().await
+    let expected = port
+        .cold()
+        .await
         .built_on(&moved_source)
         .await
         .expect("port moved dependencies");
@@ -561,7 +715,9 @@ async fn reads_merge_metadata_and_moved_dependencies_match_the_port() {
             .unmapped_claims(&things[0])
             .await
             .expect("Reads unmapped claims"),
-        port.cold().await.unmapped_claims(&things[0])
+        port.cold()
+            .await
+            .unmapped_claims(&things[0])
             .await
             .expect("port unmapped claims")
     );
@@ -576,14 +732,20 @@ async fn reads_missing_pages_match_the_port() {
             .scan_entity(&missing)
             .await
             .expect("Reads missing scan"),
-        port.cold().await.scan_entity(&missing).await.expect("port missing scan")
+        port.cold()
+            .await
+            .scan_entity(&missing)
+            .await
+            .expect("port missing scan")
     );
     assert_eq!(
         reads.image_field(&things[0], "name"),
         port.cold().await.image_field(&things[0], "name")
     );
     assert!(reads.claims_lender().is_some());
-    let expected = port.cold().await
+    let expected = port
+        .cold()
+        .await
         .declared_types_shared()
         .await
         .expect("port shared declarations");
@@ -601,7 +763,9 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle() {
     use jojobot_domain::memory::{Override, mention::MARK};
     let (port, reads, things, source) = a_graph_with_dependents().await;
     let now = EntityId("pet:brian".into());
-    port.harness.writes.rename_entity(&things[2], &now, None, day(), Override::none(), None)
+    port.harness
+        .writes
+        .rename_entity(&things[2], &now, None, day(), Override::none(), None)
         .await
         .expect("renames target")
         .written()

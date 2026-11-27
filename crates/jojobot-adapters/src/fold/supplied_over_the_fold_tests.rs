@@ -1,25 +1,29 @@
 //! Scoped mention names and admission over the event log.
 use crate::testing::log_harness::LogHarness;
 use crate::testing::log_memory::LogMemory;
+use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::memory::owned::{Provision, Provisions};
 use jojobot_domain::memory::{Entity, EntityId, EntityKind, EntityPatch, NewEntity};
 use std::sync::Arc;
-use jojobot_domain::log::claims::{Reads, Writes};
 
-struct Store { writes: Writes, reads: Reads, memory: LogMemory }
+struct Store {
+    writes: Writes,
+    reads: Reads,
+    memory: LogMemory,
+}
 impl Store {
     fn of(harness: &LogHarness) -> Self {
-        Self { writes: harness.writes.clone(), reads: harness.reads.clone(), memory: LogMemory::of(harness) }
+        Self {
+            writes: harness.writes.clone(),
+            reads: harness.reads.clone(),
+            memory: LogMemory::of(harness),
+        }
     }
 }
 
 async fn the_mention_stack() -> (Store, (), Arc<Store>) {
     let harness = LogHarness::boot(&shipped(), &[]).await;
-    (
-        Store::of(&harness),
-        (),
-        Arc::new(Store::of(&harness)),
-    )
+    (Store::of(&harness), (), Arc::new(Store::of(&harness)))
 }
 fn loops() -> EntityId {
     EntityId("view:loops".into())
@@ -77,7 +81,8 @@ fn spelled_slug(n: usize) -> String {
 
 async fn add_things(layer: &Store, ids: &[&EntityId]) {
     for id in ids {
-        layer.writes
+        layer
+            .writes
             .add_entity(jojobot_domain::memory::NewEntity::new(
                 (*id).clone(),
                 &id.0,
@@ -90,20 +95,15 @@ async fn add_things(layer: &Store, ids: &[&EntityId]) {
     }
 }
 
-async fn claim_key(
-    layer: &Store,
-    subject: &EntityId,
-    words: &str,
-    field: &str,
-    value: &str,
-) {
+async fn claim_key(layer: &Store, subject: &EntityId, words: &str, field: &str, value: &str) {
     use jojobot_domain::memory::NewFact;
 
     let mut fact = NewFact::about(subject.clone(), words, jiff::civil::date(2026, 9, 2));
     fact.session = Some("fold-image".into());
     fact.fields.insert(field.into(), value.into());
     fact.sets = std::collections::BTreeSet::from([field.to_string()]);
-    layer.writes
+    layer
+        .writes
         .capture(fact)
         .await
         .expect("captured")
@@ -116,15 +116,12 @@ async fn numbers_its_members(layer: &Store, container: &EntityId) {
     claim_key(layer, container, "numbers its members", key, "number").await;
 }
 
-async fn numbered_under(
-    layer: &Store,
-    container: &EntityId,
-    members: &[(&EntityId, &str)],
-) {
+async fn numbered_under(layer: &Store, container: &EntityId, members: &[(&EntityId, &str)]) {
     use jojobot_domain::memory::NewEntity;
 
     for (member, number) in members {
-        layer.writes
+        layer
+            .writes
             .add_entity(NewEntity {
                 parent: Some(container.clone()),
                 ..NewEntity::new((*member).clone(), &member.0, "fold-image")
@@ -137,11 +134,7 @@ async fn numbered_under(
     }
 }
 
-async fn numbered_collection(
-    layer: &Store,
-    collection: &EntityId,
-    members: &[(&EntityId, &str)],
-) {
+async fn numbered_collection(layer: &Store, collection: &EntityId, members: &[(&EntityId, &str)]) {
     add_things(layer, &[collection]).await;
     numbers_its_members(layer, collection).await;
     numbered_under(layer, collection, members).await;
@@ -150,7 +143,8 @@ async fn numbered_collection(
 #[tokio::test]
 async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
     use jojobot_domain::memory::mention::{
-        known_among_reads as known_among, render_roster, rendered, resolved, roster_for_reads as roster_for, roster_for_whole,
+        known_among_reads as known_among, render_roster, rendered, resolved,
+        roster_for_reads as roster_for, roster_for_whole,
     };
 
     let (layer, _, provisioned) = the_mention_stack().await;
@@ -163,7 +157,8 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
     )
     .await;
     let new_name = EntityId(format!("{}:{}", "person", spelled_slug(7)));
-    layer.writes
+    layer
+        .writes
         .rename_entity(
             &renamed,
             &new_name,
@@ -175,7 +170,8 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
         .await
         .expect("renamed");
     for (gone, kept) in [(&merged_a, &merged_b), (&merged_b, &merged_c)] {
-        layer.writes
+        layer
+            .writes
             .merge(
                 gone,
                 kept,
@@ -187,7 +183,8 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
             .await
             .expect("merged");
     }
-    layer.writes
+    layer
+        .writes
         .archive_entity(&archived, "done", None)
         .await
         .expect("archived");
@@ -209,7 +206,8 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
         EntityId(format!("{}:{}", "topic", spelled_slug(14))),
     );
     numbered_collection(&layer, &before, &[(&kept, "1")]).await;
-    layer.writes
+    layer
+        .writes
         .rename_entity(
             &before,
             &after,
@@ -229,7 +227,8 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
     numbered_collection(&layer, &folded_collection, &[]).await;
     add_things(&layer, &[&surviving_collection]).await;
     numbers_its_members(&layer, &surviving_collection).await;
-    layer.writes
+    layer
+        .writes
         .merge(
             &folded_collection,
             &surviving_collection,
@@ -243,7 +242,9 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
     numbered_under(&layer, &surviving_collection, &[(&folded_member, "1")]).await;
 
     // The texts: every kind of name, typed and as a stored mark.
-    let whole = render_roster(&provisioned.memory).await.expect("the roster");
+    let whole = render_roster(&provisioned.memory)
+        .await
+        .expect("the roster");
     let badge_of = |id: &EntityId| {
         whole
             .iter()
@@ -293,7 +294,8 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
     ));
 
     for (text, answered) in &texts {
-        let names = provisioned.reads
+        let names = provisioned
+            .reads
             .names(&jojobot_domain::memory::mention::wanted_by(
                 &jojobot_domain::memory::kinds::KindSet::shipped(),
                 &[text.as_str()],
@@ -366,7 +368,9 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
             "{text}"
         );
         let scoped = roster_for(&provisioned.reads, &[&text]).await.unwrap();
-        let reference = roster_for_whole(&provisioned.memory, &[&text]).await.unwrap();
+        let reference = roster_for_whole(&provisioned.memory, &[&text])
+            .await
+            .unwrap();
         assert_eq!(
             resolved(
                 &jojobot_domain::memory::kinds::KindSet::shipped(),
@@ -389,7 +393,9 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
         let text = format!("@{address}");
         let expression = format!("ruled_by = {address}");
         let scoped = roster_for(&provisioned.reads, &[&text]).await.unwrap();
-        let reference = roster_for_whole(&provisioned.memory, &[&text]).await.unwrap();
+        let reference = roster_for_whole(&provisioned.memory, &[&text])
+            .await
+            .unwrap();
         let named =
             jojobot_domain::memory::mention::roster::members_named(&expression, &scoped.known);
         assert_eq!(named, format!("ruled_by = {member}"));
@@ -402,12 +408,15 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
 
 #[tokio::test]
 async fn the_names_read_under_an_archived_collection_renders_as_the_whole_roster() {
-    use jojobot_domain::memory::mention::{known_among_reads as known_among, render_roster, rendered};
+    use jojobot_domain::memory::mention::{
+        known_among_reads as known_among, render_roster, rendered,
+    };
 
     let (layer, _, provisioned) = the_mention_stack().await;
     let collection = EntityId(format!("topic:{}", spelled_slug(18)));
     numbered_collection(&layer, &collection, &[]).await;
-    layer.writes
+    layer
+        .writes
         .archive_entity(&collection, "done", None)
         .await
         .unwrap();
@@ -438,7 +447,9 @@ async fn the_names_read_under_an_archived_collection_renders_as_the_whole_roster
 
 #[tokio::test]
 async fn a_mark_followed_through_a_long_chain_of_merges_reaches_the_survivor() {
-    use jojobot_domain::memory::mention::{known_among_reads as known_among, render_roster, rendered};
+    use jojobot_domain::memory::mention::{
+        known_among_reads as known_among, render_roster, rendered,
+    };
 
     let (layer, _, provisioned) = the_mention_stack().await;
     let chain: Vec<EntityId> = (1..=70)
@@ -446,7 +457,8 @@ async fn a_mark_followed_through_a_long_chain_of_merges_reaches_the_survivor() {
         .collect();
     add_things(&layer, &chain.iter().collect::<Vec<_>>()).await;
     for pair in chain.windows(2) {
-        layer.writes
+        layer
+            .writes
             .merge(
                 &pair[0],
                 &pair[1],
@@ -458,7 +470,9 @@ async fn a_mark_followed_through_a_long_chain_of_merges_reaches_the_survivor() {
             .await
             .expect("merged");
     }
-    let whole = render_roster(&provisioned.memory).await.expect("the roster");
+    let whole = render_roster(&provisioned.memory)
+        .await
+        .expect("the roster");
     let badge = whole
         .iter()
         .find(|entity| entity.id == chain[0])
@@ -492,7 +506,8 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
     let mut missing = Wanted::default();
     missing.handles.insert(EntityId("view:alpha".into()));
     State::reset_listings_examined();
-    let missed = stack.reads
+    let missed = stack
+        .reads
         .names(&missing)
         .await
         .expect("names")
@@ -508,7 +523,8 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
     let mut wanted = Wanted::default();
     wanted.handles.insert(loops());
     State::reset_listings_examined();
-    let names = stack.reads
+    let names = stack
+        .reads
         .names(&wanted)
         .await
         .expect("names")
@@ -521,7 +537,8 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
         "the names read builds no listing"
     );
 
-    stack.writes
+    stack
+        .writes
         .update_entity(
             &loops(),
             EntityPatch {
@@ -534,7 +551,8 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
         .written()
         .expect("not blocked");
     State::reset_listings_examined();
-    let names = stack.reads
+    let names = stack
+        .reads
         .names(&wanted)
         .await
         .expect("names")
@@ -558,7 +576,8 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
     let supplied = LogHarness::boot_over(historical.log().clone(), &shipped(), &[]).await;
     let stack = Store::of(&supplied);
     State::reset_listings_examined();
-    let names = stack.reads
+    let names = stack
+        .reads
         .names(&wanted)
         .await
         .expect("names")
@@ -574,7 +593,8 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
     // address of the renamed row, so the fold answers it with that row and reports no
     // miss; the record the build supplies there is still what the listing serves.
     let renamed = EntityId("view:alpha".into());
-    stack.writes
+    stack
+        .writes
         .rename_entity(
             &loops(),
             &renamed,
@@ -586,7 +606,8 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
         .await
         .expect("renamed");
     State::reset_listings_examined();
-    let names = stack.reads
+    let names = stack
+        .reads
         .names(&wanted)
         .await
         .expect("names")
@@ -615,7 +636,12 @@ async fn a_handle_outside_code_only_when_content_and_details_are_read_together_i
     let written = world
         .capture(&opening, Some(closing(&named)), "a capture of the pair")
         .await;
-    let served = world.layer.reads.recall(&world.about).await.expect("recalled");
+    let served = world
+        .layer
+        .reads
+        .recall(&world.about)
+        .await
+        .expect("recalled");
     assert_eq!(served.len(), 1);
     assert_eq!(served[0].content, opening);
     assert_eq!(
@@ -673,7 +699,8 @@ async fn a_scan_of_an_edited_supplied_record_carries_the_shipped_fields_once() {
     let harness = LogHarness::boot(&shipped(), &[]).await;
     let stack = Store::of(&harness);
     use jojobot_domain::memory::NewFact;
-    stack.writes
+    stack
+        .writes
         .capture(NewFact::about(
             loops(),
             "is pinned",
@@ -683,7 +710,8 @@ async fn a_scan_of_an_edited_supplied_record_carries_the_shipped_fields_once() {
         .expect("capture ok")
         .written()
         .expect("not blocked");
-    let one = stack.reads
+    let one = stack
+        .reads
         .scan_entity(&loops())
         .await
         .expect("scan_entity")
@@ -723,7 +751,8 @@ async fn a_claim_a_write_returns_renders_the_marks_it_was_stored_with() {
     assert_eq!(edited.content, expected, "a fields-only edit");
 
     let retraction = world
-        .layer.writes
+        .layer
+        .writes
         .retract(&stored.address(), None, day, &caller, None)
         .await
         .expect("retracted");
@@ -737,7 +766,8 @@ async fn a_claim_a_write_returns_renders_the_marks_it_was_stored_with() {
     );
     claim.session = Some("fold-image".into());
     let (retraction, _) = world
-        .layer.writes
+        .layer
+        .writes
         .retract_with_claim(&second.address(), None, day, &caller, None, claim)
         .await
         .expect("retracted")
@@ -757,7 +787,8 @@ async fn a_search_by_the_operators_alias_finds_a_supplied_record_through_the_sta
     let indexed = Arc::new(harness.indexed().await);
     let stack = Store::of(&harness);
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
-    stack.writes
+    stack
+        .writes
         .update_entity(
             &loops(),
             EntityPatch {
@@ -814,14 +845,16 @@ async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
         &survivor,
         &folded_away,
     ] {
-        stack.writes
+        stack
+            .writes
             .add_entity(NewEntity::new(id.clone(), &id.0, "fold-image"))
             .await
             .expect("add")
             .written()
             .expect("not blocked");
     }
-    stack.writes
+    stack
+        .writes
         .merge(
             &folded_away,
             &survivor,
@@ -842,7 +875,8 @@ async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
         fact.session = Some("fold-image".into());
         fact.fields.insert("rank".into(), value.into());
         fact.sets.insert("rank".into());
-        stack.writes
+        stack
+            .writes
             .capture(fact)
             .await
             .expect("captured")
@@ -859,7 +893,8 @@ async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
         ("name", Test::Exists),
     ] {
         for kind in [None, Some(EntityKind::ROLE)] {
-            let forwarded = stack.reads
+            let forwarded = stack
+                .reads
                 .keys_holding(key, &test, kind)
                 .await
                 .expect("who holds");
@@ -869,7 +904,8 @@ async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
             assert_eq!(forwarded, read, "{key} {test:?} {kind:?}");
         }
     }
-    let rank = stack.reads
+    let rank = stack
+        .reads
         .keys_holding("rank", &Test::Exists, None)
         .await
         .expect("who holds");
@@ -884,7 +920,8 @@ async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
 #[tokio::test]
 async fn a_supplied_record_the_operator_named_lists_and_scans_by_that_name_with_no_store_read() {
     let (stack, counted, _store) = observed_stack().await;
-    stack.writes
+    stack
+        .writes
         .update_entity(
             &loops(),
             EntityPatch {
@@ -898,7 +935,8 @@ async fn a_supplied_record_the_operator_named_lists_and_scans_by_that_name_with_
         .expect("not blocked");
     // **A write about another thing lists everything again**, and the listing the
     // fold reads from the State holds the record as the build ships it.
-    stack.writes
+    stack
+        .writes
         .add_entity(NewEntity::new(
             EntityId::person("person:alpha"),
             "Alpha",
@@ -931,7 +969,8 @@ async fn a_supplied_record_the_operator_named_lists_and_scans_by_that_name_with_
 async fn a_per_thing_read_of_a_supplied_record_reads_no_store() {
     use jojobot_domain::memory::NewFact;
     let (stack, counted, _store) = observed_stack().await;
-    stack.writes
+    stack
+        .writes
         .capture(NewFact::about(
             loops(),
             "is pinned",
@@ -979,7 +1018,9 @@ async fn a_sets_only_edit_of_a_supplied_record_lands_through_the_fold_and_reads_
     };
     job::within(
         job::test_job(&Actor::Operator),
-        stack.writes.update_entity_with_claim(&loops(), EntityPatch::default(), claim),
+        stack
+            .writes
+            .update_entity_with_claim(&loops(), EntityPatch::default(), claim),
     )
     .await
     .expect("the edit is a write the gate allows")
@@ -1129,7 +1170,8 @@ impl World {
         what: &str,
     ) -> jojobot_domain::memory::Fact {
         let edited = self
-            .layer.writes
+            .layer
+            .writes
             .update_fact(&fact.address(), patch, &EntityId("bot:sigma".into()))
             .await
             .expect("edited");

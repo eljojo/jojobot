@@ -125,18 +125,30 @@ async fn merge_moves_the_fold_to_the_survivor() {
     let world = crate::testing::log_harness::LogHarness::boot(
         &jojobot_domain::memory::owned::Provisions::default(),
         &shipped,
-    ).await;
+    )
+    .await;
     for (id, name) in [(alpha(), "Alpha"), (beta(), "Beta")] {
-        world.writes.add_entity(NewEntity::new(id, name, "user-named"))
-            .await.expect("add ok").written().expect("not blocked");
+        world
+            .writes
+            .add_entity(NewEntity::new(id, name, "user-named"))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("not blocked");
     }
     let child = EntityId::person("person:gamma");
     let mut entity = NewEntity::new(child.clone(), "Gamma", "user-named");
     entity.parent = Some(alpha());
-    world.writes.add_entity(entity).await.expect("add child ok")
-        .written().expect("not blocked");
+    world
+        .writes
+        .add_entity(entity)
+        .await
+        .expect("add child ok")
+        .written()
+        .expect("not blocked");
 
-    world.writes
+    world
+        .writes
         .capture(jojobot_domain::memory::testing::contract::state(NewFact {
             fields: BTreeMap::from([("due_on".to_string(), "2026-09-14".to_string())]),
             ..NewFact::about(alpha(), "alpha's own due date", date(2026, 9, 1))
@@ -146,7 +158,8 @@ async fn merge_moves_the_fold_to_the_survivor() {
         .written()
         .expect("not blocked");
 
-    world.writes
+    world
+        .writes
         .merge(
             &alpha(),
             &beta(),
@@ -159,10 +172,20 @@ async fn merge_moves_the_fold_to_the_survivor() {
         .expect("merge ok");
 
     let survivor = world.reads.fields(&beta()).await.expect("fields ok");
-    let duplicate = world.reads.scan_entity(&alpha()).await
-        .expect("scan ok").expect("the duplicate document");
-    assert!(duplicate.facts.is_empty(), "the duplicate has no own claims");
-    assert!(duplicate.fields.is_empty(), "the duplicate has no own fields");
+    let duplicate = world
+        .reads
+        .scan_entity(&alpha())
+        .await
+        .expect("scan ok")
+        .expect("the duplicate document");
+    assert!(
+        duplicate.facts.is_empty(),
+        "the duplicate has no own claims"
+    );
+    assert!(
+        duplicate.fields.is_empty(),
+        "the duplicate has no own fields"
+    );
     assert_eq!(
         world.reads.fields(&alpha()).await.expect("fields ok"),
         survivor,
@@ -175,11 +198,19 @@ async fn merge_moves_the_fold_to_the_survivor() {
     );
     assert_eq!(
         survivor,
-        world.reads.scan_entity(&beta()).await.expect("scan ok")
-            .expect("the survivor document").fields,
+        world
+            .reads
+            .scan_entity(&beta())
+            .await
+            .expect("scan ok")
+            .expect("the survivor document")
+            .fields,
         "the folded answer must equal the scanned answer"
     );
-    assert_eq!(world.reads.children(&beta()).await.expect("children read"), vec![child]);
+    assert_eq!(
+        world.reads.children(&beta()).await.expect("children read"),
+        vec![child]
+    );
     assert_eq!(
         world.reads.children(&alpha()).await.expect("children read"),
         world.reads.children(&beta()).await.expect("children read"),

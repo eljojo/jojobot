@@ -724,11 +724,15 @@ where
 async fn a_receipt_over_a_state_that_cannot_place_the_keys_does_not_claim_they_reached() {
     let (healthy, _) = healthy_and_down(Down::Nothing);
     ensure(&healthy, "person:homer").await;
-    let healthy_told = capture_ok(&healthy, CaptureArgs {
-        fields: Some([("mood".to_string(), "glad".to_string())].into()),
-        sets: Some([("favourite".to_string(), "donuts".to_string())].into()),
-        ..capture_args("person:homer", "homer likes donuts")
-    }).await;
+    let healthy_told = capture_ok(
+        &healthy,
+        CaptureArgs {
+            fields: Some([("mood".to_string(), "glad".to_string())].into()),
+            sets: Some([("favourite".to_string(), "donuts".to_string())].into()),
+            ..capture_args("person:homer", "homer likes donuts")
+        },
+    )
+    .await;
     assert!(healthy_told.get("reads_left").is_none(), "{healthy_told}");
     assert_eq!(
         healthy_told["reached_the_thing"],

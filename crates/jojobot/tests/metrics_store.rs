@@ -109,16 +109,15 @@ const STORE_CALLS: &[(&str, &str)] = &[
 /// boundary. The closed pool reproduces real adapter errors without a server.
 async fn observed_calls() -> String {
     use jojobot_adapters::dolt::{
-        mailboxes::DoltMailboxes, requests::DoltRequests,
-        sessions::DoltSessions,
+        mailboxes::DoltMailboxes, requests::DoltRequests, sessions::DoltSessions,
     };
     use jojobot_adapters::observe::Observation;
-    use jojobot_domain::memory::MemoryError;
     use jojobot_domain::request::RequestId;
 
     let metrics = Arc::new(Metrics::new());
     let observation = Observation::new(metrics.clone());
-    let memory = jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let memory =
+        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
     let mailboxes =
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
@@ -255,7 +254,6 @@ async fn metrics_store_observer_counts_store_errors_on_all_five_rails_only() {
             );
         }
     }
-
 }
 
 #[tokio::test]
@@ -288,7 +286,6 @@ async fn metrics_store_observer_times_the_operation_on_all_five_rails() {
             );
         }
     }
-
 }
 
 /// **The per-verb timing is the one that outlives the per-port operation on the

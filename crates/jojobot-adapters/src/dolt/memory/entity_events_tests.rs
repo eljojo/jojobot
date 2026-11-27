@@ -672,7 +672,6 @@ async fn a_type_the_import_holds_is_declared_again_with_no_event() {
     world.server.stop().await;
 }
 
-
 /// **A stored row reads against the kinds the State of the job holds.** Inside a
 /// writer job the State answers and the row reads; outside one the kinds this
 /// process has seen declared answer, and a shipped kind is always among them.

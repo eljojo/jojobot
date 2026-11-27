@@ -112,9 +112,15 @@ pub async fn open_provisioned(
     // **Read against the bare store, before `Provisioned` is laid over it**:
     // the wrapped store would resolve the handle to the supplied record and
     // report nothing.
-    match sqlx::query_scalar::<_, String>("SELECT id FROM entity").fetch_all(pool).await {
+    match sqlx::query_scalar::<_, String>("SELECT id FROM entity")
+        .fetch_all(pool)
+        .await
+    {
         Ok(held) => {
-            for (entity, _) in supplied.records().filter(|(entity, _)| held.contains(&entity.id.0)) {
+            for (entity, _) in supplied
+                .records()
+                .filter(|(entity, _)| held.contains(&entity.id.0))
+            {
                 let handle = &entity.id;
                 tracing::info!(
                     %handle,
@@ -132,7 +138,6 @@ pub async fn open_provisioned(
     }
     Ok(())
 }
-
 
 /// **The search index over the claims State alone**: it reads every document through the
 /// served state's reads, behind the gate and the lease gate it holds, and takes what a write
@@ -323,7 +328,6 @@ pub struct Booted {
     pub snapshots: Arc<jojobot_adapters::snapshot_keeper::ServingSnapshots>,
 }
 
-
 /// **The fold's fill**: the read of the kinds the store declares.
 /// **The served boot's fill**: the renewals the heartbeat home holds are laid over the State,
 /// then the State is marked filled.
@@ -349,7 +353,6 @@ async fn fill_served(served: &ServedState) {
         ),
     }
 }
-
 
 /// **The search index's fill**: a full scan of the memory the fold serves. It reads
 /// the claims State, so it runs once the ledgers are open and, on a store whose import
@@ -1552,11 +1555,7 @@ mod tests {
         let utc_day = Clock::Real.today_in(&jiff::tz::TimeZone::UTC);
         let memory = LogHarness::boot(&Default::default(), &[]).await;
         assert_eq!(
-            the_day_of_this_boot(
-                &memory.reads,
-                &Clock::Real
-            )
-            .await,
+            the_day_of_this_boot(&memory.reads, &Clock::Real).await,
             utc_day,
             "no zone on the instance: UTC's day"
         );
@@ -1584,11 +1583,7 @@ mod tests {
             .expect("not blocked");
         assert_ne!(instances_day, utc_day, "the case needs two different days");
         assert_eq!(
-            the_day_of_this_boot(
-                &memory.reads,
-                &Clock::Real
-            )
-            .await,
+            the_day_of_this_boot(&memory.reads, &Clock::Real).await,
             instances_day,
             "the instance holds {zone}: its day"
         );
@@ -1787,7 +1782,6 @@ mod tests {
         );
         store.stop().await;
     }
-
 
     /// **The images of mail and runs sit inside the whole assembled stack.** A
     /// filled image answers from memory, so a write made AROUND the stack,

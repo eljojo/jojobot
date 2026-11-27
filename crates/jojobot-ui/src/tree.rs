@@ -86,7 +86,9 @@ mod tests {
 
     fn entity(id: &str, parent: Option<&str>) -> Entity {
         // These pure entity fixtures parse the shipped kinds; no store is read.
-        jojobot_domain::memory::kinds::intern_declared(jojobot_domain::memory::kinds::SHIPPED.iter().copied());
+        jojobot_domain::memory::kinds::intern_declared(
+            jojobot_domain::memory::kinds::SHIPPED.iter().copied(),
+        );
         let id = EntityId(id.to_string());
         Entity {
             folded_names: Vec::new(),

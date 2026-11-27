@@ -1706,10 +1706,10 @@ version = "0.1.0"
 name = "jojobot-ui"
 version = "0.1.0"
 dependencies = [
- "jojobot-adapters",
  "async-trait",
  "axum",
  "jiff",
+ "jojobot-adapters",
  "jojobot-domain",
  "jojobot-query-api",
  "pulldown-cmark",

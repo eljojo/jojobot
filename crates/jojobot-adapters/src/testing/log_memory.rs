@@ -430,7 +430,9 @@ mod tests {
             worlds.push(world);
         }
         assert!(
-            disagreement(&worlds[0].reads, &worlds[1].reads).await.is_some(),
+            disagreement(&worlds[0].reads, &worlds[1].reads)
+                .await
+                .is_some(),
             "two worlds of different sequences read the same"
         );
     }

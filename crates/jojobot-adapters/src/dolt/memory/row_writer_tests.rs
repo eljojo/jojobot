@@ -108,7 +108,8 @@ async fn a_job_capture_after_a_merge_keeps_the_rows_and_replay_in_agreement() {
     };
     let before = values(
         world
-            .harness.reads
+            .harness
+            .reads
             .history(&id("person:homer"), "k")
             .await
             .unwrap(),
@@ -126,7 +127,8 @@ async fn a_job_capture_after_a_merge_keeps_the_rows_and_replay_in_agreement() {
     merge("person:homer", "person:marge").await;
     let rows = values(
         world
-            .harness.reads
+            .harness
+            .reads
             .history(&id("person:marge"), "k")
             .await
             .unwrap(),
@@ -164,7 +166,8 @@ async fn claim_events(
 
 impl World {
     async fn add(&self, handle: &str, name: &str) {
-        self.harness.writes
+        self.harness
+            .writes
             .add_entity(NewEntity::new(id(handle), name, "fixture"))
             .await
             .expect("add")
@@ -258,7 +261,11 @@ async fn a_rewrite_after_a_merge_revises_the_moved_claim_and_not_the_survivors()
         )
         .await;
     assert_eq!((folded.id.as_str(), own.id.as_str()), ("f1", "f1"));
-    let (memory, from, to) = (world.harness.writes.clone(), id("person:bart"), id("person:homer"));
+    let (memory, from, to) = (
+        world.harness.writes.clone(),
+        id("person:bart"),
+        id("person:homer"),
+    );
     world
         .writer
         .run(async move {
@@ -298,7 +305,8 @@ async fn a_rewrite_after_a_merge_revises_the_moved_claim_and_not_the_survivors()
         })
         .await;
     let read = world
-        .harness.reads
+        .harness
+        .reads
         .recall(&id("person:homer"))
         .await
         .expect("the rows read");

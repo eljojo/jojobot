@@ -5,7 +5,9 @@ use super::*;
 use jojobot_domain::memory::Boot;
 
 pub(super) fn root(id: &str) -> Entity {
-    jojobot_domain::memory::kinds::intern_declared(jojobot_domain::memory::kinds::SHIPPED.iter().copied());
+    jojobot_domain::memory::kinds::intern_declared(
+        jojobot_domain::memory::kinds::SHIPPED.iter().copied(),
+    );
     let id = EntityId(id.to_string());
     Entity {
         folded_names: Vec::new(),

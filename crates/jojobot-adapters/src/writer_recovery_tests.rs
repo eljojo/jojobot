@@ -513,7 +513,6 @@ async fn writer_recovery_rail_sessions_waits_for_teaching_publication() {
     .await;
 }
 
-
 #[tokio::test]
 async fn writer_recovery_rebuild_mail_uses_the_process_writer() {
     behind_teaching(|writer| async move {
@@ -577,9 +576,7 @@ async fn writer_recovery_native_mail_uses_the_process_writer() {
     use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
     let pool = closed_pool().await;
     behind_teaching(move |writer| async move {
-        let owners = Arc::new(crate::owners::MemoryOwners::new(
-            empty_claims_reads(),
-        ));
+        let owners = Arc::new(crate::owners::MemoryOwners::new(empty_claims_reads()));
         let mail = crate::dolt::mailboxes::DoltMailboxes::open(pool, owners).with_writer(writer);
         let message = NewMessage {
             mailbox: MailboxName("alpha".into()),
@@ -606,9 +603,7 @@ async fn writer_recovery_native_outbox_uses_the_process_writer() {
     use jojobot_domain::push::Outbox;
     let pool = closed_pool().await;
     behind_teaching(move |writer| async move {
-        let owners = Arc::new(crate::owners::MemoryOwners::new(
-            empty_claims_reads(),
-        ));
+        let owners = Arc::new(crate::owners::MemoryOwners::new(empty_claims_reads()));
         let mail = crate::dolt::mailboxes::DoltMailboxes::open(pool, owners).with_writer(writer);
         assert!(
             mail.failed(&MessageId("m001".into()), 1, Timestamp::UNIX_EPOCH)
@@ -671,7 +666,7 @@ async fn a_panicking_write_fails_only_its_own_caller() {
 }
 
 fn empty_claims_reads() -> jojobot_domain::log::claims::Reads {
-    use jojobot_domain::log::claims::{State, Reads, import};
+    use jojobot_domain::log::claims::{Reads, State, import};
     let mut state = State::default();
     for event in import::reconcile_kinds(&state, &jojobot_domain::memory::kinds::SHIPPED, &[]) {
         state.apply(&event);

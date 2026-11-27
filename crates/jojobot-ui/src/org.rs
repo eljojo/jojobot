@@ -265,7 +265,9 @@ mod tests {
 
     #[test]
     fn a_chain_runs_from_the_head_down_and_stops_where_a_line_loops() {
-        jojobot_domain::memory::kinds::intern_declared(jojobot_domain::memory::kinds::SHIPPED.iter().copied());
+        jojobot_domain::memory::kinds::intern_declared(
+            jojobot_domain::memory::kinds::SHIPPED.iter().copied(),
+        );
         let all = [
             bot("bot:rho", None),
             bot("bot:psi", Some("bot:rho")),
@@ -296,7 +298,9 @@ mod tests {
     /// or a child after another manager, fails here.
     #[test]
     fn the_forest_puts_each_bot_under_its_manager_and_a_lone_bot_at_the_root() {
-        jojobot_domain::memory::kinds::intern_declared(jojobot_domain::memory::kinds::SHIPPED.iter().copied());
+        jojobot_domain::memory::kinds::intern_declared(
+            jojobot_domain::memory::kinds::SHIPPED.iter().copied(),
+        );
         let all = [
             bot("bot:rho", None),
             bot("bot:psi", Some("bot:rho")),

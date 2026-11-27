@@ -749,9 +749,9 @@ pub fn overhead(lender: &dyn jojobot_domain::log::claims::ClaimsLender) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jojobot_adapters::testing::log_harness::LogHarness;
     use jojobot_domain::mailbox::{MailboxName, StateCounts};
     use jojobot_domain::memory::{EntityId, NewEntity};
-    use jojobot_adapters::testing::log_harness::LogHarness;
 
     /// The reads over the State this log fixture serves.
     fn reads_of(memory: &LogHarness) -> jojobot_domain::log::claims::Reads {
@@ -785,7 +785,10 @@ mod tests {
         };
         let closed = Metrics::new();
         closed.watch_reads(jojobot_domain::log::claims::Reads::new(
-            memory.reads.claims_lender().expect("the fake lends its State"),
+            memory
+                .reads
+                .claims_lender()
+                .expect("the fake lends its State"),
             Arc::new(|| {
                 Err(jojobot_domain::memory::MemoryError::Store(
                     "the rail is uncertain".into(),
@@ -1065,7 +1068,10 @@ mod tests {
             .written()
             .expect("not blocked");
         let mut held = jojobot_domain::log::claims::Payload::default();
-        let lender = memory.reads.claims_lender().expect("the fake lends its State");
+        let lender = memory
+            .reads
+            .claims_lender()
+            .expect("the fake lends its State");
         lender.lend(&mut |state| held = state.payload());
         let overhead = overhead(lender.as_ref()).expect("the State answers");
         assert_eq!(overhead.payload, held);

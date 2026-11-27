@@ -27,14 +27,22 @@ async fn set(memory: &LogHarness, project: &EntityId, key: &str, value: &str, ho
     claim.provenance = how;
     claim.fields = BTreeMap::from([(key.to_string(), value.to_string())]);
     claim.sets = [key.to_string()].into();
-    memory.writes.capture(claim).await.expect("the key is written");
+    memory
+        .writes
+        .capture(claim)
+        .await
+        .expect("the key is written");
 }
 
 /// The atlas project with an owner somebody said, a budget worked out, the
 /// board's own `columns` key, twelve dated claims and two things under it of two
 /// kinds, read back through the store as the page reads it.
 async fn rendered() -> String {
-    let memory = LogHarness::boot(&Default::default(), &jojobot_domain::memory::kinds::shipped_declarations()).await;
+    let memory = LogHarness::boot(
+        &Default::default(),
+        &jojobot_domain::memory::kinds::shipped_declarations(),
+    )
+    .await;
     let atlas = EntityId("project:atlas".into());
     put(&memory, "person:alpha", "Alpha", None).await;
     put(&memory, "project:atlas", "Atlas", None).await;
@@ -74,7 +82,11 @@ async fn rendered() -> String {
             .await
             .expect("the claim is written");
     }
-    let entities = memory.reads.list_entities(None).await.expect("the index reads");
+    let entities = memory
+        .reads
+        .list_entities(None)
+        .await
+        .expect("the index reads");
     let by_id: HashMap<&EntityId, &Entity> = entities.iter().map(|e| (&e.id, e)).collect();
     let children: Vec<&Entity> = entities
         .iter()

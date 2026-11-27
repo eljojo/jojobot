@@ -23,6 +23,9 @@ jojobot-domain.workspace = true
 jojobot-adapters.workspace = true
 rmcp.workspace = true
 tokio.workspace = true
+# The boot reads the retained declarations over the store pool before the State exists;
+# a boot test also breaks one table by hand through it.
+sqlx = { workspace = true }
 axum.workspace = true
 tower-http.workspace = true
 tokio-util.workspace = true
@@ -103,9 +106,6 @@ rmcp = { workspace = true, features = [
 rsa = { version = "0.9", features = ["pem"] }
 rand = "0.8"
 base64 = "0.22"
-# A boot test breaks one table by hand, against the real store's own pool, to
-# prove a downstream read failing does not refuse the boot.
-sqlx = { workspace = true }
 # `server_binary`, so the real-binary boot test locates the shipped server the
 # same way every room does — refusing a stale one — instead of a second way
 # to find it.

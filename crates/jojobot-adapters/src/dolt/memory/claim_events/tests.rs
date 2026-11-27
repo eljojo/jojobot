@@ -937,7 +937,6 @@ async fn a_claim_of_a_seat_through_the_job_clears_the_heartbeat_home_of_the_role
     server.stop().await;
 }
 
-
 /// **A clear is held by the State**: sent to a claim that does not hold the key it
 /// withdraws that claim's write and the thing keeps its value; sent to the claim
 /// that holds the key it takes the key off the thing, and the older claim's value
@@ -1289,7 +1288,6 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
     writer.drain().await;
     server.stop().await;
 }
-
 
 /// **A renewal's companion claim reaches the log, though the renewal itself
 /// does not.** A role's lease renewal spends no request id and commits

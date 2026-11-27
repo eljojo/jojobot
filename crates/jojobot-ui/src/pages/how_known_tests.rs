@@ -15,7 +15,11 @@ use jojobot_domain::memory::{FactId, NewEntity, NewFact, Provenance, Standing};
 /// list says nothing either, since a fold the page cannot place would be a guess.
 #[tokio::test]
 async fn a_key_says_how_it_is_known_only_when_the_backing_names_a_write_for_it() {
-    let memory = LogHarness::boot(&Default::default(), &jojobot_domain::memory::kinds::shipped_declarations()).await;
+    let memory = LogHarness::boot(
+        &Default::default(),
+        &jojobot_domain::memory::kinds::shipped_declarations(),
+    )
+    .await;
     let thing = EntityId("thing:handcart".into());
     memory
         .writes
@@ -37,8 +41,16 @@ async fn a_key_says_how_it_is_known_only_when_the_backing_names_a_write_for_it()
         ("donuts".to_string(), "3".to_string()),
     ]);
     claim.sets = claim.fields.keys().cloned().collect();
-    memory.writes.capture(claim).await.expect("the claim is written");
-    let facts = memory.reads.recall(&thing).await.expect("the claim is read back");
+    memory
+        .writes
+        .capture(claim)
+        .await
+        .expect("the claim is written");
+    let facts = memory
+        .reads
+        .recall(&thing)
+        .await
+        .expect("the claim is read back");
     let held = facts[0].id.clone();
 
     let backing = |fact: FactId| {

@@ -558,7 +558,10 @@ async fn a_chain_of_merges_left_in_place_reads_like_the_chain_moved() {
                 reads.fields(&last).await.expect("the survivor fields read"),
                 "each handle in the chain serves the survivor's fields"
             );
-            let own = reads.scan_entity(gone).await.expect("the scan reads")
+            let own = reads
+                .scan_entity(gone)
+                .await
+                .expect("the scan reads")
                 .expect("the forwarding document");
             assert!(own.facts.is_empty());
             assert!(own.fields.is_empty());
@@ -680,14 +683,14 @@ async fn fields_left_in_place_by_a_merge_read_like_fields_moved_by_it() {
                 "the writes of a key stand in the order they were made"
             );
             assert_eq!(
-                reads
-                    .fields(&folded)
-                    .await
-                    .expect("the fields read"),
+                reads.fields(&folded).await.expect("the fields read"),
                 held,
                 "the folded handle serves the survivor's fields"
             );
-            let own = reads.scan_entity(&folded).await.expect("the scan reads")
+            let own = reads
+                .scan_entity(&folded)
+                .await
+                .expect("the scan reads")
                 .expect("the forwarding document");
             assert!(own.facts.is_empty());
             assert!(own.fields.is_empty());
@@ -718,7 +721,10 @@ async fn names_and_children_left_by_a_merge_read_like_ones_it_moved() {
                 assert_eq!(left, moved);
             }
         } else {
-            assert_eq!(reads.children(&survivor).await.expect("children read"), vec![child.clone()]);
+            assert_eq!(
+                reads.children(&survivor).await.expect("children read"),
+                vec![child.clone()]
+            );
             assert_eq!(
                 reads.children(&folded).await.expect("children read"),
                 reads.children(&survivor).await.expect("children read"),
@@ -851,7 +857,10 @@ async fn claim_histories_left_in_place_by_a_merge_read_like_ones_moved_by_it() {
                     .claim_histories(&folded)
                     .await
                     .expect("the histories read"),
-                reads.claim_histories(&survivor).await.expect("the histories read"),
+                reads
+                    .claim_histories(&survivor)
+                    .await
+                    .expect("the histories read"),
                 "the folded handle serves the survivor's claim histories"
             );
             before = Some(said);

@@ -2741,7 +2741,9 @@ pub(crate) mod tests {
         let mail = mailboxes::DoltMailboxes::open(
             store.pool().clone(),
             std::sync::Arc::new(crate::owners::MemoryOwners::new(
-                crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await.reads,
+                crate::testing::log_harness::LogHarness::boot(&Default::default(), &[])
+                    .await
+                    .reads,
             )),
         );
         let sess = sessions::DoltSessions::open(store.pool().clone());
@@ -2835,7 +2837,9 @@ pub(crate) mod tests {
         let mail = mailboxes::DoltMailboxes::open(
             store.pool().clone(),
             std::sync::Arc::new(crate::owners::MemoryOwners::new(
-                crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await.reads,
+                crate::testing::log_harness::LogHarness::boot(&Default::default(), &[])
+                    .await
+                    .reads,
             )),
         );
         let sess = sessions::DoltSessions::open(store.pool().clone());
@@ -2956,9 +2960,7 @@ pub(crate) mod tests {
             .expect("not blocked");
         let mail = mailboxes::DoltMailboxes::open(
             store.pool().clone(),
-            std::sync::Arc::new(crate::owners::MemoryOwners::new(
-                owners.reads.clone(),
-            )),
+            std::sync::Arc::new(crate::owners::MemoryOwners::new(owners.reads.clone())),
         )
         .with_writer(held.folded.writer());
         {

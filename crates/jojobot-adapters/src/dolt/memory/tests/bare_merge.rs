@@ -18,7 +18,8 @@ async fn a_merge_with_no_writer_seam_is_a_store_refusal() {
     let writes = jojobot_domain::log::claims::Writes::over_log(
         writer.write_port(),
         jojobot_domain::clock::Clock::Real,
-    ).serialised_by(writer.serial());
+    )
+    .serialised_by(writer.serial());
     let refused = writes
         .merge(
             &EntityId::person("person:apu"),

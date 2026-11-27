@@ -1245,7 +1245,14 @@ pub(crate) fn claims_state_from(writer: &Writer) -> jojobot_domain::log::claims:
 }
 
 type StoredKeyHistoryRow = (
-    Option<String>, String, Option<String>, String, String, String, String, Option<String>,
+    Option<String>,
+    String,
+    Option<String>,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
 );
 
 async fn compare_grown_claims(scaled: bool) {
@@ -1364,9 +1371,15 @@ async fn compare_grown_claims(scaled: bool) {
     .await
     .expect("the independent claim rows read");
     row_claims.sort();
-    let mut served_claims: Vec<_> = facts.iter().map(|fact| (fact.id.0.clone(), fact.content.clone())).collect();
+    let mut served_claims: Vec<_> = facts
+        .iter()
+        .map(|fact| (fact.id.0.clone(), fact.content.clone()))
+        .collect();
     served_claims.sort();
-    assert_eq!(served_claims, row_claims, "every retained claim reaches the served State");
+    assert_eq!(
+        served_claims, row_claims,
+        "every retained claim reaches the served State"
+    );
     // The opened seam owns the log lock; inspect through that same writer.
     seam_writer.drain().await;
     let log = WriterLog::open(pool.clone(), seam_writer.clone())
@@ -1419,7 +1432,14 @@ async fn compare_grown_claims(scaled: bool) {
         .fetch_all(&pool)
         .await
         .expect("the independent claim revisions read");
-        assert_eq!(history.iter().map(|write| write.content.clone()).collect::<Vec<_>>(), row_words, "{address}: every row revision survives import");
+        assert_eq!(
+            history
+                .iter()
+                .map(|write| write.content.clone())
+                .collect::<Vec<_>>(),
+            row_words,
+            "{address}: every row revision survives import"
+        );
         assert_eq!(
             held.claim_history(&located.record).len(),
             history.len(),
@@ -1447,14 +1467,42 @@ async fn compare_grown_claims(scaled: bool) {
     .fetch_all(&pool)
     .await
     .expect("the independent key history reads");
-    let row_keys: Vec<_> = row_keys.into_iter().map(|(value, fact, moment, day, status, provenance, standing, note)| {
-        (value, fact, moment.map(|at| at.parse::<jiff::Timestamp>().expect("stored moment")), day, status, provenance, standing, note)
-    }).collect();
-    let served_keys: Vec<_> = rows.iter().map(|write| (
-        write.value.clone(), write.fact.local.0.clone(), write.written_at, write.recorded_at.to_string(),
-        write.status.as_token().to_string(), write.provenance.as_token().to_string(), write.standing.as_token().to_string(), write.note.clone(),
-    )).collect();
-    assert_eq!(served_keys, row_keys, "the imported key history agrees with the independent rows");
+    let row_keys: Vec<_> = row_keys
+        .into_iter()
+        .map(
+            |(value, fact, moment, day, status, provenance, standing, note)| {
+                (
+                    value,
+                    fact,
+                    moment.map(|at| at.parse::<jiff::Timestamp>().expect("stored moment")),
+                    day,
+                    status,
+                    provenance,
+                    standing,
+                    note,
+                )
+            },
+        )
+        .collect();
+    let served_keys: Vec<_> = rows
+        .iter()
+        .map(|write| {
+            (
+                write.value.clone(),
+                write.fact.local.0.clone(),
+                write.written_at,
+                write.recorded_at.to_string(),
+                write.status.as_token().to_string(),
+                write.provenance.as_token().to_string(),
+                write.standing.as_token().to_string(),
+                write.note.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        served_keys, row_keys,
+        "the imported key history agrees with the independent rows"
+    );
     let mut state_rows = held
         .key_trails(object)
         .history

@@ -87,11 +87,16 @@ async fn world(name: &str) -> World {
 }
 
 impl World {
-    async fn renewals(&self, only: Option<&EntityId>) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
+    async fn renewals(
+        &self,
+        only: Option<&EntityId>,
+    ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
         use crate::served_state::LeaseSource;
         let mut renewals = self.dolt.heartbeat_home().renewals().await?;
         if let Some(handle) = only {
-            let key = self.reads().at(|state| state.resolve(handle.as_str()).cloned())?;
+            let key = self
+                .reads()
+                .at(|state| state.resolve(handle.as_str()).cloned())?;
             renewals.retain(|renewal| key.as_ref().is_some_and(|key| key.0 == renewal.key.0));
         }
         Ok(renewals)
@@ -366,10 +371,7 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
     );
 
     // The boot's load: the rows the store hands the State, and what the State then serves.
-    let renewals = world
-        .renewals(None)
-        .await
-        .expect("the renewals read");
+    let renewals = world.renewals(None).await.expect("the renewals read");
     assert_eq!(renewals.len(), 1, "{renewals:?}");
     assert_eq!(
         renewals[0].moment,

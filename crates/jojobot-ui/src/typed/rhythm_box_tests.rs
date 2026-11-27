@@ -5,14 +5,18 @@
 
 use super::*;
 use jojobot_adapters::testing::log_harness::LogHarness;
-use jojobot_domain::memory::{NewEntity};
+use jojobot_domain::memory::NewEntity;
 
 fn day(day: i8) -> jiff::civil::Date {
     jiff::civil::date(2026, 4, day)
 }
 
 async fn a_loop() -> Entity {
-    let memory = LogHarness::boot(&Default::default(), &jojobot_domain::memory::kinds::shipped_declarations()).await;
+    let memory = LogHarness::boot(
+        &Default::default(),
+        &jojobot_domain::memory::kinds::shipped_declarations(),
+    )
+    .await;
     for (handle, name, parent) in [
         ("person:alpha", "Alpha", None),
         ("rhythm:polish", "Polish the silver", Some("person:alpha")),
