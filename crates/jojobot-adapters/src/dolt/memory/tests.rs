@@ -5,7 +5,6 @@ use jiff::civil::date;
 use jojobot_domain::memory::{FactPatch, NewEntity, NewFact};
 
 mod bare_merge;
-mod current_handle;
 mod held_kinds;
 mod merge_numbering;
 
