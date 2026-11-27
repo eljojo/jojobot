@@ -6,6 +6,103 @@
 
 use std::sync::Arc;
 
+/// **A restart over a store that holds old rows and ledger events imports nothing
+/// again, and reads past the members of another family.** The first process
+/// imports the old rows and writes; the log then also holds events of the claims
+/// family. The second process replays the log through the ledger, which applies
+/// its own events and skips the others, and finds the log already holds a ledger
+/// event, so it does not import the old rows a second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
+    // Sabotage: make the ledger boot import legacy rows after replay already found
+    // its imported marker; the second imports-count assertion must fail.
+    use jojobot_domain::request::events::LedgerEvent;
+    let pool = shared_database("requests_reopen")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let milhouse = EntityId("person:milhouse".into());
+    for (id, name) in [(&milhouse, "Milhouse"), (&EntityId("bot:sigma".into()), "Sigma")] {
+        jojobot_adapters::testing::legacy::seed_entity_rows(
+            &pool,
+            NewEntity::new(id.clone(), name, "fixture"),
+        )
+        .await
+        .expect("the historical entity row");
+    }
+    sqlx::query(
+        "INSERT INTO app_write (app_id, event_key, digest, landed, written_at) \
+         VALUES ('springfield-ci', 'a1', 'd', '{}', '2999-01-01T00:00:00.000000000Z')",
+    )
+    .execute(&pool)
+    .await
+    .expect("an app row");
+    {
+        jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+        let memory = Store::of(jojobot_adapters::testing::TestStore::over_begun_log(
+            &pool,
+            Arc::new(DoltMemory::open(pool.clone()).journaled()),
+        ).await.into_folded());
+        let _ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+        let (stored, _) = captured(
+            &memory,
+            request("bot:sigma", "first"),
+            claim_about(&milhouse, "wears glasses"),
+        )
+        .await;
+        assert!(stored, "the first process writes");
+    }
+    let imports = |events: &[LedgerEvent]| {
+        events
+            .iter()
+            .filter(|event| matches!(event, LedgerEvent::Imported { .. }))
+            .count()
+    };
+    // A member of another family lands between the two processes, ahead of the
+    // ledger events the second process will write.
+    let planted = jojobot_adapters::testing::plant_foreign_member(&pool, "restart").await;
+    let before = jojobot_adapters::testing::ledger_events(&pool).await;
+    assert_eq!(
+        imports(&before),
+        1,
+        "the first process imported the one old row"
+    );
+    // A new process holds nothing and replays the log.
+    let memory = Store::of(jojobot_adapters::testing::TestStore::over_begun_log(
+            &pool,
+            Arc::new(DoltMemory::open(pool.clone()).journaled()),
+        ).await.into_folded());
+    let _ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let (stored, _) = captured(
+        &memory,
+        request("bot:sigma", "second"),
+        claim_about(&milhouse, "wears glasses"),
+    )
+    .await;
+    assert!(stored, "the second process writes");
+    let after = jojobot_adapters::testing::ledger_events(&pool).await;
+    assert_eq!(
+        imports(&after),
+        1,
+        "the old row is not imported a second time"
+    );
+    // The second process's own write sits behind the planted member, so its
+    // replay had to read past that member to find the ledger's head.
+    let behind: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM event_log WHERE first_position IS NOT NULL AND first_position > ?",
+    )
+    .bind(planted)
+    .fetch_one(&pool)
+    .await
+    .expect("the batches behind the planted member");
+    assert!(behind >= 1, "a write landed behind the planted member");
+    assert!(
+        after.len() > before.len(),
+        "the second process wrote a ledger event of its own"
+    );
+}
+
+
 use jiff::civil::date;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
