@@ -306,6 +306,8 @@ pub struct LogBoard {
     /// **Set to make the State unable to answer**: the reads of [`LogBoard::reads`] are held
     /// behind a gate that is closed while this is set.
     pub state_down: Arc<std::sync::atomic::AtomicBool>,
+    /// Fail only the instance fields lookup while the rest of a page stays readable.
+    pub instance_fields_down: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl LogBoard {
@@ -374,6 +376,7 @@ impl LogBoard {
     /// The reads of the State, held while `state_down` is set.
     pub fn reads(&self) -> jojobot_domain::log::claims::Reads {
         let down = self.state_down.clone();
+        let instance_down = self.instance_fields_down.clone();
         self.stack
             .harness
             .follower
@@ -388,6 +391,12 @@ impl LogBoard {
                 }
             }))
             .reads()
+            .with_subject_fault(move |read, subject| {
+                if read == "fields" && subject == "topic:instance"
+                    && instance_down.load(std::sync::atomic::Ordering::SeqCst) {
+                    Err(jojobot_domain::memory::MemoryError::Store("the instance cannot be read".into()))
+                } else { Ok(()) }
+            })
     }
 }
 
@@ -433,6 +442,7 @@ pub async fn otto_without_mail_over_the_log_at(clock: jojobot_domain::clock::Clo
         mailboxes,
         sessions,
         state_down: Default::default(),
+        instance_fields_down: Default::default(),
     }
 }
 
