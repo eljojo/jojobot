@@ -389,6 +389,13 @@ impl TestStore {
         self.folded.writer()
     }
 
+    /// **The memory port of the served handles over this store**: the writes the boot builds
+    /// and the reads of the State they land in, for a contract that takes a port. Nothing
+    /// beneath it is the store's own port.
+    pub fn port(&self) -> crate::testing::log_memory::LogMemory {
+        crate::testing::log_memory::LogMemory::over(self.writes.clone(), self.reads.clone())
+    }
+
     /// The handle a case writes through when the server acts out `clock`'s day.
     pub fn at(&self, clock: jojobot_domain::clock::Clock) -> jojobot_domain::log::claims::Writes {
         crate::follower::served_writes(&self.folded.writer(), clock, &self.store)

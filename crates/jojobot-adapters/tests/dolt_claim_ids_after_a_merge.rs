@@ -17,9 +17,8 @@ async fn dolt_gives_a_claim_made_after_a_merge_an_id_nobody_holds() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
 
-    let memory = (*jojobot_adapters::testing::TestStore::open(&pool)
+    let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
-        .store)
-        .clone();
+        .port();
     memory::a_claim_made_after_a_merge_gets_an_id_nobody_holds(&memory).await;
 }
