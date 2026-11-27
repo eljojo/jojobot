@@ -376,7 +376,10 @@ pub fn import(rows: &Rows) -> Result<Vec<Event<ClaimEvent>>, ImportError> {
                 source: "jojobot".to_string(),
                 aliases: Vec::new(),
                 boot: None,
-                metadata: BTreeMap::new(),
+                // **It wears its identity as its badge**, as every thing made on the log
+                // does, so a rename of the adopted handle has a key to file the former
+                // handle under.
+                metadata: BTreeMap::from([("badge".to_string(), adopted_identity(&row.handle).0)]),
                 archived: false,
                 bound_to: None,
             },
