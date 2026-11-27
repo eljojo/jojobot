@@ -1319,8 +1319,9 @@ impl State {
         position: Position,
     ) {
         let numbered = counted.is_some();
-        // A redirect that closes a loop would make `survivor` spin forever.
-        if self.survivor(survivor) == self.survivor(folded) {
+        // A repeated assignment can relabel a claim without closing a cycle.
+        // Only a target chain that reaches the folded identity closes one.
+        if self.folded_through(survivor, folded) {
             // The merge is damage in the store: no verb makes one. The end of the
             // chain is marked, and every read under it is the store's to answer.
             let end = self.survivor(folded).clone();
@@ -1338,7 +1339,8 @@ impl State {
         let named = survivor;
         let survivor = &self.survivor(survivor).clone();
         self.index_before_merge(records);
-        self.redirects.insert(folded.clone(), survivor.clone());
+        // Keep the named edge: compressing it to the end hides cycles below that end.
+        self.redirects.insert(folded.clone(), named.clone());
         self.merge_positions.insert(folded.clone(), position);
         let mut under = self.folded_under.remove(folded).unwrap_or_default();
         under.insert(folded.clone());
@@ -1349,7 +1351,28 @@ impl State {
         let mut relabelled = Vec::new();
         for moved in records {
             if let Some(held) = self.records.get_mut(&moved.record) {
-                relabelled.push((held.claim.label.clone(), moved.label.clone()));
+                let mut old = held.claim.label.clone();
+                if held.claim.home != *folded {
+                    // A repeated assignment names the label under its source, not
+                    // the label the record already wears under the survivor.
+                    let mut home = held.claim.home.clone();
+                    for previous in self.merge_log.iter().rev() {
+                        if home == *folded {
+                            break;
+                        }
+                        if previous.survivor == home
+                            && let Some((was, _)) =
+                                previous.relabelled.iter().find(|(_, now)| *now == old)
+                        {
+                            old = was.clone();
+                            home = previous.folded.clone();
+                        }
+                    }
+                    if home != *folded {
+                        old = held.claim.label.clone();
+                    }
+                }
+                relabelled.push((old, moved.label.clone()));
                 held.claim.home = survivor.clone();
                 held.claim.label = moved.label.clone();
             }

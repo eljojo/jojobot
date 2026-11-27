@@ -1126,6 +1126,22 @@ fn rendered_facts(state: &State, mut facts: Vec<Fact>) -> Result<Vec<Fact>, Memo
     if facts.is_empty() {
         return Ok(facts);
     }
+    // A sound subject cannot make a pointer into damaged identity history sound.
+    for fact in &facts {
+        for target in fact
+            .edge
+            .iter()
+            .map(|edge| &edge.object)
+            .chain(&fact.refs)
+            .chain(fact.derived_from.iter().map(|address| &address.home))
+            .chain(fact.stands_for.iter().map(|address| &address.home))
+            .chain(fact.field_links.values().flatten())
+        {
+            if let Some(object) = state.resolve(target.as_str()) {
+                served_object(state, object, target)?;
+            }
+        }
+    }
     let declared = state.declared_types_shared();
     let texts: Vec<&str> = facts
         .iter()
