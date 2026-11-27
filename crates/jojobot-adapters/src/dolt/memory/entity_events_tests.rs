@@ -790,11 +790,86 @@ async fn built_on_a_claim_of_an_archived_kind_still_reads() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
     let mut world = a_world_with_an_archived_kind("entity-events-referring-archived-kind").await;
+    let seam = world.writer.seam().expect("the imported seam");
+    let events = seam.read_claims(|state| {
+        jojobot_domain::log::claims::import::kind_object_events(
+            state,
+            ARCHIVED_KIND,
+            Some(jojobot_domain::memory::types::Origin::Shipped),
+        )
+    });
+    world
+        .job(async move {
+            seam.submit(Vec::new(), events, jiff::Timestamp::now())
+                .await
+        })
+        .await
+        .expect("the earlier build still supplies the kind");
+    let writes = world.writes().await;
+    let pointing = id("person:homer");
+    let target = id(ARCHIVED_THING);
+    let claim = world
+        .job(async move {
+            writes
+                .add_entity(NewEntity::new(pointing.clone(), "Homer", "fixture"))
+                .await
+                .expect("the referring thing is added")
+                .written()
+                .expect("not blocked");
+            let mut claim = jojobot_domain::memory::NewFact::about(
+                pointing,
+                "points at the retired kind",
+                date(2026, 9, 1),
+            );
+            claim.fields.insert("points_at".into(), target.to_string());
+            writes
+                .capture(claim)
+                .await
+                .expect("the reference is captured")
+                .written()
+                .expect("not blocked")
+        })
+        .await;
+    assert_eq!(
+        claim.field_handles(),
+        [id(ARCHIVED_THING)],
+        "the fixture captured a field link before retirement"
+    );
+    // The pointer was made while its kind was known; retiring the kind must
+    // leave that stored pointer readable.
+    crate::claims_import::declare_the_kinds_once(
+        &world.writer,
+        &world.store,
+        &[],
+        jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
+    )
+    .await
+    .expect("the build retires the kind");
+    assert!(
+        !world.writer.seam().expect("the seam").read_claims(|state| {
+            state
+                .declared_kinds()
+                .iter()
+                .any(|(kind, _)| kind == ARCHIVED_KIND)
+        })
+    );
     let memory = the_fold_over(&world).await.reads();
     let read = world
         .job(async move { memory.referring_to(&id(ARCHIVED_THING)).await })
         .await;
-    reads_ok("referring_to", read);
+    let referring = read.expect("a reference to an archived kind reads");
+    assert_eq!(
+        referring
+            .iter()
+            .map(|fact| fact.address())
+            .collect::<Vec<_>>(),
+        [claim.address()],
+        "the archived-kind target keeps its incoming claim"
+    );
+    assert_eq!(
+        referring[0].fields.get("points_at").map(String::as_str),
+        Some(ARCHIVED_THING)
+    );
     world.writer.drain().await;
     world.server.stop().await;
 }
