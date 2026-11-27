@@ -938,21 +938,33 @@ async fn touch_moments_and_kept_off_keys_left_in_place_by_a_merge_read_like_move
                     .collect::<Vec<_>>()
             });
         touched.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        let at: jiff::Timestamp = "2026-09-02T00:00:00Z"
+            .parse()
+            .expect("the stamped revision");
+        let mut expected: Vec<_> = ids.iter().map(|id| (id.clone(), at)).collect();
+        expected.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        assert_eq!(
+            touched, expected,
+            "each claim keeps the latest of its historical write moments"
+        );
         let mut said = vec![format!("{touched:?}")];
-        for address in &served {
-            said.push(format!(
-                "{:?}",
-                reads.keys_kept_off_the_thing(address).await
-            ));
+        assert_eq!(served.len(), 2, "the fixture has two folded claims");
+        for (ordinal, address) in served.iter().enumerate() {
+            let kept = reads
+                .keys_kept_off_the_thing(address)
+                .await
+                .expect("the claim's own keys read");
+            let expected = if ordinal == 1 {
+                ["own_shift".to_string()].into()
+            } else {
+                std::collections::BTreeSet::new()
+            };
+            assert_eq!(kept, expected, "the claim's own keys at {address}");
+            said.push(format!("{kept:?}"));
         }
         if let Some(moved) = &before {
             assert_eq!(&said, moved);
         } else {
-            assert_eq!(said[0].matches("FactId").count(), 3, "{said:?}");
-            assert!(
-                said.iter().any(|said| said.contains("own_shift")),
-                "a key of a claim's own stays off the thing: {said:?}"
-            );
             before = Some(said);
         }
     }
