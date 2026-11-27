@@ -7,7 +7,7 @@ use jojobot_domain::mailbox::{MailboxName, Message, MessageId, MessageState};
 use jojobot_domain::memory::search::{
     DEFAULT_LIMIT, EdgeFilter, EntityRef, RankClock, SourceStanding,
 };
-use jojobot_domain::memory::testing::{InMemoryMemory, contract};
+use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::{
     Archived, Boot, Edge, EdgeShape, FactStatus, KeyWrite, NewEntity, NewFact, Provenance,
     Standing, folded_fields, validate_subject_in,
@@ -125,114 +125,6 @@ async fn a_fold_makes_the_holders_of_the_folded_thing_findable_by_the_survivor_o
         &store, &retrieval,
     )
     .await;
-}
-
-/// **The fake offers the signal a real store does, and it moves under every
-/// write.** A fake with no signal is scanned on every read, so no case could
-/// show whether a read skipped the scan; a signal that missed a kind of write
-/// would let a case pass on a cache the real store would have refused.
-#[tokio::test]
-async fn the_fakes_write_summary_moves_under_every_write_and_holds_under_reads() {
-    let fake = InMemoryMemory::booted();
-    let bart = EntityId::person("person:bart");
-    let milhouse = EntityId::person("person:milhouse");
-    let mut last = fake.write_summary().await.expect("answers");
-    assert!(last.is_some(), "the fake offers a signal");
-
-    // Each write below must land, or the signal has nothing to move for: a
-    // write the guard blocked leaves it where it was, and says nothing.
-    macro_rules! moves {
-        ($what:expr, $write:expr) => {{
-            let written = $write.await.expect($what).written().expect($what);
-            let now = fake.write_summary().await.expect("answers");
-            assert_ne!(now, last, "{} left the signal where it was", $what);
-            last = now;
-            written
-        }};
-    }
-    moves!(
-        "adding a thing",
-        fake.add_entity(NewEntity::new(bart.clone(), "Bart", "user-named"))
-    );
-    moves!(
-        "adding another",
-        fake.add_entity(NewEntity::new(milhouse.clone(), "Milhouse", "user-named"))
-    );
-    let fact = moves!(
-        "capturing a claim",
-        fake.capture(NewFact::about(
-            bart.clone(),
-            "a first claim",
-            date(2026, 7, 1)
-        ))
-    );
-
-    let _ = fake.recall(&bart).await.expect("reads");
-    let _ = fake.scan().await.expect("scans");
-    assert_eq!(
-        fake.write_summary().await.expect("answers"),
-        last,
-        "a read moved the signal"
-    );
-
-    moves!(
-        "editing a claim",
-        fake.update_fact(
-            &fact.address(),
-            contract::state_patch(FactPatch {
-                content: Some("a changed claim".into()),
-                provenance: Some(Provenance::Inference),
-                ..FactPatch::default()
-            }),
-            &milhouse,
-        )
-    );
-    fake.set_prose(&bart, "a page of prose", None)
-        .await
-        .expect("prose");
-    assert_ne!(
-        fake.write_summary().await.expect("answers"),
-        last,
-        "a prose write left the signal where it was"
-    );
-    last = fake.write_summary().await.expect("answers");
-    fake.retract(&fact.address(), None, date(2026, 7, 2), &milhouse, None)
-        .await
-        .expect("retracts");
-    assert_ne!(
-        fake.write_summary().await.expect("answers"),
-        last,
-        "a retraction left the signal where it was"
-    );
-    last = fake.write_summary().await.expect("answers");
-    fake.merge(&milhouse, &bart, None, date(2026, 7, 3), &bart, None)
-        .await
-        .expect("merges");
-    assert_ne!(
-        fake.write_summary().await.expect("answers"),
-        last,
-        "a merge left the signal where it was"
-    );
-    last = fake.write_summary().await.expect("answers");
-    fake.past_the_guard(Entity {
-        folded_names: Vec::new(),
-        id: EntityId::person("person:kenny"),
-        kind: EntityKind::PERSON,
-        name: "Kenny".into(),
-        aliases: Vec::new(),
-        source: "contract-fixture".into(),
-        crm: None,
-        parent: None,
-        boot: Default::default(),
-        merged_into: None,
-        badge: None,
-        archived: None,
-    });
-    assert_ne!(
-        fake.write_summary().await.expect("answers"),
-        last,
-        "a row staged past the writes left the signal where it was"
-    );
 }
 
 /// A log world with an index over its State. The index subscribes to the writer the write
@@ -754,11 +646,6 @@ pub(super) fn scan(doc_id: &str, entity: Option<Entity>, prose: &str, facts: Vec
 }
 
 pub(super) fn entity(id: &str, name: &str) -> Entity {
-    // **The fixture stands a store up, because the set is setup here.**
-    // Reading a handle asks the kinds this process loaded, and no case
-    // behind this fixture asserts anything about the set — so the set
-    // arrives the way a boot delivers it, from what a store holds.
-    let _booted = jojobot_domain::memory::testing::InMemoryMemory::booted();
     let id = EntityId(id.into());
     assert!(
         validate_subject_in(&jojobot_domain::memory::kinds::KindSet::shipped(), &id).is_ok(),
@@ -826,15 +713,17 @@ pub(super) fn index_of(scans: Vec<DocScan>) -> FullTextIndex {
 /// jojobot writes itself and no thing holds.
 #[tokio::test]
 async fn a_hand_built_doc_holds_what_the_store_would_hold() {
-    let store = InMemoryMemory::booted();
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
     let who = EntityId::person("person:milhouse");
-    store
+    world
+        .writes
         .add_entity(NewEntity::new(who.clone(), "Milhouse", "user-named"))
         .await
         .expect("the entity lands")
         .written()
         .expect("nothing to disambiguate");
-    let claim = store
+    let claim = world
+        .writes
         .capture(jojobot_domain::memory::testing::contract::state(NewFact {
             fields: [("crates".to_string(), "4".to_string())]
                 .into_iter()
@@ -845,7 +734,8 @@ async fn a_hand_built_doc_holds_what_the_store_would_hold() {
         .expect("the claim lands")
         .written()
         .expect("nothing to disambiguate");
-    store
+    world
+        .writes
         .retract(
             &claim.address(),
             Some("it was three"),
@@ -856,7 +746,7 @@ async fn a_hand_built_doc_holds_what_the_store_would_hold() {
         .await
         .expect("the retraction lands");
 
-    let held = store.scan().await.expect("scan ok");
+    let held = world.reads.scan().await.expect("scan ok");
     let stored = held
         .iter()
         .find(|d| d.entity.as_ref().is_some_and(|e| e.id == who))
@@ -4318,11 +4208,6 @@ pub(super) fn message(
     body: &str,
     state: MessageState,
 ) -> Message {
-    // **The fixture stands a store up, because the set is setup here.** A
-    // message carries its sender's handle, and reading one asks the kinds
-    // this process loaded — so the set arrives the way a boot delivers it,
-    // from what a store holds.
-    let _booted = jojobot_domain::memory::testing::InMemoryMemory::booted();
     Message {
         id: MessageId(id.into()),
         mailbox: MailboxName(mailbox.into()),

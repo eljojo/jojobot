@@ -260,7 +260,6 @@ mod capture_done_gate {
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::job::{CaptureJob, within};
     use jojobot_domain::log::claims::{ClaimSize, Door, Measures};
-    use jojobot_domain::memory::testing::{InMemoryMemory, contract};
     use jojobot_domain::memory::{EntityId, MemoryError, NewFact, document};
 
     fn job() -> CaptureJob {
@@ -288,18 +287,6 @@ mod capture_done_gate {
             boot_floor: Arc::new(|_, _| Box::pin(async { None })),
             run_bots: Arc::new(|_| Box::pin(async { Ok(Default::default()) })),
         }
-    }
-
-    #[tokio::test]
-    async fn capture_done_gate_in_memory() {
-        let memory = InMemoryMemory::booted();
-        within(
-            job(),
-            contract::done_open_entries::done_is_refused_while_a_checklist_has_an_open_entry(
-                &memory,
-            ),
-        )
-        .await;
     }
 
     #[tokio::test]

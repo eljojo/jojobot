@@ -686,9 +686,8 @@ async fn a_default_boot_leaves_legacy_teaching_rows_unchanged() {
     let pool = crate::testing::shared_database("default-boot-rows")
         .await
         .expect("a database of its own");
-    let folded = crate::fold::Folded::new(std::sync::Arc::new(
-        jojobot_domain::memory::testing::InMemoryMemory::booted(),
-    ));
+    crate::testing::booted(&pool).await;
+    let folded = crate::testing::TestStore::open(&pool).await.into_folded();
     let ledger = serving(&pool, folded.writer())
         .await
         .expect("the ledger opens");
