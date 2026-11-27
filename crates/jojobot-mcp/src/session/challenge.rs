@@ -982,15 +982,19 @@ mod tests {
     async fn an_ask_that_cannot_read_the_standing_challenge_makes_no_second_one() {
         let jojobot = instance().await;
         let (first, _) = asked(&jojobot).await;
+        // **Only the read of the challenge's own record fails**: the operator, the bot, the
+        // operator's box and the listing of challenges all answer, so the refusal is the
+        // standing challenge's and no earlier read's.
+        // Sabotage: carry on past a challenge that cannot be read.
         let blind = jojobot
             .clone()
-            .with_reads(jojobot_domain::log::claims::Reads::new(
-                jojobot
-                    .reads
-                    .claims_lender()
-                    .expect("the world lends a State"),
-                Arc::new(|| Err(MemoryError::Store("the record cannot be read".into()))),
-            ));
+            .with_reads(jojobot.reads.clone().with_subject_fault(|read, subject| {
+                if subject.starts_with("challenge:") && matches!(read, "recall" | "fields") {
+                    Err(MemoryError::Store("the record cannot be read".into()))
+                } else {
+                    Ok(())
+                }
+            }));
         let refused = blind
             .ask_for_code(&gamma(), day())
             .await
