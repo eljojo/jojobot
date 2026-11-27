@@ -677,3 +677,380 @@ async fn a_list_key_holds_none_one_or_many_and_a_span_is_one_value() {
         "the refusal names the key: {backwards}",
     );
 }
+
+/// Judge RESTORE: a_write_cannot_put_a_value_the_type_refuses.
+/// **A write cannot put a value the kind refuses on a thing that fits the kind.** The wrong
+/// kind of handle in a reference key is refused on an edit and on a capture, the refused record
+/// is unchanged, the same write lands on a thing that fits nothing, and a key no type names is
+/// welcome on the fitting thing.
+/// Sabotage: skip the check of a value a write sets.
+#[tokio::test]
+async fn a_write_cannot_put_a_value_the_kind_refuses() {
+    let store = LogHarness::boot(&Default::default(), &[]).await;
+    kind_fixture(
+        &store,
+        "booked-stay",
+        Origin::Declared,
+        vec![
+            Field::pointing_at("stay_venue", EntityKind::PLACE).needed(),
+            Field::required("stay_nights", ValueType::Number),
+        ],
+    )
+    .await
+    .expect("a caller declares a kind that names the keys its things keep");
+    reload_kinds(&store).await.expect("the set is re-read");
+
+    let venue = EntityId("place:omega".into());
+    let person = EntityId("person:omega".into());
+    added(&store, &venue, "a place").await;
+    added(&store, &person, "a person").await;
+    let stay = EntityId("booked-stay:omega".into());
+    added(&store, &stay, "the stay").await;
+    let sketch = EntityId("booked-stay:epsilon".into());
+    added(&store, &sketch, "the sketch").await;
+    let caller = EntityId("bot:sigma".into());
+    let day = jiff::civil::date(2026, 4, 18);
+    let said = |fields: &[(&str, &str)], words: &str, on: &EntityId| {
+        jojobot_domain::memory::testing::contract::state(NewFact {
+            provenance: Provenance::Testimony,
+            session: Some("kind-schema-session".to_string()),
+            fields: fields
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+            ..NewFact::about(on.clone(), words, day)
+        })
+    };
+
+    // A thing that fits: the venue is a place and the nights are a number.
+    let booked = store
+        .writes
+        .capture(said(
+            &[("stay_venue", venue.as_str()), ("stay_nights", "2")],
+            "two nights booked",
+            &stay,
+        ))
+        .await
+        .expect("the stay is written")
+        .written()
+        .expect("nothing blocked it");
+
+    // ① The wrong kind on a thing that fits is refused, naming the key and what it wanted.
+    let refused = store
+        .writes
+        .update_fact(
+            &booked.address(),
+            jojobot_domain::memory::testing::contract::state_patch(FactPatch {
+                fields: [("stay_venue".to_string(), person.to_string())]
+                    .into_iter()
+                    .collect(),
+                session: Some("kind-schema-session".to_string()),
+                ..FactPatch::default()
+            }),
+            &caller,
+        )
+        .await;
+    let Err(MemoryError::BreaksType {
+        name,
+        key,
+        wanted,
+        value,
+        ..
+    }) = &refused
+    else {
+        panic!("a handle of the wrong kind must be refused, got {refused:?}");
+    };
+    assert_eq!(name, "booked-stay", "the refusal names the kind");
+    assert_eq!(key, "stay_venue", "and the key");
+    assert_eq!(wanted, "reference:place", "and what the key wanted");
+    assert_eq!(value, &person.to_string(), "and what was sent");
+
+    // ② The refused record is as it was.
+    let held = store.reads.fields(&stay).await.expect("fields read");
+    assert_eq!(
+        held.get("stay_venue").map(String::as_str),
+        Some(venue.as_str()),
+        "the refused write left the record alone"
+    );
+
+    // ③ **A value is judged wherever the key is held.** The log path asks a reference key what
+    // it was declared to hold on a thing that fits nothing too, so a half-described thing is
+    // refused the wrong kind as well, and takes the right one.
+    let jotted = store
+        .writes
+        .capture(said(
+            &[("stay_venue", venue.as_str())],
+            "somewhere",
+            &sketch,
+        ))
+        .await
+        .expect("the sketch is written")
+        .written()
+        .expect("nothing blocked it");
+    let wrong_on_sketch = store
+        .writes
+        .update_fact(
+            &jotted.address(),
+            jojobot_domain::memory::testing::contract::state_patch(FactPatch {
+                fields: [("stay_venue".to_string(), person.to_string())]
+                    .into_iter()
+                    .collect(),
+                session: Some("kind-schema-session".to_string()),
+                ..FactPatch::default()
+            }),
+            &caller,
+        )
+        .await;
+    assert!(
+        matches!(&wrong_on_sketch, Err(MemoryError::BreaksType { key, .. }) if key == "stay_venue"),
+        "the wrong kind is refused on a thing that fits nothing, got {wrong_on_sketch:?}"
+    );
+
+    // ④ A key no type mentions is welcome on the thing that fits.
+    store
+        .writes
+        .update_fact(
+            &booked.address(),
+            jojobot_domain::memory::testing::contract::state_patch(FactPatch {
+                fields: [("stay_mood".to_string(), "quiet".to_string())]
+                    .into_iter()
+                    .collect(),
+                session: Some("kind-schema-session".to_string()),
+                ..FactPatch::default()
+            }),
+            &caller,
+        )
+        .await
+        .expect("a key beyond the kind is welcome")
+        .written()
+        .expect("and it lands");
+
+    // ⑤ The other door: a capture carrying the same bad value is refused on either thing.
+    for on in [&stay, &sketch] {
+        let captured = store
+            .writes
+            .capture(said(&[("stay_venue", person.as_str())], "moved it", on))
+            .await;
+        assert!(
+            matches!(&captured, Err(MemoryError::BreaksType { key, .. }) if key == "stay_venue"),
+            "a capture carrying the wrong kind is refused, got {captured:?}"
+        );
+    }
+    store
+        .writes
+        .capture(said(&[("stay_venue", venue.as_str())], "or here", &sketch))
+        .await
+        .expect("the right kind lands where the wrong one is refused")
+        .written()
+        .expect("and the capture lands");
+}
+
+/// Judge RESTORE: a_closed_set_refuses_a_write_outside_it.
+/// **A key declared to hold one of a named set refuses a value outside it, and the set survives
+/// storage to say so.** The declaration reads back with its values, a member lands, a value
+/// outside the set is refused naming every value the caller may write, the refused record is
+/// unchanged, and another member lands on the same thing.
+/// Sabotage: drop the named set from the field a write is judged against.
+#[tokio::test]
+async fn a_closed_set_refuses_a_write_outside_it() {
+    let store = LogHarness::boot(&Default::default(), &[]).await;
+    kind_fixture(
+        &store,
+        "design-job",
+        Origin::Declared,
+        vec![Field::one_of("job_stage", ["draft", "building", "done"]).needed()],
+    )
+    .await
+    .expect("a caller declares a kind that narrows a key to a named set");
+
+    // ⓪ The set comes back off the log before anything is written.
+    let held = store.reads.declared_types().await.expect("types read");
+    let stage = held
+        .iter()
+        .find(|declared| declared.name == "design-job")
+        .and_then(|declared| declared.field("job_stage"))
+        .expect("the kind holds the key it declared");
+    assert_eq!(
+        stage.one_of.as_deref(),
+        Some(["draft", "building", "done"].map(String::from).as_slice()),
+        "the values are part of the declaration, so they survive storage"
+    );
+
+    let sketchbook = EntityId("design-job:omega".into());
+    added(&store, &sketchbook, "the sketchbook").await;
+    let caller = EntityId("bot:sigma".into());
+    let setting = |value: &str| {
+        jojobot_domain::memory::testing::contract::state_patch(FactPatch {
+            fields: [("job_stage".to_string(), value.to_string())]
+                .into_iter()
+                .collect(),
+            session: Some("kind-schema-session".to_string()),
+            ..FactPatch::default()
+        })
+    };
+
+    // ① A member of the set lands.
+    let opened = store
+        .writes
+        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
+            provenance: Provenance::Testimony,
+            session: Some("kind-schema-session".to_string()),
+            fields: [("job_stage".to_string(), "draft".to_string())]
+                .into_iter()
+                .collect(),
+            ..NewFact::about(
+                sketchbook.clone(),
+                "started it",
+                jiff::civil::date(2026, 4, 18),
+            )
+        }))
+        .await
+        .expect("the record is written")
+        .written()
+        .expect("nothing blocked it");
+
+    // ② A value outside the set is refused, and the refusal names the values.
+    let refused = store
+        .writes
+        .update_fact(&opened.address(), setting("shipped"), &caller)
+        .await;
+    let Err(MemoryError::BreaksType {
+        name,
+        key,
+        wanted,
+        value,
+        ..
+    }) = &refused
+    else {
+        panic!("a value outside the set must be refused, got {refused:?}");
+    };
+    assert_eq!(name, "design-job", "the refusal names the kind");
+    assert_eq!(key, "job_stage", "and the key");
+    for allowed in ["draft", "building", "done"] {
+        assert!(
+            wanted.contains(allowed),
+            "and every value the caller may write: {wanted:?}"
+        );
+    }
+    assert_eq!(value, "shipped", "and what was sent");
+
+    // ③ The record is as it was.
+    let kept = store.reads.fields(&sketchbook).await.expect("fields read");
+    assert_eq!(kept.get("job_stage").map(String::as_str), Some("draft"));
+
+    // ④ Another member lands on the same thing.
+    store
+        .writes
+        .update_fact(&opened.address(), setting("building"), &caller)
+        .await
+        .expect("a value the set names is written")
+        .written()
+        .expect("and the write lands");
+    let after = store.reads.fields(&sketchbook).await.expect("fields read");
+    assert_eq!(after.get("job_stage").map(String::as_str), Some("building"));
+}
+
+/// Judge RESTORE: a_supersede_that_breaks_a_fit_is_refused_and_a_retraction_is_not.
+/// **Moving a record past costs the thing what a clear costs, so it is refused, and a retraction
+/// of the same record is served.** An archive of the claim that holds a required key is refused
+/// naming the kind and the key, the record stays active, and the retraction takes it back.
+/// Sabotage: skip the refusal of a write that costs a thing a required key.
+#[tokio::test]
+async fn a_supersede_that_breaks_a_fit_is_refused_and_a_retraction_is_not() {
+    use jojobot_domain::memory::FactStatus;
+    let store = LogHarness::boot(&Default::default(), &[]).await;
+    kind_fixture(
+        &store,
+        "stall-run",
+        Origin::Declared,
+        vec![
+            Field::required("season", ValueType::Text),
+            Field::required("pitch_fee", ValueType::Number),
+        ],
+    )
+    .await
+    .expect("a caller declares a kind that names the keys its things keep");
+    reload_kinds(&store).await.expect("the set is re-read");
+
+    let held = EntityId("stall-run:omega".into());
+    added(&store, &held, "the run of stalls").await;
+    let caller = EntityId("bot:sigma".into());
+    let day = jiff::civil::date(2026, 4, 18);
+    let said = |key: &str, value: &str, words: &str| {
+        store
+            .writes
+            .capture(jojobot_domain::memory::testing::contract::state(NewFact {
+                provenance: Provenance::Testimony,
+                session: Some("kind-schema-session".to_string()),
+                fields: [(key.to_string(), value.to_string())].into_iter().collect(),
+                ..NewFact::about(held.clone(), words, day)
+            }))
+    };
+    let seasonal = said("season", "summer", "the season it runs in")
+        .await
+        .expect("the season is written")
+        .written()
+        .expect("nothing blocked it");
+    said("pitch_fee", "14", "and what a pitch costs")
+        .await
+        .expect("the fee is written")
+        .written()
+        .expect("nothing blocked it");
+    let status_of = |store: &LogHarness, held: &EntityId, id: &jojobot_domain::memory::FactId| {
+        let reads = store.reads.clone();
+        let (held, id) = (held.clone(), id.clone());
+        async move {
+            reads
+                .recall(&held)
+                .await
+                .expect("recall reads")
+                .into_iter()
+                .find(|fact| fact.id == id)
+                .expect("the claim is held")
+                .status
+        }
+    };
+
+    // Only active records fold, so moving this one past takes its key out of the thing.
+    let refused = store
+        .writes
+        .update_fact(
+            &seasonal.address(),
+            FactPatch {
+                status: Some(FactStatus::Archived),
+                session: Some("kind-schema-session".to_string()),
+                ..Default::default()
+            },
+            &caller,
+        )
+        .await;
+    let Err(MemoryError::BreaksFit { name, keys }) = &refused else {
+        panic!("moving a record past must cost what a clear costs, got {refused:?}");
+    };
+    assert_eq!(name, "stall-run");
+    assert!(keys.contains(&"season".to_string()), "{keys:?}");
+    assert_eq!(
+        status_of(&store, &held, &seasonal.id).await,
+        FactStatus::Active,
+        "a refused write leaves the record where it was"
+    );
+
+    // The same record, taken back: served.
+    let taken = store
+        .writes
+        .retract(
+            &seasonal.address(),
+            Some("it was never so"),
+            jiff::civil::date(2026, 4, 19),
+            &caller,
+            Some("kind-schema-session"),
+        )
+        .await
+        .expect("a retraction is not refused by the fit guard");
+    assert_eq!(taken.retracted.status, FactStatus::Archived);
+    assert_eq!(
+        status_of(&store, &held, &seasonal.id).await,
+        FactStatus::Archived,
+        "and the log kept it"
+    );
+}
