@@ -286,3 +286,36 @@ async fn the_org_chart_takes_each_bots_path_from_the_graphs_ancestry() {
     assert!(chart.contains("href=\"/bot:rho/\""), "{chart}");
     ct.cancel();
 }
+/// A node page keeps its fields when their backing cannot be read.
+#[tokio::test]
+async fn an_unreadable_backing_marks_its_section_and_leaves_the_page() {
+    let board = seeded_log_board().await;
+    board.fail_read("backing", "topic:widgets", true);
+    let idp = support::TestIdp::new();
+    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
+    let client = browser();
+    let cookie = log_in(&client, addr, "/").await;
+    let page = read(&client, addr, "/person:alpha/topic:widgets/", &cookie).await;
+    assert_eq!(page.status().as_u16(), 200);
+    let body = page.text().await.unwrap();
+    assert!(
+        body.contains("id=\"unreadable-where-the-fields-come-from\""),
+        "the lost part is marked: {body}"
+    );
+    assert!(
+        body.contains("?history=pitch\""),
+        "the fields are still drawn: {body}"
+    );
+    ct.cancel();
+}
