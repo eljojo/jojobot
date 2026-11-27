@@ -865,6 +865,8 @@ mod history_cost_tests;
 mod merge_events_tests;
 mod names;
 #[cfg(test)]
+mod newest_change_tests;
+#[cfg(test)]
 mod own_handle_tests;
 #[cfg(test)]
 mod referring_tests;
