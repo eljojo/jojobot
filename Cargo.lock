@@ -1709,7 +1709,6 @@ dependencies = [
  "async-trait",
  "axum",
  "jiff",
- "jojobot-adapters",
  "jojobot-domain",
  "jojobot-query-api",
  "pulldown-cmark",

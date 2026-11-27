@@ -2,9 +2,12 @@
 
 // Fixtures use the same log read and write handles as served pages.
 
-use super::*;
 use jojobot_adapters::testing::log_harness::LogHarness;
+use jojobot_domain::memory::{Entity, EntityId};
 use jojobot_domain::memory::{NewEntity, NewFact, Provenance};
+use jojobot_ui::typed::project_rest;
+use jojobot_ui::typed::testing::contents;
+use std::collections::{BTreeMap, HashMap};
 
 fn day(day: i8) -> jiff::civil::Date {
     jiff::civil::date(2026, 4, day)

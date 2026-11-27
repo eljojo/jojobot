@@ -84,6 +84,7 @@ name = "boot_measures"
 required-features = ["room-harness"]
 
 [dev-dependencies]
+jojobot-ui = { workspace = true, features = ["testing"] }
 jojobot-mcp = { workspace = true, features = ["testing"] }
 tower = { version = "0.5", features = ["util"] }
 # A case on the slow-call warning moves the clock instead of waiting a minute.

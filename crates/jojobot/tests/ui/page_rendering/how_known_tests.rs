@@ -3,9 +3,11 @@
 
 // Fixtures use the same log read and write handles as served pages.
 
-use super::*;
 use jojobot_adapters::testing::log_harness::LogHarness;
+use jojobot_domain::memory::{EntityId, FieldBacking};
 use jojobot_domain::memory::{FactId, NewEntity, NewFact, Provenance, Standing};
+use jojobot_ui::pages::testing::how_known;
+use std::collections::BTreeMap;
 
 /// **A key the backing names a write for says how it is known; a key it names none
 /// for says nothing, which is how a summing key reads.** The verb omits a total

@@ -225,7 +225,7 @@ pub async fn rhythm(
 
 /// **The box of a rhythm from its keys and its due mark**: the mark is the due
 /// day and how many days late, and none when the answer could not be read.
-#[cfg(test)]
+#[cfg(feature = "testing")]
 fn rhythm_box(
     rhythm: &Entity,
     held: &BTreeMap<String, String>,
@@ -470,7 +470,20 @@ pub fn claims(facts: &[Fact], by_id: &HashMap<&EntityId, &Entity>) -> String {
     claim_list("claims", "claims", facts, by_id)
 }
 
-#[cfg(test)]
-mod project_rest_tests;
-#[cfg(test)]
-mod rhythm_box_tests;
+/// Renderer access for the composition root's log-backed fixtures.
+#[cfg(feature = "testing")]
+pub mod testing {
+    use super::*;
+
+    pub fn contents(children: &[&Entity], by_id: &HashMap<&EntityId, &Entity>) -> String {
+        super::contents(children, by_id)
+    }
+
+    pub fn rhythm_box(
+        rhythm: &Entity,
+        held: &BTreeMap<String, String>,
+        marked: Option<(attention::Due, Option<i64>)>,
+    ) -> String {
+        super::rhythm_box(rhythm, held, marked)
+    }
+}

@@ -3,6 +3,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod page_rendering;
 #[path = "../ui.rs"]
 mod ui;
 mod ui_board_serves_from_the_image;
