@@ -396,6 +396,13 @@ async fn stamp_legacy_fields(pool: &sqlx::MySqlPool) {
         .execute(pool)
         .await
         .expect("the first folded write precedes the middle one");
+    // **The accounts of two merges were written one after the other**, the later merge
+    // second. Left to one moment they tie, and moving the rows orders a tie by the key
+    // of the thing, which tells the later account first in one layout and not the other.
+    sqlx::query("UPDATE field_write SET written_at = '2026-09-01T01:00:01Z' WHERE entity = (SELECT badge FROM entity WHERE id = 'person:homer') AND `key` IN ('engine_record', 'merged_from')")
+        .execute(pool)
+        .await
+        .expect("the later account is written after the earlier one");
 }
 
 async fn imported_merge_chain(moved: bool) -> jojobot_domain::log::claims::Reads {
