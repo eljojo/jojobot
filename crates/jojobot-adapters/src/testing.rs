@@ -1173,6 +1173,9 @@ pub mod legacy {
     ) -> crate::fold::Folded {
         import_claims_supplying(pool, &jojobot_domain::memory::owned::Provisions::default()).await;
         let folded = crate::fold::Folded::new(store);
+        // The boot opens the ledgers before it fills the fold, so the verbs of `Writes`
+        // commit through this writer and the reads answer from the State it holds.
+        super::open_seam(&folded.writer(), pool).await;
         folded.rebuild().await.expect("the image fills");
         folded
     }
@@ -1211,6 +1214,7 @@ pub mod legacy {
         import_claims_supplying(pool, &jojobot_domain::memory::owned::Provisions::default()).await;
         let store = crate::dolt::memory::DoltMemory::open(pool.clone()).journaled();
         let folded = crate::fold::Folded::new(std::sync::Arc::new(store.clone()));
+        super::open_seam(&folded.writer(), pool).await;
         folded.rebuild().await.expect("the image fills");
         (folded, store)
     }
