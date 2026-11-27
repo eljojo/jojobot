@@ -46,18 +46,21 @@ async fn capture_many_after_a_capture_keeps_the_earlier_claim() {
         .expect("capture")
         .written()
         .expect("not blocked");
-    writes
-        .capture_many(
+    // A group is admitted inside the job of the call that sends it, as a verb sends it.
+    jojobot_domain::log::claims::job::within(
+        jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::Operator),
+        writes.capture_many(
             vec![
                 NewFact::about(homer.clone(), "brews beer", day()),
                 NewFact::about(homer.clone(), "plays chess", day()),
             ],
             Default::default(),
-        )
-        .await
-        .expect("capture_many")
-        .written()
-        .expect("not blocked");
+        ),
+    )
+    .await
+    .expect("capture_many")
+    .written()
+    .expect("not blocked");
     let held = reads.recall(&homer).await.expect("recall");
     for what in ["keeps bees", "brews beer", "plays chess"] {
         assert!(
