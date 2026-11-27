@@ -97,21 +97,6 @@ async fn an_expiry_clear_over_an_unreadable_backing_is_refused_and_a_readable_on
     );
 }
 
-/// A handler over `world` whose State cannot answer (its rail is uncertain), so
-/// it cannot read the backing, writing as the same run the healthy handler wrote as.
-fn blind(world: &Served) -> Jojobot {
-    let jojobot = handler_on(world);
-    writing_as(&jojobot);
-    let closed = jojobot_domain::log::claims::Reads::new(
-        jojobot
-            .reads
-            .claims_lender()
-            .expect("the world lends a State"),
-        Arc::new(|| Err(MemoryError::Store("the rail is uncertain".into()))),
-    );
-    jojobot.with_reads(closed)
-}
-
 async fn claim_address(jojobot: &Jojobot, args: CaptureArgs) -> String {
     capture_ok(jojobot, args).await["address"]
         .as_str()
@@ -193,10 +178,25 @@ async fn a_spec_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_l
     let before = fields(&memory).await;
     assert_eq!(before.get("desired").map(String::as_str), Some("stopped"));
 
-    let refused = blind(&memory)
+    let faults = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = faults.clone();
+    let unreadable = healthy
+        .clone()
+        .with_reads(healthy.reads.clone().with_read_fault(move |read| {
+            if read == "backing" {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                return Err(MemoryError::Store("backing is unavailable".into()));
+            }
+            Ok(())
+        }));
+    let refused = unreadable
         .update_fact(Parameters(cleared(&older, "desired")))
         .await;
     assert!(refused.is_err(), "a holder nobody can read is refused");
+    assert!(
+        faults.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "the clear reached the backing fault"
+    );
     assert_eq!(fields(&memory).await, before, "no write, no new number");
     assert!(
         carries(&memory, REQUEST, &older, "desired").await,
