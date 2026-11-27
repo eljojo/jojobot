@@ -18,7 +18,6 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::testing::{free_port, migrated_database};
-use jojobot_domain::memory::mention::Mentioning;
 use jojobot_domain::memory::owned::{Provision, Provisions};
 use jojobot_domain::memory::search::{HeldField, Hit, Search, SearchQuery};
 use jojobot_domain::memory::{Entity, EntityId, EntityKind, EntityPatch, NewEntity, NewFact};
@@ -103,29 +102,14 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     let _counting =
         tracing::subscriber::set_default(tracing_subscriber::registry().with(CountStatements));
 
-    // The stack the server serves through: the store that knows what the build
-    // supplies, the fold over it, the layer that renders a mention as a handle,
-    // and the index.
+    // The index reads the same claims State the served reads render.
     let supplied = the_shipped_view();
-    // **The fold serves the supplied half from the claims State**, as the server
-    // wires it. **Mentions resolve above it and below the index**: the layer over
-    // the fold renders a mention as a handle, and the index scans what a reader sees.
-    let folded = jojobot_adapters::testing::TestStore::knowing(&pool, supplied)
-        .await
-        .folded;
+    let world = jojobot_adapters::testing::TestStore::knowing(&pool, supplied).await;
     let indexed = Arc::new(
-        IndexedMemory::with_writer(Arc::new(Mentioning::new(folded.clone())), folded.writer())
+        IndexedMemory::over_reads(world.reads.clone(), world.writer())
             .expect("the search index opens"),
     );
-    // The boot opens the ledgers before it fills the fold; the index reads the State
-    // they hold.
-    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
-    folded.rebuild().await.expect("the fold loads");
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        folded.writer().write_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(folded.writer().serial());
+    let writes = world.writes.clone();
     indexed.rebuild().await.expect("the boot scan reads");
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 

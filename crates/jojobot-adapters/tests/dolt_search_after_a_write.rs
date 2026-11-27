@@ -154,7 +154,7 @@ async fn a_search_after_a_write_costs_what_a_search_after_none_costs() {
     let pool = migrated_database(&store, "afterawrite")
         .await
         .expect("a database of its own");
-    jojobot_adapters::testing::TestStore::open(&pool).await;
+    let world = jojobot_adapters::testing::TestStore::open(&pool).await;
 
     // The sink the store installs is global and quiet; the count is this case's own
     // counter, installed on the thread the whole case runs on.
@@ -162,18 +162,11 @@ async fn a_search_after_a_write_costs_what_a_search_after_none_costs() {
     let _counting = counter.install();
 
     let indexed = Arc::new(
-        IndexedMemory::new(Arc::new(DoltMemory::open(pool.clone()).journaled()))
+        IndexedMemory::over_reads(world.reads.clone(), world.writer())
             .expect("the search index opens"),
     );
-    jojobot_adapters::testing::open_seam(&indexed.writer(), &pool).await;
-    indexed.state().rebuild().await.expect("the fold loads");
     indexed.rebuild().await.expect("the boot scan reads");
-    let writer = indexed.writer();
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        writer.write_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.serial());
+    let writes = world.writes.clone();
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 
     let bart = EntityId::person("person:bart");
@@ -251,19 +244,17 @@ async fn a_search_while_the_memory_rail_is_uncertain_says_the_answer_may_be_behi
         .await
         .expect("a database of its own");
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let world = jojobot_adapters::testing::TestStore::over_begun_log(
+        &pool,
+        Arc::new(DoltMemory::open(pool.clone()).journaled()),
+    )
+    .await;
     let indexed = Arc::new(
-        IndexedMemory::new(Arc::new(DoltMemory::open(pool.clone()).journaled()))
+        IndexedMemory::over_reads(world.reads.clone(), world.writer())
             .expect("the search index opens"),
     );
-    jojobot_adapters::testing::open_seam(&indexed.writer(), &pool).await;
-    indexed.state().rebuild().await.expect("the fold loads");
     indexed.rebuild().await.expect("the boot scan reads");
-    let writer = indexed.writer();
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        writer.write_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.serial());
+    let writes = world.writes.clone();
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 
     // A role under a bot, and a thing folded into another: the two the fold used to
@@ -324,7 +315,7 @@ async fn a_search_while_the_memory_rail_is_uncertain_says_the_answer_may_be_behi
         "the answer is whole while the rail is sure"
     );
 
-    indexed.state().writer().mark_uncertain("memory");
+    indexed.writer().mark_uncertain("memory");
     let found = retrieval
         .search(&SearchQuery::text("lasagna"))
         .await

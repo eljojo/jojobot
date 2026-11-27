@@ -1666,21 +1666,16 @@ async fn an_alias_survives_a_rename_and_a_search_still_finds_it_by_nickname() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
 
-    // The index shares the fold's writer, which holds the State it reads, as the
-    // server wires it.
-    let folded = Arc::new(
-        jojobot_adapters::testing::TestStore::open(&pool)
-            .await
-            .into_folded(),
-    );
+    let world = jojobot_adapters::testing::TestStore::open(&pool).await;
     let indexed = Arc::new(
-        IndexedMemory::with_writer(folded.clone(), folded.writer())
+        IndexedMemory::over_reads(world.reads.clone(), world.writer())
             .expect("the search index opens"),
     );
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 
     let was = EntityId::person("person:contract-alias-rename-was");
-    indexed
+    world
+        .writes
         .add_entity(NewEntity {
             aliases: vec!["Nicky".into()],
             ..NewEntity::new(was.clone(), "Alias Rename Was", "contract-fixture")
@@ -1702,7 +1697,8 @@ async fn an_alias_survives_a_rename_and_a_search_still_finds_it_by_nickname() {
     );
 
     let now = EntityId("work:alias-rename-now".into());
-    indexed
+    world
+        .writes
         .rename_entity(
             &was,
             &now,
@@ -1716,7 +1712,11 @@ async fn an_alias_survives_a_rename_and_a_search_still_finds_it_by_nickname() {
         .written()
         .expect("nothing collides with it");
 
-    let entities = indexed.list_entities(None).await.expect("list_entities ok");
+    let entities = world
+        .reads
+        .list_entities(None)
+        .await
+        .expect("list_entities ok");
     let renamed = entities
         .iter()
         .find(|e| e.id == now)

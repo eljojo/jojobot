@@ -24,10 +24,12 @@ pub struct LogMemory {
 impl LogMemory {
     /// The port over the writes and the reads of `harness`.
     pub fn of(harness: &LogHarness) -> LogMemory {
-        LogMemory {
-            writes: harness.writes.clone(),
-            reads: harness.reads.clone(),
-        }
+        Self::over(harness.writes.clone(), harness.reads.clone())
+    }
+
+    /// The contract bridge over the concrete handles of a real store.
+    pub fn over(writes: Writes, reads: Reads) -> LogMemory {
+        LogMemory { writes, reads }
     }
 }
 

@@ -65,7 +65,11 @@ pub(super) async fn assert_links(
     // **The index reads the claims State**, which holds no legacy row: a store of
     // legacy rows is asked of the store alone.
     if search {
-        let indexed = Arc::new(IndexedMemory::new(memory.clone()).unwrap());
+        let reads = jojobot_domain::log::claims::Reads::new(
+            memory.claims_lender().expect("the imported State is held"),
+            Arc::new(|| Ok(())),
+        );
+        let indexed = Arc::new(IndexedMemory::over_reads(reads, Default::default()).unwrap());
         indexed.rebuild().await.unwrap();
         let search = Retrieval::new(indexed.index(), vec![indexed]);
         for claim in &linked {

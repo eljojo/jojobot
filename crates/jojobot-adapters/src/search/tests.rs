@@ -24,8 +24,7 @@ use super::*;
 /// and a caller never touches.
 #[tokio::test]
 async fn a_things_own_word_is_found_stored_and_supplied() {
-    let stored =
-        Arc::new(IndexedMemory::new(Arc::new(InMemoryMemory::booted())).expect("index opens"));
+    let (_stored, port, stored_search) = an_index_over_the_log().await;
 
     let id = EntityId(contract::SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into());
     let supplied = jojobot_domain::memory::owned::Provisions::new(vec![
@@ -47,13 +46,12 @@ async fn a_things_own_word_is_found_stored_and_supplied() {
             BTreeMap::new(),
         ),
     ]);
-    let inner = Arc::new(InMemoryMemory::booted().knowing(supplied));
-    let supplied_store = Arc::new(IndexedMemory::new(inner).expect("index opens"));
-    supplied_store.rebuild().await.expect("the boot scan reads");
+    let supplied_world = crate::testing::log_harness::LogHarness::boot(&supplied, &[]).await;
+    let supplied_store = Arc::new(supplied_world.indexed().await);
 
     contract::a_things_own_word_is_found_stored_and_supplied(
-        &*stored.state(),
-        &Retrieval::new(stored.index(), vec![stored.clone()]),
+        &port,
+        &stored_search,
         &Retrieval::new(supplied_store.index(), vec![supplied_store.clone()]),
     )
     .await;
@@ -64,13 +62,8 @@ async fn a_things_own_word_is_found_stored_and_supplied() {
 /// contract runs the same case over the fake and over the real store.
 #[tokio::test]
 async fn a_search_holding_a_key_and_a_value_finds_exactly_the_things_that_hold_them() {
-    let store =
-        Arc::new(IndexedMemory::new(Arc::new(InMemoryMemory::booted())).expect("index opens"));
-    contract::search_finds_the_things_holding_a_key_and_a_value(
-        &*store.state(),
-        &Retrieval::new(store.index(), vec![store.clone()]),
-    )
-    .await;
+    let (_world, port, retrieval) = an_index_over_the_log().await;
+    contract::search_finds_the_things_holding_a_key_and_a_value(&port, &retrieval).await;
 }
 
 /// **A fold re-reads the things holding a field that named the folded thing**, on
@@ -79,13 +72,9 @@ async fn a_search_holding_a_key_and_a_value_finds_exactly_the_things_that_hold_t
 /// store.
 #[tokio::test]
 async fn a_fold_makes_the_holders_of_the_folded_thing_findable_by_the_survivor() {
-    let store =
-        Arc::new(IndexedMemory::new(Arc::new(InMemoryMemory::booted())).expect("index opens"));
-    contract::a_holder_of_the_folded_thing_is_found_by_the_survivor_after_a_fold(
-        &*store.state(),
-        &Retrieval::new(store.index(), vec![store.clone()]),
-    )
-    .await;
+    let (_world, port, retrieval) = an_index_over_the_log().await;
+    contract::a_holder_of_the_folded_thing_is_found_by_the_survivor_after_a_fold(&port, &retrieval)
+        .await;
 }
 
 /// **The shared searchable cases over a log world**: the three contract-shaped cases above, with

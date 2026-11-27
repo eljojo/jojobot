@@ -7,7 +7,6 @@
 use std::sync::Arc;
 
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::testing::{free_port, migrated_database};
 use jojobot_domain::memory::testing::contract;
@@ -26,15 +25,18 @@ async fn a_claim_of_the_folded_thing_is_found_under_the_survivor_in_the_real_sto
     let pool = migrated_database(&store, "searchaftermerge")
         .await
         .expect("a database of its own");
-    jojobot_adapters::testing::TestStore::open(&pool).await;
+    let world = jojobot_adapters::testing::TestStore::open(&pool).await;
     let indexed = Arc::new(
-        IndexedMemory::new(Arc::new(DoltMemory::open(pool.clone()).journaled()))
+        IndexedMemory::over_reads(world.reads.clone(), world.writer())
             .expect("the search index opens"),
     );
-    jojobot_adapters::testing::open_seam(&indexed.writer(), &pool).await;
     indexed.rebuild().await.expect("the boot scan reads");
+    let port = jojobot_adapters::testing::log_memory::LogMemory::over(
+        world.writes.clone(),
+        world.reads.clone(),
+    );
     contract::a_claim_of_the_folded_thing_is_found_under_the_survivor_after_a_fold(
-        &*indexed.state(),
+        &port,
         &Retrieval::new(indexed.index(), vec![indexed.clone()]),
     )
     .await;
