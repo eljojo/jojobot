@@ -1117,6 +1117,73 @@ mod tests {
         assert_eq!(wrapped["trust"]["vouchers_voided"], 1, "{wrapped}");
     }
 
+    /// **A wrap that cannot revoke stops, and says which step failed.** The listing, a read
+    /// and a write each fail in turn. The wrap is refused, the run stays active, nothing it
+    /// held is claimed to have ended, and once the State answers again the same wrap goes
+    /// through.
+    /// Judge PORT: a_wrap_that_cannot_revoke_stops_and_says_which_step_failed.
+    /// Sabotage: `void_vouchers_held_by` takes a failed listing as an empty list, a failed read
+    /// as a voucher held by no one, or a failed write as one that landed.
+    #[tokio::test]
+    async fn a_wrap_that_cannot_revoke_stops_and_says_which_step_failed() {
+        for step in ["list", "read", "write"] {
+            let world = crate::harness::Served::bare();
+            let jojobot = instance_over(world.clone()).await;
+            let sid = booted_sid(&jojobot).await;
+            let held = Voucher {
+                right: "boot-as".into(),
+                target: "bot:gamma".into(),
+                holder: run_name(&jojobot, &sid),
+                issuer: "person:milhouse".into(),
+                parent: None,
+                state: VoucherState::Held,
+            };
+            let id = jojobot.issue_voucher(&held, day()).await.expect("issued");
+            let blind = match step {
+                "list" => jojobot
+                    .clone()
+                    .with_reads(jojobot.reads.clone().with_read_fault(|read| match read {
+                        "list_entities" => Err(MemoryError::Store("the listing fails".into())),
+                        _ => Ok(()),
+                    })),
+                "read" => {
+                    let unreadable = id.clone();
+                    jojobot
+                        .clone()
+                        .with_reads(jojobot.reads.clone().with_subject_fault(
+                            move |read, subject| match (read, subject == unreadable.as_str()) {
+                                ("recall", true) => {
+                                    Err(MemoryError::Store("the read fails".into()))
+                                }
+                                _ => Ok(()),
+                            },
+                        ))
+                }
+                _ => jojobot
+                    .clone()
+                    .with_writes(world.over(FailsFromCommit::wrapping(1)).writes),
+            };
+            let refused = wrap(&blind, &sid).await;
+            assert_eq!(refused["status"], "blocked", "{step}: {refused}");
+            assert_eq!(refused["revocation"]["failed"], step, "{step}: {refused}");
+            let state = jojobot.reads.fields(&id).await.expect("fields")["state"].clone();
+            assert_eq!(state, "held", "{step}: the voucher cannot have ended");
+            let runs = jojobot
+                .sessions
+                .all_sessions()
+                .await
+                .expect("the runs read");
+            assert!(
+                runs.iter().all(|run| run.state == SessionState::Active),
+                "{step}: a refused wrap closed the run: {runs:?}"
+            );
+            let wrapped = wrap(&jojobot, &sid).await;
+            assert_eq!(wrapped["trust"]["vouchers_voided"], 1, "{step}: {wrapped}");
+            let state = jojobot.reads.fields(&id).await.expect("fields")["state"].clone();
+            assert_eq!(state, "void", "{step}");
+        }
+    }
+
     async fn booted_sid(jojobot: &Jojobot) -> String {
         let booted = json_of(
             &jojobot
