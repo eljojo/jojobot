@@ -537,17 +537,25 @@ fn p1_domain_role_pointer_value_table() {
 
 #[tokio::test]
 async fn p1_shared_store_claim_pointer() {
-    jojobot_domain::memory::testing::contract::p1_claim_replaces_or_clears_its_agent(
-        &jojobot_domain::memory::testing::InMemoryMemory::booted(),
-    )
+    let world = served(&Default::default());
+    let store = jojobot_adapters::testing::log_memory::LogMemory::of(&world);
+    // Role keys are engine writes, under the same job as write_role_keys.
+    Box::pin(jojobot_domain::log::claims::job::within(
+        crate::memory::capture_job::engine_capture_job(&jojobot_domain::clock::Clock::Real),
+        jojobot_domain::memory::testing::contract::p1_claim_replaces_or_clears_its_agent(&store),
+    ))
     .await;
 }
 
 #[tokio::test]
 async fn p1_shared_store_release_pointer() {
-    jojobot_domain::memory::testing::contract::p1_release_clears_its_agent(
-        &jojobot_domain::memory::testing::InMemoryMemory::booted(),
-    )
+    let world = served(&Default::default());
+    let store = jojobot_adapters::testing::log_memory::LogMemory::of(&world);
+    // Role keys are engine writes, under the same job as write_role_keys.
+    Box::pin(jojobot_domain::log::claims::job::within(
+        crate::memory::capture_job::engine_capture_job(&jojobot_domain::clock::Clock::Real),
+        jojobot_domain::memory::testing::contract::p1_release_clears_its_agent(&store),
+    ))
     .await;
 }
 
