@@ -35,7 +35,8 @@ async fn a_death_inside_one_migration(version: &str, how: Interruption) {
     );
     let fixture = fixture_dir();
     let label = format!("interrupted-{version}-{how:?}");
-    let restored = restore_a_fixture(&fixture, &label).await;
+    // Keep the import so boot preparation leaves the interrupted schema to the binary.
+    let restored = restore_a_fixture_keeping_the_log(&fixture, &label).await;
     let mut store = open_the_store(&restored.state_dir, restored.store_port).await;
     leave_interrupted(store.pool(), version, how)
         .await

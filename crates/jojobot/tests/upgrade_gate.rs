@@ -550,8 +550,8 @@ async fn restore_a_fixture_recorded_earlier(
 }
 
 /// **A fixture directory restored with its log and snapshot as the last deployed
-/// build left them**: the store the next release really boots over. Only the case
-/// that measures that boot uses it.
+/// build left them**: the store the next release really boots over. Interrupted
+/// starts also keep them so boot preparation cannot recover their migrations.
 async fn restore_a_fixture_keeping_the_log(fixture_dir: &str, label: &str) -> Restored {
     restore_a_fixture_as(fixture_dir, label, 0, true).await
 }
