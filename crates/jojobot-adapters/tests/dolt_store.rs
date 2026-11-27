@@ -4394,6 +4394,27 @@ async fn the_backfill_is_what_makes_a_claim_older_than_the_substrate_readable() 
         "the renames did not replay, so the store is left on the old names: {applied:?}",
     );
 
+    // **The backfill's own output, read out of the table it fills**: the claim's one
+    // write carries every column the claim row held, and a fill that dropped one would
+    // pass any read that does not go through that table.
+    let write: (String, Option<String>, String, Option<String>) = sqlx::query_as(
+        "SELECT content, details, provenance, CAST(stale_after AS CHAR) FROM fact_write \
+         WHERE entity = ? AND fact_id = ? AND ordinal = 1",
+    )
+    .bind(&badge)
+    .bind(claim.id.as_str())
+    .fetch_one(&pool)
+    .await
+    .expect("the backfill wrote the claim's first write");
+    assert_eq!(write.0, "was at the fair");
+    assert_eq!(
+        write.1.as_deref(),
+        Some("and stayed for the whole afternoon"),
+        "the backfill dropped the details of the claim"
+    );
+    assert_eq!(write.2, "testimony");
+    assert_eq!(write.3.as_deref(), Some("2027-01-01"));
+
     // **The claim is read through the log the import builds from the restored rows.**
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let served = jojobot_adapters::testing::TestStore::over_begun_log(
