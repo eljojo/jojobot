@@ -1,20 +1,17 @@
 //! Rewrites after job captures and merges over the log.
 use crate::testing::log_harness::LogHarness;
-use crate::testing::log_memory::LogMemory;
 use crate::writer::Writer;
 use jiff::civil::date;
-use jojobot_domain::memory::{EntityId, FactAddress, FactId, Memory, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, FactAddress, FactId, NewEntity, NewFact};
 use std::sync::Arc;
 
 struct World {
     harness: Arc<LogHarness>,
-    memory: Arc<LogMemory>,
     writer: Writer,
 }
 async fn world(_name: &str) -> World {
     let harness = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
     World {
-        memory: Arc::new(LogMemory::of(&harness)),
         writer: harness.writer(),
         harness,
     }
@@ -46,7 +43,7 @@ async fn a_job_capture_after_a_merge_keeps_the_rows_and_replay_in_agreement() {
     }
     world.capture(fact("person:homer", "b1"), true).await;
     let merge = |from: &str, to: &str| {
-        let (memory, from, to) = (world.memory.clone(), id(from), id(to));
+        let (memory, from, to) = (world.harness.writes.clone(), id(from), id(to));
         world.writer.run(async move {
             memory
                 .merge(
@@ -111,7 +108,7 @@ async fn a_job_capture_after_a_merge_keeps_the_rows_and_replay_in_agreement() {
     };
     let before = values(
         world
-            .memory
+            .harness.reads
             .history(&id("person:homer"), "k")
             .await
             .unwrap(),
@@ -129,7 +126,7 @@ async fn a_job_capture_after_a_merge_keeps_the_rows_and_replay_in_agreement() {
     merge("person:homer", "person:marge").await;
     let rows = values(
         world
-            .memory
+            .harness.reads
             .history(&id("person:marge"), "k")
             .await
             .unwrap(),
@@ -167,7 +164,7 @@ async fn claim_events(
 
 impl World {
     async fn add(&self, handle: &str, name: &str) {
-        self.memory
+        self.harness.writes
             .add_entity(NewEntity::new(id(handle), name, "fixture"))
             .await
             .expect("add")
@@ -175,7 +172,7 @@ impl World {
             .expect("not blocked");
     }
     async fn capture(&self, fact: NewFact, through_the_job: bool) -> jojobot_domain::memory::Fact {
-        let memory = self.memory.clone();
+        let memory = self.harness.writes.clone();
         let work = self.writer.run(async move { memory.capture(fact).await });
         let captured = if through_the_job {
             let job =
@@ -209,7 +206,7 @@ async fn a_rewrite_unstars_a_claim_the_job_route_starred() {
         }
     };
     assert_eq!(seats(&world).await, Some(3));
-    let (memory, first) = (world.memory.clone(), addresses[0].clone());
+    let (memory, first) = (world.harness.writes.clone(), addresses[0].clone());
     world
         .writer
         .run(async move {
@@ -261,7 +258,7 @@ async fn a_rewrite_after_a_merge_revises_the_moved_claim_and_not_the_survivors()
         )
         .await;
     assert_eq!((folded.id.as_str(), own.id.as_str()), ("f1", "f1"));
-    let (memory, from, to) = (world.memory.clone(), id("person:bart"), id("person:homer"));
+    let (memory, from, to) = (world.harness.writes.clone(), id("person:bart"), id("person:homer"));
     world
         .writer
         .run(async move {
@@ -279,7 +276,7 @@ async fn a_rewrite_after_a_merge_revises_the_moved_claim_and_not_the_survivors()
         })
         .await;
     // Served now: the survivor's own claim is f1 and the moved one is f2.
-    let (memory, caller) = (world.memory.clone(), id("person:marge"));
+    let (memory, caller) = (world.harness.writes.clone(), id("person:marge"));
     world.add("person:marge", "Marge").await;
     let moved = FactAddress::new(id("person:homer"), FactId("f2".into()));
     world
@@ -301,7 +298,7 @@ async fn a_rewrite_after_a_merge_revises_the_moved_claim_and_not_the_survivors()
         })
         .await;
     let read = world
-        .memory
+        .harness.reads
         .recall(&id("person:homer"))
         .await
         .expect("the rows read");
