@@ -603,10 +603,11 @@ fn a_bound_object_is_archived_restored_edited_and_paged_by_its_app_alone() {
         );
     }
     let bound_after = |events: &[ClaimEvent]| {
-        events.iter().all(|event| match event {
-            ClaimEvent::ObjectRevised { body, .. } => body.bound_to == Some(app("alpha")),
-            _ => false,
-        })
+        matches!(
+            events,
+            [ClaimEvent::ObjectRevised { object: key, body }]
+                if key == &object("k-marge") && body.bound_to == Some(app("alpha"))
+        )
     };
     let archived_events = prepare_archive(
         &bound,
