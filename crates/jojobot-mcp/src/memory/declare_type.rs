@@ -940,6 +940,25 @@ mod tests {
         assert!(advice.contains("1 thing would change"), "{advice}");
     }
 
+    #[tokio::test]
+    async fn a_declaration_is_refused_when_the_declared_types_cannot_be_read() {
+        let (healthy, watching) =
+            crate::memory::testing::healthy_and_failing_read_of("declared_types");
+        let observed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = observed.clone();
+        let watching = watching.with_reads(healthy.reads.clone().with_read_fault(move |read| {
+            if read == "declared_types" {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                return Err(jojobot_domain::memory::MemoryError::Store(
+                    "the type roster cannot be read".into(),
+                ));
+            }
+            Ok(())
+        }));
+        a_failed_read_refuses_the_declaration(healthy, watching).await;
+        assert_eq!(observed.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
     /// The fault is a State that cannot answer, which fails the roster, the listing
     /// and the fields read together.
     #[tokio::test]
