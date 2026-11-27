@@ -957,12 +957,44 @@ async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_thought_writers_of_a_thing_of_an_archived_kind_still_read() {
-    let mut world = a_world_with_an_archived_kind("entity-events-writers-archived-kind").await;
+    let mut world = a_world_before_kind_retirement("entity-events-writers-archived-kind").await;
+    let writes = world.writes().await;
+    world
+        .job(async move {
+            writes
+                .add_entity(NewEntity::new(id("bot:sigma"), "Sigma", "fixture"))
+                .await
+                .expect("the writing bot is added")
+                .written()
+                .expect("not blocked");
+            let mut thought = jojobot_domain::memory::NewFact::about(
+                id("bot:sigma"),
+                "a thought on the former kind",
+                date(2026, 9, 1),
+            );
+            thought.edge = Some(jojobot_domain::memory::Edge::new(
+                jojobot_domain::memory::EdgeShape::Connection,
+                id(ARCHIVED_THING),
+            ));
+            writes
+                .capture(thought)
+                .await
+                .expect("the bot writes its thought")
+                .written()
+                .expect("not blocked");
+        })
+        .await;
+    retire_the_fixture_kind(&world).await;
     let memory = the_fold_over(&world).await.reads();
     let read = world
         .job(async move { memory.thought_writers(&id(ARCHIVED_THING)).await })
-        .await;
-    reads_ok("thought_writers", read);
+        .await
+        .expect("the archived-kind target's writers read");
+    assert_eq!(
+        read,
+        [id("bot:sigma")],
+        "the archived-kind target keeps the bot that wrote into it"
+    );
     world.writer.drain().await;
     world.server.stop().await;
 }
