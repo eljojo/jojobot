@@ -598,7 +598,7 @@ fn refuse_forged(text: &[&str], known: &[Entity]) -> Result<(), super::MemoryErr
 pub fn refusal_for_text(text: &[&str], known: &Roster) -> Option<super::MemoryError> {
     refuse_forged(text, known)
         .err()
-        .or_else(|| Mentioning::screen_or_unknown(text, known))
+        .or_else(|| screen_or_unknown(text, known))
 }
 
 /// How a claim's content and its details are joined when the question is what
@@ -706,7 +706,7 @@ pub fn refusal_for_words(
     refuse_forged(&parts, known).err().or_else(|| {
         let texts = words_text(content, details);
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-        Mentioning::screen_or_unknown(&texts, known)
+        screen_or_unknown(&texts, known)
     })
 }
 
@@ -1101,7 +1101,7 @@ impl Mentioning {
                 let known = self.known_for(&said).await?;
                 refuse_forged(&said, &known)?;
                 if let Some(blocked) =
-                    Self::screen_words(&claim.content, claim.details.as_deref(), &known)
+                    screen_words(&claim.content, claim.details.as_deref(), &known)
                 {
                     return Ok(blocked);
                 }
@@ -1206,80 +1206,78 @@ impl Mentioning {
     ) {
         render_scan_for_reader(&known.kinds, doc, known, declared);
     }
+}
 
-    /// **A write may not name something that is not there.**
-    ///
-    /// The same rule an edge's object faces and a record's refs face: every
-    /// entity a claim names must already exist, so a mention is screened rather
-    /// than stored as a spelling nobody can follow. A caller that meant the
-    /// words rather than the link changes the words; a caller that meant the
-    /// link creates the thing, which is two deliberate steps exactly as it is
-    /// everywhere else here.
-    ///
-    /// **Says nothing about a mention this process cannot resolve at all** —
-    /// an unloaded set makes `named` see no mentions rather than an absent
-    /// one, so this never finds anything to block over it. That refusal
-    /// belongs to [`resolved`], which every caller of this also calls on the
-    /// same text right after: one property, checked once, rather than a copy
-    /// here that would only ever agree with it.
-    fn screen<T>(text: &[&str], known: &Roster) -> Option<super::Guarded<T>> {
-        Self::first_unresolved(text, known).map(|(attempted, candidates)| super::Guarded::Blocked {
-            attempted,
-            candidates,
-        })
-    }
+/// **A write may not name something that is not there.**
+///
+/// The same rule an edge's object faces and a record's refs face: every
+/// entity a claim names must already exist, so a mention is screened rather
+/// than stored as a spelling nobody can follow. A caller that meant the
+/// words rather than the link changes the words; a caller that meant the
+/// link creates the thing, which is two deliberate steps exactly as it is
+/// everywhere else here.
+///
+/// **Says nothing about a mention this process cannot resolve at all** —
+/// an unloaded set makes `named` see no mentions rather than an absent
+/// one, so this never finds anything to block over it. That refusal
+/// belongs to [`resolved`], which every caller of this also calls on the
+/// same text right after: one property, checked once, rather than a copy
+/// here that would only ever agree with it.
+fn screen<T>(text: &[&str], known: &Roster) -> Option<super::Guarded<T>> {
+    first_unresolved(text, known).map(|(attempted, candidates)| super::Guarded::Blocked {
+        attempted,
+        candidates,
+    })
+}
 
-    /// **[`Self::screen`] for a claim's words**, over content and details as one
-    /// text, so a handle inside a fence that opens on the content line is code.
-    fn screen_words<T>(
-        content: &str,
-        details: Option<&str>,
-        known: &Roster,
-    ) -> Option<super::Guarded<T>> {
-        let texts = words_text(content, details);
-        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-        Self::screen(&texts, known)
-    }
+/// **[`screen`] for a claim's words**, over content and details as one
+/// text, so a handle inside a fence that opens on the content line is code.
+fn screen_words<T>(
+    content: &str,
+    details: Option<&str>,
+    known: &Roster,
+) -> Option<super::Guarded<T>> {
+    let texts = words_text(content, details);
+    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+    screen(&texts, known)
+}
 
-    /// **The same rule, answered as an error.**
-    ///
-    /// `retract` and `merge` return `Retraction`/`Merge` directly — neither
-    /// carries a `Guarded` shape to answer blocked in. A mention naming
-    /// nothing is the same near-miss the write guard already raises for
-    /// any OTHER absent handle on these two verbs (an unknown address, an
-    /// unknown duplicate or survivor): [`super::MemoryError::UnknownEntity`],
-    /// which the surface already renders as blocked-with-candidates.
-    fn screen_or_unknown(text: &[&str], known: &Roster) -> Option<super::MemoryError> {
-        Self::first_unresolved(text, known).map(|(attempted, nearest)| {
-            super::MemoryError::UnknownEntity {
-                attempted: attempted.to_string(),
-                nearest,
+/// **The same rule, answered as an error.**
+///
+/// `retract` and `merge` return `Retraction`/`Merge` directly — neither
+/// carries a `Guarded` shape to answer blocked in. A mention naming
+/// nothing is the same near-miss the write guard already raises for
+/// any OTHER absent handle on these two verbs (an unknown address, an
+/// unknown duplicate or survivor): [`super::MemoryError::UnknownEntity`],
+/// which the surface already renders as blocked-with-candidates.
+fn screen_or_unknown(text: &[&str], known: &Roster) -> Option<super::MemoryError> {
+    first_unresolved(text, known).map(|(attempted, nearest)| super::MemoryError::UnknownEntity {
+        attempted: attempted.to_string(),
+        nearest,
+    })
+}
+
+/// **The mention screen's shared core**: the first handle named in this
+/// text that nothing answers to, and what the guard found nearby.
+/// [`screen`] and [`screen_or_unknown`] each wrap this in
+/// the shape their own caller's return type can carry.
+fn first_unresolved(
+    text: &[&str],
+    known: &Roster,
+) -> Option<(EntityId, Vec<super::guard::EntityMatch>)> {
+    for part in text {
+        for at in outside_code(part) {
+            let Attempt::Mention(handle, _) = mention_at(&known.kinds, part, at, known) else {
+                continue;
+            };
+            if known.iter().any(|e| e.id == handle) {
+                continue;
             }
-        })
-    }
-
-    /// **The mention screen's shared core**: the first handle named in this
-    /// text that nothing answers to, and what the guard found nearby.
-    /// [`Self::screen`] and [`Self::screen_or_unknown`] each wrap this in
-    /// the shape their own caller's return type can carry.
-    fn first_unresolved(
-        text: &[&str],
-        known: &Roster,
-    ) -> Option<(EntityId, Vec<super::guard::EntityMatch>)> {
-        for part in text {
-            for at in outside_code(part) {
-                let Attempt::Mention(handle, _) = mention_at(&known.kinds, part, at, known) else {
-                    continue;
-                };
-                if known.iter().any(|e| e.id == handle) {
-                    continue;
-                }
-                let candidates = roster::screened(&handle, known, &known.offers);
-                return Some((handle, candidates));
-            }
+            let candidates = roster::screened(&handle, known, &known.offers);
+            return Some((handle, candidates));
         }
-        None
     }
+    None
 }
 
 impl Mentioning {
@@ -1306,8 +1304,7 @@ pub async fn prepare_fact<S: roster::NameSource + ?Sized>(
     ];
     let known = roster::roster_from(source, &said, super::Wanted::default()).await?;
     refuse_forged(&said, &known)?;
-    if let Some(blocked) = Mentioning::screen_words(&fact.content, fact.details.as_deref(), &known)
-    {
+    if let Some(blocked) = screen_words(&fact.content, fact.details.as_deref(), &known) {
         return Ok(blocked);
     }
     let mut fields = fact.fields.clone();
@@ -1351,7 +1348,7 @@ pub async fn prepared_reason<S: roster::NameSource + ?Sized>(
     let said = [reason.unwrap_or("")];
     let known = roster::roster_from(source, &said, super::Wanted::default()).await?;
     refuse_forged(&said, &known)?;
-    if screened && let Some(err) = Mentioning::screen_or_unknown(&said, &known) {
+    if screened && let Some(err) = screen_or_unknown(&said, &known) {
         return Err(err);
     }
     let stored = reason
@@ -1526,7 +1523,7 @@ pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
     .await?;
     refuse_forged(&screened, &known)?;
     if let Some((c, d)) = &words
-        && let Some(blocked) = Mentioning::screen_words(c, d.as_deref(), &known)
+        && let Some(blocked) = screen_words(c, d.as_deref(), &known)
     {
         return Ok(blocked);
     }
@@ -1719,8 +1716,7 @@ impl super::Memory for Mentioning {
             ],
             &known,
         )?;
-        if let Some(blocked) = Self::screen_words(&first.content, first.details.as_deref(), &known)
-        {
+        if let Some(blocked) = screen_words(&first.content, first.details.as_deref(), &known) {
             return Ok(blocked);
         }
         let mut fields = first.fields.clone();
@@ -1779,8 +1775,7 @@ impl super::Memory for Mentioning {
             ],
             &known,
         )?;
-        if let Some(blocked) = Self::screen_words(&claim.content, claim.details.as_deref(), &known)
-        {
+        if let Some(blocked) = screen_words(&claim.content, claim.details.as_deref(), &known) {
             return Ok(blocked);
         }
         let mut fields = claim.fields.clone();
@@ -2216,11 +2211,10 @@ impl super::Memory for Mentioning {
         ];
         let known = self.known_for(&said).await?;
         refuse_forged(&said, &known)?;
-        if let Some(err) = Self::screen_or_unknown(&[reason.unwrap_or("")], &known) {
+        if let Some(err) = screen_or_unknown(&[reason.unwrap_or("")], &known) {
             return Err(err);
         }
-        if let Some(blocked) = Self::screen_words(&claim.content, claim.details.as_deref(), &known)
-        {
+        if let Some(blocked) = screen_words(&claim.content, claim.details.as_deref(), &known) {
             return Ok(blocked);
         }
         let declared = self.declared().await?;
