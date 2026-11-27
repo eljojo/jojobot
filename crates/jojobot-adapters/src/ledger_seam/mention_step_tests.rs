@@ -364,8 +364,19 @@ async fn update_fact_through_the_writes_handle_applies_a_text_edit_over_the_serv
     )
     .await;
 
-    assert!(matches!(brought, Guarded::Written(_)), "{brought:?}");
+    let Guarded::Written(brought) = brought else {
+        panic!("the second edit is admitted: {brought:?}");
+    };
+    assert_eq!(
+        brought.content,
+        "Knows @person:homer, wed to @person:marge."
+    );
     let held = stored_claims(&seam, &homer);
+    assert_eq!(
+        held,
+        vec![format!("Knows {MARK}abc111, wed to {MARK}abc222.")],
+        "the second replacement is persisted, including both resolved mentions"
+    );
     assert!(
         !held[0].contains("@person:homer"),
         "the replacement's mention is stored as a mark: {held:?}"
