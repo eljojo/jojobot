@@ -92,10 +92,15 @@ async fn composing_prose_and_naming_echoed_defaults_need_no_store() {
     };
     let bot = EntityId("bot:gamma".into());
     let other = EntityId("bot:delta".into());
-    let store = fresh(&Provisions::new(vec![
-        Provision::prose(bot.clone(), CORE),
-        Provision::field(bot.clone(), "one_liner", "The disposable implementer."),
-    ]))
+    let seed = fresh(&Provisions::default()).await;
+    add(&seed, NewEntity::new(bot.clone(), "Gamma", "fixture")).await;
+    let store = resupply(
+        seed,
+        Provisions::new(vec![
+            Provision::prose(bot.clone(), CORE),
+            Provision::field(bot.clone(), "one_liner", "The disposable implementer."),
+        ]),
+    )
     .await;
     let listings = Arc::new(AtomicUsize::new(0));
     let counted = listings.clone();
