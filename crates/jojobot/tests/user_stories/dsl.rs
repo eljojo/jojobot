@@ -2588,7 +2588,7 @@ impl Session {
         address_of(&body)
     }
 
-    /// **Name Lisa the operator of the instance**: her page, and the record on the
+    /// **Name Lisa the operator of the instance**: the operator's page, and the record on the
     /// instance that says who the operator is.
     pub async fn names_lisa_the_operator(&self) {
         self.add("person:lisa", "Lisa").await;
