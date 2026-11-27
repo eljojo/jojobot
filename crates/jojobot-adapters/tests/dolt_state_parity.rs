@@ -194,11 +194,29 @@ impl Written {
         // This oracle folds the raw row reader's inputs. It never reads State,
         // decodes log events, or calls the importing transformation.
         let key = self.key(handle);
+        // **The things folded into this one, through however many merges**: a merge leaves the
+        // field writes of the thing it folded keyed under it, and they are the survivor's.
+        let mut members = std::collections::BTreeSet::from([key.clone()]);
+        while let Some(folded) = self
+            .rows
+            .entities
+            .iter()
+            .find(|row| {
+                !members.contains(&row.key)
+                    && row
+                        .merged_into
+                        .as_ref()
+                        .is_some_and(|into| members.contains(into))
+            })
+            .map(|row| row.key.clone())
+        {
+            members.insert(folded);
+        }
         let mut writes = self
             .rows
             .field_writes
             .iter()
-            .filter(|row| row.entity == key)
+            .filter(|row| members.contains(&row.entity))
             .collect::<Vec<_>>();
         writes.sort_by_key(|row| row.ordinal);
         let mut reaching = Vec::new();
@@ -235,7 +253,22 @@ impl Written {
                     *value = value.replace(&format!("@#{key}"), handle.as_str());
                 }
             }
-            let local = FactId(row.fact_local.clone());
+            // **A claim a merge moved is known by the id the merge gave it under the survivor**,
+            // which the merge's own rows say; the claim row itself is found by the id it had.
+            let local = FactId(
+                self.rows
+                    .merges
+                    .iter()
+                    .filter(|merge| merge.folded == row.fact_home)
+                    .find_map(|merge| {
+                        merge
+                            .claims
+                            .iter()
+                            .find(|(was, _)| *was == row.fact_local)
+                            .map(|(_, now)| now.clone())
+                    })
+                    .unwrap_or_else(|| row.fact_local.clone()),
+            );
             if value.is_some() {
                 held.insert((local.clone(), row.key.0.clone()), row.class);
             } else {
@@ -283,7 +316,7 @@ impl Written {
                 .push(FieldWrite {
                     written_at: row.written_at,
                     value,
-                    fact: FactAddress::new(self.handles[&fact.home.0].clone(), local),
+                    fact: FactAddress::new(self.handles[&key.0].clone(), local),
                     recorded_at: fact.head.recorded_at,
                     status: fact.head.status,
                     provenance: fact.head.provenance,
