@@ -1236,4 +1236,136 @@ mod tests {
             );
         }
     }
+    struct ResemblerBeforeOverride {
+        inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+        harness: Arc<jojobot_adapters::testing::log_harness::LogHarness>,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl jojobot_domain::log::claims::ClaimsLender for ResemblerBeforeOverride {
+        fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+            self.inner.lend(read)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl jojobot_domain::log::claims::WritePort for ResemblerBeforeOverride {
+        async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+            if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
+                use jojobot_domain::log::claims::import::live;
+                use jojobot_domain::log::claims::{ClaimEvent, KindId, ObjectBody};
+                let object = jojobot_domain::log::ObjectId("resembler".into());
+                let at = jiff::Timestamp::now();
+                self.harness
+                    .submit_events(vec![
+                        live(
+                            ClaimEvent::ObjectCreated {
+                                object: object.clone(),
+                                body: ObjectBody {
+                                    kind: KindId("topic".into()),
+                                    parent: None,
+                                    name: "Defrag".into(),
+                                    source: "test".into(),
+                                    aliases: vec![],
+                                    boot: Some("on-demand".into()),
+                                    metadata: Default::default(),
+                                    archived: false,
+                                    bound_to: None,
+                                },
+                            },
+                            at,
+                            None,
+                        ),
+                        live(
+                            ClaimEvent::AddressBound {
+                                object,
+                                address: "topic:rules-shelbyville".into(),
+                            },
+                            at,
+                            None,
+                        ),
+                    ])
+                    .await;
+            }
+            self.inner.settle().await
+        }
+
+        fn needs_the_writer(&self) -> bool {
+            self.inner.needs_the_writer()
+        }
+
+        async fn submit(
+            &self,
+            receipt: Option<(jojobot_domain::request::Reservation, String)>,
+            ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+            claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+            at: jiff::Timestamp,
+        ) -> Result<(), jojobot_domain::memory::MemoryError> {
+            self.inner.submit(receipt, ledger, claims, at).await
+        }
+
+        fn app_attempt(
+            &self,
+            key: &jojobot_domain::request::events::AppKey,
+        ) -> Result<
+            Option<(String, jojobot_domain::app::AppReceipt)>,
+            jojobot_domain::memory::MemoryError,
+        > {
+            self.inner.app_attempt(key)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_resembler_that_lands_after_the_screens_refusal_is_named_and_no_bot_is_made() {
+        let harness = Arc::new(crate::harness::served(&Default::default()));
+        let neighbour = EntityId("topic:rules-springfield".into());
+        harness
+            .writes
+            .add_entity(NewEntity::new(neighbour, "Defrag", "test"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        assert!(matches!(
+            harness
+                .writes
+                .add_entity(NewEntity::new(
+                    EntityId(DEFRAG_BOT.into()),
+                    "Defrag",
+                    "jojobot"
+                ))
+                .await
+                .unwrap(),
+            Guarded::Blocked { .. }
+        ));
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let writes = Writes::over_log(
+            Arc::new(ResemblerBeforeOverride {
+                inner: harness.port(),
+                harness: harness.clone(),
+                calls: calls.clone(),
+            }),
+            Clock::default(),
+        );
+        let boxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
+        let seeded =
+            ensure_shipped_identities(&writes, &harness.reads, &boxes, &Clock::default()).await;
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+        let Some((_, Seeded::Unreachable(why))) =
+            seeded.iter().find(|(handle, _)| *handle == DEFRAG_BOT)
+        else {
+            panic!("the changed screen must refuse the override: {seeded:?}");
+        };
+        assert!(why.contains("topic:rules-springfield"), "{why}");
+        assert!(why.contains("topic:rules-shelbyville"), "{why}");
+        let bots = harness
+            .reads
+            .list_entities(Some(EntityKind::BOT))
+            .await
+            .unwrap();
+        assert!(
+            !bots.iter().any(|bot| bot.id.as_str() == DEFRAG_BOT),
+            "{bots:?}"
+        );
+    }
 }
