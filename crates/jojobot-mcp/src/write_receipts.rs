@@ -666,4 +666,71 @@ mod tests {
             "no count of reads lands the write and leaves only the setting unread"
         );
     }
+    /// **A lean receipt replays over a State that cannot read the setting, and a readable State
+    /// replays its receipt whole.** A write sent under a request id and sent again answers the
+    /// first receipt: over a readable State the lean receipt is the same both times; over a
+    /// State that cannot read the setting both answers are normal receipts that name the setting
+    /// as not read, and the second says it is a repeat. Each request id writes once.
+    /// Judge PORT: lean_receipts_replay_a_faulted_setting_with_a_readable_control.
+    /// Sabotage: serve the replay of a request id as a new write, or drop the repeat mark.
+    #[tokio::test]
+    async fn lean_receipts_replay_an_unreadable_setting_with_a_readable_control() {
+        let world = crate::harness::Served::plain();
+        let healthy = crate::harness::handler_on(&world).with_requests(world.requests());
+        ensure(&healthy, "person:alpha").await;
+        capture_ok(
+            &healthy,
+            crate::memory::capture::CaptureArgs {
+                sets: Some([("setting_token_saving".into(), "on".into())].into()),
+                ..capture_args("bot:otto", "Use lean receipts")
+            },
+        )
+        .await;
+        let blind = healthy
+            .clone()
+            .with_reads(world.reads.clone().with_read_fault(|read| match read {
+                "image_field" => Err(jojobot_domain::memory::MemoryError::Store(
+                    "the setting cannot be read".into(),
+                )),
+                _ => Ok(()),
+            }));
+        for (readable, handler) in [(true, &healthy), (false, &blind)] {
+            let args = json!({
+                "request_id":format!("setting-replay-{readable}"),
+                "subject":"person:alpha", "content":format!("Reads the map, readable={readable}")
+            });
+            let first = served(handler, "capture", args.clone()).await;
+            let replayed = served(handler, "capture", args).await;
+            assert_eq!(replayed["id"], "person:alpha", "{replayed}");
+            if readable {
+                assert_eq!(first, replayed, "a lean replay preserves its receipt");
+                assert!(
+                    replayed
+                        .as_object()
+                        .expect("a receipt")
+                        .keys()
+                        .all(|key| matches!(key.as_str(), "id" | "derived")),
+                    "{replayed}"
+                );
+            } else {
+                for receipt in [&first, &replayed] {
+                    assert_eq!(receipt["success"], true, "{receipt}");
+                    assert_eq!(receipt["token_saving"]["mode"], "normal", "{receipt}");
+                    assert_eq!(receipt["token_saving"]["setting_read"], false, "{receipt}");
+                }
+                assert_eq!(replayed["repeat"], true, "{replayed}");
+            }
+        }
+        let read = served(
+            &healthy,
+            "recall",
+            json!({"subject":"person:alpha", "facts":true}),
+        )
+        .await;
+        assert_eq!(
+            read["objects"][0]["facts"].as_array().map(Vec::len),
+            Some(2),
+            "each request id writes once: {read}"
+        );
+    }
 }
