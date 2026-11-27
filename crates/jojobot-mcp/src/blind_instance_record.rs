@@ -100,6 +100,8 @@ async fn the_boot_tells_no_operator_recorded_from_an_unreadable_record() {
 /// record, is a failed read and never an empty list.** An empty list says
 /// nothing was sent, so a sender would send the report again. Healthy, the same
 /// ask lists nothing and is not blocked.
+/// Judge PORT: list_sent_to_an_unopened_box_over_an_unreadable_instance_record_is_a_failed_read.
+/// Sabotage: classify the failed operator question as change or as an unknown addressee.
 #[tokio::test]
 async fn a_list_sent_to_the_operator_over_an_unreadable_record_is_a_failed_read() {
     let (healthy, blind) = blind_and_healthy();
