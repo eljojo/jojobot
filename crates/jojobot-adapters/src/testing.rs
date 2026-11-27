@@ -1502,3 +1502,5 @@ mod supplied_ports;
 mod kind_ports;
 #[cfg(test)]
 mod stored_describing_ports;
+#[cfg(test)]
+mod kind_schema_ports;
