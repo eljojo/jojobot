@@ -11,6 +11,90 @@
 
 use std::sync::Arc;
 
+async fn stale_link_rows(label: &str, renamed: bool, finished: bool) -> (sqlx::MySqlPool, TestStore, EntityId, EntityId, EntityId, EntityId) {
+    let pool = shared_database(label).await.expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let [alpha, beta, gamma, bystander, declared_holder, marked_holder, steady_holder] = [
+        "thing:contract-moved-first", "thing:contract-moved-second", "thing:contract-moved-third", "thing:contract-moved-fourth",
+        "person:homer", "person:marge", "person:lisa",
+    ].map(|id| EntityId(id.into()));
+    for (id, name) in [(&alpha, "Alpha"), (&beta, "Beta"), (&bystander, "Bystander"), (&declared_holder, "Homer"), (&marked_holder, "Marge"), (&steady_holder, "Lisa")] {
+        jojobot_adapters::testing::legacy::seed_entity_rows(&pool, NewEntity::new(id.clone(), name, "contract-fixture"))
+            .await.expect("the historical entity");
+    }
+    if !renamed {
+        jojobot_adapters::testing::legacy::seed_entity_rows(&pool, NewEntity::new(gamma.clone(), "Gamma", "contract-fixture"))
+            .await.expect("the historical survivor");
+    }
+    jojobot_adapters::testing::legacy::seed_kind_row(&pool, "contract-forwarded", jojobot_domain::memory::types::Origin::Declared,
+        &[Field::required("forwarded_points_at", ValueType::Reference)]).await.expect("the historical declaration");
+    sqlx::query("UPDATE entity_write SET written_at = '2026-09-01T00:00:00Z'").execute(&pool).await.expect("the creation moments");
+    let bare = DoltMemory::open(pool.clone()).on_clock(jojobot_domain::clock::Clock::stating(date(2026, 9, 2)));
+    for (holder, key, target) in [(&declared_holder, "forwarded_points_at", &beta), (&marked_holder, "forwarded_note_link", &beta), (&steady_holder, "forwarded_points_at", &bystander)] {
+        bare.seed_capture(memory::state(NewFact {
+            fields: [(key.to_string(), target.to_string())].into_iter().collect(),
+            ..NewFact::about(holder.clone(), "points at a thing", date(2026, 9, 1))
+        })).await.expect("the historical claim").written().expect("the claim lands");
+    }
+    bare.seed_merge(&beta, &alpha, None, date(2026, 9, 2), &EntityId("bot:sigma".into()), None).await.expect("the first historical fold");
+    if renamed {
+        let key = badge_of(&pool, alpha.as_str()).await;
+        sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) VALUES (?, 1, ?, '2026-09-03T00:00:00Z')")
+            .bind(alpha.as_str()).bind(&key).execute(&pool).await.expect("the historical former handle");
+        sqlx::query("UPDATE entity SET id = ? WHERE badge = ?").bind(gamma.as_str()).bind(&key).execute(&pool).await.expect("the historical rename");
+        sqlx::query("INSERT INTO entity_write (entity, ordinal, written_at, kind, name, source, crm, parent, boot, aliases, prose, badge) SELECT id, 1, '2026-09-03T00:00:00Z', kind, name, source, crm, parent, boot, '[]', prose, badge FROM entity WHERE badge = ?")
+            .bind(&key).execute(&pool).await.expect("the renamed snapshot");
+        sqlx::query("UPDATE entity SET merged_into = ? WHERE id = ?").bind(alpha.as_str()).bind(beta.as_str()).execute(&pool).await.expect("the stale forward");
+    } else {
+        bare.seed_merge(&alpha, &gamma, None, date(2026, 9, 3), &EntityId("bot:sigma".into()), None).await.expect("the second historical fold");
+    }
+    let beta_key = badge_of(&pool, beta.as_str()).await;
+    for (holder, key) in [(&declared_holder, "forwarded_points_at"), (&marked_holder, "forwarded_note_link")] {
+        let holder_key = badge_of(&pool, holder.as_str()).await;
+        sqlx::query("UPDATE field_write SET value = ? WHERE entity = ? AND `key` = ?")
+            .bind(format!("@#{beta_key}")).bind(&holder_key).bind(key).execute(&pool).await.expect("the stale historical value");
+        sqlx::query("DELETE FROM field_link WHERE entity = ? AND `key` = ?").bind(&holder_key).bind(key).execute(&pool).await.expect("the historical links");
+        sqlx::query("INSERT INTO field_link (entity, `key`, ordinal, target) VALUES (?, ?, 1, ?)")
+            .bind(&holder_key).bind(key).bind(&beta_key).execute(&pool).await.expect("the stale historical link");
+    }
+    if finished {
+        sqlx::query("INSERT INTO store_pass (name, finished_at) VALUES ('field links on forwarding rows', '2026-10-01')")
+            .execute(&pool).await.expect("the deployed build's mark");
+    }
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let memory = TestStore::over_begun_log(&pool, Arc::new(bare.journaled())).await;
+    (pool, memory, declared_holder, marked_holder, steady_holder, bystander)
+}
+
+#[tokio::test]
+async fn dolt_repoints_links_an_older_fold_left_on_a_forwarding_row() {
+    // Sabotage: retain the folded target while importing stale marked fields;
+    // both declared and undeclared survivor assertions must fail.
+    let (_pool, memory, declared_holder, marked_holder, steady_holder, bystander) = stale_link_rows("forwarded_links", false, false).await;
+    let gamma = EntityId("thing:contract-moved-third".into());
+    assert_eq!(memory.reads.fields(&declared_holder).await.expect("fields read").get("forwarded_points_at"), Some(&gamma.to_string()), "a declared reference is followed to the end of the chain");
+    assert_eq!(memory.reads.fields(&marked_holder).await.expect("fields read").get("forwarded_note_link"), Some(&gamma.to_string()), "so is a handle under a key nobody declared");
+    assert_eq!(memory.reads.fields(&steady_holder).await.expect("fields read").get("forwarded_points_at"), Some(&bystander.to_string()), "a link at some other thing did not move");
+}
+
+#[tokio::test]
+async fn dolt_repoints_links_an_older_fold_left_when_the_survivor_was_renamed() {
+    // Sabotage: skip former-handle resolution on an imported forwarding row;
+    // the public field must then miss the renamed survivor.
+    let (_pool, memory, _, holder, _, _) = stale_link_rows("forwarded_renamed", true, false).await;
+    let third = EntityId("thing:contract-moved-third".into());
+    assert_eq!(memory.reads.fields(&holder).await.expect("fields read").get("forwarded_note_link"), Some(&third.to_string()), "the link follows the survivor to the handle it wears now");
+}
+
+#[tokio::test]
+async fn dolt_repairs_a_link_the_deployed_pass_skipped_and_marked_finished() {
+    // Sabotage: trust the deployed finished marker instead of importing the
+    // actual stale link; the survivor assertion must fail.
+    let (_pool, memory, _, holder, _, _) = stale_link_rows("forwarded_finished", true, true).await;
+    let third = EntityId("thing:contract-moved-third".into());
+    assert_eq!(memory.reads.fields(&holder).await.expect("fields read").get("forwarded_note_link"), Some(&third.to_string()), "the link follows the survivor to the handle it wears now");
+}
+
 #[tokio::test]
 async fn an_update_fact_hit_answers_with_no_full_listing_and_a_miss_still_gets_candidates() {
     // Sabotage: return an empty candidate list for this verb's missing home;
