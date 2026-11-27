@@ -1708,3 +1708,17 @@ async fn assert_listing(store: &LogHarness, existing: EntityId) {
         "the existing thing appeared under a kind it does not answer to: {existing}",
     );
 }
+
+/// Judge PORT: a_claim_on_a_supplied_record_reads_back_against_the_fake, over the log.
+/// **A claim written on a supplied record reads back through every read that gates on the
+/// record**, as the shared contract case asks it, on a log world whose build supplies the view.
+/// Sabotage: decline every read of an object under a supply identity.
+#[tokio::test]
+async fn a_claim_on_a_supplied_record_reads_back_over_the_log() {
+    let supplied = Provisions::new(vec![shipped_record("loops")]);
+    let world = resupply(fresh(&supplied).await, supplied).await;
+    jojobot_domain::memory::testing::contract::a_claim_on_a_supplied_record_reads_back(
+        &crate::testing::log_memory::LogMemory::of(&world),
+    )
+    .await;
+}
