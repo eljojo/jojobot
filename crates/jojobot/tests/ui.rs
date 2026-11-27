@@ -6008,3 +6008,28 @@ async fn every_grid_track_on_a_page_has_a_minimum_of_zero() {
         "a long title is cut with an ellipsis"
     );
 }
+
+/// Judge report row 596: losing backing leaves the page drawn and marks the lost section.
+/// Sabotage: discard the backing error section in pages::node.
+#[tokio::test]
+async fn a_page_whose_backing_cannot_be_read_says_so_and_is_still_drawn() {
+    let board = memory_with_views().await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
+    board.fail_read("backing", "person:alpha", true);
+    let down = read(&client, addr, "/person:alpha/", &cookie).await;
+    assert!(down.status().is_success(), "{}", down.status());
+    let down = down.text().await.unwrap();
+    assert!(
+        down.contains("id=\"unreadable-where-the-fields-come-from\""),
+        "the lost part is marked: {down}"
+    );
+    board.fail_read("backing", "person:alpha", false);
+    let healthy = read(&client, addr, "/person:alpha/", &cookie).await;
+    assert!(healthy.status().is_success(), "{}", healthy.status());
+    let healthy = healthy.text().await.unwrap();
+    assert!(
+        !healthy.contains("id=\"unreadable-where-the-fields-come-from\""),
+        "a page whose backing reads carries no such section: {healthy}"
+    );
+    ct.cancel();
+}

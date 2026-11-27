@@ -444,6 +444,7 @@ impl Reads {
         entity: &EntityId,
     ) -> Result<std::collections::BTreeMap<String, memory::FieldBacking>, MemoryError> {
         self.named("backing")?;
+        self.named_of("backing", entity.as_str())?;
         self.leased(entity).await?;
         self.served(entity, |state, object, declared| {
             let mut backing = state.backing(object, declared);
@@ -545,6 +546,7 @@ impl Reads {
     /// not the thing's own handle.
     pub async fn scan_entity(&self, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
         self.named("scan_entity")?;
+        self.named_of("scan_entity", entity.as_str())?;
         self.leased(entity).await?;
         self.at(|state| {
             let Some(found) = state.resolved_entity(entity) else {

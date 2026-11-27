@@ -308,9 +308,15 @@ pub struct LogBoard {
     pub state_down: Arc<std::sync::atomic::AtomicBool>,
     /// Fail only the instance fields lookup while the rest of a page stays readable.
     pub instance_fields_down: Arc<std::sync::atomic::AtomicBool>,
+    /// Fail one named read of one subject while the other parts of a page remain readable.
+    pub failed_read: Arc<std::sync::Mutex<Option<(&'static str, &'static str)>>>,
 }
 
 impl LogBoard {
+    pub fn fail_read(&self, read: &'static str, subject: &'static str, failed: bool) {
+        *self.failed_read.lock().expect("the read fault lock") = failed.then_some((read, subject));
+    }
+
     /// **Damage the merge chain of a thing as a log can hold it**: a merge whose folded and
     /// surviving objects are one. No verb makes one, so a case that wants a thing the State
     /// cannot serve stands it up here, as an event the verbs would not write.
@@ -377,6 +383,7 @@ impl LogBoard {
     pub fn reads(&self) -> jojobot_domain::log::claims::Reads {
         let down = self.state_down.clone();
         let instance_down = self.instance_fields_down.clone();
+        let failed_read = self.failed_read.clone();
         self.stack
             .harness
             .follower
@@ -398,6 +405,14 @@ impl LogBoard {
                 {
                     Err(jojobot_domain::memory::MemoryError::Store(
                         "the instance cannot be read".into(),
+                    ))
+                } else if failed_read
+                    .lock()
+                    .expect("the read fault lock")
+                    .is_some_and(|(failed, handle)| failed == read && handle == subject)
+                {
+                    Err(jojobot_domain::memory::MemoryError::Store(
+                        "the record cannot be read".into(),
                     ))
                 } else {
                     Ok(())
@@ -449,6 +464,7 @@ pub async fn otto_without_mail_over_the_log_at(clock: jojobot_domain::clock::Clo
         sessions,
         state_down: Default::default(),
         instance_fields_down: Default::default(),
+        failed_read: Default::default(),
     }
 }
 
