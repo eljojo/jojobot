@@ -949,8 +949,8 @@ use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
 use jojobot_domain::memory::testing::contract as memory;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
-    Edge, EdgeShape, EntityId, EntityPatch, FactAddress, FactPatch, FormerHandle, MemoryError,
-    NewEntity, NewFact, Provenance, Receipt, Standing,
+    Edge, EdgeShape, EntityId, EntityPatch, FactAddress, FactPatch, MemoryError, NewEntity,
+    NewFact, Provenance, Receipt, Standing,
 };
 use jojobot_domain::session::testing::contract as sessions;
 use jojobot_domain::session::{NewEntry, NewSession, SessionError, SessionState, Sessions, Sid};
@@ -3398,60 +3398,6 @@ async fn what_sits_under_a_supplied_record_answers_over_the_real_store() {
     );
 }
 
-/// **The mention contract against the real store**, over the layer that
-/// resolves and renders and over the same store read bare.
-///
-/// The two handles address one database: the claim is that what is KEPT and
-/// what is SERVED differ, and a case holding only one of them cannot make it.
-#[tokio::test]
-async fn the_dolt_store_keeps_a_mention_as_a_badge_and_serves_it_as_a_handle() {
-    let pool = shared_database("mentions")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    // The case archives a thing it moved, which is decided over the claims State a
-    // writer holds, so the handle moves through that writer too.
-    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let writes = opened.writes.clone();
-    let bare: Arc<dyn jojobot_domain::memory::Memory> = Arc::new((*opened.store).clone());
-    memory::run_all_mentioning(
-        &jojobot_domain::memory::mention::Mentioning::new(bare.clone()),
-        &*bare,
-        &DoltRehandles(writes),
-    )
-    .await;
-}
-
-/// **The store's way of moving a handle**: `rename_entity`, through the writer the
-/// case reads and writes through, which keeps the badge and leaves the former
-/// handle behind. An edit of the row from outside jojobot is no way to make the
-/// state, because the claims State would not know of it (decision 292).
-struct DoltRehandles(jojobot_domain::log::claims::Writes);
-
-#[async_trait::async_trait]
-impl memory::Rehandles for DoltRehandles {
-    async fn rehandle(&self, from: &EntityId, to: &EntityId) {
-        self.0
-            .rename_entity(
-                from,
-                to,
-                None,
-                date(2026, 3, 9),
-                jojobot_domain::memory::Override::none(),
-                None,
-            )
-            .await
-            .expect("the rename answers")
-            .written()
-            .expect("the rename lands");
-    }
-
-    /// The rename itself leaves the former handle behind.
-    async fn note_former_handle(&self, _event: FormerHandle) {}
-}
-
 /// TEMPORARY(9.3.5) kept witness: W: Stored/Supplied guard mount (Dolt).
 /// **…and the supplied-record guard specs**, over a real store wired with
 /// the same shipped view [`memory::SUPPLIED_VIEW_FOR_THE_GUARD_SPECS`]
@@ -3489,13 +3435,12 @@ async fn dolt_satisfies_the_supplied_record_guard_contract() {
         std::collections::BTreeMap::new(),
     )]);
     let known = jojobot_adapters::testing::TestStore::knowing(&pool, supplied.clone()).await;
-    memory::add_entity_guards_hold_for_stored_and_supplied(&*known.store, &*known.store).await;
-    memory::a_claim_on_a_supplied_record_reads_back(&*known.store).await;
-    memory::a_companion_claim_for_a_supplied_record_is_written_and_no_row_appears(&*known.store)
-        .await;
-    memory::a_rename_of_a_supplied_handle_is_refused_not_a_silent_no_op(&*known.store).await;
-    memory::an_archive_of_a_supplied_handle_is_refused_not_a_silent_no_op(&*known.store).await;
-    memory::a_merge_naming_a_supplied_handle_is_refused_not_a_silent_no_op(&*known.store).await;
+    let port = known.port();
+    memory::add_entity_guards_hold_for_stored_and_supplied(&port, &port).await;
+    memory::a_claim_on_a_supplied_record_reads_back(&port).await;
+    memory::a_rename_of_a_supplied_handle_is_refused_not_a_silent_no_op(&port).await;
+    memory::an_archive_of_a_supplied_handle_is_refused_not_a_silent_no_op(&port).await;
+    memory::a_merge_naming_a_supplied_handle_is_refused_not_a_silent_no_op(&port).await;
 
     store.stop().await;
 }

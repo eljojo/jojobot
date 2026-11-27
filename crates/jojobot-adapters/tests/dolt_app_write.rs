@@ -52,10 +52,9 @@ async fn dolt_satisfies_the_app_contract_when_folded() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let store = (*jojobot_adapters::testing::TestStore::open(&pool)
+    let store = jojobot_adapters::testing::TestStore::open(&pool)
         .await
-        .store)
-        .clone();
+        .port();
 
     memory::run_all_app(&store).await;
 }
