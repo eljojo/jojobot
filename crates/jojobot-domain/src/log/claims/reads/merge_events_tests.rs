@@ -335,8 +335,8 @@ fn a_claim_given_an_address_by_two_events_is_served_where_the_newest_put_it() {
 /// **The place the events say a claim went is the place the State serves it.** A
 /// claim is moved by two merges, and the walk of its old address over the merge
 /// events names the survivor of the last merge and the label it gave. The State
-/// serves the claim there, under that label and that thing, and neither the first
-/// survivor nor the first label still serves it.
+/// serves the claim there under that label. A read through the first survivor
+/// forwards to that document; the first label no longer belongs to the claim.
 #[test]
 fn the_walk_of_an_address_ends_where_the_state_serves_the_claim() {
     use crate::memory::claim_walk::{MergeLoop, follow_claim, moves_in};
@@ -365,23 +365,33 @@ fn the_walk_of_an_address_ends_where_the_state_serves_the_claim() {
         ("person:gamma", "f7"),
         "the walk follows both merges"
     );
-    let served = |object_key: &str| {
-        state
-            .document_scan(&object(object_key), &[])
-            .expect("the thing is served")
-            .facts
-            .iter()
-            .map(|fact| (fact.id.0.clone(), fact.content.clone()))
-            .collect::<Vec<_>>()
-    };
+    let served = state
+        .document_scan(&object("k3"), &[])
+        .expect("the thing is served")
+        .facts
+        .iter()
+        .map(|fact| (fact.id.0.clone(), fact.content.clone()))
+        .collect::<Vec<_>>();
     assert_eq!(
-        served("k3"),
+        served,
         vec![("f7".to_string(), "f1 of k2".to_string())],
         "the last survivor serves the claim under the label the last merge gave"
     );
     assert!(
-        !served("k3").iter().any(|(label, _)| label == "f4"),
+        !served.iter().any(|(label, _)| label == "f4"),
         "the label the first merge gave is no longer the claim's"
+    );
+    let forwarded = state
+        .document_scan(&object("k1"), &[])
+        .expect("the first survivor forwards to the last");
+    assert_eq!(forwarded.doc_id, "k3");
+    assert_eq!(
+        forwarded
+            .facts
+            .iter()
+            .map(|fact| (fact.id.as_str(), fact.content.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("f7", "f1 of k2")]
     );
 }
 
