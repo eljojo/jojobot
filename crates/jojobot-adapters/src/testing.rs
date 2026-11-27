@@ -1496,6 +1496,8 @@ mod kind_ports;
 #[cfg(test)]
 mod kind_schema_ports;
 #[cfg(test)]
+mod log_cancel_twins;
+#[cfg(test)]
 mod log_fold_twins;
 pub mod log_harness;
 pub mod log_memory;
