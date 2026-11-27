@@ -842,6 +842,8 @@ fn kept_marks_of(writes: &[ClaimWrite]) -> Vec<KeptMarks> {
         .collect()
 }
 
+/// The architect's f49: imported empty kept lists read as unknown; only the
+/// pinned (None, None) pair records that distinction in the log.
 #[tokio::test]
 async fn a_claims_history_serves_its_kept_marks_through_a_merge() {
     let mut before = None;
@@ -861,7 +863,7 @@ async fn a_claims_history_serves_its_kept_marks_through_a_merge() {
         assert_eq!(
             history,
             vec![
-                (Some(vec!["person:homer".to_string()]), Some(Vec::new())),
+                (Some(vec!["person:homer".to_string()]), None),
                 (
                     Some(vec!["person:homer".to_string()]),
                     Some(vec!["person:homer#f3".to_string()])
@@ -876,6 +878,7 @@ async fn a_claims_history_serves_its_kept_marks_through_a_merge() {
     }
 }
 
+/// The architect's f49 gives imported empty kept lists the unknown answer.
 #[tokio::test]
 async fn a_claims_history_serves_its_kept_marks_through_a_chain_of_merges() {
     let (reads, pointing_claim, _) = imported_kept_marks(true, true).await;
@@ -888,7 +891,7 @@ async fn a_claims_history_serves_its_kept_marks_through_a_chain_of_merges() {
     assert_eq!(
         history,
         vec![
-            (Some(vec!["person:lisa".to_string()]), Some(Vec::new())),
+            (Some(vec!["person:lisa".to_string()]), None),
             (
                 Some(vec!["person:lisa".to_string()]),
                 Some(vec!["person:lisa#f3".to_string()])
