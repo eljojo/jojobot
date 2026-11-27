@@ -1080,78 +1080,109 @@ mod tests {
         );
     }
 
-    /// **A case wraps the store under the seam and fails an append.** The boot goes through
-    /// the wrapper, a write through it is refused while the fault is on, and once it is off
-    /// the same write lands: the failed append left nothing behind.
+    /// **An append the log refuses leaves nothing behind.** The fault is the log's own
+    /// definitely-not-committed answer: the write fails, the entity is not listed, and the same
+    /// write lands once the fault, which is taken once, is gone.
     #[tokio::test]
-    async fn a_case_fails_an_append_through_a_store_it_wrapped() {
-        use jojobot_domain::log::{Append, LogError, ValidatedSnapshot, Validity};
-        use std::sync::atomic::{AtomicBool, Ordering};
-
-        struct Failing(InMemoryLog, Arc<AtomicBool>);
-        #[async_trait::async_trait]
-        impl LogStore for Failing {
-            async fn validity(&self) -> Result<Validity, LogError> {
-                self.0.validity().await
-            }
-            async fn append(
-                &self,
-                expected_head: Position,
-                batch: &SealedBatch,
-            ) -> Result<Append, LogError> {
-                if self.1.load(Ordering::SeqCst) {
-                    return Err(LogError::Store("the append was refused".into()));
-                }
-                self.0.append(expected_head, batch).await
-            }
-            async fn read_from(
-                &self,
-                position: Position,
-                bound: usize,
-            ) -> Result<Vec<SealedBatch>, LogError> {
-                self.0.read_from(position, bound).await
-            }
-            async fn load_snapshot(&self) -> Result<Option<ValidatedSnapshot>, LogError> {
-                self.0.load_snapshot().await
-            }
-            async fn store_snapshot(&self, snapshot: &ValidatedSnapshot) -> Result<(), LogError> {
-                self.0.store_snapshot(snapshot).await
-            }
-        }
-
+    async fn a_refused_append_leaves_nothing_and_the_next_write_lands() {
+        use jojobot_domain::log::testing::{Fault, FaultLog};
         let log = InMemoryLog::default();
-        let failing = Arc::new(AtomicBool::new(false));
-        let harness = LogHarness::boot_over_store_at(
-            Clock::Real,
-            Arc::new(Failing(log.clone(), failing.clone())),
-            &Provisions::default(),
-            &[],
-        )
-        .await;
+        let harness = LogHarness::boot_over(log.clone(), &Provisions::default(), &[]).await;
         let marge = EntityId("person:marge".into());
-        failing.store(true, Ordering::SeqCst);
+        log.inject(Fault::BetweenMembers).await;
         let refused = harness
             .writes
             .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
             .await;
-        assert!(refused.is_err(), "the append fails: {refused:?}");
-        failing.store(false, Ordering::SeqCst);
+        assert!(
+            refused.is_err() && !matches!(refused, Err(MemoryError::Indeterminate)),
+            "a refused append is a plain failure: {refused:?}"
+        );
+        let listed = |harness: &LogHarness| {
+            let reads = harness.reads.clone();
+            let marge = marge.clone();
+            async move {
+                reads
+                    .list_entities(None)
+                    .await
+                    .expect("the list answers")
+                    .iter()
+                    .any(|entity| entity.id == marge)
+            }
+        };
+        assert!(!listed(&harness).await, "the refused write left no entity");
         harness
             .writes
             .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
             .await
-            .expect("the entity is added once the fault is off")
+            .expect("the entity is added once the fault is gone")
             .written()
             .expect("the entity is not blocked");
+        assert!(listed(&harness).await, "the write that followed landed");
+    }
+
+    /// **A commit whose answer is delayed is indeterminate to the caller.** The log holds the
+    /// batch back and answers neither way; the write says it does not know, and the State has
+    /// not seen the entity.
+    #[tokio::test]
+    async fn a_delayed_commit_is_indeterminate_and_not_yet_in_the_state() {
+        use jojobot_domain::log::testing::{Fault, FaultLog};
+        let log = InMemoryLog::default();
+        let harness = LogHarness::boot_over(log.clone(), &Provisions::default(), &[]).await;
+        let marge = EntityId("person:marge".into());
+        log.inject(Fault::DelayedCommit).await;
+        let delayed = harness
+            .writes
+            .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
+            .await;
         assert!(
-            harness
+            matches!(delayed, Err(MemoryError::Indeterminate)),
+            "a delayed commit is indeterminate: {delayed:?}"
+        );
+        assert!(
+            !harness
                 .reads
                 .list_entities(None)
                 .await
                 .expect("the list answers")
                 .iter()
                 .any(|entity| entity.id == marge),
-            "the write that followed the failed one landed"
+            "the State holds nothing of a commit that has not happened"
+        );
+    }
+
+    /// **An acknowledgement that never comes leaves the caller waiting, and the batch is in the
+    /// log.** The append happens and its answer is cancelled: the write does not return, the
+    /// log reports the answer pending, and the batch is held.
+    #[tokio::test]
+    async fn a_cancelled_acknowledgement_leaves_the_write_waiting_with_the_batch_held() {
+        use jojobot_domain::log::testing::{Fault, FaultLog};
+        let log = InMemoryLog::default();
+        let harness = LogHarness::boot_over(log.clone(), &Provisions::default(), &[]).await;
+        let before = log
+            .read_from(Position(0), 100)
+            .await
+            .expect("the log reads")
+            .len();
+        log.inject(Fault::CancelledAcknowledgement).await;
+        let waiting = tokio::time::timeout(
+            std::time::Duration::from_millis(300),
+            harness.writes.add_entity(NewEntity::new(
+                EntityId("person:marge".into()),
+                "Marge",
+                "fixture",
+            )),
+        )
+        .await;
+        assert!(waiting.is_err(), "the write is still waiting: {waiting:?}");
+        log.acknowledgement_pending().await;
+        assert_eq!(
+            log.read_from(Position(0), 100)
+                .await
+                .expect("the log reads")
+                .len(),
+            before + 1,
+            "the batch whose answer was cancelled is held by the log"
         );
     }
 
