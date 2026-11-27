@@ -192,7 +192,7 @@ async fn world(store: &Store) -> World {
     let decision = decision_world(store).await;
     let id = |s: &str| EntityId(s.to_string());
     let w = World {
-        holder: id("thing:contract-typed-holder"),
+        holder: id("decision:contract-ordinance-mention-curfew"),
         decision,
         decision_number: id("topic:contract-ordinances-mention/2"),
         venue: id("place:contract-typed-venue"),
@@ -206,21 +206,12 @@ async fn world(store: &Store) -> World {
         .await
         .unwrap()
         .iter()
-        .any(|e| e.id == w.holder)
+        .any(|e| e.id == w.venue)
     {
         return w;
     }
-    store
-        .writes
-        .declare_type(
-            DeclaredType::shipped(
-                "thing",
-                vec![Field::pointing_at("keeps", EntityKind::DECISION)],
-            ),
-            None,
-        )
-        .await
-        .expect("a kind-narrowed reference declaration");
+    // **The narrowing is the shipped schema of the holder's kind**: `narrows` of a decision
+    // names a decision, and a shipped kind with keys is the one a caller cannot declare.
     for (collection, member, title) in [
         (id("topic:contract-typed-venues"), &w.venue, "Venue"),
         (id("place:contract-typed-guests"), &w.guest, "Guest"),
@@ -259,18 +250,13 @@ async fn world(store: &Store) -> World {
         )
         .await;
     }
-    add(
-        store,
-        NewEntity::new(w.holder.clone(), "Typed holder", "contract-fixture"),
-    )
-    .await;
     w
 }
 
 fn visit(w: &World, object: &EntityId) -> NewFact {
     state(NewFact {
         edge: Some(Edge::new(EdgeShape::Location, object.clone())),
-        fields: BTreeMap::from([("keeps".into(), w.decision.to_string())]),
+        fields: BTreeMap::from([("narrows".into(), w.decision.to_string())]),
         ..NewFact::about(w.holder.clone(), "visits the venue", date(2026, 6, 1))
     })
 }
@@ -348,7 +334,7 @@ pub(super) async fn b5_numbered_location_edit_refuses_a_person(store: &Store) {
 
 async fn reference(store: &Store, edit: bool) {
     let w = world(store).await;
-    let fields = |id: &EntityId| BTreeMap::from([("keeps".into(), id.to_string())]);
+    let fields = |id: &EntityId| BTreeMap::from([("narrows".into(), id.to_string())]);
     let control = capture(
         store,
         state(NewFact {
@@ -384,7 +370,7 @@ async fn reference(store: &Store, edit: bool) {
         .expect("the member is a decision");
     let before = store.reads.recall(&w.holder).await.unwrap();
     assert_eq!(
-        before.iter().find(|f| f.id == written.id).unwrap().fields["keeps"],
+        before.iter().find(|f| f.id == written.id).unwrap().fields["narrows"],
         w.decision.to_string()
     );
     let refused = if edit {
@@ -440,7 +426,7 @@ pub(super) async fn b5_numbered_rename(store: &Store) {
         store,
         state(NewFact {
             refs: vec![w.guest.clone()],
-            fields: BTreeMap::from([("keeps".into(), w.decision.to_string())]),
+            fields: BTreeMap::from([("narrows".into(), w.decision.to_string())]),
             ..NewFact::about(
                 w.holder.clone(),
                 "the guest follows its number",

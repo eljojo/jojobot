@@ -653,9 +653,10 @@ async fn unmarked_handle_text_is_served_as_written_and_follows_no_rename() {
         .expect("the older pass's text is written");
     let renamed = EntityId("work:contract-links-now".into());
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let folded = jojobot_adapters::testing::TestStore::over(&pool, std::sync::Arc::new(memory))
-        .await
-        .into_folded();
+    let folded =
+        jojobot_adapters::testing::TestStore::over_begun_log(&pool, std::sync::Arc::new(memory))
+            .await
+            .into_folded();
     let port = folded.writer();
     let writer = jojobot_domain::log::claims::Writes::over_log(
         port.write_port(),
@@ -694,7 +695,13 @@ async fn the_link_contract_runs_on_the_real_store() {
     let (pool, _, _) = shared_world("links-by-mark-contract").await;
     // All logical leaves share one real log, preserving the original fixture order.
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let world = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let world = jojobot_adapters::testing::TestStore::over_begun_log(
+        &pool,
+        std::sync::Arc::new(
+            jojobot_adapters::dolt::memory::DoltMemory::open(pool.clone()).journaled(),
+        ),
+    )
+    .await;
     let store = typed_log::Store {
         writes: world.at(jojobot_domain::clock::Clock::Real),
         reads: world.reads.clone(),
@@ -784,7 +791,7 @@ async fn the_record_and_the_fold_link_by_the_marks_and_not_by_the_words() {
 
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let folded = std::sync::Arc::new(
-        jojobot_adapters::testing::TestStore::over(
+        jojobot_adapters::testing::TestStore::over_begun_log(
             &pool,
             std::sync::Arc::new(store_memory.clone()),
         )
