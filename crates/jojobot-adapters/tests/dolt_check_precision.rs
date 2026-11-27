@@ -16,7 +16,9 @@ async fn a_scan_of_a_merged_thing_serves_the_survivor_under_its_current_handle()
         legacy::seed_entity_rows(&pool, NewEntity::new(EntityId(handle.into()), name, "fixture"))
             .await.expect("the historical entity");
     }
-    let memory = DoltMemory::open(pool.clone());
+    sqlx::query("UPDATE entity_write SET written_at = '2026-09-01T00:00:00Z'")
+        .execute(&pool).await.expect("the historical creation moments");
+    let memory = DoltMemory::open(pool.clone()).on_clock(jojobot_domain::clock::Clock::stating(date(2026, 9, 2)));
     memory.seed_merge(
         &EntityId("person:skinner".into()), &EntityId("person:krusty".into()),
         Some("filed twice"), date(2026, 9, 2), &EntityId("bot:sigma".into()), Some("run-a"),
