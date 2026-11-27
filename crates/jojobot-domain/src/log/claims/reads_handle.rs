@@ -676,6 +676,7 @@ impl Reads {
     pub async fn declared_kinds(
         &self,
     ) -> Result<Vec<(String, crate::memory::types::Origin)>, MemoryError> {
+        self.named("declared_kinds")?;
         self.at(|state| state.declared_kinds())
     }
 

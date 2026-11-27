@@ -2552,6 +2552,57 @@ mod tests {
         );
     }
 
+    /// **The two vocabularies are read independently, and an outage of one must not read as an
+    /// outage of the other.** A failed type-roster read leaves the kind vocabulary available, and
+    /// a failed kind-vocabulary read leaves the type roster available: a shared flag would have
+    /// one outage pass for the other.
+    /// Sabotage: take the type roster's availability from the kind vocabulary's read.
+    #[tokio::test]
+    async fn a_type_roster_outage_does_not_read_as_a_kind_vocabulary_outage_or_the_reverse() {
+        let world = crate::harness::Served::bare();
+        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
+        let handler_failing = |read_down: &'static str| {
+            Jojobot::new(
+                world.ports(),
+                Arc::new(SpySearch::default()),
+                boxes.clone(),
+                Arc::new(InMemorySessions::new()),
+                Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+                crate::harness::seeded_registry(),
+            )
+            .with_reads(world.reads.clone().with_read_fault(move |read| {
+                if read == read_down {
+                    Err(MemoryError::Store(format!("{read_down} cannot be read")))
+                } else {
+                    Ok(())
+                }
+            }))
+        };
+
+        let types_down = handler_failing("declared_types");
+        make_box(&types_down, "dev").await;
+        let read = boot(&types_down, "dev").await;
+        assert_eq!(
+            read["snapshot"]["vocabulary"]["types_available"], false,
+            "a down type roster did not read as unavailable: {read}"
+        );
+        assert_eq!(
+            read["snapshot"]["vocabulary"]["available"], true,
+            "a down type roster took the kind vocabulary down with it: {read}"
+        );
+
+        let kinds_down = handler_failing("declared_kinds");
+        let read = boot(&kinds_down, "dev").await;
+        assert_eq!(
+            read["snapshot"]["vocabulary"]["available"], false,
+            "a down kind vocabulary did not read as unavailable: {read}"
+        );
+        assert_eq!(
+            read["snapshot"]["vocabulary"]["types_available"], true,
+            "a down kind vocabulary took the declared types down with it: {read}"
+        );
+    }
+
     /// **A State whose kinds were never loaded is not a vocabulary of none**: the
     /// State lists no kinds then, and the boot says it could not read them.
     #[tokio::test]
