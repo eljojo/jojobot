@@ -1102,7 +1102,7 @@ impl Jojobot {
                 // **Pointing the bot at its work comes before any step that can end
                 // the call for a resend to finish**: the finishing paths rebuild
                 // the receipt from the claim and do not do it again.
-                self.fill_working_on(&caller, &fact.subject, &moves_to_now)
+                self.fill_working_on(&caller, &fact.subject, &moves_to_now, &reads)
                     .await;
                 // **The chunks of a moved section follow it.** One write each, and a
                 // store that stops partway says which moved: the same call again

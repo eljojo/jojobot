@@ -180,6 +180,7 @@ impl Jojobot {
         caller: &crate::caller::Caller,
         thing: &EntityId,
         moved_to_now: &Result<bool, MemoryError>,
+        reads: &super::reads_left::ReadsLeft,
     ) {
         if matches!(moved_to_now, Ok(false)) || thing.kind() != Some(EntityKind::WORK) {
             return;
@@ -196,7 +197,8 @@ impl Jojobot {
         }
         // Owned work whose status could not be read as `now` or not leaves
         // `working_on` unfilled; the write itself landed.
-        if moved_to_now.is_err() {
+        if let Err(error) = moved_to_now {
+            reads.left(super::reads_left::WORKING_ON_FILL, "instance_fields", error);
             return;
         }
         let today = match self.dated(None, Some(caller.sid.as_str())).await {

@@ -502,10 +502,12 @@ impl Jojobot {
         };
         self.beat("add_entity", entity.id.as_str(), args.sid.as_deref())
             .await;
-        self.fill_working_on(&caller, &entity.id, &moves_to_now)
+        let fill_reads = super::reads_left::ReadsLeft::default();
+        self.fill_working_on(&caller, &entity.id, &moves_to_now, &fill_reads)
             .await;
         let mut body = entity_json(&entity);
         dropped_keys.note(&mut body);
+        fill_reads.note(&mut body);
         if placed.defaulted
             && let Some(obj) = body.as_object_mut()
         {

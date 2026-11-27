@@ -1899,7 +1899,7 @@ impl Jojobot {
         // and does not point the bot at its work again. A seeded write names
         // no caller, so it points nobody.
         if let Some(caller) = working_on {
-            self.fill_working_on(caller, &captured.subject, &moves_to_now)
+            self.fill_working_on(caller, &captured.subject, &moves_to_now, &context.reads)
                 .await;
         }
         if clears_due_on

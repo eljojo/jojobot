@@ -524,7 +524,7 @@ impl Jojobot {
                 }
                 self.beat("update_entity", entity.id.as_str(), args.sid.as_deref())
                     .await;
-                self.fill_working_on(&caller, &entity.id, &moves_to_now)
+                self.fill_working_on(&caller, &entity.id, &moves_to_now, &floor_reads)
                     .await;
                 let mut body = entity_json(&entity);
                 dropped_keys.note(&mut body);

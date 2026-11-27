@@ -114,6 +114,10 @@ pub(crate) const BOOT_FLOOR: &str = "boot_floor";
 /// **What rests on a claim that was just taken back**: not listed, since the read
 /// of the claims worked out from it failed after the retraction landed.
 pub(crate) const BUILT_ON_THIS: &str = "built_on_this";
+/// **The pointing of the caller's bot at work it owns that a write moved**: not done,
+/// since the read of the instance's record that says whether the status word means `now`
+/// failed.
+pub(crate) const WORKING_ON_FILL: &str = "working_on_fill";
 /// **The keys of a write that equal the build's defaults**: not named, since the
 /// State that holds the defaults could not answer.
 pub(crate) const ECHOED_DEFAULTS: &str = "echoed_defaults";
