@@ -148,7 +148,7 @@ async fn written(label: &str) -> Written {
         .fetch_one(&pool)
         .await
         .expect("the renamed identity");
-    sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) VALUES (?, 1, ?, '2026-09-04T00:00:00Z')").bind(nelson.as_str()).bind(&key).execute(&pool).await.expect("the historical former handle");
+    sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) VALUES (?, 1, ?, '2026-09-04')").bind(nelson.as_str()).bind(&key).execute(&pool).await.expect("the historical former handle");
     sqlx::query("UPDATE entity SET id = ? WHERE badge = ?")
         .bind(renamed.as_str())
         .bind(&key)

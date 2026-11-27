@@ -473,7 +473,7 @@ async fn stale_link_rows(
     .expect("the first historical fold");
     if renamed {
         let key = badge_of(&pool, alpha.as_str()).await;
-        sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) VALUES (?, 1, ?, '2026-09-03T00:00:00Z')")
+        sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) VALUES (?, 1, ?, '2026-09-03')")
             .bind(alpha.as_str()).bind(&key).execute(&pool).await.expect("the historical former handle");
         sqlx::query("UPDATE entity SET id = ? WHERE badge = ?")
             .bind(gamma.as_str())
@@ -2594,7 +2594,7 @@ async fn a_handle_under_an_undeclared_key_is_stored_as_an_id_and_old_text_is_ser
         .execute(&pool)
         .await
         .expect("the historical creation moments");
-    sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) VALUES (?, 1, ?, '2026-08-02T00:00:00Z')")
+    sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) VALUES (?, 1, ?, '2026-08-02')")
         .bind(target.as_str()).bind(&target_badge).execute(&pool).await.expect("the old spelling");
     sqlx::query("UPDATE entity SET id = ? WHERE badge = ?")
         .bind(renamed.as_str())

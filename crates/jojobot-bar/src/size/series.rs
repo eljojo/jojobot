@@ -756,7 +756,6 @@ mod optional;
             ("observe/requests.rs", Some(10)),
             ("fold/uncertain.rs", None),
             ("observe.rs", None),
-            ("counted.rs", None),
             ("dolt/ids.rs", None),
         ]
         .iter()

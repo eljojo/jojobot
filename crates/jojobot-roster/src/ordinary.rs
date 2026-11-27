@@ -529,8 +529,6 @@ pub const ORDINARY: &[&str] = &[
     "person:contract-claim-histories",
     "person:contract-claim-histories-ghost",
     "person:contract-corrected",
-    "person:contract-current-handle-now",
-    "person:contract-current-handle-was",
     "person:contract-declared-bystander",
     "person:contract-declared-holder",
     "person:contract-splice-author",

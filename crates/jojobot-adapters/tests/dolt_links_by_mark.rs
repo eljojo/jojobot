@@ -44,7 +44,7 @@ async fn link_rule_leftovers_a_finished_pass_keeps_mixed_text_through_name_reuse
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) VALUES (?, 1, ?, '2026-08-02T00:00:00Z')")
+    sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) VALUES (?, 1, ?, '2026-08-02')")
         .bind(ambiguous.as_str()).bind(&old_key).execute(&pool).await.unwrap();
     sqlx::query("UPDATE entity SET id = ? WHERE badge = ?")
         .bind(moved.as_str())
