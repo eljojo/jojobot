@@ -787,15 +787,6 @@ async fn retire_the_fixture_kind(world: &World) {
 const ARCHIVED_KIND: &str = "retired-walrus-two";
 const ARCHIVED_THING: &str = "retired-walrus-two:alpha";
 
-/// **A read of a thing of an archived kind succeeds.** The thing is stored and its kind
-/// is archived, so any refusal, for its kind or for any other reason, is a failure.
-fn reads_ok<T: std::fmt::Debug>(read: &str, answer: Result<T, MemoryError>) {
-    assert!(
-        answer.is_ok(),
-        "{read} of a thing of an archived kind did not succeed: {answer:?}"
-    );
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stored_row_of_an_archived_kind_still_reads() {
     let mut world = a_world_with_an_archived_kind("entity-events-row-archived-kind").await;
@@ -1148,11 +1139,44 @@ async fn the_fold_reads_who_points_at_a_thing_of_an_archived_kind() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_fold_reads_the_thought_writers_of_a_thing_of_an_archived_kind() {
-    let mut world = a_world_with_an_archived_kind("entity-events-fold-writers").await;
+    let mut world = a_world_before_kind_retirement("entity-events-fold-writers").await;
+    let writes = world.writes().await;
+    world
+        .job(async move {
+            writes
+                .add_entity(NewEntity::new(id("bot:sigma"), "Sigma", "fixture"))
+                .await
+                .expect("the writing bot is added")
+                .written()
+                .expect("not blocked");
+            let mut thought = jojobot_domain::memory::NewFact::about(
+                id("bot:sigma"),
+                "a thought on the former kind",
+                date(2026, 9, 1),
+            );
+            thought.edge = Some(jojobot_domain::memory::Edge::new(
+                jojobot_domain::memory::EdgeShape::Connection,
+                id(ARCHIVED_THING),
+            ));
+            writes
+                .capture(thought)
+                .await
+                .expect("the bot writes its thought")
+                .written()
+                .expect("not blocked");
+        })
+        .await;
+    retire_the_fixture_kind(&world).await;
     let folded = the_fold_over(&world).await;
-    reads_ok(
-        "the fold's thought_writers",
-        folded.reads().thought_writers(&id(ARCHIVED_THING)).await,
+    let read = folded
+        .reads()
+        .thought_writers(&id(ARCHIVED_THING))
+        .await
+        .expect("the fold reads the archived-kind target's writers");
+    assert_eq!(
+        read,
+        [id("bot:sigma")],
+        "the fold keeps the archived-kind target's writing bot"
     );
     world.writer.drain().await;
     world.server.stop().await;
