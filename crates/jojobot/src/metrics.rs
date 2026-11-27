@@ -750,17 +750,12 @@ pub fn overhead(lender: &dyn jojobot_domain::log::claims::ClaimsLender) -> Optio
 mod tests {
     use super::*;
     use jojobot_domain::mailbox::{MailboxName, StateCounts};
-    use jojobot_domain::memory::{EntityId, Memory, NewEntity};
+    use jojobot_domain::memory::{EntityId, NewEntity};
+    use jojobot_adapters::testing::log_harness::LogHarness;
 
-    /// The reads over the State the fake lends, as the process builds them from the
-    /// fold's own lender.
-    fn reads_of(
-        memory: &jojobot_domain::memory::testing::InMemoryMemory,
-    ) -> jojobot_domain::log::claims::Reads {
-        jojobot_domain::log::claims::Reads::new(
-            memory.claims_lender().expect("the fake lends its State"),
-            Arc::new(|| Ok(())),
-        )
+    /// The reads over the State this log fixture serves.
+    fn reads_of(memory: &LogHarness) -> jojobot_domain::log::claims::Reads {
+        memory.reads.clone()
     }
 
     /// **A State that cannot answer gives the entity gauge no sample, and the scrape
@@ -770,8 +765,9 @@ mod tests {
     /// it is unchanged. Paired with the same scrape over a State that answers.
     #[tokio::test]
     async fn a_scrape_over_a_state_that_cannot_answer_has_no_entity_sample() {
-        let memory = jojobot_domain::memory::testing::InMemoryMemory::booted();
+        let memory = LogHarness::boot(&Default::default(), &[]).await;
         memory
+            .writes
             .add_entity(NewEntity::new(
                 EntityId("person:milhouse".into()),
                 "Milhouse",
@@ -789,7 +785,7 @@ mod tests {
         };
         let closed = Metrics::new();
         closed.watch_reads(jojobot_domain::log::claims::Reads::new(
-            memory.claims_lender().expect("the fake lends its State"),
+            memory.reads.claims_lender().expect("the fake lends its State"),
             Arc::new(|| {
                 Err(jojobot_domain::memory::MemoryError::Store(
                     "the rail is uncertain".into(),
@@ -936,7 +932,7 @@ mod tests {
     /// bytes per record are the resident bytes of the same scrape over them.
     #[tokio::test]
     async fn a_scrape_says_the_payload_beside_the_resident_bytes() {
-        let memory = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
+        let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
         let ports = Ports {
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             mailboxes: Arc::new(
@@ -945,12 +941,14 @@ mod tests {
         };
         let subject = EntityId("person:milhouse".into());
         memory
+            .writes
             .add_entity(NewEntity::new(subject.clone(), "Milhouse", "fixture"))
             .await
             .expect("add")
             .written()
             .expect("not blocked");
         memory
+            .writes
             .capture(jojobot_domain::memory::NewFact::about(
                 subject,
                 "plays the recorder",
@@ -1011,8 +1009,9 @@ mod tests {
     /// writer's.
     #[tokio::test]
     async fn a_scrape_counts_the_state_the_process_watches() {
-        let served = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
+        let served = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
         served
+            .writes
             .add_entity(NewEntity::new(
                 EntityId("person:milhouse".into()),
                 "Milhouse",
@@ -1033,9 +1032,9 @@ mod tests {
             lender.lend(&mut |state| held = state.payload());
             held
         };
-        let other = jojobot_domain::memory::testing::InMemoryMemory::booted();
-        let watched = count(served.claims_lender().expect("the fake lends"));
-        let others = count(other.claims_lender().expect("the fake lends"));
+        let other = LogHarness::boot(&Default::default(), &[]).await;
+        let watched = count(served.reads.claims_lender().expect("the fake lends"));
+        let others = count(other.reads.claims_lender().expect("the fake lends"));
         assert_ne!(watched.records, others.records, "the two States differ");
 
         let metrics = Metrics::new();
@@ -1052,8 +1051,9 @@ mod tests {
     /// payload and the resident bytes of the process, read when the server is ready.
     #[tokio::test]
     async fn memory_overhead_at_ready_is_the_states_payload_beside_the_resident_bytes() {
-        let memory = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
+        let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
         memory
+            .writes
             .add_entity(NewEntity::new(
                 EntityId("person:milhouse".into()),
                 "Milhouse",
@@ -1064,7 +1064,7 @@ mod tests {
             .written()
             .expect("not blocked");
         let mut held = jojobot_domain::log::claims::Payload::default();
-        let lender = memory.claims_lender().expect("the fake lends its State");
+        let lender = memory.reads.claims_lender().expect("the fake lends its State");
         lender.lend(&mut |state| held = state.payload());
         let overhead = overhead(lender.as_ref()).expect("the State answers");
         assert_eq!(overhead.payload, held);
@@ -1077,7 +1077,7 @@ mod tests {
     /// the last read, so a thing made since is not counted until the next one.
     #[tokio::test]
     async fn a_scrape_inside_the_interval_serves_the_last_read() {
-        let memory = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
+        let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
         let ports = Ports {
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             mailboxes: Arc::new(
@@ -1095,6 +1095,7 @@ mod tests {
         assert!(!people(&held.scrape(&ports).await));
         assert!(!people(&fresh.scrape(&ports).await));
         memory
+            .writes
             .add_entity(NewEntity::new(
                 EntityId("person:milhouse".into()),
                 "Milhouse",
