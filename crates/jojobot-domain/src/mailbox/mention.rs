@@ -470,15 +470,14 @@ mod tests {
 
     use super::*;
     use crate::mailbox::testing::InMemoryMailboxes;
-    use crate::memory::Memory;
-    use crate::memory::testing::{InMemoryMemory, reads_of};
+    use crate::memory::testing::state_log::state_log;
     use crate::memory::{EntityId, NewEntity};
 
     fn epoch() -> Timestamp {
         Timestamp::from_second(1_780_000_000).expect("a valid fixed instant")
     }
 
-    async fn add(memory: &dyn Memory, id: &crate::memory::EntityId) {
+    async fn add(memory: &crate::log::claims::Writes, id: &crate::memory::EntityId) {
         memory
             .add_entity(NewEntity::new(id.clone(), id.slug(), "contract-fixture"))
             .await
@@ -487,7 +486,7 @@ mod tests {
             .unwrap_or_else(|| panic!("the guard must not block a fresh handle {id}"));
     }
 
-    async fn rename(memory: &dyn Memory, was: &EntityId, now: &EntityId) {
+    async fn rename(memory: &crate::log::claims::Writes, was: &EntityId, now: &EntityId) {
         memory
             .rename_entity(
                 was,
@@ -504,13 +503,13 @@ mod tests {
     }
 
     async fn fixture(
-        memory: Arc<dyn Memory>,
+        reads: &crate::log::claims::Reads,
         name: &str,
     ) -> (Arc<InMemoryMailboxes>, Mentioning, MailboxName) {
         let owner = crate::memory::EntityId(format!("bot:{name}"));
         let bare = Arc::new(InMemoryMailboxes::new());
         bare.know_owner(&owner);
-        let mailboxes = Mentioning::new(bare.clone(), Arc::new(reads_of(&*memory)));
+        let mailboxes = Mentioning::new(bare.clone(), Arc::new(reads.clone()));
         let mailbox_name = MailboxName(name.to_string());
         mailboxes
             .create_mailbox(&mailbox_name, &owner, None)
@@ -523,12 +522,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_renamed_things_mailbox_mention_follows_it() {
-        let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
+        let (memory, reads, _log) = state_log();
         let was = crate::memory::EntityId("thing:contract-mailbox-mention-was".into());
         let now = crate::memory::EntityId("thing:contract-mailbox-mention-now".into());
-        add(memory.as_ref(), &was).await;
+        add(&memory, &was).await;
 
-        let (bare, mailboxes, mailbox_name) = fixture(memory.clone(), "gamma").await;
+        let (bare, mailboxes, mailbox_name) = fixture(&reads, "gamma").await;
 
         let posted = mailboxes
             .post_message(NewMessage {
@@ -562,7 +561,7 @@ mod tests {
             .await
             .expect("mark_processed should succeed");
 
-        rename(memory.as_ref(), &was, &now).await;
+        rename(&memory, &was, &now).await;
 
         let delivered = mailboxes
             .read_message(&posted.id, crate::mailbox::Acting::anyone_anytime())
@@ -603,12 +602,12 @@ mod tests {
     /// unfindable by its new name.
     #[tokio::test]
     async fn a_renamed_bots_sent_message_renders_under_the_current_handle() {
-        let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
+        let (memory, reads, _log) = state_log();
         let was = crate::memory::EntityId("bot:gamma".into());
         let now = crate::memory::EntityId("bot:sigma".into());
-        add(memory.as_ref(), &was).await;
+        add(&memory, &was).await;
 
-        let (bare, mailboxes, mailbox_name) = fixture(memory.clone(), "delta").await;
+        let (bare, mailboxes, mailbox_name) = fixture(&reads, "delta").await;
 
         let posted = mailboxes
             .post_message(NewMessage {
@@ -628,7 +627,7 @@ mod tests {
             .expect("the guard must not block posting");
         assert_eq!(posted.sender, was.to_string());
 
-        rename(memory.as_ref(), &was, &now).await;
+        rename(&memory, &was, &now).await;
 
         let delivered = mailboxes
             .read_message(&posted.id, crate::mailbox::Acting::anyone_anytime())
@@ -657,8 +656,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_never_existed_handle_is_marked_but_not_screened() {
-        let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
-        let (bare, mailboxes, mailbox_name) = fixture(memory, "delta").await;
+        let (_, reads, _log) = state_log();
+        let (bare, mailboxes, mailbox_name) = fixture(&reads, "delta").await;
 
         let never = crate::memory::EntityId("thing:contract-mailbox-mention-never-existed".into());
         let posted = mailboxes
@@ -698,8 +697,8 @@ mod tests {
     /// stored.
     #[tokio::test]
     async fn a_caller_cannot_write_the_stored_mark_into_mail() {
-        let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
-        let (_, mailboxes, mailbox_name) = fixture(memory, "delta").await;
+        let (_, reads, _log) = state_log();
+        let (_, mailboxes, mailbox_name) = fixture(&reads, "delta").await;
         let message = |body: &str, subject: Option<&str>| NewMessage {
             mailbox: mailbox_name.clone(),
             body: body.to_string(),

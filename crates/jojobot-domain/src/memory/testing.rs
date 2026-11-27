@@ -40,6 +40,8 @@ pub use fake::{ClockHandle, InMemoryMemory, MergePause};
 mod fake_bare_names;
 #[cfg(test)]
 mod mention_state_reader_tests;
+#[cfg(test)]
+pub(crate) mod state_log;
 
 mod without_built_on;
 pub use without_built_on::WithoutBuiltOn;

@@ -722,9 +722,12 @@ mod tests {
         }
     }
 
-    async fn nested_numbering() -> crate::memory::testing::InMemoryMemory {
-        use crate::memory::{Memory, NewEntity, NewFact};
-        let memory = crate::memory::testing::InMemoryMemory::booted();
+    async fn nested_numbering() -> (
+        crate::log::claims::Reads,
+        std::sync::Arc<crate::memory::testing::state_log::StateLog>,
+    ) {
+        use crate::memory::{NewEntity, NewFact};
+        let (memory, reads, log) = crate::memory::testing::state_log::state_log();
         let put = |handle: &str, name: &str, parent: Option<&str>, keys: &[(&str, &str)]| {
             let id = EntityId(handle.into());
             let new = NewEntity {
@@ -776,7 +779,7 @@ mod tests {
                     .expect("nothing collides with it");
             }
         }
-        memory
+        (reads, log)
     }
 
     /// **A numbering marker is no member, so it never stands between a number and
@@ -787,8 +790,8 @@ mod tests {
     /// without an address entry instead of failing on the marker.
     #[tokio::test]
     async fn a_numbering_marker_is_not_read_for_a_number() {
-        let memory = nested_numbering().await;
-        let found = roster_for(&memory, &["see @topic:contract-ordinances-story/2"])
+        let (reads, _log) = nested_numbering().await;
+        let found = roster_for_reads(&reads, &["see @topic:contract-ordinances-story/2"])
             .await
             .expect("the number is found below the guard collection");
         let held = found
@@ -796,7 +799,7 @@ mod tests {
             .find(|e| e.id.as_str() == "topic:contract-ordinances-story/2")
             .expect("the address names a member");
         assert_eq!(held.name, "Zeta");
-        let missing = roster_for(&memory, &["see @topic:contract-ordinances-story/9"])
+        let missing = roster_for_reads(&reads, &["see @topic:contract-ordinances-story/9"])
             .await
             .expect("a number nobody holds is a miss and not a failure");
         assert!(
@@ -812,8 +815,8 @@ mod tests {
     /// gives, so nothing converts a stand-in into a match afterwards.
     #[tokio::test]
     async fn a_missed_number_adds_no_stand_in_member_to_the_roster() {
-        let memory = nested_numbering().await;
-        let missing = roster_for(&memory, &["see @topic:contract-ordinances-story/9"])
+        let (reads, _log) = nested_numbering().await;
+        let missing = roster_for_reads(&reads, &["see @topic:contract-ordinances-story/9"])
             .await
             .expect("a number nobody holds is a miss and not a failure");
         assert!(

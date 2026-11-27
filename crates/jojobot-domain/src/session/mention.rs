@@ -695,15 +695,15 @@ mod tests {
     use jiff::civil::date;
 
     use super::*;
-    use crate::memory::testing::{InMemoryMemory, reads_of};
-    use crate::memory::{Memory, NewEntity};
+    use crate::memory::NewEntity;
+    use crate::memory::testing::state_log::state_log;
     use crate::session::testing::InMemorySessions;
 
     fn epoch() -> Timestamp {
         Timestamp::from_second(1_780_000_000).expect("a valid fixed instant")
     }
 
-    async fn add(memory: &dyn Memory, id: &crate::memory::EntityId) {
+    async fn add(memory: &crate::log::claims::Writes, id: &crate::memory::EntityId) {
         memory
             .add_entity(NewEntity::new(id.clone(), id.slug(), "contract-fixture"))
             .await
@@ -712,7 +712,7 @@ mod tests {
             .unwrap_or_else(|| panic!("the guard must not block a fresh handle {id}"));
     }
 
-    async fn rename(memory: &dyn Memory, was: &EntityId, now: &EntityId) {
+    async fn rename(memory: &crate::log::claims::Writes, was: &EntityId, now: &EntityId) {
         memory
             .rename_entity(
                 was,
@@ -743,13 +743,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_renamed_things_journal_mention_follows_it() {
-        let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
+        let (memory, reads, _log) = state_log();
         let was = crate::memory::EntityId("thing:contract-journal-mention-was".into());
         let now = crate::memory::EntityId("thing:contract-journal-mention-now".into());
-        add(memory.as_ref(), &was).await;
+        add(&memory, &was).await;
 
         let bare = Arc::new(InMemorySessions::new());
-        let sessions = Mentioning::new(bare.clone(), Arc::new(reads_of(&*memory)));
+        let sessions = Mentioning::new(bare.clone(), Arc::new(reads.clone()));
 
         let bot = crate::memory::EntityId("bot:gamma".into());
         let session = sessions
@@ -801,7 +801,7 @@ mod tests {
             .expect("amend_beat should succeed");
         assert_eq!(beat_amended.text, format!("captured twice: @{was}"));
 
-        rename(memory.as_ref(), &was, &now).await;
+        rename(&memory, &was, &now).await;
 
         let read_back = sessions
             .read_session(&session.id)
@@ -842,20 +842,20 @@ mod tests {
     /// either alone could pass by accident.
     #[tokio::test]
     async fn a_renamed_bots_sessions_are_found_under_either_name() {
-        let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
+        let (memory, reads, _log) = state_log();
         let was = crate::memory::EntityId("bot:gamma".into());
         let now = crate::memory::EntityId("bot:sigma".into());
-        add(memory.as_ref(), &was).await;
+        add(&memory, &was).await;
 
         let bare = Arc::new(InMemorySessions::new());
-        let sessions = Mentioning::new(bare.clone(), Arc::new(reads_of(&*memory)));
+        let sessions = Mentioning::new(bare.clone(), Arc::new(reads.clone()));
 
         let before = sessions
             .begin(new_session(was.clone(), "sd03", "before the rename".into()))
             .await
             .expect("begin should succeed");
 
-        rename(memory.as_ref(), &was, &now).await;
+        rename(&memory, &was, &now).await;
 
         let after = sessions
             .begin(new_session(now.clone(), "sd04", "after the rename".into()))
@@ -913,19 +913,16 @@ mod tests {
     /// between two keys. The one-run summary names the bot as it is called now.
     #[tokio::test]
     async fn the_counts_and_the_one_run_summary_name_a_renamed_bot_by_its_current_handle() {
-        let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
+        let (memory, reads, _log) = state_log();
         let was = crate::memory::EntityId("bot:gamma".into());
         let now = crate::memory::EntityId("bot:sigma".into());
-        add(memory.as_ref(), &was).await;
-        let sessions = Mentioning::new(
-            Arc::new(InMemorySessions::new()),
-            Arc::new(reads_of(&*memory)),
-        );
+        add(&memory, &was).await;
+        let sessions = Mentioning::new(Arc::new(InMemorySessions::new()), Arc::new(reads.clone()));
         let begin = |bot: &crate::memory::EntityId, sid: &str| {
             new_session(bot.clone(), sid, "a run".into())
         };
         let before = sessions.begin(begin(&was, "sd05")).await.expect("begin");
-        rename(memory.as_ref(), &was, &now).await;
+        rename(&memory, &was, &now).await;
         sessions.begin(begin(&now, "sd06")).await.expect("begin");
 
         let counts = sessions.run_counts().await.expect("count ok");
@@ -949,9 +946,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_never_existed_handle_is_marked_but_not_screened() {
-        let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
+        let (_, reads, _log) = state_log();
         let bare = Arc::new(InMemorySessions::new());
-        let sessions = Mentioning::new(bare.clone(), Arc::new(reads_of(&*memory)));
+        let sessions = Mentioning::new(bare.clone(), Arc::new(reads.clone()));
         let bot = crate::memory::EntityId("bot:delta".into());
         let never = crate::memory::EntityId("thing:contract-journal-mention-never-existed".into());
 
@@ -973,11 +970,8 @@ mod tests {
     /// change are all refused, and the same words without the mark are stored.
     #[tokio::test]
     async fn a_caller_cannot_write_the_stored_mark_into_a_session() {
-        let memory: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
-        let sessions = Mentioning::new(
-            Arc::new(InMemorySessions::new()),
-            Arc::new(reads_of(&*memory)),
-        );
+        let (_, reads, _log) = state_log();
+        let sessions = Mentioning::new(Arc::new(InMemorySessions::new()), Arc::new(reads.clone()));
         let bot = crate::memory::EntityId("bot:delta".into());
         let begin = |sid: &str, focus: &str| new_session(bot.clone(), sid, focus.to_string());
         let refused = |what: &str, outcome: Result<(), SessionError>| {
