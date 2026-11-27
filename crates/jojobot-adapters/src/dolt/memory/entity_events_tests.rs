@@ -769,7 +769,7 @@ async fn retire_the_fixture_kind(world: &World) {
     crate::claims_import::declare_the_kinds_once(
         &world.writer,
         &world.store,
-        &[],
+        Some(&[]),
         jiff::Timestamp::now(),
     )
     .await
