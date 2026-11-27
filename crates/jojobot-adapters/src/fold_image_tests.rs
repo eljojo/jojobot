@@ -71,11 +71,24 @@ async fn the_history_of_a_claim_with_no_mention_reads_no_roster() {
         );
     }
 
+    jojobot_domain::log::claims::State::reset_listings_examined();
+    harness
+        .reads
+        .list_entities(None)
+        .await
+        .expect("the roster reads");
+    assert!(jojobot_domain::log::claims::State::listings_examined() > 0);
+    jojobot_domain::log::claims::State::reset_listings_examined();
     let chains = harness
         .reads
         .claim_histories(&plain)
         .await
         .expect("histories");
+    assert_eq!(
+        jojobot_domain::log::claims::State::listings_examined(),
+        0,
+        "plain claim history must not build the roster"
+    );
     // The chain is what the store gave: the claim, its one write, words as written.
     assert_eq!(chains.len(), 1, "{chains:?}");
     let write = &chains[&written[0].id][0];
