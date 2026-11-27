@@ -153,7 +153,16 @@ impl Rows {
             "{verb}: nothing is delivered while the commit is held"
         );
         self.held.add_permits(1);
-        self.world.writer().run(async {}).await;
+        // **A drain that does not end fails the case in seconds.** A verb that commits a second
+        // batch waits on the same hold, which only one release lifts, so the writer never drains.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            self.world.writer().run(async {}),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            panic!("{verb}: the writer did not drain: a second commit of the verb is held")
+        });
         // **The work the writer owns ran to its end after the caller left**: the batch was
         // delivered to the subscribers once, and no second batch was committed.
         assert_eq!(
