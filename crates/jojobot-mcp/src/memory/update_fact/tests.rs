@@ -1086,6 +1086,91 @@ async fn what_an_edit_left_alone_reads_as_english_at_every_count() {
 /// **Set and clear are separate arguments** rather than one bag where an
 /// empty value means "remove". An empty value is a value somebody wrote,
 /// and the two moves must not be spelled the same.
+/// **A clear that would drop the thing below a kind it fits is blocked, and the same clear on a
+/// thing that fits nothing goes through.**
+///
+/// Strict is a floor: what a kind asks for has to survive. The pairing is the point: a build that
+/// refused both would pass the first half and make a half-described thing unrepairable. The kind
+/// is the trip, which names its two places and two days, and a trip written with only a day is
+/// the partial historical data a repair has to reach.
+/// Sabotage: skip the refusal of a write that costs a thing a required key.
+#[tokio::test]
+async fn a_clear_that_would_break_a_fit_is_blocked_and_says_what_it_would_cost() {
+    let jojobot = handler();
+    writing_as(&jojobot);
+    ensure(&jojobot, "place:omega").await;
+    ensure(&jojobot, "place:epsilon").await;
+    ensure(&jojobot, "trip:kappa").await;
+    ensure(&jojobot, "trip:lambda").await;
+
+    let whole = capture_ok(
+        &jojobot,
+        CaptureArgs {
+            sets: Some(
+                [
+                    ("departs_from".to_string(), "place:omega".to_string()),
+                    ("arrives_at".to_string(), "place:epsilon".to_string()),
+                    ("leaves_on".to_string(), "2026-04-18".to_string()),
+                    ("returns_on".to_string(), "2026-04-25".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            ..capture_args("trip:kappa", "the annual trip")
+        },
+    )
+    .await;
+    let refused = blocked(
+        &jojobot
+            .update_fact(Parameters(UpdateFactArgs {
+                clear_fields: Some(vec!["leaves_on".into()]),
+                ..update_args(&address_of(&whole))
+            }))
+            .await
+            .expect("a refusal is an answer, not a protocol failure"),
+    );
+    let advice = refused["how_to_proceed"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a refusal carries its way forward: {refused}"));
+    assert!(
+        advice.contains("trip") && advice.contains("leaves_on"),
+        "the refusal names the kind and the key it would cost: {advice}"
+    );
+    assert_eq!(refused["wrote"], false, "{refused}");
+
+    // The same clear, on a thing that fits nothing: served. A record nobody can repair is worse
+    // than a record with a key missing.
+    let loose = capture_ok(
+        &jojobot,
+        CaptureArgs {
+            sets: Some(
+                [("leaves_on".to_string(), "2026-04-18".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..capture_args("trip:lambda", "somebody wrote down a day")
+        },
+    )
+    .await;
+    let edited = json_of(
+        &jojobot
+            .update_fact(Parameters(UpdateFactArgs {
+                clear_fields: Some(vec!["leaves_on".into()]),
+                ..update_args(&address_of(&loose))
+            }))
+            .await
+            .expect("update ok"),
+    );
+    assert_ne!(
+        edited["status"], "blocked",
+        "a thing that fits nothing has nothing to protect: {edited}"
+    );
+    assert_eq!(
+        edited["fields_count"], 0,
+        "so the key comes off, and the count is what says so: {edited}"
+    );
+}
+
 #[tokio::test]
 async fn update_fact_sets_and_clears_a_field() {
     let jojobot = handler();
