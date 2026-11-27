@@ -48,13 +48,20 @@ impl State {
                 Some((collection, _)) => self.name_a_member(handle, &collection, &mut names),
                 None => match self.row_wearing(handle) {
                     Some(row) => {
-                        if let Some(resolved) = self.resolved_entity(handle)
-                            && resolved.id != *handle
+                        // **A handle a stored row gave up is the build's again.** The row
+                        // that wore it answers the handle as a retired address, and the
+                        // record the build supplies there is still what the listing
+                        // serves, so it is named beside that row.
+                        let supplied = super::super::import::supply_identity(&handle.0);
+                        if !self.addresses.contains_key(&handle.0)
+                            && self.is_supplied(&supplied)
+                            && let Some(record) = self
+                                .objects
+                                .get(&supplied)
+                                .and_then(|body| self.entity_row(body, handle.clone()))
+                                .map(|row| self.overlaid_row(&supplied, row))
                         {
-                            names.members.push(Entity {
-                                id: handle.clone(),
-                                ..resolved
-                            });
+                            known(record, &mut names);
                         }
                         known(row, &mut names);
                     }
@@ -142,13 +149,15 @@ impl State {
     fn name_a_member(&self, address: &EntityId, collection: &EntityId, names: &mut Names) {
         let member = self.resolved_entity(address);
         let mut at = Some(collection.clone());
+        let mut through_merged = false;
         while let Some(handle) = at {
             // A merged collection still wears its old handle in stored text.
             // Keep its row beside the survivor that resolves its members.
-            if let Some(row) = self.row_wearing(&handle)
-                && !names.known.iter().any(|held| held.id == row.id)
-            {
-                names.known.push(row);
+            if let Some(row) = self.row_wearing(&handle) {
+                through_merged |= row.merged_into.is_some();
+                if !names.known.iter().any(|held| held.id == row.id) {
+                    names.known.push(row);
+                }
             }
             let Some(container) = self.resolved_entity(&handle) else {
                 break;
@@ -188,10 +197,14 @@ impl State {
                 if !names.known.iter().any(|held| held.id == member.id) {
                     names.known.push(member.clone());
                 }
-                names.members.push(Entity {
-                    id: address.clone(),
-                    ..member
-                });
+                // **A number through a merged collection stays the text that was typed**,
+                // as the whole roster serves it: it is not turned into a badge.
+                if !through_merged {
+                    names.members.push(Entity {
+                        id: address.clone(),
+                        ..member
+                    });
+                }
             }
             None => names.missed.push(address.clone()),
         }
