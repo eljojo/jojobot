@@ -1112,29 +1112,41 @@ mod tests {
         use crate::changed::NOT_READ;
         let id = jojobot_domain::memory::EntityId("person:lisa".into());
 
-        // The State fails one read and answers every other: each count of reads is
-        // tried over a store of its own, and a rename refused for a failed guard read
-        // is not the case. The count that lands the rename and fails the read of what
-        // it changed is.
-        let mut found = None;
-        for reads in 0..64 {
-            let (healthy, blind) = healthy_and_blind_at(reads);
-            writing_as(&healthy);
-            ensure(&healthy, "person:lisa").await;
-            let Ok(answered) = blind
+        let world = Served::plain();
+        let healthy = handler_on(&world);
+        writing_as(&healthy);
+        ensure(&healthy, "person:lisa").await;
+        let observed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = observed.clone();
+        let reads = healthy
+            .reads
+            .clone()
+            .with_subject_fault(move |read, subject| {
+                if read == "scan_entity"
+                    && subject == "person:lisa"
+                    && counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1
+                {
+                    return Err(jojobot_domain::memory::MemoryError::Store(
+                        "the before read fails".into(),
+                    ));
+                }
+                Ok(())
+            });
+        let watching = handler_on(&world).with_reads(reads);
+        writing_as(&watching);
+        let blind = json_of(
+            &watching
                 .update_entity(Parameters(renaming("person:lisa", "Lisa Simpson")))
                 .await
-            else {
-                continue;
-            };
-            let told = json_of(&answered);
-            if told["changed"] == NOT_READ {
-                found = Some((healthy, told));
-                break;
-            }
-        }
-        let (jojobot, blind) =
-            found.expect("a count of reads at which only the read of the change fails");
+                .expect("the rename lands despite the before-read outage"),
+        );
+        assert_eq!(blind["changed"], NOT_READ, "{blind}");
+        assert_eq!(
+            observed.load(std::sync::atomic::Ordering::SeqCst),
+            3,
+            "the before read failed and the after read answered"
+        );
+        let jojobot = healthy;
         assert!(blind.get("changed_note").is_some(), "{blind}");
         let stored = jojobot
             .reads
