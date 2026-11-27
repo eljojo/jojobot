@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use jiff::civil::date;
+use jojobot_adapters::claims_log::codec;
 use jojobot_adapters::dolt::{memory::DoltMemory, migrate};
 use jojobot_adapters::fold::Folded;
-use jojobot_adapters::testing::{TestStore, shared_database, without_stamps};
+use jojobot_adapters::testing::{legacy, shared_database, without_stamps};
 use jojobot_domain::memory::{
     EntityId, EntityPatch, EntitySnapshot, EntityVersion, FactAddress, FactId, FactPatch,
     FieldAges, NewEntity, NewFact,
@@ -112,8 +113,17 @@ async fn persisted_child_ages(
 // or its event stream. Re-import after the moved-claim rewrite to keep that edge.
 async fn persisted_reads(store: &DoltMemory) -> jojobot_domain::log::claims::Reads {
     let rows = store.import_rows().await.expect("the historical rows read");
-    let events =
+    let mut events =
         jojobot_domain::log::claims::import::import(&rows.rows).expect("the historical rows map");
+    // The completion event identifies imported histories. Without it, replay
+    // treats empty kept lists as native writes, contrary to the architect's f49.
+    events.push(jojobot_domain::log::claims::import::import_completed(
+        events.len(),
+    ));
+    let events: Vec<_> = events
+        .iter()
+        .map(|event| codec::decode(&codec::encode(event)).expect("the imported event reads back"))
+        .collect();
     let state = jojobot_domain::log::claims::State::replay(&events);
     jojobot_domain::log::claims::Reads::new(
         Arc::new(std::sync::Mutex::new(state)),
@@ -121,88 +131,128 @@ async fn persisted_reads(store: &DoltMemory) -> jojobot_domain::log::claims::Rea
     )
 }
 
-async fn merged(label: &str) -> (sqlx::MySqlPool, Arc<DoltMemory>, Folded) {
+// The old writer copied the whole current row into each name revision.
+async fn seed_name(pool: &sqlx::MySqlPool, handle: &str, name: &str) {
+    sqlx::query("UPDATE entity SET name = ? WHERE id = ?")
+        .bind(name)
+        .bind(handle)
+        .execute(pool)
+        .await
+        .expect("the current historical name");
+    sqlx::query(
+        "INSERT INTO entity_write (entity, ordinal, written_at, kind, name, source, crm, \
+         parent, boot, archived_reason, archived_at, merged_into, aliases, prose, badge) \
+         SELECT e.id, (SELECT MAX(w.ordinal) + 1 FROM entity_write w WHERE w.entity = e.id), \
+         ?, e.kind, e.name, e.source, e.crm, e.parent, e.boot, e.archived_reason, \
+         e.archived_at, e.merged_into, '[]', e.prose, e.badge FROM entity e WHERE e.id = ?",
+    )
+    .bind(jiff::Timestamp::now().to_string())
+    .bind(handle)
+    .execute(pool)
+    .await
+    .expect("the complete historical name revision");
+}
+
+async fn merged(label: &str, merge_live: bool) -> (sqlx::MySqlPool, Arc<DoltMemory>, Folded) {
     let pool = shared_database(label).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    TestStore::open(&pool).await;
-    let folded = TestStore::over(&pool, store.clone()).await.into_folded();
-    folded.rebuild().await.expect("the State fills");
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        folded.writer().write_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(folded.writer().serial());
+    let bare = DoltMemory::open(pool.clone());
     for (handle, name) in [
         ("bot:beta", "Beta"),
         ("person:homer", "Homer"),
         ("person:bart", "Bart"),
     ] {
-        writes
-            .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
-            .await
-            .expect("create")
-            .written()
-            .expect("not blocked");
+        legacy::seed_entity_rows(
+            &pool,
+            NewEntity::new(EntityId(handle.into()), name, "fixture"),
+        )
+        .await
+        .expect("the historical entity");
     }
-    writes
-        .add_entity(NewEntity {
+    legacy::seed_entity_rows(
+        &pool,
+        NewEntity {
             parent: Some(EntityId("person:bart".into())),
             ..NewEntity::new(EntityId("work:gamma".into()), "Gamma", "fixture")
-        })
-        .await
-        .expect("child")
-        .written()
-        .expect("not blocked");
+        },
+    )
+    .await
+    .expect("the historical child");
     for (handle, name) in [
         ("person:homer", "Homer alpha"),
         ("person:bart", "Bart beta"),
         ("person:homer", "Homer gamma"),
     ] {
-        writes
-            .update_entity(
-                &EntityId(handle.into()),
-                EntityPatch {
-                    name: Some(name.into()),
-                    ..Default::default()
-                },
-            )
-            .await
-            .expect("revise")
-            .written()
-            .expect("not blocked");
+        seed_name(&pool, handle, name).await;
     }
-    writes
-        .capture(NewFact::about(
-            EntityId("person:bart".into()),
-            "before the merge",
-            date(2026, 4, 1),
-        ))
-        .await
-        .expect("claim")
-        .written()
-        .expect("not blocked");
-    writes
-        .merge(
-            &EntityId("person:bart".into()),
-            &EntityId("person:homer".into()),
-            Some("filed twice"),
-            date(2026, 4, 2),
-            &EntityId("bot:beta".into()),
-            Some("merge-witness"),
-        )
-        .await
-        .expect("merge");
-    writes
-        .capture(NewFact::about(
-            EntityId("person:homer".into()),
-            "after the merge",
-            date(2026, 4, 3),
-        ))
-        .await
-        .expect("claim after merge")
-        .written()
-        .expect("not blocked");
+    bare.seed_capture(NewFact::about(
+        EntityId("person:bart".into()),
+        "before the merge",
+        date(2026, 4, 1),
+    ))
+    .await
+    .expect("claim")
+    .written()
+    .expect("not blocked");
+    // Live cases open before the merge. The SQL oracle and the native write
+    // then take independent paths from the same pre-merge history.
+    let live = if merge_live {
+        Some(legacy::writer_over_store(&pool, store.clone()).await)
+    } else {
+        None
+    };
+    bare.seed_merge(
+        &EntityId("person:bart".into()),
+        &EntityId("person:homer".into()),
+        Some("filed twice"),
+        date(2026, 4, 2),
+        &EntityId("bot:beta".into()),
+        Some("merge-witness"),
+    )
+    .await
+    .expect("merge");
+    bare.seed_capture(NewFact::about(
+        EntityId("person:homer".into()),
+        "after the merge",
+        date(2026, 4, 3),
+    ))
+    .await
+    .expect("claim after merge")
+    .written()
+    .expect("not blocked");
+    let folded = match live {
+        Some(folded) => {
+            let writes = jojobot_domain::log::claims::Writes::over_log(
+                folded.writer().write_port(),
+                jojobot_domain::clock::Clock::Real,
+            )
+            .serialised_by(folded.writer().serial());
+            writes
+                .merge(
+                    &EntityId("person:bart".into()),
+                    &EntityId("person:homer".into()),
+                    Some("filed twice"),
+                    date(2026, 4, 2),
+                    &EntityId("bot:beta".into()),
+                    Some("merge-witness"),
+                )
+                .await
+                .expect("the live merge");
+            writes
+                .capture(NewFact::about(
+                    EntityId("person:homer".into()),
+                    "after the merge",
+                    date(2026, 4, 3),
+                ))
+                .await
+                .expect("the live claim after the merge")
+                .written()
+                .expect("accepted");
+            folded
+        }
+        None => legacy::writer_over_store(&pool, store.clone()).await,
+    };
     (pool, store, folded)
 }
 
@@ -222,7 +272,7 @@ fn from_state(folded: &Folded, handle: &str) -> (Vec<EntityVersion>, FieldAges) 
 /// The six versions include the merge row even after a later survivor claim.
 #[tokio::test]
 async fn merge_versions_live_history_matches_the_six_store_versions() {
-    let (pool, _store, folded) = merged("merge-versions-live").await;
+    let (pool, _store, folded) = merged("merge-versions-live", true).await;
     let expected = persisted_history(&pool, &EntityId("person:homer".into()))
         .await
         .expect("store history");
@@ -237,7 +287,7 @@ async fn merge_versions_live_history_matches_the_six_store_versions() {
 /// A moved child's versions and newest change come from the same merge.
 #[tokio::test]
 async fn merge_versions_live_child_history_and_ages_match_the_store() {
-    let (pool, _store, folded) = merged("merge-versions-child").await;
+    let (pool, _store, folded) = merged("merge-versions-child", true).await;
     let child = EntityId("work:gamma".into());
     let expected = persisted_history(&pool, &child)
         .await
@@ -261,7 +311,7 @@ async fn merge_versions_live_child_history_and_ages_match_the_store() {
 
 #[tokio::test]
 async fn merge_versions_import_matches_the_same_six_store_versions() {
-    let (pool, store, _folded) = merged("merge-versions-import").await;
+    let (pool, store, _folded) = merged("merge-versions-import", false).await;
     let read = store.import_rows().await.expect("read the stored rows");
     let events = jojobot_domain::log::claims::import::import(&read.rows).expect("map the rows");
     let state = jojobot_domain::log::claims::State::replay(&events);
@@ -283,7 +333,7 @@ async fn merge_versions_import_matches_the_same_six_store_versions() {
 
 #[tokio::test]
 async fn merge_versions_import_keeps_the_childs_historic_snapshot_and_ages() {
-    let (pool, store, folded) = merged("merge-versions-import-child").await;
+    let (pool, store, folded) = merged("merge-versions-import-child", false).await;
     let child = EntityId("work:gamma".into());
     let writes = jojobot_domain::log::claims::Writes::over_log(
         folded.writer().write_port(),
@@ -302,6 +352,11 @@ async fn merge_versions_import_keeps_the_childs_historic_snapshot_and_ages() {
         .expect("later edit")
         .written()
         .expect("accepted");
+    sqlx::query("UPDATE entity SET parent = (SELECT badge FROM entity WHERE id = 'person:homer') WHERE id = 'work:gamma'")
+        .execute(&pool)
+        .await
+        .expect("the child's parent as the old edit served it");
+    seed_name(&pool, child.as_str(), "Gamma later").await;
     let read = store.import_rows().await.expect("read the stored rows");
     let events = jojobot_domain::log::claims::import::import(&read.rows).expect("map the rows");
     let state = jojobot_domain::log::claims::State::replay(&events);
@@ -335,11 +390,11 @@ async fn merge_versions_import_keeps_the_childs_historic_snapshot_and_ages() {
     );
 }
 
-/// A folded row is still a stored row. Its empty page and its own history do
-/// not become the survivor's page merely because address resolution follows it.
+/// Reads through a folded handle follow the survivor; a scan keeps the empty
+/// duplicate document beside that forwarding path.
 #[tokio::test]
 async fn merge_versions_folded_reads_match_the_store() {
-    let (_pool, store, folded) = merged("merge-versions-folded-reads").await;
+    let (pool, store, folded) = merged("merge-versions-folded-reads", false).await;
     let reads = folded.reads();
     let writes = jojobot_domain::log::claims::Writes::over_log(
         folded.writer().write_port(),
@@ -349,6 +404,17 @@ async fn merge_versions_folded_reads_match_the_store() {
     let gone = EntityId("person:bart".into());
     let mut differences = Vec::new();
     macro_rules! same {
+        (claim_histories) => {{
+            let actual = reads.claim_histories(&gone).await.map(|histories| {
+                histories.into_iter().collect::<std::collections::BTreeMap<_, _>>()
+            });
+            let expected = persisted_reads(&store).await.claim_histories(&gone).await.map(|histories| {
+                histories.into_iter().collect::<std::collections::BTreeMap<_, _>>()
+            });
+            if actual != expected {
+                differences.push(format!("claim_histories: State {actual:?}; store {expected:?}"));
+            }
+        }};
         ($method:ident $(, $arg:expr)*) => {{
             let actual = format!("{:?}", reads.$method(&gone $(, $arg)*).await);
             let expected = format!("{:?}", persisted_reads(&store).await.$method(&gone $(, $arg)*).await);
@@ -373,7 +439,13 @@ async fn merge_versions_folded_reads_match_the_store() {
     same!(children);
     same!(thought_writers);
     same!(history, "engine_record");
-    assert_eq!(reads.image_field(&gone, "engine_record"), Some(None));
+    assert_eq!(
+        reads.image_field(&gone, "engine_record"),
+        Some(Some("merge".into()))
+    );
+    let duplicate = reads.scan_entity(&gone).await.unwrap().unwrap();
+    assert!(duplicate.facts.is_empty());
+    assert!(duplicate.fields.is_empty());
     writes
         .update_fact(
             &FactAddress::new(EntityId("person:homer".into()), FactId("f1".into())),
@@ -387,6 +459,32 @@ async fn merge_versions_folded_reads_match_the_store() {
         .expect("revise the moved claim")
         .written()
         .expect("accepted");
+    // The retained row writer put an edit beside the original, folded home.
+    // Import follows its merge map to the address the native write just used.
+    sqlx::query(
+        "UPDATE fact SET content = 'revised after the merge' \
+         WHERE entity = (SELECT badge FROM entity WHERE id = 'person:bart') AND id = 'f1'",
+    )
+    .execute(&pool)
+    .await
+    .expect("the current historical claim wording");
+    sqlx::query(
+        "INSERT INTO fact_write (entity, fact_id, ordinal, content, details, provenance, \
+         standing, status, recorded_at, happened_at, happened_through, edge_shape, \
+         edge_object, derived_from, derived_from_id, inserted_at, stale_after, \
+         written_at, session, refs, stands_for, receipt, app_stamp, bot) \
+         SELECT entity, fact_id, ordinal + 1, 'revised after the merge', details, provenance, \
+         standing, status, recorded_at, happened_at, happened_through, edge_shape, \
+         edge_object, derived_from, derived_from_id, inserted_at, stale_after, ?, \
+         NULL, refs, stands_for, receipt, app_stamp, \
+         (SELECT badge FROM entity WHERE id = 'bot:beta') FROM fact_write \
+         WHERE entity = (SELECT badge FROM entity WHERE id = 'person:bart') AND fact_id = 'f1' \
+         ORDER BY ordinal DESC LIMIT 1",
+    )
+    .bind(jiff::Timestamp::now().to_string())
+    .execute(&pool)
+    .await
+    .expect("the historical moved-claim revision");
     same!(field_ages);
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
