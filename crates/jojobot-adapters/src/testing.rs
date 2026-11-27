@@ -1500,3 +1500,5 @@ pub mod overlay_contract;
 mod supplied_ports;
 #[cfg(test)]
 mod kind_ports;
+#[cfg(test)]
+mod stored_describing_ports;
