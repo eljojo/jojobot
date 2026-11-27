@@ -1498,3 +1498,5 @@ pub mod log_memory;
 pub mod overlay_contract;
 #[cfg(test)]
 mod supplied_ports;
+#[cfg(test)]
+mod kind_ports;
