@@ -15,6 +15,9 @@ pub struct ReplayProbe<'a> {
     pub writes: &'a Writes,
     pub reads: &'a Reads,
     pub pool: &'a sqlx::MySqlPool,
+    /// The writer of the world, drained before a read is measured: the layers that follow
+    /// a write (the heartbeat home, the follower) finish their statements first.
+    pub writer: jojobot_adapters::writer::Writer,
 }
 impl ReplayProbe<'_> {
     async fn check<T: Debug, A: Future<Output = T>, B: Future<Output = T>>(
@@ -25,6 +28,7 @@ impl ReplayProbe<'_> {
         live: A,
         cold: B,
     ) {
+        self.writer.drain().await;
         let before = super::answered(self.pool).await;
         let from_live = format!("{:?}", live.await);
         let after = super::answered(self.pool).await;

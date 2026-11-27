@@ -34,6 +34,7 @@ async fn the_image_answers_as_the_real_store_does_after_every_kind_of_write() {
         writes: &world.writes,
         reads: &world.reads,
         pool: &pool,
+        writer: world.writer(),
     };
     fold_image_log::walk_every_kind_of_write(&probe).await;
     drop(world);
@@ -56,6 +57,7 @@ async fn a_merge_and_a_rename_among_holders_leave_the_image_as_the_real_store_an
         writes: &world.writes,
         reads: &world.reads,
         pool: &pool,
+        writer: world.writer(),
     };
     fold_image_log::walk_a_merge_and_a_rename_among_holders(&probe).await;
     fold_image_log::walk_a_merge_among_holders_of_one_name(&probe).await;
@@ -135,16 +137,18 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
         .await
         .expect("a database");
     migrate::run(&pool).await.expect("the schema");
-    let (_store, folded) = loaded(pool.clone()).await;
+    let (store, folded) = loaded(pool.clone()).await;
     let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
         "jojobot".into(),
     ));
     let writer = folded.writer();
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        writer.write_port(),
+    // The handle the served process writes through, with the heartbeat home: a plain
+    // renewal is kept in place there and appends no write to the claim.
+    let writes = jojobot_adapters::follower::served_writes(
+        &writer,
         jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.serial());
+        &store,
+    );
     Box::pin(jojobot_domain::log::claims::job::within(
         job,
         renewal(&writes, &folded.reads()),
