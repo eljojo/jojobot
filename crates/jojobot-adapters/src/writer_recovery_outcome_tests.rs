@@ -136,9 +136,21 @@ async fn writer_recovery_an_unheld_read_refuses_until_the_native_rail_recovers()
 
 #[tokio::test]
 async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
-    use crate::{counted::Counted, dolt::memory::DoltMemory, fold::Folded};
+    use crate::{dolt::memory::DoltMemory, served_state::ServedState};
     use jojobot_domain::memory::testing::contract::state;
-    use jojobot_domain::memory::{EntityId, Memory, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct CountedPackets(Arc<AtomicUsize>);
+    impl CountedPackets {
+        fn reset(&self) {
+            self.0.store(0, Ordering::SeqCst);
+        }
+        fn calls(&self) -> usize {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
 
     let scratch = Scratch::new("writer-memory-reload");
     let mut server = Dolt::start(&scratch.0, free_port())
@@ -147,7 +159,7 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
     let pool = migrated_database(&server, "reload_gamma")
         .await
         .expect("schema");
-    let seeding = crate::testing::TestStore::open(&pool).await.into_folded();
+    let seeding = crate::testing::TestStore::open(&pool).await;
     let date = jiff::civil::date(2026, 9, 1);
     let mut seeded = Vec::new();
     for name in [
@@ -155,13 +167,18 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
     ] {
         let id = EntityId(format!("topic:{name}"));
         let new = NewEntity::new(id.clone(), name, "writer-recovery");
-        let mut added = seeding.add_entity(new.clone()).await.expect("entity");
+        let mut added = seeding
+            .writes
+            .add_entity(new.clone())
+            .await
+            .expect("entity");
         if let jojobot_domain::memory::Guarded::Blocked {
             attempted,
             candidates,
         } = added
         {
             added = seeding
+                .writes
                 .add_entity(NewEntity {
                     override_token: Some(jojobot_domain::memory::guard::override_token(
                         &attempted,
@@ -181,6 +198,7 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
         );
         for number in 0..10 {
             seeding
+                .writes
                 .capture(state(NewFact::about(
                     id.clone(),
                     format!("{name} {number}"),
@@ -194,18 +212,31 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
         seeded.push(id);
     }
     drop(seeding);
-    let served = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let counted = Arc::new(Counted::new(served));
+    let counted = CountedPackets::default();
+    let armed = Arc::new(AtomicBool::new(false));
+    let (port, dropped, proxy) = crate::dolt_log::tests::lost_commit_reply_proxy_counted(
+        pool.connect_options().get_port(),
+        armed.clone(),
+        counted.0.clone(),
+    )
+    .await;
+    let source = sqlx::mysql::MySqlPoolOptions::new()
+        .connect_lazy_with((*pool.connect_options()).clone().port(port));
+    let served = DoltMemory::open(source.clone()).journaled();
     let writer = crate::writer::Writer::default();
-    let image = Arc::new(Folded::new(counted.clone()).with_writer(writer.clone()));
-    crate::testing::open_seam(&writer, &pool).await;
+    let image = ServedState::new(writer.clone(), Arc::new(served.heartbeat_home()));
+    crate::testing::open_seam(&writer, &source).await;
     image.rebuild().await.expect("published rail");
-    let folded = crate::search::IndexedMemory::with_writer(image, writer.clone())
+    let reads = image.reads();
+    let writes =
+        crate::follower::served_writes(&writer, jojobot_domain::clock::Clock::Real, &served);
+    let folded = crate::search::IndexedMemory::over_reads(reads.clone(), writer.clone())
         .expect("the production search decorator");
     folded.rebuild().await.expect("published index");
     let epoch = folded.index().names_epoch();
-    counted.lose_next_capture_reply();
-    let error = folded
+    counted.reset();
+    armed.store(true, Ordering::SeqCst);
+    let error = writes
         .capture(state(NewFact::about(
             seeded[0].clone(),
             "Alpha recovered",
@@ -213,6 +244,11 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
         )))
         .await
         .expect_err("receipt lost");
+    dropped.notified().await;
+    assert!(
+        counted.calls() > 0,
+        "the proxy counts native capture traffic"
+    );
     assert!(
         matches!(error, jojobot_domain::memory::MemoryError::Indeterminate),
         "{error}"
@@ -225,7 +261,7 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
     // The claims live in the log and the State, so the published image is what
     // holds them: the lost capture landed once and every other thing kept its ten.
     for id in &seeded {
-        let held = folded.recall(id).await.expect("published").len();
+        let held = reads.recall(id).await.expect("published").len();
         assert_eq!(held, if id == &seeded[0] { 11 } else { 10 }, "{id}");
     }
     assert_eq!(counted.calls(), 0, "recovery discarded the image");
@@ -241,6 +277,7 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
         seeded.len(),
         counts.reload_micros
     );
+    proxy.abort();
     server.stop().await;
 }
 
@@ -324,7 +361,7 @@ async fn writer_recovery_an_ambiguous_mail_commit_uses_the_same_native_rail_relo
 /// process could not write.
 #[tokio::test]
 async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writer() {
-    use crate::{dolt::memory::DoltMemory, fold::Folded};
+    use crate::{dolt::memory::DoltMemory, served_state::ServedState};
     use jojobot_domain::memory::testing::contract::state;
     use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
@@ -342,10 +379,11 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
 
     let first = crate::writer::Writer::default();
     crate::testing::open_seam(&first, &pool).await;
-    let image = Arc::new(Folded::new(native.clone()).with_writer(first.clone()));
+    let image = ServedState::new(first.clone(), Arc::new(native.heartbeat_home()));
     image.rebuild().await.expect("published rail");
-    let indexed = crate::search::IndexedMemory::with_writer(image, first.clone())
+    let indexed = crate::search::IndexedMemory::over_reads(image.reads(), first.clone())
         .expect("the production search decorator");
+    drop(image);
     // **The mail index and the push nudge are subscribed as the binary does.**
     // Each holds the writer, so a strong subscription from the publication would
     // keep the connection open after every owner had gone.
@@ -386,7 +424,7 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
 
     let second = crate::writer::Writer::default();
     crate::testing::open_seam(&second, &pool).await;
-    let fresh = Folded::new(native.clone()).with_writer(second.clone());
+    let fresh = ServedState::new(second.clone(), Arc::new(native.heartbeat_home()));
     fresh.rebuild().await.expect("published rail");
     let writes = jojobot_domain::log::claims::Writes::over_log(
         second.write_port(),

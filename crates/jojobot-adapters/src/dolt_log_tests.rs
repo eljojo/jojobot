@@ -65,6 +65,16 @@ pub(crate) async fn lost_commit_reply_proxy_when(
     upstream: u16,
     once: Arc<std::sync::atomic::AtomicBool>,
 ) -> (u16, Arc<tokio::sync::Notify>, tokio::task::JoinHandle<()>) {
+    lost_commit_reply_proxy_counted(upstream, once, Arc::new(Default::default())).await
+}
+
+/// The same real connection fault, with each client packet counted so a State read can
+/// assert that it sent nothing to the native store.
+pub(crate) async fn lost_commit_reply_proxy_counted(
+    upstream: u16,
+    once: Arc<std::sync::atomic::AtomicBool>,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+) -> (u16, Arc<tokio::sync::Notify>, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap();
@@ -75,6 +85,7 @@ pub(crate) async fn lost_commit_reply_proxy_when(
         while let Ok((client, _)) = listener.accept().await {
             let once = once.clone();
             let signal = signal.clone();
+            let calls = calls.clone();
             tokio::spawn(async move {
                 let upstream = tokio::net::TcpStream::connect(("127.0.0.1", upstream)).await?;
                 let (mut from_client, mut to_client) = client.into_split();
@@ -83,6 +94,7 @@ pub(crate) async fn lost_commit_reply_proxy_when(
                 let requests = async {
                     loop {
                         let bytes = packet(&mut from_client).await?;
+                        calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         if bytes[4..] == *b"\x03COMMIT"
                             && once.swap(false, std::sync::atomic::Ordering::SeqCst)
                         {

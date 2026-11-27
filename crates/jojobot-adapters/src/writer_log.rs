@@ -83,7 +83,18 @@ impl WriterLog {
         let done = Box::pin(self.writer.run(async move {
             guarded(&writer, RAIL, work, || {
                 let log = log.clone();
-                async move { log.settle_in_fence().await }
+                let writer = writer.clone();
+                async move {
+                    log.settle_in_fence().await?;
+                    // The recovered tail may have changed any name. Delivery waits for
+                    // the outer writer job, after the seam has replayed that tail.
+                    writer.publish(crate::writer::publish::Change::Things {
+                        touched: Vec::new(),
+                        names_changed: true,
+                        generation: None,
+                    });
+                    Ok::<(), LogError>(())
+                }
             })
             .await
         }))
