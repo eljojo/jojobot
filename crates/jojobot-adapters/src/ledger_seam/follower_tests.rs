@@ -55,14 +55,14 @@ async fn a_write_of_the_log_path_is_found_by_search_through_the_follower() {
     writes
         .add_entity(NewEntity::new(
             EntityId("person:marge".into()),
-            "Sigmund",
+            "Milhouse",
             "fixture",
         ))
         .await
         .expect("the thing commits");
 
     assert!(
-        found(&indexed, "Sigmund")
+        found(&indexed, "Milhouse")
             .await
             .contains(&"person:marge".to_string()),
         "search finds what the log path wrote"
@@ -79,14 +79,14 @@ async fn without_the_follower_the_write_is_not_found() {
     writes
         .add_entity(NewEntity::new(
             EntityId("person:marge".into()),
-            "Sigmund",
+            "Milhouse",
             "fixture",
         ))
         .await
         .expect("the thing commits");
 
     assert!(
-        found(&indexed, "Sigmund").await.is_empty(),
+        found(&indexed, "Milhouse").await.is_empty(),
         "an index nobody told does not hold the write"
     );
     assert_eq!(follower.generation(), 0);
