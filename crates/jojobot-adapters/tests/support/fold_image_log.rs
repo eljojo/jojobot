@@ -11,6 +11,34 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::future::Future;
 
+/// Replay the durable member positions too: position zero would put native
+/// writes before ImportCompleted and give their kept marks imported meaning.
+pub async fn replayed_reads(pool: &sqlx::MySqlPool) -> Reads {
+    let batches: Vec<(u64, Vec<u8>)> = sqlx::query_as(
+        "SELECT first_position, payload FROM event_log WHERE first_position IS NOT NULL ORDER BY first_position",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("the durable batches read");
+    let mut state = State::default();
+    for (first, payload) in batches {
+        for (index, member) in jojobot_adapters::testing::stored_members(&payload)
+            .iter()
+            .enumerate()
+        {
+            if let Some(event) = jojobot_adapters::claims_log::codec::decode_own(member)
+                .expect("a stored claims event reads")
+            {
+                state.apply_at(&event, jojobot_domain::log::Position(first + index as u64));
+            }
+        }
+    }
+    Reads::new(
+        std::sync::Arc::new(std::sync::Mutex::new(state)),
+        std::sync::Arc::new(|| Ok(())),
+    )
+}
+
 pub struct ReplayProbe<'a> {
     pub writes: &'a Writes,
     pub reads: &'a Reads,
@@ -29,9 +57,12 @@ impl ReplayProbe<'_> {
         cold: B,
     ) {
         self.writer.drain().await;
-        let before = super::answered(self.pool).await;
+        // Reacquiring the pool can open a connection and count its initialization
+        // SET as the read's work. Both counter queries use this held connection.
+        let mut counter = self.pool.acquire().await.expect("the counter connection");
+        let before = super::answered(&mut counter).await;
         let from_live = format!("{:?}", live.await);
-        let after = super::answered(self.pool).await;
+        let after = super::answered(&mut counter).await;
         assert_eq!(
             after,
             before + 1,
@@ -44,11 +75,7 @@ impl ReplayProbe<'_> {
         );
     }
     pub async fn agree(&self, when: &str) {
-        let events = jojobot_adapters::testing::claims_events(self.pool).await;
-        let cold = Reads::new(
-            std::sync::Arc::new(std::sync::Mutex::new(State::replay(events.iter()))),
-            std::sync::Arc::new(|| Ok(())),
-        );
+        let cold = replayed_reads(self.pool).await;
         let f = self.reads;
         let d = &cold;
 
@@ -133,9 +160,18 @@ impl ReplayProbe<'_> {
             .await;
             self.check(when, "scan_entity", s, f.scan_entity(h), d.scan_entity(h))
                 .await;
-            // The document a scan reads and the records a recall reads are one
-            // read of the same rows; the image keeps one copy of them.
-            if let (Ok(Some(doc)), Ok(recalled)) = (d.scan_entity(h).await, d.recall(h).await) {
+            // A forwarding document is empty. Recall follows it, so compare
+            // those records with the survivor's document.
+            if let (Ok(Some(mut doc)), Ok(recalled)) = (d.scan_entity(h).await, d.recall(h).await) {
+                while let Some(survivor) = doc.entity.as_ref().and_then(|e| e.merged_into.clone()) {
+                    assert!(doc.facts.is_empty(), "{when}: forwarding facts at {s}");
+                    assert!(doc.fields.is_empty(), "{when}: forwarding fields at {s}");
+                    doc = d
+                        .scan_entity(&survivor)
+                        .await
+                        .expect("the survivor scan reads")
+                        .expect("the survivor has a document");
+                }
                 assert_eq!(
                     format!("{:?}", doc.facts),
                     format!("{recalled:?}"),

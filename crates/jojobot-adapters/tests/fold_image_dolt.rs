@@ -62,13 +62,7 @@ async fn a_merge_and_a_rename_among_holders_leave_the_image_as_the_real_store_an
     fold_image_log::walk_a_merge_and_a_rename_among_holders(&probe).await;
     fold_image_log::walk_a_merge_among_holders_of_one_name(&probe).await;
     probe.agree("after a cold replay").await;
-    let events = jojobot_adapters::testing::claims_events(&pool).await;
-    let cold = jojobot_domain::log::claims::Reads::new(
-        Arc::new(std::sync::Mutex::new(
-            jojobot_domain::log::claims::State::replay(events.iter()),
-        )),
-        Arc::new(|| Ok(())),
-    );
+    let cold = fold_image_log::replayed_reads(&pool).await;
     fold_image_log::the_fold_answers_who_points_at_every_name_as_the_store_does(
         &cold,
         &world.reads,
@@ -155,7 +149,8 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
     ))
     .await;
     let role = EntityId("role:contract-renew-whole".into());
-    let before = answered(&pool).await;
+    let mut counter = pool.acquire().await.expect("the counter connection");
+    let before = answered(&mut counter).await;
     let live = folded
         .reads()
         .field_ages(&role)
@@ -166,7 +161,7 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
         "the signal follows the heartbeat: {live:?}"
     );
     assert_eq!(
-        answered(&pool).await - before - 1,
+        answered(&mut counter).await - before - 1,
         0,
         "the live age read uses the image"
     );
@@ -174,17 +169,18 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
     drop(writer);
     drop(folded);
     let (_store, folded) = loaded(pool.clone()).await;
-    let before = answered(&pool).await;
+    let before = answered(&mut counter).await;
     assert_eq!(
         folded.reads().field_ages(&role).await.unwrap(),
         live,
         "after fill"
     );
     assert_eq!(
-        answered(&pool).await - before - 1,
+        answered(&mut counter).await - before - 1,
         0,
         "the filled age read uses the image"
     );
+    drop(counter);
     server.stop().await;
 }
 
@@ -350,9 +346,9 @@ fn computed_patch(mut patch: FactPatch) -> FactPatch {
     patch
 }
 
-async fn answered(pool: &sqlx::MySqlPool) -> i64 {
+async fn answered(connection: &mut sqlx::MySqlConnection) -> i64 {
     let (_, count): (String, String) = sqlx::query_as("SHOW GLOBAL STATUS LIKE 'Questions'")
-        .fetch_one(pool)
+        .fetch_one(connection)
         .await
         .expect("the server counts its statements");
     count.parse().expect("a count")
