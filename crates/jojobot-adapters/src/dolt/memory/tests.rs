@@ -231,6 +231,15 @@ async fn imported_kept_marks_with_writer(
         .await
         .expect("the fixture's field moments");
     if !moved {
+        let stored_under_folded: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM fact_write WHERE entity = ?")
+            .bind(keys[1].as_str()).fetch_one(&pool).await.expect("counts");
+        assert!(stored_under_folded > 0, "the rows are back under the folded key");
+        for table in ["fact_event_ref", "fact_stands_for"] {
+            let own: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT COUNT(*) FROM {table} WHERE fact_home = ?"
+            ))).bind(keys[1].as_str()).fetch_one(&pool).await.expect("counts");
+            assert!(own > 0, "{table}: the claim's own rows are back under the folded key");
+        }
         let edge: Option<String> = sqlx::query_scalar(
             "SELECT edge_object FROM fact WHERE entity = ? AND edge_object IS NOT NULL",
         )
@@ -255,6 +264,49 @@ async fn imported_kept_marks_with_writer(
 }
 
 type KeptMarks = (Option<Vec<String>>, Option<Vec<String>>);
+
+#[tokio::test]
+async fn claims_left_in_place_by_a_merge_read_like_claims_moved_by_it() {
+    let mut before: Option<(Vec<Fact>, Vec<Option<Fact>>, Option<Fact>)> = None;
+    for moved in [true, false] {
+        let (reads, _, mappings) = imported_kept_marks(moved, false).await;
+        let survivor = EntityId::person("person:homer");
+        let folded = EntityId::person("person:apu");
+        // The old substrate read addresses under a stored home without following
+        // a redirect. Its log equivalent is the document of that same home.
+        let listed = reads.scan_entity(&survivor).await.expect("the substrate projects")
+            .expect("the survivor document").facts;
+        let mut each = Vec::new();
+        for (_, now) in &mappings {
+            each.push(listed.iter().find(|fact| fact.id.as_str() == now).cloned());
+        }
+        let own = listed.iter().find(|fact| fact.id.as_str() == "f1").cloned();
+        let folded_list = reads.scan_entity(&folded).await.expect("the substrate projects")
+            .expect("the folded document").facts;
+        if let Some((moved_list, moved_each, moved_own)) = &before {
+            assert_eq!(&listed, moved_list);
+            for (((_, now), control), fact) in mappings.iter().zip(moved_each).zip(&each) {
+                assert_eq!(fact, control, "{now}");
+            }
+            assert_eq!(&own, moved_own, "the survivor's own claim reads as it did");
+            assert!(folded_list.is_empty(), "the folded thing lists nothing of its own");
+            for (was, _) in &mappings {
+                assert_eq!(folded_list.iter().find(|fact| fact.id.as_str() == was).cloned(), None,
+                    "{was}: the old address answers nothing under the folded key");
+            }
+        } else {
+            assert_eq!(listed.len(), 5, "the survivor's own, two moved and the account");
+            assert!(each.iter().all(Option::is_some), "{each:?}");
+            assert!(each.iter().flatten().any(|fact| !fact.refs.is_empty()),
+                "a folded claim's own reference reads on the survivor: {each:?}");
+            assert!(each.iter().flatten().any(|fact| !fact.stands_for.is_empty()),
+                "and so does its own mark: {each:?}");
+            assert!(own.is_some());
+            assert!(folded_list.is_empty());
+            before = Some((listed, each, own));
+        }
+    }
+}
 
 #[tokio::test]
 async fn claim_histories_left_in_place_by_a_merge_read_like_ones_moved_by_it() {
