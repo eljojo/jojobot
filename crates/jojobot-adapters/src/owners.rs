@@ -71,24 +71,25 @@ fn store(e: MemoryError) -> MailboxError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jojobot_domain::memory::testing::{InMemoryMemory, reads_of};
-    use jojobot_domain::memory::{Memory, NewEntity};
+    use crate::testing::log_harness::LogHarness;
+    use jojobot_domain::memory::NewEntity;
     use std::sync::Arc;
 
     /// The reads of a State holding exactly these handles, each named after its own slug.
     async fn roster(handles: &[&str]) -> Reads {
-        let memory = InMemoryMemory::booted();
+        let memory = LogHarness::boot(&Default::default(), &[]).await;
         for handle in handles {
             let id = EntityId((*handle).to_string());
             let name = id.slug().to_string();
             memory
+                .writes
                 .add_entity(NewEntity::new(id, name, "the fixture"))
                 .await
                 .expect("the fake takes the entity")
                 .written()
                 .expect("the roster's handles do not collide");
         }
-        reads_of(&memory)
+        memory.reads.clone()
     }
 
     /// **A handle that is in the entity world resolves, and nothing else about
@@ -146,8 +147,8 @@ mod tests {
     /// resembles this" when in fact nothing was looked at.
     #[tokio::test]
     async fn an_entity_world_that_cannot_be_reached_is_an_error_not_an_absence() {
-        let memory = InMemoryMemory::booted();
-        let lender = memory.claims_lender().expect("the fake lends a State");
+        let memory = LogHarness::boot(&Default::default(), &[]).await;
+        let lender = memory.reads.claims_lender().expect("the log lends a State");
         let asked = EntityId("bot:gamma".into());
 
         let down = MemoryOwners::new(Reads::new(
