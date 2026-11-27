@@ -146,7 +146,10 @@ async fn a_lost_acknowledgement_is_answered_as_a_repeat_on_the_resend() {
         .record_app_event(an_event("event:alpha", "Homer's show", "one", "digest-a"))
         .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
-    assert!(seam.behind(), "the seam does not know the log's head");
+    assert!(
+        !seam.behind(),
+        "the seam recovered the lost acknowledgement before it answered"
+    );
     let before = batches(&log).await;
 
     let resent = writes

@@ -518,6 +518,12 @@ impl Seam {
                 }
                 Ok(Append::Indeterminate) | Err(jojobot_domain::log::LogError::Indeterminate) => {
                     self.lock().behind = true;
+                    // **A lost acknowledgement is recovered in this job**, before the
+                    // answer: the store fences the connection that sent the write, and the
+                    // catch-up reads what the log holds, so a read that follows is not
+                    // served from before a write that landed. A catch-up that fails
+                    // leaves the seam behind, and the next write settles it as before.
+                    let _ = self.catch_up().await;
                     return Err(LedgerError::Indeterminate);
                 }
                 Err(jojobot_domain::log::LogError::Conflict) => {

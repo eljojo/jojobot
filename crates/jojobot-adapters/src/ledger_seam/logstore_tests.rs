@@ -153,12 +153,11 @@ async fn a_write_decided_over_the_state_commits_as_one_append_and_reads_back() {
     );
 }
 
-/// **An append whose outcome is not known leaves the seam behind, and the next write
-/// settles from the log before it builds.** The log took the first write and lost its
-/// acknowledgement: the State has not seen it, a read answers without it, and the next
-/// submit applies it first and then appends after it.
+/// **An append whose outcome is not known is recovered before the seam answers.** The log
+/// took the first write and lost its acknowledgement: the seam reads the log again in the
+/// same job, so a read that follows serves the write, and the next submit appends after it.
 #[tokio::test]
-async fn an_indeterminate_append_leaves_the_seam_behind_and_the_next_write_settles_first() {
+async fn an_indeterminate_append_is_recovered_before_the_seam_answers_and_the_next_write_follows() {
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -168,15 +167,18 @@ async fn an_indeterminate_append_leaves_the_seam_behind_and_the_next_write_settl
         .submit(vec![], creating(&seam, "person:marge", "badge-1"), at(1))
         .await;
     assert!(matches!(lost, Err(LedgerError::Indeterminate)), "{lost:?}");
-    assert!(seam.behind(), "the seam does not know the log's head");
+    assert!(
+        !seam.behind(),
+        "the seam recovered the lost acknowledgement before it answered"
+    );
     assert!(
         reads
             .list_entities(None)
             .await
             .expect("the State reads")
             .iter()
-            .all(|entity| entity.id.as_str() != "person:marge"),
-        "a read answers from the State as it was: the write is not applied until the log says so"
+            .any(|entity| entity.id.as_str() == "person:marge"),
+        "a read answers from the State as the log holds it: the write the log took is applied"
     );
 
     seam.submit(vec![], creating(&seam, "person:lisa", "badge-2"), at(2))
@@ -703,7 +705,10 @@ async fn a_write_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat()
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
-    assert!(seam.behind(), "the seam does not know the log's head");
+    assert!(
+        !seam.behind(),
+        "the seam recovered the lost acknowledgement before it answered"
+    );
 
     // The resend: the next call settles first, and finds the id spent by the write the
     // log took.
@@ -1278,7 +1283,10 @@ async fn a_capture_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
-    assert!(seam.behind(), "the seam does not know the log's head");
+    assert!(
+        !seam.behind(),
+        "the seam recovered the lost acknowledgement before it answered"
+    );
 
     let resent = request::within(
         a_call("alpha"),
@@ -1671,7 +1679,10 @@ async fn an_indeterminate_claim_writes_nothing_to_the_home() {
         .await;
 
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
-    assert!(seam.behind(), "the seam does not know the log's head");
+    assert!(
+        !seam.behind(),
+        "the seam recovered the lost acknowledgement before it answered"
+    );
     assert!(
         home.told().is_empty(),
         "the home is not told of a batch that may not have landed: {:?}",

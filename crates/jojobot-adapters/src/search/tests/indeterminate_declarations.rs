@@ -55,19 +55,9 @@ async fn an_indeterminate_kind_declaration_does_not_leave_a_scan_from_before_it(
         )
         .await;
     assert!(matches!(declared, Err(MemoryError::Indeterminate)));
-    // A read may serve the last applied State while the ledger is behind. The
-    // next write settles the unknown append before it prepares its own change.
-    harness
-        .writes
-        .declare_type(
-            DeclaredType::shipped(
-                "thing",
-                vec![jojobot_domain::memory::types::Field::summing("laps")],
-            ),
-            None,
-        )
-        .await
-        .expect("the retry recovers the declaration whose answer was lost");
+    // **The seam recovers a lost acknowledgement before it answers**, so the read that
+    // follows is not served from before the write: the declaration landed, and the scan
+    // sums the laps.
     assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("2"));
 }
 

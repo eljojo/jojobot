@@ -196,11 +196,14 @@ async fn a_submitted_commit_whose_answer_is_lost_is_settled_by_the_next_write() 
                 matches!(lost, Err(LedgerError::Indeterminate)),
                 "the caller is not told the commit landed: {lost:?}"
             );
-            assert!(seam.behind(), "the seam knows it may be behind the log");
+            assert!(
+                !seam.behind(),
+                "the seam recovered the lost acknowledgement before it answered"
+            );
             assert_eq!(
                 held(&seam, &["one"]),
-                [false],
-                "the State does not hold a write the log has not told it of"
+                [true],
+                "the State holds the write the log took, read again in the same job"
             );
             seam.submit(
                 vec![LedgerEvent::RequestCommitted(commit("two"))],

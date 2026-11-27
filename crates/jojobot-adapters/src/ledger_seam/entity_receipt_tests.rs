@@ -91,7 +91,10 @@ async fn resent<'a>(
     let lost = request::within(scope.clone(), request::armed(first)).await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
-    assert!(seam.behind(), "the seam does not know the log's head");
+    assert!(
+        !seam.behind(),
+        "the seam recovered the lost acknowledgement before it answered"
+    );
 
     let again = request::within(a_call("alpha"), request::armed(resend)).await;
     assert!(
@@ -119,7 +122,10 @@ async fn lost_once<'a>(
     let lost = request::within(scope.clone(), request::armed(first)).await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
-    assert!(seam.behind(), "the seam does not know the log's head");
+    assert!(
+        !seam.behind(),
+        "the seam recovered the lost acknowledgement before it answered"
+    );
 
     let _ = request::within(a_call("alpha"), request::armed(resend)).await;
     let landed = landed_under_alpha(seam).expect("the ledger holds the id the lost write spent");
