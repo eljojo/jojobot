@@ -14,10 +14,19 @@ mod merge_numbering;
 async fn imported_kept_marks(
     moved: bool,
     chain: bool,
+) -> (jojobot_domain::log::claims::Reads, FactAddress, Vec<(String, String)>) {
+    let (reads, pointing, mappings, _) = imported_kept_marks_with_writer(moved, chain).await;
+    (reads, pointing, mappings)
+}
+
+async fn imported_kept_marks_with_writer(
+    moved: bool,
+    chain: bool,
 ) -> (
     jojobot_domain::log::claims::Reads,
     FactAddress,
     Vec<(String, String)>,
+    crate::writer::Writer,
 ) {
     let pool = shared_database("imported_kept_marks")
         .await
@@ -46,11 +55,10 @@ async fn imported_kept_marks(
             .expect("allowed");
     }
     let source = memory
-        .seed_capture(NewFact::about(
-            folded.clone(),
-            "runs the store",
-            date(2026, 9, 1),
-        ))
+        .seed_capture(NewFact {
+            refs: vec![pointing.clone()],
+            ..NewFact::about(folded.clone(), "runs the store", date(2026, 9, 1))
+        })
         .await
         .expect("capture")
         .written()
@@ -94,6 +102,18 @@ async fn imported_kept_marks(
         .await
         .expect("the second historical write");
     tx.commit().await.expect("the write commits");
+    let mut second = memory.seed_capture(NewFact {
+        fields: [("own_shift".to_string(), "night".to_string())].into(),
+        ..NewFact::about(folded.clone(), "closes at night", date(2026, 9, 1))
+    }).await.expect("the second folded claim").written().expect("allowed");
+    second.home = keys[1].clone();
+    second.subject = keys[1].clone();
+    second.content = "closes at midnight".into();
+    second.provenance = Provenance::Inference;
+    second.stands_for = vec![FactAddress::new(keys[0].clone(), FactId("f1".into()))];
+    let mut tx = pool.begin().await.expect("a transaction");
+    memory.write_fact(&mut tx, &second, &memory.clock, None, None).await.expect("the folded claim's revision");
+    tx.commit().await.expect("the revision commits");
     memory
         .seed_merge(
             &folded,
@@ -121,6 +141,7 @@ async fn imported_kept_marks(
                 "UPDATE fact_stands_for SET source_home = ?, source_id = ? WHERE source_home = ? AND source_id = ?",
                 "UPDATE fact SET derived_from = ?, derived_from_id = ? WHERE derived_from = ? AND derived_from_id = ?",
                 "UPDATE fact_write SET derived_from = ?, derived_from_id = ? WHERE derived_from = ? AND derived_from_id = ?",
+                "UPDATE field_write SET entity = ?, fact_id = ? WHERE entity = ? AND fact_id = ?",
             ] {
                 sqlx::query(sql)
                     .bind(keys[0].as_str())
@@ -230,10 +251,98 @@ async fn imported_kept_marks(
     crate::testing::legacy::import_claims_now(&pool).await;
     let folded = crate::testing::legacy::writer_over_store(&pool, memory).await;
     crate::testing::open_seam(&folded.writer(), &pool).await;
-    (folded.reads(), pointing_claim, mappings)
+    (folded.reads(), pointing_claim, mappings, folded.writer())
 }
 
 type KeptMarks = (Option<Vec<String>>, Option<Vec<String>>);
+
+#[tokio::test]
+async fn claim_histories_left_in_place_by_a_merge_read_like_ones_moved_by_it() {
+    let mut before: Option<Vec<String>> = None;
+    for moved in [true, false] {
+        let (reads, _, mappings) = imported_kept_marks(moved, false).await;
+        let survivor = EntityId::person("person:homer");
+        let folded = EntityId::person("person:apu");
+        let mut addresses = vec![FactAddress::new(survivor.clone(), FactId("f1".into()))];
+        for (was, now) in &mappings {
+            addresses.push(FactAddress::new(survivor.clone(), FactId(now.clone())));
+            addresses.push(FactAddress::new(folded.clone(), FactId(was.clone())));
+        }
+        let mut said = Vec::new();
+        for address in &addresses { said.push(format!("{:?}", reads.claim_history(address).await)); }
+        for handle in [&survivor, &folded] {
+            let histories = reads.claim_histories(handle).await;
+            said.push(format!("{:?}", histories.map(|all| {
+                let mut all: Vec<_> = all.into_iter().collect();
+                all.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+                all
+            })));
+        }
+        if let Some(moved) = &before {
+            assert_eq!(said.len(), moved.len());
+            for (moved, left) in moved.iter().zip(&said) { assert_eq!(left, moved); }
+        } else {
+            let (_, now) = mappings.last().expect("a moved claim");
+            let chain = reads.claim_history(&FactAddress::new(survivor.clone(), FactId(now.clone())))
+                .await.expect("the history reads");
+            assert_eq!(chain.iter().map(|w| w.content.as_str()).collect::<Vec<_>>(),
+                ["closes at night", "closes at midnight"]);
+            assert!(reads.claim_histories(&folded).await.expect("the histories read").is_empty());
+            before = Some(said);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_stale_revision_is_counted_on_a_claim_left_in_place_as_on_one_moved() {
+    let mut before = None;
+    for moved in [true, false] {
+        let (_, _, mappings, writer) = imported_kept_marks_with_writer(moved, false).await;
+        let (_, now) = mappings.last().expect("a moved claim");
+        let twice = FactAddress::new(EntityId::person("person:homer"), FactId(now.clone()));
+        let writes = jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
+            .serialised_by(writer.serial());
+        let refusal = format!("{:?}", writes.update_fact(&twice, FactPatch {
+            content: Some("closes at dawn".into()), expected_revision: Some(1), ..Default::default()
+        }, &EntityId("bot:sigma".into())).await);
+        if let Some(moved) = &before { assert_eq!(&refusal, moved); }
+        else {
+            assert!(refusal.contains("StaleRevision") && refusal.contains('2'), "{refusal}");
+            before = Some(refusal);
+        }
+    }
+}
+
+#[tokio::test]
+async fn touch_moments_and_kept_off_keys_left_in_place_by_a_merge_read_like_moved_ones() {
+    let mut before = None;
+    for moved in [true, false] {
+        let (reads, _, mappings, writer) = imported_kept_marks_with_writer(moved, false).await;
+        let survivor = EntityId::person("person:homer");
+        let mut ids = vec![FactId("f1".into())];
+        let mut served = Vec::new();
+        for (_, now) in &mappings {
+            ids.push(FactId(now.clone()));
+            served.push(FactAddress::new(survivor.clone(), FactId(now.clone())));
+        }
+        let mut touched = writer.seam().expect("the imported seam").read_claims(|state| {
+            ids.iter().filter_map(|id| {
+                let held = state.claim_at(&FactAddress::new(survivor.clone(), id.clone()).to_string())?;
+                state.last_touched(&held.record).map(|moment| (id.clone(), moment))
+            }).collect::<Vec<_>>()
+        });
+        touched.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        let mut said = vec![format!("{touched:?}")];
+        for address in &served { said.push(format!("{:?}", reads.keys_kept_off_the_thing(address).await)); }
+        if let Some(moved) = &before { assert_eq!(&said, moved); }
+        else {
+            assert_eq!(said[0].matches("FactId").count(), 3, "{said:?}");
+            assert!(said.iter().any(|said| said.contains("own_shift")),
+                "a key of a claim's own stays off the thing: {said:?}");
+            before = Some(said);
+        }
+    }
+}
 
 #[tokio::test]
 async fn pointers_left_naming_a_merged_thing_read_like_pointers_the_merge_rewrote() {
