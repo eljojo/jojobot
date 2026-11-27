@@ -924,6 +924,15 @@ fn moved_address_in(
     let Some(home) = state.own_handle_named(&address.home) else {
         return Ok(None);
     };
+    // A claim on a thing whose chain a merge loop damaged has no end to move to, and the
+    // closing merge is not kept in the log of merges the walk follows: the answer is the
+    // damage, as a read of the thing gives it.
+    if let Some(damage) = state
+        .resolve(address.home.as_str())
+        .and_then(|object| merge_damage(state, object))
+    {
+        return Err(damage);
+    }
     let events = state.merge_events(None);
     let moved = follow_claim::<_, MergeLoop>(home, address.local.clone(), moves_in(&events))?;
     Ok(moved.map(|(home, local)| FactAddress::new(home, local)))
@@ -1182,16 +1191,25 @@ fn served_object(state: &State, object: &ObjectId, entity: &EntityId) -> Result<
     if !state.reads_from_the_store(object) {
         return Ok(());
     }
+    match merge_damage(state, object) {
+        Some(damage) => Err(damage),
+        None => Err(declined(entity)),
+    }
+}
+
+/// **The damage a merge loop made of the chain a thing is on**, naming the things in the
+/// loop by their handles; `None` when no loop touches the chain.
+fn merge_damage(state: &State, object: &ObjectId) -> Option<MemoryError> {
     let named = state.merge_damage_named(object);
     if named.is_empty() {
-        return Err(declined(entity));
+        return None;
     }
     let among = named
         .iter()
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(", ");
-    Err(MemoryError::StoredDamage {
+    Some(MemoryError::StoredDamage {
         what: format!("merge events lead back to where they began, among {among}"),
         things: named,
     })
