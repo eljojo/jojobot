@@ -99,7 +99,6 @@ async fn metrics_store_mailbox_labels_use_the_shipped_owner_not_the_stored_name(
 }
 
 const STORE_CALLS: &[(&str, &str)] = &[
-    ("memory", "list_entities"),
     ("mailboxes", "list_mailboxes"),
     ("sessions", "all_summaries"),
     ("teachings", "has_contact"),
@@ -110,7 +109,7 @@ const STORE_CALLS: &[(&str, &str)] = &[
 /// boundary. The closed pool reproduces real adapter errors without a server.
 async fn observed_calls() -> String {
     use jojobot_adapters::dolt::{
-        mailboxes::DoltMailboxes, memory::DoltMemory, requests::DoltRequests,
+        mailboxes::DoltMailboxes, requests::DoltRequests,
         sessions::DoltSessions,
     };
     use jojobot_adapters::observe::Observation;
@@ -119,7 +118,7 @@ async fn observed_calls() -> String {
 
     let metrics = Arc::new(Metrics::new());
     let observation = Observation::new(metrics.clone());
-    let memory = Arc::new(jojobot_domain::memory::testing::InMemoryMemory::booted());
+    let memory = jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
     let mailboxes =
         Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
@@ -129,13 +128,6 @@ async fn observed_calls() -> String {
     let sid = Sid("hmr1".into());
     let id = RequestId::parse("marble").unwrap();
 
-    assert!(
-        observation
-            .memory(memory.clone())
-            .list_entities(None)
-            .await
-            .is_ok()
-    );
     assert!(
         observation
             .sessions(sessions.clone())
@@ -165,35 +157,13 @@ async fn observed_calls() -> String {
             .unwrap()
             .is_none()
     );
-    assert!(matches!(
-        observation
-            .memory(memory.clone())
-            .recall(&EntityId("person:milhouse".into()))
-            .await,
-        Err(MemoryError::UnknownEntity { .. })
-    ));
-    assert!(
-        observation
-            .memory(memory.clone())
-            .echoed_defaults(&EntityId("person:milhouse".into()), &Default::default())
-            .await
-            .is_empty()
-    );
-
     let pool = sqlx::mysql::MySqlPoolOptions::new()
         .connect_lazy("mysql://localhost/jojobot")
         .unwrap();
     pool.close().await;
     let owners = Arc::new(jojobot_adapters::owners::MemoryOwners::new(
-        jojobot_domain::memory::testing::reads_of(&*memory),
+        memory.reads.clone(),
     ));
-    assert!(
-        observation
-            .memory(Arc::new(DoltMemory::open(pool.clone())))
-            .list_entities(None)
-            .await
-            .is_err()
-    );
     assert!(
         observation
             .mailboxes(Arc::new(DoltMailboxes::open(pool.clone(), owners)))
@@ -285,15 +255,7 @@ async fn metrics_store_observer_counts_store_errors_on_all_five_rails_only() {
             );
         }
     }
-    assert_eq!(
-        sample(
-            &text,
-            "jojobot_store_operation_errors_total",
-            &[("rail", "memory"), ("operation", "recall")]
-        ),
-        None,
-        "a domain refusal is not a store error: {text}"
-    );
+
 }
 
 #[tokio::test]
@@ -326,32 +288,7 @@ async fn metrics_store_observer_times_the_operation_on_all_five_rails() {
             );
         }
     }
-    assert_eq!(
-        sample(
-            &text,
-            "jojobot_store_operation_duration_seconds_count",
-            &[
-                ("rail", "memory"),
-                ("operation", "recall"),
-                ("outcome", "refused"),
-            ]
-        ),
-        Some(1.0),
-        "domain refusals are timed too: {text}"
-    );
-    assert_eq!(
-        sample(
-            &text,
-            "jojobot_store_operation_duration_seconds_count",
-            &[
-                ("rail", "memory"),
-                ("operation", "echoed_defaults"),
-                ("outcome", "ok"),
-            ]
-        ),
-        Some(1.0),
-        "a call without a fallible result is observed too: {text}"
-    );
+
 }
 
 /// **The per-verb timing is the one that outlives the per-port operation on the

@@ -960,6 +960,7 @@ mod tests {
             .expect("not blocked");
         let mut held = jojobot_domain::log::claims::Payload::default();
         memory
+            .reads
             .claims_lender()
             .expect("the fake lends its State")
             .lend(&mut |state| held = state.payload());
