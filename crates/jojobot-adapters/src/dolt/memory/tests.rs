@@ -61,8 +61,14 @@ async fn imported_kept_marks_with_writer(
         keys.push(EntityId(badge.into()));
     }
     for text in ["keeps bees", "keeps a car"] {
+        let mut fact = NewFact::about(survivor.clone(), text, date(2026, 9, 1));
+        let fields = if text == "keeps bees" {
+            vec![("city", "Springfield"), ("mood", "calm"), ("lunch", "soup")]
+        } else { vec![("mood", "cheerful")] };
+        fact.fields = fields.into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        fact.sets = fact.fields.keys().cloned().collect();
         memory
-            .seed_capture(NewFact::about(survivor.clone(), text, date(2026, 9, 1)))
+            .seed_capture(fact)
             .await
             .expect("capture")
             .written()
@@ -71,6 +77,9 @@ async fn imported_kept_marks_with_writer(
     let source = memory
         .seed_capture(NewFact {
             refs: vec![pointing.clone()],
+            fields: [("mood".to_string(), "angry".to_string()), ("job".into(), "clerk".into()),
+                ("lunch".into(), "salad".into()), ("reports_to".into(), "bot:moe".into())].into(),
+            sets: ["mood".into(), "job".into(), "lunch".into(), "reports_to".into()].into(),
             ..NewFact::about(folded.clone(), "runs the store", date(2026, 9, 1))
         })
         .await
@@ -143,6 +152,7 @@ async fn imported_kept_marks_with_writer(
         "SELECT folded_id, survivor_id FROM merge_event WHERE folded = ? AND survivor = ? AND folded_id IS NOT NULL ORDER BY merge_no, ordinal",
     ).bind(keys[1].as_str()).bind(keys[0].as_str())
         .fetch_all(&pool).await.expect("the legacy merge mappings");
+    stamp_legacy_fields(&pool).await;
     if moved {
         sqlx::query("UPDATE entity SET parent = ? WHERE id = ?")
             .bind(keys[0].as_str()).bind(child.as_str()).execute(&pool).await.expect("the older merge moves the child");
@@ -157,7 +167,6 @@ async fn imported_kept_marks_with_writer(
                 "UPDATE fact_stands_for SET source_home = ?, source_id = ? WHERE source_home = ? AND source_id = ?",
                 "UPDATE fact SET derived_from = ?, derived_from_id = ? WHERE derived_from = ? AND derived_from_id = ?",
                 "UPDATE fact_write SET derived_from = ?, derived_from_id = ? WHERE derived_from = ? AND derived_from_id = ?",
-                "UPDATE field_write SET entity = ?, fact_id = ? WHERE entity = ? AND fact_id = ?",
             ] {
                 sqlx::query(sql)
                     .bind(keys[0].as_str())
@@ -169,6 +178,7 @@ async fn imported_kept_marks_with_writer(
                     .expect("the older merge moves the row");
             }
         }
+        move_legacy_fields(&pool, &keys[1], &keys[0], &mappings).await;
         sqlx::query("UPDATE fact_event_ref SET entity = ? WHERE entity = ?")
             .bind(keys[0].as_str())
             .bind(keys[1].as_str())
@@ -242,11 +252,12 @@ async fn imported_kept_marks_with_writer(
         .expect("the fixture's capture moments");
     sqlx::query("UPDATE fact_write SET inserted_at = '2026-09-01T00:00:00Z', written_at = '2026-09-02T00:00:00Z'")
         .execute(&pool).await.expect("the fixture's history moments");
-    sqlx::query("UPDATE field_write SET written_at = '2026-09-02T00:00:00Z'")
-        .execute(&pool)
-        .await
-        .expect("the fixture's field moments");
+    sqlx::query("UPDATE entity_write SET written_at = '2026-09-02T00:00:00Z'")
+        .execute(&pool).await.expect("the fixture's entity moments");
     if !moved {
+        let writes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM field_write WHERE entity = ?")
+            .bind(keys[1].as_str()).fetch_one(&pool).await.expect("counts");
+        assert!(writes > 0, "the writes are back under the folded key");
         let parent: Option<String> = sqlx::query_scalar("SELECT parent FROM entity WHERE id = ?")
             .bind(child.as_str()).fetch_one(&pool).await.expect("the parent reads");
         assert_eq!(parent.as_deref(), Some(keys[1].as_str()));
@@ -283,6 +294,67 @@ async fn imported_kept_marks_with_writer(
 }
 
 type KeptMarks = (Option<Vec<String>>, Option<Vec<String>>);
+
+async fn stamp_legacy_fields(pool: &sqlx::MySqlPool) {
+    sqlx::query("UPDATE field_write SET written_at = CASE value WHEN 'calm' THEN '2026-09-01T00:00:00Z' WHEN 'soup' THEN '2026-09-01T00:00:00Z' WHEN 'angry' THEN '2026-09-01T01:00:00Z' WHEN 'salad' THEN '2026-09-01T01:00:00Z' WHEN 'cheerful' THEN '2026-09-01T02:00:00Z' ELSE '2026-09-01T01:00:00Z' END")
+        .execute(pool).await.expect("the historical field moments");
+}
+
+/// Interleave the actual legacy rows by their kept moments, as the older merge
+/// writer did. Park ordinals before moving rows so shared keys cannot collide.
+async fn move_legacy_fields(pool: &sqlx::MySqlPool, from: &EntityId, to: &EntityId, mappings: &[(String, String)]) {
+    let rows: Vec<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT entity, `key`, ordinal, fact_id FROM field_write WHERE entity IN (?, ?) ORDER BY `key`, written_at, entity, ordinal",
+    ).bind(from.as_str()).bind(to.as_str()).fetch_all(pool).await.expect("the field rows");
+    const PARKED: i64 = 1 << 40;
+    for table in ["field_write", "field_link"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {table} SET ordinal = ordinal + ? WHERE entity IN (?, ?)")))
+            .bind(PARKED).bind(from.as_str()).bind(to.as_str()).execute(pool).await.expect("the ordinals park");
+    }
+    let mut ordinals = std::collections::BTreeMap::<String, i64>::new();
+    for (home, key, ordinal, fact) in rows {
+        let next = ordinals.entry(key.clone()).or_default();
+        *next += 1;
+        let fact = if home == from.as_str() { mappings.iter().find(|(was, _)| was == &fact).expect("mapped claim").1.clone() } else { fact };
+        sqlx::query("UPDATE field_write SET entity = ?, fact_id = ?, ordinal = ? WHERE entity = ? AND `key` = ? AND ordinal = ?")
+            .bind(to.as_str()).bind(fact).bind(*next).bind(&home).bind(&key).bind(ordinal + PARKED)
+            .execute(pool).await.expect("the historical field write moves");
+        sqlx::query("UPDATE field_link SET entity = ?, ordinal = ? WHERE entity = ? AND `key` = ? AND ordinal = ?")
+            .bind(to.as_str()).bind(*next).bind(&home).bind(&key).bind(ordinal + PARKED)
+            .execute(pool).await.expect("the historical field links move");
+    }
+}
+
+#[tokio::test]
+async fn fields_left_in_place_by_a_merge_read_like_fields_moved_by_it() {
+    let mut before: Option<Vec<String>> = None;
+    for moved in [true, false] {
+        let (reads, _, _) = imported_kept_marks(moved, false).await;
+        let survivor = EntityId::person("person:homer");
+        let folded = EntityId::person("person:apu");
+        let mut said = Vec::new();
+        for handle in [&survivor, &folded] {
+            said.push(format!("{:?}", reads.fields(handle).await));
+            said.push(format!("{:?}", reads.fields_versioned(handle).await));
+            said.push(format!("{:?}", reads.field_ages(handle).await));
+            said.push(format!("{:?}", reads.key_trails(handle).await));
+            for key in ["mood", "lunch", "city", "job"] { said.push(format!("{:?}", reads.history(handle, key).await)); }
+        }
+        if let Some(moved) = &before {
+            for (moved, left) in moved.iter().zip(&said) { assert_eq!(left, moved); }
+        } else {
+            let held = reads.fields(&survivor).await.expect("the fields read");
+            for (key, expected) in [("job", "clerk"), ("lunch", "salad"), ("mood", "cheerful"), ("city", "Springfield")] {
+                assert_eq!(held.get(key).map(String::as_str), Some(expected), "{held:?}");
+            }
+            let moods = reads.history(&survivor, "mood").await.expect("the history reads");
+            assert_eq!(moods.iter().map(|w| w.value.as_deref()).collect::<Vec<_>>(),
+                [Some("calm"), Some("angry"), Some("cheerful")], "the writes of a key stand in the order they were made");
+            assert!(reads.fields(&folded).await.expect("the fields read").is_empty());
+            before = Some(said);
+        }
+    }
+}
 
 #[tokio::test]
 async fn names_and_children_left_by_a_merge_read_like_ones_it_moved() {
