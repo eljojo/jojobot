@@ -392,6 +392,10 @@ pub struct SeamRequests {
     writer: Writer,
     clock: Clock,
     port: Arc<dyn WritePort>,
+    /// **One slot shared by every spend on this ledger.** A failed spend writes the
+    /// refusal of its rule here and `take_refusal` empties it, so two spends that
+    /// fail at once overwrite each other: a case that spends concurrently reads the
+    /// refusal of whichever failed last.
     refusal: std::sync::Mutex<Option<String>>,
     last_fill: std::sync::Mutex<Option<jojobot_domain::request::Receipt>>,
 }
