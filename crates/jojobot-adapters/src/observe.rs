@@ -246,19 +246,6 @@ impl Observation {
             .map(|observer| Arc::new(ObservedWrites(observer)) as _)
     }
 
-    pub fn memory(
-        &self,
-        inner: Arc<dyn jojobot_domain::memory::Memory>,
-    ) -> Arc<dyn jojobot_domain::memory::Memory> {
-        match &self.0 {
-            Some(observer) => Arc::new(Observed {
-                inner,
-                observer: observer.clone(),
-            }),
-            None => inner,
-        }
-    }
-
     pub fn mailboxes(
         &self,
         inner: Arc<dyn jojobot_domain::mailbox::Mailboxes>,
@@ -313,7 +300,6 @@ impl Observation {
 }
 
 mod mailboxes;
-mod memory;
 mod requests;
 mod sessions;
 mod teachings;
@@ -360,18 +346,6 @@ impl<T: ?Sized> Observed<T> {
         };
         self.observer
             .finished(operation, outcome, started.elapsed());
-        result
-    }
-
-    async fn answer<R>(
-        &self,
-        operation: Operation,
-        future: impl std::future::Future<Output = R>,
-    ) -> R {
-        let started = std::time::Instant::now();
-        let result = future.await;
-        self.observer
-            .finished(operation, Outcome::Ok, started.elapsed());
         result
     }
 }
