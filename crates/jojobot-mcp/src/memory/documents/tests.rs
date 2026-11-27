@@ -2070,3 +2070,47 @@ async fn a_section_resting_on_an_unstamped_write_is_named_as_one_the_read_could_
         "every section rests on a write with no moment: {read}"
     );
 }
+
+#[tokio::test]
+async fn a_rename_landing_while_the_lock_is_being_taken_leaves_one_lock() {
+    let pause = Arc::new(ListingPause::default());
+    let (a, b, _memory) = two_connections();
+    let stopping = pause.clone();
+    let reads = a.reads.clone().with_after_read(move |read| {
+        let stopping = stopping.clone();
+        async move {
+            if read == "list_entities" {
+                stopping.hold().await;
+            }
+        }
+    });
+    let a = a.with_reads(reads);
+    let (former, current) = ("document:homer", "document:krusty");
+    put_ok(&a, former, "# One\n\n1\n").await;
+    pause.arm();
+
+    let old_name = EntityId::person(former);
+    let new_name = EntityId::person(current);
+    let taking = a.hold_placing(&old_name);
+    let renaming = async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), pause.reached())
+            .await
+            .expect("the first caller never listed the entities before taking its lock");
+        rename_document(&b, former, current).await;
+        pause.release();
+    };
+    let (held, ()) = tokio::join!(taking, renaming);
+    let held = held.expect("the lock is taken");
+
+    let mut second = std::pin::pin!(b.hold_placing(&new_name));
+    let early = tokio::time::timeout(std::time::Duration::from_millis(200), &mut second).await;
+    assert!(
+        early.is_err(),
+        "a second caller took a lock of its own after the rename"
+    );
+    drop(held);
+    tokio::time::timeout(std::time::Duration::from_secs(5), second)
+        .await
+        .expect("the second caller goes on once the first lets go")
+        .expect("the lock is taken");
+}

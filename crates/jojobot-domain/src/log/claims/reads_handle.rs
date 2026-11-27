@@ -739,7 +739,7 @@ impl Reads {
         self.named("list_entities")?;
         self.named_of("list_entities", kind.map_or("", |kind| kind.as_token()))?;
         self.leased_kind(kind).await?;
-        self.at(|state| {
+        let answered = self.at(|state| {
             let mut listed: Vec<Entity> = state
                 .listing()
                 .into_iter()
@@ -761,7 +761,9 @@ impl Reads {
                 }
             }
             Ok(listed)
-        })?
+        })?;
+        self.followed("list_entities").await;
+        answered
     }
 
     /// **The writes of one key of a thing**, each note served rendered.
