@@ -115,8 +115,16 @@ async fn mentions_reader_memory_keeps_the_id_and_reads_the_current_name() {
         .unwrap()
         .unwrap();
     assert_eq!(read.prose, "see @thing:beta");
+    // **A handle a rename gave up, typed afterwards, stays the words it was**, as the whole
+    // roster keeps it: the name is no link, and a reader is told so. The current handle is the
+    // link, and reads back as itself.
     let reply = wrapped
         .set_prose(&EntityId("thing:beta".into()), "see @thing:alpha", None)
+        .await
+        .unwrap();
+    assert_eq!(reply, "see @thing:alpha (no such handle)");
+    let reply = wrapped
+        .set_prose(&EntityId("thing:beta".into()), "see @thing:beta", None)
         .await
         .unwrap();
     assert_eq!(reply, "see @thing:beta");
@@ -171,8 +179,20 @@ async fn mentions_reader_mail_uses_the_same_state_binding_before_and_after_renam
         mail.message_by_id(&posted.id).await.unwrap().unwrap().body,
         "see @thing:beta"
     );
-    let after = mail
+    // A handle a rename gave up, typed afterwards, stays the words it was; the current handle
+    // is stored as the mark it was before the rename.
+    let typed_old = mail
         .post_message(message())
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(typed_old.body, "see @thing:alpha (no such handle)");
+    let after = mail
+        .post_message(NewMessage {
+            body: "see @thing:beta".into(),
+            ..message()
+        })
         .await
         .unwrap()
         .written()
@@ -219,6 +239,8 @@ async fn mentions_reader_sessions_use_the_same_state_binding_before_and_after_re
     let read = sessions.read_session(&run.id).await.unwrap();
     assert_eq!(read.focus, "see @thing:beta");
     assert_eq!(read.entries[0].text, "see @thing:beta");
+    // A handle a rename gave up, typed afterwards, stays the words it was; the current handle
+    // is stored as the mark it was before the rename.
     let reply = sessions
         .append(
             &run.id,
@@ -226,9 +248,17 @@ async fn mentions_reader_sessions_use_the_same_state_binding_before_and_after_re
         )
         .await
         .unwrap();
+    assert_eq!(reply.text, "see @thing:alpha (no such handle)");
+    let reply = sessions
+        .append(
+            &run.id,
+            NewEntry::manual("see @thing:beta", at(), Some(day())),
+        )
+        .await
+        .unwrap();
     assert_eq!(reply.text, "see @thing:beta");
     assert_eq!(
-        rows.read_session(&run.id).await.unwrap().entries[1].text,
+        rows.read_session(&run.id).await.unwrap().entries[2].text,
         expected
     );
 }
@@ -317,7 +347,10 @@ async fn mentions_reader_keeps_a_merged_collection_row_beside_its_survivor() {
     let roster = mention::roster_for(&*memory, &[text]).await.unwrap();
     let stored = mention::resolved(&kinds, text, &roster.known).unwrap();
     let known = mention::known_among(&*memory, &[&stored]).await.unwrap();
-    assert_eq!(mention::rendered(&kinds, &stored, &known), "@work:delta");
+    // **A number through a merged collection stays the text that was typed**, as the whole
+    // roster serves it: it is not turned into the mark of the member.
+    assert_eq!(stored, text);
+    assert_eq!(mention::rendered(&kinds, &stored, &known), text);
     let missing_text = "@topic:gamma/99";
     let known = mention::known_among(&*memory, &[missing_text])
         .await
