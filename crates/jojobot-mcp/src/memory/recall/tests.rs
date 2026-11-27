@@ -10522,14 +10522,33 @@ async fn a_list_whose_linked_work_cannot_be_read_answers_an_outage_not_a_finishe
         .expect("the healthy handler answers");
     assert_eq!(whole["reads"], "2 of 3 done", "{whole}");
 
-    memory.damage_the_merge_chain_of("work:gamma");
-    let outage = progress_of_errands(&jojobot)
+    // One piece's fields cannot be read: an error, not a shorter bundle.
+    let unreadable = jojobot
+        .clone()
+        .with_reads(memory.reads.clone().with_subject_fault(|read, subject| {
+            match (read, subject) {
+                ("fields", "work:gamma") => Err(jojobot_domain::memory::MemoryError::Store(
+                    "the fields cannot be read".into(),
+                )),
+                _ => Ok(()),
+            }
+        }));
+    let outage = progress_of_errands(&unreadable)
         .await
         .expect_err("a failed read of linked work is an error, not a shorter bundle");
     assert_eq!(
         outage.code,
         rmcp::model::ErrorCode::INTERNAL_ERROR,
         "{outage:?}"
+    );
+
+    // One piece's merge chain is damaged in the State: the list drops the piece the State
+    // cannot list, and claims no progress rather than "2 of 2 done".
+    memory.damage_the_merge_chain_of("work:gamma");
+    let damaged = progress_of_errands(&jojobot).await;
+    assert!(
+        damaged.as_ref().map_or(true, |progress| progress.is_null()),
+        "a list over a damaged piece does not say it is finished: {damaged:?}"
     );
 }
 

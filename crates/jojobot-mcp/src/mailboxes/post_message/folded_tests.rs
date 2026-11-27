@@ -106,7 +106,7 @@ async fn a_fold_from_before_events_reaches_the_survivor_after_its_rename() {
         entities: ["marge", "bart", "lisa"]
             .into_iter()
             .map(|slug| EntityRow {
-                key: ObjectId(format!("bot:{slug}")),
+                key: ObjectId(format!("k-{slug}")),
                 handle: format!("bot:{slug}"),
                 kind: "bot".into(),
                 name: slug.into(),
@@ -116,9 +116,9 @@ async fn a_fold_from_before_events_reaches_the_survivor_after_its_rename() {
                 aliases: Vec::new(),
                 crm: None,
                 prose: String::new(),
-                badge: None,
+                badge: Some(format!("k-{slug}")),
                 archived: None,
-                merged_into: (slug == "lisa").then(|| ObjectId("bot:marge".into())),
+                merged_into: (slug == "lisa").then(|| ObjectId("k-marge".into())),
                 taken_in: None,
             })
             .collect(),

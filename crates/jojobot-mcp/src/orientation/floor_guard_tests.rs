@@ -12,17 +12,25 @@ use rmcp::handler::server::wrapper::Parameters;
 async fn a_merge_or_rename_over_an_unreadable_bot_says_the_floor_was_not_measured() {
     let world = Served::plain();
     let healthy = handler_on(&world);
+    // The first scan of the survivor is a read the merge needs before the floor is measured, so
+    // it answers; every scan of that bot after it fails, and the floor is measured on those.
     let faults = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counted = faults.clone();
-    let blind = handler_on(&world).with_reads(world.reads.clone().with_read_fault(move |read| {
-        if read == "scan_entity" {
-            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            return Err(jojobot_domain::memory::MemoryError::Store(
-                "bot scan unavailable".into(),
-            ));
-        }
-        Ok(())
-    }));
+    let scans = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (counted, asked) = (faults.clone(), scans.clone());
+    let blind = handler_on(&world).with_reads(world.reads.clone().with_subject_fault(
+        move |read, subject| {
+            if read == "scan_entity"
+                && subject == "bot:gamma"
+                && asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0
+            {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                return Err(jojobot_domain::memory::MemoryError::Store(
+                    "bot scan unavailable".into(),
+                ));
+            }
+            Ok(())
+        },
+    ));
     for slug in ["gamma", "delta", "sigma", "omega"] {
         make_bot(&healthy, slug).await;
     }
@@ -47,6 +55,10 @@ async fn a_merge_or_rename_over_an_unreadable_bot_says_the_floor_was_not_measure
         unmeasured["reads_left"]["not_worked_out"][0]["what"],
         crate::memory::reads_left::BOOT_FLOOR,
         "the rename landed over an unmeasured floor and said nothing: {unmeasured}"
+    );
+    assert!(
+        faults.load(std::sync::atomic::Ordering::SeqCst) >= 2,
+        "the fault was hit by the merge and by the rename"
     );
 }
 
