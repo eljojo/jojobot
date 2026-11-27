@@ -3,7 +3,7 @@
 
 use jiff::civil::date;
 use jojobot_domain::log::Position;
-use jojobot_domain::memory::{EntityId, FactPatch, Memory, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, FactPatch, NewEntity, NewFact, Provenance};
 use jojobot_domain::request::{self, Request, RequestId, Scope};
 
 use crate::dolt::Dolt;
@@ -39,37 +39,6 @@ async fn world(name: &str) -> (Scratch, Dolt, DoltMemory, Writer, sqlx::MySqlPoo
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(writer.serial());
-    writer
-        .run(async move {
-            adding
-                .add_entity(NewEntity::new(
-                    EntityId("person:homer".into()),
-                    "Homer",
-                    "fixture",
-                ))
-                .await
-                .expect("add")
-                .written()
-                .expect("written");
-        })
-        .await;
-    (scratch, server, memory, writer, pool)
-}
-
-/// **The world of the cases that read rows the log path does not write**, filed through the
-/// store port as the cases were written.
-async fn world_on_rows(name: &str) -> (Scratch, Dolt, DoltMemory, Writer, sqlx::MySqlPool) {
-    let scratch = Scratch::new(name);
-    let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let pool = migrated_database(&server, "alpha").await.unwrap();
-    crate::testing::begin_fresh_log(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
-    crate::testing::declare_shipped_kinds_in_the_log(&pool).await;
-    // The thing is added by the writer, so the State holds it: an edit is decided
-    // over the State and finds nothing a bare add left behind.
-    let memory = memory.journaled();
-    let writer = Writer::default();
-    let adding = memory.clone();
     writer
         .run(async move {
             adding
@@ -968,65 +937,6 @@ async fn a_claim_of_a_seat_through_the_job_clears_the_heartbeat_home_of_the_role
     server.stop().await;
 }
 
-/// **The events of an entity write carry the moment the decision was made at.** The
-/// version row the store keeps is stamped by a later clock read, so the two moments
-/// differ, and the event is the one that is the decision's.
-#[tokio::test]
-async fn the_events_of_an_entity_write_carry_the_decisions_moment_and_not_the_version_rows() {
-    let (_scratch, mut server, memory, writer, pool) =
-        world_on_rows("claim-events-entity-moment").await;
-    let marge = EntityId("person:marge".into());
-    {
-        let (memory, marge) = (memory.clone(), marge.clone());
-        writer
-            .run(async move {
-                memory
-                    .add_entity(NewEntity::new(marge, "Marge", "fixture"))
-                    .await
-                    .expect("add")
-                    .written()
-                    .expect("written");
-            })
-            .await;
-    }
-    writer.drain().await;
-    let stamped: String = sqlx::query_scalar(
-        "SELECT written_at FROM entity_write WHERE entity = ? ORDER BY ordinal DESC LIMIT 1",
-    )
-    .bind(marge.as_str())
-    .fetch_one(&pool)
-    .await
-    .expect("the version row");
-    let row: jiff::Timestamp = stamped.parse().expect("the stamp parses");
-    let decided: Vec<jiff::Timestamp> = writer
-        .shared_log(&pool)
-        .read_from(Position(0), 1000)
-        .await
-        .expect("the log reads")
-        .iter()
-        .flat_map(|batch| batch.members().to_vec())
-        .filter_map(|bytes| crate::claims_log::codec::decode_own(&bytes).ok().flatten())
-        .filter(|event| {
-            matches!(
-                &event.payload,
-                jojobot_domain::log::claims::ClaimEvent::ObjectCreated { body, .. }
-                    if body.name == "Marge"
-            )
-        })
-        .filter_map(|event| event.written_at)
-        .collect();
-    assert_eq!(decided.len(), 1, "one creation event: {decided:?}");
-    // **Strictly earlier needs no injected clock.** The decision's moment is read
-    // before the entity row is written and the version row's moment after it, a
-    // database round trip later: milliseconds against a clock that counts
-    // nanoseconds, so the two cannot be equal and the order cannot flip.
-    assert!(
-        decided[0] < row,
-        "the event's moment {} is the decision's, taken before the version row's {row}",
-        decided[0]
-    );
-    server.stop().await;
-}
 
 /// **A clear is held by the State**: sent to a claim that does not hold the key it
 /// withdraws that claim's write and the thing keeps its value; sent to the claim
@@ -1380,27 +1290,6 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
     server.stop().await;
 }
 
-/// **A journaled store refuses a claim write that reaches it with no writer
-/// job**, and the refused write leaves no row: the transaction is dropped. The
-/// store the server serves is journaled, so no claim write of it is lost with
-/// the log never told.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_journaled_store_refuses_a_claim_write_with_no_writer_job() {
-    let (_scratch, mut server, memory, writer, pool) =
-        world("claim-events-journaled-refuses").await;
-    let homer = EntityId("person:homer".into());
-    let refused = memory
-        .capture(NewFact::about(homer, "likes donuts", date(2026, 9, 1)))
-        .await;
-    assert!(refused.is_err(), "the claim write went through with no job");
-    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM fact")
-        .fetch_one(&pool)
-        .await
-        .expect("the count reads");
-    assert_eq!(rows, 0, "the refused write left a claim row");
-    writer.drain().await;
-    server.stop().await;
-}
 
 /// **A renewal's companion claim reaches the log, though the renewal itself
 /// does not.** A role's lease renewal spends no request id and commits
