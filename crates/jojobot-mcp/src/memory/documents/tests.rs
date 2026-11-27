@@ -1989,3 +1989,84 @@ async fn a_moves_plan_keeps_its_seams_and_an_older_plan_still_reads() {
         vec![(chunk, "order", "W".to_string())]
     );
 }
+
+struct UnstampedDocumentWrites {
+    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+}
+
+impl jojobot_domain::log::claims::ClaimsLender for UnstampedDocumentWrites {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.inner.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::WritePort for UnstampedDocumentWrites {
+    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+        self.inner.settle().await
+    }
+
+    fn needs_the_writer(&self) -> bool {
+        self.inner.needs_the_writer()
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        mut claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+        for event in &mut claims {
+            event.written_at = None;
+        }
+        self.inner.submit(receipt, ledger, claims, at).await
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<
+        Option<(String, jojobot_domain::app::AppReceipt)>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        self.inner.app_attempt(key)
+    }
+}
+
+#[tokio::test]
+async fn a_section_resting_on_an_unstamped_write_is_named_as_one_the_read_could_not_place() {
+    let as_of = |jojobot: Jojobot| async move {
+        json_of(
+            &jojobot
+                .read_document(Parameters(ReadDocumentArgs {
+                    document: "document:homer".into(),
+                    offset: None,
+                    as_of: Some("2999-12-31".into()),
+                    sid: Some(TEST_SID.into()),
+                }))
+                .await
+                .expect("read_document answers"),
+        )
+    };
+    let stamped = handler();
+    put_ok(&stamped, "document:homer", NOTES).await;
+    let read = as_of(stamped).await;
+    assert_eq!(read["markdown"], NOTES, "{read}");
+    assert!(
+        read["as_of"].get("unplaced").is_none(),
+        "a section with a moment of its own is placed: {read}"
+    );
+
+    let world = Served::plain();
+    let unstamped = handler_on(&world.over(|inner| Arc::new(UnstampedDocumentWrites { inner })));
+    put_ok(&unstamped, "document:homer", NOTES).await;
+    let read = as_of(unstamped).await;
+    let unplaced = read["as_of"]["unplaced"].as_array().map(Vec::len);
+    assert!(unplaced.is_some_and(|named| named > 0), "{read}");
+    assert_eq!(
+        unplaced,
+        read["addresses"].as_array().map(Vec::len),
+        "every section rests on a write with no moment: {read}"
+    );
+}
