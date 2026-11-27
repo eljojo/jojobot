@@ -42,6 +42,10 @@ async fn imported_kept_marks(moved: bool, chain: bool) -> (
         .bind(field.required).bind(field.one_of_cell()).execute(&pool).await.expect("the historical reference-list declaration");
     let mut pointer = NewFact::about(pointing.clone(), "knows the grocer", date(2026, 9, 1));
     pointer.refs = vec![folded.clone()];
+    pointer.edge = Some(Edge::new(EdgeShape::Connection, folded.clone()));
+    pointer.derived_from = Some(source.clone());
+    pointer.fields.insert("friend".into(), folded.to_string());
+    pointer.sets.insert("friend".into());
     for key in ["friends", "regulars"] {
         pointer.fields.insert(key.into(), "person:apu, person:homer".into());
         pointer.sets.insert(key.into());
@@ -51,6 +55,8 @@ async fn imported_kept_marks(moved: bool, chain: bool) -> (
     kept.home = keys[2].clone();
     kept.subject = keys[2].clone();
     kept.refs = vec![keys[1].clone()];
+    kept.edge = Some(Edge::new(EdgeShape::Connection, keys[1].clone()));
+    kept.derived_from = Some(FactAddress::new(keys[1].clone(), source.local.clone()));
     kept.stands_for = vec![FactAddress::new(keys[1].clone(), source.local)];
     let mut tx = pool.begin().await.expect("a transaction");
     memory.write_fact(&mut tx, &kept, &memory.clock, None, None).await.expect("the second historical write");
@@ -71,6 +77,8 @@ async fn imported_kept_marks(moved: bool, chain: bool) -> (
                 "UPDATE fact_event_ref SET fact_home = ?, fact_id = ? WHERE fact_home = ? AND fact_id = ?",
                 "UPDATE fact_stands_for SET fact_home = ?, fact_id = ? WHERE fact_home = ? AND fact_id = ?",
                 "UPDATE fact_stands_for SET source_home = ?, source_id = ? WHERE source_home = ? AND source_id = ?",
+                "UPDATE fact SET derived_from = ?, derived_from_id = ? WHERE derived_from = ? AND derived_from_id = ?",
+                "UPDATE fact_write SET derived_from = ?, derived_from_id = ? WHERE derived_from = ? AND derived_from_id = ?",
             ] {
                 sqlx::query(sql).bind(keys[0].as_str()).bind(now).bind(keys[1].as_str()).bind(was)
                     .execute(&pool).await.expect("the older merge moves the row");
@@ -78,6 +86,17 @@ async fn imported_kept_marks(moved: bool, chain: bool) -> (
         }
         sqlx::query("UPDATE fact_event_ref SET entity = ? WHERE entity = ?")
             .bind(keys[0].as_str()).bind(keys[1].as_str()).execute(&pool).await.expect("the pointer moves");
+        for sql in [
+            "UPDATE fact SET edge_object = ? WHERE edge_object = ?",
+            "UPDATE fact_write SET edge_object = ? WHERE edge_object = ?",
+            "UPDATE field_link SET target = ? WHERE target = ? AND `key` = 'friend'",
+        ] {
+            sqlx::query(sql).bind(keys[0].as_str()).bind(keys[1].as_str())
+                .execute(&pool).await.expect("the older merge rewrites the pointer");
+        }
+        sqlx::query("UPDATE field_write SET value = ? WHERE entity = ? AND `key` = 'friend'")
+            .bind(jojobot_domain::memory::marked_stored_handle(keys[0].as_str()))
+            .bind(keys[2].as_str()).execute(&pool).await.expect("the older merge rewrites the field");
         for key in ["friends", "regulars"] {
             sqlx::query("UPDATE field_write SET value = ? WHERE entity = ? AND `key` = ?")
                 .bind(jojobot_domain::memory::marked_stored_handle(keys[0].as_str()))
@@ -94,6 +113,24 @@ async fn imported_kept_marks(moved: bool, chain: bool) -> (
         memory.seed_merge(&survivor, &lisa, Some("filed twice again"), date(2026, 9, 3),
             &EntityId("bot:assistant".into()), Some("run-b")).await.expect("the second fold lands");
     }
+    // Independent imports compare the same historical instants, as the original
+    // case compared two layouts of the same stamped rows.
+    sqlx::query("UPDATE fact SET inserted_at = '2026-09-01T00:00:00Z'")
+        .execute(&pool).await.expect("the fixture's capture moments");
+    sqlx::query("UPDATE fact_write SET inserted_at = '2026-09-01T00:00:00Z', written_at = '2026-09-02T00:00:00Z'")
+        .execute(&pool).await.expect("the fixture's history moments");
+    sqlx::query("UPDATE field_write SET written_at = '2026-09-02T00:00:00Z'")
+        .execute(&pool).await.expect("the fixture's field moments");
+    if !moved {
+        let edge: Option<String> = sqlx::query_scalar(
+            "SELECT edge_object FROM fact WHERE entity = ? AND edge_object IS NOT NULL",
+        ).bind(keys[2].as_str()).fetch_optional(&pool).await.expect("the edge reads");
+        assert_eq!(edge.as_deref(), Some(keys[1].as_str()));
+        let derived: Option<String> = sqlx::query_scalar(
+            "SELECT derived_from FROM fact WHERE entity = ? AND derived_from IS NOT NULL",
+        ).bind(keys[2].as_str()).fetch_optional(&pool).await.expect("the lineage reads");
+        assert_eq!(derived.as_deref(), Some(keys[1].as_str()));
+    }
     crate::testing::legacy::import_claims_now(&pool).await;
     let folded = crate::testing::legacy::writer_over_store(&pool, memory).await;
     crate::testing::open_seam(&folded.writer(), &pool).await;
@@ -101,6 +138,66 @@ async fn imported_kept_marks(moved: bool, chain: bool) -> (
 }
 
 type KeptMarks = (Option<Vec<String>>, Option<Vec<String>>);
+
+#[tokio::test]
+async fn pointers_left_naming_a_merged_thing_read_like_pointers_the_merge_rewrote() {
+    let mut before: Option<Vec<String>> = None;
+    for moved in [true, false] {
+        let (reads, pointing_claim, mappings) = imported_kept_marks(moved, false).await;
+        let pointing = &pointing_claim.home;
+        let answers = vec![
+            format!("{:?}", reads.recall(pointing).await),
+            format!("{:?}", reads.fields(pointing).await),
+            format!("{:?}", reads.key_trails(pointing).await),
+            format!("{:?}", reads.history(pointing, "friend").await),
+            format!("{:?}", reads.claim_history(&pointing_claim).await),
+            format!("{:?}", reads.claim_histories(pointing).await),
+        ];
+        if let Some(moved) = &before {
+            for (moved, left) in moved.iter().zip(&answers) { assert_eq!(left, moved); }
+        } else {
+            let survivor = EntityId::person("person:homer");
+            let claim = reads.recall(pointing).await.expect("recall reads")
+                .into_iter().next().expect("the pointing claim");
+            let (_, first_now) = &mappings[0];
+            assert_eq!(claim.edge.map(|edge| edge.object), Some(survivor.clone()));
+            assert_eq!(claim.refs, vec![survivor.clone()]);
+            assert_eq!(claim.derived_from, Some(FactAddress::new(survivor.clone(), FactId(first_now.clone()))));
+            assert_eq!(claim.stands_for, [FactAddress::new(survivor.clone(), FactId(first_now.clone()))]);
+            assert_eq!(claim.fields.get("friend").map(String::as_str), Some("person:homer"));
+            before = Some(answers);
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_points_at_a_merged_thing_is_found_at_the_survivor_either_way() {
+    let mut before = None;
+    for moved in [true, false] {
+        let (reads, _, mappings) = imported_kept_marks(moved, false).await;
+        let (was, now) = &mappings[0];
+        let survivor = EntityId::person("person:homer");
+        let folded = EntityId::person("person:apu");
+        let mut said = Vec::new();
+        for address in [
+            FactAddress::new(survivor.clone(), FactId(now.clone())),
+            FactAddress::new(folded.clone(), FactId(was.clone())),
+        ] {
+            said.push(format!("{:?}", reads.built_on(&address).await));
+        }
+        for handle in [&survivor, &folded] {
+            said.push(format!("{:?}", reads.referring_to(handle).await));
+            said.push(format!("{:?}", reads.thought_writers(handle).await));
+        }
+        if let Some(moved) = &before { assert_eq!(&said, moved); }
+        else {
+            assert!(said[0].contains("knows the grocer") && said[2].contains("knows the grocer"),
+                "the claim is found by what it was derived from and by its field: {said:?}");
+            assert!(said[3].contains("bot:moe"), "{said:?}");
+            before = Some(said);
+        }
+    }
+}
 
 #[tokio::test]
 async fn a_list_naming_both_sides_of_a_merge_reads_the_survivor_once() {
