@@ -1,6 +1,6 @@
 //! Store-local kind admission through the log handles.
 use super::log_harness::LogHarness;
-use jojobot_domain::memory::{EntityId, FactAddress, FactId, MemoryError, NewFact};
+use jojobot_domain::memory::{EntityId, MemoryError, NewFact};
 
 fn id(handle: &str) -> EntityId {
     EntityId(handle.to_string())
@@ -32,6 +32,7 @@ fn claim(subject: &str) -> NewFact {
 }
 
 /// Judge PORT: each_verb_family_asks_the_stores_own_kinds.
+/// The built_on assertions are omitted: judge row f304 retires that read's old kind gate.
 /// Sabotage: validate capture or archive against the process kinds instead of the State.
 #[tokio::test]
 async fn each_verb_family_asks_the_stores_own_kinds() {
@@ -72,28 +73,6 @@ async fn each_verb_family_asks_the_stores_own_kinds() {
             sloths
                 .writes
                 .archive_entity(&id("walrus:tusky"), "done", None)
-                .await
-                .map(drop)
-        ),
-        Refusal::NotDeclared
-    );
-    // A read.
-    let address = |handle: &str| FactAddress::new(id(handle), FactId("f1".into()));
-    assert_eq!(
-        refusal(
-            never_seeded
-                .reads
-                .built_on(&address("person:homer"))
-                .await
-                .map(drop)
-        ),
-        Refusal::Never
-    );
-    assert_eq!(
-        refusal(
-            sloths
-                .reads
-                .built_on(&address("walrus:tusky"))
                 .await
                 .map(drop)
         ),
