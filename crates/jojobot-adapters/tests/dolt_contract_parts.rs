@@ -11,7 +11,6 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::testing::{Scratch, booted, free_port, migrated_database};
 use jojobot_domain::memory::EntityId;
-use jojobot_domain::memory::Memory;
 use jojobot_domain::memory::testing::contract as memory;
 use std::sync::Arc;
 
@@ -169,9 +168,10 @@ async fn scan_entity_part(part: usize) {
     // its own cases made.
     let expected = memory::part_share(memory::case_count(), part);
     one_part_of_the_contract("scan-entity", part, expected, move |pool| async move {
+        // The contract writes the claims log, so both scans must read its State.
         let jojobot_adapters::testing::TestStore {
             folded,
-            store: memory,
+            reads: memory,
             ..
         } = jojobot_adapters::testing::TestStore::open(&pool).await;
         let ran = memory::run_part(&*folded, part, memory::PARTS).await;
