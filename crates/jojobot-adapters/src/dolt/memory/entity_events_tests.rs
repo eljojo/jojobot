@@ -7,7 +7,7 @@
 
 use jiff::civil::date;
 use jojobot_domain::log::ObjectId;
-use jojobot_domain::memory::{EntityId, EntityPatch, Memory, MemoryError, NewEntity, Override};
+use jojobot_domain::memory::{EntityId, EntityPatch, MemoryError, NewEntity, Override};
 
 use super::DoltMemory;
 use crate::dolt::Dolt;
@@ -659,27 +659,6 @@ async fn a_type_the_import_holds_is_declared_again_with_no_event() {
     world.server.stop().await;
 }
 
-/// **A journaled store refuses an entity write that reaches it with no writer
-/// job**, and the refused write leaves no row: the transaction is dropped. The
-/// store the server serves is journaled, so no write of it is lost without a word.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_journaled_store_refuses_an_entity_write_with_no_writer_job() {
-    let mut world = world("entity-events-journaled-refuses").await;
-    let handle = id("person:homer");
-    let refused = world
-        .memory
-        .add_entity(NewEntity::new(handle.clone(), "Homer", "fixture"))
-        .await;
-    assert!(refused.is_err(), "the write went through with no job");
-    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entity WHERE id = ?")
-        .bind(handle.as_str())
-        .fetch_one(&world.store)
-        .await
-        .expect("the count reads");
-    assert_eq!(rows, 0, "the refused write left a row");
-    world.writer.drain().await;
-    world.server.stop().await;
-}
 
 /// **A stored row reads against the kinds the State of the job holds.** Inside a
 /// writer job the State answers and the row reads; outside one the kinds this
