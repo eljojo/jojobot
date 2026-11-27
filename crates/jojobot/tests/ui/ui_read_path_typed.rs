@@ -319,3 +319,79 @@ async fn an_unreadable_backing_marks_its_section_and_leaves_the_page() {
     );
     ct.cancel();
 }
+/// A failed due-day read keeps the readable rhythm rows through recovery.
+#[tokio::test]
+async fn a_rhythms_failed_due_read_is_a_blind_section() {
+    let clock = jojobot_domain::clock::Clock::stating(jiff::civil::Date::constant(2026, 3, 10));
+    let board = support::ui_board::seeded_log_board_at(clock).await;
+    let memory = &board.stack.harness.writes;
+    let rhythm = EntityId("rhythm:descale".into());
+    let mut new = NewEntity::new(rhythm.clone(), "Descale the machine", "the fixture roster");
+    new.parent = Some(EntityId("person:alpha".into()));
+    memory.add_entity(new).await.unwrap();
+    memory
+        .capture(set_on(NewFact {
+            fields: [
+                ("cadence_days".to_string(), "7".to_string()),
+                ("advances_from".to_string(), "due_date".to_string()),
+                ("counts_from".to_string(), "2026-03-01".to_string()),
+            ]
+            .into(),
+            ..NewFact::about(
+                rhythm,
+                "the loop was set up",
+                jiff::civil::Date::constant(2026, 3, 5),
+            )
+        }))
+        .await
+        .unwrap();
+    let idp = support::TestIdp::new();
+    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
+    let (addr, ct) =
+        spawn_log_jojobot_clocked(endpoints, &[READER], &idp, &board, "http", None, "", clock)
+            .await;
+    let client = browser();
+    let cookie = log_in(&client, addr, "/").await;
+    let mut held_rows = None;
+    for failed in [false, true, false] {
+        board
+            .instance_fields_down
+            .store(failed, std::sync::atomic::Ordering::SeqCst);
+        let page = read(&client, addr, "/person:alpha/rhythm:descale/", &cookie).await;
+        assert_eq!(page.status(), reqwest::StatusCode::OK);
+        let body = page.text().await.unwrap();
+        let rhythm = body
+            .split_once("id=\"rhythm\"")
+            .expect("the rhythm box remains")
+            .1
+            .split_once("</section>")
+            .unwrap()
+            .0;
+        let rows = ["cadence", "last check-in"].map(|label| {
+            let marker = format!("<dt>{label}</dt><dd>");
+            rhythm
+                .split_once(&marker)
+                .expect("the readable row remains")
+                .1
+                .split_once("</dd>")
+                .unwrap()
+                .0
+                .to_string()
+        });
+        if let Some(expected) = &held_rows {
+            assert_eq!(
+                &rows, expected,
+                "the due-read failure must keep the readable rows"
+            );
+        } else {
+            held_rows = Some(rows);
+        }
+        assert_eq!(
+            rhythm.contains("id=\"unreadable-the-due-day\""),
+            failed,
+            "the due-day section must distinguish an unreadable answer: {body}"
+        );
+        assert_eq!(rhythm.contains("2026-03-08"), !failed, "{body}");
+    }
+    ct.cancel();
+}
