@@ -242,6 +242,7 @@ impl Jojobot {
         incoming: &std::collections::BTreeMap<String, String>,
         cleared: &[String],
         today: jiff::civil::Date,
+        reads: &super::reads_left::ReadsLeft,
     ) -> (attention::DueMove, bool) {
         // **The keys as the store keeps them**: it trims a key on write, so a
         // padded spelling moves the stored moment like the plain one.
@@ -319,15 +320,20 @@ impl Jojobot {
             // words cannot change (a shipped status word, or no status) is judged as the
             // readable path judges it; one at a word the instance may have mapped stores no
             // day and takes none off.
-            Err(_) => attention::moved_due_moment_under_unread_mapping(
+            Err(error) => match attention::moved_due_moment_under_unread_mapping(
                 &kind,
                 &carriers,
                 existing_due_on,
                 &held,
                 &projected,
                 today,
-            )
-            .unwrap_or(attention::DueMove::Unchanged),
+            ) {
+                Some(moved) => moved,
+                None => {
+                    reads.left(super::reads_left::DUE_ON, "instance_fields", &error);
+                    attention::DueMove::Unchanged
+                }
+            },
         };
         (moved, attention::due_is_derived(&carriers, &projected))
     }

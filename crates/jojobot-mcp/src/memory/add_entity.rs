@@ -172,8 +172,9 @@ pub struct AddEntityArgs {
     ///
     /// Creating work your bot owns with `status` set to `now` also points your
     /// bot's `working_on` at it. A write whose status words could not be read from
-    /// `topic:instance` still lands. A note the receipt would have carried and a
-    /// failed read kept from it is named under `reads_left`.
+    /// `topic:instance` still lands. Its receipt names each step it could not work
+    /// out under `reads_left.not_worked_out`: `due_on`, `working_on_fill` or
+    /// `status_word_note`, with the read named `instance_fields`.
     #[serde(default)]
     pub(crate) sets: Option<std::collections::BTreeMap<String, String>>,
     /// The token a previous call's refusal handed you, sent back after you read

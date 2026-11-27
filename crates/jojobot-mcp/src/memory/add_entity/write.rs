@@ -302,7 +302,9 @@ impl Jojobot {
                 // **Worked out here too**: a loop made with its cadence is whole
                 // from the moment it is made, with the day it falls due beside
                 // the keys that set it.
-                let (due_on, _) = self.moved_due_moment(&creating, &fields, &[], day).await;
+                let (due_on, _) = self
+                    .moved_due_moment(&creating, &fields, &[], day, &floor_reads)
+                    .await;
                 due_moved = due_on;
                 // **The due moment reaches the new thing**: it is jojobot's own
                 // arithmetic, not a setting the caller sent.

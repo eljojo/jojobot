@@ -1,8 +1,8 @@
 //! **What an answer could not work out because a read failed.** A read that
 //! fails never reads as nothing (rule 130): a note an answer would have carried,
 //! or a count it would have made, is not left off or computed from a default
-//! without saying so. Each step that reads something besides the instance
-//! record names here what it left, and the answer carries one block saying so
+//! without saying so. Each step whose read fails names here what it left,
+//! and the answer carries one block saying so
 //! (rule 498).
 
 use std::sync::Mutex;
@@ -118,6 +118,9 @@ pub(crate) const BUILT_ON_THIS: &str = "built_on_this";
 /// since the read of the instance's record that says whether the status word means `now`
 /// failed.
 pub(crate) const WORKING_ON_FILL: &str = "working_on_fill";
+/// **The stored due day**: not worked out, since the instance's status mapping
+/// could not be read.
+pub(crate) const DUE_ON: &str = "due_on";
 /// **The keys of a write that equal the build's defaults**: not named, since the
 /// State that holds the defaults could not answer.
 pub(crate) const ECHOED_DEFAULTS: &str = "echoed_defaults";

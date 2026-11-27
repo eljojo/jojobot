@@ -267,8 +267,9 @@ one member for good, and a repeated one is refused naming its holder.
 
 Creating work your bot owns with `status` set to `now` also points your
 bot's `working_on` at it. A write whose status words could not be read from
-`topic:instance` still lands. A note the receipt would have carried and a
-failed read kept from it is named under `reads_left`.
+`topic:instance` still lands. Its receipt names each step it could not work
+out under `reads_left.not_worked_out`: `due_on`, `working_on_fill` or
+`status_word_note`, with the read named `instance_fields`.
 ```
 
 #### `add_entity` — argument `/inputSchema.sid`
@@ -934,7 +935,7 @@ blank. `update_fact`'s `clear_fields` on the claim that backs a key
 (`recall` with `backing: true` names it) takes the key off the thing; on any
 other claim it takes the key off that claim only. Setting `status` to `now` on work your bot owns
 also points your bot's `working_on` at it.
-A write whose status words could not be read from `topic:instance` still lands. A note the receipt would have carried and a failed read kept from it is named under `reads_left`.
+A write whose status words could not be read from `topic:instance` still lands. Its receipt names each step it could not work out under `reads_left.not_worked_out`: `due_on`, `working_on_fill` or `status_word_note`, with the read named `instance_fields`.
 
 **A container numbers what it holds** when its `sets` carries `numbers_by`
 naming a key, `{numbers_by: "number"}`. Every thing under it, at any depth,
@@ -4638,7 +4639,7 @@ The claim is `inference`, as a capture's is when it says nothing. To put
 the operator's own word behind a key, write it with `capture`.
 Setting `status` to `now` on work your bot owns also points your bot's
 `working_on` at it.
-A write whose status words could not be read from `topic:instance` still lands. A note the receipt would have carried and a failed read kept from it is named under `reads_left`.
+A write whose status words could not be read from `topic:instance` still lands. Its receipt names each step it could not work out under `reads_left.not_worked_out`: `due_on`, `working_on_fill` or `status_word_note`, with the read named `instance_fields`.
 ```
 
 #### `update_entity` — argument `/inputSchema.sid`
@@ -5134,7 +5135,7 @@ thing fall due act on it only when sent here. A list key (`depends_on`)
 changes by its items with `sets_add` and `sets_remove`: its whole value
 sent here replaces what another session added. Setting `status` to `now`
 on work your bot owns also points your bot's `working_on` at it.
-A write whose status words could not be read from `topic:instance` still lands. A note the receipt would have carried and a failed read kept from it is named under `reads_left`.
+A write whose status words could not be read from `topic:instance` still lands. Its receipt names each step it could not work out under `reads_left.not_worked_out`: `due_on`, `working_on_fill` or `status_word_note`, with the read named `instance_fields`.
 
 A date under `runs_out`, `decide_by` or `promised_by` in `sets` makes a thing fall due on that day; `ended` beside one ends it. `cadence_days`, `rrule`, `advances_from`, `counts_from`, `anchored_on` and `snoozed_until` together set when a thing falls due; `outcome` beside them changes it. A `project` or `work` whose `status` is `done` is not owed, and its dates stay on it. Every other key is kept as written and acts on nothing: it never makes a thing fall due or appear in what is owed.
 ```

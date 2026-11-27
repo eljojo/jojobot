@@ -56,7 +56,7 @@ pub struct UpdateEntityArgs {
     /// the operator's own word behind a key, write it with `capture`.
     /// Setting `status` to `now` on work your bot owns also points your bot's
     /// `working_on` at it.
-    /// A write whose status words could not be read from `topic:instance` still lands. A note the receipt would have carried and a failed read kept from it is named under `reads_left`.
+    /// A write whose status words could not be read from `topic:instance` still lands. Its receipt names each step it could not work out under `reads_left.not_worked_out`: `due_on`, `working_on_fill` or `status_word_note`, with the read named `instance_fields`.
     #[serde(default)]
     pub(crate) sets: Option<std::collections::BTreeMap<String, String>>,
     /// **Mark the thing reviewed, and change nothing else.** Only the bot
@@ -387,6 +387,7 @@ impl Jojobot {
                         &fields,
                         &[],
                         self.dated(None, args.sid.as_deref()).await?,
+                        &floor_reads,
                     )
                     .await;
                 due_moved = due_on;

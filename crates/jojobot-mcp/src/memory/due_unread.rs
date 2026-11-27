@@ -67,7 +67,11 @@ async fn a_word_the_unread_record_may_map_stores_no_due_day_and_a_shipped_word_s
     });
     an_instance_mapping_shipped_to_done(&healthy).await;
 
-    made_with_status(&healthy, "tau", "shipped").await;
+    let healthy_receipt = made_with_status(&healthy, "tau", "shipped").await;
+    assert!(
+        healthy_receipt.get("reads_left").is_none(),
+        "{healthy_receipt}"
+    );
     let blind_receipt = made_with_status(&blind, "zeta", "shipped").await;
     assert_eq!(
         fields_of(&healthy, "work:tau").await.get("due_on"),
@@ -79,11 +83,18 @@ async fn a_word_the_unread_record_may_map_stores_no_due_day_and_a_shipped_word_s
         None,
         "the blind write stores the day the healthy one does: none"
     );
-    // The receipt says nothing about the day it left unworked: the instance_unread block is
-    // gone from write receipts (deploy-9.3.5), and the stored day is what the case reads.
+    // The former block is gone; the due-day account travels under reads_left.
     assert!(
         blind_receipt.get("instance_unread").is_none(),
         "the blind receipt carries no instance_unread block: {blind_receipt}"
+    );
+    assert!(
+        blind_receipt["reads_left"]["not_worked_out"]
+            .as_array()
+            .is_some_and(|left| {
+                left.contains(&serde_json::json!({"what": "due_on", "read": "instance_fields"}))
+            }),
+        "the unread due-day calculation is named: {blind_receipt}"
     );
 
     made_with_status(&healthy, "phi", "now").await;
@@ -99,4 +110,5 @@ async fn a_word_the_unread_record_may_map_stores_no_due_day_and_a_shipped_word_s
         blind_now.get("instance_unread").is_none(),
         "nothing was left unworked: {blind_now}"
     );
+    assert!(blind_now.get("reads_left").is_none(), "{blind_now}");
 }

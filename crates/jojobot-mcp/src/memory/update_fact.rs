@@ -195,7 +195,7 @@ pub struct UpdateFactArgs {
     /// changes by its items with `sets_add` and `sets_remove`: its whole value
     /// sent here replaces what another session added. Setting `status` to `now`
     /// on work your bot owns also points your bot's `working_on` at it.
-    /// A write whose status words could not be read from `topic:instance` still lands. A note the receipt would have carried and a failed read kept from it is named under `reads_left`.
+    /// A write whose status words could not be read from `topic:instance` still lands. Its receipt names each step it could not work out under `reads_left.not_worked_out`: `due_on`, `working_on_fill` or `status_word_note`, with the read named `instance_fields`.
     #[serde(default)]
     pub(crate) sets: Option<std::collections::BTreeMap<String, String>>,
     /// **Items to add to a list key on the thing this claim is about**, as
@@ -700,12 +700,14 @@ impl Jojobot {
             Ok(leaving) => leaving,
             Err(e) => return memory_declined("update_fact", e),
         };
+        let reads = std::sync::Arc::new(super::reads_left::ReadsLeft::default());
         let (due_on_computed, due_on_derived) = self
             .moved_due_moment(
                 &address.home,
                 &reaching,
                 &leaving,
                 self.dated(None, args.sid.as_deref()).await?,
+                &reads,
             )
             .await;
         let due_on_set = matches!(due_on_computed, attention::DueMove::Set(_)) && due_on_derived;
@@ -904,7 +906,6 @@ impl Jojobot {
         // because after it they reach the thing and nothing tells them apart. A
         // store that cannot answer leaves the note out and says so on the receipt; the
         // write is not held up.
-        let reads = std::sync::Arc::new(super::reads_left::ReadsLeft::default());
         let moved_to_sets: Vec<String> = if patch.sets.is_empty() {
             Vec::new()
         } else {

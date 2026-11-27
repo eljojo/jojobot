@@ -273,7 +273,7 @@ pub struct CaptureArgs {
     /// (`recall` with `backing: true` names it) takes the key off the thing; on any
     /// other claim it takes the key off that claim only. Setting `status` to `now` on work your bot owns
     /// also points your bot's `working_on` at it.
-    /// A write whose status words could not be read from `topic:instance` still lands. A note the receipt would have carried and a failed read kept from it is named under `reads_left`.
+    /// A write whose status words could not be read from `topic:instance` still lands. Its receipt names each step it could not work out under `reads_left.not_worked_out`: `due_on`, `working_on_fill` or `status_word_note`, with the read named `instance_fields`.
     ///
     /// **A container numbers what it holds** when its `sets` carries `numbers_by`
     /// naming a key, `{numbers_by: "number"}`. Every thing under it, at any depth,
@@ -1440,8 +1440,9 @@ impl Jojobot {
             .filter(|(key, _)| set_keys.contains(*key) || derived.contains(*key))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        let (due_on_computed, due_on_derived) =
-            self.moved_due_moment(&subject, &reaching, &[], day).await;
+        let (due_on_computed, due_on_derived) = self
+            .moved_due_moment(&subject, &reaching, &[], day, &reads)
+            .await;
         let due_on_set = matches!(due_on_computed, attention::DueMove::Set(_)) && due_on_derived;
         if let attention::DueMove::Set(due_on) = due_on_computed {
             fields.insert(attention::DUE_ON.to_string(), due_on.to_string());
