@@ -395,7 +395,38 @@ pub async fn roster_for_with<S: NameSource + ?Sized>(
     texts: &[&str],
     names: &[&str],
 ) -> Result<Roster, crate::memory::MemoryError> {
-    roster_from(source, texts, wanted_names(names)).await
+    let mut roster = roster_from(source, texts, wanted_names(names)).await?;
+    // **A name a rename retired still keys the thing that wore it.** The roster of a text keeps
+    // a typed former handle as the words it was, so the name answers with no row of its own;
+    // a name asked for as a key (a session's bot, a mail sender) answers with a forwarding row
+    // that wears the survivor's badge, which is the key the runs of the thing are stored under.
+    for name in names {
+        if roster.known.iter().any(|entity| entity.id.0 == *name) {
+            continue;
+        }
+        let id = EntityId((*name).to_string());
+        if id.kind().is_none() {
+            continue;
+        }
+        let asked = crate::memory::Wanted {
+            handles: [id.clone()].into(),
+            ..Default::default()
+        };
+        let Some(answered) = source.names(&asked).await? else {
+            continue;
+        };
+        if !answered.missed.is_empty() {
+            continue;
+        }
+        if let Some(survivor) = answered.known.into_iter().find(|entity| entity.id != id) {
+            roster.known.push(Entity {
+                id,
+                merged_into: Some(survivor.id.clone()),
+                ..survivor
+            });
+        }
+    }
+    Ok(roster)
 }
 
 /// **Each adjacent pair of texts, joined the way a claim's content and details are.**
