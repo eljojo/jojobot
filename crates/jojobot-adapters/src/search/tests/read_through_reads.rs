@@ -519,3 +519,117 @@ async fn a_search_that_owes_a_reload_marks_the_index_stale_when_its_fill_cannot_
         "the fill the debt called for could not read the State"
     );
 }
+
+/// **An index over a State that has not moved costs no re-read.** The boot fill reads the
+/// corpus once; a search after it, with nothing written, asks the State for no listing. The
+/// fill is the control: it builds a listing, so the counter observes the path.
+#[tokio::test]
+async fn an_unchanged_store_costs_no_re_read() {
+    use jojobot_domain::log::claims::State;
+    let (_harness, store) = an_index_over_one_page().await;
+
+    State::reset_listings_examined();
+    let hits = store
+        .search_via_port(&SearchQuery::text("Alpha"))
+        .await
+        .expect("search answers");
+    assert_eq!(hits.len(), 1, "the page is found");
+    assert_eq!(
+        State::listings_examined(),
+        0,
+        "the State did not move, so the search paid for no re-read"
+    );
+
+    store.rebuild().await.expect("the fill reads the State");
+    assert!(
+        State::listings_examined() > 0,
+        "a fill builds a listing, so the counter observes the path"
+    );
+}
+
+/// **A refresh on record as failed gets a real read on recovery**, though nothing was written
+/// while the State was down: the State is exactly what it was, the case a skip that looked at
+/// the State alone cannot tell from "still fine".
+#[tokio::test]
+async fn a_refresh_marked_failed_still_gets_a_real_read_on_recovery() {
+    use jojobot_domain::log::claims::State;
+    let (_harness, store) = an_index_over_one_page().await;
+
+    store.blind_reads(true);
+    crate::writer::publish::Subscriber::changed(
+        store.as_ref(),
+        &[crate::writer::publish::Change::Things {
+            touched: Vec::new(),
+            names_changed: true,
+            generation: None,
+        }],
+    )
+    .await;
+    assert_eq!(
+        store.memory_coverage_via_port(),
+        Coverage::Partial(Behind::Stale),
+        "the State went down mid-refresh, so the index is behind"
+    );
+
+    store.blind_reads(false);
+    State::reset_listings_examined();
+    store
+        .search_via_port(&SearchQuery::text("Alpha"))
+        .await
+        .expect("search answers");
+    assert!(
+        State::listings_examined() > 0,
+        "a refresh on record as failed must get a real attempt"
+    );
+    assert_eq!(
+        store.memory_coverage_via_port(),
+        Coverage::Loaded,
+        "the real attempt succeeded, so the failure is cleared"
+    );
+}
+
+/// **A declaration forces a real read of the corpus**, with nothing else written since the
+/// last one: two writes of a key read newest-only until the key is declared a counter, and
+/// then the same two writes read as their sum.
+#[tokio::test]
+async fn a_declaration_forces_a_real_rescan() {
+    use jojobot_domain::memory::types::{DeclaredType, Field};
+    let (harness, store) = an_index_over_one_page().await;
+    let alpha = EntityId::person("person:alpha");
+    for (words, day) in [("lap one", 1), ("lap two", 2)] {
+        harness
+            .writes
+            .capture(jojobot_domain::memory::testing::contract::state(NewFact {
+                fields: [("laps".to_string(), "1".to_string())].into(),
+                ..NewFact::about(alpha.clone(), words, date(2026, 9, day))
+            }))
+            .await
+            .expect("capture ok")
+            .written()
+            .expect("not blocked");
+    }
+    let laps = |docs: &[DocScan]| {
+        docs.iter()
+            .find(|doc| doc.entity.as_ref().is_some_and(|entity| entity.id == alpha))
+            .and_then(|doc| doc.fields.get("laps").cloned())
+    };
+    assert_eq!(
+        laps(&store.read_corpus().await.expect("the corpus reads")).as_deref(),
+        Some("1"),
+        "undeclared, laps folds newest-write-wins: the second write alone"
+    );
+
+    harness
+        .writes
+        .declare_type(
+            DeclaredType::new("running", vec![Field::summing("laps")]),
+            None,
+        )
+        .await
+        .expect("declare ok");
+    assert_eq!(
+        laps(&store.read_corpus().await.expect("the corpus reads")).as_deref(),
+        Some("2"),
+        "declared a counter, the same two writes now sum to two"
+    );
+}
