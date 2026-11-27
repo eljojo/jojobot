@@ -1762,7 +1762,17 @@ mod tests {
     async fn a_bundle_progress_check_failure_leaves_the_rows_unheld() {
         use rmcp::handler::server::wrapper::Parameters;
 
-        let (healthy, blind) = healthy_and_failing_read_of("list_entities");
+        let (healthy, blind) = healthy_and_down(Down::Nothing);
+        // The progress check reads each list under the work; the listing and the work's own
+        // reads answer, and the read of the list fails.
+        let blind = blind.with_reads(healthy.reads.clone().with_subject_fault(|read, subject| {
+            match read == "recall" && subject == "list:errands" {
+                true => Err(jojobot_domain::memory::MemoryError::Store(
+                    "a read fails".into(),
+                )),
+                false => Ok(()),
+            }
+        }));
         let reader = crate::mailboxes::testing::owning(&healthy, "gamma").await;
         ensure(&healthy, "work:alpha").await;
         ensure(&healthy, "work:beta").await;
