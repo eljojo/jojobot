@@ -11,6 +11,168 @@
 
 use std::sync::Arc;
 
+async fn walked_to(reads: &jojobot_domain::log::claims::Reads, from: &EntityId, expected: &EntityId) -> jojobot_domain::memory::graph::Object {
+    use jojobot_domain::memory::graph;
+    let walked = graph::walk(reads, &[], &graph::GraphQuery {
+        select: graph::Selection { subject: Some(from.clone()), ..Default::default() },
+        include: graph::Include { facts: true, prose: false, stood_for: false, counted: false, status: None },
+        follow: Some(graph::Follow::hop()), history: None, masked: Default::default(),
+    }).await.expect("the walk runs").objects;
+    walked.first().and_then(|root| root.connected.iter().find(|c| c.entity.id == *expected))
+        .cloned().unwrap_or_else(|| panic!("the walk from {from} does not reach {expected}: {walked:?}"))
+}
+
+#[tokio::test]
+async fn dolt_walk_reaches_a_handle_adopted_after_the_build_stopped_supplying_it() {
+    // Sabotage: leave an incoming imported edge attached to a handle spelling
+    // rather than the adopted identity; the walk after rename must fail.
+    let pool = shared_database("adoptthenwalk").await.expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    let outlived = EntityId("view:contract-outlived".into());
+    let drawing = EntityId("thing:contract-stored-holder".into());
+    jojobot_adapters::testing::legacy::seed_entity_rows(&pool, NewEntity::new(drawing.clone(), "Drawing", "contract-fixture"))
+        .await.expect("the historical entity");
+    let bare = DoltMemory::open(pool.clone()).knowing(Provisions::new(vec![supplied_view(&outlived, "Outlived")]));
+    bare.seed_capture(memory::state(NewFact {
+        fields: [("answer".to_string(), "kept".to_string())].into(),
+        ..NewFact::about(outlived.clone(), "written while shipped", date(2026, 10, 8))
+    })).await.expect("capture ok").written().expect("a write on a supplied record lands");
+    bare.seed_capture(NewFact {
+        edge: Some(Edge::new(EdgeShape::About, outlived.clone())),
+        ..NewFact::about(drawing.clone(), "points at the view", date(2026, 10, 8))
+    }).await.expect("capture ok").written().expect("an edge at a supplied record lands");
+    bare.record_supplied_handles(&[]).await.expect("the historical supplied handles");
+    let filed: Vec<String> = sqlx::query_scalar("SELECT edge_object FROM fact WHERE edge_object IS NOT NULL")
+        .fetch_all(&pool).await.expect("the edge row reads");
+    assert_eq!(filed, vec![outlived.as_str().to_string()], "the fixture does not hold the shape the deployed build filed");
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let upgraded = TestStore::over_begun_log(&pool, Arc::new(DoltMemory::open(pool.clone()).journaled())).await;
+    assert_eq!(upgraded.reads.at(|state| state.resolve(outlived.as_str()).cloned()).expect("the identity reads"), Some(jojobot_domain::log::claims::import::adopted_identity(outlived.as_str())));
+    let reached = walked_to(&upgraded.reads, &drawing, &outlived).await;
+    assert!(reached.facts.iter().any(|fact| fact.content.contains("written while shipped")), "the adopted thing does not carry the operator's write: {reached:?}");
+    assert_eq!(reached.fields.get("answer").map(String::as_str), Some("kept"));
+    let succeeded = EntityId("view:contract-succeeded".into());
+    upgraded.writes.rename_entity(&outlived, &succeeded, None, date(2026, 10, 9), jojobot_domain::memory::Override::none(), None)
+        .await.expect("rename_entity ok").written().expect("nothing collides with it");
+    walked_to(&upgraded.reads, &drawing, &succeeded).await;
+}
+
+#[tokio::test]
+async fn dolt_gives_a_row_to_a_handle_whose_writes_outlived_its_record() {
+    // Sabotage: adopt every colon-bearing orphan, or fail to adopt a retired
+    // supplied handle; the positive and exclusion identity sets must differ.
+    let pool = shared_database("adoptretired").await.expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    let retired = EntityId("view:contract-retired".into());
+    let still_supplied = EntityId("view:contract-shipped".into());
+    let listed = EntityId("view:contract-listed".into());
+    let never_supplied = EntityId("view:contract-never".into());
+    let stored = EntityId("thing:contract-moved-first".into());
+    let former = EntityId("thing:contract-moved-second".into());
+    jojobot_adapters::testing::legacy::seed_entity_rows(&pool, NewEntity::new(stored.clone(), "Stored", "contract-fixture"))
+        .await.expect("the historical entity");
+    let key = badge_of(&pool, stored.as_str()).await;
+    sqlx::query("INSERT INTO entity_former_handle (former_handle, badge, changed_at, ordinal) VALUES (?, ?, '2026-10-01', 1)")
+        .bind(former.as_str()).bind(&key).execute(&pool).await.expect("the former handle lands");
+    file_a_claim_under(&pool, former.as_str(), "filed under an old handle", "old").await;
+    let shipped_both = Provisions::new(vec![supplied_view(&retired, "Retired"), supplied_view(&still_supplied, "Shipped")]);
+    let bare = DoltMemory::open(pool.clone()).knowing(shipped_both);
+    for (subject, content) in [(&retired, "written while shipped"), (&still_supplied, "on a shipped view")] {
+        bare.seed_capture(memory::state(NewFact {
+            fields: [("answer".to_string(), "kept".to_string())].into(),
+            ..NewFact::about(subject.clone(), content, date(2026, 10, 8))
+        })).await.expect("capture ok").written().expect("a historical write on a supplied record");
+    }
+    file_a_claim_under(&pool, "bare0k", "under a key that names no handle", "y").await;
+    file_a_claim_under(&pool, "zzzz:contract-nokind", "under a kind nobody declares", "x").await;
+    file_a_claim_under(&pool, listed.as_str(), "under a handle on the list", "z").await;
+    file_a_claim_under(&pool, never_supplied.as_str(), "under a handle nobody supplied", "w").await;
+    bare.record_supplied_handles(&[listed.clone(), EntityId("zzzz:contract-nokind".into())]).await.expect("the historical supplied handles");
+    let supplied = Provisions::new(vec![supplied_view(&still_supplied, "Shipped")]);
+    jojobot_adapters::testing::legacy::import_claims_supplying(&pool, &supplied).await;
+    let memory = TestStore::over_begun_log(&pool, Arc::new(DoltMemory::open(pool.clone()).knowing(supplied.clone()).journaled())).await;
+    let adopted = memory.reads.at(|state| [listed.clone(), retired.clone()].into_iter().filter(|id| {
+        state.resolve(id.as_str()) == Some(&jojobot_domain::log::claims::import::adopted_identity(id.as_str()))
+    }).collect::<Vec<_>>()).expect("the adopted identities read");
+    assert_eq!(adopted, vec![listed.clone(), retired.clone()], "only a handle a build once supplied is adopted, whether it recorded the handle itself or listed it");
+    let entities = memory.reads.list_entities(None).await.expect("the entities read");
+    let adopted_entity = entities.iter().find(|entity| entity.id == retired).expect("the adopted handle exists");
+    assert_eq!((adopted_entity.kind.as_token(), adopted_entity.name.as_str(), adopted_entity.source.as_str()), ("view", "contract-retired", "jojobot"));
+    let claims = memory.reads.recall(&retired).await.expect("recall reads");
+    assert!(claims.iter().any(|fact| fact.content.contains("written while shipped")), "the claim reads back: {claims:?}");
+    assert_eq!(memory.reads.fields(&retired).await.expect("fields read").get("answer").map(String::as_str), Some("kept"));
+    for id in [&former, &never_supplied, &EntityId("zzzz:contract-nokind".into()), &EntityId("bare0k".into()), &still_supplied] {
+        let is_adopted = memory.reads.at(|state| state.resolve(id.as_str()) == Some(&jojobot_domain::log::claims::import::adopted_identity(id.as_str()))).expect("the exclusion reads");
+        assert!(!is_adopted, "a former handle, never-supplied handle, unknown kind, bare badge or still-supplied record is not adopted: {id}");
+    }
+    assert_eq!(memory.reads.fields(&still_supplied).await.expect("the supplied work reads").get("answer").map(String::as_str), Some("kept"));
+    let before = jojobot_adapters::testing::claims_events(&pool).await;
+    let again = jojobot_adapters::claims_import::import_claims_once(&memory.writer(), &pool, &supplied, jiff::Timestamp::now()).await.expect("the import runs again");
+    assert!(matches!(again, jojobot_adapters::claims_import::Imported::AlreadyDone), "a second call has nothing left to adopt: {again:?}");
+    assert_eq!(jojobot_adapters::testing::claims_events(&pool).await, before);
+}
+
+async fn file_a_claim_under(pool: &sqlx::MySqlPool, key: &str, content: &str, field: &str) {
+    sqlx::query(
+        "INSERT INTO fact (entity, id, content, details, provenance, standing, status,
+                           recorded_at, edge_shape, edge_object, event_kind, derived_from,
+                           derived_from_id, inserted_at, stale_after, happened_at,
+                           happened_through)
+         VALUES (?, 'f1', ?, NULL, 'testimony', 'settled', 'active',
+                 '2026-10-08', NULL, NULL, NULL, NULL, NULL, '2026-10-08T14:02:10Z', NULL,
+                 NULL, NULL)",
+    )
+    .bind(key)
+    .bind(content)
+    .execute(pool)
+    .await
+    .expect("the record lands");
+    sqlx::query(
+        "INSERT INTO fact_write (entity, fact_id, ordinal, content, details, provenance,
+                                standing, status, recorded_at, edge_shape, edge_object,
+                                derived_from, derived_from_id, inserted_at, stale_after,
+                                written_at, happened_at, happened_through, session)
+         VALUES (?, 'f1', 1, ?, NULL, 'testimony', 'settled', 'active',
+                 '2026-10-08', NULL, NULL, NULL, NULL, '2026-10-08T14:02:10Z', NULL,
+                 '2026-10-08T14:02:10Z', NULL, NULL, NULL)",
+    )
+    .bind(key)
+    .bind(content)
+    .execute(pool)
+    .await
+    .expect("the record's first write lands");
+    sqlx::query(
+        "INSERT INTO field_write (entity, `key`, ordinal, value, fact_id)
+         VALUES (?, ?, 1, 'kept', 'f1')",
+    )
+    .bind(key)
+    .bind(field)
+    .execute(pool)
+    .await
+    .expect("the field lands");
+}
+
+/// A view record the build supplies, as `views.rs` ships one.
+fn supplied_view(id: &EntityId, name: &str) -> Provision {
+    Provision::record(
+        jojobot_domain::memory::Entity {
+            folded_names: Vec::new(),
+            id: id.clone(),
+            kind: jojobot_domain::memory::EntityKind::VIEW,
+            name: name.into(),
+            aliases: Vec::new(),
+            source: "jojobot".into(),
+            crm: None,
+            parent: None,
+            boot: Default::default(),
+            merged_into: None,
+            badge: None,
+            archived: None,
+        },
+        std::collections::BTreeMap::from([("selects".to_string(), "rhythm".to_string())]),
+    )
+}
+
 async fn stale_link_rows(label: &str, renamed: bool, finished: bool) -> (sqlx::MySqlPool, TestStore, EntityId, EntityId, EntityId, EntityId) {
     let pool = shared_database(label).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
