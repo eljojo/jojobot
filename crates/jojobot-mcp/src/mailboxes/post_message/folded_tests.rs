@@ -8,6 +8,70 @@ use crate::harness::{as_bot, json_of};
 use crate::mailboxes::testing::{counts, mailbox_handler, owning, send};
 use crate::memory::testing::{Down, healthy_and_down};
 use jojobot_domain::memory::{EntityId, EntityKind, MemoryError};
+
+/// Judge PORT: a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_post.
+/// The old SQL edits are represented by imported identities and a retained former handle.
+/// Sabotage: route an unnumbered redirect by its former spelling rather than its object.
+#[tokio::test]
+async fn a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_post() {
+    use jojobot_domain::log::ObjectId;
+    use jojobot_domain::log::claims::import::{EntityRow, FormerHandleRow, Rows, import};
+    let harness = crate::harness::served(&Default::default());
+    let rows = Rows {
+        entities: [("lisa", "lisa"), ("delta", "gamma"), ("bart", "bart")]
+            .into_iter()
+            .map(|(identity, handle)| EntityRow {
+                key: ObjectId(format!("bot:{identity}")),
+                handle: format!("bot:{handle}"),
+                kind: "bot".into(),
+                name: handle.into(),
+                source: "legacy fixture".into(),
+                boot: Some("on-demand".into()),
+                parent: None,
+                aliases: Vec::new(),
+                crm: None,
+                prose: String::new(),
+                badge: None,
+                archived: None,
+                merged_into: (identity == "lisa").then(|| ObjectId("bot:delta".into())),
+                taken_in: None,
+            })
+            .collect(),
+        former_handles: vec![FormerHandleRow {
+            former: "bot:delta".into(),
+            object: ObjectId("bot:delta".into()),
+            ordinal: 1,
+            day: jiff::civil::date(2026, 10, 22),
+        }],
+        ..Rows::default()
+    };
+    assert!(rows.merges.is_empty(), "the historical fold has no event row");
+    harness.submit_events(import(&rows).expect("the renamed forwarding identities import")).await;
+    let world = crate::harness::Served::of(harness);
+    let jojobot = crate::harness::handler_on(&world);
+    assert!(world.reads.merge_events(None).await.expect("merge history reads").is_empty());
+    let bots = world.reads.list_entities(Some(EntityKind::BOT)).await.expect("the imported bots read");
+    assert_eq!(
+        bots.iter().find(|bot| bot.id.as_str() == "bot:lisa").expect("the folded bot remains").merged_into,
+        Some(EntityId("bot:gamma".into())),
+        "the imported forwarding row serves the renamed survivor",
+    );
+    for slug in ["gamma", "bart"] {
+        jojobot.mailboxes.create_mailbox(
+            &jojobot_domain::mailbox::MailboxName(slug.into()),
+            &EntityId(format!("bot:{slug}")),
+            None,
+        ).await.expect("the retained bot has its box");
+    }
+    let receipt = send(&jojobot, "bot:lisa", "bart", "your turn on the damper").await;
+    assert_eq!(receipt["mailbox"], "gamma", "{receipt}");
+    assert_eq!(receipt["folded"]["sent_to"], "bot:lisa", "{receipt}");
+    assert_eq!(receipt["folded"]["folded_into"], "bot:gamma", "{receipt}");
+    let direct = send(&jojobot, "bot:gamma", "bart", "and again").await;
+    assert_eq!(direct["mailbox"], "gamma", "{direct}");
+    assert!(direct.get("folded").is_none(), "{direct}");
+}
+
 /// Judge PORT: a_fold_from_before_events_reaches_the_survivor_after_its_rename.
 /// Sabotage: resolve the legacy redirect by its old survivor spelling after rename.
 #[tokio::test]
