@@ -366,9 +366,7 @@ async fn writer_recovery_a_known_mailbox_read_passes_a_pending_write() {
     mail.rebuild().await.expect("load board");
     let mail = jojobot_domain::mailbox::mention::Mentioning::new(
         Arc::new(mail),
-        Arc::new(jojobot_domain::memory::testing::reads_of(
-            &jojobot_domain::memory::testing::InMemoryMemory::booted(),
-        )),
+        Arc::new(empty_claims_reads()),
     );
     let reloads = writer.submitted_jobs();
     let store = Arc::new(AfterCommit::default());
@@ -445,11 +443,10 @@ where
 /// runs it in the process writer.
 #[tokio::test]
 async fn writer_recovery_rail_memory_waits_for_teaching_publication() {
-    use jojobot_domain::memory::testing::InMemoryMemory;
-    use jojobot_domain::memory::{Memory, NewEntity};
-    behind_teaching(|writer| async move {
-        let memory =
-            crate::fold::Folded::new(Arc::new(InMemoryMemory::booted())).with_writer(writer);
+    use jojobot_domain::memory::NewEntity;
+    let harness = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    behind_teaching(move |writer| async move {
+        let memory = harness.writes.clone().serialised_by(writer.serial());
         memory
             .add_entity(NewEntity::new(
                 EntityId("person:alpha".into()),
@@ -516,19 +513,6 @@ async fn writer_recovery_rail_sessions_waits_for_teaching_publication() {
     .await;
 }
 
-/// A reload replaces held state, so it must have the same owner as the writes
-/// whose publication it could otherwise overtake.
-#[tokio::test]
-async fn writer_recovery_rebuild_memory_uses_the_process_writer() {
-    behind_teaching(|writer| async move {
-        let memory = crate::fold::Folded::new(Arc::new(
-            jojobot_domain::memory::testing::InMemoryMemory::booted(),
-        ))
-        .with_writer(writer);
-        memory.rebuild().await.expect("memory reload");
-    })
-    .await;
-}
 
 #[tokio::test]
 async fn writer_recovery_rebuild_mail_uses_the_process_writer() {
@@ -594,9 +578,7 @@ async fn writer_recovery_native_mail_uses_the_process_writer() {
     let pool = closed_pool().await;
     behind_teaching(move |writer| async move {
         let owners = Arc::new(crate::owners::MemoryOwners::new(
-            jojobot_domain::memory::testing::reads_of(
-                &jojobot_domain::memory::testing::InMemoryMemory::booted(),
-            ),
+            empty_claims_reads(),
         ));
         let mail = crate::dolt::mailboxes::DoltMailboxes::open(pool, owners).with_writer(writer);
         let message = NewMessage {
@@ -625,9 +607,7 @@ async fn writer_recovery_native_outbox_uses_the_process_writer() {
     let pool = closed_pool().await;
     behind_teaching(move |writer| async move {
         let owners = Arc::new(crate::owners::MemoryOwners::new(
-            jojobot_domain::memory::testing::reads_of(
-                &jojobot_domain::memory::testing::InMemoryMemory::booted(),
-            ),
+            empty_claims_reads(),
         ));
         let mail = crate::dolt::mailboxes::DoltMailboxes::open(pool, owners).with_writer(writer);
         assert!(
@@ -688,4 +668,13 @@ async fn a_panicking_write_fails_only_its_own_caller() {
         7,
         "the writer still serves after one write panicked"
     );
+}
+
+fn empty_claims_reads() -> jojobot_domain::log::claims::Reads {
+    use jojobot_domain::log::claims::{State, Reads, import};
+    let mut state = State::default();
+    for event in import::reconcile_kinds(&state, &jojobot_domain::memory::kinds::SHIPPED, &[]) {
+        state.apply(&event);
+    }
+    Reads::new(Arc::new(std::sync::Mutex::new(state)), Arc::new(|| Ok(())))
 }
