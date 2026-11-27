@@ -7758,11 +7758,19 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let first_build = supplied();
-    let before = jojobot_adapters::testing::legacy::writer_over_knowing(&pool, first_build)
-        .await
-        .0;
+    jojobot_adapters::testing::legacy::import_claims_supplying(&pool, &first_build).await;
+    let before = jojobot_adapters::testing::TestStore::over_begun_log(
+        &pool,
+        Arc::new(
+            DoltMemory::open(pool.clone())
+                .journaled()
+                .knowing(first_build),
+        ),
+    )
+    .await;
     let named = EntityId("view:loops".into());
     before
+        .writes
         .update_entity(
             &named,
             EntityPatch {
@@ -7781,11 +7789,21 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
         shipped_record_as("ready", "Ready board"),
     ]);
     // The first build is shut down: one writer holds the log at a time.
+    let before_writer = before.writer();
+    before_writer.drain().await;
     drop(before);
-    let after = jojobot_adapters::testing::legacy::writer_over_knowing(&pool, second_build)
-        .await
-        .0;
-    let listed = after.list_entities(None).await.expect("lists");
+    drop(before_writer);
+    jojobot_adapters::testing::legacy::import_claims_supplying(&pool, &second_build).await;
+    let after = jojobot_adapters::testing::TestStore::over_begun_log(
+        &pool,
+        Arc::new(
+            DoltMemory::open(pool.clone())
+                .journaled()
+                .knowing(second_build),
+        ),
+    )
+    .await;
+    let listed = after.reads.list_entities(None).await.expect("lists");
     let name_of = |handle: &str| {
         listed
             .iter()
