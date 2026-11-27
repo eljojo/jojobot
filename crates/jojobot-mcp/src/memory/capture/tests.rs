@@ -4629,3 +4629,101 @@ async fn a_list_merged_into_itself_is_refused_and_does_not_wait_on_its_own_lock(
 
     assert_eq!(answer["status"], "blocked", "{answer}");
 }
+
+/// A known stored link pasted into words follows the same target as its handle.
+/// Judge PORT: read_keys_written_back_stored_link.
+/// Sabotage: write the pasted stored mark as plain words, which a read serves as written.
+#[tokio::test]
+async fn a_stored_link_pasted_into_words_follows_the_target_of_its_handle() {
+    let world = crate::harness::Served::plain();
+    let jojobot = crate::harness::handler_on(&world);
+    ensure(&jojobot, "thing:handcart").await;
+    ensure(&jojobot, "thing:kettle").await;
+    let words = format!(
+        "see {}",
+        jojobot_domain::memory::marked_stored_handle(&world.key_of("thing:handcart"))
+    );
+    let landed = capture_ok(&jojobot, capture_args("thing:kettle", &words)).await;
+    let read = json_of(
+        &jojobot
+            .recall(Parameters(recall_args("thing:kettle")))
+            .await
+            .expect("read"),
+    );
+    assert!(
+        read["objects"][0]["facts"]
+            .as_array()
+            .expect("claims")
+            .iter()
+            .any(|fact| fact["address"] == landed["address"]
+                && fact["content"] == "see @thing:handcart"),
+        "{read}"
+    );
+}
+
+/// **Two specs written to one request at the same moment get two generations.**
+/// Each call reads the highest generation ever written, adds one and stores it in
+/// its own claim; with nothing holding the request between the read and the write,
+/// both read the same number and name two specs with one.
+/// Judge PORT: two_specs_written_at_the_same_moment_get_two_generations.
+/// Sabotage: name the next generation from the first spec's number, not from the highest written.
+#[tokio::test]
+async fn two_specs_written_at_the_same_moment_get_two_generations() {
+    let (a, b, world) = two_connections();
+    ensure(&a, "bot:otto").await;
+    ensure(&a, "bot:lisa").await;
+    ensure(&a, "bot-request:theta").await;
+    // The chart is placed past the guard: only the head of the chart may place a bot, and the
+    // case is about the writes that follow.
+    world.fields_past_the_guard("bot:lisa", &[("reports_to", "bot:otto")]);
+    async fn writing(who: &Jojobot, desired: &str) -> serde_json::Value {
+        capture_ok(
+            who,
+            CaptureArgs {
+                sets: Some(
+                    [("desired".to_string(), desired.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+                ..capture_args("bot-request:theta", "a spec")
+            },
+        )
+        .await
+    }
+    let first = capture_ok(
+        &a,
+        CaptureArgs {
+            sets: Some(
+                [
+                    ("target_bot".to_string(), "bot:lisa".to_string()),
+                    ("desired".to_string(), "running".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            ..capture_args("bot-request:theta", "the first spec")
+        },
+    )
+    .await;
+    assert!(first["address"].as_str().is_some(), "{first}");
+
+    tokio::join!(writing(&a, "stopped"), writing(&b, "paused"));
+
+    let mut written: Vec<u64> = world
+        .reads
+        .history(
+            &EntityId("bot-request:theta".into()),
+            jojobot_domain::memory::bot_request::GENERATION,
+        )
+        .await
+        .expect("the history reads")
+        .iter()
+        .filter_map(|write| write.value.as_deref()?.parse().ok())
+        .collect();
+    written.sort_unstable();
+    assert_eq!(
+        written,
+        vec![1, 2, 3],
+        "each spec has a generation of its own"
+    );
+}

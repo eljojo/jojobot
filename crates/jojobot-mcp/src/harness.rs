@@ -203,6 +203,14 @@ impl Served {
         }
     }
 
+    /// **The permanent identity a handle's thing is stored under**: the id a stored mention of
+    /// the thing carries behind its mark.
+    pub(crate) fn key_of(&self, handle: &str) -> String {
+        self.harness
+            .read_claims(|state| state.resolve(handle).map(|object| object.0.clone()))
+            .unwrap_or_else(|| panic!("the thing is held by the State: {handle}"))
+    }
+
     /// **The index over this world's State**, filled from it now, and filled again after a
     /// staged write like the others a case builds.
     pub(crate) async fn indexed(&self) -> Arc<jojobot_adapters::search::IndexedMemory> {
