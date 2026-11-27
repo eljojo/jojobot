@@ -1054,3 +1054,264 @@ async fn a_supersede_that_breaks_a_fit_is_refused_and_a_retraction_is_not() {
         "and the log kept it"
     );
 }
+
+/// The declarations a build ships, less the kinds it does not ship yet: the build before
+/// the kind had its keys, or before it was a kind at all.
+fn shipped_without(tokens: &[&str]) -> Vec<DeclaredType> {
+    kinds::shipped_declarations()
+        .into_iter()
+        .filter(|declared| !tokens.contains(&declared.name.as_str()))
+        .collect()
+}
+
+/// A start over the log a case keeps: the same log, the build's declarations as they are now.
+async fn restarted(store: &LogHarness) -> LogHarness {
+    LogHarness::boot_over(
+        store.log().clone(),
+        &Default::default(),
+        &kinds::shipped_declarations(),
+    )
+    .await
+}
+
+async fn keys_declared(store: &LogHarness, name: &str) -> Option<Vec<String>> {
+    store
+        .reads
+        .declared_types()
+        .await
+        .expect("the declarations read")
+        .into_iter()
+        .find(|declared| declared.name == name)
+        .map(|declared| declared.fields.into_iter().map(|f| f.key).collect())
+}
+
+/// Judge PORT: work_written_under_invented_keys_survives_the_kind_shipping_its_own.
+/// Sabotage: judge a stored value against the kind's keys when the log boots.
+#[tokio::test]
+async fn work_written_under_invented_keys_survives_the_kind_shipping_its_own() {
+    let older = LogHarness::boot(&Default::default(), &shipped_without(&["work"])).await;
+    let thing = EntityId("work:phi".into());
+    added(&older, &thing, "Phi").await;
+    let invented = [
+        ("status", "drafted, not asked"),
+        ("owner", "Marge"),
+        ("waiting_on", "sign-off from the board"),
+        ("depends_on", "the monorail, the funding"),
+    ];
+    // **The values the older build took**, planted as it left them: a write through the
+    // verbs now refuses an owner that is no handle.
+    for (key, value) in invented {
+        older
+            .plant_a_claim_past_the_kind(&thing, "a first pass", key, value, None)
+            .await;
+    }
+
+    let store = restarted(&older).await;
+    let held = store
+        .reads
+        .fields(&thing)
+        .await
+        .expect("the thing still reads");
+    for (key, value) in invented {
+        assert_eq!(
+            held.get(key).map(String::as_str),
+            Some(value),
+            "'{key}' reads back as it was written after the upgrade",
+        );
+    }
+
+    // An unrelated write is not measured against what is already there.
+    captured(&store, &thing, "second pass", Some("note")).await;
+    assert_eq!(
+        store.reads.fields(&thing).await.expect("reads")["status"],
+        "drafted, not asked",
+        "a write to another key leaves the old status standing",
+    );
+
+    // **The positive the negatives rest on**: the shipped key governs a write that sets it.
+    let refused = store
+        .writes
+        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
+            fields: [("owner".to_string(), "mostly done".to_string())]
+                .into_iter()
+                .collect(),
+            ..NewFact::about(
+                thing.clone(),
+                "still free text",
+                jiff::civil::date(2026, 10, 2),
+            )
+        }))
+        .await
+        .expect_err("text that is no handle is not an owner once the kind ships the key");
+    assert!(
+        refused.to_string().contains("owner"),
+        "the refusal names the key: {refused}"
+    );
+    captured(&store, &thing, "waiting", Some("status")).await;
+    assert_eq!(
+        store.reads.fields(&thing).await.expect("reads")["status"],
+        "waiting",
+        "a status the key holds repairs the thing",
+    );
+    captured(&store, &thing, "mostly done", Some("status")).await;
+    assert_eq!(
+        store.reads.fields(&thing).await.expect("reads")["status"],
+        "mostly done",
+        "a work item's status lands whatever the word",
+    );
+}
+
+/// Judge PORT: a_boot_does_not_destroy_a_schema_named_like_a_shipped_kind.
+/// A caller cannot declare a type under the name of a kind the build ships (the declaration
+/// is refused as a shipped type), so the schema a restart could destroy is one declared
+/// before the build shipped the name: the restart keeps it as the type the kind displaced.
+/// Sabotage: let the start drop a displaced type instead of keeping it.
+#[tokio::test]
+async fn a_boot_does_not_destroy_a_schema_named_like_a_shipped_kind() {
+    let refused = LogHarness::boot(&Default::default(), &kinds::shipped_declarations())
+        .await
+        .writes
+        .declare_type(
+            DeclaredType::new("place", vec![Field::required("budget", ValueType::Text)]),
+            None,
+        )
+        .await;
+    assert!(
+        matches!(refused, Err(MemoryError::ShippedType { .. })),
+        "a shipped kind's name holds its own type: {refused:?}"
+    );
+
+    let theirs = DeclaredType::new("place", vec![Field::required("budget", ValueType::Text)]);
+    let (again, theirs) = a_type_under_the_name_of_a_kind_shipped_later("place", theirs).await;
+    let kept = again
+        .reads
+        .displaced_type("place")
+        .await
+        .expect("the read answers")
+        .unwrap_or_else(|| panic!("a restart took away a schema somebody declared"));
+    assert_eq!(
+        kept.fields, theirs.fields,
+        "a restart must not take away a schema somebody declared",
+    );
+}
+
+/// The caller's type under the name of a kind the older build did not ship, a restart on the
+/// build that ships it, and what the restart made of the name.
+async fn a_type_under_the_name_of_a_kind_shipped_later(
+    token: &str,
+    theirs: DeclaredType,
+) -> (LogHarness, DeclaredType) {
+    let older = LogHarness::boot(&Default::default(), &shipped_without(&[token])).await;
+    older
+        .writes
+        .declare_type(theirs.clone(), None)
+        .await
+        .expect("a caller declares a type under a name the build ships later");
+    (restarted(&older).await, theirs)
+}
+
+/// Judge PORT: a_seed_over_a_callers_type_with_a_reference_key_still_finishes.
+/// Sabotage: refuse to remember a displaced type that holds a reference.
+#[tokio::test]
+async fn a_seed_over_a_callers_type_with_a_reference_key_still_finishes() {
+    let theirs = DeclaredType::new(
+        "promise",
+        vec![
+            Field {
+                points_at: Some(Kinds::one(
+                    EntityKind::from_token("person").expect("a shipped kind"),
+                )),
+                ..Field::new("owed_to", ValueType::Reference)
+            },
+            Field::new("due", ValueType::Date),
+        ],
+    );
+    let (store, theirs) = a_type_under_the_name_of_a_kind_shipped_later("promise", theirs).await;
+    let held = store.reads.declared_kinds().await.expect("the kinds read");
+    for token in ["promise", "thread"] {
+        assert!(
+            held.iter().any(|(kind, _)| kind == token),
+            "the start went on to declare every shipped kind, {token} among them: {held:?}"
+        );
+    }
+    let displaced = store
+        .reads
+        .displaced_type("promise")
+        .await
+        .expect("the read answers")
+        .unwrap_or_else(|| panic!("what the caller's type held was not remembered"));
+    assert_eq!(
+        displaced.fields, theirs.fields,
+        "the keys the caller declared, exactly as declared"
+    );
+}
+
+/// Judge PORT: a_callers_key_on_a_shipped_kind_survives_a_start_with_no_kind_loaded.
+/// A caller cannot add a key to a shipped kind's type now (the kind's keys are the build's),
+/// so the addition is one an older log holds: the start on the build that ships `trip`, a
+/// kind that holds references to another kind, finishes and keeps the caller's keys as the
+/// displaced type, with the build's keys standing, references intact. Sabotage: refuse the
+/// start when the displaced type holds a key the build also ships.
+#[tokio::test]
+async fn a_callers_key_on_a_shipped_kind_survives_a_start_with_no_kind_loaded() {
+    let mut theirs = kinds::keys_of("trip");
+    theirs.push(Field::new("packing_note", ValueType::Text));
+    let (store, theirs) =
+        a_type_under_the_name_of_a_kind_shipped_later("trip", DeclaredType::new("trip", theirs))
+            .await;
+    let kept = store
+        .reads
+        .displaced_type("trip")
+        .await
+        .expect("the read answers")
+        .unwrap_or_else(|| panic!("the caller's keys were not kept"));
+    assert_eq!(
+        kept.fields, theirs.fields,
+        "the caller's keys stay, packing_note among them"
+    );
+    let expected: Vec<String> = kinds::keys_of("trip")
+        .into_iter()
+        .map(|field| field.key)
+        .collect();
+    assert_eq!(
+        keys_declared(&store, "trip").await,
+        Some(expected),
+        "the build's keys stand"
+    );
+}
+
+async fn a_callers_type_under_a_keyed_kinds_name_is_displaced_and_remembered(token: &str) {
+    let theirs = DeclaredType::new(token, vec![Field::new("budget", ValueType::Text)]);
+    let (store, theirs) = a_type_under_the_name_of_a_kind_shipped_later(token, theirs).await;
+    let displaced = store
+        .reads
+        .displaced_type(token)
+        .await
+        .expect("the read answers")
+        .unwrap_or_else(|| panic!("what the caller's type held was not remembered"));
+    assert_eq!(
+        displaced.fields, theirs.fields,
+        "the keys the caller declared, exactly as declared"
+    );
+    let keys = keys_declared(&store, token)
+        .await
+        .expect("the name is still declared");
+    assert!(
+        keys.iter().any(|key| key == "status") && !keys.iter().any(|key| key == "budget"),
+        "the build's keys stand where the caller's type stood: {keys:?}"
+    );
+}
+
+/// Judge PORT: a_callers_type_named_project_is_displaced_by_the_kinds_keys.
+/// Sabotage: leave the caller's type standing over the kind's keys.
+#[tokio::test]
+async fn a_callers_type_named_project_is_displaced_by_the_kinds_keys() {
+    a_callers_type_under_a_keyed_kinds_name_is_displaced_and_remembered("project").await;
+}
+
+/// Judge PORT: a_callers_type_named_work_is_displaced_by_the_kinds_keys.
+/// Sabotage: as for project.
+#[tokio::test]
+async fn a_callers_type_named_work_is_displaced_by_the_kinds_keys() {
+    a_callers_type_under_a_keyed_kinds_name_is_displaced_and_remembered("work").await;
+}
