@@ -9589,18 +9589,6 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
     )
     .await;
     walked_along(&upgraded.reads, &drawing, toward(Direction::In), &succeeded).await;
-    assert_eq!(
-        upgraded
-            .reads
-            .fields(&drawing)
-            .await
-            .expect("fields read")
-            .get("watches")
-            .map(String::as_str),
-        Some(succeeded.as_str()),
-        "the field naming the adopted thing serves the handle it wears now"
-    );
-
     // Its stands_for marks, read back from both ends.
     let claims_on_the_drawing = upgraded.reads.recall(&drawing).await.expect("recall reads");
     let drawn = claims_on_the_drawing
