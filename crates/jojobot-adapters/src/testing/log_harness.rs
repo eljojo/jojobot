@@ -1104,8 +1104,8 @@ mod tests {
             .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
             .await;
         assert!(
-            refused.is_err() && !matches!(refused, Err(MemoryError::Indeterminate)),
-            "a refused append is a plain failure: {refused:?}"
+            matches!(refused, Err(MemoryError::Store(_))),
+            "a refused append is a plain store failure: {refused:?}"
         );
         let listed = |harness: &LogHarness| {
             let reads = harness.reads.clone();
