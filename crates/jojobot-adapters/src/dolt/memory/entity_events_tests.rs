@@ -191,8 +191,14 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
         })
         .await
         .expect("the walk of the loop ends");
+        let expected: std::collections::BTreeSet<_> = if variant % 2 == 0 {
+            vec![alpha.clone()]
+        } else {
+            vec![alpha.clone(), beta.clone()]
+        }.into_iter().collect();
         assert!(
-            matches!(&walked, Err(MemoryError::StoredDamage { what, .. }) if what.contains("loop")),
+            matches!(&walked, Err(MemoryError::StoredDamage { what, things })
+                if what.contains("lead back") && things.iter().cloned().collect::<std::collections::BTreeSet<_>>() == expected),
             "variant {variant}: the walk refuses: {walked:?}"
         );
         assert_eq!(

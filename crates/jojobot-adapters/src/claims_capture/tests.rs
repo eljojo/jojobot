@@ -1167,7 +1167,7 @@ async fn the_bots_a_callback_names_for_runs_reach_the_door() {
 
 #[tokio::test]
 async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_state_answers() {
-    use jojobot_domain::memory::owned::{is_overlay_key, overlay_fields};
+    use jojobot_domain::memory::owned::is_overlay_key;
 
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-overlay").await;
     let memory = declared(
@@ -1176,25 +1176,23 @@ async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_sta
         Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
     )
     .await;
-    let new = overlay_fields(Some("Weekly rounds"), Some(&["Rounds".to_string()]));
-    let claim = NewFact {
-        sets: new.keys().cloned().collect(),
-        fields: new,
-        ..NewFact::about(
-            EntityId("view:loops".into()),
-            "Set the name and aliases of this record.",
-            date(2026, 4, 19),
-        )
-    };
+    // The name edit creates the engine's overlay claim through the public write
+    // handle; an ordinary capture cannot set engine-owned overlay keys.
+    let subject = EntityId("view:loops".into());
+    let claim = NewFact::about(subject.clone(), "Set the name and aliases of this record.", date(2026, 4, 19));
     let written = {
         let memory = Arc::clone(&memory);
         within(
             job(),
-            writer.run(async move { memory.capture(claim).await }),
+            writer.run(async move { memory.update_entity_with_claim(&subject,
+                jojobot_domain::memory::EntityPatch {
+                    name: Some("Weekly rounds".into()), aliases: Some(vec!["Rounds".into()]),
+                    ..Default::default()
+                }, claim).await }),
         )
         .await
     };
-    let Ok(Guarded::Written(fact)) = written else {
+    let Ok(Guarded::Written((_, fact))) = written else {
         panic!("the claim on a supplied record is admitted: {written:?}");
     };
     assert_eq!(
