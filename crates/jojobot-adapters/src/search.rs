@@ -1,5 +1,4 @@
-//! The search projection — jojobot's front door, and the [`Memory`] decorator
-//! that keeps it honest.
+//! The search projection — jojobot's front door, kept current by the log's publication.
 //!
 //! Four pieces, deliberately separable:
 //!
@@ -14,12 +13,10 @@
 //!   an answer is backed by a reading taken for it. A half whose store has not
 //!   changed since the index last held it reads nothing: every write passes
 //!   through jojobot, and the verbs that re-index their own change say so.
-//! * [`IndexedMemory`] — the same Memory port, wrapped so that **read-back
-//!   extends to the index**: after any successful write, the touched document is
-//!   re-scanned *from the store* and re-indexed, so a fact captured a moment ago
-//!   is findable with no restart. Re-reading rather than patching is the point —
-//!   a partial-update bug has nowhere to live. It is also the memory
-//!   [`Refresh`] half, so the same re-scan runs before every answer.
+//! * [`IndexedMemory`] — the memory projection, built from Reads and the writer.
+//!   A successful write publishes its touched documents, which are read through
+//!   Reads and re-indexed so a fact captured a moment ago is findable. It is also
+//!   the memory [`Refresh`] half, so the same scan runs before every answer.
 //! * [`IndexedMailboxes`] — the mail half, and the same two jobs: every verb
 //!   that changes a message re-indexes it, and a board read runs before every
 //!   answer.
@@ -32,6 +29,8 @@
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
+#[cfg(test)]
+use jojobot_domain::memory::Memory;
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery};
 use tantivy::schema::{FAST, Field, IndexRecordOption, STORED, STRING, Schema, Value};
 use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument, Term, doc};
@@ -41,7 +40,7 @@ use jojobot_domain::mailbox::{MailboxError, Mailboxes, Message};
 use std::collections::{BTreeMap, HashSet};
 
 use jojobot_domain::memory::{
-    Edge, EdgeShape, Entity, EntityId, Fact, FactAddress, FactId, FactStatus, Memory, MemoryError,
+    Edge, EdgeShape, Entity, EntityId, Fact, FactAddress, FactId, FactStatus, MemoryError,
     guard::{self, MatchReason},
     kinds,
     search::{

@@ -2,35 +2,6 @@ use super::*;
 
 use crate::writer::owned;
 
-/// **The State, lent at the moment of each read.** The index is built before the
-/// writer's ledgers open, so the lender is looked up when a read asks and not when
-/// the index is made: the memory port callers are served through names it, else the
-/// writer's own.
-struct LateLender {
-    served: Arc<dyn Memory>,
-    writer: crate::writer::Writer,
-    /// A case that needs a read the State cannot answer turns it on.
-    #[cfg(test)]
-    blind: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl jojobot_domain::log::claims::ClaimsLender for LateLender {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        #[cfg(test)]
-        if self.blind.load(std::sync::atomic::Ordering::SeqCst) {
-            return false;
-        }
-        match self
-            .served
-            .claims_lender()
-            .or_else(|| self.writer.claims_lender())
-        {
-            Some(lender) => lender.lend(read),
-            None => false,
-        }
-    }
-}
-
 /// A State a case can make unable to answer: it lends what `inner` lends until the case turns
 /// the flag on.
 #[cfg(test)]
@@ -62,10 +33,6 @@ impl jojobot_domain::log::claims::ClaimsLender for BlindableLender {
 #[derive(Clone)]
 pub struct IndexedMemory {
     writer: crate::writer::Writer,
-    /// **The memory port every caller is served through**, kept for the accessor
-    /// [`memory`](IndexedMemory::memory) and nothing else: the index reads no
-    /// document from it.
-    served: Option<Arc<dyn Memory>>,
     /// How the index reads: the claims State, rendered for a reader.
     reads: jojobot_domain::log::claims::Reads,
     /// Shared with the lender behind `reads`: while on, the State cannot answer.
@@ -75,76 +42,17 @@ pub struct IndexedMemory {
     /// **The one owner of the copy of this index that the writer delivers to.**
     /// Shared by every clone, so the copy is dropped with the last of them.
     delivery: Arc<std::sync::OnceLock<Arc<IndexedMemory>>>,
-    /// The fold a fixture put in front of its store.
-    #[cfg(any(test, feature = "testing"))]
-    state: Option<Arc<crate::fold::Folded>>,
 }
 
 impl IndexedMemory {
-    /// An index over a store, for a fixture: the store gets a fold in front of it
-    /// that shares this index's writer, so a write through [`memory`] publishes
-    /// the change the index reads. The **index is empty**: it is filled by
-    /// [`rebuild`](IndexedMemory::rebuild) — separately, so a store that isn't
-    /// reachable yet can't stop the server from booting.
-    ///
-    /// [`memory`]: IndexedMemory::memory
-    #[cfg(any(test, feature = "testing"))]
-    pub fn new(store: Arc<dyn Memory>) -> Result<Self, MemoryError> {
-        let writer = crate::writer::Writer::default();
-        let state = Arc::new(crate::fold::Folded::new(store).with_writer(writer.clone()));
-        let mut indexed = Self::with_writer(state.clone(), writer)?;
-        indexed.state = Some(state);
-        Ok(indexed)
-    }
-
-    /// The fold [`new`](IndexedMemory::new) put in front of the store: a concrete
-    /// memory a contract can run against.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn state(&self) -> Arc<crate::fold::Folded> {
-        self.state
-            .clone()
-            .expect("this index was built over a fold")
-    }
-
-    /// An index that reads the claims State and subscribes to the process
-    /// writer's publication. `served` is the memory every caller is served by,
-    /// which the index only hands back through [`memory`](IndexedMemory::memory).
-    /// The writer is shared with the store and the fold, which publish into it.
-    pub fn with_writer(
-        served: Arc<dyn Memory>,
-        writer: crate::writer::Writer,
-    ) -> Result<Self, MemoryError> {
-        #[cfg(test)]
-        let blind = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let reads = jojobot_domain::log::claims::Reads::new(
-            Arc::new(LateLender {
-                served: served.clone(),
-                writer: writer.clone(),
-                #[cfg(test)]
-                blind: blind.clone(),
-            }),
-            Arc::new(|| Ok(())),
-        );
-        Self::built(
-            Some(served),
-            reads,
-            writer,
-            #[cfg(test)]
-            blind,
-        )
-    }
-
     /// **An index over the claims State and nothing else.** It reads every document it
     /// indexes through `reads` and subscribes to the writer's publication, which is what a
-    /// write of the log path tells it of the things it touched. It names no memory port: the
-    /// accessor [`memory`](IndexedMemory::memory) is for an index made over one, and answers
-    /// nothing here.
+    /// write of the log path tells it of the things it touched.
     pub fn over_reads(
         reads: jojobot_domain::log::claims::Reads,
         writer: crate::writer::Writer,
     ) -> Result<Self, MemoryError> {
         Self::built(
-            None,
             reads,
             writer,
             #[cfg(test)]
@@ -171,11 +79,10 @@ impl IndexedMemory {
             }),
             Arc::new(|| Ok(())),
         );
-        Self::built(None, reads, writer, blind)
+        Self::built(reads, writer, blind)
     }
 
     fn built(
-        served: Option<Arc<dyn Memory>>,
         reads: jojobot_domain::log::claims::Reads,
         writer: crate::writer::Writer,
         #[cfg(test)] blind: Arc<std::sync::atomic::AtomicBool>,
@@ -183,13 +90,10 @@ impl IndexedMemory {
         let indexed = IndexedMemory {
             index: Arc::new(FullTextIndex::with_owner(writer.clone())?),
             writer: writer.clone(),
-            served,
             reads,
             #[cfg(test)]
             blind,
             delivery: Arc::new(std::sync::OnceLock::new()),
-            #[cfg(any(test, feature = "testing"))]
-            state: None,
         };
         // **The subscriber holds the writer, so the writer must not hold it.**
         // The publication gets a weak handle; every clone of the index shares the
@@ -204,18 +108,8 @@ impl IndexedMemory {
         Ok(indexed)
     }
 
-    /// The memory port every caller is served through.
-    ///
-    /// # Panics
-    /// On an index made by [`over_reads`](IndexedMemory::over_reads), which names none.
-    pub fn memory(&self) -> Arc<dyn Memory> {
-        self.served
-            .clone()
-            .expect("an index over reads names no memory port")
-    }
-
     /// **Make the State unable to answer the index's reads, or able again.** The
-    /// served port and every write still work: only what the index reads from.
+    /// write handle still works: only what the index reads from is changed.
     #[cfg(test)]
     pub(crate) fn blind_reads(&self, on: bool) {
         self.blind.store(on, std::sync::atomic::Ordering::SeqCst);
@@ -368,20 +262,6 @@ impl IndexedMemory {
                 );
             }
         }
-    }
-}
-
-/// A fixture drives writes through the port the binary serves, so the verbs
-/// read as they did when the index wrapped the store.
-#[cfg(any(test, feature = "testing"))]
-impl std::ops::Deref for IndexedMemory {
-    type Target = dyn Memory;
-
-    fn deref(&self) -> &Self::Target {
-        &**self
-            .served
-            .as_ref()
-            .expect("an index over reads names no memory port")
     }
 }
 
