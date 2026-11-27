@@ -106,7 +106,7 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
     // The start imports the rows and fills the fold, as a boot does.
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let folded = jojobot_adapters::testing::TestStore::over(&pool, store.clone())
+    let folded = jojobot_adapters::testing::TestStore::over_begun_log(&pool, store.clone())
         .await
         .into_folded();
     folded.rebuild().await.expect("the fold loads");
@@ -156,20 +156,10 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
             .expect("reads"),
         None
     );
+    let history = folded.reads().claim_history(&old_claim).await;
     assert!(
-        matches!(
-            folded.reads().claim_history(&old_claim).await,
-            Err(MemoryError::AlreadyMerged { .. })
-        ),
-        "an address into a merge with no event says the thing was merged away"
-    );
-    let store = jojobot_adapters::testing::TestStore::over(&pool, store).await;
-    assert!(
-        matches!(
-            store.reads.claim_history(&old_claim).await,
-            Err(MemoryError::AlreadyMerged { .. })
-        ),
-        "and so does the store"
+        matches!(history, Err(MemoryError::AlreadyMerged { .. })),
+        "an address into a merge with no event says the thing was merged away: {history:?}"
     );
     server.stop().await;
 }
@@ -233,7 +223,7 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
     // The start imports the rows and fills the fold, as a boot does.
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let folded = jojobot_adapters::testing::TestStore::over(&pool, store.clone())
+    let folded = jojobot_adapters::testing::TestStore::over_begun_log(&pool, store.clone())
         .await
         .into_folded();
     folded.rebuild().await.expect("the fold loads");

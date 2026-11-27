@@ -910,9 +910,15 @@ pub(super) fn stored_chain_in(
         && state
             .stored_object_named(&address.home)
             .is_some_and(|home| home != object)
-        && let Some(chain) = state.unmapped_chains_of(object).remove(address)
     {
-        return Ok(chain);
+        if let Some(chain) = state.unmapped_chains_of(object).remove(address) {
+            return Ok(chain);
+        }
+        // A merge no event maps places no claim: the survivor's claim of the same local label
+        // is another claim, so the address says where the thing went.
+        if let Some(merged) = state.already_merged(address.home.as_str()) {
+            return Err(merged);
+        }
     }
     let local = moved.as_ref().map_or(&address.local, |moved| &moved.local);
     match state.claim_chain_of(object, local) {
