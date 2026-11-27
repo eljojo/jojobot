@@ -393,6 +393,8 @@ async fn a_rhythms_failed_due_read_is_a_blind_section() {
         );
         assert_eq!(rhythm.contains("2026-03-08"), !failed, "{body}");
     }
+    ct.cancel();
+}
 /// An org chart refuses unreadable ancestry in plain words; the same chart reads first.
 #[tokio::test]
 async fn an_unreadable_ancestry_refuses_the_org_chart_in_plain_words() {
