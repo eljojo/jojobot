@@ -147,14 +147,13 @@ async fn a_shared_stored_row_keeps_both_former_owners_histories() {
     let read = memory.import_rows().await.expect("the reader reads");
     let events = import::import(&read.rows).expect("the rows map to events");
     let state = State::replay(&events);
-    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let folded = jojobot_adapters::testing::legacy::writer_over_store(
-        &pool,
-        std::sync::Arc::new(memory.clone()),
-    )
-    .await;
-    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
-    let reads = folded.reads();
+    // **The rows leave a finding, so the import refuses them whole** and no log holds them:
+    // the histories are read from the State the mapping replays, through the reads a served
+    // read uses.
+    let reads = jojobot_domain::log::claims::Reads::new(
+        std::sync::Arc::new(std::sync::Mutex::new(State::replay(&events))),
+        std::sync::Arc::new(|| Ok::<(), jojobot_domain::memory::MemoryError>(())),
+    );
     for (handle, name, legacy, owns_legacy) in [
         ("person:homer", "Bart", "2026-01-01T00:00:00Z", true),
         ("person:lisa", "Bart", "2026-01-01T00:00:00Z", true),
