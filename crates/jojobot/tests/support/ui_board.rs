@@ -392,10 +392,16 @@ impl LogBoard {
             }))
             .reads()
             .with_subject_fault(move |read, subject| {
-                if read == "fields" && subject == "topic:instance"
-                    && instance_down.load(std::sync::atomic::Ordering::SeqCst) {
-                    Err(jojobot_domain::memory::MemoryError::Store("the instance cannot be read".into()))
-                } else { Ok(()) }
+                if read == "fields"
+                    && subject == "topic:instance"
+                    && instance_down.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    Err(jojobot_domain::memory::MemoryError::Store(
+                        "the instance cannot be read".into(),
+                    ))
+                } else {
+                    Ok(())
+                }
             })
     }
 }

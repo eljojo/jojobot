@@ -11,8 +11,8 @@ use std::sync::atomic::Ordering;
 
 use crate::support;
 use support::ui_board::{
-    CLIENT_ID, OPERATOR_SUBJECT, READER, open_in_the_ui, read, seeded_log_board, spawn_log_jojobot_clocked,
-    with_an_operators_mail_over_the_log,
+    CLIENT_ID, OPERATOR_SUBJECT, READER, open_in_the_ui, read, seeded_log_board,
+    spawn_log_jojobot_clocked, with_an_operators_mail_over_the_log,
 };
 use support::{browser, log_in, spawn_idp};
 
@@ -66,19 +66,32 @@ async fn an_unreadable_instance_record_is_said_on_the_operators_page_and_shows_n
     let board = seeded_log_board().await;
     with_an_operators_mail_over_the_log(&board).await;
     let (addr, ct) = spawn_log_jojobot_clocked(
-        endpoints, &[READER], &idp, &board, "http", None, "",
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
         jojobot_domain::clock::Clock::Real,
-    ).await;
+    )
+    .await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
     let words = "id=\"unreadable-the-instance-s-record\"";
     let page = read(&client, addr, "/person:lisa/", &cookie)
-        .await.text().await.unwrap();
+        .await
+        .text()
+        .await
+        .unwrap();
     assert!(page.contains(OPERATOR_SUBJECT), "{page}");
     assert!(!page.contains(words), "{page}");
     board.instance_fields_down.store(true, Ordering::SeqCst);
     let page = read(&client, addr, "/person:lisa/", &cookie)
-        .await.text().await.unwrap();
+        .await
+        .text()
+        .await
+        .unwrap();
     assert!(page.contains(words), "{page}");
     assert!(!page.contains(OPERATOR_SUBJECT), "{page}");
     ct.cancel();
