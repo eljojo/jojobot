@@ -653,6 +653,13 @@ pub async fn boot_store_observed(
             anyhow::anyhow!("{line}")
         })?;
     }
+    // **The kinds are declared in the log before any pass reads the State for them**: the
+    // permanent-id pass parses the mentions of old mail against the kinds the State holds, and
+    // a log written before the State held kind objects holds none until this runs. A store
+    // whose import is owed declares them after its log begins, below.
+    if import_done {
+        declare_the_kinds(&served, &store, &held_kinds, &clock).await?;
+    }
     // **A store whose import is owed fills the index after the import**, below.
     if import_done {
         fill_served(&served).await;
@@ -884,22 +891,10 @@ pub async fn boot_store_observed(
             })?;
     }
 
-    // **The kinds are declared in the log once per boot, before any startup pass.** The
-    // passes create things over the State, and a thing is admitted against the kinds that
-    // State declares. The kind table, read once above, is the source of the kinds a caller
-    // declared that the log does not hold yet; a table that could not be read adds none.
-    jojobot_adapters::claims_import::declare_the_kinds_once(
-        &served.writer(),
-        store.pool(),
-        held_kinds.as_deref().unwrap_or(&[]),
-        clock.now(),
-    )
-    .await
-    .map_err(|why| {
-        let line = format!("the kinds could not be declared at startup: {why}");
-        tracing::error!("{line}");
-        anyhow::anyhow!("{line}")
-    })?;
+    // A store whose import was done declared them before the permanent-id pass above.
+    if !import_done {
+        declare_the_kinds(&served, &store, &held_kinds, &clock).await?;
+    }
 
     // **Startup writes use the State of the begun log and emit their own events.**
     // Entity seeds now write through the journal, before the supply reconcile and
@@ -1158,6 +1153,32 @@ pub async fn run_startup_passes(
     }
 
     registry
+}
+
+/// **The kinds are declared in the log once per boot, before any pass that reads them.** The
+/// passes create things over the State, and a thing is admitted against the kinds that State
+/// declares. The kind table, read once at boot, is the source of the kinds a caller declared
+/// that the log does not hold yet. A table that could not be read stops the boot while the
+/// log holds no kind (see `declare_the_kinds_once`).
+async fn declare_the_kinds(
+    served: &ServedState,
+    store: &Dolt,
+    held_kinds: &Result<Vec<(String, jojobot_domain::memory::types::Origin)>, MemoryError>,
+    clock: &Clock,
+) -> anyhow::Result<()> {
+    jojobot_adapters::claims_import::declare_the_kinds_once(
+        &served.writer(),
+        store.pool(),
+        held_kinds.as_ref().ok().map(Vec::as_slice),
+        clock.now(),
+    )
+    .await
+    .map_err(|why| {
+        let line = format!("the kinds could not be declared at startup: {why}");
+        tracing::error!("{line}");
+        anyhow::anyhow!("{line}")
+    })?;
+    Ok(())
 }
 
 /// **The day a boot-time pass stamps**, read the way a run that states no zone is

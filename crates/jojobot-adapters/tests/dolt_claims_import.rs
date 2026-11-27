@@ -1378,7 +1378,7 @@ async fn claims_reconcile_declares_a_shipped_kind_the_build_changed() {
         jojobot_adapters::claims_import::declare_the_kinds_once(
             &seamed(&pool).await,
             &pool,
-            &[],
+            Some(&[]),
             at()
         )
         .await

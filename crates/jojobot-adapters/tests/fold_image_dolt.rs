@@ -103,7 +103,7 @@ async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, ServedState) {
     jojobot_adapters::claims_import::declare_the_kinds_once(
         &folded.writer(),
         &pool,
-        &kinds,
+        Some(kinds.as_slice()),
         jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
     )
     .await

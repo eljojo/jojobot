@@ -521,7 +521,7 @@ async fn settle_supply(
     // The seam is what the reconcile plans over and commits through.
     let writer = crate::writer::Writer::default();
     open_seam(&writer, pool).await;
-    crate::claims_import::declare_the_kinds_once(&writer, pool, &stored_kinds, now)
+    crate::claims_import::declare_the_kinds_once(&writer, pool, Some(stored_kinds.as_slice()), now)
         .await
         .expect("the shipped kinds reach the State");
     crate::claims_import::reconcile_supply_list_once(

@@ -730,7 +730,7 @@ async fn a_world_with_an_archived_kind(name: &str) -> World {
     crate::testing::open_seam(&world.writer, &world.store).await;
     let seam = world.writer.seam().expect("the imported seam");
     // The build stops shipping it: the kind step archives the object.
-    crate::claims_import::declare_the_kinds_once(&world.writer, &world.store, &[], at)
+    crate::claims_import::declare_the_kinds_once(&world.writer, &world.store, Some(&[]), at)
         .await
         .expect("the kind step runs");
     assert!(

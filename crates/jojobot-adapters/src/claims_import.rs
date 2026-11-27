@@ -337,18 +337,32 @@ pub async fn reconcile_supply_list_once(
 /// that State declares, so this runs before them, once per boot. It appends nothing
 /// to a log that already holds the kinds. `stored_kinds` count only while the State
 /// holds no kind object.
+///
+/// **`None` is a kind table that could not be read, and it is never an empty one.** A
+/// State that holds no kind object is the one place the table's kinds are taken from, so
+/// seeding the shipped kinds over a table nobody read would leave a caller's kinds out
+/// for good: a later boot finds kind objects and reads the table no more. That case
+/// refuses, and the boot stops, and the next start reads the table again. A State that
+/// already holds its kinds needs no table, so an unreadable one changes nothing there.
 pub async fn declare_the_kinds_once(
     writer: &Writer,
     pool: &MySqlPool,
-    stored_kinds: &[(String, jojobot_domain::memory::types::Origin)],
+    stored_kinds: Option<&[(String, jojobot_domain::memory::types::Origin)]>,
     at: Timestamp,
 ) -> Result<usize, ClaimsImportError> {
-    let stored_kinds = stored_kinds.to_vec();
+    let unread = stored_kinds.is_none();
+    let stored_kinds = stored_kinds.unwrap_or(&[]).to_vec();
     let pool = sql::Pool::from(pool.clone());
     let owner = writer.clone();
-    writer
+    let refused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = refused.clone();
+    let appended = writer
         .run(async move {
             append_over_the_seam(&owner, &pool, at, |state| {
+                if unread && state.kind_objects().next().is_none() {
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    return Vec::new();
+                }
                 jojobot_domain::log::claims::import::reconcile_kinds(
                     state,
                     &jojobot_domain::memory::kinds::SHIPPED,
@@ -357,7 +371,15 @@ pub async fn declare_the_kinds_once(
             })
             .await
         })
-        .await
+        .await?;
+    if refused.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(ClaimsImportError::Store(
+            "the kind table could not be read and the log holds no kind, so the kinds a caller \
+             declared would be left out; nothing was declared"
+                .into(),
+        ));
+    }
+    Ok(appended)
 }
 
 /// **Append the events `plan` makes over the claims State the seam holds**, and answer
