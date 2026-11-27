@@ -1038,3 +1038,126 @@ mod supplied_contract_tests {
         contract::a_stale_address_after_a_fold_says_where_it_went(&LogMemory::of(&world)).await;
     }
 }
+
+#[cfg(test)]
+mod restated_contract_tests {
+    //! **Contract cases the store double ran alone, restated over a log world.** Each stood
+    //! outside the contract's list for what it cost a real store, or needed a setup of the
+    //! double, so the parts the runner above walks never reached it over the log.
+
+    use jojobot_domain::memory::EntityId;
+    use jojobot_domain::memory::owned::Provisions;
+    use jojobot_domain::memory::testing::contract;
+
+    use super::*;
+
+    async fn a_world() -> LogHarness {
+        let shipped = jojobot_domain::memory::kinds::shipped_declarations();
+        LogHarness::boot(&Provisions::default(), &shipped).await
+    }
+
+    /// The heartbeat home of a log world, read for the role it was kept under: the home is
+    /// filed under the key the role is stored under, which is the identity of its object.
+    struct Heartbeats<'a>(&'a LogHarness);
+
+    #[async_trait::async_trait]
+    impl contract::LeaseHeartbeat for Heartbeats<'_> {
+        async fn heartbeat_of(&self, role: &EntityId) -> Option<String> {
+            let key = self
+                .0
+                .read_claims(|state| state.resolve(role.as_str()).map(|object| object.0.clone()))?;
+            self.0.lease_home().moment_of(&EntityId(key))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chain_of_sixty_five_merges_loses_no_claim_over_the_log() {
+        let world = a_world().await;
+        contract::a_chain_of_sixty_five_merges_loses_no_claim(&LogMemory::of(&world)).await;
+    }
+
+    #[tokio::test]
+    async fn a_manager_folded_through_a_long_chain_is_the_bot_it_became_over_the_log() {
+        let world = a_world().await;
+        contract::a_manager_folded_through_a_long_chain_is_the_bot_it_became(&LogMemory::of(
+            &world,
+        ))
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_deadline_on_a_claim_about_a_person_does_not_make_the_person_owed_over_the_log() {
+        let world = a_world().await;
+        contract::a_deadline_on_a_claim_about_a_person_does_not_make_the_person_owed(
+            &LogMemory::of(&world),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_renewal_writes_the_lease_to_its_heartbeat_home_over_the_log() {
+        let world = a_world().await;
+        contract::a_renewal_writes_the_lease_to_its_heartbeat_home(
+            &LogMemory::of(&world),
+            &Heartbeats(&world),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was_over_the_log() {
+        let world = a_world().await;
+        contract::a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was(
+            &LogMemory::of(&world),
+            &Heartbeats(&world),
+        )
+        .await;
+    }
+
+    /// **A handle stored as plain text under a key nobody declared, from before ids were
+    /// kept, is served as written and follows no rename over the log**: text that wears no
+    /// mark was never decided to be a link, and a read does not decide it.
+    #[tokio::test]
+    async fn a_plain_text_handle_under_an_undeclared_key_is_served_as_written_over_the_log() {
+        use jojobot_domain::memory::{Memory, NewEntity};
+        let world = a_world().await;
+        let memory = LogMemory::of(&world);
+        let was = EntityId("work:contract-follows-was".into());
+        let now = EntityId("work:contract-follows-relocated".into());
+        let holder = EntityId("thing:contract-follows-holder".into());
+        for (id, name) in [(&was, "Original"), (&holder, "Holder")] {
+            memory
+                .add_entity(NewEntity::new(id.clone(), name, "test"))
+                .await
+                .expect("add ok")
+                .written()
+                .expect("nothing collides");
+        }
+        world
+            .plant_a_claim_past_the_kind(
+                &holder,
+                "holds a plain-text handle",
+                "blocks",
+                was.as_str(),
+                None,
+            )
+            .await;
+        memory
+            .rename_entity(
+                &was,
+                &now,
+                None,
+                jiff::civil::date(2026, 8, 2),
+                jojobot_domain::memory::Override::none(),
+                None,
+            )
+            .await
+            .expect("the rename lands")
+            .written()
+            .expect("nothing collides");
+
+        let fields = memory.fields(&holder).await.expect("fields reads");
+        assert_eq!(fields["blocks"], was.to_string(), "{fields:?}");
+        assert_ne!(fields["blocks"], now.to_string(), "{fields:?}");
+    }
+}

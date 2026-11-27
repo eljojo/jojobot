@@ -43,6 +43,15 @@ pub struct MapLeaseHome {
 }
 
 impl MapLeaseHome {
+    /// **The moment the home holds for a role**, or none when no renewal kept one.
+    pub fn moment_of(&self, role: &jojobot_domain::memory::EntityId) -> Option<String> {
+        self.rows
+            .lock()
+            .expect("the rows")
+            .get(role.as_str())
+            .cloned()
+    }
+
     /// **How many renewals that append nothing the home has kept**: the renewals a poll
     /// makes, which no event of the log records.
     pub fn renewals(&self) -> usize {
