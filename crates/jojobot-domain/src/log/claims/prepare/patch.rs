@@ -58,19 +58,8 @@ pub(super) fn located(state: &State, address: &str) -> Result<RecordId, Refusal>
         .ok_or_else(|| match address.rsplit_once('#') {
             // A thing folded into another has its claims served by the survivor: an
             // address that names none there says where the thing went.
-            Some((home, _))
-                if state
-                    .resolve(home)
-                    .zip(state.address_object(home))
-                    .is_some_and(|(survivor, named)| survivor != named) =>
-            {
-                let survivor = state
-                    .resolve(home)
-                    .and_then(|object| state.handle_of(object));
-                Refusal::Invalid(MemoryError::AlreadyMerged {
-                    attempted: home.to_string(),
-                    into: survivor.map_or_else(String::new, |handle| handle.to_string()),
-                })
+            Some((home, _)) if state.already_merged(home).is_some() => {
+                Refusal::Invalid(state.already_merged(home).expect("checked just above"))
             }
             Some((home, _)) if state.resolve(home).is_some() => {
                 Refusal::UnknownSourceClaim(address.to_string())

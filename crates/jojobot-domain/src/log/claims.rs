@@ -1092,6 +1092,19 @@ impl State {
             .collect()
     }
 
+    /// **The refusal of a handle that names a thing folded into another**, naming the
+    /// survivor: an address on such a thing that names no claim says where the thing went.
+    /// `None` when the handle names a thing that stands.
+    pub fn already_merged(&self, home: &str) -> Option<crate::memory::MemoryError> {
+        let (survivor, named) = self.resolve(home).zip(self.address_object(home))?;
+        (survivor != named).then(|| crate::memory::MemoryError::AlreadyMerged {
+            attempted: home.to_string(),
+            into: self
+                .handle_of(survivor)
+                .map_or_else(String::new, |handle| handle.to_string()),
+        })
+    }
+
     /// **The handle an object answers to now**, when it has one.
     pub fn handle(&self, object: &ObjectId) -> Option<crate::memory::EntityId> {
         self.handle_of(object)

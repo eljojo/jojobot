@@ -907,6 +907,11 @@ pub(super) fn stored_chain_in(
             .remove(address)
             .unwrap_or_default()),
         _ => {
+            // A thing folded into another has its claims served by the survivor: an address
+            // that names none there says where the thing went, as an edit of it does.
+            if let Some(merged) = state.already_merged(address.home.as_str()) {
+                return Err(merged);
+            }
             let scan = state
                 .document_scan(object, &declared)
                 .ok_or_else(|| declined(&address.home))?;
