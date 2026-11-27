@@ -304,16 +304,3 @@ async fn numbered_siblings_when_relabelled<M: Memory>(store: &M) {
         );
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn numbered_siblings_keep_the_existing_contract() {
-        numbered_siblings_are_not_refused_for_their_names(
-            &crate::memory::testing::InMemoryMemory::booted(),
-        )
-        .await;
-    }
-}

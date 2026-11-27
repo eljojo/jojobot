@@ -1434,38 +1434,3 @@ pub async fn run_all_numbered<M: Memory>(store: &M) {
     .await;
     super::typed_addresses::run_all_typed_addresses(store).await;
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::memory::testing::fake::InMemoryMemory;
-
-    #[tokio::test]
-    async fn fake_never_issues_a_retracted_members_number_again() {
-        a_retracted_members_number_is_never_issued_again(&InMemoryMemory::booted()).await;
-    }
-
-    #[tokio::test]
-    async fn fake_loses_no_issued_number_when_a_member_leaves() {
-        a_member_that_leaves_takes_no_issued_number_with_it(&InMemoryMemory::booted()).await;
-    }
-
-    #[tokio::test]
-    async fn fake_issues_nothing_for_a_number_taken_back_before_the_member_joined() {
-        a_number_taken_back_before_the_member_joined_was_never_issued_here(
-            &InMemoryMemory::booted(),
-        )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn fake_issues_nothing_before_the_collection_numbers() {
-        a_number_given_before_the_collection_numbered_was_never_issued(&InMemoryMemory::booted())
-            .await;
-    }
-
-    #[tokio::test]
-    async fn fake_keeps_the_numbers_a_collection_issued_through_a_merge() {
-        a_merge_keeps_the_numbers_a_collection_issued(&InMemoryMemory::booted()).await;
-    }
-}

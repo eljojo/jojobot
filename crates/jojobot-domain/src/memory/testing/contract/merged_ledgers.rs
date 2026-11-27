@@ -124,17 +124,3 @@ pub async fn a_merged_bots_newest_write_counts_its_real_writes_and_none_of_its_l
         "a real write on a folded bot did not move the merged bot's newest write"
     );
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::memory::testing::InMemoryMemory;
-
-    #[tokio::test]
-    async fn the_fake_holds_a_merged_bots_newest_write_to_its_real_writes() {
-        a_merged_bots_newest_write_counts_its_real_writes_and_none_of_its_ledgers(
-            &InMemoryMemory::booted(),
-        )
-        .await;
-    }
-}

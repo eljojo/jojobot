@@ -2278,19 +2278,3 @@ pub async fn p1_release_clears_its_agent<M: Memory>(store: &M) {
         "the release takes one revision"
     );
 }
-
-#[cfg(test)]
-mod agent_pointer_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn p1_fake_claim_pointer() {
-        p1_claim_replaces_or_clears_its_agent(&crate::memory::testing::InMemoryMemory::booted())
-            .await;
-    }
-
-    #[tokio::test]
-    async fn p1_fake_release_pointer() {
-        p1_release_clears_its_agent(&crate::memory::testing::InMemoryMemory::booted()).await;
-    }
-}

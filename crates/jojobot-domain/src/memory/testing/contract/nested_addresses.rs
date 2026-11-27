@@ -321,20 +321,3 @@ pub async fn a_renamed_collection_answers_for_its_numbers_by_its_old_handle<M: M
         "a former handle as the whole target is still refused: {whole:?}"
     );
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::memory::testing::InMemoryMemory;
-
-    #[tokio::test]
-    async fn fake_resolves_a_nested_numbered_address_everywhere() {
-        a_nested_numbered_address_is_the_final_member_everywhere(&InMemoryMemory::booted()).await;
-    }
-
-    #[tokio::test]
-    async fn fake_answers_for_a_renamed_collections_numbers_by_its_old_handle() {
-        a_renamed_collection_answers_for_its_numbers_by_its_old_handle(&InMemoryMemory::booted())
-            .await;
-    }
-}

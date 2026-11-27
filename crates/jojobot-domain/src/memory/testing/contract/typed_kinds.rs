@@ -246,23 +246,3 @@ pub async fn b5_numbered_rename<M: Memory>(store: &M) {
     );
     assert_eq!(store.recall(&w.holder).await.unwrap(), held);
 }
-
-#[cfg(test)]
-mod tests {
-    macro_rules! cases {
-        ($($case:ident),+ $(,)?) => {$(
-            #[tokio::test]
-            async fn $case() {
-                super::$case(&crate::memory::testing::InMemoryMemory::booted()).await;
-            }
-        )+};
-    }
-
-    cases!(
-        b5_numbered_location_capture,
-        b5_numbered_location_capture_refuses_a_person,
-        b5_numbered_location_edit,
-        b5_numbered_location_edit_refuses_a_person,
-        b5_numbered_rename,
-    );
-}

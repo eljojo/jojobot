@@ -85,17 +85,3 @@ pub async fn another_sessions_blank_lead_on_a_testimony_section_lands_and_nothin
         "the seam reads back"
     );
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::memory::testing::InMemoryMemory;
-
-    #[tokio::test]
-    async fn the_fake_lets_another_session_set_the_seam_and_nothing_else() {
-        another_sessions_blank_lead_on_a_testimony_section_lands_and_nothing_else_does(
-            &InMemoryMemory::booted(),
-        )
-        .await;
-    }
-}

@@ -132,17 +132,3 @@ pub async fn rules_index_preserves_authored_settings<M: Memory>(store: &M) {
     authored.status = FactStatus::Archived;
     assert!(!is_rule(&authored));
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::memory::testing::InMemoryMemory;
-
-    #[tokio::test]
-    async fn rules_index_fixture_joins_the_chart_heads_shared_collection() {
-        let store = InMemoryMemory::booted();
-        super::super::the_head_of_a_chart_places_itself(&store).await;
-        rules_index_counts_only_rules(&store).await;
-        rules_index_preserves_authored_settings(&store).await;
-    }
-}
