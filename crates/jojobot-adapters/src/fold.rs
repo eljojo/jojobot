@@ -697,13 +697,6 @@ fn fold_behind(landed: Landed, source: MemoryError) -> MemoryError {
     }
 }
 
-/// **The fold as a store a layer can wrap by value.** The layer that supplies what
-/// the build ships takes its store by value, and the caller keeps its own `Arc` for
-/// boot work such as the fold's `rebuild`, so every call goes through to the same
-/// fold.
-pub struct SharedFold(pub Arc<Folded>);
-
-// TEMPORARY(9.3.6) `deploy-9-3-8`: a forwarder of the `Memory` port, which rule 682 removes at 9.3.8.
 /// **The fold follows a write that went through the log path.** The verbs of the log path
 /// never pass the fold's own write methods, so this is what the fold's refresh does after
 /// them: check that the State can still be had, count the change, and publish the things
@@ -743,9 +736,6 @@ impl jojobot_domain::log::claims::AfterAppend for Folded {
         self.publish_things(touched, landed.names_changed);
     }
 }
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = 0)]
-impl Memory for SharedFold {}
 
 #[async_trait]
 impl Memory for Folded {
