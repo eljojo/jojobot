@@ -554,3 +554,138 @@ async fn the_ready_and_plan_views_serve_the_readable_work_and_name_the_unreadabl
         );
     }
 }
+
+/// **An instance that maps `shipped` to done and `doing` to now**, written
+/// through the healthy handler: both handlers share the store, so the blind one
+/// holds the same record and cannot read it.
+async fn an_instance_mapping_shipped_and_doing(healthy: &Jojobot) {
+    let _ = writing_as(healthy);
+    healthy
+        .add_entity(Parameters(add_args("topic", "instance", "Instance")))
+        .await
+        .expect("add ok");
+    capture_ok(
+        healthy,
+        CaptureArgs {
+            sets: Some(std::collections::BTreeMap::from([
+                (
+                    format!("{}shipped", jojobot_domain::memory::kinds::STATUS_WORD),
+                    "done".to_string(),
+                ),
+                (
+                    format!("{}doing", jojobot_domain::memory::kinds::STATUS_WORD),
+                    "now".to_string(),
+                ),
+            ])),
+            provenance: Some("testimony".into()),
+            ..capture_args("topic:instance", "maps shipped to done and doing to now")
+        },
+    )
+    .await;
+}
+
+/// A capture that sets one status on a piece of work, through `jojobot`.
+async fn set_status(jojobot: &Jojobot, work: &str, word: &str) -> serde_json::Value {
+    capture_ok(
+        jojobot,
+        CaptureArgs {
+            sets: Some(std::collections::BTreeMap::from([(
+                "status".to_string(),
+                word.to_string(),
+            )])),
+            ..capture_args(work, "moves the status")
+        },
+    )
+    .await
+}
+
+/// **A write over an instance record that cannot be read lands, and a word the instance may have
+/// mapped stores no day and takes none off** (rule 130). On the healthy handler `shipped` means
+/// done, so the stored due day comes off. On the blind one the same write lands, the status is
+/// the word written and the due day stays, because whether the word finishes the work is not
+/// known. The receipt note the case once read is gone from write receipts; the covering case of
+/// that half is `attention::moved_due_moment_under_unread_mapping` and
+/// `due_unread::a_word_the_unread_record_may_map_stores_no_due_day_and_a_shipped_word_stores_it`.
+/// Sabotage: judge the unread word as the shipped five do (take the day off).
+#[tokio::test]
+async fn a_finishing_word_over_an_unreadable_instance_record_stores_no_due_day() {
+    // The world that declares the shipped kinds with their keys: a decision day is derived only
+    // from the keys a kind declares.
+    let (healthy, blind) = faulted_reads(&Served::plain(), |read, subject| match (read, subject) {
+        ("fields", "topic:instance") => Err(jojobot_domain::memory::MemoryError::Store(
+            "the instance cannot be read".into(),
+        )),
+        _ => Ok(()),
+    });
+    an_instance_mapping_shipped_and_doing(&healthy).await;
+    work_with(&healthy, "work:delta", &[("decide_by", "2031-11-01")]).await;
+    work_with(&healthy, "work:gamma", &[("decide_by", "2031-11-01")]).await;
+    for work in ["work:delta", "work:gamma"] {
+        assert_eq!(fields_of(&healthy, work).await["due_on"], "2031-11-01");
+    }
+
+    set_status(&healthy, "work:delta", "shipped").await;
+    assert!(fields_of(&healthy, "work:delta").await["due_on"].is_null());
+
+    let blind_landed = set_status(&blind, "work:gamma", "shipped").await;
+    assert!(
+        blind_landed["address"].is_string(),
+        "the write landed: {blind_landed}"
+    );
+    assert_eq!(fields_of(&healthy, "work:gamma").await["status"], "shipped");
+    assert_eq!(
+        fields_of(&healthy, "work:gamma").await["due_on"],
+        "2031-11-01",
+        "a word the instance may have mapped takes no day off"
+    );
+}
+
+/// **A status word the instance maps is not called unmapped because the record could not be
+/// read.** The healthy write of `shipped` carries no `status_word_note`, and neither does the
+/// blind one. The note that named the unworked read is gone from write receipts.
+/// Sabotage: call the word unmapped when the record cannot be read.
+#[tokio::test]
+async fn a_mapped_word_over_an_unreadable_instance_record_is_not_called_unmapped() {
+    let (healthy, blind) = healthy_and_down(Down::FieldsOf("topic:instance"));
+    an_instance_mapping_shipped_and_doing(&healthy).await;
+    work_with(&healthy, "work:delta", &[("status", "next")]).await;
+    work_with(&healthy, "work:gamma", &[("status", "next")]).await;
+
+    let landed = set_status(&healthy, "work:delta", "shipped").await;
+    assert!(landed["status_word_note"].is_null(), "{landed}");
+
+    let blind_landed = set_status(&blind, "work:gamma", "shipped").await;
+    assert!(blind_landed["status_word_note"].is_null(), "{blind_landed}");
+    assert_eq!(fields_of(&healthy, "work:gamma").await["status"], "shipped");
+}
+
+/// **Owned work moved to a mapped `now` word fills the bot's `working_on` on the healthy
+/// handler, and the blind write leaves it where it was.** The healthy write of `doing` points
+/// `bot:otto` at the work; the blind write of `doing` on other work lands and leaves
+/// `working_on` unset, because whether the word is `now` is not known.
+/// Sabotage: fill `working_on` from a word the unread record may have mapped.
+#[tokio::test]
+async fn owned_work_moved_to_now_over_an_unreadable_instance_record_does_not_fill_working_on() {
+    let (healthy, blind) = healthy_and_down(Down::FieldsOf("topic:instance"));
+    an_instance_mapping_shipped_and_doing(&healthy).await;
+    ensure(&healthy, "bot:otto").await;
+    for work in ["work:delta", "work:gamma"] {
+        work_with(&healthy, work, &[("status", "next"), ("owner", "bot:otto")]).await;
+    }
+    let working_on = || async {
+        healthy
+            .reads
+            .fields(&EntityId("bot:otto".into()))
+            .await
+            .expect("the bot reads")
+            .get("working_on")
+            .cloned()
+    };
+
+    let blind_landed = set_status(&blind, "work:gamma", "doing").await;
+    assert!(blind_landed["address"].is_string(), "{blind_landed}");
+    assert_eq!(working_on().await, None);
+
+    set_status(&healthy, "work:delta", "doing").await;
+    assert_eq!(working_on().await.as_deref(), Some("work:delta"));
+}
