@@ -33,13 +33,23 @@ async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
         .await
         .expect("the historical entity row");
     }
-    sqlx::query(
-        "INSERT INTO app_write (app_id, event_key, digest, landed, written_at) \
-         VALUES ('springfield-ci', 'a1', 'd', '{}', '2999-01-01T00:00:00.000000000Z')",
+    // **The migrated schema holds no `app_write` table**: the build that imported the old
+    // rows has run, so a store holds the imported row as the event it became.
+    jojobot_adapters::testing::plant_ledger_event(
+        &pool,
+        "imported-app-row",
+        &LedgerEvent::Imported {
+            row: jojobot_domain::request::events::LegacyRow::AppWrite {
+                app_id: "springfield-ci".into(),
+                event_key: "a1".into(),
+                digest: "d".into(),
+                landed: "{}".into(),
+                written_at: "2999-01-01T00:00:00Z".parse().expect("a moment"),
+            },
+            generation: 1,
+        },
     )
-    .execute(&pool)
-    .await
-    .expect("an app row");
+    .await;
     {
         jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
         let memory = Store::of(
@@ -69,11 +79,7 @@ async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
     // ledger events the second process will write.
     let planted = jojobot_adapters::testing::plant_foreign_member(&pool, "restart").await;
     let before = jojobot_adapters::testing::ledger_events(&pool).await;
-    assert_eq!(
-        imports(&before),
-        1,
-        "the first process imported the one old row"
-    );
+    assert_eq!(imports(&before), 1, "the log holds the one imported row");
     // A new process holds nothing and replays the log.
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::over_begun_log(
