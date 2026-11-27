@@ -25,6 +25,54 @@ async fn reload_kinds(store: &LogHarness) -> Result<(), MemoryError> {
     Ok(())
 }
 
+/// Judge PORT: a_kind_and_a_schema_cannot_take_each_others_keys (kind_schema table).
+/// The opposite direction used the retired public declare_kind verb and is obsolete.
+/// Sabotage: allow a type replacement to drop a key the kind already holds.
+#[tokio::test]
+async fn a_kind_and_a_schema_cannot_take_each_others_keys() {
+    let store = LogHarness::boot(&Default::default(), &[]).await;
+    kind_fixture(
+        &store,
+        "cartwright",
+        Origin::Declared,
+        vec![Field::required("pitch", ValueType::Text)],
+    )
+    .await
+    .expect("the imported kind holds its key");
+
+    let refused = store
+        .writes
+        .declare_type(
+            DeclaredType::new(
+                "cartwright",
+                vec![Field::required("price", ValueType::Text)],
+            ),
+            None,
+        )
+        .await
+        .expect_err("a schema cannot reshape a kind");
+    assert!(
+        refused.to_string().contains("cartwright"),
+        "the refusal names what already holds it: {refused}",
+    );
+    let held = store
+        .reads
+        .declared_types()
+        .await
+        .expect("the roster reads")
+        .into_iter()
+        .find(|declared| declared.name == "cartwright")
+        .expect("the kind is still declared");
+    assert_eq!(
+        held.fields
+            .iter()
+            .map(|f| f.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["pitch"],
+        "the kind kept its keys: {held:?}",
+    );
+}
+
 async fn selected(store: &jojobot_domain::log::claims::Reads, select: graph::Selection) -> Vec<EntityId> {
     graph::walk(
         store,
