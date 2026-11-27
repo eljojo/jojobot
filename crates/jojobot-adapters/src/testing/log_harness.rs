@@ -1723,13 +1723,17 @@ mod tests {
             hits.iter()
                 .any(|hit| matches!(hit, Hit::Entity { entity, .. } if entity.id == bart))
         };
+        let survivor_hit = |hits: &[Hit]| {
+            hits.iter()
+                .any(|hit| matches!(hit, Hit::Entity { entity, .. } if entity.id == lisa))
+        };
         let mut hits = Vec::new();
         for _ in 0..50 {
             hits = retrieval
                 .search(&SearchQuery::text("Bart"))
                 .await
                 .expect("search ok");
-            if !folded_hit(&hits) {
+            if !folded_hit(&hits) && survivor_hit(&hits) {
                 break;
             }
             tokio::task::yield_now().await;
@@ -1737,6 +1741,10 @@ mod tests {
         assert!(
             !folded_hit(&hits),
             "the folded thing is not a hit of its own after the merge: {hits:?}"
+        );
+        assert!(
+            survivor_hit(&hits),
+            "the same search finds the survivor after the merge: {hits:?}"
         );
     }
 }
