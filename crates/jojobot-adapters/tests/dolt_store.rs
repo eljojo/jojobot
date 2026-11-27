@@ -8638,9 +8638,7 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
     let sessions = DoltSessions::open(pool.clone());
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
@@ -8648,6 +8646,7 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
         ("thread:milhouse-moves", "Milhouse moves"),
     ] {
         memory
+            .writes
             .add_entity(NewEntity::new(EntityId(handle.into()), name, "case"))
             .await
             .expect("added")
@@ -8656,7 +8655,16 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
     }
     let milhouse = EntityId("bot:milhouse".into());
     let thread = EntityId("thread:milhouse-moves".into());
-    let lisa_key = EntityId(badge_of(&pool, "bot:lisa").await);
+    let lisa_key = memory
+        .reads
+        .at(|state| {
+            let object = state
+                .resolve("bot:lisa")
+                .expect("the State holds the bot")
+                .clone();
+            jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
+        })
+        .expect("the State is read");
     for (bot, run) in [(milhouse.clone(), "sa01"), (lisa_key, "sb01")] {
         sessions
             .begin(NewSession {
@@ -8680,6 +8688,7 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
 
     // lisa's claim on milhouse is an ordinary claim: milhouse writes nothing here.
     memory
+        .writes
         .capture(NewFact {
             written_by_bot: Some(EntityId("bot:lisa".into())),
             ..points_at_the_thread("the move is on for spring", "sb01")
@@ -8689,13 +8698,18 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
         .written()
         .expect("not blocked");
     assert_eq!(
-        memory.thought_writers(&thread).await.expect("writers read"),
+        memory
+            .reads
+            .thought_writers(&thread)
+            .await
+            .expect("writers read"),
         Vec::<EntityId>::new(),
         "another bot's claim makes no writer"
     );
 
     // milhouse's own thought makes milhouse one.
     memory
+        .writes
         .capture(points_at_the_thread(
             "milhouse will carry the boxes",
             "sa01",
@@ -8705,7 +8719,11 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
         .written()
         .expect("not blocked");
     assert_eq!(
-        memory.thought_writers(&thread).await.expect("writers read"),
+        memory
+            .reads
+            .thought_writers(&thread)
+            .await
+            .expect("writers read"),
         vec![milhouse.clone()],
         "its own thought does"
     );
