@@ -14,39 +14,68 @@ impl crate::log::claims::ClaimsLender for MentionLog {
 
 #[async_trait::async_trait]
 impl crate::log::claims::WritePort for MentionLog {
-    async fn settle(&self) -> Result<(), crate::memory::MemoryError> { Ok(()) }
-    async fn submit(&self, receipt: Option<(crate::request::Reservation, String)>,
-        ledger: Vec<crate::request::events::LedgerEvent>, claims: Vec<crate::log::Event<crate::log::claims::ClaimEvent>>,
-        _at: jiff::Timestamp) -> Result<(), crate::memory::MemoryError> {
-        assert!(receipt.is_none() && ledger.is_empty(), "these cases append claims alone");
-        let mut state = self.0.lock().expect("the State lock");
-        for event in claims { state.apply(&event); }
+    async fn settle(&self) -> Result<(), crate::memory::MemoryError> {
         Ok(())
     }
-    fn app_attempt(&self, _key: &crate::request::events::AppKey)
-        -> Result<Option<(String, crate::app::AppReceipt)>, crate::memory::MemoryError> { Ok(None) }
+    async fn submit(
+        &self,
+        receipt: Option<(crate::request::Reservation, String)>,
+        ledger: Vec<crate::request::events::LedgerEvent>,
+        claims: Vec<crate::log::Event<crate::log::claims::ClaimEvent>>,
+        _at: jiff::Timestamp,
+    ) -> Result<(), crate::memory::MemoryError> {
+        assert!(
+            receipt.is_none() && ledger.is_empty(),
+            "these cases append claims alone"
+        );
+        let mut state = self.0.lock().expect("the State lock");
+        for event in claims {
+            state.apply(&event);
+        }
+        Ok(())
+    }
+    fn app_attempt(
+        &self,
+        _key: &crate::request::events::AppKey,
+    ) -> Result<Option<(String, crate::app::AppReceipt)>, crate::memory::MemoryError> {
+        Ok(None)
+    }
 }
 
 impl MentionLog {
     fn stored_fields(&self, handle: &EntityId) -> std::collections::BTreeMap<String, String> {
         let state = self.0.lock().expect("the State lock");
-        state.fields(state.resolve(handle.as_str()).expect("the holder"), &state.declared_types())
+        state.fields(
+            state.resolve(handle.as_str()).expect("the holder"),
+            &state.declared_types(),
+        )
     }
     fn stored_scan(&self, handle: &EntityId) -> crate::memory::search::DocScan {
         let state = self.0.lock().expect("the State lock");
-        state.document_scan(state.resolve(handle.as_str()).expect("the holder"), &state.declared_types())
+        state
+            .document_scan(
+                state.resolve(handle.as_str()).expect("the holder"),
+                &state.declared_types(),
+            )
             .expect("the holder has a scan")
     }
 }
 
-fn mention_log() -> (crate::log::claims::Writes, crate::log::claims::Reads, std::sync::Arc<MentionLog>) {
+fn mention_log() -> (
+    crate::log::claims::Writes,
+    crate::log::claims::Reads,
+    std::sync::Arc<MentionLog>,
+) {
     let mut state = crate::log::claims::State::default();
     for event in crate::log::claims::import::reconcile_kinds(&state, &kinds::SHIPPED, &[]) {
         state.apply(&event);
     }
     let port = std::sync::Arc::new(MentionLog(std::sync::Mutex::new(state)));
-    (crate::log::claims::Writes::over_log(port.clone(), crate::clock::Clock::Real),
-        crate::log::claims::Reads::new(port.clone(), std::sync::Arc::new(|| Ok(()))), port)
+    (
+        crate::log::claims::Writes::over_log(port.clone(), crate::clock::Clock::Real),
+        crate::log::claims::Reads::new(port.clone(), std::sync::Arc::new(|| Ok(()))),
+        port,
+    )
 }
 
 /// The three readers against the shipped kinds, the kinds these cases declare.
@@ -69,7 +98,6 @@ fn followable_words(content: &str, details: Option<&str>) -> (Followed, Followed
 fn named(text: &str) -> Vec<EntityId> {
     super::named(&kinds::KindSet::shipped(), text)
 }
-
 
 #[tokio::test]
 async fn a_thing_serves_a_saved_expression_with_the_handles_it_names() {

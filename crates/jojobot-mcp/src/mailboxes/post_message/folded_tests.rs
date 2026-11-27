@@ -45,23 +45,46 @@ async fn a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_pos
         }],
         ..Rows::default()
     };
-    assert!(rows.merges.is_empty(), "the historical fold has no event row");
-    harness.submit_events(import(&rows).expect("the renamed forwarding identities import")).await;
+    assert!(
+        rows.merges.is_empty(),
+        "the historical fold has no event row"
+    );
+    harness
+        .submit_events(import(&rows).expect("the renamed forwarding identities import"))
+        .await;
     let world = crate::harness::Served::of(harness);
     let jojobot = crate::harness::handler_on(&world);
-    assert!(world.reads.merge_events(None).await.expect("merge history reads").is_empty());
-    let bots = world.reads.list_entities(Some(EntityKind::BOT)).await.expect("the imported bots read");
+    assert!(
+        world
+            .reads
+            .merge_events(None)
+            .await
+            .expect("merge history reads")
+            .is_empty()
+    );
+    let bots = world
+        .reads
+        .list_entities(Some(EntityKind::BOT))
+        .await
+        .expect("the imported bots read");
     assert_eq!(
-        bots.iter().find(|bot| bot.id.as_str() == "bot:lisa").expect("the folded bot remains").merged_into,
+        bots.iter()
+            .find(|bot| bot.id.as_str() == "bot:lisa")
+            .expect("the folded bot remains")
+            .merged_into,
         Some(EntityId("bot:gamma".into())),
         "the imported forwarding row serves the renamed survivor",
     );
     for slug in ["gamma", "bart"] {
-        jojobot.mailboxes.create_mailbox(
-            &jojobot_domain::mailbox::MailboxName(slug.into()),
-            &EntityId(format!("bot:{slug}")),
-            None,
-        ).await.expect("the retained bot has its box");
+        jojobot
+            .mailboxes
+            .create_mailbox(
+                &jojobot_domain::mailbox::MailboxName(slug.into()),
+                &EntityId(format!("bot:{slug}")),
+                None,
+            )
+            .await
+            .expect("the retained bot has its box");
     }
     let receipt = send(&jojobot, "bot:lisa", "bart", "your turn on the damper").await;
     assert_eq!(receipt["mailbox"], "gamma", "{receipt}");

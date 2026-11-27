@@ -110,9 +110,12 @@ async fn two_dolt_stores_each_see_only_the_kinds_they_declare() {
             not_declared(store.writes.archive_entity(&id(other), "done", None).await),
             "{name} refuses {other} in an entity write"
         );
-        let address = |kind: &str| jojobot_domain::memory::FactAddress::new(
-            id(kind), jojobot_domain::memory::FactId("f1".into()),
-        );
+        let address = |kind: &str| {
+            jojobot_domain::memory::FactAddress::new(
+                id(kind),
+                jojobot_domain::memory::FactId("f1".into()),
+            )
+        };
         assert!(
             !not_declared(store.reads.built_on(&address(own)).await),
             "{name} admits {own} in a read"

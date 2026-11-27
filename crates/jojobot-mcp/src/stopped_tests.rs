@@ -23,8 +23,14 @@ fn an_error_is_told_as_the_cause_its_own_word_names() {
         panic!("a store refusal is told as a refusal");
     };
     assert!(why.contains("refused"), "the error's own words: {why}");
-    assert_eq!(why, refusal.message.as_ref(), "the protocol message is retained whole");
-    let (word, _) = word_and_text(Stopped::of_error(&refusal).unfinished("The write landed.", "Send it again."));
+    assert_eq!(
+        why,
+        refusal.message.as_ref(),
+        "the protocol message is retained whole"
+    );
+    let (word, _) = word_and_text(
+        Stopped::of_error(&refusal).unfinished("The write landed.", "Send it again."),
+    );
     assert_eq!(word, Some(FixBy::Change));
     let other = McpError::internal_error("a bug", None);
     assert!(matches!(Stopped::of_error(&other), Stopped::Unexplained));
