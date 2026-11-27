@@ -7,6 +7,8 @@ use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Override};
 mod claims_log;
 #[path = "link_rule_on/legacy.rs"]
 mod legacy;
+#[path = "link_rule_on/rendering.rs"]
+mod rendering;
 
 async fn legacy_is_text(
     memory: &claims_log::World,
