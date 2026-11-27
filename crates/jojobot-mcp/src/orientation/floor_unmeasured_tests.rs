@@ -33,20 +33,10 @@ async fn charter_of(jojobot: &crate::Jojobot, prose: &str) -> serde_json::Value 
 /// and nothing a charter always gets.
 #[tokio::test]
 async fn a_charter_written_over_unreadable_fields_says_the_floor_was_not_measured() {
-    let (healthy, blind) = healthy_and_down(Down::Nothing);
-    // The State cannot answer for the second handler: its rail is uncertain and
-    // unfilled, so its measure of the floor reads nothing.
-    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
-        healthy
-            .reads
-            .claims_lender()
-            .expect("the fake lends a State"),
-        std::sync::Arc::new(|| {
-            Err(jojobot_domain::memory::MemoryError::Store(
-                "the rail is uncertain".into(),
-            ))
-        }),
-    ));
+    // **Only the read of the bot's fields fails**: its claims, the list of bots and every other
+    // read answer, so the note is the fields read's and no earlier read's.
+    // Sabotage: end the seat read on a failure without naming it.
+    let (healthy, blind) = blind_and_healthy();
     make_bot(&healthy, "gamma").await;
 
     let measured = charter_of(&healthy, "Gamma keeps the ledgers.").await;
