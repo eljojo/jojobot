@@ -465,10 +465,10 @@ pub fn import(rows: &Rows) -> Result<Vec<Event<ClaimEvent>>, ImportError> {
     }
     // **The merges are walked once**, for the records they move and for the
     // addresses they serve claims at.
-    let moves = merge_moves(rows);
+    let (moves, before_the_merge) = merge_moves(rows);
     let served = served_addresses(&moves);
     for fact in &rows.facts {
-        events.extend(claim_events(fact, &served));
+        events.extend(claim_events(fact, &served, &before_the_merge));
     }
     let placed = placed_by_merges(rows);
     let facts = fact_rows(rows);
@@ -620,12 +620,15 @@ pub fn import(rows: &Rows) -> Result<Vec<Event<ClaimEvent>>, ImportError> {
     Ok(events)
 }
 
+/// The merges in order, each with the records it moves.
+type MergeMoves<'a> = Vec<(&'a MergeRow, Vec<MovedRecord>)>;
+
 /// **The records each merge moves, in merge order.** A merge moves no row: the
 /// claim stays under the key it was made on with the local id it had, and each
 /// merge gives it a label under its survivor. The record a (home, label) names is
 /// the one the claim was created as, so a claim moved twice is still the record
 /// it was created as.
-fn merge_moves(rows: &Rows) -> Vec<(&MergeRow, Vec<MovedRecord>)> {
+fn merge_moves(rows: &Rows) -> (MergeMoves<'_>, HashMap<RecordId, String>) {
     let mut steps: Vec<&MergeRow> = rows.merges.iter().collect();
     steps.sort_by_key(|step| step.no);
     let mut created: HashMap<(ObjectId, String), RecordId> = rows
@@ -638,17 +641,33 @@ fn merge_moves(rows: &Rows) -> Vec<(&MergeRow, Vec<MovedRecord>)> {
             )
         })
         .collect();
-    steps
+    // **A claim the rows already hold at the address a merge gave it** was created as the
+    // claim the merge moved, so it is created under the label the merge moved it from:
+    // the merge then relabels it, and the address it had before the merge still answers.
+    let mut before_the_merge: HashMap<RecordId, String> = HashMap::new();
+    let moves = steps
         .into_iter()
         .map(|step| {
             let records = step
                 .claims
                 .iter()
                 .map(|(old, new)| {
-                    let record = created
-                        .get(&(step.folded.clone(), old.clone()))
-                        .cloned()
-                        .unwrap_or_else(|| record_id(&step.folded, old));
+                    // The record is the one the claim was created as: at the address the
+                    // merge moved it from, or, where the rows hold the claim already moved,
+                    // at the address the merge gave it. Only a claim no row holds is named
+                    // by the address it came from.
+                    let record = match created.get(&(step.folded.clone(), old.clone())) {
+                        Some(record) => record.clone(),
+                        None => match created.get(&(step.survivor.clone(), new.clone())) {
+                            Some(held) => {
+                                before_the_merge
+                                    .entry(held.clone())
+                                    .or_insert_with(|| old.clone());
+                                held.clone()
+                            }
+                            None => record_id(&step.folded, old),
+                        },
+                    };
                     created.insert((step.survivor.clone(), new.clone()), record.clone());
                     MovedRecord {
                         record,
@@ -658,13 +677,14 @@ fn merge_moves(rows: &Rows) -> Vec<(&MergeRow, Vec<MovedRecord>)> {
                 .collect();
             (step, records)
         })
-        .collect()
+        .collect();
+    (moves, before_the_merge)
 }
 
 /// **Every address a merge has served a claim at, with the record the claim was
 /// created as.** The store validates a later claim's pointer against the address
 /// the merge serves (the survivor and the new label) and stores that address.
-fn served_addresses(moves: &[(&MergeRow, Vec<MovedRecord>)]) -> HashMap<RecordId, RecordId> {
+fn served_addresses(moves: &MergeMoves<'_>) -> HashMap<RecordId, RecordId> {
     let mut served = HashMap::new();
     for (step, records) in moves {
         for moved in records {
@@ -690,8 +710,19 @@ fn pointing_at_created(mut claim: ClaimBody, served: &HashMap<RecordId, RecordId
 /// **The newest write carries the claim's head**: a head the row holds that no
 /// write explains rides on that event, so the claim has as many revisions as the
 /// store counts writes and its newest-write moment is that write's own.
-fn claim_events(fact: &FactRow, served: &HashMap<RecordId, RecordId>) -> Vec<Event<ClaimEvent>> {
+fn claim_events(
+    fact: &FactRow,
+    served: &HashMap<RecordId, RecordId>,
+    before_the_merge: &HashMap<RecordId, String>,
+) -> Vec<Event<ClaimEvent>> {
     let record = record_id(&fact.home, &fact.local);
+    let before = before_the_merge.get(&record).cloned();
+    let labelled = |mut body: ClaimBody| {
+        if let Some(label) = &before {
+            body.label = label.clone();
+        }
+        body
+    };
     let mut writes: Vec<&FactWriteRow> = fact.writes.iter().collect();
     writes.sort_by_key(|write| write.ordinal);
     let mut out = Vec::new();
@@ -699,7 +730,10 @@ fn claim_events(fact: &FactRow, served: &HashMap<RecordId, RecordId>) -> Vec<Eve
         let by = write_origin::written_by(Some(origin_of(write)), write.claim.app.as_ref());
         let newest = at + 1 == writes.len();
         let body = if newest { &fact.head } else { &write.claim };
-        let (record, claim) = (record.clone(), pointing_at_created(body.clone(), served));
+        let (record, claim) = (
+            record.clone(),
+            labelled(pointing_at_created(body.clone(), served)),
+        );
         out.push(envelope(
             by.writer,
             by.run,
@@ -714,7 +748,7 @@ fn claim_events(fact: &FactRow, served: &HashMap<RecordId, RecordId>) -> Vec<Eve
     if writes.is_empty() {
         out.push(plain(ClaimEvent::RecordCreated {
             record,
-            claim: pointing_at_created(fact.head.clone(), served),
+            claim: labelled(pointing_at_created(fact.head.clone(), served)),
         }));
     }
     out
