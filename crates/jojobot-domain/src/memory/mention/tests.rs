@@ -1,6 +1,54 @@
 use super::*;
 use crate::memory::Boot;
 
+/// The write handle decides normally; only the append boundary is in memory.
+/// Reads and stored-binding controls inspect the same applied log State.
+struct MentionLog(std::sync::Mutex<crate::log::claims::State>);
+
+impl crate::log::claims::ClaimsLender for MentionLog {
+    fn lend(&self, read: &mut dyn FnMut(&crate::log::claims::State)) -> bool {
+        read(&self.0.lock().expect("the State lock"));
+        true
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::log::claims::WritePort for MentionLog {
+    async fn settle(&self) -> Result<(), crate::memory::MemoryError> { Ok(()) }
+    async fn submit(&self, receipt: Option<(crate::request::Reservation, String)>,
+        ledger: Vec<crate::request::events::LedgerEvent>, claims: Vec<crate::log::Event<crate::log::claims::ClaimEvent>>,
+        _at: jiff::Timestamp) -> Result<(), crate::memory::MemoryError> {
+        assert!(receipt.is_none() && ledger.is_empty(), "these cases append claims alone");
+        let mut state = self.0.lock().expect("the State lock");
+        for event in claims { state.apply(&event); }
+        Ok(())
+    }
+    fn app_attempt(&self, _key: &crate::request::events::AppKey)
+        -> Result<Option<(String, crate::app::AppReceipt)>, crate::memory::MemoryError> { Ok(None) }
+}
+
+impl MentionLog {
+    fn stored_fields(&self, handle: &EntityId) -> std::collections::BTreeMap<String, String> {
+        let state = self.0.lock().expect("the State lock");
+        state.fields(state.resolve(handle.as_str()).expect("the holder"), &state.declared_types())
+    }
+    fn stored_scan(&self, handle: &EntityId) -> crate::memory::search::DocScan {
+        let state = self.0.lock().expect("the State lock");
+        state.document_scan(state.resolve(handle.as_str()).expect("the holder"), &state.declared_types())
+            .expect("the holder has a scan")
+    }
+}
+
+fn mention_log() -> (crate::log::claims::Writes, crate::log::claims::Reads, std::sync::Arc<MentionLog>) {
+    let mut state = crate::log::claims::State::default();
+    for event in crate::log::claims::import::reconcile_kinds(&state, &kinds::SHIPPED, &[]) {
+        state.apply(&event);
+    }
+    let port = std::sync::Arc::new(MentionLog(std::sync::Mutex::new(state)));
+    (crate::log::claims::Writes::over_log(port.clone(), crate::clock::Clock::Real),
+        crate::log::claims::Reads::new(port.clone(), std::sync::Arc::new(|| Ok(()))), port)
+}
+
 /// The three readers against the shipped kinds, the kinds these cases declare.
 fn resolved(text: &str, known: &[Entity]) -> Result<String, KindsUnloaded> {
     super::resolved(&kinds::KindSet::shipped(), text, known)
@@ -20,6 +68,300 @@ fn followable_words(content: &str, details: Option<&str>) -> (Followed, Followed
 
 fn named(text: &str) -> Vec<EntityId> {
     super::named(&kinds::KindSet::shipped(), text)
+}
+
+
+#[tokio::test]
+async fn a_thing_serves_a_saved_expression_with_the_handles_it_names() {
+    use crate::memory::types::{DeclaredType, Field, ValueType};
+    use crate::memory::{NewEntity, NewFact};
+    let (store, reads, inner) = mention_log();
+    store
+        .declare_type(
+            DeclaredType::new("saved", vec![Field::new("line", ValueType::Expression)]),
+            None,
+        )
+        .await
+        .expect("a declaration the store keeps");
+    let holder = EntityId("thing:delta".into());
+    let named = EntityId("thing:gamma".into());
+    for (id, name) in [(&holder, "Delta"), (&named, "Gamma")] {
+        store
+            .add_entity(NewEntity::new(id.clone(), name, "test"))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("nothing collides");
+    }
+    let fields: std::collections::BTreeMap<String, String> = [
+        ("line".to_string(), "owner = thing:gamma".to_string()),
+        ("note".to_string(), "thing:gamma at home".to_string()),
+    ]
+    .into_iter()
+    .collect();
+    store
+        .capture(NewFact {
+            sets: fields.keys().cloned().collect(),
+            fields,
+            ..NewFact::about(
+                holder.clone(),
+                "keeps a line",
+                jiff::civil::date(2026, 8, 1),
+            )
+        })
+        .await
+        .expect("a line that names a thing that exists is stored")
+        .written()
+        .expect("nothing blocks it");
+    let stored = inner.stored_fields(&holder);
+    assert_ne!(
+        stored["line"], "owner = thing:gamma",
+        "the store holds the binding, or this proves nothing: {stored:?}"
+    );
+    let served = reads.fields(&holder).await.expect("the served map");
+    assert_eq!(served["line"], "owner = thing:gamma");
+    assert_eq!(
+        served["note"], "thing:gamma at home",
+        "a key that holds plain text is served as written"
+    );
+}
+
+#[tokio::test]
+async fn a_scan_serves_a_saved_expression_with_the_handles_it_names() {
+    use crate::memory::types::{DeclaredType, Field, ValueType};
+    use crate::memory::{NewEntity, NewFact};
+    let (store, reads, inner) = mention_log();
+    store
+        .declare_type(
+            DeclaredType::new("saved", vec![Field::new("line", ValueType::Expression)]),
+            None,
+        )
+        .await
+        .expect("a declaration the store keeps");
+    let holder = EntityId("thing:delta".into());
+    let named = EntityId("thing:gamma".into());
+    for (id, name) in [(&holder, "Delta"), (&named, "Gamma")] {
+        store
+            .add_entity(NewEntity::new(id.clone(), name, "test"))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("nothing collides");
+    }
+    let fields: std::collections::BTreeMap<String, String> = [
+        ("line".to_string(), "owner = thing:gamma".to_string()),
+        ("note".to_string(), "thing:gamma at home".to_string()),
+    ]
+    .into_iter()
+    .collect();
+    store
+        .capture(NewFact {
+            sets: fields.keys().cloned().collect(),
+            fields,
+            ..NewFact::about(
+                holder.clone(),
+                "keeps a line",
+                jiff::civil::date(2026, 8, 1),
+            )
+        })
+        .await
+        .expect("a line that names a thing that exists is stored")
+        .written()
+        .expect("nothing blocks it");
+    let stored = inner.stored_scan(&holder);
+    assert_ne!(
+        stored.fields["line"], "owner = thing:gamma",
+        "the store holds the binding, or this proves nothing: {:?}",
+        stored.fields
+    );
+    let served = reads
+        .scan_entity(&holder)
+        .await
+        .expect("the served scan")
+        .expect("the holder has a scan");
+    assert_eq!(served.fields["line"], "owner = thing:gamma");
+    assert_eq!(
+        served.fields["note"], "thing:gamma at home",
+        "a key that holds plain text is served as written"
+    );
+}
+
+#[tokio::test]
+async fn a_caller_cannot_write_the_stored_mark_into_text() {
+    use crate::memory::{NewEntity, NewFact};
+    let (store, _reads, _inner) = mention_log();
+    let holder = EntityId("thing:contract-forged-holder".into());
+    let target = EntityId("thing:contract-forged-target".into());
+    for (id, name) in [(&holder, "Holder"), (&target, "Target")] {
+        store
+            .add_entity(NewEntity::new(id.clone(), name, "test"))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("nothing collides");
+    }
+    let day = jiff::civil::date(2026, 8, 1);
+    let refused = |what: &str, outcome: Result<_, crate::memory::MemoryError>| {
+        assert!(
+            matches!(outcome, Err(crate::memory::MemoryError::InvalidFact(_))),
+            "{what} carrying an unknown stored mark is refused: {:?}",
+            outcome.map(|_: ()| ()),
+        );
+    };
+    refused(
+        "claim words",
+        store
+            .capture(NewFact::about(holder.clone(), "waits on @#k7h2mn", day))
+            .await
+            .map(|_| ()),
+    );
+    refused(
+        "claim details",
+        store
+            .capture(NewFact {
+                details: Some("because of @#k7h2mn".to_string()),
+                ..NewFact::about(holder.clone(), "waits", day)
+            })
+            .await
+            .map(|_| ()),
+    );
+    refused(
+        "prose",
+        store
+            .set_prose(&holder, "see @#k7h2mn", None)
+            .await
+            .map(|_| ()),
+    );
+    // **The reason a thought is dropped is text a caller writes**, and a store
+    // keeps it as the details of the claim it archives, so it is held to the
+    // same rule as the details of any claim.
+    refused(
+        "a drop reason",
+        store
+            .capture(NewFact {
+                drop: Some(crate::memory::FactAddress::new(
+                    holder.clone(),
+                    crate::memory::FactId("f1".to_string()),
+                )),
+                drop_because: Some("replaced by @#k7h2mn".to_string()),
+                ..NewFact::about(holder.clone(), "a new thought", day)
+            })
+            .await
+            .map(|_| ()),
+    );
+    // **A claim written in the same act as a thing's creation or edit is a
+    // claim**, so it is held to the same rule.
+    refused(
+        "a first claim",
+        store
+            .add_entity_with_first_claim(
+                crate::memory::NewEntity::new(
+                    EntityId("thing:contract-forged-created".into()),
+                    "Forged Created",
+                    "test",
+                ),
+                NewFact::about(
+                    EntityId("thing:contract-forged-created".into()),
+                    "made with @#k7h2mn",
+                    day,
+                ),
+            )
+            .await
+            .map(|_| ()),
+    );
+    refused(
+        "a claim written with an edit",
+        store
+            .update_entity_with_claim(
+                &holder,
+                crate::memory::EntityPatch::default(),
+                NewFact::about(holder.clone(), "edited with @#k7h2mn", day),
+            )
+            .await
+            .map(|_| ()),
+    );
+    // The positives the refusals are measured against.
+    store
+        .capture(NewFact::about(
+            holder.clone(),
+            format!("waits on @{target}, mail me @# today"),
+            day,
+        ))
+        .await
+        .expect("a handle is written as a handle")
+        .written()
+        .expect("the claim lands");
+    store
+        .set_prose(&holder, "a mark with no badge, @# , is text", None)
+        .await
+        .expect("prose with a bare mark is stored");
+}
+
+#[tokio::test]
+async fn a_first_claim_cannot_carry_the_stored_mark() {
+    use crate::memory::{Guarded, NewEntity, NewFact};
+    let (store, reads, _inner) = mention_log();
+    let day = jiff::civil::date(2026, 8, 1);
+    let listed = |id: &EntityId| {
+        let store = &reads;
+        let id = id.clone();
+        async move {
+            store
+                .list_entities(None)
+                .await
+                .expect("the roster reads")
+                .iter()
+                .any(|entity| entity.id == id)
+        }
+    };
+    for (what, id, first) in [
+        (
+            "claim words",
+            EntityId("thing:contract-forged-holder".into()),
+            NewFact::about(
+                EntityId("thing:contract-forged-holder".into()),
+                "waits on @#k7h2mn",
+                day,
+            ),
+        ),
+        (
+            "claim details",
+            EntityId("thing:contract-forged-holder".into()),
+            NewFact {
+                details: Some("because of @#k7h2mn".to_string()),
+                ..NewFact::about(
+                    EntityId("thing:contract-forged-holder".into()),
+                    "waits",
+                    day,
+                )
+            },
+        ),
+    ] {
+        let outcome = store
+            .add_entity_with_first_claim(NewEntity::new(id.clone(), "Forged", "test"), first)
+            .await;
+        assert!(
+            matches!(outcome, Err(crate::memory::MemoryError::InvalidFact(_))),
+            "a first claim's {what} carrying an unknown stored mark is refused: {:?}",
+            outcome.map(|_| ()),
+        );
+        assert!(!listed(&id).await, "a refused first claim made {id}");
+    }
+
+    let plain = EntityId("thing:contract-forged-holder".into());
+    let Guarded::Written((entity, fact)) = store
+        .add_entity_with_first_claim(
+            NewEntity::new(plain.clone(), "Plain", "test"),
+            NewFact::about(plain.clone(), "a mark with no badge, @# , is text", day),
+        )
+        .await
+        .expect("plain words are a first claim")
+    else {
+        panic!("{plain} was expected to be written");
+    };
+    assert_eq!(entity.id, plain);
+    assert!(fact.content.contains("is text"), "the claim reads back");
+    assert!(listed(&plain).await, "the thing was made");
 }
 
 fn thing(handle: &str, badge: Option<&str>) -> Entity {
