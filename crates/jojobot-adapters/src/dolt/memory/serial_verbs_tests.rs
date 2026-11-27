@@ -9,7 +9,7 @@ use jiff::civil::date;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::RequestId as LogRequestId;
 use jojobot_domain::log::claims::{ClaimsLender, Reads, Writes};
-use jojobot_domain::memory::{EntityId, FactPatch, Memory, MemoryError, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, FactPatch, MemoryError, NewEntity, NewFact};
 use jojobot_domain::request::{self, Scope};
 use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
@@ -87,6 +87,16 @@ async fn world(name: &str) -> World {
 }
 
 impl World {
+    async fn renewals(&self, only: Option<&EntityId>) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
+        use crate::served_state::LeaseSource;
+        let mut renewals = self.dolt.heartbeat_home().renewals().await?;
+        if let Some(handle) = only {
+            let key = self.reads().at(|state| state.resolve(handle.as_str()).cloned())?;
+            renewals.retain(|renewal| key.as_ref().is_some_and(|key| key.0 == renewal.key.0));
+        }
+        Ok(renewals)
+    }
+
     fn reads(&self) -> Reads {
         let seam = self.writer.seam().expect("the ledgers are open");
         Reads::new(
@@ -357,8 +367,7 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
 
     // The boot's load: the rows the store hands the State, and what the State then serves.
     let renewals = world
-        .dolt
-        .lease_renewals(None)
+        .renewals(None)
         .await
         .expect("the renewals read");
     assert_eq!(renewals.len(), 1, "{renewals:?}");
@@ -369,15 +378,13 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
     );
     // One role asked for answers its own renewal, and a role nobody holds answers none.
     let known = world
-        .dolt
-        .lease_renewals(Some(&world.role))
+        .renewals(Some(&world.role))
         .await
         .expect("the known role reads");
     assert_eq!(known.len(), 1, "{known:?}");
     assert_eq!(known[0].moment, renewals[0].moment);
     let unknown = world
-        .dolt
-        .lease_renewals(Some(&EntityId("role:gamma".into())))
+        .renewals(Some(&EntityId("role:gamma".into())))
         .await
         .expect("the unknown role reads");
     assert!(unknown.is_empty(), "{unknown:?}");
