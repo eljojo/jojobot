@@ -1904,6 +1904,79 @@ mod tests {
         );
     }
 
+    /// **What stands under a parent is read in one pass, not once for each thing
+    /// under it.** The default `children` lists every entity, so a walk that asks
+    /// it for each descendant reads the whole inventory that many times on every
+    /// answer. The listings a parent's version costs beyond a leaf's are the same
+    /// whatever stands under it.
+    #[tokio::test]
+    async fn the_version_of_a_parent_reads_the_inventory_once_whatever_stands_under_it() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listings = Arc::new(AtomicUsize::new(0));
+        let jojobot = handler();
+        let counted = listings.clone();
+        let reads = jojobot.reads.clone().with_read_fault(move |read| {
+            if read == "list_entities" {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(())
+        });
+        let jojobot = jojobot.with_reads(reads);
+        ensure(&jojobot, "project:atlas").await;
+        ensure(&jojobot, "thing:kettle").await;
+        let mut parent = EntityId::person("project:atlas");
+        for slug in [
+            "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta",
+        ] {
+            let child = EntityId::person(format!("work:{slug}"));
+            jojobot
+                .writes
+                .add_entity(NewEntity {
+                    parent: Some(parent.clone()),
+                    ..NewEntity::new(child.clone(), slug, "fixture")
+                })
+                .await
+                .expect("the child is created");
+            parent = child;
+        }
+        let listings_of = |handle: &'static str| {
+            let jojobot = &jojobot;
+            let listings = &listings;
+            async move {
+                let before = listings.load(Ordering::SeqCst);
+                jojobot
+                    .version_of(&Held::Entity(handle.into()), &HeldMessages::default())
+                    .await
+                    .expect("a version");
+                listings.load(Ordering::SeqCst) - before
+            }
+        };
+        let leaf = listings_of("thing:kettle").await;
+        let parent = listings_of("project:atlas").await;
+        assert!(
+            parent <= leaf + 1,
+            "a parent with eight levels under it cost {parent} listings, a leaf {leaf}"
+        );
+
+        // Two held parents in ONE answer share the index: the second reads
+        // nothing more than a leaf does.
+        ensure(&jojobot, "project:sigma").await;
+        let carrier = HeldMessages::default();
+        let mut cost = Vec::new();
+        for handle in ["project:atlas", "project:sigma"] {
+            let before = listings.load(Ordering::SeqCst);
+            jojobot
+                .version_of(&Held::Entity(handle.into()), &carrier)
+                .await
+                .expect("a version");
+            cost.push(listings.load(Ordering::SeqCst) - before);
+        }
+        assert!(
+            cost[1] < cost[0],
+            "the second parent of an answer built an index of its own: {cost:?}"
+        );
+    }
+
     /// **A list that a read rendered before another session's write is not held at
     /// the version that write made.** The list's own progress and the state of the
     /// work an entry links both moved; the second read has to carry them.
