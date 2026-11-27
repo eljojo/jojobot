@@ -6,6 +6,51 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 
+#[tokio::test]
+async fn two_dolt_stores_each_see_only_the_kinds_they_declare() {
+    use jojobot_adapters::testing::{legacy, TestStore};
+    use jojobot_domain::memory::{EntityId, MemoryError, NewFact, kinds::{self, NotAKind}, types::Origin};
+    // Sabotage: use a process-wide kind roster for admission or the returned
+    // known-kind list; the paired other-kind refusals must fail.
+    let scratch = Scratch::new("kinds-per-store");
+    let mut server = Dolt::start(&scratch.0, free_port()).await.expect("the store comes up");
+    let first_pool = migrated_database(&server, "kindsfirst").await.expect("a database of its own");
+    let second_pool = migrated_database(&server, "kindssecond").await.expect("a second database of its own");
+    legacy::seed_kind_row(&first_pool, "sloth", Origin::Declared, &[]).await.expect("the first historical kind");
+    legacy::seed_kind_row(&second_pool, "walrus", Origin::Declared, &[]).await.expect("the second historical kind");
+    legacy::import_claims_now(&first_pool).await;
+    legacy::import_claims_now(&second_pool).await;
+    let first = TestStore::over_begun_log(&first_pool, std::sync::Arc::new(DoltMemory::open(first_pool.clone()).journaled())).await;
+    let second = TestStore::over_begun_log(&second_pool, std::sync::Arc::new(DoltMemory::open(second_pool.clone()).journaled())).await;
+    let first_kinds = first.reads.declared_kinds().await.expect("the first reads");
+    let second_kinds = second.reads.declared_kinds().await.expect("the second reads");
+    assert_eq!(kinds::standing_in(&first_kinds, "sloth"), Ok(()), "a store accepts the kind it declared");
+    assert_eq!(kinds::standing_in(&second_kinds, "walrus"), Ok(()), "a store accepts the kind it declared");
+    for (store_says, own, other) in [
+        (kinds::standing_in(&first_kinds, "walrus"), "sloth", "walrus"),
+        (kinds::standing_in(&second_kinds, "sloth"), "walrus", "sloth"),
+    ] {
+        let Err(NotAKind::NotDeclared { token, known }) = store_says else {
+            panic!("a store refuses a kind only the other declares: {other}");
+        };
+        assert_eq!(token, other);
+        assert!(known.iter().any(|kind| kind == own), "the refusal names the store's own kind: {known:?}");
+        assert!(!known.iter().any(|kind| kind == other), "the refusal does not name the other store's kind: {known:?}");
+    }
+    fn not_declared<T: std::fmt::Debug>(answer: Result<T, MemoryError>) -> bool {
+        matches!(answer, Err(MemoryError::InvalidSubject(why)) if why.contains("no kind is named"))
+    }
+    for (store, name, own, other) in [(&first, "first", "sloth", "walrus"), (&second, "second", "walrus", "sloth")] {
+        let id = |kind: &str| EntityId(format!("{kind}:slow"));
+        let claim = |kind: &str| NewFact::about(id(kind), "a claim", jiff::civil::date(2026, 8, 1));
+        assert!(!not_declared(store.writes.capture(claim(own)).await), "{name} admits {own} in a claim");
+        assert!(not_declared(store.writes.capture(claim(other)).await), "{name} refuses {other} in a claim");
+        assert!(!not_declared(store.writes.archive_entity(&id(own), "done", None).await), "{name} admits {own} in an entity write");
+        assert!(not_declared(store.writes.archive_entity(&id(other), "done", None).await), "{name} refuses {other} in an entity write");
+    }
+    server.stop().await;
+}
+
 /// **A store that has not read its kinds yet admits inside its own
 /// transaction without asking the pool for a second connection.** A merge opens
 /// its transaction first and then checks both handles against the store's kinds.
