@@ -3768,13 +3768,30 @@ async fn an_edit_reads_a_bots_runs_only_when_it_could_join_a_room() {
     );
 }
 
+/// How many reads of the role's claims an archive makes before the guard's own.
+const READS_BEFORE_THE_GUARD: usize = 0;
+
 /// **A store that cannot be read refuses an archive of a role's own record.**
 /// The guard reads the record to see whether it carries a role field, and a
 /// read that failed used to read as "carries none". Paired with the healthy
 /// store, where archiving an ordinary claim still lands.
+/// Sabotage: read a failed claim read as a record that carries no role field.
 #[tokio::test]
 async fn update_fact_refuses_to_archive_a_role_record_when_the_store_cannot_be_read() {
-    let (healthy, blind) = healthy_and_blind();
+    // **Only the guard's read of the record's claims fails**: the reads of the same claims that
+    // the verb makes before it, and every other read, answer, so the refusal is the guard's.
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counting = asked.clone();
+    let (healthy, blind) = faulted_reads(&Served::bare(), move |read, subject| {
+        if read == "recall"
+            && subject == "role:dev-dispatch"
+            && counting.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == READS_BEFORE_THE_GUARD
+        {
+            Err(MemoryError::Store("a claim cannot be read".into()))
+        } else {
+            Ok(())
+        }
+    });
     let claim_address = a_claimed_role(&healthy).await;
 
     let refused = blind
