@@ -8,12 +8,13 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use jojobot::app_api::Apps;
 use jojobot::{AppState, build_app_operating};
 use jojobot_domain::app::operations::OperationSpec;
 use jojobot_domain::app::{AppPrincipal, AppSpec, hash_token, mint_token};
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact, Provenance};
 use jojobot_domain::session::Sessions;
 use jojobot_mcp::app_ops::{Answer, Entry, Registry};
 use serde_json::{Value, json};
@@ -66,7 +67,23 @@ struct Served {
     _stop: CancellationToken,
 }
 
+/// A read that fails by the name of the read and the thing it asks about, as a damaged record's
+/// or a store's age read would.
+type ReadFault = Arc<dyn Fn(&'static str, &str) -> Result<(), MemoryError> + Send + Sync>;
+
+/// A read that fails by its name alone, as the age or backing read of a store would.
+type NamedFault = Arc<dyn Fn(&'static str) -> Result<(), MemoryError> + Send + Sync>;
+
 async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
+    serve_over(apps, registry, None, None).await
+}
+
+async fn serve_over(
+    apps: Vec<AppPrincipal>,
+    registry: Registry,
+    fault: Option<ReadFault>,
+    named: Option<NamedFault>,
+) -> Served {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     // **The views the build ships are served by the store, as in the binary**, so
@@ -85,7 +102,16 @@ async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
         issuer: None,
         validator: None,
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
-        reads: stack.harness.reads.clone(),
+        reads: {
+            let mut reads = stack.harness.reads.clone();
+            if let Some(fault) = fault {
+                reads = reads.with_subject_fault(move |read, subject| fault(read, subject));
+            }
+            if let Some(named) = named {
+                reads = reads.with_read_fault(move |read| named(read));
+            }
+            reads
+        },
         writes: stack.harness.writes.clone(),
         search: stack.search.clone(),
         mailboxes: mailboxes.clone(),
@@ -778,6 +804,43 @@ async fn unstable_backing_names_the_instant_of_the_claim_that_set_the_key() {
         at("status") < at("waiting_on"),
         "the status instant is the status claim's, not the newest write's: {read}"
     );
+}
+
+/// **A backing whose instants cannot be read is not served as a backing without
+/// them.** The same read answers with the instant while the store reads ages, so
+/// the failure cannot pass for a card that has none; once the age read fails the
+/// call is unavailable and names no entry.
+#[tokio::test]
+async fn unstable_backing_is_unavailable_when_the_age_read_fails() {
+    let (app, token) = reader();
+    let failing = Arc::new(AtomicBool::new(false));
+    let flag = failing.clone();
+    let fault: NamedFault = Arc::new(move |read| {
+        if read == "backing" && flag.load(Ordering::SeqCst) {
+            return Err(MemoryError::Store("ages unavailable".into()));
+        }
+        Ok(())
+    });
+    let served = serve_over(vec![app], Registry::shipped(), None, Some(fault)).await;
+    work_with_status(&served, "work:omega", "Mow the lawn", "waiting").await;
+    let ask = json!({"subject": "work:omega", "backing": true});
+
+    let (status, read) = call(&served, &token, "recall", ask.clone()).await;
+    assert_eq!(status, 200, "{read}");
+    assert!(
+        read["objects"][0]["fields_backing"]["status"]["written_at"].is_string(),
+        "the instant is served while ages are readable: {read}"
+    );
+
+    failing.store(true, Ordering::SeqCst);
+    let (status, down) = call(&served, &token, "recall", ask).await;
+    assert_eq!(status, 503, "{down}");
+    assert!(down.get("objects").is_none(), "{down}");
+    // **Through the route, a read the store could not take is told to send it again**:
+    // the answer comes from the route, not from the helper that words it.
+    let said = down["error"].as_str().expect("an error text");
+    assert!(said.contains("same call again"), "{said}");
+    assert!(!said.contains("landed"), "{said}");
 }
 
 /// **A write the store could not take, through the route, says it may have
