@@ -4192,10 +4192,10 @@ async fn rows_classed_own_before_the_switch_still_reach_their_things_after_it_ov
         ..
     } = restore_a_fixture(fixture_dir, label).await;
 
-    boot_current(&state_dir, store_port, &git_ref)
-        .await
-        .stop()
-        .await;
+    // **The rows are classed before anything reads them**: the restored store holds no import,
+    // so the head boot's import is the first reader of the class, and the State it builds is
+    // the one the assertions below ask. A class changed after that boot would change nothing
+    // the next boot reads.
     let mut store = open_the_store(&state_dir, store_port).await;
     let rewritten = sqlx::query("UPDATE field_write SET write_class = 'own'")
         .execute(store.pool())
@@ -4210,9 +4210,7 @@ async fn rows_classed_own_before_the_switch_still_reach_their_things_after_it_ov
     );
     store.stop().await;
 
-    // The first boot reported the recording's handle and marked the pass, so
-    // this one reports nothing.
-    let booted = boot_current_expecting(&state_dir, store_port, &git_ref, Some(0), &[]).await;
+    let booted = boot_current(&state_dir, store_port, &git_ref).await;
     let surface = Surface::connect(&format!("http://127.0.0.1:{}/mcp", booted.http_port))
         .await
         .expect("connecting to the current binary");
