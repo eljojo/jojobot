@@ -1244,8 +1244,11 @@ pub(crate) fn claims_state_from(writer: &Writer) -> jojobot_domain::log::claims:
     taken.expect("the lend answered and ran its reader")
 }
 
+type StoredKeyHistoryRow = (
+    Option<String>, String, Option<String>, String, String, String, String, Option<String>,
+);
+
 async fn compare_grown_claims(scaled: bool) {
-    use jojobot_adapters::dolt::memory::DoltMemory;
     use jojobot_domain::memory::EntityId;
     use jojobot_exercise::surface::Surface;
     use serde_json::json;
@@ -1338,12 +1341,9 @@ async fn compare_grown_claims(scaled: bool) {
         .await
         .expect("the restored store opens");
     let pool = store.pool().clone();
-    let folded = jojobot_adapters::fold::Folded::new(std::sync::Arc::new(
-        DoltMemory::open(pool.clone()).knowing(jojobot_mcp::provisions()),
-    ));
-    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
-    folded.rebuild().await.expect("the image fills");
-    let memory = folded.reads();
+    let seam_writer = Writer::default();
+    jojobot_adapters::testing::open_seam(&seam_writer, &pool).await;
+    let memory = jojobot_adapters::follower::Follower::over(seam_writer.clone()).reads();
     let entity = EntityId("thing:kettle".into());
     let facts = memory.recall(&entity).await.expect("the row claims read");
     let mut facts: Vec<_> = facts
@@ -1357,8 +1357,17 @@ async fn compare_grown_claims(scaled: bool) {
     );
     assert_eq!(facts.iter().any(|fact| fact.id.0.ends_with("x1")), scaled);
     facts.sort_by_key(|fact| !fact.id.0.ends_with("x1"));
-    // The fold already owns the log lock; inspect it through that same writer.
-    let seam_writer = folded.writer();
+    let mut row_claims: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, content FROM fact WHERE entity = (SELECT badge FROM entity WHERE id = 'thing:kettle') AND content LIKE 'Load kettle sits on shelf%'",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("the independent claim rows read");
+    row_claims.sort();
+    let mut served_claims: Vec<_> = facts.iter().map(|fact| (fact.id.0.clone(), fact.content.clone())).collect();
+    served_claims.sort();
+    assert_eq!(served_claims, row_claims, "every retained claim reaches the served State");
+    // The opened seam owns the log lock; inspect through that same writer.
     seam_writer.drain().await;
     let log = WriterLog::open(pool.clone(), seam_writer.clone())
         .await
@@ -1403,6 +1412,14 @@ async fn compare_grown_claims(scaled: bool) {
             .await
             .expect("the row history reads");
         assert!(!history.is_empty());
+        let row_words: Vec<String> = sqlx::query_scalar(
+            "SELECT content FROM fact_write WHERE entity = (SELECT badge FROM entity WHERE id = 'thing:kettle') AND fact_id = ? ORDER BY ordinal",
+        )
+        .bind(&fact.id.0)
+        .fetch_all(&pool)
+        .await
+        .expect("the independent claim revisions read");
+        assert_eq!(history.iter().map(|write| write.content.clone()).collect::<Vec<_>>(), row_words, "{address}: every row revision survives import");
         assert_eq!(
             held.claim_history(&located.record).len(),
             history.len(),
@@ -1424,6 +1441,20 @@ async fn compare_grown_claims(scaled: bool) {
         .await
         .expect("the row key history reads");
     assert_eq!(rows.len(), if scaled { 2 } else { 1 });
+    let row_keys: Vec<StoredKeyHistoryRow> = sqlx::query_as(
+        "SELECT w.value, w.fact_id, w.written_at, f.recorded_at, f.status, f.provenance, COALESCE(f.standing, IF(f.provenance = 'inference', 'open', 'settled')), f.details FROM field_write w JOIN fact f ON f.entity = w.entity AND f.id = w.fact_id WHERE w.entity = (SELECT badge FROM entity WHERE id = 'thing:kettle') AND w.`key` = 'load_key_0' ORDER BY w.ordinal",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("the independent key history reads");
+    let row_keys: Vec<_> = row_keys.into_iter().map(|(value, fact, moment, day, status, provenance, standing, note)| {
+        (value, fact, moment.map(|at| at.parse::<jiff::Timestamp>().expect("stored moment")), day, status, provenance, standing, note)
+    }).collect();
+    let served_keys: Vec<_> = rows.iter().map(|write| (
+        write.value.clone(), write.fact.local.0.clone(), write.written_at, write.recorded_at.to_string(),
+        write.status.as_token().to_string(), write.provenance.as_token().to_string(), write.standing.as_token().to_string(), write.note.clone(),
+    )).collect();
+    assert_eq!(served_keys, row_keys, "the imported key history agrees with the independent rows");
     let mut state_rows = held
         .key_trails(object)
         .history
