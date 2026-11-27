@@ -47,8 +47,6 @@ pub mod counted_rails;
 #[cfg(any(test, feature = "testing"))]
 pub mod fold_agreement;
 
-#[cfg(any(test, feature = "testing"))]
-pub mod fold_battery;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

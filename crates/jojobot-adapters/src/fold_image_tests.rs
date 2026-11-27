@@ -1,6 +1,6 @@
 //! **The in-memory image (decision log 292), held to the store it mirrors.**
 //!
-//! The walk in [`crate::fold_battery`] writes every kind of write through the
+//! The directed image walk writes every kind of write through the
 //! fold and, after each, asks every read of the fold and of the store. These
 //! cases run it over the fake; `tests/fold_image_dolt.rs` runs the same walk
 //! over the real store.

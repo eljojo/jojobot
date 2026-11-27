@@ -9,7 +9,7 @@
 //! A disagreement names the seed, the step that led to it, the read and the
 //! thing, and the seed alone replays it.
 //!
-//! The walks in [`crate::fold_battery`] check the writes somebody thought of.
+//! The directed image tests check the writes somebody thought of.
 //! This draws the ones nobody did: a merge between two claims, a rename after a
 //! declaration, a record edited twice.
 
