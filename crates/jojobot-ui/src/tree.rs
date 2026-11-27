@@ -85,11 +85,8 @@ mod tests {
     use jojobot_domain::memory::{Boot, EntityKind};
 
     fn entity(id: &str, parent: Option<&str>) -> Entity {
-        // **The fixture stands a store up, because the set is setup here.**
-        // Reading a handle asks the kinds this process loaded, and no case
-        // behind this fixture asserts anything about the set — so the set
-        // arrives the way a boot delivers it, from what a store holds.
-        let _booted = jojobot_domain::memory::testing::InMemoryMemory::booted();
+        // These pure entity fixtures parse the shipped kinds; no store is read.
+        jojobot_domain::memory::kinds::intern_declared(jojobot_domain::memory::kinds::SHIPPED.iter().copied());
         let id = EntityId(id.to_string());
         Entity {
             folded_names: Vec::new(),

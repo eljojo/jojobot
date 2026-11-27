@@ -1,13 +1,11 @@
 //! A key's value says how it is known only when the domain's backing names a write
 //! for it, and says nothing rather than guess when it does not.
 
-// TEMPORARY(9.3.6): this case seeds the in-memory store through the `Memory` port to
-// get the records a page is handed. The port leaves with 9.3.8, and so does this allow.
-#![allow(clippy::disallowed_types)]
+// Fixtures use the same log read and write handles as served pages.
 
 use super::*;
-use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::memory::{FactId, Memory, NewEntity, NewFact, Provenance, Standing};
+use jojobot_adapters::testing::log_harness::LogHarness;
+use jojobot_domain::memory::{FactId, NewEntity, NewFact, Provenance, Standing};
 
 /// **A key the backing names a write for says how it is known; a key it names none
 /// for says nothing, which is how a summing key reads.** The verb omits a total
@@ -17,9 +15,10 @@ use jojobot_domain::memory::{FactId, Memory, NewEntity, NewFact, Provenance, Sta
 /// list says nothing either, since a fold the page cannot place would be a guess.
 #[tokio::test]
 async fn a_key_says_how_it_is_known_only_when_the_backing_names_a_write_for_it() {
-    let memory = InMemoryMemory::booted();
+    let memory = LogHarness::boot(&Default::default(), &jojobot_domain::memory::kinds::shipped_declarations()).await;
     let thing = EntityId("thing:handcart".into());
     memory
+        .writes
         .add_entity(NewEntity::new(
             thing.clone(),
             "Handcart",
@@ -38,8 +37,8 @@ async fn a_key_says_how_it_is_known_only_when_the_backing_names_a_write_for_it()
         ("donuts".to_string(), "3".to_string()),
     ]);
     claim.sets = claim.fields.keys().cloned().collect();
-    memory.capture(claim).await.expect("the claim is written");
-    let facts = memory.recall(&thing).await.expect("the claim is read back");
+    memory.writes.capture(claim).await.expect("the claim is written");
+    let facts = memory.reads.recall(&thing).await.expect("the claim is read back");
     let held = facts[0].id.clone();
 
     let backing = |fact: FactId| {

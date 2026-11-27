@@ -1,20 +1,18 @@
 //! The box of a rhythm: how often it comes round, when it was last checked in,
 //! when it falls due next and how late it is.
 
-// TEMPORARY(9.3.6): this case seeds the in-memory store through the `Memory` port to
-// get the records a page is handed. The port leaves with 9.3.8, and so does this allow.
-#![allow(clippy::disallowed_types)]
+// Fixtures use the same log read and write handles as served pages.
 
 use super::*;
-use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::memory::{Memory, NewEntity};
+use jojobot_adapters::testing::log_harness::LogHarness;
+use jojobot_domain::memory::{NewEntity};
 
 fn day(day: i8) -> jiff::civil::Date {
     jiff::civil::date(2026, 4, day)
 }
 
 async fn a_loop() -> Entity {
-    let memory = InMemoryMemory::booted();
+    let memory = LogHarness::boot(&Default::default(), &jojobot_domain::memory::kinds::shipped_declarations()).await;
     for (handle, name, parent) in [
         ("person:alpha", "Alpha", None),
         ("rhythm:polish", "Polish the silver", Some("person:alpha")),
@@ -22,6 +20,7 @@ async fn a_loop() -> Entity {
         let mut new = NewEntity::new(EntityId(handle.into()), name, "the fixture roster");
         new.parent = parent.map(|parent| EntityId(parent.into()));
         memory
+            .writes
             .add_entity(new)
             .await
             .expect("the entity is written")
@@ -29,6 +28,7 @@ async fn a_loop() -> Entity {
             .expect("nothing collides with it");
     }
     memory
+        .reads
         .list_entities(None)
         .await
         .expect("the index reads")

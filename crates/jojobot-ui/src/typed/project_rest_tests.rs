@@ -1,21 +1,20 @@
 //! The rest of a project's page: what it is, what happened lately, what sits in it.
 
-// TEMPORARY(9.3.6): this case seeds the in-memory store through the `Memory` port to
-// get the records a page is handed. The port leaves with 9.3.8, and so does this allow.
-#![allow(clippy::disallowed_types)]
+// Fixtures use the same log read and write handles as served pages.
 
 use super::*;
-use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::memory::{Memory, NewEntity, NewFact, Provenance};
+use jojobot_adapters::testing::log_harness::LogHarness;
+use jojobot_domain::memory::{NewEntity, NewFact, Provenance};
 
 fn day(day: i8) -> jiff::civil::Date {
     jiff::civil::date(2026, 4, day)
 }
 
-async fn put(memory: &InMemoryMemory, handle: &str, name: &str, parent: Option<&str>) {
+async fn put(memory: &LogHarness, handle: &str, name: &str, parent: Option<&str>) {
     let mut new = NewEntity::new(EntityId(handle.into()), name, "the fixture roster");
     new.parent = parent.map(|parent| EntityId(parent.into()));
     memory
+        .writes
         .add_entity(new)
         .await
         .expect("the entity is written")
@@ -23,19 +22,19 @@ async fn put(memory: &InMemoryMemory, handle: &str, name: &str, parent: Option<&
         .expect("nothing collides with it");
 }
 
-async fn set(memory: &InMemoryMemory, project: &EntityId, key: &str, value: &str, how: Provenance) {
+async fn set(memory: &LogHarness, project: &EntityId, key: &str, value: &str, how: Provenance) {
     let mut claim = NewFact::about(project.clone(), format!("the {key}"), day(1));
     claim.provenance = how;
     claim.fields = BTreeMap::from([(key.to_string(), value.to_string())]);
     claim.sets = [key.to_string()].into();
-    memory.capture(claim).await.expect("the key is written");
+    memory.writes.capture(claim).await.expect("the key is written");
 }
 
 /// The atlas project with an owner somebody said, a budget worked out, the
 /// board's own `columns` key, twelve dated claims and two things under it of two
 /// kinds, read back through the store as the page reads it.
 async fn rendered() -> String {
-    let memory = InMemoryMemory::booted();
+    let memory = LogHarness::boot(&Default::default(), &jojobot_domain::memory::kinds::shipped_declarations()).await;
     let atlas = EntityId("project:atlas".into());
     put(&memory, "person:alpha", "Alpha", None).await;
     put(&memory, "project:atlas", "Atlas", None).await;
@@ -66,6 +65,7 @@ async fn rendered() -> String {
     .await;
     for number in 1..=12 {
         memory
+            .writes
             .capture(NewFact::about(
                 atlas.clone(),
                 format!("Claim number {number:02}"),
@@ -74,16 +74,16 @@ async fn rendered() -> String {
             .await
             .expect("the claim is written");
     }
-    let entities = memory.list_entities(None).await.expect("the index reads");
+    let entities = memory.reads.list_entities(None).await.expect("the index reads");
     let by_id: HashMap<&EntityId, &Entity> = entities.iter().map(|e| (&e.id, e)).collect();
     let children: Vec<&Entity> = entities
         .iter()
         .filter(|e| e.parent.as_ref() == Some(&atlas))
         .collect();
     project_rest(
-        &memory.fields(&atlas).await.expect("fields read"),
-        &memory.backing(&atlas).await.expect("backing reads"),
-        &memory.recall(&atlas).await.expect("facts read"),
+        &memory.reads.fields(&atlas).await.expect("fields read"),
+        &memory.reads.backing(&atlas).await.expect("backing reads"),
+        &memory.reads.recall(&atlas).await.expect("facts read"),
         &children,
         &by_id,
     )

@@ -22,6 +22,7 @@ tracing.workspace = true
 pulldown-cmark = { version = "0.13.4", default-features = false, features = ["html"] }
 
 [dev-dependencies]
+jojobot-adapters = { workspace = true, features = ["testing"] }
 tokio.workspace = true
 jojobot-domain = { workspace = true, features = ["testing"] }
 # A search case stands a stub in for the query handle's trait.

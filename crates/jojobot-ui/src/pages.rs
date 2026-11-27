@@ -2240,22 +2240,21 @@ mod tests {
     /// come from a real walk of a store holding two lists, so the row is the shape
     /// a page is handed. **Paired**: the row beside it is no list's, and its cells
     /// stay empty, so the word is not written into every row.
-    // TEMPORARY(9.3.6): seeds the in-memory store through the `Memory` port; the port
-    // leaves with 9.3.8, and so does this allow.
-    #[allow(clippy::disallowed_types)]
+    // The fixture walks entities read from the log State.
     #[tokio::test]
     async fn the_table_of_a_view_marks_a_list_it_could_not_read() {
-        use jojobot_domain::memory::testing::InMemoryMemory;
-        use jojobot_domain::memory::{EntityId, EntityKind, Memory, NewEntity, graph};
-        let store = InMemoryMemory::booted();
+        use jojobot_adapters::testing::log_harness::LogHarness;
+        use jojobot_domain::memory::{EntityId, EntityKind, NewEntity, graph};
+        let store = LogHarness::boot(&Default::default(), &[]).await;
         for handle in ["list:errands", "list:packing"] {
             store
+                .writes
                 .add_entity(NewEntity::new(EntityId(handle.into()), handle, "a test"))
                 .await
                 .expect("the list is added");
         }
         let walked = graph::walk(
-            &jojobot_domain::memory::testing::reads_of(&store),
+            &store.reads,
             &[],
             &graph::GraphQuery {
                 select: graph::Selection {
