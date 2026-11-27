@@ -2741,9 +2741,7 @@ pub(crate) mod tests {
         let mail = mailboxes::DoltMailboxes::open(
             store.pool().clone(),
             std::sync::Arc::new(crate::owners::MemoryOwners::new(
-                jojobot_domain::memory::testing::reads_of(
-                    &jojobot_domain::memory::testing::InMemoryMemory::default(),
-                ),
+                crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await.reads,
             )),
         );
         let sess = sessions::DoltSessions::open(store.pool().clone());
@@ -2837,9 +2835,7 @@ pub(crate) mod tests {
         let mail = mailboxes::DoltMailboxes::open(
             store.pool().clone(),
             std::sync::Arc::new(crate::owners::MemoryOwners::new(
-                jojobot_domain::memory::testing::reads_of(
-                    &jojobot_domain::memory::testing::InMemoryMemory::default(),
-                ),
+                crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await.reads,
             )),
         );
         let sess = sessions::DoltSessions::open(store.pool().clone());
@@ -2920,7 +2916,7 @@ pub(crate) mod tests {
     }
 
     async fn legacy_world(label: &str) -> LegacyWorld {
-        use jojobot_domain::memory::{Memory, NewEntity};
+        use jojobot_domain::memory::NewEntity;
 
         let scratch = Scratch::new(label);
         let mut store = Dolt::start(&scratch.0.clone(), free_port())
@@ -2946,8 +2942,9 @@ pub(crate) mod tests {
             .written()
             .expect("not blocked");
 
-        let owners = std::sync::Arc::new(jojobot_domain::memory::testing::InMemoryMemory::seeded());
+        let owners = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
         owners
+            .writes
             .add_entity(NewEntity::new(
                 jojobot_domain::memory::EntityId("bot:gamma".into()),
                 "gamma",
@@ -2960,7 +2957,7 @@ pub(crate) mod tests {
         let mail = mailboxes::DoltMailboxes::open(
             store.pool().clone(),
             std::sync::Arc::new(crate::owners::MemoryOwners::new(
-                jojobot_domain::memory::testing::reads_of(&*owners),
+                owners.reads.clone(),
             )),
         )
         .with_writer(held.folded.writer());
