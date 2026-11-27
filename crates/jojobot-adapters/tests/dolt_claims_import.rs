@@ -666,28 +666,30 @@ async fn claims_import_carries_the_day_of_a_rename_on_the_retirement() {
     let memory = DoltMemory::open(pool.clone());
     let before = thing(&pool, "person:sigma", "Sigma").await;
     let after = EntityId("person:omega".to_string());
-    let writer = jojobot_adapters::testing::legacy::writer_over(&pool).await;
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        writer.writer().write_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.writer().serial());
-    writes
-        .rename_entity(
-            &before,
-            &after,
-            None,
-            date(2026, 9, 4),
-            jojobot_domain::memory::Override::new(None, None),
-            None,
-        )
+    // **The rename as the store that wrote the rows made it**: the entity row takes the new
+    // handle, keeping its key, and the old handle is filed as a former one with the day.
+    let key: String = sqlx::query_scalar("SELECT badge FROM entity WHERE id = ?")
+        .bind(before.as_str())
+        .fetch_one(&pool)
         .await
-        .expect("the rename answers")
-        .written()
-        .expect("the rename lands");
+        .expect("the entity has a key");
+    sqlx::query("UPDATE entity SET id = ? WHERE id = ?")
+        .bind(after.as_str())
+        .bind(before.as_str())
+        .execute(&pool)
+        .await
+        .expect("the row takes the new handle");
+    sqlx::query(
+        "INSERT INTO entity_former_handle (former_handle, badge, changed_at, ordinal) \
+         VALUES (?, ?, '2026-09-04', 1)",
+    )
+    .bind(before.as_str())
+    .bind(&key)
+    .execute(&pool)
+    .await
+    .expect("the old handle is filed as a former one");
 
-    // The writer already imported the log. Its emitted rows are the independent
-    // oracle for the import's retirement mapping.
+    // The rows map to events: the retirement of the old handle carries the day.
     let rows = memory.import_rows().await.expect("the emitted rows read");
     let events = jojobot_domain::log::claims::import::import(&rows.rows).expect("the rows map");
     let days: Vec<_> = events
@@ -2100,9 +2102,9 @@ async fn claims_import_agrees_with_the_stores_history_and_differs_on_its_ages_ov
     let count = |trails: &jojobot_domain::memory::KeyTrails, key: &str| {
         trails.history.get(key).map_or(0, Vec::len)
     };
-    let reads = jojobot_adapters::testing::TestStore::open(&pool)
+    let reads = jojobot_adapters::testing::legacy::writer_over(&pool)
         .await
-        .reads;
+        .reads();
     let own_trails = reads.key_trails(&homer).await.expect("the trails read");
     let legacy_newest: Option<String> =
         sqlx::query_scalar("SELECT MAX(written_at) FROM field_write WHERE entity = ?")
@@ -2368,7 +2370,8 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
                 writer.write_port(),
                 jojobot_domain::clock::Clock::Real,
             )
-            .serialised_by(writer.serial()),
+            .serialised_by(writer.serial())
+            .with_after_append(Arc::new((*folded).clone())),
             view.clone(),
         );
         writer
@@ -2420,7 +2423,8 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         writer.write_port(),
         jojobot_domain::clock::Clock::Real,
     )
-    .serialised_by(writer.serial());
+    .serialised_by(writer.serial())
+    .with_after_append(Arc::new((*folded).clone()));
     writer
         .run_as_a_job(async move {
             job::within(
