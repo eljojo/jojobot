@@ -8,6 +8,74 @@ use crate::harness::{as_bot, json_of};
 use crate::mailboxes::testing::{counts, mailbox_handler, owning, send};
 use crate::memory::testing::{Down, healthy_and_down};
 use jojobot_domain::memory::{EntityId, EntityKind, MemoryError};
+/// Judge PORT: a_fold_from_before_events_reaches_the_survivor_after_its_rename.
+/// Sabotage: resolve the legacy redirect by its old survivor spelling after rename.
+#[tokio::test]
+async fn a_fold_from_before_events_reaches_the_survivor_after_its_rename() {
+    use jojobot_domain::log::ObjectId;
+    use jojobot_domain::log::claims::import::{EntityRow, Rows, import};
+    let harness = crate::harness::served(&Default::default());
+    let rows = Rows {
+        entities: ["marge", "bart", "lisa"].into_iter().map(|slug| EntityRow {
+            key: ObjectId(format!("bot:{slug}")),
+            handle: format!("bot:{slug}"),
+            kind: "bot".into(),
+            name: slug.into(),
+            source: "legacy fixture".into(),
+            boot: Some("on-demand".into()),
+            parent: None,
+            aliases: Vec::new(),
+            crm: None,
+            prose: String::new(),
+            badge: None,
+            archived: None,
+            merged_into: (slug == "lisa").then(|| ObjectId("bot:marge".into())),
+            taken_in: None,
+        }).collect(),
+        ..Rows::default()
+    };
+    assert!(rows.merges.is_empty(), "the legacy input has no merge event");
+    harness.submit_events(import(&rows).expect("the old forwarding row imports")).await;
+    let memory = crate::harness::Served::of(harness);
+    let jojobot = crate::harness::handler_on(&memory);
+    for slug in ["marge", "bart"] {
+        jojobot.mailboxes.create_mailbox(
+            &jojobot_domain::mailbox::MailboxName(slug.into()),
+            &EntityId(format!("bot:{slug}")),
+            None,
+        ).await.expect("the retained bot has its box");
+    }
+    assert!(memory.reads.merge_events(None).await.unwrap().is_empty());
+    let renamed = json_of(
+        &jojobot
+            .rename_entity(Parameters(
+                serde_json::from_value::<crate::memory::RenameEntityArgs>(serde_json::json!({
+                    "handle": "bot:marge", "to": "bot:delta", "sid": as_bot(&jojobot, "marge"),
+                }))
+                .unwrap(),
+            ))
+            .await
+            .expect("the survivor is renamed"),
+    );
+    assert_ne!(renamed["status"], "blocked", "{renamed}");
+    assert!(memory.reads.merge_events(None).await.unwrap().is_empty());
+    let bots = memory.reads.list_entities(Some(EntityKind::BOT)).await.unwrap();
+    assert_eq!(
+        bots.iter()
+            .find(|bot| bot.id.as_str() == "bot:lisa")
+            .unwrap()
+            .merged_into,
+        Some(EntityId("bot:delta".into())),
+        "the forwarding row serves the survivor's current handle",
+    );
+    let receipt = send(&jojobot, "bot:lisa", "bart", "after the rename").await;
+    assert_eq!(receipt["mailbox"], "delta", "{receipt}");
+    assert_eq!(receipt["folded"]["folded_into"], "bot:delta", "{receipt}");
+    assert_eq!(waiting(&counts(&jojobot, "delta").await), 1);
+    let direct = send(&jojobot, "bot:delta", "bart", "directly").await;
+    assert!(direct.get("folded").is_none(), "{direct}");
+    assert_eq!(waiting(&counts(&jojobot, "delta").await), 2);
+}
 
 /// Fold `duplicate` into `survivor`, as the survivor's own bot.
 async fn fold(jojobot: &Jojobot, duplicate: &str, survivor: &str) {
