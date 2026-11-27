@@ -23,7 +23,7 @@ fn spec_after_log_merge(
     survivor: &BTreeMap<String, Vec<crate::memory::FieldWrite>>,
     folded: &BTreeMap<String, Vec<crate::memory::FieldWrite>>,
 ) -> BTreeMap<String, String> {
-    use crate::log::claims::tests::{clear, record};
+    use crate::log::claims::tests::record;
     use crate::memory::bot_request::spec_of;
     let mut state = State::default();
     for home in ["bot-request:theta", "topic:scrapbook"] {
@@ -60,7 +60,15 @@ fn spec_after_log_merge(
                 let ordinal = offset as u64 + 1;
                 let payload = match &held.value {
                     Some(value) => write(&id, home, key, ordinal, value),
-                    None => clear(&id, home, key, ordinal),
+                    // A historical key clear removes it across claims (rule 677).
+                    None => ClaimEvent::FieldRemoved {
+                        record: record(&id),
+                        subject: object(home),
+                        key: crate::log::claims::KeyId(key.clone()),
+                        ordinal,
+                        class: crate::memory::WriteClass::Sets,
+                        targets: Vec::new(),
+                    },
                 };
                 let mut event = under(None, None, payload);
                 event.written_at = held.written_at;
