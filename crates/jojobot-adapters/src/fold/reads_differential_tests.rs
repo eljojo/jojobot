@@ -193,16 +193,26 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
             .expect("the handle reads a key");
         assert_eq!(by_reads, by_port, "history of {thing}");
 
-        let by_port = port
+        let mut by_port = port
             .cold()
             .await
             .claim_histories(thing)
             .await
             .expect("the port reads chains");
-        let by_reads = reads
+        let mut by_reads = reads
             .claim_histories(thing)
             .await
             .expect("the handle reads chains");
+        // The log serves explicit empty kept lists; replay can serve them as
+        // unkept. This comparison pins the complete values, not that encoding.
+        for histories in [&mut by_port, &mut by_reads] {
+            for chain in histories.values_mut() {
+                for write in chain {
+                    write.refs.get_or_insert_with(Vec::new);
+                    write.stands_for.get_or_insert_with(Vec::new);
+                }
+            }
+        }
         assert_eq!(by_reads, by_port, "claim_histories of {thing}");
 
         let by_port = port
