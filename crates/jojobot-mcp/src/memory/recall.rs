@@ -5325,6 +5325,8 @@ mod run_history;
 use run_history::fit_run_histories;
 mod entity_history;
 #[cfg(test)]
+mod prose_unread;
+#[cfg(test)]
 mod routed;
 #[cfg(test)]
 mod story_only;
