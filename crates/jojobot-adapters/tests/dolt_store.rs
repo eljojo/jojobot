@@ -1522,25 +1522,34 @@ async fn an_entity_keeps_its_badge_through_every_rewrite() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     // Entity writes are decided over the claims State a writer holds.
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
 
+    // **The stable id an entity is filed under is the key the State gives it**: no entity
+    // row holds a badge for a thing made on the log.
     let badge = |handle: &str| {
-        let pool = pool.clone();
+        let reads = memory.reads.clone();
         let handle = handle.to_string();
         async move {
-            sqlx::query_scalar::<_, Option<String>>("SELECT badge FROM entity WHERE id = ?")
-                .bind(&handle)
-                .fetch_one(&pool)
-                .await
-                .expect("the row is there")
+            Some(
+                reads
+                    .at(|state| {
+                        let object = state
+                            .resolve(&handle)
+                            .expect("the State holds the entity")
+                            .clone();
+                        jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
+                    })
+                    .expect("the State is read")
+                    .as_str()
+                    .to_string(),
+            )
         }
     };
 
     // ── the path that creates ───────────────────────────────────────────────
     let alpha = EntityId::person("person:contract-badge-alpha");
     memory
+        .writes
         .add_entity(NewEntity::new(
             alpha.clone(),
             "Badge Alpha",
@@ -1559,6 +1568,7 @@ async fn an_entity_keeps_its_badge_through_every_rewrite() {
     // row disagreeing about the same thing — and the caller has only the
     // answer.
     let created = memory
+        .writes
         .add_entity(NewEntity::new(
             EntityId::person("person:contract-badge-gamma"),
             "Badge Gamma",
@@ -1576,6 +1586,7 @@ async fn an_entity_keeps_its_badge_through_every_rewrite() {
 
     // ── the path that edits ─────────────────────────────────────────────────
     let renamed = memory
+        .writes
         .update_entity(
             &alpha,
             EntityPatch {
@@ -1600,6 +1611,7 @@ async fn an_entity_keeps_its_badge_through_every_rewrite() {
 
     // ── the path that writes prose ──────────────────────────────────────────
     memory
+        .writes
         .set_prose(&alpha, "a page somebody wrote", None)
         .await
         .expect("set_prose ok");
@@ -1612,6 +1624,7 @@ async fn an_entity_keeps_its_badge_through_every_rewrite() {
     // ── and no two share one ────────────────────────────────────────────────
     let beta = EntityId::person("person:contract-badge-beta");
     memory
+        .writes
         .add_entity(NewEntity::new(beta, "Badge Beta", "contract-fixture"))
         .await
         .expect("add_entity ok")
