@@ -965,7 +965,10 @@ mod tests {
     /// lands.
     #[tokio::test]
     async fn retract_refuses_a_role_record_when_the_store_cannot_be_read() {
-        let (healthy, blind) = crate::memory::testing::healthy_and_blind();
+        // **Only the read of the record's claims fails**, with the address lookup and every
+        // other read answering, so the refusal is the guard's and no earlier read's.
+        let (healthy, blind) =
+            crate::memory::testing::healthy_and_down(crate::memory::testing::Down::Recall);
         let claim_address = crate::memory::testing::a_claimed_role(&healthy).await;
 
         let refused = blind
