@@ -839,12 +839,17 @@ impl DoltMemory {
             }
             let ordinal = row.try_get::<i64, _>("ordinal").map_err(store)?;
             let at = format!("{stored}/{key}#{ordinal}");
-            let pointed = targets
+            let linked = targets
                 .remove(&(stored.clone(), key.clone(), ordinal))
-                .unwrap_or_default()
-                .iter()
-                .map(|target| read.pointer("field_link", &at, "target", target))
-                .collect();
+                .unwrap_or_default();
+            // A reserved key is the engine's own mark: its rows are kept and it links nothing.
+            let pointed = match jojobot_domain::memory::reserved_key(&key) {
+                true => Vec::new(),
+                false => linked
+                    .iter()
+                    .map(|target| read.pointer("field_link", &at, "target", target))
+                    .collect(),
+            };
             let home = read.key("field_write", &at, "entity", &stored);
             rows.field_writes.push(FieldWriteRow {
                 entity: home.clone(),
