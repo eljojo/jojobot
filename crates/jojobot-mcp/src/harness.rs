@@ -11,7 +11,6 @@
 use super::*;
 use crate::memory::testing::{SpySearch, add_args};
 use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 use rmcp::handler::server::wrapper::Parameters;
@@ -376,7 +375,7 @@ impl Served {
     }
 
     /// **Keys on a thing that no verb would write**, staged as one claim of the thing with a
-    /// write of each key, the way `InMemoryMemory::fields_past_the_guard` stages them. The
+    /// write of each key, the way the fake store staged them. The
     /// claim is an inference, so a case about the keys is not also a case about who may edit
     /// the operator's words. Each key is written as a setting on the thing, in the place
     /// after the writes the thing already holds.
@@ -494,7 +493,7 @@ impl Served {
 }
 
 /// **The events that stage keys on a thing**: one claim of the thing with a write of each
-/// key, the way `InMemoryMemory::fields_past_the_guard` stages them.
+/// key, the way the fake store staged them.
 fn staged_fields_events(
     harness: &jojobot_adapters::testing::log_harness::LogHarness,
     handle: &str,
@@ -1229,14 +1228,6 @@ pub(crate) fn handler_field_provisioned(at: EntityId, key: &str, value: &str) ->
     )
 }
 
-/// **A handler over a store the case holds, with the real index in front of
-/// it.** A recall that filters on a key asks the index which things carry the
-/// key, so a case about that answer needs an index that answers from what the
-/// store holds; [`SpySearch`] answers with canned hits and so selects nothing.
-pub(crate) fn handler_indexed_over(memory: Arc<InMemoryMemory>) -> Jojobot {
-    handler_indexed_carrying(memory, jojobot_domain::attention::shipped())
-}
-
 /// [`handler_indexed_on`] reading through `reads`, a wrapped copy of the world's reads.
 pub(crate) fn handler_indexed_reading(
     served: &Served,
@@ -1251,7 +1242,7 @@ pub(crate) fn handler_indexed_on(served: &Served) -> Jojobot {
     indexed_over(served, jojobot_domain::attention::shipped())
 }
 
-/// [`handler_indexed_over`] over a world of its own, with the world beside it so a case can
+/// An indexed handler over a world of its own, with the world beside it so a case can
 /// stage a state the verbs refuse to write.
 pub(crate) fn handler_indexed_staged() -> (Jojobot, Served) {
     let served = Served::plain();
@@ -1303,25 +1294,6 @@ fn indexed_over_reads(
             reads,
             writes: served.writes.clone(),
         },
-        search,
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
-        Arc::new(InMemorySessions::new()),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-        carriers,
-    )
-}
-
-/// The retired shape of [`handler_indexed_with_carriers`]: an index over a store of the case.
-pub(crate) fn handler_indexed_carrying(
-    memory: Arc<InMemoryMemory>,
-    carriers: Vec<Box<dyn jojobot_domain::attention::Carrier>>,
-) -> Jojobot {
-    use jojobot_adapters::search::{IndexedMemory, Retrieval};
-    let indexed = Arc::new(IndexedMemory::new(memory).expect("the index opens"));
-    let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
-    Jojobot::carrying(
-        crate::MemoryPorts::over(indexed.memory()),
         search,
         Arc::new(InMemoryMailboxes::knowing_any_owner()),
         Arc::new(InMemorySessions::new()),

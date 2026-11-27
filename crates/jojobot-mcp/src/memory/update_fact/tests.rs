@@ -4383,8 +4383,7 @@ async fn a_finished_item_that_moved_its_due_day_loses_the_stored_moment() {
 /// and the same item at `now` is returned.
 #[tokio::test]
 async fn the_owed_read_leaves_out_a_finished_item_that_still_holds_a_stored_moment() {
-    let memory = std::sync::Arc::new(InMemoryMemory::booted());
-    let jojobot = handler_indexed_over(memory.clone());
+    let (jojobot, served) = crate::harness::handler_indexed_staged();
     ensure(&jojobot, "project:atlas").await;
     for handle in ["phi", "first-mix"] {
         let added = json_of(
@@ -4399,8 +4398,8 @@ async fn the_owed_read_leaves_out_a_finished_item_that_still_holds_a_stored_mome
         assert_ne!(added["status"], "blocked", "{added}");
     }
     for (handle, status) in [("phi", "done"), ("first-mix", "now")] {
-        memory.fields_past_the_guard(
-            &EntityId(format!("work:{handle}")),
+        served.fields_past_the_guard(
+            &format!("work:{handle}"),
             &[
                 ("decide_by", "2026-01-01"),
                 ("due_on", "2026-01-01"),
