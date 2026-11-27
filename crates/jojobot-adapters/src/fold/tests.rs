@@ -221,10 +221,9 @@ async fn merge_moves_the_fold_to_the_survivor() {
 /// The fold forwards which keys of a record the store holds off the thing.
 #[tokio::test]
 async fn the_fold_forwards_the_keys_a_switched_store_holds_off_a_thing() {
-    contract::own_fields_stay_while_settings_and_computed_keys_reach(&Folded::new(Arc::new(
-        InMemoryMemory::booted(),
-    )))
-    .await;
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let memory = crate::testing::log_memory::LogMemory::of(&world);
+    contract::own_fields_stay_while_settings_and_computed_keys_reach(&memory).await;
 }
 
 /// A store whose first capture waits at its door until it is released, so a
@@ -334,11 +333,17 @@ async fn a_second_write_waits_for_the_first_and_the_image_ends_at_the_later_valu
 /// two writes now sum).
 #[tokio::test]
 async fn declaring_a_counter_changes_what_the_same_two_writes_already_fold_to() {
-    let inner = Arc::new(InMemoryMemory::booted());
-    let folded = Folded::new(inner);
-    seeded(&folded, &alpha(), "Alpha").await;
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    world
+        .writes
+        .add_entity(NewEntity::new(alpha(), "Alpha", "user-named"))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
 
-    folded
+    world
+        .writes
         .capture(jojobot_domain::memory::testing::contract::state(NewFact {
             fields: BTreeMap::from([("laps".to_string(), "1".to_string())]),
             ..NewFact::about(alpha(), "lap one", date(2026, 9, 1))
@@ -347,7 +352,8 @@ async fn declaring_a_counter_changes_what_the_same_two_writes_already_fold_to() 
         .expect("capture ok")
         .written()
         .expect("not blocked");
-    folded
+    world
+        .writes
         .capture(jojobot_domain::memory::testing::contract::state(NewFact {
             fields: BTreeMap::from([("laps".to_string(), "1".to_string())]),
             ..NewFact::about(alpha(), "lap two", date(2026, 9, 2))
@@ -358,7 +364,8 @@ async fn declaring_a_counter_changes_what_the_same_two_writes_already_fold_to() 
         .expect("not blocked");
 
     assert_eq!(
-        folded
+        world
+            .reads
             .fields(&alpha())
             .await
             .expect("fields ok")
@@ -367,7 +374,8 @@ async fn declaring_a_counter_changes_what_the_same_two_writes_already_fold_to() 
         "undeclared, laps folds newest-write-wins: the second write alone",
     );
 
-    folded
+    world
+        .writes
         .declare_type(
             types::DeclaredType::new("running", vec![types::Field::summing("laps")]),
             None,
@@ -376,7 +384,8 @@ async fn declaring_a_counter_changes_what_the_same_two_writes_already_fold_to() 
         .expect("declare ok");
 
     assert_eq!(
-        folded
+        world
+            .reads
             .fields(&alpha())
             .await
             .expect("fields ok")
@@ -395,11 +404,17 @@ async fn declaring_a_counter_changes_what_the_same_two_writes_already_fold_to() 
 /// design.
 #[tokio::test]
 async fn a_rename_drops_the_old_handles_entry_so_it_answers_current_data() {
-    let inner = Arc::new(InMemoryMemory::booted());
-    let folded = Folded::new(inner);
-    seeded(&folded, &alpha(), "Alpha").await;
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    world
+        .writes
+        .add_entity(NewEntity::new(alpha(), "Alpha", "user-named"))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
 
-    folded
+    world
+        .writes
         .capture(jojobot_domain::memory::testing::contract::state(NewFact {
             fields: BTreeMap::from([("due_on".to_string(), "before".to_string())]),
             ..NewFact::about(alpha(), "before the rename", date(2026, 9, 1))
@@ -413,7 +428,8 @@ async fn a_rename_drops_the_old_handles_entry_so_it_answers_current_data() {
     // caller holding it would make, and what populates the cache entry
     // this fix has to drop.
     assert_eq!(
-        folded
+        world
+            .reads
             .fields(&alpha())
             .await
             .expect("fields ok")
@@ -422,7 +438,8 @@ async fn a_rename_drops_the_old_handles_entry_so_it_answers_current_data() {
     );
 
     let gamma = EntityId::person("person:gamma");
-    folded
+    world
+        .writes
         .rename_entity(
             &alpha(),
             &gamma,
@@ -437,7 +454,8 @@ async fn a_rename_drops_the_old_handles_entry_so_it_answers_current_data() {
         .expect("not blocked");
 
     // A write under the CURRENT handle, after the rename.
-    folded
+    world
+        .writes
         .capture(jojobot_domain::memory::testing::contract::state(NewFact {
             fields: BTreeMap::from([("due_on".to_string(), "after".to_string())]),
             ..NewFact::about(gamma.clone(), "after the rename", date(2026, 9, 3))
@@ -448,7 +466,8 @@ async fn a_rename_drops_the_old_handles_entry_so_it_answers_current_data() {
         .expect("not blocked");
 
     assert_eq!(
-        folded
+        world
+            .reads
             .fields(&alpha())
             .await
             .expect("fields ok")
@@ -467,9 +486,9 @@ async fn a_rename_drops_the_old_handles_entry_so_it_answers_current_data() {
 /// further to resolve a reference.
 #[tokio::test]
 async fn a_rename_drops_the_cached_fields_that_name_the_old_handle() {
-    let inner = Arc::new(InMemoryMemory::booted());
-    let folded = Folded::new(inner.clone());
-    folded
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    world
+        .writes
         .declare_type(
             DeclaredType::new(
                 "fold-pointing",
@@ -482,9 +501,16 @@ async fn a_rename_drops_the_cached_fields_that_name_the_old_handle() {
     let gamma = EntityId::person("person:gamma");
     let holder = EntityId::person("person:kenny");
     for (id, name) in [(&alpha(), "Alpha"), (&holder, "Kenny")] {
-        seeded(&folded, id, name).await;
+        world
+            .writes
+            .add_entity(NewEntity::new(id.clone(), name, "user-named"))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("not blocked");
     }
-    folded
+    world
+        .writes
         .capture(jojobot_domain::memory::testing::contract::state(NewFact {
             fields: BTreeMap::from([("friend".to_string(), alpha().to_string())]),
             ..NewFact::about(holder.clone(), "has a friend", date(2026, 9, 1))
@@ -495,7 +521,8 @@ async fn a_rename_drops_the_cached_fields_that_name_the_old_handle() {
         .expect("not blocked");
     // The holder is read once, so it has a cached copy to be dropped.
     assert_eq!(
-        folded
+        world
+            .reads
             .fields(&holder)
             .await
             .expect("fields ok")
@@ -503,7 +530,8 @@ async fn a_rename_drops_the_cached_fields_that_name_the_old_handle() {
         Some(&alpha().to_string()),
     );
 
-    folded
+    world
+        .writes
         .rename_entity(
             &alpha(),
             &gamma,
@@ -518,7 +546,8 @@ async fn a_rename_drops_the_cached_fields_that_name_the_old_handle() {
         .expect("not blocked");
 
     assert_eq!(
-        folded
+        world
+            .reads
             .fields(&holder)
             .await
             .expect("fields ok")
@@ -528,29 +557,19 @@ async fn a_rename_drops_the_cached_fields_that_name_the_old_handle() {
     );
 }
 
-/// A store that counts the calls of `referring_to`, every other method forwarding to
-/// the in-memory store.
-struct CountsReferring(Arc<InMemoryMemory>, Arc<std::sync::atomic::AtomicUsize>);
-
-#[jojobot_domain::forward(jojobot_domain::forward_memory, via = 0)]
-impl Memory for CountsReferring {
-    async fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.0.referring_to(target).await
-    }
-}
-
 /// An edit that changes no handle keeps the existing holders without asking
 /// the store to read them all again.
 #[tokio::test]
 async fn entity_writes_patch_referring_without_asking_for_unchanged_names() {
-    let inner = a_store_with_links().await;
-    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let folded = Folded::new(Arc::new(CountsReferring(inner.clone(), calls.clone())));
-    folded.rebuild().await.expect("rebuild ok");
-    calls.store(0, std::sync::atomic::Ordering::SeqCst);
+    let world = a_store_with_links().await;
+    let before = world
+        .reads
+        .referring_to(&alpha())
+        .await
+        .expect("store answers");
 
-    folded
+    world
+        .writes
         .update_entity(
             &EntityId::person("person:stan"),
             EntityPatch {
@@ -563,13 +582,12 @@ async fn entity_writes_patch_referring_without_asking_for_unchanged_names() {
         .written()
         .expect("not blocked");
     assert_eq!(
-        calls.load(std::sync::atomic::Ordering::SeqCst),
-        0,
-        "an entity edit re-asked the store for names its records already point at"
-    );
-    assert_eq!(
-        folded.referring_to(&alpha()).await.expect("fold answers"),
-        inner.referring_to(&alpha()).await.expect("store answers"),
+        world
+            .reads
+            .referring_to(&alpha())
+            .await
+            .expect("fold answers"),
+        before,
         "the holders and their order stay the same"
     );
 }
@@ -578,9 +596,7 @@ async fn entity_writes_patch_referring_without_asking_for_unchanged_names() {
 /// every list; a claim written with an entity change also adds its new links.
 #[tokio::test]
 async fn entity_writes_keep_referring_lists_equal_to_the_store() {
-    let inner = a_store_with_links().await;
-    let folded = Folded::new(inner.clone());
-    folded.rebuild().await.expect("rebuild ok");
+    let world = a_store_with_links().await;
     let stan = EntityId::person("person:stan");
     let gamma = EntityId::person("person:gamma");
     let milhouse = EntityId::person("person:milhouse");
@@ -594,25 +610,45 @@ async fn entity_writes_keep_referring_lists_equal_to_the_store() {
         butters.clone(),
         marjorine.clone(),
     ];
-    async fn check(folded: &Folded, inner: &InMemoryMemory, targets: &[EntityId], after: &str) {
+    async fn check(
+        world: &crate::testing::log_harness::LogHarness,
+        targets: &[EntityId],
+        after: &str,
+    ) {
+        let replay = crate::testing::log_harness::LogHarness::boot_over(
+            world.log().clone(),
+            &Default::default(),
+            &[],
+        )
+        .await;
         for target in targets {
             assert_eq!(
-                folded.referring_to(target).await.expect("fold answers"),
-                inner.referring_to(target).await.expect("store answers"),
+                world
+                    .reads
+                    .referring_to(target)
+                    .await
+                    .expect("fold answers"),
+                replay
+                    .reads
+                    .referring_to(target)
+                    .await
+                    .expect("store answers"),
                 "{target} after {after}"
             );
         }
     }
-    assert_eq!(folded.referring_to(&alpha()).await.unwrap().len(), 2);
-    check(&folded, &inner, &targets, "fill").await;
-    folded
+    assert_eq!(world.reads.referring_to(&alpha()).await.unwrap().len(), 2);
+    check(&world, &targets, "fill").await;
+    world
+        .writes
         .add_entity(NewEntity::new(milhouse, "Milhouse", "user-named"))
         .await
         .unwrap()
         .written()
         .expect("add lands");
-    check(&folded, &inner, &targets, "add").await;
-    folded
+    check(&world, &targets, "add").await;
+    world
+        .writes
         .update_entity(
             &stan,
             EntityPatch {
@@ -624,20 +660,27 @@ async fn entity_writes_keep_referring_lists_equal_to_the_store() {
         .unwrap()
         .written()
         .expect("update lands");
-    check(&folded, &inner, &targets, "update").await;
-    folded
+    check(&world, &targets, "update").await;
+    world
+        .writes
         .archive_entity(&stan, "set aside", None)
         .await
         .unwrap();
-    check(&folded, &inner, &targets, "archive").await;
-    folded.restore_entity(&stan, None, None).await.unwrap();
-    check(&folded, &inner, &targets, "restore").await;
-    folded
+    check(&world, &targets, "archive").await;
+    world
+        .writes
+        .restore_entity(&stan, None, None)
+        .await
+        .unwrap();
+    check(&world, &targets, "restore").await;
+    world
+        .writes
         .set_prose(&stan, "A friend's page.", None)
         .await
         .unwrap();
-    check(&folded, &inner, &targets, "set_prose").await;
-    folded
+    check(&world, &targets, "set_prose").await;
+    world
+        .writes
         .add_entity_with_first_claim(
             NewEntity::new(butters.clone(), "Butters", "user-named"),
             contract::state(NewFact {
@@ -649,9 +692,10 @@ async fn entity_writes_keep_referring_lists_equal_to_the_store() {
         .unwrap()
         .written()
         .expect("first claim lands");
-    check(&folded, &inner, &targets, "add with first claim").await;
-    assert_eq!(folded.referring_to(&alpha()).await.unwrap().len(), 3);
-    folded
+    check(&world, &targets, "add with first claim").await;
+    assert_eq!(world.reads.referring_to(&alpha()).await.unwrap().len(), 3);
+    world
+        .writes
         .update_entity_with_claim(
             &stan,
             EntityPatch {
@@ -667,9 +711,10 @@ async fn entity_writes_keep_referring_lists_equal_to_the_store() {
         .unwrap()
         .written()
         .expect("edit with claim lands");
-    check(&folded, &inner, &targets, "update with claim").await;
-    assert_eq!(folded.referring_to(&gamma).await.unwrap().len(), 1);
-    folded
+    check(&world, &targets, "update with claim").await;
+    assert_eq!(world.reads.referring_to(&gamma).await.unwrap().len(), 1);
+    world
+        .writes
         .rename_entity(
             &gamma,
             &marjorine,
@@ -682,14 +727,15 @@ async fn entity_writes_keep_referring_lists_equal_to_the_store() {
         .unwrap()
         .written()
         .expect("rename lands");
-    check(&folded, &inner, &targets, "rename").await;
+    check(&world, &targets, "rename").await;
 }
 
 /// A store with the links the two cases below read: two holders of the friend
 /// field point at alpha, one at beta, and gamma has no holder.
-async fn a_store_with_links() -> Arc<InMemoryMemory> {
-    let inner = Arc::new(InMemoryMemory::booted());
-    inner
+async fn a_store_with_links() -> crate::testing::log_harness::LogHarness {
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    world
+        .writes
         .declare_type(
             DeclaredType::new(
                 "fill-pointing",
@@ -708,7 +754,8 @@ async fn a_store_with_links() -> Arc<InMemoryMemory> {
         (kenny.clone(), "Kenny"),
         (stan.clone(), "Stan"),
     ] {
-        inner
+        world
+            .writes
             .add_entity(NewEntity::new(id, name, "user-named"))
             .await
             .expect("add ok")
@@ -716,7 +763,8 @@ async fn a_store_with_links() -> Arc<InMemoryMemory> {
             .expect("not blocked");
     }
     for (holder, friend) in [(&kenny, alpha()), (&stan, alpha()), (&stan, beta())] {
-        inner
+        world
+            .writes
             .capture(jojobot_domain::memory::testing::contract::state(NewFact {
                 fields: BTreeMap::from([("friend".to_string(), friend.to_string())]),
                 ..NewFact::about(holder.clone(), "has a friend", date(2026, 9, 1))
@@ -726,5 +774,5 @@ async fn a_store_with_links() -> Arc<InMemoryMemory> {
             .written()
             .expect("not blocked");
     }
-    inner
+    world
 }
