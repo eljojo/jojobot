@@ -1010,3 +1010,105 @@ mod down_hook_tests {
             .await;
     }
 }
+
+#[tokio::test]
+async fn a_repeated_set_does_not_rewrite_a_shape_changed_between_its_reads() {
+    let world = Served::plain();
+    let jojobot = handler_on(&world);
+    make_bot(&jojobot, "gamma").await;
+    let sid = sid_of(&boot(&jojobot, "gamma").await).expect("gamma boots");
+    ensure(&jojobot, "person:alpha").await;
+    let setting = |agent: &str| {
+        serde_json::from_value::<UpdateEntityArgs>(serde_json::json!({
+            "handle": "person:alpha", "sets": {"agent": agent}, "sid": sid
+        }))
+        .unwrap()
+    };
+    for agent in ["a0", "a1"] {
+        let receipt = json_of(
+            &jojobot
+                .update_entity(Parameters(setting(agent)))
+                .await
+                .unwrap(),
+        );
+        assert_ne!(receipt["status"], "blocked", "{receipt}");
+    }
+    let before = world
+        .reads
+        .recall(&EntityId("person:alpha".into()))
+        .await
+        .unwrap();
+    assert_eq!(before.len(), 1, "an unchanged own claim rewrites");
+    let address = before[0].address();
+
+    let moved = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let history_read = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let changed = moved.clone();
+    let pinned = history_read.clone();
+    let writes = world.writes.clone();
+    let reads = world.reads.clone();
+    let original_address = address.clone();
+    let session = sid.clone();
+    let hooked = jojobot.reads.clone().with_after_read(move |read| {
+        let changed = changed.clone();
+        let pinned = pinned.clone();
+        let writes = writes.clone();
+        let reads = reads.clone();
+        let address = original_address.clone();
+        let session = session.clone();
+        async move {
+            if read == "claim_history" {
+                pinned.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            if read == "recall"
+                && pinned.load(std::sync::atomic::Ordering::SeqCst)
+                && !changed.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                let before = reads.recall(&address.home).await.unwrap();
+                assert_eq!(before.len(), 1);
+                assert_eq!(
+                    before[0].fields.get("agent").map(String::as_str),
+                    Some("a1")
+                );
+                writes
+                    .update_fact(
+                        &address,
+                        FactPatch {
+                            fields: [
+                                ("agent".into(), "a2".into()),
+                                ("seat".into(), "front".into()),
+                            ]
+                            .into(),
+                            sets: ["agent".into(), "seat".into()].into(),
+                            session: Some(session),
+                            ..Default::default()
+                        },
+                        &EntityId("bot:gamma".into()),
+                    )
+                    .await
+                    .unwrap()
+                    .written()
+                    .unwrap();
+            }
+        }
+    });
+    let jojobot = jojobot.with_reads(hooked);
+    let receipt = json_of(
+        &jojobot
+            .update_entity(Parameters(setting("a3")))
+            .await
+            .unwrap(),
+    );
+    assert_ne!(receipt["status"], "blocked", "{receipt}");
+    assert!(moved.load(std::sync::atomic::Ordering::SeqCst));
+    let after = world.reads.recall(&address.home).await.unwrap();
+    assert_eq!(after.len(), 2, "the changed shape must append: {after:?}");
+    let original = after.iter().find(|fact| fact.address() == address).unwrap();
+    assert_eq!(original.fields.get("agent").map(String::as_str), Some("a2"));
+    assert_eq!(
+        original.fields.get("seat").map(String::as_str),
+        Some("front")
+    );
+    let appended = after.iter().find(|fact| fact.address() != address).unwrap();
+    assert_eq!(appended.fields.get("agent").map(String::as_str), Some("a3"));
+}
