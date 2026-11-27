@@ -31,9 +31,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use async_trait::async_trait;
 
+use jojobot_domain::memory::{EntityId, Memory, MemoryError};
+#[cfg(test)]
 use jojobot_domain::memory::{
-    ClaimWrite, Entity, EntityId, Fact, FactAddress, Landed, Memory, MemoryError,
-    search::{self, DocScan},
+    Fact, FactAddress, search,
     types::{self, DeclaredType},
 };
 
@@ -217,29 +218,6 @@ impl Folded {
         }
     }
 
-    /// **The failure of a refresh that has no State to read**, which leaves the fold
-    /// unfilled as any failed refresh does. A fold with no State is a mistake of
-    /// construction and is loud under test; a State that cannot be trusted after
-    /// an uncertain write is the fenced recovery's, which fills the fold again.
-    fn without_state(unseen: Unseen) -> MemoryError {
-        match unseen {
-            Unseen::Missing => {
-                if cfg!(test) {
-                    panic!("a fold was refreshed after a write and holds no claims state");
-                }
-                MemoryError::Store(
-                    "the fold holds no claims state to refresh from, so its image is dropped"
-                        .into(),
-                )
-            }
-            Unseen::Untrusted => MemoryError::Store(
-                "the claims state cannot be trusted after an uncertain write, so the image \
-                 is dropped and the fenced recovery refills it"
-                    .into(),
-            ),
-        }
-    }
-
     /// Share the serving process's writer with every other rail.
     pub fn with_writer(mut self, writer: crate::writer::Writer) -> Self {
         self.writer = writer;
@@ -324,75 +302,9 @@ impl Folded {
         Ok(held)
     }
 
-    /// **The set of kinds every admission asks**, while the fold holds an image;
-    /// `None` sends the read to the store.
-    fn held_kind_set(&self) -> Option<jojobot_domain::memory::kinds::KindSet> {
-        self.held_kinds()
-            .map(jojobot_domain::memory::kinds::KindSet::new)
-    }
-
-    /// **The kinds the claims State holds an object for**, while the fold holds an
-    /// image. `None` sends the read to the store: no image, no State to read, or a
-    /// State the boot's reconcile has not filled with kinds yet.
-    fn held_kinds(&self) -> Option<Vec<(String, types::Origin)>> {
-        self.held()?;
-        let kinds = self.claims(|state| state.declared_kinds()).ok()?;
-        (!kinds.is_empty()).then_some(kinds)
-    }
-
-    /// **A renewal is no event**, so the State is told of it here, from the moment
-    /// the heartbeat home kept (rule 743). A read that cannot reach the home is an
-    /// error and not a skip: the State would go on serving the lease as it was
-    /// before the renewal, and a lapsed lease lets a rival take a live role.
-    async fn tell_the_state_of_a_renewal(&self, role: &EntityId) -> Result<(), MemoryError> {
-        match self.inner.lease_renewals(Some(role)).await {
-            Ok(kept) => {
-                if let Some(kept) = kept.first() {
-                    let _ = self.claims(|state| {
-                        state.note_lease(role.as_str(), &kept.moment, kept.kept_at, kept.changed_at)
-                    });
-                }
-                Ok(())
-            }
-            Err(unread) => {
-                // **The fold is left unfilled**, as a refresh that cannot follow the
-                // State leaves it: every read goes to the store, which holds the
-                // renewal, and the next write fills the fold again with the renewals
-                // laid over it.
-                self.leases_stale.store(true, Ordering::SeqCst);
-                self.filled.store(false, Ordering::SeqCst);
-                self.generation.fetch_add(1, Ordering::SeqCst);
-                Err(unread)
-            }
-        }
-    }
-
     /// Answer when the fold is filled; `None` sends the read to the store.
     fn held(&self) -> Option<()> {
         self.filled.load(Ordering::SeqCst).then_some(())
-    }
-
-    /// Follow a write that touched only `handle`. The State holds the write, so
-    /// nothing is read again: the refresh checks that the State can still be had.
-    async fn refresh(&self, handle: &EntityId) -> Result<(), MemoryError> {
-        self.refresh_listing(handle, true).await
-    }
-
-    /// [`refresh`](Self::refresh) for a write that cannot have changed any
-    /// thing's own row: a claim written, edited or taken back. The listing is
-    /// not read again, so the cost of such a write does not grow with the number
-    /// of things.
-    async fn refresh_claims(&self, handle: &EntityId) -> Result<(), MemoryError> {
-        self.refresh_listing(handle, false).await
-    }
-
-    /// [`refresh_listing_inner`](Self::refresh_listing_inner), then the change
-    /// is published, whatever the image did: a subscriber reads the thing from
-    /// the State, which answers from the store when the image could not follow.
-    async fn refresh_listing(&self, handle: &EntityId, relist: bool) -> Result<(), MemoryError> {
-        let done = Box::pin(self.refresh_listing_inner(handle, relist)).await;
-        self.publish_things(vec![handle.clone()], false);
-        done
     }
 
     /// Tell the writer that these things changed. The generation is the State's
@@ -409,259 +321,6 @@ impl Folded {
         });
     }
 
-    async fn refresh_listing_inner(
-        &self,
-        handle: &EntityId,
-        relist: bool,
-    ) -> Result<(), MemoryError> {
-        if !self.wanted.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        if self.held().is_none() {
-            return self.fill().await.map(|_| ());
-        }
-        // **Nothing is read again**: the claims State holds the write, and the listing, the
-        // rename history and a thing's document are read from it when a read asks. What a
-        // refresh checks is that the State can still be had: one that cannot fails the
-        // refresh ([`Folded::without_state`]) and leaves the fold unfilled, so every read
-        // goes to the store. **A record the build supplies is no decline**: the State holds it
-        // under its supply identity and the layer over the fold lays the shipped half on top.
-        let before_the_import = self.before_the_import.load(Ordering::SeqCst);
-        if !before_the_import
-            && (relist || !self.is_supplied_only(handle))
-            && let Err(unseen) = self.claims(|_| ())
-        {
-            self.filled.store(false, Ordering::SeqCst);
-            self.generation.fetch_add(1, Ordering::SeqCst);
-            return Err(Self::without_state(unseen));
-        }
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }
-
-    /// Keep the last published image until an uncertain write's rail has been
-    /// fenced and reloaded through its boot loader.
-    async fn scoped<T>(
-        &self,
-        write: impl std::future::Future<Output = Result<T, MemoryError>>,
-    ) -> Result<T, MemoryError> {
-        // With no image to count the write in, a subscriber compares the store's
-        // own signal from before the write with the one it holds.
-        if self.held().is_none()
-            && let Ok(Some(began)) = self.inner.write_summary().await
-        {
-            self.writer
-                .publish(crate::writer::publish::Change::Began(began));
-        }
-        self.load_owed_leases().await?;
-        crate::writer::recovery::guarded(&self.writer, "memory", write, || self.fill()).await
-    }
-
-    /// **A write decides over the State, so the renewals it is owed are in it first.**
-    /// A renewal whose read of the home failed left the State at the moment of the
-    /// claim, and a rival's claim decided on that would take a live role. Boxed so the
-    /// load adds no size to the future of every write that calls [`Self::scoped`].
-    fn load_owed_leases(
-        &self,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), MemoryError>> + Send + '_>>
-    {
-        Box::pin(async move {
-            if self.leases_stale.load(Ordering::SeqCst) {
-                self.load_leases_in_the_job().await?;
-            }
-            Ok(())
-        })
-    }
-
-    /// **Where an address went when its thing was merged away**, followed through a
-    /// survivor merged later, from the claims State: the thing a spelling names, folded
-    /// or not, and the merge events. `None` when the fold is not filled or holds no State;
-    /// `Some(Ok(None))` when no event moved the address.
-    fn moved_by_state(
-        &self,
-        address: &FactAddress,
-    ) -> Option<Result<Option<FactAddress>, jojobot_domain::memory::claim_walk::MergeLoop>> {
-        use jojobot_domain::memory::claim_walk::{MergeLoop, follow_claim, moves_in};
-        self.held()?;
-        self.claims(|state| {
-            let Some(home) = state.own_handle_named(&address.home) else {
-                return Ok(None);
-            };
-            let events = state.merge_events(None);
-            let moved =
-                follow_claim::<_, MergeLoop>(home, address.local.clone(), moves_in(&events))?;
-            Ok(moved.map(|(survivor, now)| FactAddress::new(survivor, now)))
-        })
-        .ok()
-    }
-
-    /// **A rename or a merge moves a handle, and nothing is read again**: the claims
-    /// State holds the write. The index is told the things the write names and the things
-    /// that point at them, worked out from the State's records.
-    async fn followed(&self, named: [&EntityId; 2]) -> Result<(), MemoryError> {
-        if !self.wanted.load(Ordering::SeqCst) {
-            self.publish_things(Vec::new(), true);
-            return Ok(());
-        }
-        if self.held().is_none() {
-            return self.fill().await.map(|_| ());
-        }
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        let mut touched: Vec<EntityId> = named.iter().map(|id| (*id).clone()).collect();
-        for id in named {
-            if let Ok(holders) = self.claims(|state| state.holders_of(id)) {
-                for holder in holders {
-                    if !touched.contains(&holder) {
-                        touched.push(holder);
-                    }
-                }
-            }
-        }
-        self.publish_things(touched, true);
-        Ok(())
-    }
-
-    /// A write that has no [`Landed`] to carry its own answer, whose image could
-    /// not follow it. The write stands; the image is gone, so every read goes to
-    /// the store until the next write fills it again.
-    fn follow(verb: &str, followed: Result<(), MemoryError>) {
-        if let Err(error) = followed {
-            tracing::warn!(
-                verb,
-                %error,
-                "the in-memory image could not follow a write, so reads go to the store until \
-                 the next write fills it again"
-            );
-        }
-    }
-    /// **What stands on a claim, read from the claims State** in the domain's one
-    /// claim order. The kind of the address is checked against the store's own
-    /// kinds, as every read of the image is. With no image, or no State to read,
-    /// the store answers.
-    async fn built_on_here(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
-        let Some(_held) = self.held_kind_set() else {
-            return self.inner.built_on(source).await;
-        };
-        jojobot_domain::memory::validate_read_subject(&source.home)?;
-        match self.claims(|state| state.built_on(source)) {
-            Ok(facts) => Ok(facts),
-            Err(_) => {
-                self.unheld()?;
-                self.inner.built_on(source).await
-            }
-        }
-    }
-
-    /// **One thing's read from the claims State**, the thing a spelling answers to:
-    /// the handle it wears now, one it wore, or a number under a collection. `None`
-    /// sends the read to the store, which answers it as it always did: no image or
-    /// no State, a spelling nothing answers to, or a thing a merge loop damaged.
-    fn stated<T>(
-        &self,
-        id: &EntityId,
-        read: impl FnOnce(&jojobot_domain::log::claims::State, &Entity, &[DeclaredType]) -> Option<T>,
-    ) -> Option<T> {
-        self.held()?;
-        self.claims(|state| {
-            // **A number under a collection names its member**: the State holds the
-            // numbering, so no read of a number goes to the store's rows.
-            let entity = state.stored_entity_named(id).or_else(|| {
-                jojobot_domain::memory::numbered::numbered_handle(id)
-                    .and_then(|_| state.resolved_entity(id))
-            })?;
-            let object = state.stored_object_named(&entity.id)?;
-            if state.reads_from_the_store(object) {
-                return None;
-            }
-            read(state, &entity, &state.declared_types_shared())
-        })
-        .ok()
-        .flatten()
-    }
-
-    /// **A thing's document as the claims State serves it**, including a folded
-    /// row's forwarding stub. A spelling with no document of its own gets
-    /// `Some(None)`; a declined thing gets `None` (see [`stated`](Folded::stated)).
-    fn scan_from_state(&self, entity: &EntityId) -> Option<Option<DocScan>> {
-        self.stated(entity, |state, _, declared| {
-            Some(state.document_scan_named(entity, declared))
-        })
-    }
-
-    /// **One piece of a thing's history, worked out from the claims State at read
-    /// time**: the State builds that piece and no other part of the document.
-    /// `None` under the same declines as [`stated`](Folded::stated).
-    fn part_of<T>(
-        &self,
-        id: &EntityId,
-        pick: impl FnOnce(
-            &jojobot_domain::log::claims::State,
-            &jojobot_domain::log::ObjectId,
-            &[DeclaredType],
-        ) -> T,
-    ) -> Option<T> {
-        self.stated(id, |state, found, declared| {
-            let object = state.stored_object_named(&found.id)?;
-            Some(pick(state, object, declared))
-        })
-    }
-
-    /// **The writes of the claim at `address`, or the miss the port gives**: none
-    /// is no record, because a claim that stands has at least one write. `None`
-    /// when the State cannot say.
-    fn chain_of(&self, address: &FactAddress) -> Option<Result<Vec<ClaimWrite>, MemoryError>> {
-        self.stated(&address.home, |state, found, declared| {
-            if let Some(error) = jojobot_domain::memory::already_merged(&address.home, found) {
-                let canonical = FactAddress::new(found.id.clone(), address.local.clone());
-                let object = state.stored_object_named(&found.id)?;
-                if let Some(chain) = state.unmapped_chains_of(object).remove(&canonical) {
-                    return Some(Ok(chain));
-                }
-                return Some(Err(error));
-            }
-            let object = state.stored_object_named(&found.id)?;
-            if let Some(chain) = state.claim_chain_of(object, &address.local)
-                && !chain.is_empty()
-            {
-                return Some(Ok(chain));
-            }
-            let scan = state.document_scan(object, declared)?;
-            Some(Err(MemoryError::UnknownFact {
-                attempted: address.to_string(),
-                nearest: scan.facts.iter().map(|f| f.address().to_string()).collect(),
-            }))
-        })
-    }
-
-    /// **The miss of a read of a spelling nothing answers to**, made from the
-    /// claims State, so a miss reaches no store either. `None` when the spelling
-    /// answers to a thing, or there is no image or State to say it does not.
-    fn missed(&self, id: &EntityId) -> Option<MemoryError> {
-        self.held()?;
-        self.claims(|state| {
-            state
-                .resolved_entity(id)
-                .is_none()
-                .then(|| state.unknown_entity(id))
-        })
-        .ok()
-        .flatten()
-    }
-
-    /// **Whether the handle names a record the build supplies that no stored row
-    /// wears**: the State resolves it to an object under a supply identity, which
-    /// holds no document in the image.
-    fn is_supplied_only(&self, handle: &EntityId) -> bool {
-        self.claims(|state| {
-            state.resolve(&handle.0).is_some_and(|object| {
-                object
-                    .0
-                    .starts_with(jojobot_domain::log::claims::import::SUPPLY_PREFIX)
-            })
-        })
-        .unwrap_or(false)
-    }
-
     fn readable(&self) -> Result<(), MemoryError> {
         if self.writer.rail_uncertain("memory") && !self.filled.load(Ordering::SeqCst) {
             self.unheld()?;
@@ -676,19 +335,6 @@ impl Folded {
             ));
         }
         Ok(())
-    }
-}
-
-/// **The write already landed; only the re-read after it failed.** Every
-/// write method below reaches for this instead of propagating `source`
-/// straight through `?`, which would tell the caller the write itself had
-/// failed — false, since `landed` is only ever built from what the inner
-/// store already returned as written.
-fn fold_behind(landed: Landed, source: MemoryError) -> MemoryError {
-    MemoryError::FoldBehind {
-        landed,
-        behind: search::Behind::Stale,
-        source: Box::new(source),
     }
 }
 

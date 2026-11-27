@@ -949,8 +949,8 @@ use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
 use jojobot_domain::memory::testing::contract as memory;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
-    Edge, EdgeShape, EntityId, EntityPatch, FactAddress, FactPatch, FormerHandle, Memory,
-    MemoryError, NewEntity, NewFact, Provenance, Receipt, Standing,
+    Edge, EdgeShape, EntityId, EntityPatch, FactAddress, FactPatch, FormerHandle, MemoryError,
+    NewEntity, NewFact, Provenance, Receipt, Standing,
 };
 use jojobot_domain::session::testing::contract as sessions;
 use jojobot_domain::session::{NewEntry, NewSession, SessionError, SessionState, Sessions, Sid};
