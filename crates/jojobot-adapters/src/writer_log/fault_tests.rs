@@ -1009,3 +1009,166 @@ async fn a_write_whose_commit_was_lost_over_the_real_store_spends_its_id_once() 
     writer.drain().await;
     server.stop().await;
 }
+
+/// Judge PORT: declaration_recovery_precedes_redeclaring_the_old_type. A declaration whose
+/// commit was lost lands in the log; the old declaration of the same type, sent next, is
+/// decided after the seam has read the log again, so the held State, the log and the control
+/// type agree. Sabotage: leave the seam behind after a lost answer (skip the catch-up in the
+/// Indeterminate arm of the seam's submit): the old declaration is then judged against the
+/// State from before the lost one.
+#[tokio::test]
+async fn declaration_recovery_precedes_redeclaring_the_old_type() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::ObjectId;
+    use jojobot_domain::log::claims::Writes;
+    use jojobot_domain::memory::MemoryError;
+    use jojobot_domain::memory::types::{DeclaredType, Field, Origin, ValueType};
+
+    let declaration = |name: &str, key: &str| DeclaredType {
+        name: name.into(),
+        fields: vec![Field::new(key, ValueType::Text)],
+        origin: Origin::Declared,
+        must: None,
+    };
+    let scratch = Scratch::new("declaration-recovery");
+    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
+    crate::testing::declare_shipped_kinds_in_the_log(&store).await;
+
+    let plan = Arc::new(Plan::default());
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let upstream = store.connect_options().get_port();
+    let proxy = tokio::spawn({
+        let plan = plan.clone();
+        async move {
+            while let Ok((client, _)) = listener.accept().await {
+                tokio::spawn(serve(client, upstream, plan.clone()));
+            }
+        }
+    });
+    let pool = crate::writer::sql::Pool::from(
+        MySqlPoolOptions::new().connect_lazy_with((*store.connect_options()).clone().port(port)),
+    );
+    let writer = Writer::default();
+    let seam = {
+        let (opener, pool) = (writer.clone(), pool.clone());
+        writer
+            .run(async move { opener.ensure_seam(&pool).await })
+            .await
+            .expect("the ledger opens")
+    };
+    let writes = Writes::over_log(writer.write_port(), Clock::Real).serialised_by(writer.serial());
+    let control = declaration("beta", "hat");
+    writes
+        .declare_type(control.clone(), None)
+        .await
+        .expect("the control is declared");
+    writes
+        .declare_type(declaration("alpha", "mood"), None)
+        .await
+        .expect("the old type is declared");
+    let batches = |writer: &Writer| {
+        let log = writer.shared_log(&store);
+        async move {
+            log.read_from(jojobot_domain::log::Position(0), 100)
+                .await
+                .expect("the log reads")
+                .len()
+        }
+    };
+    let before = batches(&writer).await;
+
+    *plan.fault.lock().unwrap() = Some(Fault::DelayedCommit);
+    let lost = tokio::spawn({
+        let writes = writes.clone();
+        let changed = declaration("alpha", "donuts");
+        async move { writes.declare_type(changed, None).await }
+    });
+    let held = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        loop {
+            let commands = plan.delayed.lock().unwrap().clone();
+            if let Some(commands) = commands {
+                return commands;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the declaration's COMMIT reached the proxy");
+    let (done, finished) = oneshot::channel();
+    if held.send(Delayed::Commit(done)).is_ok() {
+        let _ = finished.await;
+    }
+    let lost = tokio::time::timeout(std::time::Duration::from_secs(60), lost)
+        .await
+        .expect("the call ends")
+        .expect("the task ends");
+    assert!(
+        matches!(lost, Ok(_) | Err(MemoryError::Indeterminate)),
+        "{lost:?}"
+    );
+    assert_eq!(
+        batches(&writer).await,
+        before + 1,
+        "the unknown commit landed in the log"
+    );
+
+    // The old type, sent next, is a change from what the log now holds.
+    writes
+        .declare_type(declaration("alpha", "mood"), None)
+        .await
+        .expect("the old type is declared again");
+    assert_eq!(
+        batches(&writer).await,
+        before + 2,
+        "the old declaration is a change from the one that landed, so it is written"
+    );
+    let held = seam.read_claims(Clone::clone);
+    // An independent replay of the durable batches, as `claims_log::replayed_from` makes it.
+    let replay = {
+        let log = writer.shared_log(&store);
+        let mut state = jojobot_domain::log::claims::State::default();
+        let mut head = jojobot_domain::log::Position(0);
+        loop {
+            let batches = log.read_from(head, 100).await.expect("the log reads");
+            if batches.is_empty() {
+                break state;
+            }
+            for batch in batches {
+                for (index, member) in batch.members().iter().enumerate() {
+                    if let Some(event) = crate::claims_log::codec::decode_own(member)
+                        .expect("a stored claims member reads")
+                    {
+                        let at =
+                            jojobot_domain::log::Position(batch.range().first.0 + index as u64);
+                        let _ = state.apply_at(&event, at);
+                    }
+                }
+                head = batch.range().last;
+            }
+        }
+    };
+    for name in ["alpha", "beta"] {
+        let key = ObjectId(name.into());
+        assert_eq!(held.declared(&key), replay.declared(&key), "held {name}");
+    }
+    assert_eq!(held.declared(&ObjectId("beta".into())), Some(&control));
+    assert_eq!(
+        held.declared(&ObjectId("alpha".into()))
+            .map(|declared| declared
+                .fields
+                .iter()
+                .map(|f| f.key.as_str())
+                .collect::<Vec<_>>()),
+        Some(vec!["mood"]),
+        "the old type stands after the redeclaration"
+    );
+    drop(writes);
+    proxy.abort();
+    writer.drain().await;
+    server.stop().await;
+}
