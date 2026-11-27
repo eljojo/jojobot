@@ -12,6 +12,9 @@ use jojobot_domain::memory::mention::{self, KindsUnloaded};
 use jojobot_domain::memory::types::Origin;
 use jojobot_domain::memory::{Boot, Entity, EntityId, EntityKind, validate_subject_in};
 
+#[path = "support/claims_log.rs"]
+mod claims_log;
+
 /// A minimal entity a mention can resolve against.
 fn thing(handle: &str, badge: Option<&str>) -> Entity {
     Entity {
@@ -250,5 +253,40 @@ fn an_unloaded_set_refuses_a_reason_that_names_a_mention_rather_than_keeping_its
             Err(MemoryError::KindsNeverLoaded { attempted: None })
         ),
         "an unloaded set refuses the reason: {refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather_than_writing_it_silently() {
+    use jojobot_domain::memory::{FactStatus, MemoryError, NewEntity, NewFact};
+    let world = claims_log::World::new().await;
+    let subject = EntityId("person:homer".into());
+    let other = EntityId("person:milhouse".into());
+    for id in [&subject, &other] {
+        world.writes.add_entity(NewEntity::new(id.clone(), id.slug(), "test"))
+            .await.expect("add_entity ok").written().expect("not blocked");
+    }
+    let first = world.writes.capture(NewFact::about(subject.clone(), "a claim to retract while loaded", jiff::civil::date(2026, 1, 1)))
+        .await.expect("capture ok").written().expect("not blocked").address();
+    let second = world.writes.capture(NewFact::about(subject.clone(), "a claim to retract while unloaded", jiff::civil::date(2026, 1, 1)))
+        .await.expect("capture ok").written().expect("not blocked").address();
+    let retracted = world.writes.retract(&first, Some("ask @person:milhouse about it"), jiff::civil::date(2026, 1, 2), &EntityId("bot:sigma".into()), None)
+        .await.expect("retracts while loaded — the control");
+    assert_eq!(
+        retracted.retracted.status,
+        jojobot_domain::memory::FactStatus::Archived,
+        "a loaded process retracts the claim",
+    );
+    assert_eq!(world.reads.recall(&subject).await.unwrap().into_iter().find(|fact| fact.id == first.local).unwrap().status, FactStatus::Archived);
+    let empty = world.reads.at(|state| jojobot_domain::log::claims::import::reconcile_kinds(state, &[], &[])).unwrap();
+    world.append(empty).await;
+    let refused = world.writes.retract(&second, Some("ask @person:milhouse about it"), jiff::civil::date(2026, 1, 2), &EntityId("bot:sigma".into()), None).await;
+    assert!(
+        matches!(
+            refused,
+            Err(MemoryError::KindsNeverLoaded { .. })
+        ),
+        "an unloaded process refuses the write rather than storing the mention as plain words: \
+         {refused:?}",
     );
 }
