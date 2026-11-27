@@ -1157,6 +1157,28 @@ mod restated_contract_tests {
         .await;
     }
 
+    #[tokio::test]
+    async fn a_claimed_edit_refused_at_the_spend_leaves_the_heartbeat_home_as_it_was_over_the_log()
+    {
+        let world = a_world().await;
+        contract::a_claimed_edit_refused_at_the_spend_leaves_the_heartbeat_home_as_it_was(
+            &LogMemory::of(&world),
+            &Heartbeats(&world),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_claimed_retraction_refused_at_the_spend_leaves_the_heartbeat_home_as_it_was_over_the_log()
+     {
+        let world = a_world().await;
+        contract::a_claimed_retraction_refused_at_the_spend_leaves_the_heartbeat_home_as_it_was(
+            &LogMemory::of(&world),
+            &Heartbeats(&world),
+        )
+        .await;
+    }
+
     /// **A handle stored as plain text under a key nobody declared, from before ids were
     /// kept, is served as written and follows no rename over the log**: text that wears no
     /// mark was never decided to be a link, and a read does not decide it.

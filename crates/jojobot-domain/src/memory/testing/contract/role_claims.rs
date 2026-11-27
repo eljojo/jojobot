@@ -1753,6 +1753,185 @@ pub async fn a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was<
     );
 }
 
+/// `act` under the request id every call of the spend cases shares, so the second call
+/// finds the id spent. The act runs as the engine, as the writes of a role do.
+async fn under_a_spent_id<T>(bot: &EntityId, act: impl std::future::Future<Output = T>) -> T {
+    use crate::request::{Request, RequestId, Scope, armed, digest_of, within};
+    let scope = Scope::new(Request {
+        bot: bot.clone(),
+        id: RequestId::parse("lease-composite-1").unwrap(),
+        verb: "update_entity".into(),
+        digest: digest_of("{}"),
+    });
+    within(scope, armed(engine_job(act))).await
+}
+
+/// A role held by `delta` whose lease has been renewed, so its heartbeat home holds a
+/// moment: the seat and the moment of the renewal.
+async fn a_renewed_seat<M: Memory, H: LeaseHeartbeat>(
+    store: &M,
+    home: &H,
+    bot: &str,
+    role: &str,
+) -> (Seat, Fact, jiff::Timestamp) {
+    let seat = a_seat(store, bot, role).await;
+    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let claimed = capture(
+        store,
+        computed(NewFact {
+            fields: role_fields("delta", t0),
+            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+        }),
+    )
+    .await;
+    let renewed_at = t0 + jiff::SignedDuration::from_mins(5);
+    store
+        .update_fact(
+            &claimed.address(),
+            computed_patch(FactPatch {
+                fields: role_fields("delta", renewed_at),
+                role_move: Some(crate::session::RoleMove {
+                    kind: crate::session::RoleMoveKind::Renew,
+                    role: seat.name.clone(),
+                    claimant: "delta".to_string(),
+                }),
+                ..FactPatch::default()
+            }),
+            &seat.bot,
+        )
+        .await
+        .expect("the renewal lands");
+    assert_eq!(
+        home.heartbeat_of(&seat.role).await,
+        Some(renewed_at.to_string())
+    );
+    (seat, claimed, renewed_at)
+}
+
+/// The takeover of a lapsed lease by `echo`, as a claim on the role.
+fn a_takeover(seat: &Seat, after: jiff::Timestamp) -> NewFact {
+    computed(NewFact {
+        fields: role_fields(
+            "echo",
+            after + crate::session::LEASE_FRESHNESS + jiff::SignedDuration::from_mins(1),
+        ),
+        ..NewFact::about(seat.role.clone(), "echo takes the role", date(2026, 7, 1))
+    })
+}
+
+/// **An edit and a claim whose request id was already spent leave the heartbeat home as
+/// it was.** The claim is a takeover of a lapsed lease: it would empty the home, and the
+/// spend that goes with it is refused, so the act is not written.
+pub async fn a_claimed_edit_refused_at_the_spend_leaves_the_heartbeat_home_as_it_was<
+    M: Memory,
+    H: LeaseHeartbeat,
+>(
+    store: &M,
+    home: &H,
+) {
+    let (seat, _, renewed_at) = a_renewed_seat(
+        store,
+        home,
+        "bot:contract-role-lease-spent-edit",
+        "role:contract-lease-spent-edit",
+    )
+    .await;
+    let patch = |name: &str| EntityPatch {
+        name: Some(name.into()),
+        ..Default::default()
+    };
+    let note = NewFact::about(
+        seat.role.clone(),
+        "a note beside the edit",
+        date(2026, 7, 1),
+    );
+    under_a_spent_id(
+        &seat.bot,
+        store.update_entity_with_claim(&seat.role, patch("First"), note),
+    )
+    .await
+    .expect("the first act lands")
+    .written()
+    .expect("not blocked");
+    let folded = folded_fields_of(store, &seat.role).await;
+    let refused = under_a_spent_id(
+        &seat.bot,
+        store.update_entity_with_claim(&seat.role, patch("Second"), a_takeover(&seat, renewed_at)),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(refused, MemoryError::Conflict), "{refused:?}");
+    assert_eq!(folded_fields_of(store, &seat.role).await, folded);
+    assert_eq!(
+        home.heartbeat_of(&seat.role).await,
+        Some(renewed_at.to_string()),
+        "a refused act leaves the home as it was"
+    );
+}
+
+/// **A retraction and a claim whose request id was already spent leave the heartbeat home
+/// as it was**, as the edit does.
+pub async fn a_claimed_retraction_refused_at_the_spend_leaves_the_heartbeat_home_as_it_was<
+    M: Memory,
+    H: LeaseHeartbeat,
+>(
+    store: &M,
+    home: &H,
+) {
+    let (seat, _, renewed_at) = a_renewed_seat(
+        store,
+        home,
+        "bot:contract-role-lease-spent-retraction",
+        "role:contract-lease-spent-retraction",
+    )
+    .await;
+    let note = capture(
+        store,
+        NewFact::about(seat.role.clone(), "a note to retract", date(2026, 7, 1)),
+    )
+    .await;
+    under_a_spent_id(
+        &seat.bot,
+        store.update_entity_with_claim(
+            &seat.role,
+            EntityPatch {
+                name: Some("Spent".into()),
+                ..Default::default()
+            },
+            NewFact::about(
+                seat.role.clone(),
+                "a note that spends the id",
+                date(2026, 7, 1),
+            ),
+        ),
+    )
+    .await
+    .expect("the first act lands")
+    .written()
+    .expect("not blocked");
+    let folded = folded_fields_of(store, &seat.role).await;
+    let refused = under_a_spent_id(
+        &seat.bot,
+        store.retract_with_claim(
+            &note.address(),
+            Some("taken back"),
+            date(2026, 7, 2),
+            &seat.bot,
+            None,
+            a_takeover(&seat, renewed_at),
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(refused, MemoryError::Conflict), "{refused:?}");
+    assert_eq!(folded_fields_of(store, &seat.role).await, folded);
+    assert_eq!(
+        home.heartbeat_of(&seat.role).await,
+        Some(renewed_at.to_string()),
+        "a refused act leaves the home as it was"
+    );
+}
+
 /// A role claimed at `at` by `delta`, and the address of its claim.
 async fn claimed_at<M: Memory>(store: &M, seat: &Seat, at: jiff::Timestamp) -> Fact {
     capture(
