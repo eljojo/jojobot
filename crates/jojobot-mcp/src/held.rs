@@ -1823,6 +1823,87 @@ mod tests {
         assert_eq!(body_in(&recovered)["objects"][0]["progress"][0]["of"], 1);
     }
 
+    /// **A list whose blocks cannot be read again after the version is sampled is
+    /// left unheld**: the next read ships it whole, where a body held at the sampled
+    /// version would be collapsed. The work's own leg, a progress check that fails,
+    /// is `a_bundle_progress_check_failure_leaves_the_rows_unheld`: a store whose
+    /// work cannot be read here would change the version the pass samples, and so
+    /// would not reach the guard.
+    #[tokio::test]
+    async fn a_body_whose_blocks_cannot_be_read_again_is_not_held() {
+        use rmcp::handler::server::wrapper::Parameters;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let subject = "list:errands";
+        let down = Arc::new(AtomicBool::new(false));
+        let jojobot = handler();
+        let fails = down.clone();
+        let reads = jojobot.reads.clone().with_subject_fault(move |_, asked| {
+            match fails.load(Ordering::SeqCst) {
+                true if asked == "work:beta" => Err(jojobot_domain::memory::MemoryError::Store(
+                    "a read fails".into(),
+                )),
+                _ => Ok(()),
+            }
+        });
+        let jojobot = jojobot.with_reads(reads);
+        let reader = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
+        ensure(&jojobot, "work:alpha").await;
+        ensure(&jojobot, "work:beta").await;
+        jojobot
+            .writes
+            .add_entity(NewEntity {
+                parent: Some(EntityId::person("work:alpha")),
+                ..NewEntity::new(EntityId::person("list:errands"), "Errands", "fixture")
+            })
+            .await
+            .expect("the list is created")
+            .written()
+            .expect("nothing blocks it");
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                shape: Some("about".into()),
+                object: Some("work:beta".into()),
+                ..capture_args("list:errands", "finish beta")
+            },
+        )
+        .await;
+        let read = || RecallArgs {
+            sid: Some(reader.clone()),
+            subject: Some(subject.into()),
+            ..Default::default()
+        };
+
+        let mut first: CallToolResponse = jojobot
+            .recall(Parameters(read()))
+            .await
+            .expect("the first recall answers")
+            .into();
+        assert!(
+            body_in(&first)["objects"][0]["progress"].is_object()
+                || body_in(&first)["objects"][0]["progress"].is_array(),
+            "{subject}: the read carries progress: {first:?}"
+        );
+        // The work stops answering between the render and the held pass.
+        down.store(true, Ordering::SeqCst);
+        mark_call(&mut first, "recall", false);
+        jojobot.add_held_changed(&mut first, Some(&reader)).await;
+        down.store(false, Ordering::SeqCst);
+
+        let mut second: CallToolResponse = jojobot
+            .recall(Parameters(read()))
+            .await
+            .expect("the second recall answers")
+            .into();
+        mark_call(&mut second, "recall", false);
+        jojobot.add_held_changed(&mut second, Some(&reader)).await;
+        assert!(
+            !body_in(&second)["objects"][0]["progress"].is_null(),
+            "{subject}: the second read ships the progress whole: {second:?}"
+        );
+    }
+
     /// **A list that a read rendered before another session's write is not held at
     /// the version that write made.** The list's own progress and the state of the
     /// work an entry links both moved; the second read has to carry them.
