@@ -87,3 +87,48 @@ async fn each_verb_family_asks_the_stores_own_kinds() {
         Err(MemoryError::UnknownEntity { .. })
     ));
 }
+
+/// Judge PORT: two_fakes_each_see_only_the_kinds_they_declare, over two log worlds.
+/// **Each store answers for the kinds its own State declares.** Two worlds in one process hold
+/// different kinds. A claim naming the kind of its own world gets past the kind check to the next
+/// refusal, a claim naming the other world's kind is refused for the kind, and the refusal names
+/// only the kinds of the world that refuses. A set shared by the process would accept both or
+/// neither.
+/// Sabotage: skip the kind check of a capture.
+#[tokio::test]
+async fn two_logs_each_see_only_the_kinds_they_declare() {
+    let sloths = LogHarness::boot(&Default::default(), &[]).await;
+    sloths.declare_only_these_kinds(&["sloth"]).await;
+    let walruses = LogHarness::boot(&Default::default(), &[]).await;
+    walruses.declare_only_these_kinds(&["walrus"]).await;
+
+    for (world, own, other) in [
+        (&sloths, "sloth:slow", "walrus:tusky"),
+        (&walruses, "walrus:tusky", "sloth:slow"),
+    ] {
+        let own_answer = world.writes.capture(claim(own)).await;
+        assert!(
+            matches!(
+                own_answer,
+                Ok(jojobot_domain::memory::Guarded::Blocked { .. })
+            ),
+            "a kind the world declares gets past the kind check to the next refusal: {own_answer:?}"
+        );
+        let Err(MemoryError::InvalidSubject(said)) = world.writes.capture(claim(other)).await
+        else {
+            panic!("a world refuses a kind only the other world declares: {other}");
+        };
+        let (own_kind, other_kind) = (
+            own.split(':').next().expect("a kind"),
+            other.split(':').next().expect("a kind"),
+        );
+        assert!(
+            said.contains("no kind is named") && said.contains(&format!("'{other_kind}'")),
+            "the refusal is the kind's: {said}"
+        );
+        assert!(
+            said.ends_with(&format!("The kinds here are: {own_kind}")),
+            "the refusal names the world's own kinds and no other: {said}"
+        );
+    }
+}
