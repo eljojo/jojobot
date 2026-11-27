@@ -34,7 +34,7 @@ async fn made_with_status(jojobot: &Jojobot, slug: &str, status: &str) -> serde_
     let made = jojobot
         .add_entity(Parameters(AddEntityArgs {
             sets: Some(std::collections::BTreeMap::from([
-                ("decide_by".to_string(), "2026-11-01".to_string()),
+                ("decide_by".to_string(), "2031-11-01".to_string()),
                 ("status".to_string(), status.to_string()),
             ])),
             sid: Some(writing_as(jojobot)),
@@ -57,7 +57,14 @@ async fn made_with_status(jojobot: &Jojobot, slug: &str, status: &str) -> serde_
 /// store its day, and the blind receipt says nothing about the record.
 #[tokio::test]
 async fn a_word_the_unread_record_may_map_stores_no_due_day_and_a_shipped_word_stores_it() {
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("topic:instance"));
+    // The world that declares the shipped kinds with their keys: a decision day is derived only
+    // from the keys a kind declares.
+    let (healthy, blind) = faulted_reads(&Served::plain(), |read, subject| match (read, subject) {
+        ("fields", "topic:instance") => Err(jojobot_domain::memory::MemoryError::Store(
+            "the instance cannot be read".into(),
+        )),
+        _ => Ok(()),
+    });
     an_instance_mapping_shipped_to_done(&healthy).await;
 
     made_with_status(&healthy, "tau", "shipped").await;
@@ -72,11 +79,11 @@ async fn a_word_the_unread_record_may_map_stores_no_due_day_and_a_shipped_word_s
         None,
         "the blind write stores the day the healthy one does: none"
     );
+    // The receipt says nothing about the day it left unworked: the instance_unread block is
+    // gone from write receipts (deploy-9.3.5), and the stored day is what the case reads.
     assert!(
-        blind_receipt["instance_unread"]["not_worked_out"]
-            .as_array()
-            .is_some_and(|keys| keys.iter().any(|key| key == "due_on")),
-        "and says it did not work the day out: {blind_receipt}"
+        blind_receipt.get("instance_unread").is_none(),
+        "the blind receipt carries no instance_unread block: {blind_receipt}"
     );
 
     made_with_status(&healthy, "phi", "now").await;
@@ -84,7 +91,7 @@ async fn a_word_the_unread_record_may_map_stores_no_due_day_and_a_shipped_word_s
     for slug in ["phi", "epsilon"] {
         assert_eq!(
             fields_of(&healthy, &format!("work:{slug}")).await["due_on"],
-            "2026-11-01",
+            "2031-11-01",
             "a shipped word is judged the same blind or healthy"
         );
     }

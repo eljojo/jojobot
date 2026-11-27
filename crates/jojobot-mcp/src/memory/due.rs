@@ -315,9 +315,19 @@ impl Jojobot {
                 &instance,
                 today,
             ),
-            // **A write is never refused for a record it could not read**: no day is
-            // stored or taken off.
-            Err(_) => attention::DueMove::Unchanged,
+            // **A write is never refused for a record it could not read.** A thing the unread
+            // words cannot change (a shipped status word, or no status) is judged as the
+            // readable path judges it; one at a word the instance may have mapped stores no
+            // day and takes none off.
+            Err(_) => attention::moved_due_moment_under_unread_mapping(
+                &kind,
+                &carriers,
+                existing_due_on,
+                &held,
+                &projected,
+                today,
+            )
+            .unwrap_or(attention::DueMove::Unchanged),
         };
         (moved, attention::due_is_derived(&carriers, &projected))
     }
