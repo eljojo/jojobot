@@ -25,6 +25,7 @@ pub struct Landed {
     pub verb: &'static str,
     /// The things the batch touched, each under the handle it wears now; a handle a
     /// rename or a merge retired is named too, so a reader of the old name is told.
+    /// The retired handle comes before its replacement or survivor.
     pub touched: Vec<EntityId>,
     /// Whether a handle moved: a rename, or a merge folding one thing into another.
     pub names_changed: bool,
@@ -73,7 +74,21 @@ pub fn touched_by(state: &State, events: &[Event<ClaimEvent>]) -> (Vec<EntityId>
             touched.push(id);
         }
     };
-    for event in events {
+    // Staged claims can name the survivor before the merge event, and an object
+    // revision can name the new handle before its retirement. Publish the move first.
+    let moves_handle = |event: &Event<ClaimEvent>| {
+        matches!(
+            &event.payload,
+            ClaimEvent::AddressRetired { .. }
+                | ClaimEvent::ObjectsMerged { .. }
+                | ClaimEvent::ObjectRedirected { .. }
+        )
+    };
+    for event in events
+        .iter()
+        .filter(|event| moves_handle(event))
+        .chain(events.iter().filter(|event| !moves_handle(event)))
+    {
         match &event.payload {
             ClaimEvent::ObjectCreated { object, .. }
             | ClaimEvent::ObjectRevised { object, .. }
