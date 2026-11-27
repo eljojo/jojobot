@@ -2686,8 +2686,13 @@ async fn old_handle_text_under_an_undeclared_key_is_served_as_written_and_the_ne
         .execute(&pool)
         .await
         .expect("the link row of the old text is dropped");
-    let memory = jojobot_adapters::testing::legacy::writer_over(&pool).await;
-    let reads = reads_over(&memory, &pool).await;
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::over_begun_log(
+        &pool,
+        Arc::new(DoltMemory::open(pool.clone()).journaled()),
+    )
+    .await;
+    let reads = memory.reads.clone();
 
     // Served as written, and it links nothing.
     let fields = reads.fields(&holder).await.expect("fields reads");
@@ -2699,6 +2704,7 @@ async fn old_handle_text_under_an_undeclared_key_is_served_as_written_and_the_ne
 
     // The next write that changes that key stores the id.
     memory
+        .writes
         .update_fact(
             &held.address(),
             jojobot_domain::memory::testing::contract::state_patch(FactPatch {
