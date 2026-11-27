@@ -722,6 +722,26 @@ where
 /// could not make.
 #[tokio::test]
 async fn a_receipt_over_a_state_that_cannot_place_the_keys_does_not_claim_they_reached() {
+    let (healthy, _) = healthy_and_down(Down::Nothing);
+    ensure(&healthy, "person:homer").await;
+    let healthy_told = capture_ok(&healthy, CaptureArgs {
+        fields: Some([("mood".to_string(), "glad".to_string())].into()),
+        sets: Some([("favourite".to_string(), "donuts".to_string())].into()),
+        ..capture_args("person:homer", "homer likes donuts")
+    }).await;
+    assert!(healthy_told.get("reads_left").is_none(), "{healthy_told}");
+    assert_eq!(
+        healthy_told["reached_the_thing"],
+        serde_json::json!(["favourite"]),
+        "the setting reached the thing, and the receipt lists it: {healthy_told}"
+    );
+    assert!(
+        healthy_told["postcondition"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("favourite"),
+        "the setting reached the thing: {healthy_told}"
+    );
     let told = receipt_naming(reads_left::REACH_NOTE, |healthy, blind| async move {
         ensure(&healthy, "person:homer").await;
         let write = CaptureArgs {
