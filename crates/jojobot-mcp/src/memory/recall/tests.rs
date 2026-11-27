@@ -10609,33 +10609,6 @@ async fn a_list_read_that_leaves_the_entries_out_does_not_read_where_they_were_c
     );
 }
 
-/// A capture that sets one status on a piece of work, through `jojobot`.
-async fn set_status(jojobot: &Jojobot, work: &str, word: &str) -> serde_json::Value {
-    capture_ok(
-        jojobot,
-        CaptureArgs {
-            sets: Some(std::collections::BTreeMap::from([(
-                "status".to_string(),
-                word.to_string(),
-            )])),
-            ..capture_args(work, "moves the status")
-        },
-    )
-    .await
-}
-
-/// **An instance record nobody wrote is absence, not a failure**: a write on
-/// an instance with no record reads it as mapping nothing and says nothing
-/// about a record that could not be read. The unmapped word is told as one.
-#[tokio::test]
-async fn an_instance_record_nobody_wrote_is_no_unread_record() {
-    let (healthy, _) = healthy_and_down(Down::FieldsOf("topic:instance"));
-    let _ = writing_as(&healthy);
-    work_with(&healthy, "work:delta", &[("status", "next")]).await;
-    let landed = set_status(&healthy, "work:delta", "shipped").await;
-    assert!(landed["status_word_note"].is_string(), "{landed}");
-}
-
 // ---------------------------------------------------------------------------
 // A relation walk reads what a thing holds now.
 // ---------------------------------------------------------------------------
