@@ -397,11 +397,11 @@ mod tests {
         for seed in SEEDS {
             let live_world = LogHarness::boot(&Provisions::default(), &[]).await;
             let live = LogMemory::of(&live_world);
-            let trace = run_sequence(seed, STEPS, &live, &|_| {}).await;
+            let trace = run_sequence(seed, STEPS, &live.writes, &|_| {}).await;
             let replayed_world =
                 LogHarness::boot_over(live_world.log().clone(), &Provisions::default(), &[]).await;
             let replayed = LogMemory::of(&replayed_world);
-            if let Some(report) = disagreement(&live, &replayed).await {
+            if let Some(report) = disagreement(&live.reads, &replayed.reads).await {
                 failures.push(format!("seed {seed}: {report}"));
             }
             traces.push(trace);
@@ -426,12 +426,11 @@ mod tests {
         let mut worlds = Vec::new();
         for seed in [1, 2] {
             let world = LogHarness::boot(&Provisions::default(), &[]).await;
-            run_sequence(seed, STEPS, &LogMemory::of(&world), &|_| {}).await;
+            run_sequence(seed, STEPS, &world.writes, &|_| {}).await;
             worlds.push(world);
         }
-        let (a, b) = (LogMemory::of(&worlds[0]), LogMemory::of(&worlds[1]));
         assert!(
-            disagreement(&a, &b).await.is_some(),
+            disagreement(&worlds[0].reads, &worlds[1].reads).await.is_some(),
             "two worlds of different sequences read the same"
         );
     }

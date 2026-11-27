@@ -3,9 +3,8 @@
 //! A seeded generator draws a sequence of writes over the memory verbs (an
 //! entity added, a claim captured or edited or taken back, two things merged, a
 //! thing renamed or archived or restored, a type declared) from the roster, and
-//! applies each through the running fold. When the sequence ends, what the fold
-//! serves is compared, read by read and in the order it is served, with what a
-//! fold filled anew from the store serves and with what the store serves itself.
+//! applies each through Writes. When the sequence ends, live Reads are compared,
+//! read by read and in serving order, with Reads over a fresh replay of the log.
 //! A disagreement names the seed, the step that led to it, the read and the
 //! thing, and the seed alone replays it.
 //!
@@ -14,13 +13,13 @@
 //! declaration, a record edited twice.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 use jiff::civil::date;
+use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::memory::testing::contract::{state, state_patch};
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
-    EntityId, FactAddress, FactPatch, Guarded, Memory, NewEntity, NewFact, Override, Provenance,
+    EntityId, FactAddress, FactPatch, Guarded, NewEntity, NewFact, Override, Provenance,
 };
 
 /// A small seeded generator (splitmix64): the same seed draws the same run on any
@@ -115,7 +114,7 @@ fn id(handle: &str) -> EntityId {
 pub async fn run_sequence(
     seed: u64,
     steps: usize,
-    w: &dyn Memory,
+    w: &Writes,
     after_each: &dyn Fn(usize),
 ) -> Trace {
     let mut rng = Rng::new(seed);
@@ -148,7 +147,7 @@ pub async fn run_sequence(
     trace
 }
 
-async fn add(rng: &mut Rng, model: &mut Model, w: &dyn Memory) -> String {
+async fn add(rng: &mut Rng, model: &mut Model, w: &Writes) -> String {
     let free: Vec<&&str> = POOL
         .iter()
         .filter(|h| !model.live.iter().any(|l| l == **h) && !model.spent.contains(**h))
@@ -215,7 +214,7 @@ fn some_fields(rng: &mut Rng, model: &Model) -> Vec<(String, String)> {
     chosen
 }
 
-async fn capture(rng: &mut Rng, model: &mut Model, w: &dyn Memory, seed: u64, n: usize) -> String {
+async fn capture(rng: &mut Rng, model: &mut Model, w: &Writes, seed: u64, n: usize) -> String {
     let Some(subject) = rng.pick(&model.live).cloned() else {
         return "capture: nothing to write on".into();
     };
@@ -239,7 +238,7 @@ async fn capture(rng: &mut Rng, model: &mut Model, w: &dyn Memory, seed: u64, n:
     }
 }
 
-async fn edit(rng: &mut Rng, model: &Model, w: &dyn Memory, caller: &EntityId) -> String {
+async fn edit(rng: &mut Rng, model: &Model, w: &Writes, caller: &EntityId) -> String {
     let Some(address) = rng.pick(&model.facts).cloned() else {
         return "edit: no claim yet".into();
     };
@@ -262,7 +261,7 @@ async fn edit(rng: &mut Rng, model: &Model, w: &dyn Memory, caller: &EntityId) -
     }
 }
 
-async fn retract(rng: &mut Rng, model: &mut Model, w: &dyn Memory, caller: &EntityId) -> String {
+async fn retract(rng: &mut Rng, model: &mut Model, w: &Writes, caller: &EntityId) -> String {
     if model.facts.is_empty() {
         return "retract: no claim yet".into();
     }
@@ -278,7 +277,7 @@ async fn retract(rng: &mut Rng, model: &mut Model, w: &dyn Memory, caller: &Enti
     }
 }
 
-async fn merge(rng: &mut Rng, model: &mut Model, w: &dyn Memory, caller: &EntityId) -> String {
+async fn merge(rng: &mut Rng, model: &mut Model, w: &Writes, caller: &EntityId) -> String {
     let Some(folded) = rng.pick(&model.live).cloned() else {
         return "merge: nothing to merge".into();
     };
@@ -312,7 +311,7 @@ async fn merge(rng: &mut Rng, model: &mut Model, w: &dyn Memory, caller: &Entity
     }
 }
 
-async fn rename(rng: &mut Rng, model: &mut Model, w: &dyn Memory) -> String {
+async fn rename(rng: &mut Rng, model: &mut Model, w: &Writes) -> String {
     let Some(from) = rng.pick(&model.live).cloned() else {
         return "rename: nothing to rename".into();
     };
@@ -349,7 +348,7 @@ async fn rename(rng: &mut Rng, model: &mut Model, w: &dyn Memory) -> String {
     }
 }
 
-async fn archive(rng: &mut Rng, model: &mut Model, w: &dyn Memory) -> String {
+async fn archive(rng: &mut Rng, model: &mut Model, w: &Writes) -> String {
     if let Some(back) = model.archived.pop() {
         let said = format!("restore {back}");
         return match w
@@ -376,7 +375,7 @@ async fn archive(rng: &mut Rng, model: &mut Model, w: &dyn Memory) -> String {
     }
 }
 
-async fn declare(model: &mut Model, w: &dyn Memory) -> String {
+async fn declare(model: &mut Model, w: &Writes) -> String {
     if std::mem::replace(&mut model.declared, true) {
         return "declare: already".into();
     }
@@ -397,7 +396,7 @@ async fn declare(model: &mut Model, w: &dyn Memory) -> String {
 
 /// **The first read two memories answer differently**, with the thing and the
 /// reads' answers; `None` when they agree on every read, in order.
-pub async fn disagreement(left: &dyn Memory, right: &dyn Memory) -> Option<String> {
+pub async fn disagreement(left: &Reads, right: &Reads) -> Option<String> {
     macro_rules! same {
         ($what:expr, $subject:expr, $a:expr, $b:expr) => {{
             let (a, b) = (format!("{:?}", $a), format!("{:?}", $b));
@@ -474,159 +473,6 @@ pub async fn disagreement(left: &dyn Memory, right: &dyn Memory) -> Option<Strin
         );
     }
     None
-}
-
-/// **One seed over one store, run through a fold**: the sequence is applied
-/// through the fold and its trace kept. A control reads what landed; the
-/// agreement check compares what the fold then serves.
-pub async fn run_through_fold(
-    seed: u64,
-    steps: usize,
-    store: Arc<dyn Memory>,
-) -> (crate::fold::Folded, Trace) {
-    let folded = crate::fold::Folded::new(store);
-    folded.rebuild().await.expect("the fold loads");
-    let trace = run_sequence(seed, steps, &folded, &|_| {}).await;
-    (folded, trace)
-}
-
-/// **One seed over one store**: run the sequence through a fold, then compare
-/// the fold with a fold filled anew and with the store. `Ok` carries the trace so
-/// a caller can hold the run to what landed; `Err` carries the seed, the steps and
-/// the first read that differs, so the seed replays it.
-pub async fn check_seed(seed: u64, steps: usize, store: Arc<dyn Memory>) -> Result<Trace, String> {
-    let (folded, trace) = run_through_fold(seed, steps, store.clone()).await;
-    let fresh = crate::fold::Folded::new(store.clone());
-    fresh.rebuild().await.expect("the fold loads again");
-    for (against, other) in [
-        ("a fold filled anew", &fresh as &dyn Memory),
-        ("the store", &*store),
-    ] {
-        if let Some(differs) = disagreement(&folded, other).await {
-            return Err(format!(
-                "seed {seed}: the running fold differs from {against}\n{differs}\nsteps:\n  {}",
-                trace.steps.join("\n  ")
-            ));
-        }
-    }
-    Ok(trace)
-}
-
-/// **Every read of a memory, in the order [`disagreement`] asks them, as text**:
-/// what was read, of which thing, and the answer. A memory that cannot be held open
-/// beside another (the log has one writer) is read out first and compared after.
-async fn transcript(memory: &dyn Memory) -> Vec<(&'static str, String, String)> {
-    let mut reads = vec![
-        (
-            "list_entities",
-            "everything".to_string(),
-            format!("{:?}", memory.list_entities(None).await),
-        ),
-        (
-            "former_handles",
-            "everything".to_string(),
-            format!("{:?}", memory.former_handles().await),
-        ),
-        (
-            "merge_events",
-            "everything".to_string(),
-            format!("{:?}", memory.merge_events(None).await),
-        ),
-        (
-            "declared_types",
-            "everything".to_string(),
-            format!("{:?}", memory.declared_types().await),
-        ),
-    ];
-    for entity in memory.list_entities(None).await.unwrap_or_default() {
-        let thing = entity.id.to_string();
-        reads.push((
-            "recall",
-            thing.clone(),
-            format!("{:?}", memory.recall(&entity.id).await),
-        ));
-        reads.push((
-            "fields",
-            thing.clone(),
-            format!("{:?}", memory.fields(&entity.id).await),
-        ));
-        reads.push((
-            "referring_to",
-            thing.clone(),
-            format!("{:?}", memory.referring_to(&entity.id).await),
-        ));
-        reads.push((
-            "children",
-            thing,
-            format!("{:?}", memory.children(&entity.id).await),
-        ));
-    }
-    reads
-}
-
-/// **The first read two transcripts answer differently**, windowed where the
-/// answers part; `None` when they are the same length and agree on every read.
-fn first_difference(
-    left: &[(&'static str, String, String)],
-    right: &[(&'static str, String, String)],
-) -> Option<String> {
-    for (l, r) in left.iter().zip(right) {
-        if l != r {
-            let at =
-                l.2.chars()
-                    .zip(r.2.chars())
-                    .take_while(|(x, y)| x == y)
-                    .count()
-                    .saturating_sub(200);
-            let cut = |s: &str| s.chars().skip(at).take(600).collect::<String>();
-            return Some(format!(
-                "{} of {}:\n  left:  {}\n  right: {}",
-                l.0,
-                l.1,
-                cut(&l.2),
-                cut(&r.2)
-            ));
-        }
-    }
-    (left.len() != right.len()).then(|| {
-        format!(
-            "the running fold answered {} reads and the replayed one {}",
-            left.len(),
-            right.len()
-        )
-    })
-}
-
-/// **One seed over one store, held to a replay of its own event log**: the
-/// sequence is applied through a running fold and every read of it is kept. The
-/// fold is then dropped, which gives the log up, and `replay` builds a fold whose
-/// claims State is rebuilt from the log the writes left, as a boot builds it. The
-/// replayed fold must have served the same reads. The store's claim rows are not
-/// asked: a write no longer keeps them.
-pub async fn check_seed_replayed<Replay, Built>(
-    seed: u64,
-    steps: usize,
-    store: Arc<dyn Memory>,
-    replay: Replay,
-) -> Result<Trace, String>
-where
-    Replay: FnOnce() -> Built,
-    Built: std::future::Future<Output = crate::fold::Folded>,
-{
-    let (folded, trace) = run_through_fold(seed, steps, store).await;
-    folded.writer().drain().await;
-    let running = transcript(&folded).await;
-    drop(folded);
-    let replayed = replay().await;
-    let answered = transcript(&replayed).await;
-    replayed.writer().drain().await;
-    match first_difference(&running, &answered) {
-        Some(differs) => Err(format!(
-            "seed {seed}: the running fold differs from a fold replayed from the log\n{differs}\nsteps:\n  {}",
-            trace.steps.join("\n  ")
-        )),
-        None => Ok(trace),
-    }
 }
 
 /// The verbs a default run has to land at least once.
