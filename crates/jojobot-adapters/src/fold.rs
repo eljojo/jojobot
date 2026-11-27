@@ -1122,6 +1122,9 @@ impl Memory for Folded {
     async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         self.readable()?;
         let stated = self.stated(subject, |state, entity, declared| {
+            if entity.merged_into.is_some() {
+                return Some(Vec::new());
+            }
             let object = state.resolve(&entity.id.0)?;
             Some(state.document_scan(object, declared)?.facts)
         });
