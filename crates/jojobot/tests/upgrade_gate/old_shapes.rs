@@ -31,7 +31,7 @@ pub(super) async fn record(pool: &sqlx::MySqlPool, badge: &str, content: &str) {
     record_id(pool, badge, "f1", content).await;
 }
 
-async fn record_id(pool: &sqlx::MySqlPool, badge: &str, id: &str, content: &str) {
+pub(super) async fn record_id(pool: &sqlx::MySqlPool, badge: &str, id: &str, content: &str) {
     sqlx::query(
         "INSERT INTO fact (entity, id, content, provenance, standing, status, recorded_at,
                            inserted_at)

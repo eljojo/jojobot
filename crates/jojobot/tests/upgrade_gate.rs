@@ -11,6 +11,8 @@ use std::time::Duration;
 mod deaths;
 #[path = "upgrade_gate/import_rows.rs"]
 mod import_rows;
+#[path = "upgrade_gate/kitchen_sink.rs"]
+mod kitchen_sink;
 #[path = "upgrade_gate/old_shapes.rs"]
 mod old_shapes;
 #[path = "upgrade_gate/oracle.rs"]
