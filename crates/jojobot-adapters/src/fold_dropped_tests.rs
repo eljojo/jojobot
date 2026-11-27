@@ -1,5 +1,6 @@
-//! **Every write verb of every fold, dropped after the store committed, leaves
-//! the next read correct (decision log 292, rule 498).**
+//! **Every write verb of the mail, run and teaching folds, dropped after the store committed,
+//! leaves the next read correct (decision log 292, rule 498).** The memory verbs are held over
+//! the log in `testing/log_cancel_twins.rs`.
 //!
 //! The writer owns each accepted write through publication. These cases end
 //! the caller's wait after the store commits, then release the store's answer
@@ -20,12 +21,7 @@ use jiff::civil::date;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::mailbox::{Acting, MailboxName, Mailboxes, MessageId, NewMessage, TakenBy};
-use jojobot_domain::memory::testing::InMemoryMemory;
-use jojobot_domain::memory::testing::contract::{state, state_patch};
-use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{
-    EntityId, EntityPatch, FactPatch, Memory, NewEntity, NewFact, Override, Provenance,
-};
+use jojobot_domain::memory::EntityId;
 use jojobot_domain::session::history::WriteStamp;
 use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::session::{
@@ -33,12 +29,9 @@ use jojobot_domain::session::{
 };
 use jojobot_domain::teaching::Teachings;
 
-use crate::counted::Counted;
 use crate::counted_rails::{CountedMailboxes, CountedSessions};
-use crate::fold::Folded;
 use crate::fold::mail::FoldedMailboxes;
 use crate::fold::sessions::FoldedSessions;
-use crate::fold_battery::Probe;
 use crate::fold_rails_battery::{MailRails, SessionRails};
 
 /// **Drops a call once it has committed and hung.** `hung` resolves when the
@@ -71,262 +64,6 @@ fn id(handle: &str) -> EntityId {
 
 fn at(second: i64) -> Timestamp {
     Timestamp::from_second(1_790_000_000 + second).expect("a valid instant")
-}
-
-// ── memory ───────────────────────────────────────────────────────────────────
-
-/// Everything the memory store answers that a write can change.
-async fn memory_holds(direct: &dyn Memory) -> String {
-    let things = direct.list_entities(None).await.expect("the store lists");
-    let mut held = format!(
-        "{things:?}|{:?}|{:?}|{:?}|{:?}",
-        direct.scan().await,
-        direct.former_handles().await,
-        direct.declared_types().await,
-        direct.declared_kinds().await,
-    );
-    for thing in &things {
-        held += &format!(
-            "|{:?}|{:?}",
-            direct.recall(&thing.id).await,
-            direct.fields(&thing.id).await,
-        );
-    }
-    held
-}
-
-struct MemoryRow<'a> {
-    folded: &'a Folded,
-    counted: &'a Counted,
-    probe: &'a Probe<'a>,
-}
-
-impl MemoryRow<'_> {
-    /// **One verb, dropped after the store committed it.** The image is filled
-    /// first, the call commits and hangs, and cancellation ends the caller's
-    /// wait. After release and drain, the battery compares the held reads.
-    async fn dropped<T>(&self, verb: &'static str, call: impl Future<Output = T>) {
-        self.folded
-            .rebuild()
-            .await
-            .expect("the image is full before the write");
-        let before = memory_holds(self.probe.direct).await;
-        self.counted.hang_after_next(verb);
-        let cancelled = dropped_once_hung(self.counted.hung(), call).await;
-        assert!(cancelled, "{verb}: the call is cancelled");
-        self.counted.release_hung();
-        self.folded.writer().drain().await;
-        assert_ne!(
-            before,
-            memory_holds(self.probe.direct).await,
-            "{verb}: the call did not commit in the store"
-        );
-        // The battery also holds the change signal to move after every write the
-        // image followed, including type and kind declarations.
-        *self.probe.last_signal.lock().expect("signal lock") = None;
-        self.probe.agree(&format!("after a dropped {verb}")).await;
-    }
-
-    /// A setup write that is not under test: it is followed to its end.
-    async fn add(&self, handle: &str, name: &str, parent: Option<&str>) {
-        self.folded
-            .add_entity(NewEntity {
-                parent: parent.map(id),
-                ..NewEntity::new(id(handle), name, "fold-dropped")
-            })
-            .await
-            .expect("add_entity")
-            .written()
-            .expect("not blocked");
-    }
-
-    async fn say(&self, handle: &str, content: &str) -> jojobot_domain::memory::Fact {
-        let mut fact = state(NewFact::about(id(handle), content, date(2026, 9, 1)));
-        fact.session = Some("fold-dropped".into());
-        self.folded
-            .capture(fact)
-            .await
-            .expect("capture")
-            .written()
-            .expect("not blocked")
-    }
-}
-
-/// A claim for a row that drops the write of one.
-fn claim(handle: &str, content: &str) -> NewFact {
-    let mut fact = state(NewFact::about(id(handle), content, date(2026, 9, 2)));
-    fact.session = Some("fold-dropped".into());
-    fact
-}
-
-/// **Each of the fifteen write verbs of the memory image, dropped after the
-/// store committed.**
-#[tokio::test]
-async fn a_memory_write_dropped_after_the_store_committed_leaves_the_image_correct() {
-    every_memory_write_dropped(Arc::new(InMemoryMemory::booted())).await;
-}
-
-/// The memory table over any store: every verb dropped after it committed.
-async fn every_memory_write_dropped(store: Arc<dyn Memory>) {
-    let counted = Arc::new(Counted::new(store.clone()));
-    let folded = Folded::new(counted.clone());
-    folded.rebuild().await.expect("the image loads");
-    // Nothing is switched: the image is dropped by a dropped write, so a switched
-    // read would reach the store, and what is held to the store here is the
-    // answer.
-    let probe = Probe {
-        folded: &folded,
-        direct: &*store,
-        counted: &counted,
-        switched: &[],
-        kept_off_misses_are_empty: false,
-        last_signal: Default::default(),
-    };
-    let row = MemoryRow {
-        folded: &folded,
-        counted: &counted,
-        probe: &probe,
-    };
-    let caller = id("bot:sigma");
-
-    row.add("thing:delta", "Delta Station", None).await;
-    row.add("person:homer", "Homer", None).await;
-    row.add("person:bart", "Bart", None).await;
-    row.add("work:gamma", "Gamma job", Some("thing:delta"))
-        .await;
-
-    row.dropped(
-        "add_entity",
-        folded.add_entity(NewEntity::new(
-            id("place:springfield"),
-            "Springfield",
-            "fold-dropped",
-        )),
-    )
-    .await;
-
-    row.dropped(
-        "add_entity_with_first_claim",
-        folded.add_entity_with_first_claim(
-            NewEntity::new(id("work:zeta"), "Zeta job", "fold-dropped"),
-            claim("work:zeta", "zeta, born with a claim"),
-        ),
-    )
-    .await;
-
-    row.dropped(
-        "capture",
-        folded.capture(claim("person:homer", "homer likes donuts")),
-    )
-    .await;
-
-    let held = row.say("work:gamma", "gamma is under way").await;
-    row.dropped(
-        "update_fact",
-        folded.update_fact(
-            &held.address(),
-            state_patch(FactPatch {
-                content: Some("gamma is nearly done".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            }),
-            &caller,
-        ),
-    )
-    .await;
-
-    let doomed = row.say("person:bart", "bart wrote it down wrong").await;
-    row.dropped(
-        "retract",
-        folded.retract(
-            &doomed.address(),
-            Some("written wrong"),
-            date(2026, 9, 5),
-            &caller,
-            Some("fold-dropped"),
-        ),
-    )
-    .await;
-
-    row.dropped(
-        "update_entity",
-        folded.update_entity(
-            &id("work:gamma"),
-            EntityPatch {
-                name: Some("Gamma errand".into()),
-                ..Default::default()
-            },
-        ),
-    )
-    .await;
-
-    row.dropped(
-        "update_entity_with_claim",
-        folded.update_entity_with_claim(
-            &id("work:zeta"),
-            EntityPatch {
-                name: Some("Zeta errand".into()),
-                ..Default::default()
-            },
-            claim("work:zeta", "zeta is renamed with a claim"),
-        ),
-    )
-    .await;
-
-    row.dropped(
-        "set_prose",
-        folded.set_prose(&id("person:homer"), "Homer, and what he is for.", None),
-    )
-    .await;
-
-    row.dropped(
-        "rename_entity",
-        folded.rename_entity(
-            &id("work:gamma"),
-            &id("work:tau"),
-            None,
-            date(2026, 9, 4),
-            Override::none(),
-            None,
-        ),
-    )
-    .await;
-
-    row.dropped(
-        "archive_entity",
-        folded.archive_entity(&id("person:bart"), "not needed", None),
-    )
-    .await;
-    row.dropped(
-        "restore_entity",
-        folded.restore_entity(&id("person:bart"), None, None),
-    )
-    .await;
-
-    row.dropped(
-        "merge",
-        folded.merge(
-            &id("person:bart"),
-            &id("person:homer"),
-            Some("the same person"),
-            date(2026, 9, 8),
-            &caller,
-            Some("fold-dropped"),
-        ),
-    )
-    .await;
-
-    row.dropped(
-        "declare_type",
-        folded.declare_type(
-            DeclaredType::new(
-                "fold-ranked",
-                vec![Field::required("rank", ValueType::Number)],
-            ),
-            None,
-        ),
-    )
-    .await;
 }
 
 // ── runs ─────────────────────────────────────────────────────────────────────
@@ -847,29 +584,6 @@ mod over_the_real_store {
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
         pool
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_memory_write_dropped_after_the_real_store_committed_leaves_the_image_correct() {
-        let scratch = Scratch::new("dropped-memory");
-        let mut server = Dolt::start(&scratch.0, free_port())
-            .await
-            .expect("the store comes up");
-        let pool = database(&server, "dropped_memory").await;
-        let writer = crate::writer::Writer::default();
-        let log = crate::writer_log::WriterLog::open(pool.clone(), writer.clone())
-            .await
-            .expect("the log opens");
-        let harness = crate::testing::log_harness::LogHarness::boot_over_store_at(
-            Clock::Real,
-            Arc::new(log),
-            &Default::default(),
-            &[],
-        )
-        .await;
-        let memory = crate::testing::log_memory::LogMemory::of(&harness);
-        every_memory_write_dropped(Arc::new(memory)).await;
-        server.stop().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
