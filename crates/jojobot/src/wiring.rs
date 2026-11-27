@@ -10,33 +10,11 @@
 //! undesirable — there is exactly one place either caller could drop a
 //! layer, and dropping it there breaks both at once.
 //!
-//! **Two stages, not one call, and here is why.** The binary has boot work
-//! that has to land BETWEEN wrapping memory and wrapping mail and sessions:
-//! a full index rebuild, and the one-time mention-text migration, which
-//! reads `indexed.list_entities()` and has to run against the BARE mail and
-//! session stores before either gets its own `Mentioning`. The story harness
-//! needs neither — a fresh in-memory store has nothing to migrate and
-//! rebuilds only on a restart. Splitting the assembly at that seam keeps the
-//! seam explicit and keeps both stages equally shared: a caller can run its
-//! own boot work between them, but cannot build `AppState`'s ports without
-//! going through both, so neither stage's decorators can be dropped by one
-//! caller and kept by the other.
-//!
-//! **The stack, from the store up:** the store told what the build supplies,
-//! the fold, `Provisioned`, `Mentioning`, the index. The fold holds the stored
-//! half and nothing below `Provisioned` knows what the build ships. Every caller
-//! builds it through [`assemble_memory_with`], so no case proves a stack the
-//! binary does not run.
-//!
-//! **What this does NOT unify.** Telling a store what the build supplies needs
-//! `.knowing(supplied)`, a method each concrete store type implements on itself
-//! rather than through `Memory` — `DoltMemory::knowing` and
-//! `InMemoryMemory::knowing` are two different inherent methods with no
-//! shared trait to call through generically, and unifying that would mean
-//! adding it to the `Memory` trait for every adapter, a larger and separate
-//! change. A caller does that step before calling [`open_provisioned`].
-//! Everything from there on is composition over trait objects, which is what
-//! this file shares.
+//! The claims log supplies the State behind concrete read and write handles.
+//! [`assemble_index`] builds search over those reads and the writer's publication.
+//! [`assemble_ports`] adds the mailbox and session images, mention resolvers and
+//! indexes. Bootstrap reads retained SQL declarations before the State is available;
+//! serving reads use the State after the boot publishes it.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -81,9 +59,8 @@ async fn timed<T>(step: &'static str, work: impl std::future::Future<Output = T>
 }
 
 /// **Stage zero: seed the kinds this build ships, then name the stored rows
-/// under a supplied handle.** The store comes back as it went in: the layer that
-/// supplies what the build ships is laid over the fold by [`assemble_memory_with`],
-/// and nothing below it knows what the build ships.
+/// under a supplied handle.** Retained handles are checked before the log supplies
+/// the build's identities, so a stored row remains distinguishable from a supplied one.
 ///
 /// **The order is enforced here rather than left to the caller.**
 /// `stored_rows_under_supplied_handles` reads every stored entity, and reading
