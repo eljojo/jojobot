@@ -11,14 +11,16 @@ async fn link_rule_r2_production_mentioning_keeps_unmarked_text_after_a_rename()
     let renamed = EntityId("person:beta".into());
     for (id, name) in [(&holder, "Holder"), (&alpha, "Alpha")] {
         memory
-            .writes.add_entity(NewEntity::new(id.clone(), name, "contract-fixture"))
+            .writes
+            .add_entity(NewEntity::new(id.clone(), name, "contract-fixture"))
             .await
             .unwrap()
             .written()
             .unwrap();
     }
     memory
-        .writes.capture(contract::state(NewFact {
+        .writes
+        .capture(contract::state(NewFact {
             fields: [("marked".into(), alpha.to_string())].into_iter().collect(),
             ..NewFact::about(holder.clone(), "R2", jiff::civil::date(2026, 8, 1))
         }))
@@ -29,7 +31,8 @@ async fn link_rule_r2_production_mentioning_keeps_unmarked_text_after_a_rename()
     // A write marks every link, so this unmarked value can only come from a store
     // written before the marks existed.
     let badge = memory
-        .reads.list_entities(None)
+        .reads
+        .list_entities(None)
         .await
         .unwrap()
         .into_iter()
@@ -37,7 +40,8 @@ async fn link_rule_r2_production_mentioning_keeps_unmarked_text_after_a_rename()
         .unwrap()
         .badge
         .unwrap();
-    legacy::fields(&memory,
+    legacy::fields(
+        &memory,
         &holder,
         &[
             ("legacy", alpha.as_str()),
@@ -49,9 +53,11 @@ async fn link_rule_r2_production_mentioning_keeps_unmarked_text_after_a_rename()
                 ),
             ),
         ],
-    ).await;
+    )
+    .await;
     memory
-        .writes.declare_type(
+        .writes
+        .declare_type(
             DeclaredType::new(
                 "contract-r2",
                 vec![
@@ -64,7 +70,8 @@ async fn link_rule_r2_production_mentioning_keeps_unmarked_text_after_a_rename()
         .await
         .unwrap();
     memory
-        .writes.rename_entity(
+        .writes
+        .rename_entity(
             &alpha,
             &renamed,
             None,
@@ -97,4 +104,3 @@ async fn link_rule_r2_production_mentioning_keeps_unmarked_text_after_a_rename()
     assert_eq!(fields["marked"], renamed.to_string());
     assert_eq!(fields["mixed"], format!("kitchen, {alpha}, {renamed}"));
 }
-

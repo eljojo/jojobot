@@ -4,7 +4,10 @@ use jojobot_domain::memory::{EntityId, FactStatus, Provenance, Standing, WriteCl
 
 /// The old field cells, including literal handles, enter through the row importer.
 pub async fn fields(world: &World, holder: &EntityId, fields: &[(&str, &str)]) {
-    let home = world.reads.at(|state| state.resolve(holder.as_str()).unwrap().clone()).unwrap();
+    let home = world
+        .reads
+        .at(|state| state.resolve(holder.as_str()).unwrap().clone())
+        .unwrap();
     let day = jiff::civil::date(2026, 8, 1);
     let claim = ClaimBody {
         label: "f99".into(),
@@ -36,7 +39,10 @@ pub async fn fields(world: &World, holder: &EntityId, fields: &[(&str, &str)]) {
     });
     for (key, value) in fields {
         let key = KeyId((*key).to_string());
-        let ordinal = world.reads.at(|state| state.next_ordinal(&home, &key)).unwrap();
+        let ordinal = world
+            .reads
+            .at(|state| state.next_ordinal(&home, &key))
+            .unwrap();
         rows.field_writes.push(import::FieldWriteRow {
             entity: home.clone(),
             key,
@@ -47,9 +53,14 @@ pub async fn fields(world: &World, holder: &EntityId, fields: &[(&str, &str)]) {
             fact_local: "f99".into(),
             fact_write_ordinal: None,
             written_at: None,
-            targets: value.split(',').filter_map(jojobot_domain::memory::stored_handle_id)
-                .map(|id| jojobot_domain::log::ObjectId(id.to_string())).collect(),
+            targets: value
+                .split(',')
+                .filter_map(jojobot_domain::memory::stored_handle_id)
+                .map(|id| jojobot_domain::log::ObjectId(id.to_string()))
+                .collect(),
         });
     }
-    world.append(import::import(&rows).expect("the historical cells import")).await;
+    world
+        .append(import::import(&rows).expect("the historical cells import"))
+        .await;
 }

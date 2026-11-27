@@ -1,13 +1,25 @@
 //! Write results carry the same marked links as the persisted claim.
 
-use jojobot_domain::memory::FactPatch;
 use jiff::civil::date;
+use jojobot_domain::memory::FactPatch;
 
-fn other_caller() -> EntityId { EntityId("bot:sigma".into()) }
-fn state(fact: NewFact) -> NewFact { contract::state(fact) }
-fn state_patch(patch: FactPatch) -> FactPatch { contract::state_patch(patch) }
+fn other_caller() -> EntityId {
+    EntityId("bot:sigma".into())
+}
+fn state(fact: NewFact) -> NewFact {
+    contract::state(fact)
+}
+fn state_patch(patch: FactPatch) -> FactPatch {
+    contract::state_patch(patch)
+}
 async fn ensure(store: &claims_log::World, id: &EntityId) {
-    store.writes.add_entity(NewEntity::new(id.clone(), id.slug(), "contract-fixture")).await.unwrap().written().unwrap();
+    store
+        .writes
+        .add_entity(NewEntity::new(id.clone(), id.slug(), "contract-fixture"))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
 }
 use super::*;
 
@@ -24,7 +36,8 @@ async fn world(store: &claims_log::World) -> [EntityId; 3] {
 pub async fn capture_has_the_persisted_links(store: &claims_log::World) {
     let [holder, alpha, _] = world(store).await;
     let written = store
-        .writes.capture(state(NewFact {
+        .writes
+        .capture(state(NewFact {
             fields: [("mixed".into(), format!("kitchen, {alpha}"))]
                 .into_iter()
                 .collect(),
@@ -35,7 +48,8 @@ pub async fn capture_has_the_persisted_links(store: &claims_log::World) {
         .written()
         .unwrap();
     let read = store
-        .reads.recall(&holder)
+        .reads
+        .recall(&holder)
         .await
         .unwrap()
         .into_iter()
@@ -50,7 +64,8 @@ pub async fn capture_has_the_persisted_links(store: &claims_log::World) {
 pub async fn edit_replaces_and_clears_the_persisted_links(store: &claims_log::World) {
     let [holder, alpha, beta] = world(store).await;
     let first = store
-        .writes.capture(state(NewFact {
+        .writes
+        .capture(state(NewFact {
             fields: [
                 ("mixed".into(), format!("kitchen, {alpha}")),
                 ("cleared".into(), alpha.to_string()),
@@ -65,7 +80,8 @@ pub async fn edit_replaces_and_clears_the_persisted_links(store: &claims_log::Wo
         .written()
         .unwrap();
     let written = store
-        .writes.update_fact(
+        .writes
+        .update_fact(
             &first.address(),
             state_patch(FactPatch {
                 fields: [("mixed".into(), format!("kitchen, {beta}"))]
@@ -81,7 +97,8 @@ pub async fn edit_replaces_and_clears_the_persisted_links(store: &claims_log::Wo
         .written()
         .unwrap();
     let read = store
-        .reads.recall(&holder)
+        .reads
+        .recall(&holder)
         .await
         .unwrap()
         .into_iter()
@@ -101,12 +118,13 @@ pub async fn capture_naming_a_renamed_target_has_the_current_handle(store: &clai
     let [holder, alpha, _] = world(store).await;
     let now = EntityId("person:gamma".into());
     store
-        .writes.rename_entity(
+        .writes
+        .rename_entity(
             &alpha,
             &now,
             None,
             date(2026, 8, 2),
-            crate::memory::Override::none(),
+            jojobot_domain::memory::Override::none(),
             None,
         )
         .await
@@ -114,7 +132,8 @@ pub async fn capture_naming_a_renamed_target_has_the_current_handle(store: &clai
         .written()
         .unwrap();
     let written = store
-        .writes.capture(state(NewFact {
+        .writes
+        .capture(state(NewFact {
             fields: [("mixed".into(), format!("kitchen, {now}"))]
                 .into_iter()
                 .collect(),
@@ -125,7 +144,8 @@ pub async fn capture_naming_a_renamed_target_has_the_current_handle(store: &clai
         .written()
         .unwrap();
     let read = store
-        .reads.recall(&holder)
+        .reads
+        .recall(&holder)
         .await
         .unwrap()
         .into_iter()
@@ -140,7 +160,8 @@ pub async fn capture_naming_a_renamed_target_has_the_current_handle(store: &clai
 pub async fn capture_listing_a_handle_twice_has_one_link(store: &claims_log::World) {
     let [holder, alpha, beta] = world(store).await;
     let written = store
-        .writes.capture(state(NewFact {
+        .writes
+        .capture(state(NewFact {
             fields: [("mixed".into(), format!("{alpha}, {beta}, {alpha}"))]
                 .into_iter()
                 .collect(),
@@ -151,7 +172,8 @@ pub async fn capture_listing_a_handle_twice_has_one_link(store: &claims_log::Wor
         .written()
         .unwrap();
     let read = store
-        .reads.recall(&holder)
+        .reads
+        .recall(&holder)
         .await
         .unwrap()
         .into_iter()
@@ -168,4 +190,3 @@ async fn link_rule_write_results_fake_capture_has_the_stored_metadata() {
     capture_naming_a_renamed_target_has_the_current_handle(&claims_log::World::new().await).await;
     capture_listing_a_handle_twice_has_one_link(&claims_log::World::new().await).await;
 }
-

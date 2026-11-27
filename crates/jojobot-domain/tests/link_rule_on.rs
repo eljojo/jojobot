@@ -102,14 +102,16 @@ async fn link_rule_leftovers_unmarked_legacy_items_link_nowhere_after_rename_and
     .map(|id| EntityId(id.into()));
     for (id, name) in [(&holder, "Holder"), (&alpha, "Alpha"), (&beta, "Beta")] {
         memory
-            .writes.add_entity(NewEntity::new(id.clone(), name, "contract-fixture"))
+            .writes
+            .add_entity(NewEntity::new(id.clone(), name, "contract-fixture"))
             .await
             .unwrap()
             .written()
             .unwrap();
     }
     memory
-        .writes.capture(contract::state(NewFact {
+        .writes
+        .capture(contract::state(NewFact {
             fields: [("marked".into(), beta.to_string())].into_iter().collect(),
             ..NewFact::about(
                 holder.clone(),
@@ -122,7 +124,8 @@ async fn link_rule_leftovers_unmarked_legacy_items_link_nowhere_after_rename_and
         .written()
         .unwrap();
     let badge = memory
-        .reads.list_entities(None)
+        .reads
+        .list_entities(None)
         .await
         .unwrap()
         .into_iter()
@@ -131,7 +134,8 @@ async fn link_rule_leftovers_unmarked_legacy_items_link_nowhere_after_rename_and
         .badge
         .unwrap();
     // This is historical stored text that the write guard cannot create now.
-    legacy::fields(&memory,
+    legacy::fields(
+        &memory,
         &holder,
         &[
             ("owner_of", alpha.as_str()),
@@ -143,7 +147,8 @@ async fn link_rule_leftovers_unmarked_legacy_items_link_nowhere_after_rename_and
                 ),
             ),
         ],
-    ).await;
+    )
+    .await;
     legacy_is_text(&memory, &holder, &alpha, &beta, &[&alpha]).await;
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
     for fields in [
@@ -158,13 +163,15 @@ async fn link_rule_leftovers_unmarked_legacy_items_link_nowhere_after_rename_and
         vec![Field::new("legacy", ValueType::Text)],
     ] {
         memory
-            .writes.declare_type(DeclaredType::new("contract-legacy-links", fields), None)
+            .writes
+            .declare_type(DeclaredType::new("contract-legacy-links", fields), None)
             .await
             .unwrap();
         legacy_is_text(&memory, &holder, &alpha, &beta, &[&alpha]).await;
     }
     memory
-        .writes.rename_entity(
+        .writes
+        .rename_entity(
             &alpha,
             &renamed,
             None,
@@ -178,7 +185,8 @@ async fn link_rule_leftovers_unmarked_legacy_items_link_nowhere_after_rename_and
         .unwrap();
     legacy_is_text(&memory, &holder, &alpha, &beta, &[&renamed]).await;
     memory
-        .writes.add_entity(NewEntity::new(
+        .writes
+        .add_entity(NewEntity::new(
             alpha.clone(),
             "Newcomer",
             "contract-fixture",
@@ -189,4 +197,3 @@ async fn link_rule_leftovers_unmarked_legacy_items_link_nowhere_after_rename_and
         .unwrap();
     legacy_is_text(&memory, &holder, &alpha, &beta, &[&alpha, &renamed]).await;
 }
-
