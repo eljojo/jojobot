@@ -79,6 +79,8 @@ mod rotation;
 #[cfg(test)]
 mod rotation_tests;
 pub mod search;
+#[cfg(test)]
+mod server_written_keys_tests;
 pub mod set_charter;
 mod span_in_words;
 #[cfg(test)]
