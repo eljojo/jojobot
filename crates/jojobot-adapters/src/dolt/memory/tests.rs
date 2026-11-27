@@ -369,6 +369,24 @@ async fn imported_kept_marks_with_writer(
 
 type KeptMarks = (Option<Vec<String>>, Option<Vec<String>>);
 
+#[tokio::test]
+async fn the_chart_reads_the_same_whether_a_merge_moved_the_writes_or_left_them() {
+    let mut before = None;
+    for moved in [true, false] {
+        let (_, _, _, writer) = imported_kept_marks_with_writer(moved, false).await;
+        let pointing = EntityId("bot:moe".into());
+        let answer = writer.seam().expect("the imported seam").read_claims(|state| {
+            state.chart_read_for_testing(&pointing)
+        });
+        if let Some(moved) = &before { assert_eq!(&answer, moved); }
+        else {
+            assert_eq!(answer.0, vec![pointing]);
+            assert!(answer.1);
+            before = Some(answer);
+        }
+    }
+}
+
 async fn stamp_legacy_fields(pool: &sqlx::MySqlPool) {
     sqlx::query("UPDATE field_write SET written_at = CASE value WHEN 'calm' THEN '2026-09-01T00:00:00Z' WHEN 'soup' THEN '2026-09-01T00:00:00Z' WHEN 'angry' THEN '2026-09-01T01:00:00Z' WHEN 'salad' THEN '2026-09-01T01:00:00Z' WHEN 'cheerful' THEN '2026-09-01T02:00:00Z' ELSE '2026-09-01T01:00:00Z' END")
         .execute(pool).await.expect("the historical field moments");

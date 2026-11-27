@@ -88,7 +88,7 @@ impl<'a> Chart<'a> {
     }
 
     /// Whether any other standing thing reports to `subject`.
-    fn has_reports(&self, subject: &EntityId) -> bool {
+    pub(super) fn has_reports(&self, subject: &EntityId) -> bool {
         self.state.standing_objects().any(|object| {
             self.state.handle_of(object).as_ref() != Some(subject)
                 && memory::reports_to(&self.held_by(object), subject)
