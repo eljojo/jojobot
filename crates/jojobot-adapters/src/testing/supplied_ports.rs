@@ -82,6 +82,64 @@ async fn provisioned() -> (LogHarness, EntityId) {
     (over, bot)
 }
 
+/// Judge PORT: composing_prose_and_naming_echoed_defaults_need_no_store.
+/// Sabotage: make either helper list entities before answering from the State.
+#[tokio::test]
+async fn composing_prose_and_naming_echoed_defaults_need_no_store() {
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    let bot = EntityId("bot:gamma".into());
+    let other = EntityId("bot:delta".into());
+    let store = fresh(&Provisions::new(vec![
+        Provision::prose(bot.clone(), CORE),
+        Provision::field(bot.clone(), "one_liner", "The disposable implementer."),
+    ]))
+    .await;
+    let listings = Arc::new(AtomicUsize::new(0));
+    let counted = listings.clone();
+    let over = store.reads.clone().with_read_fault(move |read| {
+        if read == "list_entities" {
+            counted.fetch_add(1, Ordering::SeqCst);
+            return Err(MemoryError::Store("the listing is unavailable".into()));
+        }
+        Ok(())
+    });
+
+    let composed = over
+        .composed_prose(&bot, "its own line")
+        .await
+        .expect("the prose the build ships is joined to the instance's without listing");
+    assert!(
+        composed.contains(CORE) && composed.contains("its own line"),
+        "both halves are joined: {composed}"
+    );
+    assert_eq!(
+        over.composed_prose(&other, " its own line ")
+            .await
+            .expect("a handle the build ships nothing for answers with its own text"),
+        "its own line"
+    );
+    let sent = BTreeMap::from([(
+        "one_liner".to_string(),
+        "The disposable implementer.".to_string(),
+    )]);
+    assert_eq!(
+        over.echoed_defaults(&bot, &sent).await.expect("the defaults read"),
+        vec!["one_liner".to_string()],
+        "the key equal to the build's default is named without listing"
+    );
+    assert!(
+        over.echoed_defaults(&other, &sent).await.expect("the defaults read").is_empty(),
+        "a handle the build ships no default for names none"
+    );
+    assert_eq!(listings.load(Ordering::SeqCst), 0, "the helpers never listed");
+    let refused = over.list_entities(None).await;
+    assert!(
+        matches!(refused, Err(MemoryError::Store(ref why)) if why == "the listing is unavailable"),
+        "the same armed fault refuses a listing: {refused:?}"
+    );
+    assert_eq!(listings.load(Ordering::SeqCst), 1, "the control reached the fault");
+}
+
 /// Judge PORT: the_layer_forwards_the_keys_a_switched_store_holds_off_a_thing.
 /// Sabotage: promote Own writes to Sets, or clear Computed on edit.
 #[tokio::test]
