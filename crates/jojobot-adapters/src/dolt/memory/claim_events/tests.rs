@@ -354,6 +354,7 @@ async fn agrees(
             state.backing(&key, &declared),
         )
     });
+    let served_fields = memory.reads.fields(thing).await.expect("the served values");
     let served = memory
         .reads
         .field_ages(thing)
@@ -379,6 +380,11 @@ async fn agrees(
             held.get(key).map(String::as_str),
             wanted.map(|(_, value, _)| *value),
             "the fixture's expected value for {key}"
+        );
+        assert_eq!(
+            served_fields.get(key).map(String::as_str),
+            wanted.map(|(_, value, _)| *value),
+            "the served fixture value for {key}"
         );
         let age = wanted.map(|(_, value, _)| {
             events
