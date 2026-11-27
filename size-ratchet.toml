@@ -54,7 +54,7 @@ step = "9.3.7"
 fate = "delete"
 
 [[retirement]]
-paths = ["crates/jojobot-adapters/src/observe/memory.rs", "crates/jojobot-adapters/src/observe/mailboxes.rs"]
+paths = ["crates/jojobot-adapters/src/observe/mailboxes.rs"]
 step = "9.3.6"
 fate = "delete"
 

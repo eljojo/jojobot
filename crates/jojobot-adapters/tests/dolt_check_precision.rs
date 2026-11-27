@@ -47,7 +47,7 @@ async fn a_scan_of_a_merged_thing_serves_the_survivor_under_its_current_handle()
         .fetch_one(&pool)
         .await
         .expect("the survivor's identity");
-    sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) VALUES ('person:krusty', 1, ?, '2026-09-03T00:00:00Z')")
+    sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) VALUES ('person:krusty', 1, ?, '2026-09-03')")
         .bind(&badge).execute(&pool).await.expect("the historical rename");
     sqlx::query("UPDATE entity SET id = 'person:nelson' WHERE badge = ?")
         .bind(&badge)

@@ -741,7 +741,6 @@ mod optional;
             ("fold.rs", Some(1)),
             ("fold/mail.rs", Some(1)),
             ("fold/sessions.rs", Some(2)),
-            ("observe/memory.rs", Some(3)),
             ("observe/mailboxes.rs", Some(3)),
             ("observe/sessions.rs", Some(4)),
             ("observe/teachings.rs", Some(4)),
