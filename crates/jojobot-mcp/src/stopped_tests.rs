@@ -9,6 +9,27 @@ use jojobot_domain::memory::MemoryError;
 use jojobot_domain::session::SessionError;
 use rmcp::ErrorData as McpError;
 
+/// Judge PORT: an_error_is_told_as_the_cause_its_own_word_names.
+/// The old per-item Finish builder is retired; the shared classifier and advice remain.
+/// Sabotage: classify a protocol change error as Store or discard its message.
+#[test]
+fn an_error_is_told_as_the_cause_its_own_word_names() {
+    let outage = crate::memory::declined::memory_error(MemoryError::Store("down".into()));
+    assert!(matches!(Stopped::of_error(&outage), Stopped::Store));
+    let refusal = crate::memory::declined::memory_error(MemoryError::Refused(
+        "the store refused the row".into(),
+    ));
+    let Stopped::Refused(why) = Stopped::of_error(&refusal) else {
+        panic!("a store refusal is told as a refusal");
+    };
+    assert!(why.contains("refused"), "the error's own words: {why}");
+    assert_eq!(why, refusal.message.as_ref(), "the protocol message is retained whole");
+    let (word, _) = word_and_text(Stopped::of_error(&refusal).unfinished("The write landed.", "Send it again."));
+    assert_eq!(word, Some(FixBy::Change));
+    let other = McpError::internal_error("a bug", None);
+    assert!(matches!(Stopped::of_error(&other), Stopped::Unexplained));
+}
+
 fn word_and_text(way: WayForward) -> (Option<FixBy>, String) {
     let mut body = serde_json::json!({});
     way.write_into(&mut body);
