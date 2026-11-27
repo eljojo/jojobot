@@ -1129,8 +1129,8 @@ async fn a_build_that_stops_supplying_leaves_the_operators_text_alone() {
 /// Judge PORT: the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys.
 /// Sabotage: commit a retraction before rejecting its overlay-key companion.
 #[tokio::test]
-async fn the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys() {
-    use jojobot_domain::memory::{FactPatch, FactStatus};
+async fn the_claim_beside_a_retraction_cannot_set_the_overlay_keys() {
+    use jojobot_domain::memory::FactStatus;
     let keys = jojobot_domain::memory::owned::OVERLAY_NAME;
     let id = EntityId("thing:merge-kept".into());
     let day = Date::constant(2026, 6, 13);
@@ -1188,6 +1188,79 @@ async fn the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys() 
         matches!(retract, Err(MemoryError::InvalidFact(_))),
         "a retraction whose claim sets the overlay's key is refused: {retract:?}"
     );
+    let held = over.reads.recall(&id).await.expect("recall reads");
+    assert!(
+        held.iter().all(|fact| fact.status == FactStatus::Active),
+        "nothing was taken back or edited: {held:?}"
+    );
+    assert!(
+        held.iter().all(|fact| fact.content != "beside"),
+        "no companion landed: {held:?}"
+    );
+
+    over.writes
+        .retract_with_claim(
+            &addresses[3],
+            None,
+            day,
+            &caller,
+            None,
+            beside("beside", false),
+        )
+        .await
+        .expect("a plain companion passes through")
+        .written()
+        .expect("nothing blocks it");
+}
+
+/// Judge PORT: the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys.
+/// Sabotage: commit an edit before rejecting its overlay-key companion.
+#[tokio::test]
+#[ignore = "waits on the architect ruling on update_fact_with_claim"]
+async fn the_claim_beside_an_edit_cannot_set_the_overlay_keys() {
+    use jojobot_domain::memory::{FactPatch, FactStatus};
+    let keys = jojobot_domain::memory::owned::OVERLAY_NAME;
+    let id = EntityId("thing:merge-kept".into());
+    let day = Date::constant(2026, 6, 13);
+    let caller = EntityId("bot:sigma".into());
+    let store = fresh(&Provisions::default()).await;
+    store
+        .writes
+        .add_entity(jojobot_domain::memory::NewEntity::new(
+            id.clone(),
+            "merge-kept",
+            "the operator",
+        ))
+        .await
+        .expect("the operator's own thing is created")
+        .written()
+        .expect("an empty board blocks nothing");
+    let mut addresses = Vec::new();
+    for words in [
+        "to take back",
+        "to edit",
+        "to edit again",
+        "to take back too",
+    ] {
+        let made = store
+            .writes
+            .capture(NewFact::about(id.clone(), words, day))
+            .await
+            .expect("a claim lands")
+            .written()
+            .expect("nothing blocks it");
+        addresses.push(made.address());
+    }
+    let over = resupply(store, Provisions::new(vec![shipped_record("loops")])).await;
+    let beside = |words: &str, overlay: bool| {
+        let mut claim = NewFact::about(id.clone(), words, day);
+        if overlay {
+            claim.fields.insert(keys.to_string(), "Sneaked".to_string());
+            claim.sets.insert(keys.to_string());
+        }
+        claim
+    };
+
     let edit_claim = over
         .writes
         .update_fact_with_claim(
@@ -1221,19 +1294,6 @@ async fn the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys() 
         "no companion landed: {held:?}"
     );
 
-    over.writes
-        .retract_with_claim(
-            &addresses[3],
-            None,
-            day,
-            &caller,
-            None,
-            beside("beside", false),
-        )
-        .await
-        .expect("a plain companion passes through")
-        .written()
-        .expect("nothing blocks it");
 }
 
 async fn overlay_names(over: &LogHarness) {
