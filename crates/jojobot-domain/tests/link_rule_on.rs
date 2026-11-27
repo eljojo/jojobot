@@ -9,6 +9,8 @@ mod claims_log;
 mod legacy;
 #[path = "link_rule_on/rendering.rs"]
 mod rendering;
+#[path = "link_rule_on/write_results.rs"]
+mod write_results;
 
 async fn legacy_is_text(
     memory: &claims_log::World,
