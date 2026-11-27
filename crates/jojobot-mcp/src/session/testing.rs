@@ -10,7 +10,6 @@ use super::*;
 use crate::harness::*;
 use crate::memory::testing::SpySearch;
 use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-use jojobot_domain::memory::testing::InMemoryMemory;
 use jojobot_domain::session::Sid;
 use std::sync::Mutex;
 
@@ -251,15 +250,12 @@ pub(crate) async fn refusing_close_mentioned()
 -> (Jojobot, Arc<RefusingClose>, crate::harness::Served, String) {
     let store = Arc::new(RefusingClose::new());
     let served = crate::harness::Served::bare();
-    // The wrapper's own lookup stays on the fake: the case names a handle that exists
-    // nowhere, so an empty store answers it as the served world does.
-    // TEMPORARY(9.3.5) `q-935-s6-migrate-mcp`: the wrapper takes a `Memory` until the
-    // domain's session mention reads through the handles.
+    // The wrapper looks handles up in the reads of the served world, as the boot gives
+    // them: the case names a handle that exists nowhere, so the world answers it as
+    // the served stack does.
     let mentioned = Arc::new(jojobot_domain::session::mention::Mentioning::new(
         store.clone(),
-        Arc::new(jojobot_domain::memory::testing::reads_of(
-            &InMemoryMemory::booted(),
-        )),
+        Arc::new(served.reads.clone()),
     ));
     let jojobot = Jojobot::new(
         crate::harness::Served::bare().ports(),
