@@ -43,9 +43,10 @@ fn view(handle: &str, name: &str, keys: &[(&str, &str)]) -> Provision {
             parent: None,
             boot: Default::default(),
             merged_into: None,
-            // **A record the build supplies is in no table**, so it wears no
-            // badge: a badge is the name a ROW keeps, and there is no row here
-            // to rename. Text cannot store a mention of one.
+            // **A record the build supplies is owned by the build**, under its supply
+            // identity, so it wears no badge: a badge is the name a thing made on
+            // the log keeps, and this one is never renamed. Text cannot store a
+            // mention of one.
             badge: None,
             archived: None,
         },

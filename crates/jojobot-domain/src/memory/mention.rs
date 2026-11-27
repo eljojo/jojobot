@@ -104,8 +104,8 @@ pub fn named(kinds: &kinds::KindSet, text: &str) -> Vec<EntityId> {
 /// **What the store keeps**: every mention of a badged row becomes its badge.
 ///
 /// A mention of something wearing no badge is left exactly as written. That is
-/// the record the build supplies, which is in no table — there is no row to
-/// rename, so its handle is as permanent as anything here.
+/// the record the build supplies, which the build owns under its supply
+/// identity and nothing renames, so its handle is as permanent as anything here.
 ///
 /// **Refuses rather than guesses when this process has loaded no kinds.** An
 /// unloaded set cannot tell `@person:milhouse` from an ordinary word, and

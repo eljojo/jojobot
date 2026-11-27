@@ -904,10 +904,10 @@ async fn an_echoed_default_is_named_and_frozen_while_an_unwritten_key_still_foll
     );
 }
 
-/// Judge PORT: a_record_the_build_ships_answers_like_a_stored_one_and_is_stored_nowhere.
+/// Judge PORT: a_record_the_build_ships_answers_like_a_stored_one_and_is_owned_by_the_build.
 /// Sabotage: omit supply identities from typed listing.
 #[tokio::test]
-async fn a_record_the_build_ships_answers_like_a_stored_one_and_is_stored_nowhere() {
+async fn a_record_the_build_ships_answers_like_a_stored_one_and_is_owned_by_the_build() {
     // **Both halves told the same set**, as the binary wires it: the store
     // below has to see the supplied record when its own gate asks what
     // exists, and a fixture telling only the layer above is a fixture
