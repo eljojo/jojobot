@@ -840,7 +840,7 @@ async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
     crate::claims_import::declare_the_kinds_once(
         &world.writer,
         &world.store,
-        &[],
+        Some(&[]),
         jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
     )
     .await
