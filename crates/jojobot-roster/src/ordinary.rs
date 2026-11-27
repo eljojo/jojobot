@@ -1236,6 +1236,7 @@ pub const ORDINARY: &[&str] = &[
     "role:dev",
     "role:dev-desk",
     "role:dev-dispatch",
+    "role:dev-review",
     "role:dev2",
     "role:dev3",
     "role:dinners",

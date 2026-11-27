@@ -906,8 +906,9 @@ impl jojobot_domain::log::claims::WritePort for FailsRoleRelease {
     }
 }
 
-/// **A port that sets a flag once a commit has landed**, and passes every commit through. The
-/// flag is what a read fault of the case waits for: a read that fails right after a write.
+/// **A port that sets a flag once a type declaration has landed**, and passes every commit
+/// through. The flag is what a read fault of the case waits for: a read that fails right after
+/// the declaration, and not after any other write.
 pub(crate) struct SetsAfterCommit {
     inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
     flag: Arc<std::sync::atomic::AtomicBool>,
@@ -946,8 +947,14 @@ impl jojobot_domain::log::claims::WritePort for SetsAfterCommit {
         claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::memory::MemoryError> {
+        let declares = claims.iter().any(|event| {
+            matches!(
+                event.payload,
+                jojobot_domain::log::claims::ClaimEvent::TypeDeclared { .. }
+            )
+        });
         let landed = self.inner.submit(receipt, ledger, claims, at).await;
-        if landed.is_ok() {
+        if declares && landed.is_ok() {
             self.flag.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         landed

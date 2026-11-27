@@ -442,7 +442,10 @@ pub(crate) enum Down {
     /// **The type roster reads until a declaration lands, and not after it**: the
     /// flag is set by the write, and every read of the roster once it is set fails
     /// with a store error. The stand-in for a read that fails right after a write.
-    TypeRosterAfterDeclare(Arc<std::sync::atomic::AtomicBool>),
+    TypeRosterAfterDeclare(
+        Arc<std::sync::atomic::AtomicBool>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ),
     /// **The fields of ONE handle cannot be read**: that handle's read fails with
     /// a store error, and the fields of every other handle answer.
     FieldsOf(&'static str),
@@ -554,14 +557,17 @@ pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
             }
             Ok(())
         }),
-        Down::TypeRosterAfterDeclare(declared) => {
+        Down::TypeRosterAfterDeclare(declared, failed) => {
             let world = Served::bare();
             let second = world.over(SetsAfterCommit::wrapping(declared.clone()));
             let (healthy, watching) = pair_over(&world, &second);
             let faulted = healthy.reads.clone().with_read_fault(move |read| {
                 match read == "declared_types" && declared.load(std::sync::atomic::Ordering::SeqCst)
                 {
-                    true => Err(MemoryError::Store("the type roster cannot be read".into())),
+                    true => {
+                        failed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        Err(MemoryError::Store("the type roster cannot be read".into()))
+                    }
                     false => Ok(()),
                 }
             });
@@ -905,5 +911,45 @@ impl ListingPause {
     /// Let the held listing answer.
     pub(crate) fn release(&self) {
         self.release.notify_one();
+    }
+}
+
+#[cfg(test)]
+mod down_hook_tests {
+    //! **The panicking read faults are wired**: a fault that panics on a read nobody should
+    //! make passes every case that never makes it, so the same armed read is made here and
+    //! must panic.
+
+    use super::*;
+
+    #[tokio::test]
+    #[should_panic(expected = "the instance's record was read by a call that needed no zone")]
+    async fn the_instance_record_fault_panics_on_a_read_of_the_instance() {
+        let (_, blind) = healthy_and_down(Down::InstanceRecord);
+        let _ = blind.reads.fields(&EntityId("topic:instance".into())).await;
+    }
+
+    #[tokio::test]
+    async fn the_instance_record_fault_leaves_another_thing_readable() {
+        let (healthy, blind) = healthy_and_down(Down::InstanceRecord);
+        make_bot(&healthy, "gamma").await;
+        blind
+            .reads
+            .fields(&EntityId("bot:gamma".into()))
+            .await
+            .expect("the fields of another thing answer");
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "was read by a call that left the entries out")]
+    async fn the_built_on_fault_panics_on_a_read_of_what_was_built() {
+        let (_, blind) = healthy_and_down(Down::BuiltOn);
+        let _ = blind
+            .reads
+            .built_on(&jojobot_domain::memory::FactAddress::new(
+                EntityId("person:homer".into()),
+                jojobot_domain::memory::FactId("f1".into()),
+            ))
+            .await;
     }
 }

@@ -283,6 +283,16 @@ async fn a_holder_that_lost_only_the_claimed_role_is_told_at_once() {
         told["status"], "blocked",
         "the holder lost the role the claimant owns and was not told: {told}"
     );
+    // The role whose release failed is the one the holder kept.
+    let kept = healthy
+        .reads
+        .fields(&EntityId("role:dev-review".into()))
+        .await
+        .expect("the role reads");
+    assert!(
+        kept.get("holder").is_some_and(|holder| !holder.is_empty()),
+        "dev-review is still held: {kept:?}"
+    );
 }
 
 /// **A displaced close that cannot be kept is told to the claimant and does not

@@ -273,6 +273,11 @@ async fn gamma_with_twenty_seats(healthy: &Jojobot) {
 /// if the bot held the default. The seat count is decided over the State inside the write,
 /// where no read of the fields can fail on its own, so the case holds the count itself:
 /// seven stars land, and the eighth lands beside them.
+///
+/// **This is a renamed property and not the fault coverage of the case it replaced.** The old
+/// case (judge row f151) is DELETE-OBSOLETE on the condition that the seat count has no read
+/// of its own to fail: the write reads the count from the State it decides over, and a fault
+/// on the fields of the bot fails the whole write through the read that charts its subject.
 #[tokio::test]
 async fn an_eighth_star_lands_on_a_bot_that_holds_twenty_seats() {
     let (healthy, _) = healthy_and_down(Down::Nothing);
