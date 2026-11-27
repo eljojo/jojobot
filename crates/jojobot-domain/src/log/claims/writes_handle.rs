@@ -342,12 +342,19 @@ impl LogPath {
                     "the retraction committed and its account is not held".to_string(),
                 ));
             };
+            // The facts the answer hands back are rendered as a reader is served them: a claim
+            // keeps the marks it was stored with, and the capture's answer renders them.
+            let mut answered = vec![held(edited)?, held(account)?];
+            answered.extend(landed.claimed.as_ref().map(held).transpose()?);
+            Box::pin(mention::rendered_facts_in(self, &mut answered)).await?;
+            let mut answered = answered.into_iter();
+            let (retracted, record) = (
+                answered.next().expect("the edited claim"),
+                answered.next().expect("the account claim"),
+            );
             Ok(Guarded::Written((
-                Retraction {
-                    retracted: held(edited)?,
-                    record: held(account)?,
-                },
-                landed.claimed.as_ref().map(held).transpose()?,
+                Retraction { retracted, record },
+                answered.next(),
             )))
         })
         .await
