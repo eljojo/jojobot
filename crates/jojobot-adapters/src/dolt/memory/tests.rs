@@ -3175,3 +3175,118 @@ async fn a_record_setting_a_request_key_makes_its_filer_a_writer_in_the_real_sto
             .expect("nothing blocks it");
     }
 }
+
+/// **The children a fold serves under the survivor are the same whether the merge kept an event
+/// or left only a forwarding mark.** A numbered collection counts the number a child holds under
+/// a folded parent as one of its own, so the next number and the refusal of a taken one are the
+/// questions that tell. The merge made before events were kept is told by the mark on the folded
+/// thing alone; it reaches the log through the import, as an old store's rows do.
+/// Judge PORT: the_children_of_a_fold_without_an_event_are_served_under_its_survivor.
+/// Sabotage: do not count the children of a thing a redirect folded.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_children_of_a_fold_without_an_event_are_served_under_its_survivor() {
+    let pool = shared_database("forwarded_children_no_event")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let rows = DoltMemory::open(pool.clone());
+    let seed = |handle: &'static str, name: &'static str, parent: Option<&EntityId>| {
+        let new = NewEntity {
+            parent: parent.cloned(),
+            ..NewEntity::new(EntityId(handle.to_string()), name, "fixture")
+        };
+        let pool = pool.clone();
+        async move {
+            crate::testing::legacy::seed_entity_rows(&pool, new)
+                .await
+                .expect("the historical entity")
+        }
+    };
+    let survivor = seed("person:krusty", "Krusty", None).await;
+    let folded = seed("person:skinner", "Skinner", None).await;
+    let child = seed("person:bart", "Bart", Some(&folded.id)).await;
+    for (about, what, fields) in [
+        (
+            &survivor.id,
+            "numbers its members",
+            ("numbers_by", "number"),
+        ),
+        (&child.id, "holds three", ("number", "3")),
+    ] {
+        let mut fact = NewFact::about(about.clone(), what, date(2026, 9, 1));
+        fact.provenance = jojobot_domain::memory::Provenance::Testimony;
+        fact.fields = [(fields.0.to_string(), fields.1.to_string())].into();
+        fact.sets = fact.fields.keys().cloned().collect();
+        rows.seed_capture(fact)
+            .await
+            .expect("capture")
+            .written()
+            .expect("not blocked");
+    }
+    // The merge made before events were kept: the mark on the folded thing and no event.
+    let sigma = seed("bot:sigma", "Sigma", None).await;
+    rows.seed_merge(
+        &folded.id,
+        &survivor.id,
+        Some("filed twice"),
+        date(2026, 9, 2),
+        &sigma.id,
+        None,
+    )
+    .await
+    .expect("the merge");
+    sqlx::query("DELETE FROM merge_event")
+        .execute(&pool)
+        .await
+        .expect("a store from before the merge-event table");
+
+    crate::testing::legacy::import_claims_now(&pool).await;
+    let served = crate::fold::Folded::new(std::sync::Arc::new(
+        DoltMemory::open(pool.clone()).journaled(),
+    ));
+    let writer = served.writer();
+    crate::testing::open_seam(&writer, &pool).await;
+    served.rebuild().await.expect("the imported image fills");
+    let writes = jojobot_domain::log::claims::Writes::over_log(
+        writer.write_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
+    let reads = jojobot_domain::log::claims::Reads::new(
+        writer.seam().expect("the ledgers are open"),
+        std::sync::Arc::new(|| Ok::<(), jojobot_domain::memory::MemoryError>(())),
+    );
+
+    let next = reads
+        .numbering_of(&survivor.id)
+        .await
+        .expect("reads")
+        .expect("numbered")
+        .next_number;
+    assert_eq!(
+        next, 4,
+        "a child of a fold with only a forwarding mark is a member too"
+    );
+    let apu = EntityId("person:apu".into());
+    writes
+        .add_entity(NewEntity {
+            parent: Some(survivor.id.clone()),
+            ..NewEntity::new(apu.clone(), "Apu", "fixture")
+        })
+        .await
+        .expect("add")
+        .written()
+        .expect("not blocked");
+    let taken = writes
+        .capture({
+            let mut fact = NewFact::about(apu, "asks for three", date(2026, 9, 3));
+            fact.fields = [("number".to_string(), "3".to_string())].into();
+            fact.sets = fact.fields.keys().cloned().collect();
+            fact
+        })
+        .await;
+    assert!(
+        matches!(&taken, Err(jojobot_domain::memory::MemoryError::NumberTaken { holder, .. }) if holder == "person:bart"),
+        "a number held under a folded parent stays held: {taken:?}"
+    );
+}
