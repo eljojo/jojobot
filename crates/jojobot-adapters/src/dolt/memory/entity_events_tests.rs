@@ -1099,11 +1099,48 @@ async fn the_fold_reads_what_was_built_on_a_claim_of_an_archived_kind() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_fold_reads_who_points_at_a_thing_of_an_archived_kind() {
-    let mut world = a_world_with_an_archived_kind("entity-events-fold-referring").await;
+    let mut world = a_world_before_kind_retirement("entity-events-fold-referring").await;
+    let writes = world.writes().await;
+    let claim = world
+        .job(async move {
+            writes
+                .add_entity(NewEntity::new(id("person:homer"), "Homer", "fixture"))
+                .await
+                .expect("the referring holder is added")
+                .written()
+                .expect("not blocked");
+            let mut claim = jojobot_domain::memory::NewFact::about(
+                id("person:homer"),
+                "points at the former kind",
+                date(2026, 9, 1),
+            );
+            claim
+                .fields
+                .insert("points_at".into(), ARCHIVED_THING.into());
+            writes
+                .capture(claim)
+                .await
+                .expect("the field link is captured")
+                .written()
+                .expect("not blocked")
+        })
+        .await;
+    assert_eq!(claim.field_handles(), [id(ARCHIVED_THING)]);
+    retire_the_fixture_kind(&world).await;
     let folded = the_fold_over(&world).await;
-    reads_ok(
-        "the fold's referring_to",
-        folded.reads().referring_to(&id(ARCHIVED_THING)).await,
+    let read = folded
+        .reads()
+        .referring_to(&id(ARCHIVED_THING))
+        .await
+        .expect("the fold reads the archived-kind field target");
+    assert_eq!(
+        read.iter().map(|fact| fact.address()).collect::<Vec<_>>(),
+        [claim.address()],
+        "the fold keeps the archived-kind target's incoming claim"
+    );
+    assert_eq!(
+        read[0].fields.get("points_at").map(String::as_str),
+        Some(ARCHIVED_THING)
     );
     world.writer.drain().await;
     world.server.stop().await;
