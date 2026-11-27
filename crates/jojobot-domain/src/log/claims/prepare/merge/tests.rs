@@ -17,6 +17,223 @@ use crate::log::claims::{ClaimBody, ClaimEvent, ObjectBody, State};
 use crate::memory::numbered::NUMBERS_BY;
 use crate::memory::{EntityId, FactId, MemoryError};
 
+/// Replay both histories, then apply the write placement the production merge
+/// planner emits. The fixture does not choose which write wins.
+fn spec_after_log_merge(
+    survivor: &BTreeMap<String, Vec<crate::memory::FieldWrite>>,
+    folded: &BTreeMap<String, Vec<crate::memory::FieldWrite>>,
+) -> BTreeMap<String, String> {
+    use crate::log::claims::tests::{clear, record};
+    use crate::memory::bot_request::spec_of;
+    let mut state = State::default();
+    for home in ["bot-request:theta", "topic:scrapbook"] {
+        let kind = home.split_once(':').expect("typed address").0;
+        apply(&mut state, &ClaimEvent::ObjectCreated {
+            object: object(home),
+            body: body(kind, home),
+        });
+        apply(&mut state, &ClaimEvent::AddressBound {
+            object: object(home),
+            address: home.into(),
+        });
+    }
+    let mut created_records = std::collections::BTreeSet::new();
+    for history in [survivor, folded] {
+        for (key, writes) in history {
+            for (offset, held) in writes.iter().enumerate() {
+                let home = held.fact.home.as_str();
+                let label = &held.fact.local.0;
+                let id = format!("{home}#{label}");
+                if created_records.insert(id.clone()) {
+                    let mut kept = claim(label, home, "a spec write", 1);
+                    kept.status = held.status;
+                    kept.provenance = held.provenance;
+                    kept.standing = held.standing;
+                    apply(&mut state, &created(&id, kept));
+                }
+                let ordinal = offset as u64 + 1;
+                let payload = match &held.value {
+                    Some(value) => write(&id, home, key, ordinal, value),
+                    None => clear(&id, home, key, ordinal),
+                };
+                let mut event = under(None, None, payload);
+                event.written_at = held.written_at;
+                state.apply(&event);
+                assert!(state.record(&record(&id)).is_some(), "the history is replayed");
+            }
+        }
+    }
+    let survivor = object("bot-request:theta");
+    let folded = object("topic:scrapbook");
+    let plan = super::plan_of(&state, &folded, &survivor, None);
+    apply(&mut state, &ClaimEvent::ObjectsMerged {
+        folded,
+        survivor: survivor.clone(),
+        records: plan.records,
+        writes: plan.writes,
+    });
+    spec_of(&state.fields(&survivor, &[]))
+}
+
+/// Judge PORT: the_spec_a_merge_leaves_is_read_from_both_histories.
+/// Sabotage: append all duplicate writes after the survivor instead of interleaving by time.
+#[test]
+fn the_spec_a_merge_leaves_is_read_from_both_histories() {
+    use crate::memory::bot_request::{DESIRED, MODEL, MACHINE};
+    const REQUEST: &str = "bot-request:theta";
+    let handle = |text: &str| EntityId(text.into());
+    use crate::memory::{FactAddress, FactId, FactStatus, FieldWrite, Provenance, Standing};
+    let at = |second: i64| jiff::Timestamp::from_second(1_800_000_000 + second).expect("a moment");
+    let write =
+        |home: &str, fact: &str, value: Option<&str>, moment: Option<i64>, status: FactStatus| {
+            FieldWrite {
+                written_at: moment.map(at),
+                value: value.map(String::from),
+                fact: FactAddress::new(handle(home), FactId(fact.into())),
+                recorded_at: Default::default(),
+                status,
+                provenance: Provenance::Inference,
+                standing: Standing::Open,
+                note: None,
+                recorded_by: None,
+                writer: None,
+                run: None,
+            }
+        };
+    let history = |pairs: Vec<(&str, Vec<FieldWrite>)>| -> BTreeMap<String, Vec<FieldWrite>> {
+        pairs
+            .into_iter()
+            .map(|(key, writes)| (key.to_string(), writes))
+            .collect()
+    };
+    let held = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    let active = FactStatus::Active;
+    let spec = spec_after_log_merge;
+    let survivor = history(vec![
+        (
+            DESIRED,
+            vec![write(REQUEST, "f1", Some("running"), Some(10), active)],
+        ),
+        (
+            MODEL,
+            vec![write(REQUEST, "f1", Some("alpha"), Some(10), active)],
+        ),
+    ]);
+
+    let newer = history(vec![
+        (
+            DESIRED,
+            vec![write(
+                "topic:scrapbook",
+                "f1",
+                Some("stopped"),
+                Some(20),
+                active,
+            )],
+        ),
+        (
+            MACHINE,
+            vec![write(
+                "topic:scrapbook",
+                "f1",
+                Some("machine:theta"),
+                Some(5),
+                active,
+            )],
+        ),
+    ]);
+    assert_eq!(
+        spec(&survivor, &newer),
+        held(&[
+            (DESIRED, "stopped"),
+            (MODEL, "alpha"),
+            (MACHINE, "machine:theta"),
+        ]),
+        "a newer write of the folded thing wins, and a key only it wrote arrives",
+    );
+
+    let older = history(vec![
+        (
+            DESIRED,
+            vec![write(
+                "topic:scrapbook",
+                "f1",
+                Some("stopped"),
+                Some(5),
+                active,
+            )],
+        ),
+        (
+            MODEL,
+            vec![write(
+                "topic:scrapbook",
+                "f2",
+                Some("beta"),
+                Some(10),
+                active,
+            )],
+        ),
+    ]);
+    assert_eq!(
+        spec(&survivor, &older),
+        held(&[(DESIRED, "running"), (MODEL, "alpha")]),
+        "an older write loses, and a write at the same moment loses to the survivor's",
+    );
+
+    let unstamped = history(vec![(
+        DESIRED,
+        vec![write(
+            "topic:scrapbook",
+            "f1",
+            Some("stopped"),
+            None,
+            active,
+        )],
+    )]);
+    assert_eq!(
+        spec(&survivor, &unstamped),
+        held(&[(DESIRED, "running"), (MODEL, "alpha")]),
+        "a write with no moment is older than a stamped one",
+    );
+
+    let archived = history(vec![(
+        DESIRED,
+        vec![write(
+            "topic:scrapbook",
+            "f1",
+            Some("stopped"),
+            Some(20),
+            FactStatus::Archived,
+        )],
+    )]);
+    assert_eq!(
+        spec(&survivor, &archived),
+        held(&[(DESIRED, "running"), (MODEL, "alpha")]),
+        "a write of an archived claim does not count",
+    );
+
+    let cleared = history(vec![(
+        MODEL,
+        vec![write("topic:scrapbook", "f1", None, Some(20), active)],
+    )]);
+    assert_eq!(
+        spec(&survivor, &cleared),
+        held(&[(DESIRED, "running")]),
+        "a newer clear leaves the key off the spec",
+    );
+
+    assert_eq!(
+        spec(&survivor, &BTreeMap::new()),
+        held(&[(DESIRED, "running"), (MODEL, "alpha")]),
+        "a duplicate that wrote no spec key leaves the spec as it was",
+    );
+}
+
 /// A State built by hand from `events`, declaring the shipped kinds as a booted
 /// store's State does, because a handle is judged against the kinds the State holds.
 fn replay<'a>(events: impl IntoIterator<Item = &'a ClaimEvent>) -> State {
