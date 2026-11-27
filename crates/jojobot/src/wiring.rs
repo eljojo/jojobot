@@ -49,16 +49,13 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::sessions::DoltSessions;
 use jojobot_adapters::fold::mail::FoldedMailboxes;
 use jojobot_adapters::fold::sessions::FoldedSessions;
-use jojobot_adapters::fold::{Folded, SharedFold};
 use jojobot_adapters::owners::MemoryOwners;
 use jojobot_adapters::search::{IndexedMailboxes, IndexedMemory, IndexedSessions, Retrieval};
 use jojobot_adapters::served_state::ServedState;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::mailbox::mention as mailbox_mention;
 use jojobot_domain::mailbox::{Mailboxes, OwnerIndex};
-use jojobot_domain::memory::Memory;
 use jojobot_domain::memory::MemoryError;
-use jojobot_domain::memory::mention;
 use jojobot_domain::memory::mention::roster::NameSource;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::search::Search;
@@ -97,11 +94,10 @@ async fn timed<T>(step: &'static str, work: impl std::future::Future<Output = T>
 /// loaded, and every read since the process began refused with "the kind set
 /// was never loaded".
 ///
-/// `bare` must already carry `.knowing(supplied)` — see the module doc for
-/// why that step stays with the caller.
+/// The stored handles are read before the supplied identities enter the State.
 ///
 pub async fn open_provisioned(
-    bare: &DoltMemory,
+    pool: &sqlx::MySqlPool,
     supplied: Provisions,
     held_kinds: &Result<Vec<(String, jojobot_domain::memory::types::Origin)>, MemoryError>,
 ) -> anyhow::Result<()> {
@@ -139,11 +135,10 @@ pub async fn open_provisioned(
     // **Read against the bare store, before `Provisioned` is laid over it**:
     // the wrapped store would resolve the handle to the supplied record and
     // report nothing.
-    match bare.list_entities(None).await {
+    match sqlx::query_scalar::<_, String>("SELECT id FROM entity").fetch_all(pool).await {
         Ok(held) => {
-            for handle in
-                jojobot_domain::memory::owned::stored_rows_under_supplied_handles(&held, &supplied)
-            {
+            for (entity, _) in supplied.records().filter(|(entity, _)| held.contains(&entity.id.0)) {
+                let handle = &entity.id;
                 tracing::info!(
                     %handle,
                     "store: a stored row is already at a handle this build supplies; the stored \
@@ -161,42 +156,11 @@ pub async fn open_provisioned(
     Ok(())
 }
 
-/// **Stage one: open the fold over the store, the layer that supplies what the
-/// build ships over the fold, and the index over both.**
-///
-/// The stack, from the store up: the store, the fold, `Mentioning`, the index.
-/// The fold answers every handle from the claims State, which holds what the
-/// build supplies as events the boot's reconcile appends. Both concrete wrappers come back, not trait objects, because a
-/// caller runs its own boot work against each of them (the fold's own
-/// `rebuild`, the index's full rebuild, or reading `list_entities` for the
-/// mention-text migration) before stage two.
-///
-/// **The fold sits closest to the store, under `Mentioning` and the
-/// index.** Both of those forward `fields` straight through (decision log
-/// 292's mechanism is this one wrapper, not a copy in each), so wherever a
-/// caller holds the outermost `Memory` — the index — a `fields` read
-/// reaches the fold before it reaches the store.
-pub async fn assemble_memory(
-    resolved: Arc<dyn Memory>,
-) -> anyhow::Result<(Arc<Folded>, Arc<IndexedMemory>)> {
-    let folded = Arc::new(Folded::new(resolved));
-    // **Mentions resolve above the fold and below the index.** A mention in a
-    // claim has to see the full entity list, and what search holds must be what
-    // a reader sees.
-    let memory: Arc<dyn Memory> = Arc::new(mention::Mentioning::new(Arc::new(SharedFold(
-        folded.clone(),
-    ))));
-    let indexed = Arc::new(
-        IndexedMemory::with_writer(memory, folded.writer()).context("opening the search index")?,
-    );
-    Ok((folded, indexed))
-}
 
 /// **The search index over the claims State alone**: it reads every document through the
 /// served state's reads, behind the gate and the lease gate it holds, and takes what a write
 /// touched from the writer's publication. It names no memory port. The served boot builds
-/// its index here; [`assemble_memory`] keeps the stack of the memory port for the cases that
-/// still write through it.
+/// its index here; test fixtures use the same concrete log read handle.
 pub fn assemble_index(served: &ServedState) -> anyhow::Result<Arc<IndexedMemory>> {
     Ok(Arc::new(
         IndexedMemory::over_reads(served.reads(), served.writer())
@@ -382,16 +346,6 @@ pub struct Booted {
     pub snapshots: Arc<jojobot_adapters::snapshot_keeper::ServingSnapshots>,
 }
 
-/// **The fill a server makes before it serves**: the fold takes a full read of
-/// the store, then the search index takes a full scan. The binary's boot and the
-/// story harness both call this, so a story serves from the image the operator's
-/// server serves from. A failed read is not fatal: the store is the truth, and
-/// refusing to start because a projection could not be built is worse than a thin
-/// `search`. It says so loudly instead.
-pub async fn fill_memory(folded: &Folded, indexed: &IndexedMemory) {
-    fill_fold(folded).await;
-    fill_search(indexed).await;
-}
 
 /// **The fold's fill**: the read of the kinds the store declares.
 /// **The served boot's fill**: the renewals the heartbeat home holds are laid over the State,
@@ -419,32 +373,6 @@ async fn fill_served(served: &ServedState) {
     }
 }
 
-async fn fill_fold(folded: &Folded) {
-    let filling = std::time::Instant::now();
-    // **The renewals the heartbeat home holds are laid over the State first**: a renewal is
-    // no event, and a fill reads nothing from the store.
-    if let Err(e) = folded.load_leases().await {
-        tracing::warn!(
-            error = %e,
-            "the heartbeat home could not be read, so a read the State answers fails and a \
-             read not yet moved onto the State goes to the store, until a write through this \
-             process fills the fold again"
-        );
-    }
-    match folded.rebuild().await {
-        Ok(things) => tracing::info!(
-            things,
-            elapsed_ms = filling.elapsed().as_millis() as u64,
-            "fold: the claims State answers every memory read"
-        ),
-        Err(e) => tracing::warn!(
-            error = %e,
-            "FOLD EMPTY — the boot read failed, so a read the State answers fails and a read \
-             not yet moved onto the State goes to the store, until a write through this \
-             process fills it again."
-        ),
-    }
-}
 
 /// **The search index's fill**: a full scan of the memory the fold serves. It reads
 /// the claims State, so it runs once the ledgers are open and, on a store whose import
@@ -714,7 +642,7 @@ pub async fn boot_store_observed(
     // declared: the first read of a stored row and the reconcile below are both given this
     // answer, and nothing writes the table.
     let held_kinds = jojobot_adapters::dolt::memory::kind_table_rows(store.pool()).await;
-    open_provisioned(&bare_memory, supplied.clone(), &held_kinds).await?;
+    open_provisioned(store.pool(), supplied.clone(), &held_kinds).await?;
 
     // **Wrapped in the decorators the story harness shares too** — see this
     // module's own doc for why this is two stages rather than one. The search
@@ -1400,7 +1328,7 @@ mod tests {
         assert!(require_journaled(&store).is_ok());
     }
 
-    use jojobot_domain::memory::testing::InMemoryMemory;
+    use jojobot_adapters::testing::log_harness::LogHarness;
     use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
     /// **The supply list reconcile tells a refusal from a retry by the same
@@ -1486,15 +1414,14 @@ mod tests {
         use jojobot_domain::session::{NewEntry, NewSession, Sid};
         use std::future::Future;
 
-        let (folded, indexed) = assemble_memory(Arc::new(InMemoryMemory::booted()))
-            .await
-            .unwrap();
+        let world = LogHarness::boot(&Default::default(), &[]).await;
+        let indexed = Arc::new(world.indexed().await);
         let writer = indexed.writer();
         let bare = Arc::new(InMemorySessions::new());
         let counted = Arc::new(CountedSessions::new(bare.clone()));
         let wired = assemble_ports(
             indexed,
-            Arc::new(folded.reads()),
+            Arc::new(world.reads.clone()),
             Arc::new(InMemoryMailboxes::knowing_any_owner()),
             counted.clone(),
             bare.write_stamp(),
@@ -1646,10 +1573,10 @@ mod tests {
     async fn the_day_a_boot_stamps_is_the_instances_and_utc_when_it_holds_none() {
         let (zone, instances_day) = a_zone_on_another_day_than_utc();
         let utc_day = Clock::Real.today_in(&jiff::tz::TimeZone::UTC);
-        let memory = InMemoryMemory::booted();
+        let memory = LogHarness::boot(&Default::default(), &[]).await;
         assert_eq!(
             the_day_of_this_boot(
-                &jojobot_domain::memory::testing::reads_of(&memory),
+                &memory.reads,
                 &Clock::Real
             )
             .await,
@@ -1659,12 +1586,14 @@ mod tests {
 
         let instance = EntityId::person(jojobot_domain::memory::INSTANCE_RECORD);
         memory
+            .writes
             .add_entity(NewEntity::new(instance.clone(), "Instance", "test"))
             .await
             .expect("add ok")
             .written()
             .expect("not blocked");
         memory
+            .writes
             .capture(jojobot_domain::memory::testing::contract::state(NewFact {
                 fields: std::collections::BTreeMap::from([(
                     "timezone".to_string(),
@@ -1679,7 +1608,7 @@ mod tests {
         assert_ne!(instances_day, utc_day, "the case needs two different days");
         assert_eq!(
             the_day_of_this_boot(
-                &jojobot_domain::memory::testing::reads_of(&memory),
+                &memory.reads,
                 &Clock::Real
             )
             .await,
@@ -1728,15 +1657,17 @@ mod tests {
         let (zone, instances_day) = a_zone_on_another_day_than_utc();
         let utc_day = Clock::Real.today_in(&jiff::tz::TimeZone::UTC);
         assert_ne!(instances_day, utc_day, "the case needs two different days");
-        let memory = InMemoryMemory::booted();
+        let memory = LogHarness::boot(&Default::default(), &[]).await;
         let instance = EntityId::person(jojobot_domain::memory::INSTANCE_RECORD);
         memory
+            .writes
             .add_entity(NewEntity::new(instance.clone(), "Instance", "test"))
             .await
             .expect("add ok")
             .written()
             .expect("not blocked");
         memory
+            .writes
             .capture(jojobot_domain::memory::testing::contract::state(NewFact {
                 fields: std::collections::BTreeMap::from([(
                     "timezone".to_string(),
@@ -1767,7 +1698,7 @@ mod tests {
             &writer,
             &store,
             &view("view:board", Some("view:loops")),
-            &jojobot_domain::memory::testing::reads_of(&memory),
+            &memory.reads,
             &Clock::Real,
         )
         .await
@@ -1804,7 +1735,6 @@ mod tests {
     #[tokio::test]
     async fn the_reconcile_carries_a_callers_key_on_a_shipped_name_into_the_state() {
         use jojobot_adapters::claims_import::import_claims_once;
-        use jojobot_adapters::dolt::memory::DoltMemory;
         use jojobot_adapters::testing::{Scratch, free_port};
         use jojobot_adapters::writer::Writer;
         use jojobot_domain::memory::owned::Provisions;
@@ -1823,7 +1753,6 @@ mod tests {
         let (mut store, _) = Dolt::ready(&scratch.0, free_port())
             .await
             .expect("the store comes up");
-        let bare = DoltMemory::open(store.pool().clone());
         import_claims_once(
             &Writer::default(),
             store.pool(),
@@ -1834,9 +1763,26 @@ mod tests {
         .expect("the import runs");
         // **Declared after the import**, so the State does not hold it: only the reconcile's
         // read of the store's type table can carry it there.
-        bare.declare_type(kept.clone(), None)
+        sqlx::query("DELETE FROM type_field WHERE type_name = ?")
+            .bind(&kept.name)
+            .execute(store.pool())
             .await
-            .expect("the store holds the declaration");
+            .expect("the retained caller declaration replaces the old rows");
+        for (ordinal, field) in kept.fields.iter().enumerate() {
+            sqlx::query("INSERT INTO type_field (type_name, key_name, ordinal, holds, folds, origin, owner, required, one_of, must) VALUES (?, ?, ?, ?, ?, ?, 'type', ?, ?, ?)")
+                .bind(&kept.name)
+                .bind(&field.key)
+                .bind(ordinal as i64 + 1)
+                .bind(field.holds_token())
+                .bind(field.folds.as_token())
+                .bind(kept.origin.as_token())
+                .bind(field.required)
+                .bind(field.one_of_cell())
+                .bind(&kept.must)
+                .execute(store.pool())
+                .await
+                .expect("the older store holds the caller's complete declaration");
+        }
         let writer = Writer::default();
         jojobot_adapters::testing::open_seam(&writer, store.pool()).await;
         let reads = jojobot_adapters::follower::Follower::over(writer.clone()).reads();
@@ -1865,90 +1811,6 @@ mod tests {
         store.stop().await;
     }
 
-    /// **`Folded` genuinely sits inside the whole assembled stack — it is not
-    /// merely forwarding to a store that happens to hold the right answer
-    /// anyway.** A value-only check here would pass even if `assemble_memory`
-    /// dropped `Folded` from the chain entirely: the store underneath still has
-    /// the right data either way. What proves the fold is in the live write path
-    /// is its own change count (`write_summary`): a write made THROUGH the whole
-    /// assembled stack moves it, and a write made AROUND the stack, straight to
-    /// the bare store, does not, because only a write the fold made counts.
-    #[tokio::test]
-    async fn a_write_through_the_assembled_stack_reaches_the_fold_underneath() {
-        let bare = Arc::new(InMemoryMemory::booted());
-        let resolved: Arc<dyn Memory> = bare.clone();
-        let (folded, indexed) = assemble_memory(resolved).await.expect("index opens");
-        // The boot fills the image; a fold nobody filled sends every read to
-        // the store, and the staleness below would prove nothing.
-        folded.rebuild().await.expect("the image fills");
-
-        let alpha = EntityId::person("person:alpha");
-        let before = folded.write_summary().await.expect("the summary reads");
-        indexed
-            .add_entity(NewEntity::new(alpha.clone(), "Alpha", "user-named"))
-            .await
-            .expect("add ok")
-            .written()
-            .expect("not blocked");
-        indexed
-            .capture(NewFact {
-                fields: std::collections::BTreeMap::from([(
-                    "due_on".to_string(),
-                    "2026-09-14".to_string(),
-                )]),
-                derived: ["due_on".to_string()].into_iter().collect(),
-                ..NewFact::about(
-                    alpha.clone(),
-                    "wired through the whole stack",
-                    date(2026, 9, 1),
-                )
-            })
-            .await
-            .expect("capture ok")
-            .written()
-            .expect("not blocked");
-        let through = folded.write_summary().await.expect("the summary reads");
-        assert_ne!(
-            before, through,
-            "a write through the outermost assembled port must move the fold's own change count"
-        );
-
-        assert_eq!(
-            folded
-                .fields(&alpha)
-                .await
-                .expect("fields ok")
-                .get("due_on"),
-            Some(&"2026-09-14".to_string()),
-            "a write through the outermost assembled port must reach the fold beneath it"
-        );
-
-        // Straight to the bare store, around `indexed`, `Mentioning` and
-        // `folded` alike — the shape a second writer would take.
-        bare.capture(NewFact {
-            fields: std::collections::BTreeMap::from([(
-                "due_on".to_string(),
-                "2026-09-21".to_string(),
-            )]),
-            derived: ["due_on".to_string()].into_iter().collect(),
-            ..NewFact::about(
-                alpha.clone(),
-                "written around the whole stack",
-                date(2026, 9, 8),
-            )
-        })
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("not blocked");
-
-        assert_eq!(
-            through,
-            folded.write_summary().await.expect("the summary reads"),
-            "a write around the stack is no write of the fold's, so it moves nothing the fold \
-             counts: the count moves only for a write that went through the fold"
-        );
-    }
 
     /// **The images of mail and runs sit inside the whole assembled stack.** A
     /// filled image answers from memory, so a write made AROUND the stack,
@@ -1963,14 +1825,13 @@ mod tests {
         use jojobot_domain::session::testing::InMemorySessions;
         use jojobot_domain::session::{NewSession, Sessions, Sid};
 
-        let bare: Arc<dyn Memory> = Arc::new(InMemoryMemory::booted());
-        let (folded, indexed) = assemble_memory(bare).await.expect("index opens");
-        folded.rebuild().await.expect("the memory image fills");
+        let world = LogHarness::boot(&Default::default(), &[]).await;
+        let indexed = Arc::new(world.indexed().await);
         let mail = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let runs = Arc::new(InMemorySessions::new());
         let wired = assemble_ports(
             indexed,
-            Arc::new(folded.reads()),
+            Arc::new(world.reads.clone()),
             mail.clone(),
             runs.clone(),
             runs.write_stamp(),

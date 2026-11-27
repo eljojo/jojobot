@@ -9,14 +9,13 @@
 //! `open_provisioned`.
 
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
 use jojobot_domain::memory::owned::Provisions;
 
 use jojobot_adapters::testing::Scratch;
 
-async fn a_real_store(name: &str) -> (Scratch, Dolt, DoltMemory) {
+async fn a_real_store(name: &str) -> (Scratch, Dolt) {
     let path = jojobot_adapters::testing::scratch_path(&format!("jojobot-single-store-{name}"));
     std::fs::create_dir_all(&path).expect("a scratch directory");
     let scratch = Scratch(path.clone());
@@ -24,17 +23,16 @@ async fn a_real_store(name: &str) -> (Scratch, Dolt, DoltMemory) {
         .await
         .expect("the store comes up");
     migrate::run(server.pool()).await.expect("the schema");
-    let bare = DoltMemory::open(server.pool().clone());
-    (scratch, server, bare)
+    (scratch, server)
 }
 
 /// **A second provision in the same process succeeds, and each store answers its own
 /// reads.**
 #[tokio::test]
 async fn a_second_provision_in_the_same_process_is_allowed() {
-    let (scratch_a, mut server_a, bare_a) = a_real_store("a").await;
+    let (scratch_a, mut server_a) = a_real_store("a").await;
     let held_a = jojobot_adapters::dolt::memory::kind_table_rows(server_a.pool()).await;
-    jojobot::wiring::open_provisioned(&bare_a, Provisions::new(vec![]), &held_a)
+    jojobot::wiring::open_provisioned(server_a.pool(), Provisions::new(vec![]), &held_a)
         .await
         .expect("the first provision in a process succeeds");
     let state_a =
@@ -46,9 +44,9 @@ async fn a_second_provision_in_the_same_process_is_allowed() {
         .await
         .expect("the first store answers reads");
 
-    let (scratch_b, mut server_b, bare_b) = a_real_store("b").await;
+    let (scratch_b, mut server_b) = a_real_store("b").await;
     let held_b = jojobot_adapters::dolt::memory::kind_table_rows(server_b.pool()).await;
-    jojobot::wiring::open_provisioned(&bare_b, Provisions::new(vec![]), &held_b)
+    jojobot::wiring::open_provisioned(server_b.pool(), Provisions::new(vec![]), &held_b)
         .await
         .expect("a second store provisioned in the same process succeeds");
     let state_b =
