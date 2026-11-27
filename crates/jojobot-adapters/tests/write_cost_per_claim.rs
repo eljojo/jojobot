@@ -206,8 +206,11 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
         put(&memory_store, claim(&wide, &owner, n, Some(&anchor))).await;
     }
 
-    // The stack the server serves through, store to index.
+    // The stack the server serves through, store to index: a restart over the log the seeding
+    // wrote. The seeding store lets go of the log first, because one writer holds a log at a
+    // time, and the new store opens its ledgers on the log that is already begun.
     drop(memory_store);
+    drop(seed);
     let supplied = Provisions::new(Vec::new());
     let provisioned: Arc<DoltMemory> = Arc::new(
         DoltMemory::open(counter.clone())
@@ -215,13 +218,10 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
             .knowing(supplied),
     );
     let folded = Arc::new(
-        jojobot_adapters::testing::TestStore::over(&counter, provisioned)
+        jojobot_adapters::testing::TestStore::over_begun_log(&counter, provisioned)
             .await
             .into_folded(),
     );
-    // The index reads the claims State, which the writer holds once its ledgers are
-    // open, as the boot opens them before the fill.
-    jojobot_adapters::testing::open_seam(&folded.writer(), &counter).await;
     folded.rebuild().await.expect("the image fills");
     let indexed = Arc::new(
         IndexedMemory::over_reads(folded.reads(), folded.writer()).expect("the search index opens"),
