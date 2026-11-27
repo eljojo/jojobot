@@ -3,13 +3,12 @@
 use std::sync::Arc;
 
 use jiff::civil::date;
-use jojobot_adapters::claims_log::codec;
 use jojobot_adapters::dolt::{memory::DoltMemory, migrate};
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{legacy, shared_database, without_stamps};
 use jojobot_domain::memory::{
     EntityId, EntityPatch, EntitySnapshot, EntityVersion, FactAddress, FactId, FactPatch,
-    FieldAges, NewEntity, NewFact,
+    FieldAges, Memory, NewEntity, NewFact,
 };
 use sqlx::Row;
 
@@ -107,28 +106,6 @@ async fn persisted_child_ages(
         .map(|(key, stamp)| (key, stamp.parse().expect("a fixture moment")))
         .collect();
     Ok(FieldAges { newest, keys })
-}
-
-// This State comes from persisted historical rows, not the live writer's lender
-// or its event stream. Re-import after the moved-claim rewrite to keep that edge.
-async fn persisted_reads(store: &DoltMemory) -> jojobot_domain::log::claims::Reads {
-    let rows = store.import_rows().await.expect("the historical rows read");
-    let mut events =
-        jojobot_domain::log::claims::import::import(&rows.rows).expect("the historical rows map");
-    // The completion event identifies imported histories. Without it, replay
-    // treats empty kept lists as native writes, contrary to the architect's f49.
-    events.push(jojobot_domain::log::claims::import::import_completed(
-        events.len(),
-    ));
-    let events: Vec<_> = events
-        .iter()
-        .map(|event| codec::decode(&codec::encode(event)).expect("the imported event reads back"))
-        .collect();
-    let state = jojobot_domain::log::claims::State::replay(&events);
-    jojobot_domain::log::claims::Reads::new(
-        Arc::new(std::sync::Mutex::new(state)),
-        Arc::new(|| Ok(())),
-    )
 }
 
 // The old writer copied the whole current row into each name revision.
@@ -402,22 +379,47 @@ async fn merge_versions_folded_reads_match_the_store() {
     )
     .serialised_by(folded.writer().serial());
     let gone = EntityId("person:bart".into());
+    let survivor = EntityId("person:homer".into());
+    // Forwarded reads use the survivor's SQL rows; the duplicate keeps its own scan stub.
     let mut differences = Vec::new();
     macro_rules! same {
         (claim_histories) => {{
             let actual = reads.claim_histories(&gone).await.map(|histories| {
                 histories.into_iter().collect::<std::collections::BTreeMap<_, _>>()
             });
-            let expected = persisted_reads(&store).await.claim_histories(&gone).await.map(|histories| {
+            let expected = store.claim_histories(&survivor).await.map(|mut histories| {
+                // Legacy empty kept lists mean unrecorded on import, not a native empty list.
+                for write in histories.values_mut().flatten() {
+                    assert_eq!(write.refs, Some(Vec::new()), "the legacy fixture kept no refs");
+                    assert_eq!(write.stands_for, Some(Vec::new()), "the legacy fixture kept no claims");
+                    write.refs = None;
+                    write.stands_for = None;
+                }
                 histories.into_iter().collect::<std::collections::BTreeMap<_, _>>()
             });
             if actual != expected {
                 differences.push(format!("claim_histories: State {actual:?}; store {expected:?}"));
             }
         }};
+        (entity_history) => {{
+            let actual = reads.entity_history(&gone).await.expect("the State history");
+            let expected = persisted_history(&pool, &survivor).await.expect("the SQL history");
+            let actual = without_stamps(&format!("{actual:?}"));
+            let expected = without_stamps(&format!("{expected:?}"));
+            if actual != expected {
+                differences.push(format!("entity_history: State {actual}; SQL {expected}"));
+            }
+        }};
+        (scan_entity) => {{
+            let actual = reads.scan_entity(&gone).await.expect("the State scan");
+            let expected = store.scan_entity(&gone).await.expect("the SQL scan");
+            if actual != expected {
+                differences.push(format!("scan_entity: State {actual:?}; SQL {expected:?}"));
+            }
+        }};
         ($method:ident $(, $arg:expr)*) => {{
             let actual = format!("{:?}", reads.$method(&gone $(, $arg)*).await);
-            let expected = format!("{:?}", persisted_reads(&store).await.$method(&gone $(, $arg)*).await);
+            let expected = format!("{:?}", store.$method(&survivor $(, $arg)*).await);
             let (actual, expected) = if matches!(stringify!($method), "entity_history" | "field_ages") {
                 (without_stamps(&actual), without_stamps(&expected))
             } else {
