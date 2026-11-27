@@ -283,6 +283,7 @@ impl Reads {
     }
 
     pub fn image_field(&self, entity: &EntityId, key: &str) -> Option<Option<String>> {
+        self.named("image_field").ok()?;
         // A role read while the renewals are missing is no answer; this read is
         // sync, so it does not retry the load.
         if let Some(leases) = &self.leases
