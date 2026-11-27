@@ -34,8 +34,18 @@ async fn imported_kept_marks(moved: bool, chain: bool) -> (
     }
     let source = memory.seed_capture(NewFact::about(folded.clone(), "runs the store", date(2026, 9, 1)))
         .await.expect("capture").written().expect("allowed").address();
+    let field = jojobot_domain::memory::types::Field::listing(
+        "regulars", jojobot_domain::memory::types::ValueType::Reference,
+    );
+    sqlx::query("INSERT INTO type_field (type_name, key_name, ordinal, holds, folds, origin, owner, required, one_of, must) VALUES ('regulars-fixture', ?, 1, ?, ?, 'declared', 'type', ?, ?, NULL)")
+        .bind(&field.key).bind(field.holds_token()).bind(field.folds.as_token())
+        .bind(field.required).bind(field.one_of_cell()).execute(&pool).await.expect("the historical reference-list declaration");
     let mut pointer = NewFact::about(pointing.clone(), "knows the grocer", date(2026, 9, 1));
     pointer.refs = vec![folded.clone()];
+    for key in ["friends", "regulars"] {
+        pointer.fields.insert(key.into(), "person:apu, person:homer".into());
+        pointer.sets.insert(key.into());
+    }
     let mut kept = memory.seed_capture(pointer).await.expect("capture").written().expect("allowed");
     let pointing_claim = kept.address();
     kept.home = keys[2].clone();
@@ -68,6 +78,14 @@ async fn imported_kept_marks(moved: bool, chain: bool) -> (
         }
         sqlx::query("UPDATE fact_event_ref SET entity = ? WHERE entity = ?")
             .bind(keys[0].as_str()).bind(keys[1].as_str()).execute(&pool).await.expect("the pointer moves");
+        for key in ["friends", "regulars"] {
+            sqlx::query("UPDATE field_write SET value = ? WHERE entity = ? AND `key` = ?")
+                .bind(jojobot_domain::memory::marked_stored_handle(keys[0].as_str()))
+                .bind(keys[2].as_str()).bind(key).execute(&pool).await.expect("the older merge rewrites the list");
+            sqlx::query("DELETE FROM field_link WHERE entity = ? AND `key` = ? AND target = ?")
+                .bind(keys[2].as_str()).bind(key).bind(keys[1].as_str())
+                .execute(&pool).await.expect("the duplicate list target is removed");
+        }
     }
     if chain {
         let lisa = EntityId::person("person:lisa");
@@ -83,6 +101,18 @@ async fn imported_kept_marks(moved: bool, chain: bool) -> (
 }
 
 type KeptMarks = (Option<Vec<String>>, Option<Vec<String>>);
+
+#[tokio::test]
+async fn a_list_naming_both_sides_of_a_merge_reads_the_survivor_once() {
+    for placed in ["moved", "left"] {
+        let (reads, pointing_claim, _) = imported_kept_marks(placed == "moved", false).await;
+        let held = reads.fields(&pointing_claim.home).await.expect("the fields read");
+        for key in ["friends", "regulars"] {
+            assert_eq!(held.get(key).map(String::as_str), Some("person:homer"),
+                "{placed}: {key}: {held:?}");
+        }
+    }
+}
 
 fn kept_marks_of(writes: &[ClaimWrite]) -> Vec<KeptMarks> {
     writes.iter().map(|write| (
