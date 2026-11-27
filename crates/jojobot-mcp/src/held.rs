@@ -1977,6 +1977,146 @@ mod tests {
         );
     }
 
+    /// **Two handlers over one world, the second failing the Nth read of a history**: the
+    /// counter holds the number of the read to fail, counts down with each history read
+    /// (a claim's, an entity's) and is zero once the failing one has run, so a case that
+    /// sets it can say the failure happened.
+    fn healthy_and_failing_history_read(
+        counter: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> (Jojobot, Jojobot) {
+        use std::sync::atomic::Ordering;
+        let (healthy, blind) = healthy_and_down(Down::Nothing);
+        let blind = blind.with_reads(healthy.reads.clone().with_read_fault(move |read| {
+            if !matches!(read, "claim_history" | "claim_histories" | "entity_history") {
+                return Ok(());
+            }
+            match counter.load(Ordering::SeqCst) {
+                0 => Ok(()),
+                1 => {
+                    counter.store(0, Ordering::SeqCst);
+                    Err(jojobot_domain::memory::MemoryError::Store(
+                        "a read fails".into(),
+                    ))
+                }
+                n => {
+                    counter.store(n - 1, Ordering::SeqCst);
+                    Ok(())
+                }
+            }
+        }));
+        (healthy, blind)
+    }
+
+    /// **A history read that fails once does not lose the notice.** Otto holds a
+    /// claim; another session edits it; the read of the claim's history that
+    /// would tell Otto fails once. That answer says nothing, and Otto's held
+    /// version stays where it was, so the next answer reads again and names the
+    /// edit. The counter says the failure happened, so the case cannot pass on a
+    /// read that never failed.
+    #[tokio::test]
+    async fn a_history_read_that_fails_once_keeps_the_held_version_for_the_next_answer() {
+        use rmcp::handler::server::wrapper::Parameters;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let counter = Arc::new(AtomicUsize::new(0));
+        let (healthy, blind) = healthy_and_failing_history_read(counter.clone());
+        ensure(&healthy, "person:homer").await;
+        make_bot(&healthy, "otto").await;
+        make_bot(&healthy, "gamma").await;
+        let claim =
+            address_of(&capture_ok(&healthy, capture_args("person:homer", "likes donuts")).await);
+        let otto = as_bot(&blind, "otto");
+        let other = as_bot(&healthy, "gamma");
+
+        // Otto is served the claim, so he holds it as written once.
+        let mut served = answered(serde_json::json!({
+            "claims": [{"address": claim, "content": "likes donuts", "provenance": "inference"}],
+        }));
+        blind.add_held_changed(&mut served, Some(&otto)).await;
+
+        // Another session edits it.
+        healthy
+            .update_fact(Parameters(UpdateFactArgs {
+                sid: Some(other),
+                content: Some("likes donuts and beer".into()),
+                provenance: Some("inference".into()),
+                ..update_args(&claim)
+            }))
+            .await
+            .expect("the other session edits the claim");
+
+        // The second history read of the next answer fails, the first does not.
+        counter.store(2, Ordering::SeqCst);
+        let mut first = answered(serde_json::json!({"status": "ok"}));
+        blind.add_held_changed(&mut first, Some(&otto)).await;
+        assert_eq!(counter.load(Ordering::SeqCst), 0, "the read failed");
+        assert!(
+            body_in(&first).get(HELD_CHANGED).is_none(),
+            "a failed read tells nothing: {first:?}"
+        );
+
+        // The next answer reads again and names the edit.
+        let mut next = answered(serde_json::json!({"status": "ok"}));
+        blind.add_held_changed(&mut next, Some(&otto)).await;
+        let told = body_in(&next);
+        assert_eq!(
+            told[HELD_CHANGED][0]["address"], claim,
+            "the edit is told on the answer after the failed read: {told}"
+        );
+        assert_eq!(told[HELD_CHANGED][0]["claim"], "edited", "{told}");
+    }
+
+    /// **An entity's history read that fails once does not lose the notice.**
+    /// Otto holds Homer; another session adds a claim; the read of Homer's
+    /// claims that would tell Otto fails once. That answer says nothing, and the
+    /// next answer, with the read healthy, names the new claim. The entity path
+    /// reads claim histories through the claim-history read, so the counter that
+    /// fails it says the failure happened.
+    #[tokio::test]
+    async fn an_entity_history_read_that_fails_once_keeps_the_held_version_for_the_next_answer() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let counter = Arc::new(AtomicUsize::new(0));
+        let (healthy, blind) = healthy_and_failing_history_read(counter.clone());
+        ensure(&healthy, "person:homer").await;
+        make_bot(&healthy, "otto").await;
+        make_bot(&healthy, "gamma").await;
+        capture_ok(&healthy, capture_args("person:homer", "likes donuts")).await;
+        let otto = as_bot(&blind, "otto");
+        let other = as_bot(&healthy, "gamma");
+
+        let mut served = answered(serde_json::json!({
+            "objects": [{"id": "person:homer", "name": "Homer"}],
+        }));
+        blind.add_held_changed(&mut served, Some(&otto)).await;
+
+        let added = capture_ok(
+            &healthy,
+            CaptureArgs {
+                sid: Some(other),
+                ..capture_args("person:homer", "likes beer")
+            },
+        )
+        .await;
+        let new_claim = address_of(&added);
+
+        counter.store(1, Ordering::SeqCst);
+        let mut failed = answered(serde_json::json!({"status": "ok"}));
+        blind.add_held_changed(&mut failed, Some(&otto)).await;
+        assert_eq!(counter.load(Ordering::SeqCst), 0, "the read failed");
+        assert!(
+            body_in(&failed).get(HELD_CHANGED).is_none(),
+            "a failed read tells nothing: {failed:?}"
+        );
+
+        let mut next = answered(serde_json::json!({"status": "ok"}));
+        blind.add_held_changed(&mut next, Some(&otto)).await;
+        let told = body_in(&next);
+        assert_eq!(told[HELD_CHANGED][0]["handle"], "person:homer", "{told}");
+        assert_eq!(
+            told[HELD_CHANGED][0]["claims_new"][0], new_claim,
+            "the claim is told on the answer after the failed read: {told}"
+        );
+    }
+
     /// **A list that a read rendered before another session's write is not held at
     /// the version that write made.** The list's own progress and the state of the
     /// work an entry links both moved; the second read has to carry them.

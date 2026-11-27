@@ -810,6 +810,7 @@ impl Reads {
         &self,
         entity: &EntityId,
     ) -> Result<HashMap<FactId, Vec<ClaimWrite>>, MemoryError> {
+        self.named("claim_histories")?;
         self.leased(entity).await?;
         self.served(entity, |state, object, _| {
             let mut chains = state.claim_chains_of(object);
@@ -832,6 +833,7 @@ impl Reads {
         &self,
         address: &FactAddress,
     ) -> Result<Vec<ClaimWrite>, MemoryError> {
+        self.named("claim_history")?;
         self.leased(&address.home).await?;
         let answered = self.at(|state| {
             let mut chain = stored_chain_in(state, address)?;
@@ -864,6 +866,7 @@ impl Reads {
         &self,
         entity: &EntityId,
     ) -> Result<Vec<EntityVersion>, MemoryError> {
+        self.named("entity_history")?;
         self.leased(entity).await?;
         self.served(entity, |state, object, _| {
             let mut versions = state.entity_versions_of(object);
