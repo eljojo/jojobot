@@ -5,7 +5,7 @@
 
 use jiff::civil::date;
 use jojobot_domain::log::ObjectId;
-use jojobot_domain::log::claims::{State, import};
+use jojobot_domain::log::claims::{State, Writes, import};
 use jojobot_domain::memory::{
     Edge, EdgeShape, EntityId, FactAddress, FactPatch, Guarded, Memory, NewEntity, NewFact,
     Override, Provenance, guard,
@@ -22,7 +22,7 @@ use crate::dolt::memory::DoltMemory;
 use crate::dolt::migrate;
 use crate::testing::{Scratch, free_port, migrated_database};
 
-async fn thing(memory: &dyn Memory, handle: &str, name: &str) -> EntityId {
+async fn thing(memory: &Writes, handle: &str, name: &str) -> EntityId {
     let id = EntityId(handle.to_string());
     let new = NewEntity::new(id.clone(), name, "fixture");
     match memory.add_entity(new.clone()).await.expect("add") {
@@ -49,7 +49,7 @@ async fn thing(memory: &dyn Memory, handle: &str, name: &str) -> EntityId {
 }
 
 async fn say(
-    memory: &dyn Memory,
+    memory: &Writes,
     about: &EntityId,
     what: &str,
     fields: &[(&str, &str)],
@@ -101,7 +101,7 @@ async fn compare(merged: bool) {
     // a writer and the reads below ask the store under it.
     let begun = crate::testing::TestStore::open(&pool).await;
     let store = (*begun.store).clone();
-    let memory = begun.into_folded();
+    let memory = begun.writes.clone();
 
     let homer = thing(&memory, "person:homer", "Homer").await;
     let marge = thing(&memory, "person:marge", "Marge").await;
@@ -174,7 +174,7 @@ async fn compare(merged: bool) {
     // **A moved claim is edited at the address the merge serves it at**, so the
     // store holds a write of it filed under the survivor and the label the merge
     // gave it, after the merge.
-    let served_at = memory
+    let served_at = store
         .merge_events(Some(&lisa))
         .await
         .expect("the merge is read")

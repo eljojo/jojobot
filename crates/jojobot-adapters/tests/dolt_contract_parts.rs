@@ -58,18 +58,16 @@ fn the_parts_of_every_contract_family_cover_every_case() {
     memory::searchable_parts_cover_every_case(memory::PARTS);
 }
 
-/// **The memory contract, wrapped in a fold, against the real store.** `Folded`
-/// forwards every guard, every read and every write it does not itself
-/// refresh straight to Dolt, so this is the regression test for that claim
-/// against the store the fold exists to spare, not only against the fake. One
+/// **The memory contract against the real store**, opened as the served process opens it. One
 /// test per part.
 async fn folded_contract_part(part: usize) {
     let expected = memory::part_share(memory::case_count(), part);
     one_part_of_the_contract("memory_folded", part, expected, move |pool| async move {
-        let folded = jojobot_adapters::testing::TestStore::open(&pool)
+        let store = (*jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded();
-        memory::run_part(&folded, part, memory::PARTS).await
+            .store)
+            .clone();
+        memory::run_part(&store, part, memory::PARTS).await
     })
     .await;
 }
@@ -114,10 +112,11 @@ async fn alone_contract_part(part: usize) {
         migrate::run(&pool).await.expect("the schema");
         booted(&pool).await;
         let ran = tokio::spawn(async move {
-            let folded = jojobot_adapters::testing::TestStore::open(&pool)
+            let store = (*jojobot_adapters::testing::TestStore::open(&pool)
                 .await
-                .into_folded();
-            memory::run_part(&folded, case, total).await
+                .store)
+                .clone();
+            memory::run_part(&store, case, total).await
         })
         .await;
         match ran {
@@ -170,11 +169,11 @@ async fn scan_entity_part(part: usize) {
     one_part_of_the_contract("scan-entity", part, expected, move |pool| async move {
         // The contract writes the claims log, so both scans must read its State.
         let jojobot_adapters::testing::TestStore {
-            folded,
+            store,
             reads: memory,
             ..
         } = jojobot_adapters::testing::TestStore::open(&pool).await;
-        let ran = memory::run_part(&*folded, part, memory::PARTS).await;
+        let ran = memory::run_part(&*store, part, memory::PARTS).await;
 
         let whole = memory.scan().await.expect("the full scan answers");
         // The floor of the whole run was fifty documents; each part holds its
@@ -247,11 +246,10 @@ jojobot_domain::contract_parts!(tokio::test(flavor = "multi_thread", worker_thre
 async fn indexed_contract_part(part: usize) {
     let expected = memory::searchable_part_share(part);
     one_part_of_the_contract("memory-indexed", part, expected, move |pool| async move {
-        let state = Arc::new(jojobot_adapters::fold::Folded::new(
-            jojobot_adapters::testing::TestStore::open(&pool)
-                .await
-                .store,
-        ));
+        let store = jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .store;
+        let state = Arc::new(jojobot_adapters::fold::Folded::new(store.clone()));
         let indexed = Arc::new(
             IndexedMemory::over_reads(state.reads(), state.writer())
                 .expect("the search index opens"),
@@ -264,7 +262,7 @@ async fn indexed_contract_part(part: usize) {
         state.rebuild().await.expect("the fold loads");
         indexed.rebuild().await.expect("the boot scan reads");
         memory::run_part_searchable(
-            &*state,
+            &*store,
             &Retrieval::new(indexed.index(), vec![]),
             part,
             memory::PARTS,

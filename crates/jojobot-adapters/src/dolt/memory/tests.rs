@@ -1943,7 +1943,7 @@ async fn dolt_satisfies_the_role_claim_contract() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
 
-    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
+    let memory = (*crate::testing::TestStore::open(&pool).await.store).clone();
     let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
         "jojobot".into(),
     ));

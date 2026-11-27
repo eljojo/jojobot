@@ -14,9 +14,10 @@ async fn dolt_refuses_a_rewrite_of_a_claim_a_newer_claim_displaced() {
     migrate::run(&pool).await.expect("the schema");
     // An edit is decided over the State a writer holds, so the contract writes
     // through one.
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
+    let memory = (*jojobot_adapters::testing::TestStore::open(&pool)
         .await
-        .into_folded();
+        .store)
+        .clone();
     contract::a_rewrite_of_a_claim_a_newer_claim_displaced_is_refused(&memory).await;
     contract::a_rewrite_naming_the_keys_it_must_back_is_refused_without_a_revision(&memory).await;
 }

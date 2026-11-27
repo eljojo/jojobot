@@ -7,6 +7,7 @@ use crate::testing::log_harness::LogHarness;
 use jiff::civil::date;
 use jojobot_domain::log::claims::Writes;
 use jojobot_domain::memory::search::{Coverage, Search, SearchQuery};
+use jojobot_domain::memory::{NewEntity, NewFact};
 
 fn alpha() -> EntityId {
     EntityId::person("person:alpha")

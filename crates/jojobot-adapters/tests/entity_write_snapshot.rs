@@ -216,9 +216,10 @@ async fn the_history_of_an_entity_follows_its_handle_and_marks_what_an_older_bui
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
 
-    let writer = jojobot_adapters::testing::TestStore::open(&pool)
+    let writer = (*jojobot_adapters::testing::TestStore::open(&pool)
         .await
-        .into_folded();
+        .store)
+        .clone();
     contract::an_entity_history_returns_each_earlier_value_in_order_naming_its_session(&writer)
         .await;
 

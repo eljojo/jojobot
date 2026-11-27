@@ -3,6 +3,8 @@ use jiff::civil::date;
 use jojobot_domain::log::claims::{ClaimsLender, State, WritePort, Writes};
 use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::types::{Field, ValueType};
+use jojobot_domain::memory::{EntityPatch, FactId, NewEntity, NewFact};
+use std::collections::BTreeMap;
 
 fn alpha() -> EntityId {
     EntityId::person("person:alpha")

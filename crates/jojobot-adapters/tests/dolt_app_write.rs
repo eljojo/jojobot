@@ -52,11 +52,12 @@ async fn dolt_satisfies_the_app_contract_when_folded() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let folded = jojobot_adapters::testing::TestStore::open(&pool)
+    let store = (*jojobot_adapters::testing::TestStore::open(&pool)
         .await
-        .into_folded();
+        .store)
+        .clone();
 
-    memory::run_all_app(&folded).await;
+    memory::run_all_app(&store).await;
 }
 
 fn principal() -> AppPrincipal {

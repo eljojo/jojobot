@@ -3413,16 +3413,13 @@ async fn the_dolt_store_keeps_a_mention_as_a_badge_and_serves_it_as_a_handle() {
 
     // The case archives a thing it moved, which is decided over the claims State a
     // writer holds, so the handle moves through that writer too.
-    let writer = Arc::new(
-        jojobot_adapters::testing::TestStore::open(&pool)
-            .await
-            .into_folded(),
-    );
-    let bare: Arc<dyn jojobot_domain::memory::Memory> = writer.clone();
+    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let writes = opened.writes.clone();
+    let bare: Arc<dyn jojobot_domain::memory::Memory> = Arc::new((*opened.store).clone());
     memory::run_all_mentioning(
         &jojobot_domain::memory::mention::Mentioning::new(bare.clone()),
         &*bare,
-        &DoltRehandles(writer),
+        &DoltRehandles(writes),
     )
     .await;
 }
@@ -3431,7 +3428,7 @@ async fn the_dolt_store_keeps_a_mention_as_a_badge_and_serves_it_as_a_handle() {
 /// case reads and writes through, which keeps the badge and leaves the former
 /// handle behind. An edit of the row from outside jojobot is no way to make the
 /// state, because the claims State would not know of it (decision 292).
-struct DoltRehandles(Arc<jojobot_adapters::fold::Folded>);
+struct DoltRehandles(jojobot_domain::log::claims::Writes);
 
 #[async_trait::async_trait]
 impl memory::Rehandles for DoltRehandles {
@@ -3492,12 +3489,13 @@ async fn dolt_satisfies_the_supplied_record_guard_contract() {
         std::collections::BTreeMap::new(),
     )]);
     let known = jojobot_adapters::testing::TestStore::knowing(&pool, supplied.clone()).await;
-    memory::add_entity_guards_hold_for_stored_and_supplied(&*known, &*known).await;
-    memory::a_claim_on_a_supplied_record_reads_back(&*known).await;
-    memory::a_companion_claim_for_a_supplied_record_is_written_and_no_row_appears(&*known).await;
-    memory::a_rename_of_a_supplied_handle_is_refused_not_a_silent_no_op(&*known).await;
-    memory::an_archive_of_a_supplied_handle_is_refused_not_a_silent_no_op(&*known).await;
-    memory::a_merge_naming_a_supplied_handle_is_refused_not_a_silent_no_op(&*known).await;
+    memory::add_entity_guards_hold_for_stored_and_supplied(&*known.store, &*known.store).await;
+    memory::a_claim_on_a_supplied_record_reads_back(&*known.store).await;
+    memory::a_companion_claim_for_a_supplied_record_is_written_and_no_row_appears(&*known.store)
+        .await;
+    memory::a_rename_of_a_supplied_handle_is_refused_not_a_silent_no_op(&*known.store).await;
+    memory::an_archive_of_a_supplied_handle_is_refused_not_a_silent_no_op(&*known.store).await;
+    memory::a_merge_naming_a_supplied_handle_is_refused_not_a_silent_no_op(&*known.store).await;
 
     store.stop().await;
 }

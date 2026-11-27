@@ -6,6 +6,7 @@ use crate::testing::log_harness::LogHarness;
 use jiff::civil::date;
 use jojobot_domain::log::claims::Writes;
 use jojobot_domain::memory::Override;
+use jojobot_domain::memory::{NewEntity, NewFact};
 
 fn person(slug: &str) -> EntityId {
     EntityId::person(format!("person:{slug}"))
