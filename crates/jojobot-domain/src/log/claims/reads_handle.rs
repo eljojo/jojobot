@@ -790,18 +790,35 @@ impl Reads {
         self.leased(entity).await?;
         self.served(entity, |state, object, _| {
             let mut trails = state.key_trails_served(object);
-            let notes: Vec<&str> = trails
+            // **The notes and the values a reader is served**: a value holding a stored mark
+            // reads as the handle its badge answers to, as the fields of the thing do.
+            let texts: Vec<String> = trails
                 .history
                 .values()
                 .flatten()
-                .filter_map(|w| w.note.as_deref())
+                .flat_map(|w| [w.note.as_deref(), w.value.as_deref()])
+                .chain(trails.record_writes.iter().map(|w| w.value.as_deref()))
+                .flatten()
+                .map(str::to_string)
                 .collect();
-            if notes.is_empty() {
+            if texts.is_empty() {
                 return Ok(trails);
             }
-            let known = known_among(state, &notes)?;
+            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+            let known = known_among(state, &texts)?;
+            let unbound = |value: &mut Option<String>| {
+                if let Some(held) = value
+                    && held.contains(mention::MARK)
+                {
+                    *held = mention::unbound_expression(held, &known);
+                }
+            };
             for write in trails.history.values_mut().flatten() {
                 mention::render_write_note(&known.kinds, write, &known);
+                unbound(&mut write.value);
+            }
+            for write in &mut trails.record_writes {
+                unbound(&mut write.value);
             }
             Ok(trails)
         })
