@@ -8408,9 +8408,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
     let sessions = DoltSessions::open(pool.clone());
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
@@ -8421,6 +8419,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         ("thing:battery", "The Battery"),
     ] {
         memory
+            .writes
             .add_entity(NewEntity::new(EntityId(handle.into()), name, "case"))
             .await
             .expect("added")
@@ -8429,7 +8428,16 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
     }
     let milhouse = EntityId("bot:milhouse".into());
     let lisa = EntityId("bot:lisa".into());
-    let lisa_key = EntityId(badge_of(&pool, "bot:lisa").await);
+    let lisa_key = memory
+        .reads
+        .at(|state| {
+            let object = state
+                .resolve("bot:lisa")
+                .expect("the State holds the bot")
+                .clone();
+            jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
+        })
+        .expect("the State is read");
     for (bot, run) in [(milhouse.clone(), "sa01"), (lisa_key, "sb01")] {
         sessions
             .begin(NewSession {
@@ -8452,6 +8460,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
     };
 
     memory
+        .writes
         .capture(memory::state(NewFact {
             fields: [("thought_capacity".to_string(), "2".to_string())]
                 .into_iter()
@@ -8467,6 +8476,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         ("thing:battery", "the battery needs replacing"),
     ] {
         memory
+            .writes
             .capture(thought(&milhouse, to, words, Some("sa01")))
             .await
             .expect("the bot's own thought lands")
@@ -8476,6 +8486,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
 
     // ── another bot's claim lands in the full room, and takes no seat ────────
     let foreign = memory
+        .writes
         .capture(NewFact {
             written_by_bot: Some(lisa.clone()),
             ..thought(
@@ -8489,7 +8500,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         .expect("a claim another bot writes is not refused for a full room")
         .written()
         .expect("not blocked");
-    let read = memory.recall(&milhouse).await.expect("recall ok");
+    let read = memory.reads.recall(&milhouse).await.expect("recall ok");
     let find = |id: &jojobot_domain::memory::FactId| {
         read.iter()
             .find(|f| &f.id == id)
@@ -8512,6 +8523,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
 
     // ── the bot's own third thought is still refused ─────────────────────────
     let refused = memory
+        .writes
         .capture(thought(
             &milhouse,
             "thing:jukebox",
@@ -8534,6 +8546,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
 
     // ── a run no row answers to counts as the bot's own ──────────────────────
     let refused = memory
+        .writes
         .capture(thought(
             &milhouse,
             "thing:jukebox",
@@ -8549,6 +8562,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
 
     // ── an edit by the owner does not adopt it ───────────────────────────────
     memory
+        .writes
         .update_fact(
             &FactAddress::new(milhouse.clone(), foreign.id.clone()),
             FactPatch {
@@ -8561,7 +8575,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         )
         .await
         .expect("the owner may edit the claim");
-    let read = memory.recall(&milhouse).await.expect("recall ok");
+    let read = memory.reads.recall(&milhouse).await.expect("recall ok");
     assert!(
         read.iter()
             .find(|f| f.id == foreign.id)
@@ -8573,6 +8587,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
 
     // ── a merge counts a claim as the survivor's only if its bot wrote it ────
     memory
+        .writes
         .capture(thought(
             &EntityId("thing:the-couch".into()),
             "thing:the-fern",
@@ -8584,6 +8599,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         .written()
         .expect("not blocked");
     let blocked = memory
+        .writes
         .merge(
             &EntityId("thing:the-couch".into()),
             &milhouse,
@@ -8599,6 +8615,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         "{blocked:?}"
     );
     memory
+        .writes
         .capture(thought(
             &EntityId("thing:jukebox".into()),
             "thing:the-fern",
@@ -8610,6 +8627,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         .written()
         .expect("not blocked");
     memory
+        .writes
         .merge(
             &EntityId("thing:jukebox".into()),
             &milhouse,
@@ -8620,7 +8638,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         )
         .await
         .expect("another bot's claim on the duplicate takes no seat");
-    let read = memory.recall(&milhouse).await.expect("recall ok");
+    let read = memory.reads.recall(&milhouse).await.expect("recall ok");
     assert_eq!(
         thought_room(&read).len(),
         2,
