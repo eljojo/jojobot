@@ -9,9 +9,11 @@
 
 use std::collections::BTreeMap;
 
+use jiff::civil::date;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::EntityId;
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::session::{NewEntry, NewSession, Sid};
 
 fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs
@@ -78,6 +80,142 @@ async fn a_booted_store_serves_what_the_build_supplies() {
             .expect("the reads answer"),
         vec!["selects".to_string()],
         "a shipped record's own field is named the same way"
+    );
+
+    // ── the fixture the families below share: two bots and two things, made through the
+    //    writes the server serves with ──
+    let created = |handle: &'static str, name: &'static str| {
+        let writes = booted.writes.clone();
+        async move {
+            let id = EntityId(handle.into());
+            writes
+                .add_entity(NewEntity::new(id.clone(), name, "assembled-stack"))
+                .await
+                .expect("the entity is added")
+                .written()
+                .expect("nothing collides");
+            id
+        }
+    };
+    let gamma = created("bot:gamma", "Gamma").await;
+    let piano = created("thing:piano", "Piano").await;
+
+    // ── the session summaries: a renamed bot's runs, served by the store's cheap reads ──
+    let began = |sid: &str, focus: String, at: &str| NewSession {
+        bot: gamma.clone(),
+        sid: Sid(sid.into()),
+        focus,
+        started_at: at.parse().expect("a fixed instant"),
+        timezone: None,
+        started_on: None,
+        id: None,
+        key_hash: None,
+    };
+    let busy = booted
+        .sessions
+        .begin(began(
+            "pr01",
+            format!("tuning @{piano}"),
+            "2026-01-01T00:00:00Z",
+        ))
+        .await
+        .expect("begin ok");
+    booted
+        .sessions
+        .append(
+            &busy.id,
+            NewEntry::manual(
+                "a beat",
+                "2026-01-01T00:05:00Z".parse().expect("a fixed instant"),
+                None,
+            ),
+        )
+        .await
+        .expect("append ok");
+    let quiet = booted
+        .sessions
+        .begin(began(
+            "pr02",
+            "nothing journalled".to_string(),
+            "2026-01-02T00:00:00Z",
+        ))
+        .await
+        .expect("begin ok");
+
+    let delta = EntityId("bot:delta".into());
+    booted
+        .writes
+        .rename_entity(
+            &gamma,
+            &delta,
+            None,
+            date(2026, 9, 3),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .expect("rename ok")
+        .written()
+        .expect("the rename is not blocked");
+
+    for asked_as in [&gamma, &delta] {
+        let mine = booted
+            .sessions
+            .summaries_of(asked_as)
+            .await
+            .expect("summaries answer");
+        let ids: Vec<_> = mine.iter().map(|s| s.id.clone()).collect();
+        assert_eq!(
+            ids,
+            vec![quiet.id.clone(), busy.id.clone()],
+            "a renamed bot's runs are counted under either name ({asked_as}): {mine:?}"
+        );
+        assert!(
+            mine.iter().all(|s| s.bot == delta),
+            "a summary names the bot as it is called now: {mine:?}"
+        );
+        let busy_summary = mine.iter().find(|s| s.id == busy.id).expect("listed");
+        assert_eq!(busy_summary.entry_count, 1, "{busy_summary:?}");
+        assert!(
+            busy_summary.focus.contains(piano.as_str()),
+            "a mention in a focus reads as the handle, not a stored id: {busy_summary:?}"
+        );
+    }
+    let everyone = booted
+        .sessions
+        .all_summaries()
+        .await
+        .expect("all summaries answer");
+    assert_eq!(everyone.len(), 2, "{everyone:?}");
+    assert!(everyone.iter().all(|s| s.bot == delta), "{everyone:?}");
+    let one = booted
+        .sessions
+        .summary_of(&busy.id)
+        .await
+        .expect("a summary answers")
+        .expect("the run exists");
+    assert_eq!(one.bot, delta, "{one:?}");
+    assert!(
+        one.focus.contains(piano.as_str()),
+        "a mention in a focus reads as the handle, not a stored id: {one:?}"
+    );
+    assert_eq!(
+        booted
+            .sessions
+            .run_counts()
+            .await
+            .expect("the counts answer"),
+        [(delta.clone(), 2)].into_iter().collect(),
+        "a renamed bot's runs are one count, under the handle it answers to now"
+    );
+    assert!(
+        booted
+            .sessions
+            .write_summary()
+            .await
+            .expect("the signal answers")
+            .is_some(),
+        "the store offers a cheap change signal"
     );
 
     let mut store = booted.store;
