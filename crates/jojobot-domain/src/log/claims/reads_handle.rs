@@ -612,6 +612,7 @@ impl Reads {
 
     /// **Whether a thing's page holds prose of its own.**
     pub async fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
+        self.named_of("has_prose", entity.as_str())?;
         self.at(|state| {
             let Some(found) = state.resolved_entity(entity) else {
                 return Ok(false);
