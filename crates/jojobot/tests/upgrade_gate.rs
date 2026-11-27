@@ -3183,6 +3183,103 @@ async fn a_hand_made_instance_record_keeps_its_operator_and_zone_across_a_boot()
     second.stop().await;
     drop(scratch);
 }
+/// Judge report row 600 keeps foreign edges and references to retired supplied records.
+#[tokio::test]
+async fn everything_naming_a_handle_the_build_stopped_supplying_follows_the_row_the_boot_gave_it() {
+    const DRAWING_HANDLE: &str = "thing:upgrade-fixture-drawing";
+    let Restored {
+        scratch,
+        state_dir,
+        store_port,
+        git_ref,
+        ..
+    } = restore_a_fixture(&fixture_dir(), "retired-edge").await;
+    let mut store = open_the_store(&state_dir, store_port).await;
+    record_as_supplied(store.pool(), RETIRED_HANDLE).await;
+    plant_a_claim_filed_under(
+        store.pool(),
+        RETIRED_HANDLE,
+        "a claim written while the build supplied this view",
+        ("answer", "kept"),
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO entity (id, kind, name, source, crm, parent, boot, prose, badge,
+                             merged_into, archived_reason, archived_at)
+         VALUES (?, 'thing', 'Drawing', 'test', NULL, NULL, 'on-demand', '', 'drwrow',
+                 NULL, NULL, NULL)",
+    )
+    .bind(DRAWING_HANDLE)
+    .execute(store.pool())
+    .await
+    .expect("the drawing thing lands");
+    plant_a_claim_filed_under(
+        store.pool(),
+        "drwrow",
+        "a claim that draws an edge at the retired view",
+        ("drawn", "yes"),
+    )
+    .await;
+    // The edge, as the deployed build filed it: the handle's own text.
+    for table in ["fact", "fact_write"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET edge_shape = 'about', edge_object = ? WHERE entity = 'drwrow'"
+        )))
+        .bind(RETIRED_HANDLE)
+        .execute(store.pool())
+        .await
+        .expect("the edge lands");
+    }
+    // The reference columns keep the exact rows the earlier writer emitted.
+    for statement in [
+        "INSERT INTO field_write (entity, `key`, ordinal, value, fact_id, written_at, write_class)
+         VALUES ('drwrow', 'watches', 1, '@#view:upgrade-fixture-retired', 'f1',
+                 '2026-10-08T14:02:10Z', 'sets')",
+        "INSERT INTO field_link (entity, `key`, ordinal, target)
+         VALUES ('drwrow', 'watches', 1, 'view:upgrade-fixture-retired')",
+        "INSERT INTO field_write (entity, `key`, ordinal, value, fact_id, written_at, write_class)
+         VALUES ('view:upgrade-fixture-retired', 'holds', 1, '@#drwrow', 'f1',
+                 '2026-10-08T14:02:10Z', 'sets')",
+        "INSERT INTO field_link (entity, `key`, ordinal, target)
+         VALUES ('view:upgrade-fixture-retired', 'holds', 1, 'drwrow')",
+        "INSERT INTO fact_stands_for (fact_home, fact_id, ordinal, source_home, source_id)
+         VALUES ('drwrow', 'f1', 1, 'view:upgrade-fixture-retired', 'f1')",
+    ] {
+        sqlx::query(statement)
+            .execute(store.pool())
+            .await
+            .expect("the column lands");
+    }
+    store.stop().await;
+
+    // boot_current imports the historical rows before it opens the native log.
+    let first = boot_current(&state_dir, store_port, &git_ref).await;
+    let surface = Surface::connect(&format!("http://127.0.0.1:{}/mcp", first.http_port))
+        .await
+        .expect("connecting to the current binary");
+    let answer = surface
+        .call(
+            "recall",
+            json!({"subject": DRAWING_HANDLE, "facts": true, "follow": {"depth": 1}}),
+        )
+        .await;
+    let walked: serde_json::Value =
+        serde_json::from_str(&answer).unwrap_or_else(|_| panic!("recall said: {answer}"));
+    let reached = walked["objects"][0]["connected"]
+        .as_array()
+        .and_then(|connected| connected.iter().find(|o| o["id"] == RETIRED_HANDLE))
+        .unwrap_or_else(|| panic!("recorded at {git_ref}: the walk does not reach it: {walked}"));
+    assert_eq!(
+        reached["fields"]["answer"], "kept",
+        "recorded at {git_ref}: the adopted thing carries the write: {reached}"
+    );
+    assert_eq!(
+        walked["objects"][0]["fields"]["watches"], RETIRED_HANDLE,
+        "recorded at {git_ref}: the field naming the adopted thing serves its handle: {walked}"
+    );
+    first.stop().await;
+    drop(scratch);
+}
 
 /// **A store upgraded into the voucher kind holds the kind and no voucher.**
 /// The kind arrives with the boot's own seed, and nothing writes a voucher on

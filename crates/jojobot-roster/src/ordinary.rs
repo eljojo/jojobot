@@ -748,6 +748,7 @@ pub const ORDINARY: &[&str] = &[
     "thing:torque-wrench",
     "thing:upgrade-fixture-archived",
     "thing:upgrade-fixture-cleared",
+    "thing:upgrade-fixture-drawing",
     "thing:upgrade-fixture-blue",
     "thing:upgrade-fixture-red",
     "thing:upgrade-fixture-namesake",

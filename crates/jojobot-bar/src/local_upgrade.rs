@@ -14,6 +14,7 @@ pub const CASES: &[&str] = &[
     "a_thread_a_deployed_build_left_over_the_default_ceiling_reads_and_edits_as_before",
     "a_view_stored_with_a_filter_record_answers_as_before_on_the_current_binary",
     "every_recorded_held_value_joins_to_an_entity",
+    "everything_naming_a_handle_the_build_stopped_supplying_follows_the_row_the_boot_gave_it",
     "field_link_holds_the_links_the_writes_imply_and_nothing_else",
     "rows_classed_own_still_reach_their_things_on_the_last_deployed_store",
     "runs_in_moment_order::the_runs_of_the_last_deployed_store_read_in_moment_order_on_the_head",
