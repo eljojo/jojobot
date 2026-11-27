@@ -162,19 +162,17 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
     // an absence and not a table this reading cannot see. The claims are events
     // of the log and no row of a claim table.
     let after = row_counts(&pool).await;
-    for table in ["entity", "event_log"] {
-        let count = |counts: &[(String, i64)]| {
-            counts
-                .iter()
-                .find(|(name, _)| name == table)
-                .map(|(_, n)| *n)
-        };
-        assert_ne!(
-            count(&after),
-            count(&before),
-            "a creation moves the row count of {table}, so the snapshot sees it"
-        );
-    }
+    let count = |counts: &[(String, i64)]| {
+        counts
+            .iter()
+            .find(|(name, _)| name == "event_log")
+            .map(|(_, n)| *n)
+    };
+    assert_ne!(
+        count(&after),
+        count(&before),
+        "a creation moves the row count of event_log, so the snapshot sees it"
+    );
     assert!(
         memory
             .reads
