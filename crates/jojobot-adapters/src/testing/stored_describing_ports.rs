@@ -1,13 +1,16 @@
 //! Historical declarations through the log, with current writes through Writes.
 use super::log_harness::LogHarness;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
-use jojobot_domain::memory::types::{self, DeclaredType, Field, Fold, ValueType};
 use jiff::civil::date;
+use jojobot_domain::memory::types::{self, DeclaredType, Field, Fold, ValueType};
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
 /// Imported declarations bypass today's declaration guard, as an old store does.
 async fn stored_type(memory: &LogHarness, declared: DeclaredType) {
     let events = jojobot_domain::log::claims::type_change::type_declaration_events(
-        None, &declared, jiff::Timestamp::UNIX_EPOCH, None,
+        None,
+        &declared,
+        jiff::Timestamp::UNIX_EPOCH,
+        None,
     );
     memory.submit_events(events).await;
 }
@@ -89,10 +92,11 @@ async fn a_stored_counter_on_a_describing_key_does_not_fold_onto_the_thing() {
         let memory = LogHarness::boot(&Default::default(), &[]).await;
         stored_type(&memory, record_labels()).await;
         stored_type(&memory, stored_pantry(key, Fold::Sum)).await;
-        stored_type(&memory, DeclaredType::new(
-            "legacy-donuts",
-            vec![Field::summing("donuts")],
-        )).await;
+        stored_type(
+            &memory,
+            DeclaredType::new("legacy-donuts", vec![Field::summing("donuts")]),
+        )
+        .await;
         let handle = "thing:tau".to_string();
         for _ in 0..3 {
             bake(&memory, &handle, "ate some", &[(key, "1"), ("donuts", "1")]).await;
@@ -102,7 +106,10 @@ async fn a_stored_counter_on_a_describing_key_does_not_fold_onto_the_thing() {
         let mut sets = NewFact::about(EntityId(handle.clone()), "set it", date(2026, 8, 2));
         sets.fields = [(key.to_string(), "1".to_string())].into_iter().collect();
         sets.sets = [key.to_string()].into_iter().collect();
-        assert!(memory.writes.capture(sets).await.is_err(), "{key} cannot be set");
+        assert!(
+            memory.writes.capture(sets).await.is_err(),
+            "{key} cannot be set"
+        );
         let fields = memory
             .reads
             .fields(&EntityId(handle.clone()))

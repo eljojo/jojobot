@@ -1179,16 +1179,28 @@ async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_sta
     // The name edit creates the engine's overlay claim through the public write
     // handle; an ordinary capture cannot set engine-owned overlay keys.
     let subject = EntityId("view:loops".into());
-    let claim = NewFact::about(subject.clone(), "Set the name and aliases of this record.", date(2026, 4, 19));
+    let claim = NewFact::about(
+        subject.clone(),
+        "Set the name and aliases of this record.",
+        date(2026, 4, 19),
+    );
     let written = {
         let memory = Arc::clone(&memory);
         within(
             job(),
-            writer.run(async move { memory.update_entity_with_claim(&subject,
-                jojobot_domain::memory::EntityPatch {
-                    name: Some("Weekly rounds".into()), aliases: Some(vec!["Rounds".into()]),
-                    ..Default::default()
-                }, claim).await }),
+            writer.run(async move {
+                memory
+                    .update_entity_with_claim(
+                        &subject,
+                        jojobot_domain::memory::EntityPatch {
+                            name: Some("Weekly rounds".into()),
+                            aliases: Some(vec!["Rounds".into()]),
+                            ..Default::default()
+                        },
+                        claim,
+                    )
+                    .await
+            }),
         )
         .await
     };

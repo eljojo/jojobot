@@ -22,7 +22,10 @@ async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let milhouse = EntityId("person:milhouse".into());
-    for (id, name) in [(&milhouse, "Milhouse"), (&EntityId("bot:sigma".into()), "Sigma")] {
+    for (id, name) in [
+        (&milhouse, "Milhouse"),
+        (&EntityId("bot:sigma".into()), "Sigma"),
+    ] {
         jojobot_adapters::testing::legacy::seed_entity_rows(
             &pool,
             NewEntity::new(id.clone(), name, "fixture"),
@@ -39,10 +42,14 @@ async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
     .expect("an app row");
     {
         jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-        let memory = Store::of(jojobot_adapters::testing::TestStore::over_begun_log(
-            &pool,
-            Arc::new(DoltMemory::open(pool.clone()).journaled()),
-        ).await.into_folded());
+        let memory = Store::of(
+            jojobot_adapters::testing::TestStore::over_begun_log(
+                &pool,
+                Arc::new(DoltMemory::open(pool.clone()).journaled()),
+            )
+            .await
+            .into_folded(),
+        );
         let _ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
         let (stored, _) = captured(
             &memory,
@@ -68,10 +75,14 @@ async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
         "the first process imported the one old row"
     );
     // A new process holds nothing and replays the log.
-    let memory = Store::of(jojobot_adapters::testing::TestStore::over_begun_log(
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::over_begun_log(
             &pool,
             Arc::new(DoltMemory::open(pool.clone()).journaled()),
-        ).await.into_folded());
+        )
+        .await
+        .into_folded(),
+    );
     let _ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     let (stored, _) = captured(
         &memory,
@@ -101,7 +112,6 @@ async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
         "the second process wrote a ledger event of its own"
     );
 }
-
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::memory::DoltMemory;

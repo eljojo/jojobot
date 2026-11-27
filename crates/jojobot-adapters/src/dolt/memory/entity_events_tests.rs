@@ -195,7 +195,9 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
             vec![alpha.clone()]
         } else {
             vec![alpha.clone(), beta.clone()]
-        }.into_iter().collect();
+        }
+        .into_iter()
+        .collect();
         assert!(
             matches!(&walked, Err(MemoryError::StoredDamage { what, things })
                 if what.contains("lead back") && things.iter().cloned().collect::<std::collections::BTreeSet<_>>() == expected),

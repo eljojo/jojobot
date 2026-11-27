@@ -8,7 +8,11 @@ use jojobot_domain::memory::{EntityId, MemoryError};
 async fn a_fold_reads_a_kind_its_store_declares_and_refuses_one_it_does_not() {
     let harness = LogHarness::boot(&Provisions::default(), &[]).await;
     let declarations = harness.read_claims(|state| {
-        jojobot_domain::log::claims::import::kind_object_events(state, "sloth", Some(Origin::Declared))
+        jojobot_domain::log::claims::import::kind_object_events(
+            state,
+            "sloth",
+            Some(Origin::Declared),
+        )
     });
     assert!(!declarations.is_empty(), "the fixture declares a new kind");
     harness.submit_events(declarations).await;

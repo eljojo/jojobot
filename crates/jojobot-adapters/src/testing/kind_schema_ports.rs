@@ -1,22 +1,37 @@
 //! Kind schemas imported into the log; their writes and selections use log handles.
 use super::log_harness::LogHarness;
-use jojobot_domain::memory::{Boot, EntityId, EntityKind, FactPatch, MemoryError, NewEntity, NewFact, Provenance, graph, kinds};
 use jojobot_domain::memory::types::{DeclaredType, Field, Kinds, Origin, ValueType};
+use jojobot_domain::memory::{
+    Boot, EntityId, EntityKind, FactPatch, MemoryError, NewEntity, NewFact, Provenance, graph,
+    kinds,
+};
 
 /// The retained kind identity is an import fixture, since no caller declares
 /// kinds on the log path. Its keys are changed through the current type verb.
 async fn kind_fixture(
-    store: &LogHarness, token: &str, origin: Origin, fields: Vec<Field>,
+    store: &LogHarness,
+    token: &str,
+    origin: Origin,
+    fields: Vec<Field>,
 ) -> Result<DeclaredType, MemoryError> {
-    let already = store.reads.declared_kinds().await?
-        .iter().any(|(held, _)| held == token);
+    let already = store
+        .reads
+        .declared_kinds()
+        .await?
+        .iter()
+        .any(|(held, _)| held == token);
     if !already {
         let events = jojobot_domain::log::claims::import::reconcile_kinds(
-            &Default::default(), &[], &[(token.to_string(), origin)],
+            &Default::default(),
+            &[],
+            &[(token.to_string(), origin)],
         );
         store.submit_events(events).await;
     }
-    store.writes.declare_type(DeclaredType::new(token, fields), None).await
+    store
+        .writes
+        .declare_type(DeclaredType::new(token, fields), None)
+        .await
 }
 
 async fn reload_kinds(store: &LogHarness) -> Result<(), MemoryError> {
@@ -73,7 +88,10 @@ async fn a_kind_and_a_schema_cannot_take_each_others_keys() {
     );
 }
 
-async fn selected(store: &jojobot_domain::log::claims::Reads, select: graph::Selection) -> Vec<EntityId> {
+async fn selected(
+    store: &jojobot_domain::log::claims::Reads,
+    select: graph::Selection,
+) -> Vec<EntityId> {
     graph::walk(
         store,
         &[],
@@ -142,13 +160,14 @@ async fn a_kinds_keys_are_a_schema_and_the_two_questions_differ() {
 
     // **Declared by a caller**, so the case owns the keys it asserts on rather
     // than resting on what a shipped kind happens to name.
-    kind_fixture(&store,
-            "stall",
-            Origin::Declared,
-            vec![Field::required("pitch", ValueType::Text)],
-        )
-        .await
-        .expect("a caller declares a kind of their own");
+    kind_fixture(
+        &store,
+        "stall",
+        Origin::Declared,
+        vec![Field::required("pitch", ValueType::Text)],
+    )
+    .await
+    .expect("a caller declares a kind of their own");
     // A declaration writes a row; the set is a copy this process took. Re-read
     // it, or the very next handle carrying that kind cannot be parsed.
     reload_kinds(&store).await.expect("the set is re-read");
@@ -219,7 +238,6 @@ async fn a_kinds_keys_are_a_schema_and_the_two_questions_differ() {
         by_schema.contains(&mine) && by_schema.contains(&other),
         "asking by SCHEMA answers with everything carrying its keys, whatever it is: {by_schema:?}",
     );
-
 }
 
 /// Judge RESTORE: a_key_added_to_a_kind_refuses_no_write_that_worked_before.
@@ -228,13 +246,14 @@ async fn a_kinds_keys_are_a_schema_and_the_two_questions_differ() {
 async fn a_key_added_to_a_kind_refuses_no_write_that_worked_before() {
     let store = LogHarness::boot(&Default::default(), &[]).await;
 
-    kind_fixture(&store,
-            "kiosk",
-            Origin::Declared,
-            vec![Field::required("pitch", ValueType::Text)],
-        )
-        .await
-        .expect("a caller declares a kind");
+    kind_fixture(
+        &store,
+        "kiosk",
+        Origin::Declared,
+        vec![Field::required("pitch", ValueType::Text)],
+    )
+    .await
+    .expect("a caller declares a kind");
     reload_kinds(&store).await.expect("the set is re-read");
     let kiosk = EntityKind::from_token("kiosk").expect("the kind was just declared");
 
@@ -243,16 +262,17 @@ async fn a_key_added_to_a_kind_refuses_no_write_that_worked_before() {
     let record = captured(&store, &old, "somewhere", None).await;
 
     // The kind grows a key the thing has never carried.
-    kind_fixture(&store,
-            "kiosk",
-            Origin::Declared,
-            vec![
-                Field::required("pitch", ValueType::Text),
-                Field::required("opens_at", ValueType::Text),
-            ],
-        )
-        .await
-        .expect("the kind gains a key");
+    kind_fixture(
+        &store,
+        "kiosk",
+        Origin::Declared,
+        vec![
+            Field::required("pitch", ValueType::Text),
+            Field::required("opens_at", ValueType::Text),
+        ],
+    )
+    .await
+    .expect("the kind gains a key");
 
     // …and an ordinary edit to the old record still lands.
     store
@@ -313,7 +333,6 @@ async fn a_key_added_to_a_kind_refuses_no_write_that_worked_before() {
         )
         .await
         .expect_err("the floor is on: a thing that fits is still protected");
-
 }
 
 /// Judge RESTORE: the_floor_protects_a_thing_that_fits_and_leaves_one_that_does_not.
@@ -322,13 +341,14 @@ async fn a_key_added_to_a_kind_refuses_no_write_that_worked_before() {
 async fn the_floor_protects_a_thing_that_fits_and_leaves_one_that_does_not() {
     let store = LogHarness::boot(&Default::default(), &[]).await;
 
-    kind_fixture(&store,
-            "pitch-stall",
-            Origin::Declared,
-            vec![Field::required("pitch", ValueType::Text)],
-        )
-        .await
-        .expect("a caller declares a kind");
+    kind_fixture(
+        &store,
+        "pitch-stall",
+        Origin::Declared,
+        vec![Field::required("pitch", ValueType::Text)],
+    )
+    .await
+    .expect("a caller declares a kind");
     reload_kinds(&store).await.expect("the set is re-read");
     let stall = EntityKind::from_token("pitch-stall").expect("the kind was just declared");
 
@@ -375,7 +395,6 @@ async fn the_floor_protects_a_thing_that_fits_and_leaves_one_that_does_not() {
         .expect("a thing that fits nothing has nothing to protect")
         .written()
         .expect("nothing blocked it");
-
 }
 
 /// Judge RESTORE: identity_does_not_lapse_when_a_thing_lacks_its_kinds_keys.
@@ -384,13 +403,14 @@ async fn the_floor_protects_a_thing_that_fits_and_leaves_one_that_does_not() {
 async fn identity_does_not_lapse_when_a_thing_lacks_its_kinds_keys() {
     let store = LogHarness::boot(&Default::default(), &[]).await;
 
-    kind_fixture(&store,
-            "barrow",
-            Origin::Declared,
-            vec![Field::required("pitch", ValueType::Text)],
-        )
-        .await
-        .expect("a caller declares a kind");
+    kind_fixture(
+        &store,
+        "barrow",
+        Origin::Declared,
+        vec![Field::required("pitch", ValueType::Text)],
+    )
+    .await
+    .expect("a caller declares a kind");
     reload_kinds(&store).await.expect("the set is re-read");
     let barrow = EntityKind::from_token("barrow").expect("the kind was just declared");
 
@@ -414,7 +434,6 @@ async fn identity_does_not_lapse_when_a_thing_lacks_its_kinds_keys() {
         Some("barrow"),
         "…and it reads back as that kind rather than as whatever a fallback would say",
     );
-
 }
 
 /// Judge RESTORE: a_required_key_is_a_floor_and_an_optional_one_is_checked_but_never_demanded.
@@ -423,17 +442,18 @@ async fn identity_does_not_lapse_when_a_thing_lacks_its_kinds_keys() {
 async fn a_required_key_is_a_floor_and_an_optional_one_is_checked_but_never_demanded() {
     let store = LogHarness::boot(&Default::default(), &[]).await;
 
-    kind_fixture(&store,
-            "market-stall",
-            Origin::Declared,
-            vec![
-                Field::required("pitch", ValueType::Text),
-                // Welcome, never demanded — and still a date when it is there.
-                Field::new("awning", ValueType::Date),
-            ],
-        )
-        .await
-        .expect("a caller declares a kind");
+    kind_fixture(
+        &store,
+        "market-stall",
+        Origin::Declared,
+        vec![
+            Field::required("pitch", ValueType::Text),
+            // Welcome, never demanded — and still a date when it is there.
+            Field::new("awning", ValueType::Date),
+        ],
+    )
+    .await
+    .expect("a caller declares a kind");
     reload_kinds(&store).await.expect("the set is re-read");
     let stall = EntityKind::from_token("market-stall").expect("the kind was just declared");
 
@@ -519,7 +539,6 @@ async fn a_required_key_is_a_floor_and_an_optional_one_is_checked_but_never_dema
         said.contains("awning") && said.contains("date"),
         "the refusal names the key and what it wanted: {said}",
     );
-
 }
 
 /// Judge RESTORE: a_list_key_holds_none_one_or_many_and_a_span_is_one_value.
@@ -528,19 +547,20 @@ async fn a_required_key_is_a_floor_and_an_optional_one_is_checked_but_never_dema
 async fn a_list_key_holds_none_one_or_many_and_a_span_is_one_value() {
     let store = LogHarness::boot(&Default::default(), &[]).await;
 
-    kind_fixture(&store,
-            "outing",
-            Origin::Declared,
-            vec![
-                Field::required("away", ValueType::DateRange),
-                Field {
-                    points_at: Some(Kinds::one(EntityKind::PERSON)),
-                    ..Field::listing("came_with", ValueType::Reference)
-                },
-            ],
-        )
-        .await
-        .expect("a caller declares a kind");
+    kind_fixture(
+        &store,
+        "outing",
+        Origin::Declared,
+        vec![
+            Field::required("away", ValueType::DateRange),
+            Field {
+                points_at: Some(Kinds::one(EntityKind::PERSON)),
+                ..Field::listing("came_with", ValueType::Reference)
+            },
+        ],
+    )
+    .await
+    .expect("a caller declares a kind");
     reload_kinds(&store).await.expect("the set is re-read");
     let outing = EntityKind::from_token("outing").expect("the kind was just declared");
 
@@ -656,5 +676,4 @@ async fn a_list_key_holds_none_one_or_many_and_a_span_is_one_value() {
         backwards.to_string().contains("away"),
         "the refusal names the key: {backwards}",
     );
-
 }

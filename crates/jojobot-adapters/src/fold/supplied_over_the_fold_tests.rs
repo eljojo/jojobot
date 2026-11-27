@@ -660,7 +660,6 @@ async fn a_handle_outside_code_only_when_content_and_details_are_read_together_i
         .await;
 }
 
-
 #[tokio::test]
 async fn a_scan_of_an_edited_supplied_record_carries_the_shipped_fields_once() {
     let harness = LogHarness::boot(&shipped(), &[]).await;
@@ -741,8 +740,6 @@ async fn a_claim_a_write_returns_renders_the_marks_it_was_stored_with() {
         "a retraction with a claim"
     );
 }
-
-
 
 #[tokio::test]
 async fn a_search_by_the_operators_alias_finds_a_supplied_record_through_the_stack() {
@@ -833,11 +830,7 @@ async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
         (&role, "5"),
         (&survivor, "9"),
     ] {
-        let mut fact = NewFact::about(
-            id.clone(),
-            "holds a rank",
-            jiff::civil::date(2026, 9, 2),
-        );
+        let mut fact = NewFact::about(id.clone(), "holds a rank", jiff::civil::date(2026, 9, 2));
         fact.session = Some("fold-image".into());
         fact.fields.insert("rank".into(), value.into());
         fact.sets.insert("rank".into());
@@ -879,8 +872,6 @@ async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
         "nothing holds for a bare thing: {rank:?}"
     );
 }
-
-
 
 #[tokio::test]
 async fn a_supplied_record_the_operator_named_lists_and_scans_by_that_name_with_no_store_read() {
@@ -928,7 +919,6 @@ async fn a_supplied_record_the_operator_named_lists_and_scans_by_that_name_with_
     );
 }
 
-
 #[tokio::test]
 async fn a_per_thing_read_of_a_supplied_record_reads_no_store() {
     use jojobot_domain::memory::NewFact;
@@ -964,12 +954,11 @@ async fn a_per_thing_read_of_a_supplied_record_reads_no_store() {
     );
 }
 
-
 #[tokio::test]
 async fn a_sets_only_edit_of_a_supplied_record_lands_through_the_fold_and_reads_back() {
-    use jojobot_domain::memory::NewFact;
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::job;
+    use jojobot_domain::memory::NewFact;
     let (stack, counted, _store) = observed_stack().await;
     let claim = NewFact {
         sets: ["note_9".to_string()].into(),
@@ -1009,38 +998,54 @@ async fn a_sets_only_edit_of_a_supplied_record_lands_through_the_fold_and_reads_
     );
 }
 
-
 struct ObservedLog {
     inner: jojobot_domain::log::testing::InMemoryLog,
     reads: std::sync::atomic::AtomicUsize,
 }
 impl ObservedLog {
-    fn calls(&self) -> usize { self.reads.load(std::sync::atomic::Ordering::SeqCst) }
-    fn reset(&self) { self.reads.store(0, std::sync::atomic::Ordering::SeqCst); }
-    fn seen(&self) -> usize { self.calls() }
+    fn calls(&self) -> usize {
+        self.reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn reset(&self) {
+        self.reads.store(0, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn seen(&self) -> usize {
+        self.calls()
+    }
 }
 #[async_trait::async_trait]
 impl jojobot_domain::log::LogStore for ObservedLog {
-    async fn validity(&self) -> Result<jojobot_domain::log::Validity, jojobot_domain::log::LogError> {
+    async fn validity(
+        &self,
+    ) -> Result<jojobot_domain::log::Validity, jojobot_domain::log::LogError> {
         self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.inner.validity().await
     }
-    async fn append(&self, head: jojobot_domain::log::Position, batch: &jojobot_domain::log::SealedBatch)
-        -> Result<jojobot_domain::log::Append, jojobot_domain::log::LogError> {
+    async fn append(
+        &self,
+        head: jojobot_domain::log::Position,
+        batch: &jojobot_domain::log::SealedBatch,
+    ) -> Result<jojobot_domain::log::Append, jojobot_domain::log::LogError> {
         self.inner.append(head, batch).await
     }
-    async fn read_from(&self, position: jojobot_domain::log::Position, bound: usize)
-        -> Result<Vec<jojobot_domain::log::SealedBatch>, jojobot_domain::log::LogError> {
+    async fn read_from(
+        &self,
+        position: jojobot_domain::log::Position,
+        bound: usize,
+    ) -> Result<Vec<jojobot_domain::log::SealedBatch>, jojobot_domain::log::LogError> {
         self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.inner.read_from(position, bound).await
     }
-    async fn load_snapshot(&self)
-        -> Result<Option<jojobot_domain::log::ValidatedSnapshot>, jojobot_domain::log::LogError> {
+    async fn load_snapshot(
+        &self,
+    ) -> Result<Option<jojobot_domain::log::ValidatedSnapshot>, jojobot_domain::log::LogError> {
         self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.inner.load_snapshot().await
     }
-    async fn store_snapshot(&self, snapshot: &jojobot_domain::log::ValidatedSnapshot)
-        -> Result<(), jojobot_domain::log::LogError> {
+    async fn store_snapshot(
+        &self,
+        snapshot: &jojobot_domain::log::ValidatedSnapshot,
+    ) -> Result<(), jojobot_domain::log::LogError> {
         self.inner.store_snapshot(snapshot).await
     }
 }
@@ -1051,10 +1056,17 @@ async fn observed_stack() -> (LogMemory, Arc<ObservedLog>, LogMemory) {
         reads: Default::default(),
     });
     let harness = LogHarness::boot_over_store_at(
-        jojobot_domain::clock::Clock::Real, observed.clone(), &shipped(), &[],
-    ).await;
+        jojobot_domain::clock::Clock::Real,
+        observed.clone(),
+        &shipped(),
+        &[],
+    )
+    .await;
     observed.reset();
-    observed.validity().await.expect("the positive control reads the actual log");
+    observed
+        .validity()
+        .await
+        .expect("the positive control reads the actual log");
     assert!(observed.calls() > 0, "the counter sees the log boundary");
     observed.reset();
     (LogMemory::of(&harness), observed, LogMemory::of(&harness))

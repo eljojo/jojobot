@@ -28,14 +28,20 @@ fn spec_after_log_merge(
     let mut state = State::default();
     for home in ["bot-request:theta", "topic:scrapbook"] {
         let kind = home.split_once(':').expect("typed address").0;
-        apply(&mut state, &ClaimEvent::ObjectCreated {
-            object: object(home),
-            body: body(kind, home),
-        });
-        apply(&mut state, &ClaimEvent::AddressBound {
-            object: object(home),
-            address: home.into(),
-        });
+        apply(
+            &mut state,
+            &ClaimEvent::ObjectCreated {
+                object: object(home),
+                body: body(kind, home),
+            },
+        );
+        apply(
+            &mut state,
+            &ClaimEvent::AddressBound {
+                object: object(home),
+                address: home.into(),
+            },
+        );
     }
     let mut created_records = std::collections::BTreeSet::new();
     for history in [survivor, folded] {
@@ -59,19 +65,25 @@ fn spec_after_log_merge(
                 let mut event = under(None, None, payload);
                 event.written_at = held.written_at;
                 state.apply(&event);
-                assert!(state.record(&record(&id)).is_some(), "the history is replayed");
+                assert!(
+                    state.record(&record(&id)).is_some(),
+                    "the history is replayed"
+                );
             }
         }
     }
     let survivor = object("bot-request:theta");
     let folded = object("topic:scrapbook");
     let plan = super::plan_of(&state, &folded, &survivor, None);
-    apply(&mut state, &ClaimEvent::ObjectsMerged {
-        folded,
-        survivor: survivor.clone(),
-        records: plan.records,
-        writes: plan.writes,
-    });
+    apply(
+        &mut state,
+        &ClaimEvent::ObjectsMerged {
+            folded,
+            survivor: survivor.clone(),
+            records: plan.records,
+            writes: plan.writes,
+        },
+    );
     spec_of(&state.fields(&survivor, &[]))
 }
 
@@ -79,7 +91,7 @@ fn spec_after_log_merge(
 /// Sabotage: append all duplicate writes after the survivor instead of interleaving by time.
 #[test]
 fn the_spec_a_merge_leaves_is_read_from_both_histories() {
-    use crate::memory::bot_request::{DESIRED, MODEL, MACHINE};
+    use crate::memory::bot_request::{DESIRED, MACHINE, MODEL};
     const REQUEST: &str = "bot-request:theta";
     let handle = |text: &str| EntityId(text.into());
     use crate::memory::{FactAddress, FactId, FactStatus, FieldWrite, Provenance, Standing};

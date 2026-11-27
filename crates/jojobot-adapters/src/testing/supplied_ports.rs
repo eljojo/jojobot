@@ -1293,7 +1293,6 @@ async fn the_claim_beside_an_edit_cannot_set_the_overlay_keys() {
         held.iter().all(|fact| fact.content != "beside"),
         "no companion landed: {held:?}"
     );
-
 }
 
 async fn overlay_names(over: &LogHarness) {

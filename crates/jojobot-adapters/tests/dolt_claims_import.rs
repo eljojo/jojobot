@@ -92,9 +92,14 @@ async fn a_kind_declaration_in_the_state_keeps_every_key_the_rows_keep() {
 
     let pool = store("claims-kind-mixed-origin-refresh").await;
     let witness = Field::new("witness", ValueType::Text);
-    seed_kind_row(&pool, "pledge", Origin::Shipped, std::slice::from_ref(&witness))
-        .await
-        .expect("the retained shipped declaration");
+    seed_kind_row(
+        &pool,
+        "pledge",
+        Origin::Shipped,
+        std::slice::from_ref(&witness),
+    )
+    .await
+    .expect("the retained shipped declaration");
     import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
         .expect("the original shipped declaration imports");
@@ -112,26 +117,49 @@ async fn a_kind_declaration_in_the_state_keeps_every_key_the_rows_keep() {
     )
     .await
     .expect("the retained caller addition");
-    sqlx::query("UPDATE type_field SET ordinal = 2 WHERE type_name = 'pledge' AND key_name = 'date'")
-        .execute(&pool)
-        .await
-        .expect("the caller key follows the shipped key");
+    sqlx::query(
+        "UPDATE type_field SET ordinal = 2 WHERE type_name = 'pledge' AND key_name = 'date'",
+    )
+    .execute(&pool)
+    .await
+    .expect("the caller key follows the shipped key");
     let (added, rows) = refresh(&pool).await;
     let named = |declaration: &DeclaredType| {
-        let mut keys: Vec<_> = declaration.fields.iter().map(|field| field.key.clone()).collect();
+        let mut keys: Vec<_> = declaration
+            .fields
+            .iter()
+            .map(|field| field.key.clone())
+            .collect();
         keys.sort();
         keys
     };
-    assert_eq!(named(&added), ["date", "witness"], "the State lost the shipped key the rows keep");
-    assert_eq!(added, rows, "the State and the rows disagree on the declaration");
+    assert_eq!(
+        named(&added),
+        ["date", "witness"],
+        "the State lost the shipped key the rows keep"
+    );
+    assert_eq!(
+        added, rows,
+        "the State and the rows disagree on the declaration"
+    );
 
     seed_kind_row(&pool, "pledge", Origin::Shipped, &[])
         .await
         .expect("the later shipped refresh naming no keys lands");
     let (refreshed, rows) = refresh(&pool).await;
-    assert_eq!(named(&refreshed), ["date", "witness"], "a call naming no keys took keys out of the State");
-    assert_eq!(refreshed, rows, "the refreshed declaration agrees with the rows");
-    assert_eq!(refreshed, added, "the empty shipped refresh leaves every field and its origin intact");
+    assert_eq!(
+        named(&refreshed),
+        ["date", "witness"],
+        "a call naming no keys took keys out of the State"
+    );
+    assert_eq!(
+        refreshed, rows,
+        "the refreshed declaration agrees with the rows"
+    );
+    assert_eq!(
+        refreshed, added,
+        "the empty shipped refresh leaves every field and its origin intact"
+    );
 }
 
 /// A migrated store of this case's own, with the shipped kinds.

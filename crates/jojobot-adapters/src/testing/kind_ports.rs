@@ -43,7 +43,13 @@ async fn each_verb_family_asks_the_stores_own_kinds() {
 
     // A claim written.
     assert_eq!(
-        refusal(never_seeded.writes.capture(claim("person:homer")).await.map(drop)),
+        refusal(
+            never_seeded
+                .writes
+                .capture(claim("person:homer"))
+                .await
+                .map(drop)
+        ),
         Refusal::Never
     );
     assert_eq!(
@@ -84,12 +90,21 @@ async fn each_verb_family_asks_the_stores_own_kinds() {
         Refusal::Never
     );
     assert_eq!(
-        refusal(sloths.reads.built_on(&address("walrus:tusky")).await.map(drop)),
+        refusal(
+            sloths
+                .reads
+                .built_on(&address("walrus:tusky"))
+                .await
+                .map(drop)
+        ),
         Refusal::NotDeclared
     );
     // And a declared kind gets past the kind check to the next refusal.
     assert!(matches!(
-        sloths.writes.archive_entity(&id("sloth:slow"), "done", None).await,
+        sloths
+            .writes
+            .archive_entity(&id("sloth:slow"), "done", None)
+            .await,
         Err(MemoryError::UnknownEntity { .. })
     ));
 }
