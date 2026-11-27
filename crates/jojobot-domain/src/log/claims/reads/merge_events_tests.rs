@@ -437,6 +437,24 @@ fn a_claim_under_the_folded_thing_that_no_merge_lists_is_named() {
         ["f9 of k2"],
         "the address named reads the claim, as one write holding its words"
     );
+    let scan = state
+        .document_scan(&object("k1"), &[])
+        .expect("the survivor serves its moved claim beside the unmapped claim");
+    assert_eq!(scan.doc_id, "k1");
+    assert_eq!(
+        scan.facts
+            .iter()
+            .map(|fact| (fact.id.as_str(), fact.content.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("f4", "f1 of k2")]
+    );
+    assert_eq!(
+        scan.unmapped
+            .iter()
+            .map(|claim| (claim.address.to_string(), claim.merge_no))
+            .collect::<Vec<_>>(),
+        vec![("person:beta#f9".to_string(), 1)]
+    );
     assert!(
         state.unmapped_claims_of(&object("k3")).is_empty(),
         "a thing nobody merged into names nothing"
