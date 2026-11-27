@@ -14,19 +14,36 @@ async fn an_admission_asks_the_kinds_the_state_holds_and_not_the_table() {
     let begun = crate::testing::TestStore::open(&pool).await;
     let store = begun.store.clone();
     let memory = begun.into_folded();
-    // The table loses a shipped kind; the State, made from the build's own list,
-    // still holds it, and the answer inside the writer's job is the State's.
-    sqlx::query("DELETE FROM kind WHERE token = 'trip'")
-        .execute(&pool)
+    let writer = memory.writer();
+    let seam = writer.seam().expect("the log is open");
+    let events = seam.read_claims(|state| {
+        jojobot_domain::log::claims::import::kind_object_events(
+            state,
+            "alpha",
+            Some(jojobot_domain::memory::types::Origin::Declared),
+        )
+    });
+    writer
+        .run(async move {
+            seam.submit(Vec::new(), events, jiff::Timestamp::now())
+                .await
+        })
         .await
-        .expect("the row is taken out");
+        .expect("the custom kind is in the log");
+    assert!(KindSet::shipped().standing("alpha").is_err());
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kind WHERE token = ?")
+        .bind("alpha")
+        .fetch_one(&pool)
+        .await
+        .expect("the old table reads");
+    assert_eq!(rows, 0, "only the State holds the custom kind");
     let held = memory
         .writer()
         .run(async move { store.own_kinds().await })
         .await
         .expect("the store answers");
     assert!(
-        held.standing("trip").is_ok(),
+        held.standing("alpha").is_ok(),
         "a kind the State holds is a kind: {held:?}"
     );
 }
