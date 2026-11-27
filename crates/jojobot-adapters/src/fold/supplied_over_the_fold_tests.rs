@@ -962,9 +962,7 @@ async fn a_sets_only_edit_of_a_supplied_record_lands_through_the_fold_and_reads_
     let (stack, counted, _store) = observed_stack().await;
     let claim = NewFact {
         sets: ["note_9".to_string()].into(),
-        fields: jojobot_domain::memory::review::settings_fields(
-            [("note_9".to_string(), "kept on top".to_string())].into(),
-        ),
+        fields: [("note_9".to_string(), "kept on top".to_string())].into(),
         ..NewFact::about(
             loops(),
             "Set note_9 on the shipped view.",

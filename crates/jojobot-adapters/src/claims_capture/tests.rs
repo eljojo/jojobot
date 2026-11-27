@@ -1219,9 +1219,11 @@ async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_sta
     let seam = writer.seam().expect("the seam is open");
     let (fields, held) = seam
         .read_claims(|state| {
-            state
-                .thing_as_read("view:loops", &state.declared_types())
-                .map(|(_, fields, held)| (fields, held))
+            let object = state.resolve("view:loops")?;
+            let (_, _, held) = state.thing_as_read("view:loops", &state.declared_types())?;
+            // Served fields hide overlay keys; their stored settings remain in
+            // the key history of the supplied record.
+            Some((state.key_trails_served(object).history, held))
         })
         .expect("the State holds the supplied record");
     assert_eq!(held, 1, "the overlay is one claim on the record");
