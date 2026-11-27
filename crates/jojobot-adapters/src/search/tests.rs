@@ -1367,10 +1367,11 @@ async fn a_rename_reaches_a_hit_whose_own_doc_was_never_reindexed() {
             date(2026, 1, 1),
         )
     };
-    let fake = Arc::new(InMemoryMemory::booted());
-    let store = Arc::new(IndexedMemory::new(fake).expect("index opens"));
-    store.state().rebuild().await.expect("the fold loads");
-    store
+    let (world, _port, _retrieval) = an_index_over_the_log().await;
+    let store = world.indexed.clone();
+    world
+        .harness
+        .writes
         .add_entity(NewEntity::new(
             renamed.id.clone(),
             "Milhouse Van Houten",
@@ -1415,7 +1416,9 @@ async fn a_rename_reaches_a_hit_whose_own_doc_was_never_reindexed() {
         Some("Milhouse Van Houten")
     );
 
-    store
+    world
+        .harness
+        .writes
         .update_entity(
             &renamed.id,
             EntityPatch {
@@ -2443,9 +2446,11 @@ async fn a_rebuild_drops_what_the_store_no_longer_says() {
 /// incremental path re-reads the doc, so a stale copy can't survive an edit.
 #[tokio::test]
 async fn an_edit_leaves_one_indexed_copy_saying_the_new_thing() {
-    let store =
-        Arc::new(IndexedMemory::new(Arc::new(InMemoryMemory::booted())).expect("index opens"));
-    store
+    let (world, _port, _retrieval) = an_index_over_the_log().await;
+    let store = world.indexed.clone();
+    world
+        .harness
+        .writes
         .add_entity(NewEntity::new(
             EntityId::person("person:alpha"),
             "Alpha",
@@ -2455,7 +2460,9 @@ async fn an_edit_leaves_one_indexed_copy_saying_the_new_thing() {
         .expect("add ok")
         .written()
         .expect("not blocked");
-    let captured = store
+    let captured = world
+        .harness
+        .writes
         .capture(NewFact::about(
             EntityId::person("person:alpha"),
             "works at the old place",
@@ -2466,7 +2473,9 @@ async fn an_edit_leaves_one_indexed_copy_saying_the_new_thing() {
         .written()
         .expect("not blocked");
 
-    store
+    world
+        .harness
+        .writes
         .update_fact(
             &captured.address(),
             FactPatch {
@@ -2506,9 +2515,11 @@ async fn an_edit_leaves_one_indexed_copy_saying_the_new_thing() {
 /// the projection has to agree.
 #[tokio::test]
 async fn a_blocked_write_indexes_nothing() {
-    let store =
-        Arc::new(IndexedMemory::new(Arc::new(InMemoryMemory::booted())).expect("index opens"));
-    store
+    let (world, _port, _retrieval) = an_index_over_the_log().await;
+    let store = world.indexed.clone();
+    world
+        .harness
+        .writes
         .add_entity(NewEntity::new(
             EntityId::person("person:zenith"),
             "Zenith",
@@ -2519,7 +2530,9 @@ async fn a_blocked_write_indexes_nothing() {
         .written()
         .expect("not blocked");
 
-    let blocked = store
+    let blocked = world
+        .harness
+        .writes
         .capture(NewFact::about(
             EntityId::person("person:zenit"),
             "should not be indexed",
@@ -2541,7 +2554,8 @@ async fn a_blocked_write_indexes_nothing() {
 /// The boot path: a store already holding docs is indexed by one full re-scan.
 #[tokio::test]
 async fn rebuild_indexes_a_store_that_was_already_full() {
-    let inner = Arc::new(InMemoryMemory::booted());
+    let harness = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let inner = &harness.writes;
     inner
         .add_entity(NewEntity::new(
             EntityId::person("person:alpha"),
@@ -2561,8 +2575,9 @@ async fn rebuild_indexes_a_store_that_was_already_full() {
         .written()
         .expect("not blocked");
 
-    let store = Arc::new(IndexedMemory::new(inner).expect("index opens"));
-    store.state().rebuild().await.expect("the fold loads");
+    let store = Arc::new(
+        IndexedMemory::over_reads(harness.reads.clone(), harness.writer()).expect("index opens"),
+    );
     // An index nobody has filled yet still answers from the State, because
     // the search makes the fill. "Nothing is searchable until the boot
     // scan runs" is a statement about the projection rather than about what
@@ -2660,7 +2675,8 @@ async fn rebuild_indexes_a_store_that_was_already_full_over_the_log() {
 /// answer; the second is served below the claim that stands.
 #[tokio::test]
 async fn a_claim_taken_back_before_the_scan_is_not_served_after_it() {
-    let inner = Arc::new(InMemoryMemory::booted());
+    let harness = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let inner = &harness.writes;
     inner
         .add_entity(NewEntity::new(
             EntityId::person("person:alpha"),
@@ -2723,7 +2739,9 @@ async fn a_claim_taken_back_before_the_scan_is_not_served_after_it() {
         .await
         .expect("edit ok");
 
-    let store = Arc::new(IndexedMemory::new(inner).expect("index opens"));
+    let store = Arc::new(
+        IndexedMemory::over_reads(harness.reads.clone(), harness.writer()).expect("index opens"),
+    );
     store.rebuild().await.expect("rebuild");
 
     let seen: Vec<String> = store
@@ -3252,9 +3270,12 @@ async fn a_session_read_in_flight_does_not_clear_a_failure_it_predates() {
 #[tokio::test]
 async fn a_rename_reaches_the_session_index_without_a_session_write() {
     use jojobot_domain::memory::NewEntity;
-    let memory = Arc::new(IndexedMemory::new(Arc::new(InMemoryMemory::booted())).expect("index"));
+    let (world, _port, _retrieval) = an_index_over_the_log().await;
+    let memory = world.indexed.clone();
     let gamma = EntityId("bot:gamma".into());
-    memory
+    world
+        .harness
+        .writes
         .add_entity(NewEntity::new(gamma.clone(), "Gamma", "user-named"))
         .await
         .expect("the bot is added");
@@ -3292,7 +3313,9 @@ async fn a_rename_reaches_the_session_index_without_a_session_write() {
 
     // The rename, through the memory half. The sessions store's own signal does
     // not move, and what its runs read as does.
-    memory
+    world
+        .harness
+        .writes
         .rename_entity(
             &gamma,
             &EntityId("bot:delta".into()),
@@ -3322,11 +3345,15 @@ async fn a_rename_reaches_the_session_index_without_a_session_write() {
 
     // A merge changes what a folded bot's runs read as the same way.
     let otto = EntityId("bot:otto".into());
-    memory
+    world
+        .harness
+        .writes
         .add_entity(NewEntity::new(otto.clone(), "Otto", "user-named"))
         .await
         .expect("the second bot is added");
-    memory
+    world
+        .harness
+        .writes
         .merge(
             &EntityId("bot:delta".into()),
             &otto,
@@ -7086,7 +7113,8 @@ async fn an_edge_filter_beats_a_prose_mention() {
 /// written: the next whole scan reads the State as the declaration left it.
 #[tokio::test]
 async fn a_declaration_the_fold_holds_shows_in_the_next_whole_scan() {
-    let inner = Arc::new(InMemoryMemory::booted());
+    let harness = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let inner = &harness.writes;
     let alpha = EntityId::person("person:alpha");
     inner
         .add_entity(NewEntity::new(alpha.clone(), "Alpha", "user-named"))
@@ -7113,8 +7141,7 @@ async fn a_declaration_the_fold_holds_shows_in_the_next_whole_scan() {
         .written()
         .expect("not blocked");
 
-    let indexed = IndexedMemory::new(inner).expect("index opens");
-    indexed.state().rebuild().await.expect("the fold loads");
+    let indexed = harness.indexed().await;
     let scanned = indexed.rebuild_scanned().await.expect("the scan reads");
     let doc = scanned
         .iter()
@@ -7126,7 +7153,7 @@ async fn a_declaration_the_fold_holds_shows_in_the_next_whole_scan() {
         "undeclared, laps folds newest-write-wins: the second write alone"
     );
 
-    indexed
+    inner
         .declare_type(
             DeclaredType::new(
                 "running",
