@@ -29,13 +29,14 @@ async fn gamma_with_twenty_seats(healthy: &Jojobot) {
     .await;
 }
 
-/// **A rule starred on a bot whose seat count cannot be read is not refused.** The
-/// bot holds twenty seats; read as the default, the eighth star would be refused
-/// for a bot that has room. Paired with the healthy read, which lands the same
-/// stars.
+/// **A rule starred on a bot that holds twenty seats lands as the eighth.** The bot's
+/// own `rule_seats` hold more than the default seven, so the eighth star is not refused as
+/// if the bot held the default. The seat count is decided over the State inside the write,
+/// where no read of the fields can fail on its own, so the case holds the count itself:
+/// seven stars land, and the eighth lands beside them.
 #[tokio::test]
-async fn a_rule_starred_over_an_unreadable_seat_count_lands() {
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("bot:gamma"));
+async fn an_eighth_star_lands_on_a_bot_that_holds_twenty_seats() {
+    let (healthy, _) = healthy_and_down(Down::Nothing);
     gamma_with_twenty_seats(&healthy).await;
     for n in 0..7 {
         let landed = capture_ok(&healthy, a_starred_rule(&format!("rule number {n}"))).await;
@@ -44,15 +45,8 @@ async fn a_rule_starred_over_an_unreadable_seat_count_lands() {
             "twenty seats hold them: {landed}"
         );
     }
-    let told = json_of(
-        &blind
-            .capture(rmcp::handler::server::wrapper::Parameters(a_starred_rule(
-                "rule number 8",
-            )))
-            .await
-            .expect("the write lands"),
-    );
-    assert!(told.get("address").is_some(), "the star lands: {told}");
+    let eighth = capture_ok(&healthy, a_starred_rule("rule number 8")).await;
+    assert!(eighth.get("address").is_some(), "the star lands: {eighth}");
 }
 
 /// **A failed read of the claim a capture was derived from is said on the receipt,
