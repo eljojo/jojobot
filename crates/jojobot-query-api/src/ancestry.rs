@@ -31,6 +31,9 @@ pub async fn ancestry(
             Err(Failed::Selection(MemoryError::UnknownEntity { .. })) => break,
             Err(failed) => return Err(failed),
         };
+        if let Some(error) = jojobot_domain::memory::graph::unreadable_scan(&answer.selected) {
+            return Err(Failed::Selection(error));
+        }
         let Some(object) = answer.selected.subject_object(&named) else {
             break;
         };

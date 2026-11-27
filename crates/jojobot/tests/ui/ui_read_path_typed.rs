@@ -393,5 +393,57 @@ async fn a_rhythms_failed_due_read_is_a_blind_section() {
         );
         assert_eq!(rhythm.contains("2026-03-08"), !failed, "{body}");
     }
+/// An org chart refuses unreadable ancestry in plain words; the same chart reads first.
+#[tokio::test]
+async fn an_unreadable_ancestry_refuses_the_org_chart_in_plain_words() {
+    let board = seeded_log_board().await;
+    let memory = &board.stack.harness.writes;
+    let staff = EntityId("topic:widgets".into());
+    for (handle, boss, parent) in [
+        ("bot:rho", None, None),
+        ("bot:psi", Some("bot:rho"), Some(&staff)),
+    ] {
+        let mut new = NewEntity::new(EntityId(handle.into()), handle, "the fixture roster");
+        new.parent = parent.cloned();
+        memory.add_entity(new).await.unwrap();
+        if let Some(boss) = boss {
+            memory
+                .capture(set_on(NewFact {
+                    fields: [("reports_to".to_string(), boss.to_string())].into(),
+                    ..NewFact::about(
+                        EntityId(handle.into()),
+                        "who this bot reports to",
+                        jiff::civil::Date::constant(2026, 3, 5),
+                    )
+                }))
+                .await
+                .unwrap();
+        }
+    }
+    let idp = support::TestIdp::new();
+    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
+    let client = browser();
+    let cookie = log_in(&client, addr, "/").await;
+    let chart = read(&client, addr, "/ui/org/", &cookie).await;
+    assert_eq!(chart.status().as_u16(), 200);
+    board.fail_read("recall", "topic:widgets", true);
+    let refused = read(&client, addr, "/ui/org/", &cookie).await;
+    assert_eq!(refused.status().as_u16(), 502);
+    let body = refused.text().await.unwrap();
+    assert!(
+        !body.contains("&lt;"),
+        "escaped markup shows as text: {body}"
+    );
     ct.cancel();
 }
