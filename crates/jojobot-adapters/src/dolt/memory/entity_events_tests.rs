@@ -602,11 +602,24 @@ async fn a_type_the_import_holds_is_declared_again_with_no_event() {
             .await
             .expect("the seam opens");
     }
-    // A row of the old tables, written by a bare store: it emits no event.
-    DoltMemory::open(world.store.clone())
-        .declare_type(declaration.clone(), None)
+    // The historical declaration predates the log and emits no event.
+    sqlx::query(
+        "INSERT INTO type_field (type_name, key_name, ordinal, holds, folds, origin, owner, required, one_of, must)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+        .bind(&declaration.name)
+        .bind(&declaration.fields[0].key)
+        .bind(1_i64)
+        .bind(declaration.fields[0].holds_token())
+        .bind(declaration.fields[0].folds.as_token())
+        .bind(declaration.origin.as_token())
+        .bind("type")
+        .bind(declaration.fields[0].required)
+        .bind(declaration.fields[0].one_of_cell())
+        .bind(declaration.must.as_deref())
+        .execute(&world.store)
         .await
-        .expect("declared on the bare store");
+        .expect("the historical declaration row is stored");
     let imported = crate::claims_import::import_claims_once(
         &world.writer,
         &world.store,
