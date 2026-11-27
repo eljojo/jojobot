@@ -8,7 +8,6 @@ use std::io::Write as _;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
@@ -67,11 +66,12 @@ async fn fill_the_pool(pool: &sqlx::MySqlPool) {
 async fn statements_of_a_full_read(store: &Dolt, name: &str, things: usize, claims: usize) -> i64 {
     let pool = migrated_database(store, name).await.expect("a database");
     migrate::run(&pool).await.expect("the schema");
-    let memory = Store::of(
+    let folded = Arc::new(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
             .into_folded(),
     );
+    let memory = Store::of(folded.clone());
     let ids: Vec<EntityId> = GREEK[..things]
         .iter()
         .map(|slug| EntityId(format!("thing:{slug}")))
@@ -108,19 +108,45 @@ async fn statements_of_a_full_read(store: &Dolt, name: &str, things: usize, clai
                 .expect("the claim is captured");
         }
     }
-    let folded = Folded::new(Arc::new(DoltMemory::open(pool.clone())));
     fill_the_pool(&pool).await;
     let before = answered(&pool).await;
-    folded.rebuild().await.expect("the image fills");
+    let held = folded.rebuild().await.expect("the populated image fills");
+    let documents = folded.reads().scan().await.expect("the full image reads");
     let after = answered(&pool).await;
+    assert!(
+        held >= things,
+        "the rebuild omitted the fixture: {held} < {things}"
+    );
+    for id in &ids {
+        let document = documents
+            .iter()
+            .find(|doc| doc.entity.as_ref().is_some_and(|entity| entity.id == *id))
+            .unwrap_or_else(|| panic!("the full read omitted {id}"));
+        assert_eq!(document.facts.len(), claims, "the claims on {id}");
+        for claim in 0..claims {
+            let content = format!("claim number {claim}");
+            let fact = document
+                .facts
+                .iter()
+                .find(|fact| fact.content == content)
+                .expect("the captured claim is in the full read");
+            assert_eq!(fact.fields.get("note"), Some(&format!("n{claim}")));
+            assert_eq!(
+                fact.edge,
+                Some(Edge::new(
+                    EdgeShape::Connection,
+                    ids[ids.len() - 1 - (claim % 2)].clone()
+                ))
+            );
+        }
+    }
     // The counter read itself once.
     after - before - 1
 }
 
-/// **More claims on each thing add no statements per claim, and more things add
-/// statements in proportion.** The first holds the things and varies the claims:
-/// eight times the claims must not cost eight times the statements. The second
-/// holds the claims and doubles the things.
+/// **A full read returns the captured things and claims without asking SQL.**
+/// Varying the claims and the things keeps the statement count at zero; an empty
+/// or incomplete image cannot satisfy the fixture assertions.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_full_read_sends_statements_by_thing_and_not_by_claim() {
     let scratch = Scratch::new("fold-read-statements");
