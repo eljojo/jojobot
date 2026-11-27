@@ -548,6 +548,20 @@ async fn a_chain_of_merges_left_in_place_reads_like_the_chain_moved() {
         for gone in [&middle, &first] {
             said.push(format!("{:?}", reads.recall(gone).await));
             said.push(format!("{:?}", reads.fields(gone).await));
+            assert_eq!(
+                reads.recall(gone).await.expect("the folded handle reads"),
+                reads.recall(&last).await.expect("the survivor reads"),
+                "each handle in the chain serves the survivor's claims"
+            );
+            assert_eq!(
+                reads.fields(gone).await.expect("the folded fields read"),
+                reads.fields(&last).await.expect("the survivor fields read"),
+                "each handle in the chain serves the survivor's fields"
+            );
+            let own = reads.scan_entity(gone).await.expect("the scan reads")
+                .expect("the forwarding document");
+            assert!(own.facts.is_empty());
+            assert!(own.fields.is_empty());
         }
         if let Some(left) = &before {
             assert_eq!(said.len(), left.len());
@@ -665,13 +679,18 @@ async fn fields_left_in_place_by_a_merge_read_like_fields_moved_by_it() {
                 [Some("calm"), Some("angry"), Some("cheerful")],
                 "the writes of a key stand in the order they were made"
             );
-            assert!(
+            assert_eq!(
                 reads
                     .fields(&folded)
                     .await
-                    .expect("the fields read")
-                    .is_empty()
+                    .expect("the fields read"),
+                held,
+                "the folded handle serves the survivor's fields"
             );
+            let own = reads.scan_entity(&folded).await.expect("the scan reads")
+                .expect("the forwarding document");
+            assert!(own.facts.is_empty());
+            assert!(own.fields.is_empty());
             before = Some(said);
         }
     }
@@ -699,9 +718,11 @@ async fn names_and_children_left_by_a_merge_read_like_ones_it_moved() {
                 assert_eq!(left, moved);
             }
         } else {
-            assert!(
-                said[1].contains("place:leftorium") && said[2] == "Ok([])",
-                "the child is the survivor's: {said:?}"
+            assert_eq!(reads.children(&survivor).await.expect("children read"), vec![child.clone()]);
+            assert_eq!(
+                reads.children(&folded).await.expect("children read"),
+                reads.children(&survivor).await.expect("children read"),
+                "the folded handle serves the survivor's children"
             );
             assert!(
                 said[0].contains("Squishee Man"),
@@ -825,12 +846,13 @@ async fn claim_histories_left_in_place_by_a_merge_read_like_ones_moved_by_it() {
                 chain.iter().map(|w| w.content.as_str()).collect::<Vec<_>>(),
                 ["closes at night", "closes at midnight"]
             );
-            assert!(
+            assert_eq!(
                 reads
                     .claim_histories(&folded)
                     .await
-                    .expect("the histories read")
-                    .is_empty()
+                    .expect("the histories read"),
+                reads.claim_histories(&survivor).await.expect("the histories read"),
+                "the folded handle serves the survivor's claim histories"
             );
             before = Some(said);
         }
