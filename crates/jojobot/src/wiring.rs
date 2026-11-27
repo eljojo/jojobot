@@ -1267,24 +1267,41 @@ pub async fn reconcile_claims_supply(
     Ok(appended)
 }
 
-/// **The declarations the store holds under the names this build ships.** The
-/// seed has already merged the build's keys with the keys a caller added, so the
-/// store's declaration is the one in force; the State is made to hold it, and a
-/// shipped name the store holds no declaration for is left alone.
+/// **The declarations the store holds under the names this build ships, as the build
+/// now ships them.** The build's keys win: a type a later build changed is declared as
+/// that build spells it, and the store's older row of it is not the one in force. The
+/// keys a caller added beside them are kept, after the build's. A shipped name the store
+/// holds no declaration for is left alone.
 async fn effective_shipped_declarations(
     store: &Dolt,
 ) -> anyhow::Result<Vec<jojobot_domain::memory::types::DeclaredType>> {
-    let names: std::collections::BTreeSet<String> = shipped_declarations()
-        .into_iter()
-        .map(|declaration| declaration.name)
-        .collect();
+    let shipped = shipped_declarations();
     let held = jojobot_adapters::dolt::memory::type_field_rows(store.pool())
         .await
         .map_err(|e| anyhow::anyhow!("the declarations the store holds could not be read: {e}"))?;
-    Ok(held
-        .into_iter()
-        .filter(|declaration| names.contains(&declaration.name))
-        .collect())
+    Ok(merged_with_the_callers_keys(&shipped, held))
+}
+
+/// **Each stored declaration of a shipped name, with the build's keys in force.**
+fn merged_with_the_callers_keys(
+    shipped: &[jojobot_domain::memory::types::DeclaredType],
+    held: Vec<jojobot_domain::memory::types::DeclaredType>,
+) -> Vec<jojobot_domain::memory::types::DeclaredType> {
+    held.into_iter()
+        .filter_map(|stored| {
+            let mut ours = shipped
+                .iter()
+                .find(|declaration| declaration.name == stored.name)?
+                .clone();
+            let added: Vec<_> = stored
+                .fields
+                .into_iter()
+                .filter(|field| !ours.fields.iter().any(|own| own.key == field.key))
+                .collect();
+            ours.fields.extend(added);
+            Some(ours)
+        })
+        .collect()
 }
 
 /// **Every name this build ships**, kinds and types, kept apart from the list the
@@ -1316,6 +1333,34 @@ mod tests {
             .connect_lazy("mysql://root@127.0.0.1:1/nothing-is-there")
             .expect("a pool that will never answer");
         DoltMemory::open(nowhere)
+    }
+
+    /// **A stored declaration of a shipped name is read as the build now ships it**, with the
+    /// keys a caller added kept after the build's. An older row of a shipped type that lacks a
+    /// key the build added would otherwise be declared over the build's own.
+    /// Sabotage: take the stored declaration as it stands.
+    #[test]
+    fn a_stored_shipped_declaration_takes_the_builds_keys_and_keeps_the_callers() {
+        use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
+        let shipped = vec![DeclaredType::new(
+            "pledge",
+            vec![
+                Field::new("owner", ValueType::Text),
+                Field::new("depends_on", ValueType::Text),
+            ],
+        )];
+        let older = DeclaredType::new(
+            "pledge",
+            vec![
+                Field::new("owner", ValueType::Text),
+                Field::new("laps", ValueType::Number),
+            ],
+        );
+        let unrelated = DeclaredType::new("somebodys", vec![Field::new("x", ValueType::Text)]);
+        let merged = merged_with_the_callers_keys(&shipped, vec![older, unrelated]);
+        assert_eq!(merged.len(), 1, "only a shipped name is read");
+        let keys: Vec<&str> = merged[0].fields.iter().map(|f| f.key.as_str()).collect();
+        assert_eq!(keys, ["owner", "depends_on", "laps"]);
     }
 
     /// **The server's door refuses a store with the journal off and admits one with
