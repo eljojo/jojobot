@@ -284,6 +284,7 @@ impl LogPath {
                 (Some(run_bots), false) => run_bots(asked.into_iter().collect()).await?,
                 _ => Default::default(),
             };
+            let (reason, _) = mention::prepared_reason(self, reason, true).await?;
             let at = self.clock().now();
             let request = patch_write::request_of(
                 address,
@@ -296,7 +297,7 @@ impl LogPath {
             let landed = match patch_write::admit_act(
                 &Lent(self.port.as_ref()),
                 request,
-                Some((reason, date)),
+                Some((reason.as_deref(), date)),
                 claim.as_ref(),
                 &job,
                 at,

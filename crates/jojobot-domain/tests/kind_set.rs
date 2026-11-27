@@ -263,14 +263,18 @@ async fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather
     let world = claims_log::World::new().await;
     let subject = EntityId("person:homer".into());
     let other = EntityId("person:milhouse".into());
+    let mut mentioned_badge = None;
     for id in [&subject, &other] {
-        world
+        let added = world
             .writes
             .add_entity(NewEntity::new(id.clone(), id.slug(), "test"))
             .await
             .expect("add_entity ok")
             .written()
             .expect("not blocked");
+        if id == &other {
+            mentioned_badge = added.badge;
+        }
     }
     let first = world
         .writes
@@ -324,11 +328,36 @@ async fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather
             .status,
         FactStatus::Archived
     );
+    let stored = world
+        .reads
+        .at(|state| {
+            let located = state.claim_at(&retracted.record.address().to_string())?;
+            state.fact(&located.record).map(|fact| fact.content)
+        })
+        .expect("the State is readable")
+        .expect("the retraction account is held");
+    assert_eq!(
+        stored,
+        format!(
+            "ask @#{} about it",
+            mentioned_badge.expect("the mentioned entity has a badge")
+        ),
+        "the loaded control stores the mention as a stable identity"
+    );
     let empty = world
         .reads
         .at(|state| jojobot_domain::log::claims::import::reconcile_kinds(state, &[], &[]))
         .unwrap();
     world.append(empty).await;
+    let before = world
+        .reads
+        .at(|state| {
+            let located = state.claim_at(&second.to_string())?;
+            state.fact(&located.record)
+        })
+        .expect("the preceding claim lookup is healthy")
+        .expect("the claim to retract is held");
+    assert_eq!(before.status, FactStatus::Active);
     let refused = world
         .writes
         .retract(
@@ -340,8 +369,20 @@ async fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather
         )
         .await;
     assert!(
-        matches!(refused, Err(MemoryError::KindsNeverLoaded { .. })),
+        matches!(
+            refused,
+            Err(MemoryError::KindsNeverLoaded { attempted: None })
+        ),
         "an unloaded process refuses the write rather than storing the mention as plain words: \
          {refused:?}",
     );
+    let after = world
+        .reads
+        .at(|state| {
+            let located = state.claim_at(&second.to_string())?;
+            state.fact(&located.record)
+        })
+        .expect("the claim lookup stays healthy")
+        .expect("the refused claim stays held");
+    assert_eq!(after, before);
 }
