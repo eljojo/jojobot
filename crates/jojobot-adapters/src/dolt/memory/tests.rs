@@ -1162,7 +1162,8 @@ async fn a_pointer_into_a_loop_of_merged_things_is_an_error_and_not_an_answer() 
 async fn things_folded_into_each_other_are_damage_and_not_an_empty_thing() {
     let merged = LoopWorld::make().await;
     let held = merged
-        .harness.reads
+        .harness
+        .reads
         .recall(&merged.survivor)
         .await
         .expect("the survivor reads while the merges end");
@@ -1184,7 +1185,8 @@ async fn things_folded_into_each_other_are_damage_and_not_an_empty_thing() {
 async fn a_loop_beneath_a_survivor_is_damage_naming_the_things_in_it() {
     let merged = LoopWorld::make().await;
     let held = merged
-        .harness.reads
+        .harness
+        .reads
         .recall(&merged.survivor)
         .await
         .expect("the survivor reads while the merges end");
@@ -1207,7 +1209,6 @@ async fn a_loop_beneath_a_survivor_is_damage_naming_the_things_in_it() {
     );
 }
 
-
 struct LoopWorld {
     harness: crate::testing::log_harness::LogHarness,
     survivor: EntityId,
@@ -1222,40 +1223,116 @@ impl LoopWorld {
         let folded = EntityId::person("person:apu");
         let pointing = EntityId("bot:moe".into());
         for (handle, name) in [(&survivor, "Homer"), (&folded, "Apu"), (&pointing, "Moe")] {
-            harness.writes.add_entity(NewEntity::new(handle.clone(), name, "fixture"))
-                .await.expect("add").written().expect("allowed");
+            harness
+                .writes
+                .add_entity(NewEntity::new(handle.clone(), name, "fixture"))
+                .await
+                .expect("add")
+                .written()
+                .expect("allowed");
         }
-        harness.writes.capture(NewFact::about(survivor.clone(), "keeps bees", date(2026, 9, 1)))
-            .await.expect("capture").written().expect("allowed");
-        let claim = harness.writes.capture(NewFact::about(folded.clone(), "runs the store", date(2026, 9, 1)))
-            .await.expect("capture").written().expect("allowed").address();
+        harness
+            .writes
+            .capture(NewFact::about(
+                survivor.clone(),
+                "keeps bees",
+                date(2026, 9, 1),
+            ))
+            .await
+            .expect("capture")
+            .written()
+            .expect("allowed");
+        let claim = harness
+            .writes
+            .capture(NewFact::about(
+                folded.clone(),
+                "runs the store",
+                date(2026, 9, 1),
+            ))
+            .await
+            .expect("capture")
+            .written()
+            .expect("allowed")
+            .address();
         let mut pointer = NewFact::about(pointing.clone(), "knows the grocer", date(2026, 9, 1));
         pointer.edge = Some(Edge::new(EdgeShape::Connection, folded.clone()));
         pointer.refs = vec![folded.clone()];
         pointer.derived_from = Some(claim.clone());
         pointer.fields.insert("friend".into(), folded.to_string());
         pointer.sets.insert("friend".into());
-        let address = harness.writes.capture(pointer).await.expect("pointer").written().expect("allowed").address();
-        harness.writes.update_fact(&address, FactPatch { stands_for: Some(vec![claim]), ..Default::default() },
-            &EntityId("bot:sigma".into())).await.expect("mark").written().expect("allowed");
-        harness.writes.merge(&folded, &survivor, Some("filed twice"), date(2026, 9, 2),
-            &EntityId(jojobot_domain::memory::ASSISTANT.into()), Some("run-a"))
-            .await.expect("the fold lands");
-        Self { harness, survivor, folded, pointing }
+        let address = harness
+            .writes
+            .capture(pointer)
+            .await
+            .expect("pointer")
+            .written()
+            .expect("allowed")
+            .address();
+        harness
+            .writes
+            .update_fact(
+                &address,
+                FactPatch {
+                    stands_for: Some(vec![claim]),
+                    ..Default::default()
+                },
+                &EntityId("bot:sigma".into()),
+            )
+            .await
+            .expect("mark")
+            .written()
+            .expect("allowed");
+        harness
+            .writes
+            .merge(
+                &folded,
+                &survivor,
+                Some("filed twice"),
+                date(2026, 9, 2),
+                &EntityId(jojobot_domain::memory::ASSISTANT.into()),
+                Some("run-a"),
+            )
+            .await
+            .expect("the fold lands");
+        Self {
+            harness,
+            survivor,
+            folded,
+            pointing,
+        }
     }
 
     async fn event(&self, folded: &EntityId, survivor: &EntityId) {
         use jojobot_domain::log::{Event, claims::ClaimEvent};
-        let (folded, survivor) = self.harness.read_claims(|state| (
-            state.wearer_of(folded.as_str()).expect("folded").clone(),
-            state.wearer_of(survivor.as_str()).expect("survivor").clone(),
-        ));
-        self.harness.submit_events(vec![Event {
-            event_kind: String::new(), meaning_version: 1, actor: None, run: None,
-            session_card: None, request: None, part: None, occurred_at: None,
-            written_at: Some(jiff::Timestamp::now()), imported_source_time: None,
-            payload: ClaimEvent::ObjectsMerged { folded, survivor, records: vec![], writes: vec![] },
-        }]).await;
+        let (folded, survivor) = self.harness.read_claims(|state| {
+            (
+                state.wearer_of(folded.as_str()).expect("folded").clone(),
+                state
+                    .wearer_of(survivor.as_str())
+                    .expect("survivor")
+                    .clone(),
+            )
+        });
+        self.harness
+            .submit_events(vec![Event {
+                event_kind: String::new(),
+                meaning_version: 1,
+                actor: None,
+                run: None,
+                session_card: None,
+                request: None,
+                part: None,
+                occurred_at: None,
+                written_at: Some(jiff::Timestamp::now()),
+                imported_source_time: None,
+                payload: ClaimEvent::ObjectsMerged {
+                    folded,
+                    survivor,
+                    records: vec![],
+                    writes: vec![],
+                },
+            }])
+            .await;
     }
 }
 
@@ -1267,42 +1344,108 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
     let survivor = EntityId::person("person:homer");
     let folded = EntityId::person("person:apu");
     for (handle, name) in [(&survivor, "Homer"), (&folded, "Apu")] {
-        harness.writes.add_entity(NewEntity::new(handle.clone(), name, "fixture"))
-            .await.expect("add").written().expect("allowed");
+        harness
+            .writes
+            .add_entity(NewEntity::new(handle.clone(), name, "fixture"))
+            .await
+            .expect("add")
+            .written()
+            .expect("allowed");
     }
     for text in ["keeps bees", "keeps a car"] {
-        harness.writes.capture(NewFact::about(survivor.clone(), text, date(2026, 9, 1)))
-            .await.expect("capture").written().expect("allowed");
+        harness
+            .writes
+            .capture(NewFact::about(survivor.clone(), text, date(2026, 9, 1)))
+            .await
+            .expect("capture")
+            .written()
+            .expect("allowed");
     }
     let mut claims = Vec::new();
     for text in ["runs the store", "closes at night"] {
-        claims.push(harness.writes.capture(NewFact::about(folded.clone(), text, date(2026, 9, 1)))
-            .await.expect("capture").written().expect("allowed").address());
+        claims.push(
+            harness
+                .writes
+                .capture(NewFact::about(folded.clone(), text, date(2026, 9, 1)))
+                .await
+                .expect("capture")
+                .written()
+                .expect("allowed")
+                .address(),
+        );
     }
-    harness.writes.update_fact(&claims[1], FactPatch {
-        content: Some("closes at midnight".into()), provenance: Some(Provenance::Inference),
-        ..Default::default()
-    }, &EntityId("bot:sigma".into())).await.expect("edit").written().expect("allowed");
-    let (folded_key, survivor_key, record) = harness.read_claims(|state| (
-        state.resolve(folded.as_str()).expect("folded").clone(),
-        state.resolve(survivor.as_str()).expect("survivor").clone(),
-        state.claim_at(&claims[0].to_string()).expect("first claim").record.clone(),
-    ));
-    harness.writes.merge(&folded, &survivor, Some("filed twice"), date(2026, 9, 2),
-        &EntityId(jojobot_domain::memory::ASSISTANT.into()), Some("run-a"))
-        .await.expect("the fold lands");
-    let moved = harness.reads.merge_events(Some(&survivor)).await.expect("events read")
-        .pop().expect("the merge left an event").claims;
+    harness
+        .writes
+        .update_fact(
+            &claims[1],
+            FactPatch {
+                content: Some("closes at midnight".into()),
+                provenance: Some(Provenance::Inference),
+                ..Default::default()
+            },
+            &EntityId("bot:sigma".into()),
+        )
+        .await
+        .expect("edit")
+        .written()
+        .expect("allowed");
+    let (folded_key, survivor_key, record) = harness.read_claims(|state| {
+        (
+            state.resolve(folded.as_str()).expect("folded").clone(),
+            state.resolve(survivor.as_str()).expect("survivor").clone(),
+            state
+                .claim_at(&claims[0].to_string())
+                .expect("first claim")
+                .record
+                .clone(),
+        )
+    });
+    harness
+        .writes
+        .merge(
+            &folded,
+            &survivor,
+            Some("filed twice"),
+            date(2026, 9, 2),
+            &EntityId(jojobot_domain::memory::ASSISTANT.into()),
+            Some("run-a"),
+        )
+        .await
+        .expect("the fold lands");
+    let moved = harness
+        .reads
+        .merge_events(Some(&survivor))
+        .await
+        .expect("events read")
+        .pop()
+        .expect("the merge left an event")
+        .claims;
     let (first_was, first_now) = (moved[0].0.to_string(), moved[0].1.to_string());
     let (second_was, second_now) = (moved[1].0.to_string(), moved[1].1.to_string());
     // The stored event gives the same permanent record a second served label.
-    harness.submit_events(vec![Event {
-        event_kind: String::new(), meaning_version: 1, actor: None, run: None,
-        session_card: None, request: None, part: None, occurred_at: None,
-        written_at: Some(jiff::Timestamp::now()), imported_source_time: None,
-        payload: ClaimEvent::ObjectsMerged { folded: folded_key, survivor: survivor_key,
-            records: vec![MovedRecord { record, label: "f77".into() }], writes: vec![] },
-    }]).await;
+    harness
+        .submit_events(vec![Event {
+            event_kind: String::new(),
+            meaning_version: 1,
+            actor: None,
+            run: None,
+            session_card: None,
+            request: None,
+            part: None,
+            occurred_at: None,
+            written_at: Some(jiff::Timestamp::now()),
+            imported_source_time: None,
+            payload: ClaimEvent::ObjectsMerged {
+                folded: folded_key,
+                survivor: survivor_key,
+                records: vec![MovedRecord {
+                    record,
+                    label: "f77".into(),
+                }],
+                writes: vec![],
+            },
+        }])
+        .await;
     let old = FactAddress::new(folded.clone(), FactId(first_was.clone()));
     let went_to = harness
         .reads
@@ -1311,11 +1454,7 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
         .expect("reads")
         .expect("the address moved");
     assert_eq!(went_to.local.as_str(), "f77", "the newest event decides");
-    let listed = harness
-        .reads
-        .recall(&survivor)
-        .await
-        .expect("recall reads");
+    let listed = harness.reads.recall(&survivor).await.expect("recall reads");
     assert!(
         listed
             .iter()
@@ -1333,7 +1472,6 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
         "the claim the second event does not name keeps its id ({second_was}): {listed:?}"
     );
 }
-
 
 #[tokio::test]
 async fn a_key_write_is_read_once_when_two_runs_share_a_sid() {

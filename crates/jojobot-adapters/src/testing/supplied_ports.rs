@@ -86,7 +86,10 @@ async fn provisioned() -> (LogHarness, EntityId) {
 /// Sabotage: make either helper list entities before answering from the State.
 #[tokio::test]
 async fn composing_prose_and_naming_echoed_defaults_need_no_store() {
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     let bot = EntityId("bot:gamma".into());
     let other = EntityId("bot:delta".into());
     let store = fresh(&Provisions::new(vec![
@@ -123,21 +126,34 @@ async fn composing_prose_and_naming_echoed_defaults_need_no_store() {
         "The disposable implementer.".to_string(),
     )]);
     assert_eq!(
-        over.echoed_defaults(&bot, &sent).await.expect("the defaults read"),
+        over.echoed_defaults(&bot, &sent)
+            .await
+            .expect("the defaults read"),
         vec!["one_liner".to_string()],
         "the key equal to the build's default is named without listing"
     );
     assert!(
-        over.echoed_defaults(&other, &sent).await.expect("the defaults read").is_empty(),
+        over.echoed_defaults(&other, &sent)
+            .await
+            .expect("the defaults read")
+            .is_empty(),
         "a handle the build ships no default for names none"
     );
-    assert_eq!(listings.load(Ordering::SeqCst), 0, "the helpers never listed");
+    assert_eq!(
+        listings.load(Ordering::SeqCst),
+        0,
+        "the helpers never listed"
+    );
     let refused = over.list_entities(None).await;
     assert!(
         matches!(refused, Err(MemoryError::Store(ref why)) if why == "the listing is unavailable"),
         "the same armed fault refuses a listing: {refused:?}"
     );
-    assert_eq!(listings.load(Ordering::SeqCst), 1, "the control reached the fault");
+    assert_eq!(
+        listings.load(Ordering::SeqCst),
+        1,
+        "the control reached the fault"
+    );
 }
 
 /// Judge PORT: the_layer_forwards_the_keys_a_switched_store_holds_off_a_thing.
