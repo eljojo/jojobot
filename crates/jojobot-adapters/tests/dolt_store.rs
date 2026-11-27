@@ -1569,6 +1569,74 @@ async fn a_handle_under_an_undeclared_key_is_stored_as_an_id_and_follows_a_renam
     assert_eq!(fields["blocks"], renamed.to_string(), "{fields:?}");
 }
 
+#[tokio::test]
+async fn a_handle_under_an_undeclared_key_is_stored_as_an_id_and_old_text_is_served_as_written() {
+    // Sabotage: lower an unmarked imported handle as a link; the old-text
+    // assertion must fail after the target's historical rename.
+    let pool = shared_database("undeclaredhandlestorage_restored").await.expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    let target = EntityId("work:contract-stored-target".into());
+    let other = EntityId("work:contract-stored-other".into());
+    let holder = EntityId("thing:contract-stored-holder".into());
+    for (id, name) in [(&target, "Target"), (&other, "Other"), (&holder, "Holder")] {
+        jojobot_adapters::testing::legacy::seed_entity_rows(&pool, NewEntity::new(id.clone(), name, "contract-fixture"))
+            .await.expect("the historical entity");
+    }
+    let bare = DoltMemory::open(pool.clone());
+    let held = bare.seed_capture(memory::state(NewFact {
+        fields: [("blocks".to_string(), target.to_string()), ("waits_on".to_string(), format!("{target}, {other}"))].into_iter().collect(),
+        ..NewFact::about(holder.clone(), "waits on two things", date(2026, 8, 1))
+    })).await.expect("capture ok").written().expect("both name real things");
+    let badge_of = async |handle: &EntityId| -> String {
+        sqlx::query_scalar("SELECT badge FROM entity WHERE id = ?").bind(handle.as_str())
+            .fetch_one(&pool).await.expect("an entity wears a badge")
+    };
+    let (target_badge, other_badge, holder_badge) = (badge_of(&target).await, badge_of(&other).await, badge_of(&holder).await);
+    // The old writer kept marked ids in field_write and one link per target.
+    for (key, value, targets) in [
+        ("blocks", format!("@#{target_badge}"), vec![&target_badge]),
+        ("waits_on", format!("@#{target_badge}, @#{other_badge}"), vec![&target_badge, &other_badge]),
+    ] {
+        sqlx::query("UPDATE field_write SET value = ? WHERE entity = ? AND `key` = ?")
+            .bind(value).bind(&holder_badge).bind(key).execute(&pool).await.expect("the marked historical value");
+        sqlx::query("DELETE FROM field_link WHERE entity = ? AND `key` = ?")
+            .bind(&holder_badge).bind(key).execute(&pool).await.expect("the historical links");
+        for target in targets {
+            sqlx::query("INSERT INTO field_link (entity, `key`, ordinal, target) VALUES (?, ?, 1, ?)")
+                .bind(&holder_badge).bind(key).bind(target).execute(&pool).await.expect("the historical link");
+        }
+    }
+    let stored = async |key: &str| -> String {
+        sqlx::query_scalar("SELECT value FROM field_write WHERE entity = ? AND `key` = ? AND fact_id = ? ORDER BY ordinal DESC LIMIT 1")
+            .bind(&holder_badge).bind(key).bind(held.id.as_str()).fetch_one(&pool).await.expect("the stored value reads")
+    };
+    assert_eq!(stored("blocks").await, format!("@#{target_badge}"));
+    assert_eq!(stored("waits_on").await, format!("@#{target_badge}, @#{other_badge}"));
+    let renamed = EntityId("work:contract-stored-renamed".into());
+    sqlx::query("UPDATE entity_write SET written_at = '2026-08-01T00:00:00Z'")
+        .execute(&pool).await.expect("the historical creation moments");
+    sqlx::query("INSERT INTO entity_former_handle (former_handle, ordinal, badge, changed_at) VALUES (?, 1, ?, '2026-08-02T00:00:00Z')")
+        .bind(target.as_str()).bind(&target_badge).execute(&pool).await.expect("the old spelling");
+    sqlx::query("UPDATE entity SET id = ? WHERE badge = ?")
+        .bind(renamed.as_str()).bind(&target_badge).execute(&pool).await.expect("the historical rename");
+    sqlx::query("INSERT INTO entity_write (entity, ordinal, written_at, kind, name, source, crm, parent, boot, aliases, prose, badge) SELECT id, 1, '2026-08-02T00:00:00Z', kind, name, source, crm, parent, boot, '[]', prose, badge FROM entity WHERE badge = ?")
+        .bind(&target_badge).execute(&pool).await.expect("the renamed snapshot");
+    sqlx::query("UPDATE field_write SET value = ? WHERE entity = ? AND `key` = 'blocks' AND fact_id = ?")
+        .bind(target.as_str()).bind(&holder_badge).bind(held.id.as_str()).execute(&pool).await.expect("the pre-ids shape is written");
+    sqlx::query("DELETE FROM field_link WHERE entity = ? AND `key` = 'blocks'")
+        .bind(&holder_badge).execute(&pool).await.expect("the link row of the old text is dropped");
+    assert_eq!(stored("blocks").await, target.to_string());
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::over_begun_log(&pool, std::sync::Arc::new(bare.journaled())).await;
+    let fields = memory.reads.fields(&holder).await.expect("fields reads");
+    assert_eq!(fields["blocks"], target.to_string(), "{fields:?}");
+    memory.writes.update_fact(&held.address(), memory::state_patch(FactPatch {
+        fields: [("blocks".to_string(), other.to_string())].into_iter().collect(),
+        ..Default::default()
+    }), &EntityId("bot:assistant".into())).await.expect("update ok").written().expect("it names a real thing");
+    assert_eq!(logged_value(&pool, &memory.reads, &holder, "blocks").await, format!("@#{other_badge}"));
+}
+
 /// **A value stored as plain handle text before ids were kept is served as
 /// written, links nothing, and the next write to its key stores the id.**
 ///
