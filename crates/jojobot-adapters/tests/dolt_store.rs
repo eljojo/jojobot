@@ -7152,14 +7152,20 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
 
     // The import reads the row as it stands, and the State serves it: the legacy
     // row is an own field that reached.
-    let written = jojobot_adapters::testing::legacy::writer_over(&pool).await;
-    let reads = reads_over(&written, &pool).await;
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let written = jojobot_adapters::testing::TestStore::over_begun_log(
+        &pool,
+        Arc::new(DoltMemory::open(pool.clone()).journaled()),
+    )
+    .await;
+    let reads = written.reads.clone();
     assert_eq!(
         reads.fields(&thing).await.expect("fields")["plain"],
         "p",
         "a legacy row reaches its thing",
     );
     written
+        .writes
         .update_fact(
             &claim.address(),
             FactPatch {
@@ -7205,6 +7211,7 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
     // **Named as a setting, it moves to the setting bag in one call**, and the
     // class of that write is `sets`.
     written
+        .writes
         .update_fact(
             &claim.address(),
             FactPatch {
