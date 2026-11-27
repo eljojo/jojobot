@@ -10075,14 +10075,19 @@ async fn recall_refuses_records_beside_another_selection_or_with_none() {
 /// failure is the outage and the view was good.
 #[tokio::test]
 async fn a_view_whose_own_records_cannot_be_read_answers_an_outage_not_an_unfiltered_list() {
-    let (healthy, blind) = healthy_and_down(Down::Nothing);
-    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
-        healthy
-            .reads
-            .claims_lender()
-            .expect("the fake lends a State"),
-        Arc::new(|| Err(MemoryError::Store("the rail is uncertain".into()))),
-    ));
+    // **Only the read of the view's own records fails**: the view's fields, the things it names
+    // and every other read answer, so the outage is the records' and no earlier read's.
+    // Sabotage: read a view whose records cannot be read as a view with no filters.
+    let view = format!("view:{}", "my-red-things");
+    let (healthy, blind) = faulted_reads(&Served::bare(), move |read, subject| {
+        if read == "recall" && subject == view {
+            Err(MemoryError::Store(
+                "the view's records cannot be read".into(),
+            ))
+        } else {
+            Ok(())
+        }
+    });
     declared_view(&healthy, "my-red-things", &[("selects", "work")]).await;
     let acting = run_on(&healthy, "2026-03-15").await;
 
