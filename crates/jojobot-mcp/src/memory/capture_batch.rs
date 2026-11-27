@@ -1618,8 +1618,7 @@ mod tests {
             (Cause::Damage("a row edited by hand"), "person"),
         ] {
             for id in [None, Some("single-r1")] {
-                let (healthy, blind) =
-                    healthy_and_down(Down::WritesAfter(0, Default::default(), cause));
+                let (healthy, blind) = healthy_and_down(Down::WritesAfter(0, cause));
                 ensure(&healthy, "person:homer").await;
                 let call = blind.capture(Parameters(CaptureArgs {
                     request_id: id.map(Into::into),

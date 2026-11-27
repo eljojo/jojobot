@@ -30,6 +30,8 @@ pub type ReadGate = Arc<dyn Fn() -> Result<(), MemoryError> + Send + Sync>;
 /// What a case injects by the name of a read, asked before that read runs.
 #[cfg(feature = "testing")]
 type ReadFault = Arc<dyn Fn(&'static str) -> Result<(), MemoryError> + Send + Sync>;
+#[cfg(feature = "testing")]
+type SubjectFault = Arc<dyn Fn(&'static str, &str) -> Result<(), MemoryError> + Send + Sync>;
 
 /// What a case runs once a read of that name has answered, before the caller sees the answer.
 #[cfg(feature = "testing")]
@@ -73,6 +75,11 @@ pub struct Reads {
     /// neither the field nor the check.
     #[cfg(feature = "testing")]
     fault: Option<ReadFault>,
+    /// **A fault a case injects by the name of the read and the thing it asks about**, asked
+    /// before the read of that name: the way to fail the fields of one handle and answer the
+    /// fields of every other. Compiled with the `testing` feature alone.
+    #[cfg(feature = "testing")]
+    subject_fault: Option<SubjectFault>,
     /// **Work a case runs between a read and what follows it**, asked once a read of
     /// that name has answered. A write made there lands after the State the answer was
     /// read from, which is how a second session moves a claim between a verb's read of
@@ -90,6 +97,8 @@ impl Reads {
             #[cfg(feature = "testing")]
             fault: None,
             #[cfg(feature = "testing")]
+            subject_fault: None,
+            #[cfg(feature = "testing")]
             after_read: None,
         }
     }
@@ -102,6 +111,18 @@ impl Reads {
         fault: impl Fn(&'static str) -> Result<(), MemoryError> + Send + Sync + 'static,
     ) -> Reads {
         self.fault = Some(Arc::new(fault));
+        self
+    }
+
+    /// **Fail or count a read by its name and the thing it asks about**: `fault` is asked the
+    /// name of the read (`fields`, `recall`, `built_on`) and the handle it reads, before it
+    /// runs, and its error is the read's.
+    #[cfg(feature = "testing")]
+    pub fn with_subject_fault(
+        mut self,
+        fault: impl Fn(&'static str, &str) -> Result<(), MemoryError> + Send + Sync + 'static,
+    ) -> Reads {
+        self.subject_fault = Some(Arc::new(fault));
         self
     }
 
@@ -126,6 +147,16 @@ impl Reads {
         if let Some(after) = &self.after_read {
             after(_read).await;
         }
+    }
+
+    /// The injected fault of a read of this name about this thing, when a case set one.
+    #[inline]
+    fn named_of(&self, _read: &'static str, _subject: &str) -> Result<(), MemoryError> {
+        #[cfg(feature = "testing")]
+        if let Some(fault) = &self.subject_fault {
+            fault(_read, _subject)?;
+        }
+        Ok(())
     }
 
     /// The injected fault of a read of this name, when a case set one.
@@ -447,6 +478,7 @@ impl Reads {
     }
 
     pub async fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
+        self.named_of("built_on", source.home.as_str())?;
         self.at(|state| {
             read_subject(state, &source.home)?;
             let moved = moved_address_in(state, source)?;
@@ -496,6 +528,7 @@ impl Reads {
 
     /// **The claims on a thing, as a reader is served them.**
     pub async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
+        self.named_of("recall", subject.as_str())?;
         self.leased(subject).await?;
         let answered = self.served(subject, |state, object, declared| {
             let facts = state
@@ -540,6 +573,7 @@ impl Reads {
         entity: &EntityId,
     ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
         self.named("fields")?;
+        self.named_of("fields", entity.as_str())?;
         self.leased(entity).await?;
         self.served(entity, |state, object, declared| {
             fields_in(state, object, declared)
@@ -620,6 +654,7 @@ impl Reads {
 
     /// **The declarations in force.**
     pub async fn declared_types(&self) -> Result<Vec<DeclaredType>, MemoryError> {
+        self.named("declared_types")?;
         self.at(|state| state.declared_types_shared().as_ref().clone())
     }
 
@@ -648,6 +683,7 @@ impl Reads {
 
     /// **The declarations in force, as the State's one shared list.**
     pub async fn declared_types_shared(&self) -> Result<Arc<Vec<DeclaredType>>, MemoryError> {
+        self.named("declared_types")?;
         self.at(|state| state.declared_types_shared())
     }
 

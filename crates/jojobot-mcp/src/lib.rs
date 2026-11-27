@@ -128,8 +128,6 @@ use jojobot_domain::mailbox::{
     self, Delivered, Delivery, Mailbox, MailboxError, MailboxName, Mailboxes, Message, MessageId,
     NewMessage, guard::MailboxMatch,
 };
-#[cfg(test)]
-use jojobot_domain::memory::Memory;
 use jojobot_domain::memory::{
     Edge, EdgeShape, Entity, EntityId, EntityKind, EntityPatch, Fact, FactAddress, FactPatch,
     FactStatus, Guarded, Landed, MemoryError, NewEntity, NewFact, Provenance, Standing,
@@ -276,31 +274,6 @@ pub struct MemoryPorts {
     pub reads: jojobot_domain::log::claims::Reads,
     /// **The writes of memory, through one handle.**
     pub writes: jojobot_domain::log::claims::Writes,
-}
-
-impl MemoryPorts {
-    /// **The handles over a Memory port a case holds**: the reads over the State the port
-    /// lends, asked at each read (a port opens its ledgers after the handler is built; one that
-    /// lends none gives a read that is the error of a State that cannot answer), and the
-    /// writes over the port.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn over(memory: Arc<dyn jojobot_domain::memory::Memory>) -> Self {
-        struct Lent(Arc<dyn jojobot_domain::memory::Memory>);
-        impl jojobot_domain::log::claims::ClaimsLender for Lent {
-            fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-                self.0
-                    .claims_lender()
-                    .is_some_and(|lender| lender.lend(read))
-            }
-        }
-        MemoryPorts {
-            reads: jojobot_domain::log::claims::Reads::new(
-                Arc::new(Lent(memory.clone())),
-                Arc::new(|| Ok(())),
-            ),
-            writes: jojobot_domain::log::claims::Writes::over(memory),
-        }
-    }
 }
 
 /// **`budget` moved by a share of itself between minus and plus

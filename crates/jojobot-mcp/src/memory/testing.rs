@@ -8,7 +8,6 @@
 use super::*;
 use crate::harness::*;
 use jojobot_domain::memory::search::RankedPage;
-pub(crate) use jojobot_domain::memory::testing::InMemoryMemory;
 use std::sync::Mutex;
 
 impl Default for SpySearch {
@@ -420,7 +419,7 @@ pub(crate) enum Cause {
     Conflict,
 }
 
-/// **Which ONE read a [`DownMemory`] cannot answer.** One at a time, because a
+/// **Which ONE read or write a pair of handlers cannot do.** One at a time, because a
 /// port that failed wholesale could not say which read the surface under test
 /// actually depends on.
 pub(crate) enum Down {
@@ -451,7 +450,7 @@ pub(crate) enum Down {
     /// captures answer and every later one fails with a store error, while every
     /// read answers. A batch cut partway through is this. The third part is
     /// the cause of the failure.
-    WritesAfter(usize, Arc<std::sync::atomic::AtomicUsize>, Cause),
+    WritesAfter(usize, Cause),
     /// **A role cannot be released**: an edit that carries a release move fails
     /// with a store error, and every other read and write answers.
     RoleRelease,
@@ -496,19 +495,10 @@ type Wrapper = Box<
     ) -> Arc<dyn jojobot_domain::log::claims::WritePort>,
 >;
 
-/// [`healthy_and_down`] over the double of a store for every fault, for the cases that depend
-/// on a read the double declines and the log does not.
-pub(crate) fn healthy_and_down_over_the_double(down: Down) -> (Jojobot, Jojobot) {
-    let memory = Arc::new(InMemoryMemory::booted());
-    let pair = pair_of_handlers();
-    (
-        pair(memory.clone()),
-        pair(Arc::new(DownMemory(down, memory))),
-    )
-}
-
 pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
-    use crate::harness::{FailsFromCommit, FailsRoleRelease, ReleasesRefused, Served};
+    use crate::harness::{
+        FailsFromCommit, FailsRoleRelease, ReleasesRefused, Served, SetsAfterCommit,
+    };
     // The faults a log commit can express run over a world: nothing down is a second
     // connection to the same world, every write failing is a port that refuses every commit,
     // and writes failing after some number of claims is a port that refuses the commits after.
@@ -524,7 +514,7 @@ pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
     match down {
         Down::Nothing => over_a_world(None),
         Down::Writes => over_a_world(Some(Box::new(FailsFromCommit::wrapping(1)))),
-        Down::WritesAfter(allowed, _, cause) => over_a_world(Some(Box::new(
+        Down::WritesAfter(allowed, cause) => over_a_world(Some(Box::new(
             FailsFromCommit::wrapping_for(allowed + 1, cause),
         ))),
         Down::RoleRelease => over_a_world(Some(Box::new(FailsRoleRelease::wrapping(
@@ -536,8 +526,59 @@ pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
         Down::RoleReleaseOnly(held) => over_a_world(Some(Box::new(FailsRoleRelease::wrapping(
             ReleasesRefused::Only(held),
         )))),
-        down => healthy_and_down_over_the_double(down),
+        Down::Recall => faulted_reads(&Served::bare(), |read, _| match read {
+            "recall" => Err(MemoryError::Store("a claim cannot be read".into())),
+            _ => Ok(()),
+        }),
+        Down::RecallNeverLoaded => faulted_reads(&Served::bare(), |read, subject| match read {
+            "recall" => Err(MemoryError::KindsNeverLoaded {
+                attempted: Some(subject.to_string()),
+            }),
+            _ => Ok(()),
+        }),
+        Down::InstanceRecord => faulted_reads(&Served::bare(), |read, subject| {
+            if read == "fields" && subject == "topic:instance" {
+                panic!("the instance's record was read by a call that needed no zone");
+            }
+            Ok(())
+        }),
+        Down::FieldsOf(handle) => faulted_reads(&Served::bare(), move |read, subject| match read {
+            "fields" if subject == handle => Err(MemoryError::Store(format!(
+                "the fields of {subject} cannot be read"
+            ))),
+            _ => Ok(()),
+        }),
+        Down::BuiltOn => faulted_reads(&Served::bare(), |read, source| {
+            if read == "built_on" {
+                panic!("what was built on {source} was read by a call that left the entries out");
+            }
+            Ok(())
+        }),
+        Down::TypeRosterAfterDeclare(declared) => {
+            let world = Served::bare();
+            let second = world.over(SetsAfterCommit::wrapping(declared.clone()));
+            let (healthy, watching) = pair_over(&world, &second);
+            let faulted = healthy.reads.clone().with_read_fault(move |read| {
+                match read == "declared_types" && declared.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    true => Err(MemoryError::Store("the type roster cannot be read".into())),
+                    false => Ok(()),
+                }
+            });
+            (healthy, watching.with_reads(faulted))
+        }
     }
+}
+
+/// **Two handlers over one world, the second reading through a handle with a fault of the
+/// name of the read and the thing it asks about.**
+fn faulted_reads(
+    world: &crate::harness::Served,
+    fault: impl Fn(&'static str, &str) -> Result<(), MemoryError> + Send + Sync + 'static,
+) -> (Jojobot, Jojobot) {
+    let (healthy, second) = pair_over(world, world);
+    let faulted = healthy.reads.clone().with_subject_fault(fault);
+    (healthy, second.with_reads(faulted))
 }
 
 /// **Two handlers over two views of one world**, sharing the mail, the sessions, the teachings
@@ -736,31 +777,18 @@ pub(crate) fn left_unworked(receipt: &serde_json::Value) -> Vec<String> {
 /// [`healthy_and_down`] over the records the build supplies, its views among
 /// them, as [`crate::harness::handler_shipped`] reads them.
 pub(crate) fn healthy_and_down_shipped(down: Down) -> (Jojobot, Jojobot) {
-    let supplied = crate::provisions();
-    let memory = Arc::new(InMemoryMemory::seeded().knowing(supplied));
-    let pair = pair_of_handlers();
-    (
-        pair(Arc::new(DownMemory(Down::Nothing, memory.clone()))),
-        pair(Arc::new(DownMemory(down, memory))),
-    )
-}
-
-/// **What two handlers over one store share**: the mail, the sessions, the
-/// teachings and the registry.
-fn pair_of_handlers() -> impl Fn(Arc<dyn Memory>) -> Jojobot {
-    let boxes = Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
-    let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
-    let registry = seeded_registry();
-    move |store: Arc<dyn Memory>| {
-        Jojobot::new(
-            crate::MemoryPorts::over(store),
-            Arc::new(SpySearch::default()),
-            boxes.clone(),
-            sessions.clone(),
-            teachings.clone(),
-            registry.clone(),
-        )
+    let world = crate::harness::Served::bare_supplying(&crate::provisions());
+    match down {
+        Down::Nothing => pair_over(&world, &world),
+        Down::BuiltOn => faulted_reads(&world, |read, source| {
+            if read == "built_on" {
+                panic!("what was built on {source} was read by a call that left the entries out");
+            }
+            Ok(())
+        }),
+        _ => panic!(
+            "the shipped pair is held down for what was built on a record, and for nothing else"
+        ),
     }
 }
 
@@ -841,9 +869,6 @@ pub(crate) async fn a_role_and_an_ordinary_claim_under_a_former_handle(
     assert_ne!(renamed["status"], "blocked", "{renamed}");
     (claim, ordinary)
 }
-
-mod down_memory;
-pub(crate) use down_memory::DownMemory;
 
 pub(crate) mod must_refusing;
 
