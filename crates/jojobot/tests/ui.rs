@@ -6033,3 +6033,49 @@ async fn a_page_whose_backing_cannot_be_read_says_so_and_is_still_drawn() {
     );
     ct.cancel();
 }
+
+/// A project board and the due view mark an instance status-word read failure.
+#[tokio::test]
+async fn a_page_that_maps_status_words_says_when_the_instance_record_cannot_be_read() {
+    let board = memory_with_views().await;
+    let memory = &board.stack.harness.writes;
+    put_entity(
+        memory,
+        EntityId("project:atlas".into()),
+        "Atlas",
+        "the fixture roster",
+    )
+    .await;
+    let mut work = NewEntity::new(EntityId("work:omega".into()), "omega", "the fixture roster");
+    work.parent = Some(EntityId("project:atlas".into()));
+    memory
+        .add_entity(work)
+        .await
+        .expect("the work is written")
+        .written()
+        .expect("nothing on this board collides with it");
+    set_fields(memory, "work:omega", "to do", &[("status", "next")]).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
+    let page = |path: &'static str| {
+        let client = client.clone();
+        let cookie = cookie.clone();
+        async move { read_text(&client, addr, path, &cookie).await }
+    };
+    // The id the page gives what it could not read, not the sentence beside it.
+    let words = "id=\"unreadable-the-operator-s-status-words\"";
+    let board_page = page("/project:atlas/").await;
+    assert!(board_page.contains("work:omega"), "{board_page}");
+    assert!(!board_page.contains(words), "{board_page}");
+    let due_page = page("/view:due/").await;
+    assert!(!due_page.contains(words), "{due_page}");
+
+    // The production boot has already supplied the instance record.
+    board
+        .instance_fields_down
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let board_page = page("/project:atlas/").await;
+    assert!(board_page.contains(words), "{board_page}");
+    let due_page = page("/view:due/").await;
+    assert!(due_page.contains(words), "{due_page}");
+    ct.cancel();
+}
