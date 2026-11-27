@@ -89,9 +89,8 @@ async fn a_cut_fact_rewrite_with_a_legacy_receipt_requires_a_person() {
     );
 }
 
-/// **A call that finishes a cut edit over a State that cannot answer is refused,
-/// and the edit is not made.** The receipt names the owner by its private badge,
-/// which only a read of the things can turn back into the thing.
+/// **An unreadable claim refuses a cut edit after its owner is resolved.**
+/// The due moment stays until the same receipt finishes over healthy reads.
 #[tokio::test]
 async fn finishing_a_cut_edit_over_a_state_that_cannot_answer_is_refused() {
     let (healthy, store) = handler_staged();
@@ -110,13 +109,28 @@ async fn finishing_a_cut_edit_over_a_state_that_cannot_answer_is_refused() {
         .entity_now(&EntityId("work:handcart".into()))
         .await
         .expect("the thing reads");
-    let blind = handler_on(&store).with_reads(blind_reads(&healthy));
-    assert!(
+    let faults = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = faults.clone();
+    let reads = healthy
+        .reads
+        .clone()
+        .with_subject_fault(move |read, subject| {
+            if read == "recall" && subject == "work:handcart" {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                return Err(jojobot_domain::memory::MemoryError::Store(
+                    "the claim cannot be read".into(),
+                ));
+            }
+            Ok(())
+        });
+    let blind = handler_on(&store).with_reads(reads);
+    assert_eq!(
         blind
             .entity_now(&EntityId("work:handcart".into()))
             .await
-            .is_none(),
-        "a State that cannot answer names no thing"
+            .unwrap()
+            .badge,
+        entity.badge
     );
     let args = UpdateFactArgs {
         address: address.to_string(),
@@ -130,24 +144,39 @@ async fn finishing_a_cut_edit_over_a_state_that_cannot_answer_is_refused() {
         zone: None,
         day: None,
     };
+    let recorded = jojobot_domain::request::Recorded {
+        landed: serde_json::json!({"address": address, "entity": entity.badge}).to_string(),
+        note: Some(super::super::due::CLEARS_DUE_ON.to_string()),
+    };
     let refused = json_of(
         &blind
-            .finish_the_edit(
-                &args,
-                &caller,
-                jojobot_domain::request::Recorded {
-                    landed: serde_json::json!({"address": address, "entity": entity.badge})
-                        .to_string(),
-                    note: Some(super::super::due::CLEARS_DUE_ON.to_string()),
-                },
-            )
+            .finish_the_edit(&args, &caller, recorded.clone())
             .await
             .expect("an answer"),
+    );
+    assert_eq!(
+        faults.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the owner lookup succeeded and the claim read failed"
     );
     assert_eq!(refused["status"], "blocked", "{refused}");
     assert_eq!(refused["wrote"], false, "{refused}");
     assert_eq!(
         fields_of(&healthy, "work:handcart").await["due_on"],
         "2099-12-01"
+    );
+    let finished = json_of(
+        &healthy
+            .finish_the_edit(&args, &caller, recorded)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(finished["address"], address, "{finished}");
+    assert_eq!(finished["subject"], "work:handcart", "{finished}");
+    assert!(
+        fields_of(&healthy, "work:handcart")
+            .await
+            .get("due_on")
+            .is_none()
     );
 }
