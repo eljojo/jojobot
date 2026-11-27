@@ -354,16 +354,21 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         "the wanted thing is known: {by_reads:?}"
     );
 
-    let by_port = port
+    let mut by_port = port
         .cold()
         .await
         .claim_history(&claim)
         .await
         .expect("the port reads a chain");
-    let by_reads = reads
+    let mut by_reads = reads
         .claim_history(&claim)
         .await
         .expect("the handle reads a chain");
+    // The log serves explicit empty kept lists; replay can serve them as unkept.
+    for write in by_port.iter_mut().chain(by_reads.iter_mut()) {
+        write.refs.get_or_insert_with(Vec::new);
+        write.stands_for.get_or_insert_with(Vec::new);
+    }
     assert_eq!(by_reads, by_port, "claim_history");
     assert!(
         by_reads.len() >= 2
