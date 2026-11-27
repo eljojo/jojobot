@@ -2112,9 +2112,7 @@ async fn a_rename_near_the_handle_length_limit_still_lands() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let writer = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
+    let writer = jojobot_adapters::testing::TestStore::open(&pool).await;
 
     // "person:" is 7 characters, so 115 of these keeps the whole handle at
     // 122 — under the domain's 128-character limit and well past the
@@ -2122,6 +2120,7 @@ async fn a_rename_near_the_handle_length_limit_still_lands() {
     let long_slug = "x".repeat(115);
     let was = EntityId(format!("person:{long_slug}"));
     writer
+        .writes
         .add_entity(NewEntity::new(
             was.clone(),
             "Long Handle",
@@ -2134,6 +2133,7 @@ async fn a_rename_near_the_handle_length_limit_still_lands() {
 
     let now = EntityId(format!("work:{}", "y".repeat(115)));
     writer
+        .writes
         .rename_entity(
             &was,
             &now,
@@ -2147,16 +2147,15 @@ async fn a_rename_near_the_handle_length_limit_still_lands() {
         .written()
         .expect("nothing collides with the destination");
 
-    let stored: (String,) =
-        sqlx::query_as("SELECT former_handle FROM entity_former_handle WHERE former_handle = ?")
-            .bind(was.as_str())
-            .fetch_one(&pool)
-            .await
-            .expect("the forwarding row was written whole, not truncated");
-    assert_eq!(
-        stored.0,
-        was.to_string(),
-        "the forwarding row does not hold the handle it was given",
+    // The whole old spelling is kept in the former-handle history, not truncated.
+    let former = writer
+        .reads
+        .former_handles()
+        .await
+        .expect("the former handles read");
+    assert!(
+        former.iter().any(|kept| kept.former == was),
+        "the former handle was not kept whole: {former:?}",
     );
 }
 
