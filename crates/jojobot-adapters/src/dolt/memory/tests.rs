@@ -9,6 +9,116 @@ mod current_handle;
 mod held_kinds;
 mod merge_numbering;
 
+/// Historical writes use the retained row writer before the importer opens the log.
+/// The moved shape changes row homes; the left shape keeps the original homes.
+async fn imported_kept_marks(moved: bool, chain: bool) -> (
+    jojobot_domain::log::claims::Reads,
+    FactAddress,
+    Vec<(String, String)>,
+) {
+    let pool = shared_database("imported_kept_marks").await.expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let memory = std::sync::Arc::new(DoltMemory::open(pool.clone()));
+    let survivor = EntityId::person("person:homer");
+    let folded = EntityId::person("person:apu");
+    let pointing = EntityId("bot:moe".into());
+    let mut keys = Vec::new();
+    for (handle, name) in [(&survivor, "Homer"), (&folded, "Apu"), (&pointing, "Moe")] {
+        let row = crate::testing::legacy::seed_entity_rows(&pool,
+            NewEntity::new(handle.clone(), name, "fixture")).await.expect("legacy entity");
+        keys.push(EntityId(row.badge.expect("a permanent identity")));
+    }
+    for text in ["keeps bees", "keeps a car"] {
+        memory.seed_capture(NewFact::about(survivor.clone(), text, date(2026, 9, 1)))
+            .await.expect("capture").written().expect("allowed");
+    }
+    let source = memory.seed_capture(NewFact::about(folded.clone(), "runs the store", date(2026, 9, 1)))
+        .await.expect("capture").written().expect("allowed").address();
+    let mut pointer = NewFact::about(pointing.clone(), "knows the grocer", date(2026, 9, 1));
+    pointer.refs = vec![folded.clone()];
+    let mut kept = memory.seed_capture(pointer).await.expect("capture").written().expect("allowed");
+    let pointing_claim = kept.address();
+    kept.home = keys[2].clone();
+    kept.subject = keys[2].clone();
+    kept.refs = vec![keys[1].clone()];
+    kept.stands_for = vec![FactAddress::new(keys[1].clone(), source.local)];
+    let mut tx = pool.begin().await.expect("a transaction");
+    memory.write_fact(&mut tx, &kept, &memory.clock, None, None).await.expect("the second historical write");
+    tx.commit().await.expect("the write commits");
+    memory.seed_merge(&folded, &survivor, Some("filed twice"), date(2026, 9, 2),
+        &EntityId("bot:assistant".into()), Some("run-a")).await.expect("the merge rows");
+    let mappings: Vec<(String, String)> = sqlx::query_as(
+        "SELECT folded_id, survivor_id FROM merge_event WHERE folded = ? AND survivor = ? AND folded_id IS NOT NULL ORDER BY merge_no, ordinal",
+    ).bind(keys[1].as_str()).bind(keys[0].as_str())
+        .fetch_all(&pool).await.expect("the legacy merge mappings");
+    if moved {
+        // These are the row-home rewrites made by the older merge writer.
+        for (was, now) in &mappings {
+            for sql in [
+                "UPDATE fact SET entity = ?, id = ? WHERE entity = ? AND id = ?",
+                "UPDATE fact_write SET entity = ?, fact_id = ? WHERE entity = ? AND fact_id = ?",
+                "UPDATE fact_event_metadata SET fact_home = ?, fact_id = ? WHERE fact_home = ? AND fact_id = ?",
+                "UPDATE fact_event_ref SET fact_home = ?, fact_id = ? WHERE fact_home = ? AND fact_id = ?",
+                "UPDATE fact_stands_for SET fact_home = ?, fact_id = ? WHERE fact_home = ? AND fact_id = ?",
+                "UPDATE fact_stands_for SET source_home = ?, source_id = ? WHERE source_home = ? AND source_id = ?",
+            ] {
+                sqlx::query(sql).bind(keys[0].as_str()).bind(now).bind(keys[1].as_str()).bind(was)
+                    .execute(&pool).await.expect("the older merge moves the row");
+            }
+        }
+        sqlx::query("UPDATE fact_event_ref SET entity = ? WHERE entity = ?")
+            .bind(keys[0].as_str()).bind(keys[1].as_str()).execute(&pool).await.expect("the pointer moves");
+    }
+    if chain {
+        let lisa = EntityId::person("person:lisa");
+        crate::testing::legacy::seed_entity_rows(&pool, NewEntity::new(lisa.clone(), "Lisa", "fixture"))
+            .await.expect("Lisa's row");
+        memory.seed_merge(&survivor, &lisa, Some("filed twice again"), date(2026, 9, 3),
+            &EntityId("bot:assistant".into()), Some("run-b")).await.expect("the second fold lands");
+    }
+    crate::testing::legacy::import_claims_now(&pool).await;
+    let folded = crate::testing::legacy::writer_over_store(&pool, memory).await;
+    crate::testing::open_seam(&folded.writer(), &pool).await;
+    (folded.reads(), pointing_claim, mappings)
+}
+
+type KeptMarks = (Option<Vec<String>>, Option<Vec<String>>);
+
+fn kept_marks_of(writes: &[ClaimWrite]) -> Vec<KeptMarks> {
+    writes.iter().map(|write| (
+        write.refs.as_ref().map(|refs| refs.iter().map(|r| r.as_str().to_string()).collect()),
+        write.stands_for.as_ref().map(|marked| marked.iter()
+            .map(|a| format!("{}#{}", a.home.as_str(), a.local.as_str())).collect()),
+    )).collect()
+}
+
+#[tokio::test]
+async fn a_claims_history_serves_its_kept_marks_through_a_merge() {
+    let mut before = None;
+    for moved in [true, false] {
+        let (reads, pointing_claim, mappings) = imported_kept_marks(moved, false).await;
+        assert!(mappings.contains(&("f1".to_string(), "f3".to_string())),
+            "the folded thing's first claim is the survivor's third: {:?}", mappings);
+        let history = kept_marks_of(&reads.claim_history(&pointing_claim).await.expect("the history reads"));
+        assert_eq!(history, vec![
+            (Some(vec!["person:homer".to_string()]), Some(Vec::new())),
+            (Some(vec!["person:homer".to_string()]), Some(vec!["person:homer#f3".to_string()])),
+        ]);
+        if let Some(moved) = &before { assert_eq!(&history, moved); }
+        else { before = Some(history); }
+    }
+}
+
+#[tokio::test]
+async fn a_claims_history_serves_its_kept_marks_through_a_chain_of_merges() {
+    let (reads, pointing_claim, _) = imported_kept_marks(true, true).await;
+    let history = kept_marks_of(&reads.claim_history(&pointing_claim).await.expect("the history reads"));
+    assert_eq!(history, vec![
+        (Some(vec!["person:lisa".to_string()]), Some(Vec::new())),
+        (Some(vec!["person:lisa".to_string()]), Some(vec!["person:lisa#f3".to_string()])),
+    ]);
+}
+
 #[tokio::test]
 async fn a_key_write_is_read_once_when_two_runs_share_a_sid() {
     let pool = shared_database("sharedsid")
