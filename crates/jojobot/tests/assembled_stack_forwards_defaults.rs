@@ -218,6 +218,108 @@ async fn a_booted_store_serves_what_the_build_supplies() {
         "the store offers a cheap change signal"
     );
 
+    // ── the claim histories and the kept pages: a mention reads as the handle it answers to
+    //    now, and the batched read renders what the single one does ──
+    let kettle = created("thing:kettle", "Kettle").await;
+    let tuned = booted
+        .writes
+        .capture(NewFact {
+            fields: fields(&[("pitch", "low")]),
+            sets: fields(&[("pitch", "low")]).into_keys().collect(),
+            ..NewFact::about(delta.clone(), "delta tuned the piano", date(2026, 9, 4))
+        })
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("nothing collides");
+    let derived = booted
+        .writes
+        .capture(NewFact {
+            derived_from: Some(tuned.address()),
+            ..NewFact::about(
+                delta.clone(),
+                format!("delta boiled @{kettle}"),
+                date(2026, 9, 5),
+            )
+        })
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("nothing collides");
+    let chains = booted
+        .reads
+        .claim_histories(&delta)
+        .await
+        .expect("claim_histories answers");
+    assert_eq!(
+        chains.get(&derived.id).map(Vec::len),
+        Some(1),
+        "a claim with one write has an entry with one element: {chains:?}"
+    );
+    let teapot = EntityId("thing:teapot".into());
+    booted
+        .writes
+        .rename_entity(
+            &kettle,
+            &teapot,
+            None,
+            date(2026, 9, 6),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .expect("rename ok")
+        .written()
+        .expect("the rename is not blocked");
+    let chains = booted
+        .reads
+        .claim_histories(&delta)
+        .await
+        .expect("claim_histories answers");
+    let content = &chains[&derived.id][0].content;
+    assert!(
+        content.contains(teapot.as_str()) && !content.contains("kettle"),
+        "a mention reads as the handle the thing answers to now: {content:?}"
+    );
+    let single = booted
+        .reads
+        .claim_history(&derived.address())
+        .await
+        .expect("claim_history answers");
+    assert_eq!(
+        single[0].content, *content,
+        "the batched read renders exactly what the single read does"
+    );
+    booted
+        .writes
+        .set_prose(
+            &piano,
+            &format!("tuned by {}", delta.as_str().replace("bot:", "@bot:")),
+            Some("hst1"),
+        )
+        .await
+        .expect("a prose write");
+    let versions = booted
+        .reads
+        .entity_history(&piano)
+        .await
+        .expect("entity_history answers");
+    assert_eq!(
+        versions.len(),
+        2,
+        "creation and the prose write: {versions:?}"
+    );
+    assert_eq!(versions[1].session.as_deref(), Some("hst1"));
+    let page = &versions[1]
+        .snapshot
+        .as_ref()
+        .expect("the version kept its row")
+        .prose;
+    assert!(
+        page.contains("@bot:delta") && !page.contains("@#"),
+        "a mention in a kept page reads as the handle, never as the stored mark: {page:?}"
+    );
+
     let mut store = booted.store;
     store.stop().await;
     drop(scratch);
