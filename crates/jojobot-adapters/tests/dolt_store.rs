@@ -10,6 +10,305 @@
 //! it behaves.
 
 use std::sync::Arc;
+
+#[tokio::test]
+async fn an_update_fact_hit_answers_with_no_full_listing_and_a_miss_still_gets_candidates() {
+    // Sabotage: return an empty candidate list for this verb's missing home;
+    // the nonempty repair-offer assertion must fail.
+    let pool = shared_database("memory")
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+
+    let memory = TestStore::open(&pool).await;
+    let gamma = EntityId::person("person:gamma");
+    let delta = EntityId::person("person:delta");
+    for (who, called) in [(&gamma, "Gamma"), (&delta, "Delta")] {
+        memory
+            .writes.add_entity(NewEntity::new(who.clone(), called, "user-named"))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("not blocked");
+    }
+    let claim = memory
+        .writes.capture(NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1)))
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("not blocked");
+    let caller = EntityId("bot:sigma".into());
+
+    // A content edit: the handle exists and nothing else is named.
+    memory
+        .writes.update_fact(
+            &claim.address(),
+            FactPatch {
+                content: Some("seeded again".into()),
+                provenance: Some(Provenance::Inference),
+                ..Default::default()
+            },
+            &caller,
+        )
+        .await
+        .expect("update_fact ok")
+        .written()
+        .expect("not blocked");
+
+
+    // An edit attaching an edge to an object that exists.
+    memory
+        .writes.update_fact(
+            &claim.address(),
+            FactPatch {
+                edge: Some(Edge {
+                    shape: EdgeShape::Connection,
+                    object: delta.clone(),
+                }),
+                ..Default::default()
+            },
+            &caller,
+        )
+        .await
+        .expect("update_fact ok")
+        .written()
+        .expect("an edge at an existing object is not blocked");
+
+
+    // An edge at an object that does not exist is still blocked, with the
+    // near candidates, and that is what builds the listing.
+    let blocked = memory
+        .writes.update_fact(
+            &claim.address(),
+            FactPatch {
+                edge: Some(Edge {
+                    shape: EdgeShape::Connection,
+                    object: EntityId::person("person:gama"),
+                }),
+                ..Default::default()
+            },
+            &caller,
+        )
+        .await
+        .expect("update_fact ok");
+    match blocked {
+        jojobot_domain::memory::Guarded::Blocked { candidates, .. } => assert!(
+            !candidates.is_empty(),
+            "a near-miss edge object must still come back with candidates"
+        ),
+        _ => panic!("an edge at a missing object must be blocked"),
+    }
+
+
+    // A claim on a handle nobody holds is an entity miss with candidates.
+    let err = memory
+        .writes.update_fact(
+            &FactAddress::new(EntityId::person("person:gama"), claim.id.clone()),
+            FactPatch {
+                content: Some("nothing".into()),
+                provenance: Some(Provenance::Inference),
+                ..Default::default()
+            },
+            &caller,
+        )
+        .await
+        .expect_err("an unwritten handle must not resolve");
+    match err {
+        MemoryError::UnknownEntity { nearest, .. } => assert!(
+            !nearest.is_empty(),
+            "a near-miss handle must still come back with candidates"
+        ),
+        other => panic!("expected UnknownEntity, got {other:?}"),
+    }
+
+}
+
+#[tokio::test]
+async fn an_update_fact_naming_a_source_or_a_mark_builds_no_listing_until_a_name_misses() {
+    // Sabotage: return an empty candidate list for this verb's missing home;
+    // the nonempty repair-offer assertion must fail.
+    let pool = shared_database("memory")
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+
+    let memory = TestStore::open(&pool).await;
+    let gamma = EntityId::person("person:gamma");
+    let delta = EntityId::person("person:delta");
+    for (who, called) in [(&gamma, "Gamma"), (&delta, "Delta")] {
+        memory
+            .writes.add_entity(NewEntity::new(who.clone(), called, "user-named"))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("not blocked");
+    }
+    let mut claims = Vec::new();
+    for (about, words) in [
+        (&gamma, "edited"),
+        (&delta, "cited"),
+        (&delta, "also cited"),
+    ] {
+        claims.push(
+            memory
+                .writes.capture(NewFact::about(about.clone(), words, date(2026, 9, 1)))
+                .await
+                .expect("capture ok")
+                .written()
+                .expect("not blocked"),
+        );
+    }
+    let (edited, source, second_source) = (&claims[0], &claims[1], &claims[2]);
+    let caller = EntityId("bot:sigma".into());
+
+    // A source that exists.
+    let sourced = memory
+        .writes.update_fact(
+            &edited.address(),
+            FactPatch {
+                derived_from: Some(source.address()),
+                ..Default::default()
+            },
+            &caller,
+        )
+        .await
+        .expect("update_fact ok")
+        .written()
+        .expect("a source that exists is not blocked");
+    assert_eq!(sourced.derived_from, Some(source.address()));
+
+
+    // A mark naming claims that exist.
+    let marked = memory
+        .writes.update_fact(
+            &edited.address(),
+            FactPatch {
+                stands_for: Some(vec![source.address(), second_source.address()]),
+                ..Default::default()
+            },
+            &caller,
+        )
+        .await
+        .expect("update_fact ok")
+        .written()
+        .expect("a mark at claims that exist is not blocked");
+    assert_eq!(
+        marked.stands_for,
+        vec![source.address(), second_source.address()]
+    );
+
+
+    // A source on an entity nobody holds is still refused with candidates,
+    // and that is what builds the listing.
+    let nowhere = FactAddress::new(EntityId::person("person:gama"), source.id.clone());
+    let err = memory
+        .writes.update_fact(
+            &edited.address(),
+            FactPatch {
+                derived_from: Some(nowhere.clone()),
+                ..Default::default()
+            },
+            &caller,
+        )
+        .await
+        .expect_err("a source on an unwritten entity must not resolve");
+    match err {
+        MemoryError::UnknownEntity { nearest, .. } => assert!(
+            !nearest.is_empty(),
+            "a near-miss source entity must still come back with candidates"
+        ),
+        other => panic!("expected UnknownEntity, got {other:?}"),
+    }
+
+
+    // The same for a mark.
+    let err = memory
+        .writes.update_fact(
+            &edited.address(),
+            FactPatch {
+                stands_for: Some(vec![nowhere]),
+                ..Default::default()
+            },
+            &caller,
+        )
+        .await
+        .expect_err("a mark at an unwritten entity must not resolve");
+    match err {
+        MemoryError::UnknownEntity { nearest, .. } => assert!(
+            !nearest.is_empty(),
+            "a near-miss marked entity must still come back with candidates"
+        ),
+        other => panic!("expected UnknownEntity, got {other:?}"),
+    }
+
+}
+
+#[tokio::test]
+async fn a_retract_hit_answers_with_no_full_listing_and_both_misses_still_build_the_listing() {
+    // Sabotage: return an empty candidate list for this verb's missing home;
+    // the nonempty repair-offer assertion must fail.
+    let (memory, _reads, gamma) = a_memory_with_gamma().await;
+    let claim = memory
+        .writes.capture(NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1)))
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("not blocked");
+
+    memory
+        .writes.retract(
+            &FactAddress::new(gamma.clone(), claim.id.clone()),
+            Some("no longer true"),
+            date(2026, 9, 8),
+            &EntityId("bot:sigma".into()),
+            None,
+        )
+        .await
+        .expect("retract ok");
+
+
+    // First miss branch: the handle itself does not resolve.
+    let err = memory
+        .writes.retract(
+            &FactAddress::new(EntityId::person("person:gama"), claim.id.clone()),
+            None,
+            date(2026, 9, 8),
+            &EntityId("bot:sigma".into()),
+            None,
+        )
+        .await
+        .expect_err("an unwritten near-miss handle must not resolve");
+    match err {
+        MemoryError::UnknownEntity { nearest, .. } => {
+            assert!(
+                !nearest.is_empty(),
+                "a near-miss must still come back with candidates"
+            )
+        }
+        other => panic!("expected UnknownEntity, got {other:?}"),
+    }
+
+
+    // Second miss branch: the handle resolves, the fact id does not (and is
+    // no longer active besides, having just been retracted above).
+    let err = memory
+        .writes.retract(
+            &FactAddress::new(gamma.clone(), jojobot_domain::memory::FactId("f99".into())),
+            None,
+            date(2026, 9, 8),
+            &EntityId("bot:sigma".into()),
+            None,
+        )
+        .await
+        .expect_err("an address with no fact must not resolve");
+    assert!(
+        matches!(err, MemoryError::UnknownFact { .. }),
+        "expected UnknownFact, got {err:?}"
+    );
+
+}
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[path = "support/state_links.rs"]
