@@ -5,6 +5,7 @@ pub const CASES: &[&str] = &[
     "a_hand_made_instance_record_keeps_its_operator_and_zone_across_a_boot",
     "a_boot_over_a_run_with_a_long_history_reaches_its_serving_line",
     "a_pointer_at_a_record_the_build_supplies_boots_quiet_and_reads_back",
+    "old_shapes::a_numbered_address_in_an_old_field_value_is_named_once_and_left_as_text",
     "a_reference_field_naming_a_supplied_record_boots_quiet_and_reads_back",
     "a_held_value_the_oracle_cannot_join_fails_the_gate",
     "a_store_holding_a_row_at_a_handle_the_build_supplies_boots_and_the_row_answers",

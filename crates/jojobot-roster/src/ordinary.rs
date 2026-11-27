@@ -20,6 +20,8 @@ pub const ORDINARY: &[&str] = &[
     "bot:gate-thinker",
     "thing:gate-whisk",
     "thing:gate-pointer",
+    "thing:gate-fine",
+    "topic:gate-ordinances",
     // A numbered queue of work items, filed under a queue named for a greek
     // letter. They name nobody.
     "work:alpha-queue",

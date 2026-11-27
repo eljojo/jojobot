@@ -786,3 +786,81 @@ async fn a_run_closed_twice_offers_its_wrap_code_once_on_the_head() {
     booted.stop().await;
     drop(scratch);
 }
+/// Judge report row 606 keeps literal numbered field text across native boots.
+/// The retired marking warning and its SQL marker do not decide this readback.
+#[tokio::test]
+async fn a_numbered_address_in_an_old_field_value_is_named_once_and_left_as_text() {
+    const ORDINANCES: &str = "topic:gate-ordinances";
+    const FINE: &str = "thing:gate-fine";
+    const POINTER: &str = "thing:gate-pointer";
+    const NUMBERED: &str = "topic:gate-ordinances/2";
+    let Restored {
+        scratch,
+        state_dir,
+        store_port,
+        git_ref,
+        ..
+    } = restore_the_fixture("numbered-field-value").await;
+    let mut store = open_the_store(&state_dir, store_port).await;
+    jojobot_adapters::dolt::migrate::run(store.pool())
+        .await
+        .expect("the planting schema");
+    entity(store.pool(), ORDINANCES, "gordin1", None).await;
+    record(store.pool(), "gordin1", "the ordinances of the town").await;
+    field(store.pool(), "gordin1", "numbers_by", "number", "sets").await;
+    entity(store.pool(), FINE, "gfine01", Some("gordin1")).await;
+    record(store.pool(), "gfine01", "a fine for parking").await;
+    field(store.pool(), "gfine01", "number", "2", "sets").await;
+    entity(store.pool(), POINTER, "gpoint1", None).await;
+    record(
+        store.pool(),
+        "gpoint1",
+        "points at an ordinance by its number",
+    )
+    .await;
+    field(store.pool(), "gpoint1", "ruled_by", NUMBERED, "sets").await;
+    store.stop().await;
+
+    for boot in 0..2 {
+        let booted = if boot == 0 {
+            boot_current(&state_dir, store_port, &git_ref).await
+        } else {
+            boot_current_expecting(&state_dir, store_port, &git_ref, Some(0), &[]).await
+        };
+        let surface = Surface::connect(&format!("http://127.0.0.1:{}/mcp", booted.http_port))
+            .await
+            .expect("connecting to the current binary");
+        let read = surface.call("recall", json!({"subject": POINTER})).await;
+        assert!(
+            read.contains(NUMBERED),
+            "recorded at {git_ref}: the pointer did not keep the numbered address as written: {read}"
+        );
+        surface.finish().await;
+        booted.stop().await;
+
+        // The opened log's link metadata distinguishes literal text even if a
+        // linked value would render with the same numbered spelling.
+        let mut store = open_the_store(&state_dir, store_port).await;
+        let (folded, _) = jojobot_adapters::testing::legacy::through_a_writer(store.pool()).await;
+        let scan = folded
+            .reads()
+            .scan_entity(&jojobot_domain::memory::EntityId(POINTER.into()))
+            .await
+            .expect("the pointer scan reads")
+            .expect("the pointer remains stored");
+        assert_eq!(
+            scan.fields.get("ruled_by").map(String::as_str),
+            Some(NUMBERED),
+            "recorded at {git_ref}: boot {boot} keeps the literal field"
+        );
+        assert!(
+            scan.field_links
+                .get("ruled_by")
+                .is_none_or(|links| links.is_empty()),
+            "recorded at {git_ref}: boot {boot} interpreted the old text as a link: {:?}",
+            scan.field_links
+        );
+        store.stop().await;
+    }
+    drop(scratch);
+}
