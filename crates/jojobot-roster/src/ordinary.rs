@@ -30,6 +30,13 @@ pub const ORDINARY: &[&str] = &[
     "topic:contract-docket",
     // The names a two-fault capture misses, and the subjects it is made on, in
     // the refusal-order contract cases. Labels for a test; they name nobody.
+    "view:contract-listed",
+    "view:contract-never",
+    "view:contract-outlived",
+    "view:contract-retired",
+    "view:contract-shipped",
+    "view:contract-succeeded",
+    "work:contract-links-was",
     "thing:contract-scan-stored",
     "thing:merge-kept",
     "thing:merge-spare",
