@@ -11,7 +11,7 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::fold::Folded;
+use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_domain::memory::{EntityId, FactPatch, Guarded, NewEntity, NewFact};
 
@@ -72,14 +72,15 @@ async fn a_merge_and_a_rename_among_holders_leave_the_image_as_the_real_store_an
     server.stop().await;
 }
 
-/// **A fold over the real store, loaded from its log.**
-async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, Folded) {
-    let store = jojobot_adapters::testing::TestStore::open(&pool)
+/// **The served State over the real store, loaded from its log and heartbeat home.**
+async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, ServedState) {
+    let world = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let store = world.store.clone();
+    let folded = ServedState::new(world.writer(), Arc::new(store.heartbeat_home()));
+    folded
+        .load_leases()
         .await
-        .store;
-    let folded = jojobot_adapters::testing::TestStore::over(&pool, store.clone())
-        .await
-        .into_folded();
+        .expect("the heartbeat home loads");
     folded.rebuild().await.expect("the fold loads");
     // **The shipped declarations the store holds are declared in the log**, as the
     // boot's reconcile makes them before anything is served, so the State holds the
@@ -265,6 +266,14 @@ async fn renewal(
         matches!(worded, Ok(Guarded::Written(_))),
         "a renewal with a note must land: {worded:?}"
     );
+    let ages = reads
+        .field_ages(&role)
+        .await
+        .expect("ages after a worded renewal");
+    assert!(
+        ages.newest.expect("the signal") >= ages.keys[jojobot_domain::session::ROLE_CLAIMED_AT],
+        "the worded renewal signal follows its heartbeat: {ages:?}"
+    );
     let recalled = reads.recall(&role).await.expect("recall");
     let record = recalled
         .iter()
@@ -307,6 +316,14 @@ async fn renewal(
         fields.get(jojobot_domain::session::ROLE_CLAIMED_AT),
         Some(&at.to_string()),
         "and the lease moved with it: {fields:?}"
+    );
+    let ages = reads
+        .field_ages(&role)
+        .await
+        .expect("ages after a keyed renewal");
+    assert!(
+        ages.newest.expect("the signal") >= ages.keys[jojobot_domain::session::ROLE_CLAIMED_AT],
+        "the keyed renewal signal follows its heartbeat: {ages:?}"
     );
 
     // The plain renewal still adds no write to the claim.

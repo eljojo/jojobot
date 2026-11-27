@@ -103,7 +103,9 @@ pub async fn after_append(
         }
         if renewal == Some(moment.as_str()) {
             if let Ok(kept_at) = home.keep(&thing, moment).await {
-                let _ = view.view(|state| state.note_lease(handle.as_str(), moment, kept_at, None));
+                let _ = view.view(|state| {
+                    state.note_lease(handle.as_str(), moment, kept_at, Some(kept_at))
+                });
             }
         } else {
             let _ = home.clear(&thing).await;
@@ -161,7 +163,7 @@ pub async fn renew_in_place(
     let kept_at = home
         .keep_in_place(&key, &handle, moment, patch.session.as_deref())
         .await?;
-    view.view(|state| state.note_lease(handle.as_str(), moment, kept_at, None))?;
+    view.view(|state| state.note_lease(handle.as_str(), moment, kept_at, Some(kept_at)))?;
     let mut fields = fact.fields.clone();
     fields.insert(ROLE_CLAIMED_AT.to_string(), moment.clone());
     Ok(Some(Fact {
