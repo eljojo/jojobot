@@ -92,7 +92,31 @@ async fn a_boot_keeps_a_key_a_caller_added_to_a_shipped_kind() {
         again.len()
     );
 
+    // **And a real second boot appends nothing**, counted from the log itself: the
+    // declarations of every name the log holds are the same events as before it.
+    let declared = |events: &[jojobot_domain::log::Event<ClaimEvent>]| -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                ClaimEvent::TypeDeclared { declaration, .. } => {
+                    Some(format!("{}: {:?}", declaration.name, declaration.fields))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let before = declared(&events);
     let mut store = booted.store;
+    store.stop().await;
+    let again = jojobot::wiring::boot_store(&path, port, Clock::Real)
+        .await
+        .expect("the second boot stands");
+    let after = declared(&jojobot_adapters::testing::claims_events(again.store.pool()).await);
+    assert_eq!(
+        before, after,
+        "the second boot appended or changed a declaration"
+    );
+    let mut store = again.store;
     store.stop().await;
     drop(scratch);
 }
