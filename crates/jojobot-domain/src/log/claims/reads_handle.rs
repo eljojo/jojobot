@@ -631,6 +631,7 @@ impl Reads {
         &self,
         address: &FactAddress,
     ) -> Result<std::collections::BTreeSet<String>, MemoryError> {
+        self.named_of("keys_kept_off_the_thing", address.home.as_str())?;
         self.leased(&address.home).await?;
         self.served(&address.home, |state, object, declared| {
             if state

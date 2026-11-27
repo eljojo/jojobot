@@ -121,3 +121,58 @@ async fn a_status_word_that_cannot_be_read_leaves_working_on_unfilled_and_says_s
         "a readable instance leaves nothing unworked: {filled}"
     );
 }
+
+/// **A shipped word means itself whatever the instance maps**, so the shipped `now` over the
+/// same unreadable record fills `working_on` and says nothing was left unworked: a read that
+/// cannot be made is not named for a step that needed none.
+/// Judge PORT: an_instance_word_for_now_over_an_unreadable_instance_record_does_not_fill_working_on
+/// (its shipped-word half; the instance-word half is the case above).
+/// Sabotage: make the fill wait on the instance record for the shipped word too.
+#[tokio::test]
+async fn a_shipped_now_over_an_unreadable_instance_record_fills_working_on() {
+    let healthy = handler();
+    make_bot(&healthy, "otto").await;
+    ensure(&healthy, "work:phi").await;
+    capture_ok(
+        &healthy,
+        CaptureArgs {
+            provenance: Some("testimony".into()),
+            sets: Some(
+                [
+                    ("owner".to_string(), "bot:otto".to_string()),
+                    ("status".to_string(), "next".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            ..capture_args("work:phi", "own it")
+        },
+    )
+    .await;
+    assert_eq!(working_on(&healthy).await, None);
+
+    let blind = blind_to_the_instance(&healthy);
+    let landed = capture_ok(
+        &blind,
+        CaptureArgs {
+            sid: Some(TEST_SID.into()),
+            sets: Some(
+                [("status".to_string(), "now".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..capture_args("work:phi", "started")
+        },
+    )
+    .await;
+    assert_eq!(fields_of(&healthy, "work:phi").await["status"], "now");
+    assert_eq!(
+        working_on(&healthy).await.as_deref(),
+        Some("work:phi"),
+        "the shipped word means now whatever the instance maps"
+    );
+    assert!(
+        left_unworked(&landed).is_empty(),
+        "nothing was left unworked: {landed}"
+    );
+}

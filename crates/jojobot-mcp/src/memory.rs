@@ -40,6 +40,8 @@ mod fillers;
 mod fillers_tests;
 #[cfg(test)]
 mod generation_witnesses;
+#[cfg(test)]
+mod keys_kept_tests;
 pub mod left_out;
 pub mod list_carry;
 pub mod list_delta;

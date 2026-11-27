@@ -578,7 +578,7 @@ pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
 
 /// **Two handlers over one world, the second reading through a handle with a fault of the
 /// name of the read and the thing it asks about.**
-fn faulted_reads(
+pub(crate) fn faulted_reads(
     world: &crate::harness::Served,
     fault: impl Fn(&'static str, &str) -> Result<(), MemoryError> + Send + Sync + 'static,
 ) -> (Jojobot, Jojobot) {
