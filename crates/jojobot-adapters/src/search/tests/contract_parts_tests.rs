@@ -76,10 +76,11 @@ jojobot_domain::contract_parts!(tokio::test, log_searchable_contract_part:
 );
 
 /// Part 4 stops at the same case over the log as the memory contract does: an archive with a
-/// companion claim, which `update_fact_with_claim` of the write handle still answers through a
-/// memory port the log-only handle does not hold.
+/// companion claim the caller sends. The log writes the generation itself, so the write handle
+/// has no such verb; `an_archive_numbers_the_spec_it_leaves_in_the_act_over_the_log` holds the
+/// act on `update_fact`.
 #[tokio::test]
-#[ignore = "Writes::update_fact_with_claim still delegates to a memory port (writes_handle.rs); no served verb calls it"]
+#[ignore = "the case sends a companion claim beside an archive; the write handle has no verb for it, the log numbers the spec itself"]
 async fn the_contract_holds_over_the_log_index_part_04() {
     log_searchable_contract_part(4).await;
 }

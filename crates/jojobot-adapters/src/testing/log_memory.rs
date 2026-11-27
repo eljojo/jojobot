@@ -81,18 +81,6 @@ impl m::Memory for LogMemory {
             .await
     }
 
-    async fn update_fact_with_claim(
-        &self,
-        address: &m::FactAddress,
-        patch: m::FactPatch,
-        caller: &EntityId,
-        claim: m::NewFact,
-    ) -> Result<m::Guarded<(m::Fact, m::Fact)>, MemoryError> {
-        self.writes
-            .update_fact_with_claim(address, patch, caller, claim)
-            .await
-    }
-
     async fn list_entities(
         &self,
         kind: Option<m::EntityKind>,
@@ -743,15 +731,107 @@ mod tests {
         );
     }
 
-    /// An archive and the claim beside it use `update_fact_with_claim`, which the write handle
-    /// still answers through a memory port the log-only handle does not hold (the cause that
-    /// stops part 04).
+    /// **An archive of the claim that holds a request's spec numbers the spec the request
+    /// reads back, in the same act.** No caller sends the number or a companion claim: the
+    /// log works the generation out of the batch, so the archive through `update_fact` is
+    /// one commit that edits the claim and carries the next number on a live claim.
     #[tokio::test]
-    #[ignore = "Writes::update_fact_with_claim still delegates to a memory port (writes_handle.rs); no served verb calls it"]
-    async fn an_archive_and_its_generation_claim_land_as_one_act_over_the_log() {
+    async fn an_archive_numbers_the_spec_it_leaves_in_the_act_over_the_log() {
+        use jojobot_domain::memory::bot_request::{DESIRED, GENERATION, MODEL, TARGET_BOT};
+        use jojobot_domain::memory::{FactPatch, FactStatus, Guarded, Memory, NewEntity, NewFact};
         let shipped = jojobot_domain::memory::kinds::shipped_declarations();
         let world = LogHarness::boot(&Provisions::default(), &shipped).await;
-        jojobot_domain::memory::testing::contract::bot_request::an_archive_and_its_generation_claim_land_as_one_act(&LogMemory::of(&world)).await;
+        let store = LogMemory::of(&world);
+        let request = EntityId("bot-request:contract-archive-ask".into());
+        let manager = EntityId("bot:contract-archive-manager".into());
+        let target = EntityId("bot:contract-archive-target".into());
+        for (id, name) in [
+            (&request, "Archive Ask"),
+            (&manager, "Archive Manager"),
+            (&target, "Archive Target"),
+        ] {
+            store
+                .add_entity(NewEntity::new(id.clone(), name, "log-fixture"))
+                .await
+                .expect("added")
+                .written()
+                .expect("nothing collides");
+        }
+        let day = |at: i8| jiff::civil::date(2026, 10, at);
+        let mut reports = NewFact::about(target.clone(), "target reports to manager", day(1));
+        reports
+            .fields
+            .insert(m::REPORTS_TO.to_string(), manager.as_str().to_string());
+        reports.sets.insert(m::REPORTS_TO.to_string());
+        store
+            .capture(reports)
+            .await
+            .expect("captured")
+            .written()
+            .expect("not blocked");
+        let spec = |pairs: &[(&str, &str)], at: i8| {
+            let mut fact = NewFact::about(request.clone(), "a spec", day(at));
+            for (key, value) in pairs {
+                fact.fields.insert(key.to_string(), value.to_string());
+                fact.sets.insert(key.to_string());
+            }
+            fact
+        };
+        let mut first = None;
+        let mut second = None;
+        for (pairs, at) in [
+            (
+                vec![
+                    (TARGET_BOT, target.as_str()),
+                    (DESIRED, "running"),
+                    (MODEL, "alpha"),
+                ],
+                2,
+            ),
+            (vec![(DESIRED, "stopped")], 3),
+            (vec![(MODEL, "beta")], 4),
+        ] {
+            let made = store
+                .capture(spec(&pairs, at))
+                .await
+                .expect("captured")
+                .written()
+                .expect("not blocked");
+            if first.is_none() {
+                first = Some(made.address());
+            } else if second.is_none() {
+                second = Some(made.address());
+            }
+        }
+        let _ = first;
+        let second = second.expect("the second spec claim");
+        let before = store.fields(&request).await.expect("readable");
+        assert_eq!(before.get(DESIRED).map(String::as_str), Some("stopped"));
+        let highest: u64 = before[GENERATION].parse().expect("a number");
+
+        let archived = store
+            .update_fact(
+                &second,
+                FactPatch {
+                    status: Some(FactStatus::Archived),
+                    ..Default::default()
+                },
+                &manager,
+            )
+            .await
+            .expect("the call answers");
+        let Guarded::Written(archived) = archived else {
+            panic!("nothing blocks the archive: {archived:?}");
+        };
+        assert_eq!(archived.status, FactStatus::Archived);
+        let after = store.fields(&request).await.expect("readable");
+        assert_eq!(after.get(DESIRED).map(String::as_str), Some("running"));
+        assert_eq!(after.get(MODEL).map(String::as_str), Some("beta"));
+        assert_eq!(
+            after.get(GENERATION).map(String::as_str),
+            Some((highest + 1).to_string().as_str()),
+            "the archive and its number landed together"
+        );
     }
 
     /// The role-claim family writes a role's `holder` and `claimed_at` straight through the

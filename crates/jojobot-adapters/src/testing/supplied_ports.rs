@@ -1213,10 +1213,10 @@ async fn the_claim_beside_a_retraction_cannot_set_the_overlay_keys() {
         .expect("nothing blocks it");
 }
 
-/// Judge PORT: the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys.
-/// Sabotage: commit an edit before rejecting its overlay-key companion.
+/// Judge PORT: the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys, for the
+/// edit. The write handle has no edit with a companion claim, so an edit whose patch sets the
+/// overlay key is the case left. Sabotage: commit the edit before the overlay-key refusal.
 #[tokio::test]
-#[ignore = "waits on the architect ruling on update_fact_with_claim"]
 async fn the_claim_beside_an_edit_cannot_set_the_overlay_keys() {
     use jojobot_domain::memory::{FactPatch, FactStatus};
     let keys = jojobot_domain::memory::owned::OVERLAY_NAME;
@@ -1252,34 +1252,9 @@ async fn the_claim_beside_an_edit_cannot_set_the_overlay_keys() {
         addresses.push(made.address());
     }
     let over = resupply(store, Provisions::new(vec![shipped_record("loops")])).await;
-    let beside = |words: &str, overlay: bool| {
-        let mut claim = NewFact::about(id.clone(), words, day);
-        if overlay {
-            claim.fields.insert(keys.to_string(), "Sneaked".to_string());
-            claim.sets.insert(keys.to_string());
-        }
-        claim
-    };
-
-    let edit_claim = over
-        .writes
-        .update_fact_with_claim(
-            &addresses[1],
-            FactPatch::default(),
-            &caller,
-            beside("beside", true),
-        )
-        .await;
-    assert!(
-        matches!(edit_claim, Err(MemoryError::InvalidFact(_))),
-        "an edit whose claim sets the overlay's key is refused: {edit_claim:?}"
-    );
     let mut patch = FactPatch::default();
     patch.fields.insert(keys.to_string(), "Sneaked".to_string());
-    let edit_patch = over
-        .writes
-        .update_fact_with_claim(&addresses[2], patch, &caller, beside("beside", false))
-        .await;
+    let edit_patch = over.writes.update_fact(&addresses[2], patch, &caller).await;
     assert!(
         matches!(edit_patch, Err(MemoryError::InvalidFact(_))),
         "an edit whose patch sets the overlay's key is refused: {edit_patch:?}"
@@ -1288,10 +1263,6 @@ async fn the_claim_beside_an_edit_cannot_set_the_overlay_keys() {
     assert!(
         held.iter().all(|fact| fact.status == FactStatus::Active),
         "nothing was taken back or edited: {held:?}"
-    );
-    assert!(
-        held.iter().all(|fact| fact.content != "beside"),
-        "no companion landed: {held:?}"
     );
 }
 

@@ -2032,18 +2032,6 @@ impl Writes {
         .await
     }
 
-    pub async fn update_fact_with_claim(
-        &self,
-        address: &FactAddress,
-        patch: FactPatch,
-        caller: &EntityId,
-        claim: NewFact,
-    ) -> Result<Guarded<(Fact, Fact)>, MemoryError> {
-        self.memory()?
-            .update_fact_with_claim(address, patch, caller, claim)
-            .await
-    }
-
     /// **retract, entered through the writer's queue when the handle holds one**; the body is
     /// [`Self::retract_in`].
     pub async fn retract(
