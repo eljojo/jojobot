@@ -8,32 +8,45 @@ use jiff::civil::date;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{EntityId, EntityPatch, Memory, NewEntity, NewFact, Override};
+use jojobot_domain::memory::{EntityId, EntityPatch, NewEntity, NewFact, Override};
 
 use super::log_harness::LogHarness;
 use super::log_memory::LogMemory;
+use jojobot_domain::log::claims::{Reads, Writes};
+
+struct Store {
+    writes: Writes,
+    reads: Reads,
+    memory: LogMemory,
+}
+
+impl Store {
+    fn of(harness: &LogHarness) -> Self {
+        Self { writes: harness.writes.clone(), reads: harness.reads.clone(), memory: LogMemory::of(harness) }
+    }
+}
 
 fn person(slug: &str) -> EntityId {
     EntityId::person(format!("person:{slug}"))
 }
 
-async fn world() -> (LogHarness, LogMemory) {
+async fn world() -> (LogHarness, Store) {
     let shipped = jojobot_domain::memory::kinds::shipped_declarations();
     let harness = LogHarness::boot(&Provisions::default(), &shipped).await;
-    let port = LogMemory::of(&harness);
+    let port = Store::of(&harness);
     (harness, port)
 }
 
-async fn add(port: &LogMemory, id: &EntityId, name: &str) {
-    port.add_entity(NewEntity::new(id.clone(), name, "user-named"))
+async fn add(port: &Store, id: &EntityId, name: &str) {
+    port.writes.add_entity(NewEntity::new(id.clone(), name, "user-named"))
         .await
         .expect("add ok")
         .written()
         .expect("not blocked");
 }
 
-async fn say(port: &LogMemory, about: &EntityId, words: &str, day: i8, field: (&str, &str)) {
-    port.capture(contract::state(NewFact {
+async fn say(port: &Store, about: &EntityId, words: &str, day: i8, field: (&str, &str)) {
+    port.writes.capture(contract::state(NewFact {
         fields: BTreeMap::from([(field.0.to_string(), field.1.to_string())]),
         ..NewFact::about(about.clone(), words, date(2026, 9, day))
     }))
@@ -60,7 +73,7 @@ async fn a_merge_moves_the_fields_to_the_survivor_over_the_log() {
         ("due_on", "2026-09-14"),
     )
     .await;
-    port.merge(
+    port.writes.merge(
         &alpha,
         &beta,
         Some("same thing"),
@@ -74,11 +87,11 @@ async fn a_merge_moves_the_fields_to_the_survivor_over_the_log() {
     // Over the log the folded handle forwards to its survivor, so the fields read under it are
     // the survivor's: the key is not lost with the folded thing, and it is not held twice.
     assert_eq!(
-        port.fields(&alpha).await.expect("fields ok"),
-        port.fields(&beta).await.expect("fields ok"),
+        port.reads.fields(&alpha).await.expect("fields ok"),
+        port.reads.fields(&beta).await.expect("fields ok"),
         "the folded handle answers what its survivor holds"
     );
-    let listed = port.list_entities(None).await.expect("lists");
+    let listed = port.reads.list_entities(None).await.expect("lists");
     assert_eq!(
         listed
             .iter()
@@ -88,7 +101,7 @@ async fn a_merge_moves_the_fields_to_the_survivor_over_the_log() {
         "the folded row forwards to its survivor"
     );
     assert_eq!(
-        port.fields(&beta).await.expect("fields ok").get("due_on"),
+        port.reads.fields(&beta).await.expect("fields ok").get("due_on"),
         Some(&"2026-09-14".to_string()),
         "the survivor holds what moved"
     );
@@ -98,7 +111,7 @@ async fn a_merge_moves_the_fields_to_the_survivor_over_the_log() {
 #[tokio::test]
 async fn own_fields_stay_off_the_thing_and_settings_reach_it_over_the_log() {
     let (_world, port) = world().await;
-    contract::own_fields_stay_while_settings_and_computed_keys_reach(&port).await;
+    contract::own_fields_stay_while_settings_and_computed_keys_reach(&port.memory).await;
 }
 
 /// Judge report row: fold/tests.rs `declaring_a_counter_changes_what_the_same_two_writes_already_fold_to`.
@@ -112,18 +125,18 @@ async fn declaring_a_counter_changes_what_the_same_two_writes_already_fold_to_ov
     say(&port, &alpha, "lap one", 1, ("laps", "1")).await;
     say(&port, &alpha, "lap two", 2, ("laps", "1")).await;
     assert_eq!(
-        port.fields(&alpha).await.expect("fields ok").get("laps"),
+        port.reads.fields(&alpha).await.expect("fields ok").get("laps"),
         Some(&"1".to_string()),
         "undeclared, laps folds newest-write-wins: the second write alone"
     );
-    port.declare_type(
+    port.writes.declare_type(
         DeclaredType::new("running", vec![Field::summing("laps")]),
         None,
     )
     .await
     .expect("declare ok");
     assert_eq!(
-        port.fields(&alpha).await.expect("fields ok").get("laps"),
+        port.reads.fields(&alpha).await.expect("fields ok").get("laps"),
         Some(&"2".to_string()),
         "declared a counter, the same two writes sum to two"
     );
@@ -139,10 +152,10 @@ async fn an_old_handle_answers_current_data_after_a_rename_over_the_log() {
     add(&port, &alpha, "Alpha").await;
     say(&port, &alpha, "before the rename", 1, ("due_on", "before")).await;
     assert_eq!(
-        port.fields(&alpha).await.expect("fields ok").get("due_on"),
+        port.reads.fields(&alpha).await.expect("fields ok").get("due_on"),
         Some(&"before".to_string())
     );
-    port.rename_entity(
+    port.writes.rename_entity(
         &alpha,
         &gamma,
         None,
@@ -156,7 +169,7 @@ async fn an_old_handle_answers_current_data_after_a_rename_over_the_log() {
     .expect("not blocked");
     say(&port, &gamma, "after the rename", 3, ("due_on", "after")).await;
     assert_eq!(
-        port.fields(&alpha).await.expect("fields ok").get("due_on"),
+        port.reads.fields(&alpha).await.expect("fields ok").get("due_on"),
         Some(&"after".to_string()),
         "the old handle resolves through history to current data"
     );
@@ -167,7 +180,7 @@ async fn an_old_handle_answers_current_data_after_a_rename_over_the_log() {
 #[tokio::test]
 async fn a_field_naming_a_renamed_thing_reads_the_new_handle_over_the_log() {
     let (_world, port) = world().await;
-    port.declare_type(
+    port.writes.declare_type(
         DeclaredType::new(
             "fold-pointing",
             vec![Field::new("friend", ValueType::Reference)],
@@ -188,10 +201,10 @@ async fn a_field_naming_a_renamed_thing_reads_the_new_handle_over_the_log() {
     )
     .await;
     assert_eq!(
-        port.fields(&holder).await.expect("fields ok").get("friend"),
+        port.reads.fields(&holder).await.expect("fields ok").get("friend"),
         Some(&alpha.to_string())
     );
-    port.rename_entity(
+    port.writes.rename_entity(
         &alpha,
         &gamma,
         None,
@@ -204,7 +217,7 @@ async fn a_field_naming_a_renamed_thing_reads_the_new_handle_over_the_log() {
     .written()
     .expect("not blocked");
     assert_eq!(
-        port.fields(&holder).await.expect("fields ok").get("friend"),
+        port.reads.fields(&holder).await.expect("fields ok").get("friend"),
         Some(&gamma.to_string()),
         "the holder names the friend by the handle it wears now"
     );
@@ -212,9 +225,9 @@ async fn a_field_naming_a_renamed_thing_reads_the_new_handle_over_the_log() {
 
 /// The links the two referring cases read: two holders of the friend field point at alpha, one
 /// at beta, and gamma has no holder.
-async fn a_world_with_links() -> (LogHarness, LogMemory) {
+async fn a_world_with_links() -> (LogHarness, Store) {
     let (harness, port) = world().await;
-    port.declare_type(
+    port.writes.declare_type(
         DeclaredType::new(
             "fill-pointing",
             vec![Field::new("friend", ValueType::Reference)],
@@ -264,13 +277,13 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
         person("butters"),
         person("marjorine"),
     );
-    let baseline = port.referring_to(&alpha).await.expect("answers");
+    let baseline = port.reads.referring_to(&alpha).await.expect("answers");
     assert_eq!(baseline.len(), 2, "two holders point at alpha");
-    assert_eq!(port.referring_to(&beta).await.expect("answers").len(), 1);
-    assert!(port.referring_to(&gamma).await.expect("answers").is_empty());
+    assert_eq!(port.reads.referring_to(&beta).await.expect("answers").len(), 1);
+    assert!(port.reads.referring_to(&gamma).await.expect("answers").is_empty());
 
     add(&port, &milhouse, "Milhouse").await;
-    port.update_entity(
+    port.writes.update_entity(
         &stan,
         EntityPatch {
             source: Some("entity-parity".into()),
@@ -282,26 +295,26 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
     .written()
     .expect("update lands");
     assert_eq!(
-        port.referring_to(&alpha).await.expect("answers"),
+        port.reads.referring_to(&alpha).await.expect("answers"),
         baseline,
         "an add and a metadata edit leave the holders and their order as they were"
     );
-    port.archive_entity(&stan, "set aside", None)
+    port.writes.archive_entity(&stan, "set aside", None)
         .await
         .expect("archive ok");
-    port.restore_entity(&stan, None, None)
+    port.writes.restore_entity(&stan, None, None)
         .await
         .expect("restore ok");
-    port.set_prose(&stan, "A friend's page.", None)
+    port.writes.set_prose(&stan, "A friend's page.", None)
         .await
         .expect("prose ok");
     assert_eq!(
-        port.referring_to(&alpha).await.expect("answers"),
+        port.reads.referring_to(&alpha).await.expect("answers"),
         baseline,
         "an archive, a restore and a page leave the holders and their order as they were"
     );
 
-    port.add_entity_with_first_claim(
+    port.writes.add_entity_with_first_claim(
         NewEntity::new(butters.clone(), "Butters", "user-named"),
         contract::state(NewFact {
             fields: BTreeMap::from([("friend".into(), alpha.to_string())]),
@@ -313,11 +326,11 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
     .written()
     .expect("first claim lands");
     assert_eq!(
-        port.referring_to(&alpha).await.expect("answers").len(),
+        port.reads.referring_to(&alpha).await.expect("answers").len(),
         3,
         "a creation with its first claim adds a holder"
     );
-    port.update_entity_with_claim(
+    port.writes.update_entity_with_claim(
         &stan,
         EntityPatch {
             source: Some("entity-with-claim".into()),
@@ -333,11 +346,11 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
     .written()
     .expect("edit with claim lands");
     assert_eq!(
-        port.referring_to(&gamma).await.expect("answers").len(),
+        port.reads.referring_to(&gamma).await.expect("answers").len(),
         1,
         "an edit with a claim adds the claim's link"
     );
-    port.rename_entity(
+    port.writes.rename_entity(
         &gamma,
         &marjorine,
         None,
@@ -350,7 +363,7 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
     .written()
     .expect("rename lands");
     assert_eq!(
-        port.referring_to(&marjorine).await.expect("answers").len(),
+        port.reads.referring_to(&marjorine).await.expect("answers").len(),
         1,
         "the holder follows the rename to the new handle"
     );
@@ -364,17 +377,17 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
 async fn a_prose_write_is_served_as_a_state_rebuilt_from_the_log_serves_it() {
     let shipped = jojobot_domain::memory::kinds::shipped_declarations();
     let live = LogHarness::boot(&Provisions::default(), &shipped).await;
-    let port = LogMemory::of(&live);
+    let port = Store::of(&live);
     let alpha = person("alpha");
     add(&port, &alpha, "Alpha").await;
-    port.set_prose(&alpha, "walks the quokka at dawn", None)
+    port.writes.set_prose(&alpha, "walks the quokka at dawn", None)
         .await
         .expect("prose lands");
 
     let restarted =
         LogHarness::boot_over(live.log().clone(), &Provisions::default(), &shipped).await;
-    let served = port.scan_entity(&alpha).await.expect("scan ok");
-    let anew = LogMemory::of(&restarted)
+    let served = port.reads.scan_entity(&alpha).await.expect("scan ok");
+    let anew = restarted.reads
         .scan_entity(&alpha)
         .await
         .expect("scan ok");
@@ -417,7 +430,7 @@ fn things_delivered(seen: &Delivered) -> Vec<(Vec<EntityId>, bool)> {
         .collect()
 }
 
-async fn a_world_that_is_heard() -> (LogHarness, LogMemory, std::sync::Arc<Delivered>) {
+async fn a_world_that_is_heard() -> (LogHarness, Store, std::sync::Arc<Delivered>) {
     let (harness, port) = world().await;
     let seen = std::sync::Arc::new(Delivered::default());
     harness
@@ -437,7 +450,7 @@ async fn a_merge_publishes_both_things_once_and_a_moved_handle_over_the_log() {
     add(&port, &survivor, "Alpha").await;
     add(&port, &gone, "Beta").await;
     let before = things_delivered(&seen).len();
-    port.merge(
+    port.writes.merge(
         &gone,
         &survivor,
         Some("the same"),
@@ -466,7 +479,7 @@ async fn a_rename_publishes_both_handles_once_and_a_moved_handle_over_the_log() 
     let (old, new) = (person("alpha"), person("beta"));
     add(&port, &old, "Alpha").await;
     let before = things_delivered(&seen).len();
-    port.rename_entity(&old, &new, None, date(2026, 9, 10), Override::none(), None)
+    port.writes.rename_entity(&old, &new, None, date(2026, 9, 10), Override::none(), None)
         .await
         .expect("rename ok")
         .written()
@@ -522,10 +535,10 @@ async fn a_capture_publishes_the_one_thing_it_touched_over_the_log() {
 /// a person, a claim worked out from the first, and a child of the first thing. Returns the
 /// things (homer, marge, the pet, the archived pet) and the address of the first claim.
 async fn a_graph_with_mentions(
-    port: &LogMemory,
+    port: &Store,
 ) -> (Vec<EntityId>, jojobot_domain::memory::FactAddress) {
     use jojobot_domain::memory::FactPatch;
-    port.declare_type(
+    port.writes.declare_type(
         DeclaredType::new(
             "alpha",
             vec![
@@ -547,7 +560,7 @@ async fn a_graph_with_mentions(
     ] {
         add(port, id, name).await;
     }
-    let claim = port
+    let claim = port.writes
         .capture(NewFact {
             details: Some("checks @pet:santas-little-helper".into()),
             fields: [
@@ -567,7 +580,7 @@ async fn a_graph_with_mentions(
         .expect("captures")
         .written()
         .expect("lands");
-    port.update_fact(
+    port.writes.update_fact(
         &claim.address(),
         FactPatch {
             content: Some("feeds @pet:santas-little-helper at dawn".into()),
@@ -577,15 +590,15 @@ async fn a_graph_with_mentions(
     )
     .await
     .expect("the claim is re-worded");
-    port.set_prose(&marge, "walks @pet:santas-little-helper at dawn", None)
+    port.writes.set_prose(&marge, "walks @pet:santas-little-helper at dawn", None)
         .await
         .expect("prose lands");
-    port.set_prose(&marge, "walks @pet:santas-little-helper at dusk", None)
+    port.writes.set_prose(&marge, "walks @pet:santas-little-helper at dusk", None)
         .await
         .expect("prose lands again");
     let snowball = EntityId("pet:snowball".into());
     add(port, &snowball, "Snowball").await;
-    port.archive_entity(&snowball, "moved in with @person:marge", None)
+    port.writes.archive_entity(&snowball, "moved in with @person:marge", None)
         .await
         .expect("archives");
     let mut derived = NewFact::about(
@@ -595,14 +608,14 @@ async fn a_graph_with_mentions(
     );
     derived.derived_from = Some(claim.address());
     derived.fields.insert("about".into(), dog.to_string());
-    port.capture(derived)
+    port.writes.capture(derived)
         .await
         .expect("captures dependent")
         .written()
         .expect("lands");
     let mut child = NewEntity::new(EntityId("thing:alpha".into()), "Alpha", "user-named");
     child.parent = Some(homer.clone());
-    port.add_entity(child)
+    port.writes.add_entity(child)
         .await
         .expect("adds child")
         .written()
@@ -622,7 +635,7 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
     let (things, source) = a_graph_with_mentions(&port).await;
     let reads = &world.reads;
     let now = EntityId("pet:brian".into());
-    port.rename_entity(
+    port.writes.rename_entity(
         &things[2],
         &now,
         None,
@@ -787,10 +800,10 @@ async fn a_scan_serves_the_forwarding_document_of_a_folded_thing_once_over_the_l
     let (homer, marge) = (person("homer"), person("marge"));
     add(&port, &homer, "Homer").await;
     add(&port, &marge, "Marge").await;
-    port.set_prose(&marge, "keeps the house", None)
+    port.writes.set_prose(&marge, "keeps the house", None)
         .await
         .expect("prose lands");
-    port.merge(
+    port.writes.merge(
         &homer,
         &marge,
         Some("filed twice"),
@@ -850,7 +863,7 @@ async fn the_history_of_a_claim_serves_plain_words_and_mentions_over_the_log() {
         let mut fact = contract::state(NewFact::about(about.clone(), words, date(2026, 9, 2)));
         fact.details = details;
         written.push(
-            port.capture(fact)
+            port.writes.capture(fact)
                 .await
                 .expect("captured")
                 .written()
@@ -858,14 +871,14 @@ async fn the_history_of_a_claim_serves_plain_words_and_mentions_over_the_log() {
         );
     }
 
-    let chains = port.claim_histories(&plain).await.expect("histories");
+    let chains = port.reads.claim_histories(&plain).await.expect("histories");
     assert_eq!(chains.len(), 1, "{chains:?}");
     assert_eq!(
         chains[&written[0].id][0].content, "plays the saxophone",
         "plain words come back as written"
     );
     for (about, fact) in [(&mentioning, &written[1]), (&in_details, &written[2])] {
-        let chains = port.claim_histories(about).await.expect("histories");
+        let chains = port.reads.claim_histories(about).await.expect("histories");
         let rendered = &chains[&fact.id][0];
         let text = format!(
             "{} {}",
@@ -903,13 +916,13 @@ async fn a_holder_query_finds_a_role_a_survivor_and_a_plain_holder_over_the_log(
         ));
         fact.fields.insert("agent".into(), "a1".into());
         fact.sets.insert("agent".into());
-        port.capture(fact)
+        port.writes.capture(fact)
             .await
             .expect("captured")
             .written()
             .expect("not blocked");
     }
-    port.merge(
+    port.writes.merge(
         &folded_away,
         &survivor,
         Some("filed twice"),
@@ -920,7 +933,7 @@ async fn a_holder_query_finds_a_role_a_survivor_and_a_plain_holder_over_the_log(
     .await
     .expect("merged");
 
-    let held = port
+    let held = port.reads
         .keys_holding("agent", &Test::NotEquals(String::new()), None)
         .await
         .expect("who holds");
@@ -967,7 +980,7 @@ async fn the_writers_of_a_thread_are_the_bot_whose_thought_points_at_it_over_the
     }
     let mut thought = NewFact::about(bot.clone(), "follow the thread", date(2026, 7, 1));
     thought.edge = Some(Edge::new(EdgeShape::Connection, thread.clone()));
-    port.capture(thought)
+    port.writes.capture(thought)
         .await
         .expect("captures thought")
         .written()
@@ -990,7 +1003,7 @@ async fn a_taken_back_number_is_not_issued_again_over_the_log() {
     let mut founding = NewFact::about(root.clone(), "numbers the collection", date(2026, 7, 1));
     founding.fields.insert("numbers_by".into(), "rank".into());
     founding.sets.insert("numbers_by".into());
-    port.capture(founding)
+    port.writes.capture(founding)
         .await
         .expect("founds")
         .written()
@@ -998,19 +1011,19 @@ async fn a_taken_back_number_is_not_issued_again_over_the_log() {
     let mut first = NewFact::about(child.clone(), "holds the first number", date(2026, 7, 1));
     first.fields.insert("rank".into(), "7".into());
     first.sets.insert("rank".into());
-    let first = port
+    let first = port.writes
         .capture(first)
         .await
         .expect("numbers")
         .written()
         .expect("lands");
-    port.retract(&first.address(), None, date(2026, 7, 1), root, None)
+    port.writes.retract(&first.address(), None, date(2026, 7, 1), root, None)
         .await
         .expect("takes back number");
     let mut second = NewFact::about(child.clone(), "holds another number", date(2026, 7, 1));
     second.fields.insert("rank".into(), "3".into());
     second.sets.insert("rank".into());
-    port.capture(second)
+    port.writes.capture(second)
         .await
         .expect("numbers again")
         .written()
@@ -1018,7 +1031,7 @@ async fn a_taken_back_number_is_not_issued_again_over_the_log() {
 
     let numbering = world.reads.numbering_of(root).await.expect("numbering");
     assert_eq!(numbering.as_ref().map(|scope| scope.next_number), Some(8));
-    let all = port.list_entities(None).await.expect("lists");
+    let all = port.reads.list_entities(None).await.expect("lists");
     let scope = world.reads.numbered_scope(root, &all).await.expect("scope");
     assert!(
         scope.as_ref().is_some_and(|scope| scope
