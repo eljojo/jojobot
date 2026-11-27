@@ -66,7 +66,23 @@ pub(super) fn refuses_a_kind_change(
     let kind = state.object(home)?.kind.0.clone();
     let keys = memory::kinds::keys_of(&kind);
     let governs: Vec<DeclaredType> = if keys.is_empty() {
-        Vec::new()
+        // **A kind a caller declared is governed by the schema the State holds for
+        // it**: the type declared under the kind's own name, with its required keys
+        // and the narrowing of its references. A kind the build ships with no keys
+        // has no schema, and a type that shares its name is an ordinary type.
+        if state
+            .declared_kinds()
+            .iter()
+            .any(|(token, origin)| *token == kind && *origin == Origin::Declared)
+        {
+            declared
+                .iter()
+                .filter(|held| held.name == kind)
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        }
     } else {
         vec![DeclaredType {
             name: kind.clone(),
