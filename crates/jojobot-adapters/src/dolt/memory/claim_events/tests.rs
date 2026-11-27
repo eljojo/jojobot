@@ -3,7 +3,9 @@
 
 use jiff::civil::date;
 use jojobot_domain::log::Position;
-use jojobot_domain::memory::{EntityId, FactPatch, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{
+    EntityId, FactId, FactPatch, FieldBacking, NewEntity, NewFact, Provenance, Standing,
+};
 use jojobot_domain::request::{self, Request, RequestId, Scope};
 
 use crate::dolt::Dolt;
@@ -327,16 +329,17 @@ async fn the_keys_a_claim_sets_are_held_by_the_state() {
     server.stop().await;
 }
 
-/// **What the State holds for a thing, after asserting it is what the store
-/// holds**: the moment each key's value was taken in and who backs each key.
-/// Returns the values the State holds.
+/// The fixture's held values, checked against its expected winning claims and
+/// the sealed key writes, without a second projection supplying the oracle.
 async fn agrees(
     memory: &Store,
     writer: &Writer,
-    _pool: &sqlx::MySqlPool,
+    pool: &sqlx::MySqlPool,
     thing: &EntityId,
+    expected: &[(&str, &str, &FactId)],
 ) -> std::collections::BTreeMap<String, String> {
-    // The thing was filed by the log, so the State names its object.
+    use jojobot_domain::log::claims::{ClaimEvent, FieldValue};
+
     let key = writer
         .seam()
         .expect("the seam opened with the first begin")
@@ -356,21 +359,66 @@ async fn agrees(
         .field_ages(thing)
         .await
         .expect("the served ages");
-    assert_eq!(
-        ages, served.keys,
-        "the moment each key's value was taken in"
-    );
-    assert_eq!(
-        backing,
-        memory
-            .reads
-            .backing(thing)
-            .await
-            .expect("the served backing"),
-        "who backs each key"
-    );
-    // **The State is the only holder**: the store writes no row of a claim, so no
-    // second answer is asked. A key the State holds has an age and a backing.
+    let served_backing = memory
+        .reads
+        .backing(thing)
+        .await
+        .expect("the served backing");
+    let events: Vec<_> = writer
+        .shared_log(pool)
+        .read_from(Position(0), 100)
+        .await
+        .expect("the sealed log reads")
+        .iter()
+        .flat_map(|batch| batch.members().to_vec())
+        .filter_map(|bytes| crate::claims_log::codec::decode_own(&bytes).ok().flatten())
+        .collect();
+    for key in ["mood", "hat"] {
+        let wanted = expected.iter().find(|(named, _, _)| *named == key);
+        assert_eq!(
+            held.get(key).map(String::as_str),
+            wanted.map(|(_, value, _)| *value),
+            "the fixture's expected value for {key}"
+        );
+        let age = wanted.map(|(_, value, _)| {
+            events
+                .iter()
+                .rev()
+                .find_map(|event| match &event.payload {
+                    ClaimEvent::FieldWritten {
+                        key: written,
+                        write: FieldValue::Set(kept),
+                        ..
+                    } if written.0 == key && kept.as_str() == *value => event.written_at,
+                    _ => None,
+                })
+                .expect("the expected value has a sealed write moment")
+        });
+        assert_eq!(ages.get(key).copied(), age, "the State age of {key}");
+        assert_eq!(
+            served.keys.get(key).copied(),
+            age,
+            "the served age of {key}"
+        );
+        let source = wanted.map(|(_, _, fact)| FieldBacking {
+            fact: (**fact).clone(),
+            provenance: Provenance::Inference,
+            standing: Standing::Open,
+            note: None,
+            recorded_by: None,
+        });
+        assert_eq!(
+            backing.get(key),
+            source.as_ref(),
+            "the State backer of {key}"
+        );
+        assert_eq!(
+            served_backing.get(key),
+            source.as_ref(),
+            "the served backer of {key}"
+        );
+    }
+    // Every held key needs an age and a backer, including the engine's keys.
     for key in held.keys() {
         assert!(ages.contains_key(key), "{key} is held and has no age");
         assert!(
@@ -492,7 +540,17 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
         )))],
         "the merge event names its bot"
     );
-    let held = agrees(&memory, &writer, &pool, &homer).await;
+    let held = agrees(
+        &memory,
+        &writer,
+        &pool,
+        &homer,
+        &[
+            ("mood", "grumpy", &grumpy.local),
+            ("hat", "red", &FactId("f3".into())),
+        ],
+    )
+    .await;
     assert_eq!(
         held["mood"], "grumpy",
         "the fold's write sits between the survivor's, which keep their order"
@@ -545,7 +603,14 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
     )
     .await;
 
-    let held = agrees(&memory, &writer, &pool, &homer).await;
+    let held = agrees(
+        &memory,
+        &writer,
+        &pool,
+        &homer,
+        &[("mood", "serene", &moved), ("hat", "red", &moved)],
+    )
+    .await;
     assert_eq!(held["mood"], "serene", "the newest write holds the key");
     writer.drain().await;
     server.stop().await;
@@ -987,14 +1052,21 @@ async fn a_clear_is_held_by_the_state_as_the_store_holds_it() {
     let newer = as_request(&writer, "beta", said("felt queasy", "queasy")).await;
 
     as_request(&writer, "gamma", clear(older)).await;
-    let held = agrees(&memory, &writer, &pool, &homer).await;
+    let held = agrees(
+        &memory,
+        &writer,
+        &pool,
+        &homer,
+        &[("mood", "queasy", &newer.local)],
+    )
+    .await;
     assert_eq!(
         held["mood"], "queasy",
         "the clear on the older claim leaves the value"
     );
 
     as_request(&writer, "delta", clear(newer)).await;
-    let held = agrees(&memory, &writer, &pool, &homer).await;
+    let held = agrees(&memory, &writer, &pool, &homer, &[]).await;
     assert!(
         !held.contains_key("mood"),
         "the clear on the holder takes the key off, and nothing older returns: {held:?}"
@@ -1032,7 +1104,14 @@ async fn a_retraction_is_held_by_the_state() {
         )
         .await
     };
-    let held = agrees(&memory, &writer, &pool, &homer).await;
+    let held = agrees(
+        &memory,
+        &writer,
+        &pool,
+        &homer,
+        &[("mood", "giddy", &made.local)],
+    )
+    .await;
     assert_eq!(held["mood"], "giddy");
 
     {
@@ -1056,7 +1135,7 @@ async fn a_retraction_is_held_by_the_state() {
         )
         .await;
     }
-    let held = agrees(&memory, &writer, &pool, &homer).await;
+    let held = agrees(&memory, &writer, &pool, &homer, &[]).await;
     assert!(
         !held.contains_key("mood"),
         "the retracted claim's write stopped counting: {held:?}"
