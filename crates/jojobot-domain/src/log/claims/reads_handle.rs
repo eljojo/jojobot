@@ -510,6 +510,7 @@ impl Reads {
     /// **A thing's document, as a reader is served it.** `None` for a spelling that is
     /// not the thing's own handle.
     pub async fn scan_entity(&self, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
+        self.named("scan_entity")?;
         self.leased(entity).await?;
         self.at(|state| {
             let Some(found) = state.resolved_entity(entity) else {
