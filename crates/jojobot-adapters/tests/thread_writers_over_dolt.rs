@@ -34,16 +34,11 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let folded = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .into_folded();
-    let reads = folded.reads();
-    let writer = folded.writer();
-    let memory = jojobot_domain::log::claims::Writes::over_log(
-        writer.write_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.serial());
+    // The served handle: it asks the session table which bot a run belongs to, as the served
+    // process does, so a note written under a run counts its bot among the writers.
+    let world = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let reads = world.reads.clone();
+    let memory = world.writes.clone();
     let sessions = DoltSessions::open(pool.clone());
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
