@@ -1043,16 +1043,56 @@ async fn the_fold_over(world: &World) -> crate::fold::Folded {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_fold_reads_what_was_built_on_a_claim_of_an_archived_kind() {
-    let mut world = a_world_with_an_archived_kind("entity-events-fold-built-on").await;
+    let mut world = a_world_before_kind_retirement("entity-events-fold-built-on").await;
+    let writes = world.writes().await;
+    let (source, derived) = world
+        .job(async move {
+            let source = writes
+                .capture(jojobot_domain::memory::NewFact::about(
+                    id(ARCHIVED_THING),
+                    "the source claim",
+                    date(2026, 9, 1),
+                ))
+                .await
+                .expect("the source is captured")
+                .written()
+                .expect("not blocked")
+                .address();
+            writes
+                .add_entity(NewEntity::new(id("person:homer"), "Homer", "fixture"))
+                .await
+                .expect("the holder is added")
+                .written()
+                .expect("not blocked");
+            let mut derived = jojobot_domain::memory::NewFact::about(
+                id("person:homer"),
+                "derived from the former kind",
+                date(2026, 9, 1),
+            );
+            derived.derived_from = Some(source.clone());
+            let derived = writes
+                .capture(derived)
+                .await
+                .expect("the derived claim is captured")
+                .written()
+                .expect("not blocked")
+                .address();
+            (source, derived)
+        })
+        .await;
+    retire_the_fixture_kind(&world).await;
     let folded = the_fold_over(&world).await;
-    let source = jojobot_domain::memory::FactAddress::new(
-        id(ARCHIVED_THING),
-        jojobot_domain::memory::FactId("f1".into()),
+    let read = folded
+        .reads()
+        .built_on(&source)
+        .await
+        .expect("the fold reads the archived-kind source");
+    assert_eq!(
+        read.iter().map(|fact| fact.address()).collect::<Vec<_>>(),
+        [derived],
+        "the fold keeps the claim derived from the archived kind"
     );
-    reads_ok(
-        "the fold's built_on",
-        folded.reads().built_on(&source).await,
-    );
+    assert_eq!(read[0].derived_from, Some(source));
     world.writer.drain().await;
     world.server.stop().await;
 }
