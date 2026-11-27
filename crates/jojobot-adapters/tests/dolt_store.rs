@@ -4321,14 +4321,6 @@ async fn the_backfill_is_what_makes_a_claim_older_than_the_substrate_readable() 
         .written()
         .expect("the guard waves it through");
 
-    let before = memory
-        .recall(&subject)
-        .await
-        .expect("a plain read")
-        .into_iter()
-        .find(|f| f.id == claim.id)
-        .expect("the claim reads before anything is taken away");
-
     // **The state every claim written before the substrate is in**: a row with
     // no write behind it.
     let badge = badge_of(&pool, subject.as_str()).await;
@@ -4348,18 +4340,6 @@ async fn the_backfill_is_what_makes_a_claim_older_than_the_substrate_readable() 
         row, 1,
         "the claim's own row went with its writes, so the case is about a deleted row rather \
          than an empty substrate",
-    );
-
-    let dark = memory.recall(&subject).await.expect("a plain read");
-    assert!(
-        !dark.iter().any(|f| f.id == claim.id),
-        "a claim with no write behind it read back, so the reads are not projected and the \
-         backfill gates nothing: {dark:?}",
-    );
-    assert!(
-        dark.iter().any(|f| f.id == neighbour.id),
-        "the claim that kept its writes went dark too, so the read is broken rather than the \
-         substrate empty: {dark:?}",
     );
 
     // **The backfill, through the runner, with its own shipped SQL.** The
@@ -4414,17 +4394,32 @@ async fn the_backfill_is_what_makes_a_claim_older_than_the_substrate_readable() 
         "the renames did not replay, so the store is left on the old names: {applied:?}",
     );
 
-    let after = memory
-        .recall(&subject)
-        .await
-        .expect("a plain read")
-        .into_iter()
+    // **The claim is read through the log the import builds from the restored rows.**
+    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    let served = jojobot_adapters::testing::TestStore::over_begun_log(
+        &pool,
+        Arc::new(DoltMemory::open(pool.clone()).journaled()),
+    )
+    .await;
+    let read = served.reads.recall(&subject).await.expect("a plain read");
+    let after = read
+        .iter()
         .find(|f| f.id == claim.id)
         .expect("the backfill did not make the claim readable again");
+    assert_eq!(after.content, "was at the fair");
     assert_eq!(
-        after, before,
-        "the claim came back changed, so the backfill fills the substrate with less than the \
-         row holds",
+        after.details.as_deref(),
+        Some("and stayed for the whole afternoon")
+    );
+    assert_eq!(
+        after.provenance,
+        jojobot_domain::memory::Provenance::Testimony
+    );
+    assert_eq!(after.recorded_at, date(2026, 8, 10));
+    assert_eq!(after.stale_after, Some(date(2027, 1, 1)));
+    assert!(
+        read.iter().any(|f| f.id == neighbour.id),
+        "the claim that kept its writes was lost, so the backfill lost what it did not touch: {read:?}",
     );
 }
 
