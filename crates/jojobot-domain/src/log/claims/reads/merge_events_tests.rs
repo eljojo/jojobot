@@ -503,3 +503,42 @@ fn a_history_names_the_label_a_chain_of_merges_gave_the_claim() {
         "the reference to the folded thing names the survivor of the last merge, as the stand-in does"
     );
 }
+
+/// **A corpus scan over a State that lists a thing it cannot place says so.** Every State the
+/// events build binds a spelling and its address together, so a listed thing always places;
+/// a snapshot is read back with both maps as they were written, and one whose address of a
+/// listed handle is missing is damage. The scan names the thing and says the State
+/// contradicts itself, and the same State with the address answers the document.
+#[tokio::test]
+async fn a_scan_over_a_state_that_lists_a_thing_it_cannot_place_says_the_state_contradicts_itself()
+{
+    use std::sync::{Arc, Mutex};
+    let state = state_of(made("k1", "person:alpha").into_iter().map(plain));
+    let whole = super::super::Reads::new(Arc::new(Mutex::new(state.clone())), Arc::new(|| Ok(())));
+    let docs = whole.scan().await.expect("a sound State scans");
+    assert_eq!(
+        docs.iter()
+            .filter_map(|doc| doc.entity.as_ref().map(|entity| entity.id.0.as_str()))
+            .collect::<Vec<_>>(),
+        ["person:alpha"],
+        "the sound State serves the one thing"
+    );
+
+    let mut value = serde_json::to_value(&state).expect("the State serializes");
+    value["addresses"]
+        .as_object_mut()
+        .expect("the addresses are a map")
+        .remove("person:alpha")
+        .expect("the handle was bound");
+    let damaged: State = serde_json::from_value(value).expect("the damaged snapshot reads back");
+    let blind = super::super::Reads::new(Arc::new(Mutex::new(damaged)), Arc::new(|| Ok(())));
+    let refused = blind
+        .scan()
+        .await
+        .expect_err("a thing the State cannot place is not served");
+    assert!(
+        matches!(&refused, crate::memory::MemoryError::Store(words)
+            if words.contains("person:alpha") && words.contains("contradicts itself")),
+        "{refused:?}"
+    );
+}

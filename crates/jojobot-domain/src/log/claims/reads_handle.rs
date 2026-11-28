@@ -1285,6 +1285,9 @@ fn damage_among(mut things: Vec<EntityId>) -> MemoryError {
     }
 }
 
+// Reachable only through a damaged snapshot: the events bind a spelling and its address together
+// (claims.rs `apply` AddressBound, `retire_address`), and `State::entity` resolves the handle
+// it returns (reads.rs:284-286), so a thing found by handle always places and a listed one too.
 fn contradicted(entity: &EntityId) -> MemoryError {
     MemoryError::StoredDamage {
         what: format!(
