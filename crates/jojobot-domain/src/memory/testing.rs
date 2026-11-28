@@ -26,7 +26,7 @@ use super::{
 /// **The reads handle over the State a store lends**, for a case that reads through
 /// the handle what the store wrote. A store that lends no State is a mistake of the
 /// case: nothing beneath the handle answers.
-pub fn reads_of<M: Memory + ?Sized>(store: &M) -> crate::log::claims::Reads {
+pub fn reads_of(store: &LogMemory) -> crate::log::claims::Reads {
     crate::log::claims::Reads::new(
         store
             .claims_lender()

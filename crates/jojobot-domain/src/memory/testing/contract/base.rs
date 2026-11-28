@@ -71,8 +71,8 @@ async fn claim_at(store: &LogMemory, address: &FactAddress) -> Option<Fact> {
 /// **What the thing IS**, read the way the served answer reads it: one
 /// dense row, folded, off the store rather than off records the caller
 /// folded for itself.
-pub(super) async fn thing_fields<M: Memory + ?Sized>(
-    store: &M,
+pub(super) async fn thing_fields(
+    store: &LogMemory,
     id: &EntityId,
 ) -> std::collections::BTreeMap<String, String> {
     graph::walk(
@@ -9289,10 +9289,7 @@ pub async fn add_entity_guards_hold_for_stored_and_supplied(
     add_entity_guards_hold_for(supplied, &support::Supplied).await;
 }
 
-async fn add_entity_guards_hold_for<B: support::Backing<LogMemory>>(
-    store: &LogMemory,
-    backing: &B,
-) {
+async fn add_entity_guards_hold_for<B: support::Backing>(store: &LogMemory, backing: &B) {
     let (existing, source) = backing.existing(store).await;
     let kind = existing.kind().expect("an existing handle names a kind");
 
@@ -9433,7 +9430,7 @@ pub async fn an_existing_thing_appears_in_its_kinds_listing_stored_and_supplied(
     .await;
     an_existing_thing_is_in_its_kinds_listing(supplied, &support::Supplied).await;
 }
-async fn an_existing_thing_is_in_its_kinds_listing<B: support::Backing<LogMemory>>(
+async fn an_existing_thing_is_in_its_kinds_listing<B: support::Backing>(
     store: &LogMemory,
     backing: &B,
 ) {
@@ -10600,7 +10597,7 @@ pub async fn a_captured_claim_reads_through_every_gated_read_stored_and_supplied
 /// this port has — `recall`, `fields`, `history`, `claim_history`,
 /// `claim_histories` and `backing` — asserting each answers with exactly
 /// what was just written.
-async fn a_captured_claim_reads_through_every_gated_read<B: support::Backing<LogMemory>>(
+async fn a_captured_claim_reads_through_every_gated_read<B: support::Backing>(
     store: &LogMemory,
     backing: &B,
 ) {
@@ -10706,10 +10703,7 @@ pub async fn an_edit_on_a_captured_claim_lands_stored_and_supplied(
     an_edit_on_a_captured_claim_lands(supplied, &support::Supplied).await;
 }
 
-async fn an_edit_on_a_captured_claim_lands<B: support::Backing<LogMemory>>(
-    store: &LogMemory,
-    backing: &B,
-) {
+async fn an_edit_on_a_captured_claim_lands<B: support::Backing>(store: &LogMemory, backing: &B) {
     let (existing, _source) = backing.existing(store).await;
     let written = store
         .capture(NewFact::about(
@@ -10780,7 +10774,7 @@ pub async fn a_retraction_on_a_captured_claim_lands_stored_and_supplied(
     a_retraction_on_a_captured_claim_lands(supplied, &support::Supplied).await;
 }
 
-async fn a_retraction_on_a_captured_claim_lands<B: support::Backing<LogMemory>>(
+async fn a_retraction_on_a_captured_claim_lands<B: support::Backing>(
     store: &LogMemory,
     backing: &B,
 ) {

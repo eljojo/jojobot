@@ -46,7 +46,7 @@ pub fn state_patch(mut patch: FactPatch) -> FactPatch {
 ///
 /// The gate itself has its own specs below; everywhere else, provisioning is
 /// setup, not the subject under test.
-pub(super) async fn ensure<M: Memory + ?Sized>(store: &M, id: &EntityId) {
+pub(super) async fn ensure(store: &LogMemory, id: &EntityId) {
     let known = store
         .list_entities(None)
         .await
@@ -84,7 +84,7 @@ pub(super) async fn ensure<M: Memory + ?Sized>(store: &M, id: &EntityId) {
 /// Capture a fact the guard is expected to wave through — provisioning its
 /// subject and any edge object first, because every write that names an
 /// entity now requires one that exists.
-pub(super) async fn capture<M: Memory + ?Sized>(store: &M, fact: NewFact) -> Fact {
+pub(super) async fn capture(store: &LogMemory, fact: NewFact) -> Fact {
     ensure(store, &fact.subject).await;
     if let Some(edge) = &fact.edge {
         ensure(store, &edge.object).await;
@@ -106,7 +106,7 @@ pub(super) async fn capture<M: Memory + ?Sized>(store: &M, fact: NewFact) -> Fac
 /// names a bot chose, and no case here is about it, so setup insists the way a
 /// bot does: the token the refusal minted and a reason. A refusal for any other
 /// reason still fails the case.
-pub(super) async fn add<M: Memory + ?Sized>(store: &M, new: NewEntity) -> Entity {
+pub(super) async fn add(store: &LogMemory, new: NewEntity) -> Entity {
     let id = new.id.clone();
     let first = store
         .add_entity(new.clone())
@@ -141,10 +141,10 @@ pub(super) async fn add<M: Memory + ?Sized>(store: &M, new: NewEntity) -> Entity
 /// guard case that asks "is this handle already taken" cannot tell which
 /// kind of existing answered it, and the same assertions hold for both.
 #[async_trait::async_trait]
-pub(super) trait Backing<M: Memory + ?Sized>: Send + Sync {
+pub(super) trait Backing: Send + Sync {
     /// A handle that already exists by the time this returns, and the
     /// source label its own near-miss candidate is expected to report.
-    async fn existing(&self, store: &M) -> (EntityId, String);
+    async fn existing(&self, store: &LogMemory) -> (EntityId, String);
 }
 
 /// **A freshly stored row**, written through [`add`] the way every
@@ -156,8 +156,8 @@ pub(super) struct Stored {
 }
 
 #[async_trait::async_trait]
-impl<M: Memory + ?Sized> Backing<M> for Stored {
-    async fn existing(&self, store: &M) -> (EntityId, String) {
+impl Backing for Stored {
+    async fn existing(&self, store: &LogMemory) -> (EntityId, String) {
         add(
             store,
             NewEntity::new(self.handle.clone(), self.name, self.source),
@@ -174,8 +174,8 @@ impl<M: Memory + ?Sized> Backing<M> for Stored {
 pub(super) struct Supplied;
 
 #[async_trait::async_trait]
-impl<M: Memory + ?Sized> Backing<M> for Supplied {
-    async fn existing(&self, _store: &M) -> (EntityId, String) {
+impl Backing for Supplied {
+    async fn existing(&self, _store: &LogMemory) -> (EntityId, String) {
         (
             EntityId(SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into()),
             "jojobot".to_string(),
@@ -185,11 +185,7 @@ impl<M: Memory + ?Sized> Backing<M> for Supplied {
 
 /// Edit a fact the guard is expected to wave through — provisioning any edge
 /// object the patch attaches, for the same reason [`capture`] does.
-pub(super) async fn edit<M: Memory + ?Sized>(
-    store: &M,
-    address: &FactAddress,
-    patch: FactPatch,
-) -> Fact {
+pub(super) async fn edit(store: &LogMemory, address: &FactAddress, patch: FactPatch) -> Fact {
     if let Some(edge) = &patch.edge {
         ensure(store, &edge.object).await;
     }
