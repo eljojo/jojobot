@@ -525,7 +525,16 @@ async fn a_capture_that_ends_what_is_owed_is_finished_by_sending_it_again() {
             json!({"fields": [{"key": "due_on"}], "overdue": {"as_of": "2026-12-06"}}),
         )
     };
+    s.add("thing:omega", "Omega").await;
+    s.call(
+        "capture",
+        json!({"subject": "thing:omega", "content": "Return window runs out in March.",
+               "provenance": "inference", "recorded_at": "2026-02-08",
+               "sets": {"runs_out": "2026-03-08"}}),
+    )
+    .await;
     owed().await.says("thing:standing-desk");
+    owed().await.says("thing:omega");
     assert_eq!(due(&s).await, "2026-03-08");
     let args = json!({
         "subject": "thing:standing-desk", "content": "The operator keeps the desk.",
@@ -551,6 +560,7 @@ async fn a_capture_that_ends_what_is_owed_is_finished_by_sending_it_again() {
         "{finished}"
     );
     owed().await.never_says("thing:standing-desk");
+    owed().await.says("thing:omega");
     assert_eq!(due(&s).await, serde_json::Value::Null);
     let held = s
         .shape(
