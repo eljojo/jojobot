@@ -3,6 +3,7 @@
 
 use super::support::{capture, ensure, state};
 use super::*;
+use crate::memory::testing::LogMemory;
 
 /// **A calendar rule no day satisfies is refused with the day the loop runs it
 /// from when the loop has one, and without any day when it has none yet.** The
@@ -10,8 +11,8 @@ use super::*;
 /// `counts_from` the refusal names that day and the key; with neither
 /// `counts_from` nor `anchored_on` it names no day and no key, because it has no
 /// day to name. **Paired**: a rule that can recur lands on a loop with no day.
-pub async fn a_rule_no_day_satisfies_is_refused_with_a_day_only_when_the_loop_has_one<M: Memory>(
-    store: &M,
+pub async fn a_rule_no_day_satisfies_is_refused_with_a_day_only_when_the_loop_has_one(
+    store: &LogMemory,
 ) {
     let never = "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30";
     let with_day = EntityId("rhythm:contract-kiln".into());

@@ -6,6 +6,7 @@
 use super::support::{add, capture, state};
 use super::*;
 use crate::memory::filter::{Filter, Test};
+use crate::memory::testing::LogMemory;
 use std::collections::BTreeMap;
 
 const KIND: &str = "contract-where-keys";
@@ -89,7 +90,7 @@ const HELD_BY_AN_ARCHIVED_THING: Case = Case {
 };
 
 /// A thing holding these keys, folded onto it by one claim.
-async fn holding<M: Memory>(store: &M, id: &EntityId, held: &[(&str, &str)]) {
+async fn holding(store: &LogMemory, id: &EntityId, held: &[(&str, &str)]) {
     add(store, NewEntity::new(id.clone(), id.slug(), KIND)).await;
     let fields: BTreeMap<String, String> = held
         .iter()
@@ -107,8 +108,8 @@ async fn holding<M: Memory>(store: &M, id: &EntityId, held: &[(&str, &str)]) {
 
 /// **The case's things, made.** The candidates are the first read of the call
 /// and none of them holds the release key; the holder is beyond them.
-async fn a_selection_with_a_holder_beyond_its_candidates<M: Memory>(
-    store: &M,
+async fn a_selection_with_a_holder_beyond_its_candidates(
+    store: &LogMemory,
     case: &Case,
 ) -> Vec<EntityId> {
     let handle = |text: &str| EntityId(text.to_string());
@@ -151,7 +152,7 @@ fn asking(candidates: &[EntityId], key: &str) -> graph::GraphQuery {
 /// held by a thing the candidates leave out, so no candidate keeps it, and the
 /// call answers that none does. Refusing it as held by none would send the
 /// caller to a spelling that is right.
-pub async fn a_where_on_a_key_held_beyond_the_candidates_is_answered<M: Memory>(store: &M) {
+pub async fn a_where_on_a_key_held_beyond_the_candidates_is_answered(store: &LogMemory) {
     let candidates = a_selection_with_a_holder_beyond_its_candidates(store, &HELD_BY_A_THING).await;
     let answer = graph::walk(
         &crate::memory::testing::reads_of(store),
@@ -174,7 +175,7 @@ pub async fn a_where_on_a_key_held_beyond_the_candidates_is_answered<M: Memory>(
 /// **A key nobody holds is still refused, whatever the candidates.** The pair of
 /// the case above: the refusal names the keys the whole selection holds, the one
 /// that sits outside the candidates among them.
-pub async fn a_where_on_a_key_nobody_holds_is_refused_beyond_the_candidates<M: Memory>(store: &M) {
+pub async fn a_where_on_a_key_nobody_holds_is_refused_beyond_the_candidates(store: &LogMemory) {
     let candidates = a_selection_with_a_holder_beyond_its_candidates(store, &MISSPELT).await;
     let refused = graph::walk(
         &crate::memory::testing::reads_of(store),
@@ -193,7 +194,7 @@ pub async fn a_where_on_a_key_nobody_holds_is_refused_beyond_the_candidates<M: M
 
 /// **A walk's `keeping` is judged against every thing the world holds**, not the
 /// candidates alone: the holder of the key is one the candidates leave out.
-pub async fn a_keeping_on_a_key_held_beyond_the_candidates_is_answered<M: Memory>(store: &M) {
+pub async fn a_keeping_on_a_key_held_beyond_the_candidates_is_answered(store: &LogMemory) {
     let candidates = a_selection_with_a_holder_beyond_its_candidates(store, &HELD_BY_A_TOPIC).await;
     let mut query = asking(&candidates, "queue");
     query.select.fields.clear();
@@ -214,7 +215,7 @@ pub async fn a_keeping_on_a_key_held_beyond_the_candidates_is_answered<M: Memory
 
 /// **A key only an ARCHIVED thing of the world holds is held.** The index lists
 /// what stands and does not see the holder, so the key is read out of the world.
-pub async fn a_keeping_on_a_key_only_an_archived_thing_holds_is_answered<M: Memory>(store: &M) {
+pub async fn a_keeping_on_a_key_only_an_archived_thing_holds_is_answered(store: &LogMemory) {
     let candidates =
         a_selection_with_a_holder_beyond_its_candidates(store, &HELD_BY_AN_ARCHIVED_TOPIC).await;
     let mut query = asking(&candidates, "queue");
@@ -250,7 +251,7 @@ pub async fn a_keeping_on_a_key_only_an_archived_thing_holds_is_answered<M: Memo
 
 /// **A key only an ARCHIVED thing of the selection holds is held.** The index
 /// does not see it, so the key is read out of the selection.
-pub async fn a_where_on_a_key_only_an_archived_thing_holds_is_answered<M: Memory>(store: &M) {
+pub async fn a_where_on_a_key_only_an_archived_thing_holds_is_answered(store: &LogMemory) {
     let candidates =
         a_selection_with_a_holder_beyond_its_candidates(store, &HELD_BY_AN_ARCHIVED_THING).await;
     graph::walk(
