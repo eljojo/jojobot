@@ -288,6 +288,16 @@ async fn an_edit_that_only_sets_lands_on_a_supplied_record_and_one_that_changes_
         Some("rhythm"),
         "what the build ships is still under it: {held:?}",
     );
+    let listed = over
+        .reads
+        .list_entities(Some(EntityKind::VIEW))
+        .await
+        .expect("the listing reads");
+    assert_eq!(
+        listed.iter().filter(|entity| entity.id == id).count(),
+        1,
+        "the edit's claim gave the supplied record no second listing: {listed:?}",
+    );
 
     let renamed = over
         .writes
