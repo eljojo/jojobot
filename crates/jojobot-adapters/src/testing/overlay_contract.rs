@@ -1,14 +1,12 @@
-//! **The overlay cases, held to any store.** The real-store suite runs them over
-//! Dolt, so a store that composed the operator's name for a read and not for its
-//! own screen would fail here (rule 234). The fake cannot edit a supplied record,
-//! so no unit case runs them over it.
+//! **The overlay cases, held to the write and read handles.** The real-store suite runs them
+//! over Dolt, so a store that composed the operator's name for a read and not for its
+//! own screen would fail here (rule 234).
 
 use std::collections::BTreeMap;
 
+use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::memory::owned::{Provision, Provisions};
-use jojobot_domain::memory::{
-    Entity, EntityId, EntityKind, EntityPatch, Guarded, Memory, NewEntity,
-};
+use jojobot_domain::memory::{Entity, EntityId, EntityKind, EntityPatch, Guarded, NewEntity};
 
 /// **A record the build ships**: a view with one key.
 pub fn shipped_record(slug: &str) -> Provision {
@@ -43,8 +41,8 @@ pub fn supplied() -> Provisions {
 }
 
 /// The operator's own thing, which a supplied record's name may collide with.
-pub async fn the_operators_own_view<M: Memory>(store: &M) {
-    store
+pub async fn the_operators_own_view(writes: &Writes) {
+    writes
         .add_entity(NewEntity::new(
             EntityId("view:my-week".into()),
             "The week",
@@ -62,16 +60,19 @@ pub async fn the_operators_own_view<M: Memory>(store: &M) {
 /// screen a new creation faces and the screen a rename of a stored thing
 /// faces, and the claim that carries the overlay. Paired with the record
 /// before the update, which is the build's own.
-pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it<M: Memory>(over: &M) {
+pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it(
+    writes: &Writes,
+    reads: &Reads,
+) {
     let id = EntityId("view:loops".into());
-    let before = over.list_entities(None).await.expect("lists");
+    let before = reads.list_entities(None).await.expect("lists");
     assert_eq!(
         before.iter().find(|e| e.id == id).map(|e| e.name.as_str()),
         Some("The loops view"),
         "before any update the record is the build's"
     );
 
-    let written = over
+    let written = writes
         .update_entity(
             &id,
             EntityPatch {
@@ -91,11 +92,11 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it<M: Mem
         other => panic!("the operator's name lands on a supplied record: {other:?}"),
     }
 
-    let listed = over.list_entities(None).await.expect("lists");
+    let listed = reads.list_entities(None).await.expect("lists");
     let there = listed.iter().find(|e| e.id == id).expect("still listed");
     assert_eq!(there.name, "Weekly rounds", "the listing shows it");
     assert_eq!(there.aliases, vec!["Rounds".to_string()]);
-    let document = over
+    let document = reads
         .scan_entity(&id)
         .await
         .expect("scan_entity reads")
@@ -106,7 +107,7 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it<M: Mem
         Some(vec!["Rounds".to_string()]),
         "the document's entity"
     );
-    let scanned = over.scan().await.expect("scan reads");
+    let scanned = reads.scan().await.expect("scan reads");
     assert!(
         scanned.iter().any(|d| d
             .entity
@@ -114,15 +115,15 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it<M: Mem
             .is_some_and(|e| e.id == id && e.name == "Weekly rounds")),
         "the scan the index ingests carries it"
     );
-    let held = over.fields(&id).await.expect("fields read");
+    let held = reads.fields(&id).await.expect("fields read");
     assert!(
         held.keys()
             .all(|key| !jojobot_domain::memory::owned::is_overlay_key(key)),
         "a reader never sees the keys the overlay is stored under: {held:?}"
     );
     assert_eq!(held.get("selects").map(String::as_str), Some("rhythm"));
-    let backing = over.backing(&id).await.expect("backing reads");
-    let ages = over.field_ages(&id).await.expect("ages read");
+    let backing = reads.backing(&id).await.expect("backing reads");
+    let ages = reads.field_ages(&id).await.expect("ages read");
     assert!(
         backing
             .keys()
@@ -131,13 +132,13 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it<M: Mem
         "no read of the fields shows the keys the overlay is stored under: {backing:?} {ages:?}"
     );
     assert_eq!(
-        over.recall(&id).await.expect("recall reads").len(),
+        reads.recall(&id).await.expect("recall reads").len(),
         1,
         "the overlay is one claim on the record"
     );
 
     // The near-miss screen reads the same names a listing does.
-    let created = over
+    let created = writes
         .add_entity(jojobot_domain::memory::NewEntity::new(
             EntityId("view:rounds".into()),
             "Rounds",
@@ -149,7 +150,7 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it<M: Mem
         matches!(created, Guarded::Blocked { ref candidates, .. } if candidates.iter().any(|c| c.handle == id)),
         "a new thing under the operator's alias is blocked, naming the record: {created:?}"
     );
-    let old = over
+    let old = writes
         .add_entity(jojobot_domain::memory::NewEntity::new(
             EntityId("view:lantern".into()),
             "The loops view",
@@ -163,7 +164,7 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it<M: Mem
     );
 
     // The screen an edit of a stored thing faces reads the same names.
-    let taken = over
+    let taken = writes
         .update_entity(
             &EntityId("view:my-week".into()),
             EntityPatch {
@@ -179,18 +180,19 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it<M: Mem
     );
 
     // A second update moves the name and leaves the aliases.
-    over.update_entity(
-        &id,
-        EntityPatch {
-            name: Some("Rounds weekly".into()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("answers")
-    .written()
-    .expect("lands");
-    let again = over.list_entities(None).await.expect("lists");
+    writes
+        .update_entity(
+            &id,
+            EntityPatch {
+                name: Some("Rounds weekly".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("answers")
+        .written()
+        .expect("lands");
+    let again = reads.list_entities(None).await.expect("lists");
     let there = again.iter().find(|e| e.id == id).expect("listed");
     assert_eq!(
         (there.name.as_str(), there.aliases.clone()),

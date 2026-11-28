@@ -6898,11 +6898,13 @@ async fn the_operators_name_on_a_supplied_record_reads_and_screens_over_the_real
     // An edit is decided over the claims State a writer holds, which holds the
     // supplied records under their supply identities.
     let opened = jojobot_adapters::testing::TestStore::knowing(&pool, supplied).await;
-    let bare = log_contract(&opened);
-    overlay_contract::the_operators_own_view(&bare).await;
-    let served = bare;
+    overlay_contract::the_operators_own_view(&opened.writes).await;
 
-    overlay_contract::the_operator_names_a_supplied_record_and_every_read_shows_it(&served).await;
+    overlay_contract::the_operator_names_a_supplied_record_and_every_read_shows_it(
+        &opened.writes,
+        &opened.reads,
+    )
+    .await;
 
     let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entity WHERE id = 'view:loops'")
         .fetch_one(&pool)
