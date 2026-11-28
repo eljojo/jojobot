@@ -2,14 +2,12 @@
 //!
 //! Gated behind `feature = "testing"` (and `cfg(test)` in this crate), so it is
 //! present for tests here and in downstream crates but absent from every
-//! production binary. It holds two things:
+//! production binaries. It holds:
 //!
-//! * [`InMemoryMemory`] — the fake adapter. The fast TDD loop runs against it:
-//!   no network, milliseconds.
-//! * the **contract** — one behavioural spec (`contract::*`) that every adapter
-//!   of the port must satisfy. It runs against the fake (proving the fake
-//!   faithful) and against the real Dolt adapter (proving it conforms), so
-//!   the two can't drift.
+//! * [`LogMemory`] — the port over a log world: every write goes through the write
+//!   handle and every read through the reads handle, the path the served process runs.
+//! * the **contract** — one behavioural spec (`contract::*`) run over that port, so
+//!   what the contract holds is what the log path does.
 
 // The contract files take these through `use super::*`; a build that leaves the contract out
 // of its target leaves them unused.
