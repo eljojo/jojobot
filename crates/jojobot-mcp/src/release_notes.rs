@@ -102,6 +102,36 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
         ),
     ),
     (
+        "a-key-filter-over-a-merge-loop-is-named-as-damage",
+        include_str!(
+            "../release-notes/deploy-9.3.5/a-key-filter-over-a-merge-loop-is-named-as-damage.md"
+        ),
+    ),
+    (
+        "a-post-is-refused-when-its-citations-cannot-be-checked",
+        include_str!(
+            "../release-notes/deploy-9.3.5/a-post-is-refused-when-its-citations-cannot-be-checked.md"
+        ),
+    ),
+    (
+        "a-key-an-older-build-shipped-is-dropped-at-boot",
+        include_str!(
+            "../release-notes/deploy-9.3.5/a-key-an-older-build-shipped-is-dropped-at-boot.md"
+        ),
+    ),
+    (
+        "a-reason-of-retract-and-merge-is-screened-like-a-claim",
+        include_str!(
+            "../release-notes/deploy-9.3.5/a-reason-of-retract-and-merge-is-screened-like-a-claim.md"
+        ),
+    ),
+    (
+        "each-node-of-the-dependency-picture-carries-its-status-and-waits",
+        include_str!(
+            "../release-notes/deploy-9.3.5/each-node-of-the-dependency-picture-carries-its-status-and-waits.md"
+        ),
+    ),
+    (
         "a-role-claim-keeps-the-runs-boot-agent",
         include_str!("../release-notes/deploy-9.3.3.1/a-role-claim-keeps-the-runs-boot-agent.md"),
     ),
