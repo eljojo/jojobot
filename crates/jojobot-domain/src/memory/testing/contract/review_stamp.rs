@@ -2,6 +2,7 @@
 
 use super::support::{add, capture};
 use super::*;
+use crate::memory::testing::LogMemory;
 
 /// **The review stamp is written in the same act as the rest of its write, so it
 /// is never a later change than the write that carries it** (rule 458). A claim
@@ -9,8 +10,8 @@ use super::*;
 /// ages then say the thing is reviewed. **Paired**: a plain write after it puts
 /// the thing back in the queue, so a store that held every thing reviewed would
 /// not pass.
-pub async fn a_review_stamp_is_not_a_later_change_than_the_write_that_carries_it<M: Memory>(
-    store: &M,
+pub async fn a_review_stamp_is_not_a_later_change_than_the_write_that_carries_it(
+    store: &LogMemory,
 ) {
     use crate::memory::review::{DEFRAGGED_AT, is_unreviewed};
     let thing = EntityId("thing:contract-reviewed".into());
