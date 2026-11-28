@@ -1148,6 +1148,16 @@ mod restated_contract_tests {
     }
 
     #[tokio::test]
+    async fn a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal_over_the_log() {
+        let world = a_world().await;
+        contract::a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal(
+            &LogMemory::of(&world),
+            &Heartbeats(&world),
+        )
+        .await;
+    }
+
+    #[tokio::test]
     async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was_over_the_log() {
         let world = a_world().await;
         contract::a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was(

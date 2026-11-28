@@ -2109,6 +2109,11 @@ pub async fn a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal<
         t0 + jiff::SignedDuration::from_mins(1),
     )
     .await;
+    assert_eq!(
+        home.heartbeat_of(&alpha.role).await,
+        Some((t0 + jiff::SignedDuration::from_mins(1)).to_string()),
+        "the renewal is held before its role is merged"
+    );
     merged(store, &alpha, &alpha.role, &homer).await;
     assert_eq!(
         home.heartbeat_of(&homer).await,
