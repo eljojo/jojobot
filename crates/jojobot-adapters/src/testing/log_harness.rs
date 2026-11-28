@@ -52,6 +52,23 @@ impl MapLeaseHome {
             .map(|(moment, _)| moment.clone())
     }
 
+    /// **Every row the home holds**, each under the key it is filed under.
+    pub fn rows(&self) -> Vec<jojobot_domain::session::LeaseRenewal> {
+        self.rows
+            .lock()
+            .expect("the rows")
+            .iter()
+            .map(
+                |(key, (moment, kept_at))| jojobot_domain::session::LeaseRenewal {
+                    key: jojobot_domain::memory::EntityId(key.clone()),
+                    moment: moment.clone(),
+                    kept_at: *kept_at,
+                    changed_at: Some(*kept_at),
+                },
+            )
+            .collect()
+    }
+
     /// **How many renewals that append nothing the home has kept**: the renewals a poll
     /// makes, which no event of the log records.
     pub fn renewals(&self) -> usize {

@@ -974,12 +974,26 @@ mod restated_contract_tests {
 
     #[async_trait::async_trait]
     impl contract::LeaseHeartbeat for Heartbeats<'_> {
+        async fn rows(&self) -> Vec<jojobot_domain::session::LeaseRenewal> {
+            self.0.lease_home().rows()
+        }
+
         async fn heartbeat_of(&self, role: &EntityId) -> Option<String> {
             let key = self
                 .0
                 .read_claims(|state| state.resolve(role.as_str()).map(|object| object.0.clone()))?;
             self.0.lease_home().moment_of(&EntityId(key))
         }
+    }
+
+    #[tokio::test]
+    async fn a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles_over_the_log() {
+        let world = a_world().await;
+        contract::a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles(
+            &LogMemory::of(&world),
+            &Heartbeats(&world),
+        )
+        .await;
     }
 
     #[tokio::test]

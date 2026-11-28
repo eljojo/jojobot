@@ -1186,6 +1186,9 @@ pub async fn a_renewal_is_a_write_on_the_thing(store: &LogMemory) {
 pub trait LeaseHeartbeat {
     /// The moment the role's last renewal wrote, or `None` when none did.
     async fn heartbeat_of(&self, role: &EntityId) -> Option<String>;
+
+    /// Every row the home holds, each under the key it is filed under.
+    async fn rows(&self) -> Vec<crate::session::LeaseRenewal>;
 }
 
 /// **A renewal keeps the lease moment in the heartbeat home, and a claim does
@@ -2127,10 +2130,7 @@ pub async fn a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles<H: L
     renewed_at(store, &beta, &beta_claim, minute(1)).await;
     let alpha_claim = claimed_at(store, &alpha, minute(2)).await;
     renewed_at(store, &alpha, &alpha_claim, minute(3)).await;
-    let before_the_merge = store
-        .lease_renewals(None)
-        .await
-        .expect("the renewals are readable");
+    let before_the_merge = home.rows().await;
 
     merged(store, &alpha, &alpha.role, &beta.role).await;
 
@@ -2148,10 +2148,7 @@ pub async fn a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles<H: L
     // A row left under the folded key would be read back at the next fill as the
     // survivor's, so the merge takes the one row of the folded role out of the home and
     // leaves every other row, the survivor's own included.
-    let held = store
-        .lease_renewals(None)
-        .await
-        .expect("the renewals are readable");
+    let held = home.rows().await;
     let gone: Vec<_> = before_the_merge
         .iter()
         .filter(|before| !held.iter().any(|now| now.key == before.key))
