@@ -278,6 +278,14 @@ fn a_former_handle_is_refused_and_a_held_number_names_its_member() {
         prepare_archive(&world(), &archive("person:milhouse", "why"), at()),
         Err(EntityRefusal::Unknown(name, _)) if name == "person:milhouse"
     ));
+    // The control: the handle the same thing wears now is written, so the refusal above is
+    // about the spelling and not about the thing.
+    let by_current = prepare_archive(&world(), &archive("person:bart", "why"), at())
+        .expect("the handle a thing wears now names it");
+    assert!(matches!(
+        by_current.as_slice(),
+        [ClaimEvent::ObjectRevised { object: key, .. }] if key == &object("k-bart")
+    ));
 
     let numbered = numbered_world();
     let by_number = prepare_archive(&numbered, &archive("person:marge/7", "why"), at())
