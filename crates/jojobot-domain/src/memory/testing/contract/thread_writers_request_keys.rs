@@ -10,14 +10,15 @@
 use super::support::{capture, ensure, state, state_patch};
 use super::*;
 use crate::memory::capacity::RECORD_CAPACITY;
+use crate::memory::testing::LogMemory;
 
 /// **The bot that files a record setting a request key is a writer of the
 /// thread**, for each of the three kinds of request key: a spec key, a status key
 /// and the generation. Only a bot above a writer sets the thread's capacity, so a
 /// bot that is not above the filler is refused and the filler's manager is not.
 /// The refusal of the outsider is paired with the landing of the manager's write.
-pub async fn a_record_setting_a_request_key_makes_its_filer_a_writer_of_the_thread<M: Memory>(
-    store: &M,
+pub async fn a_record_setting_a_request_key_makes_its_filer_a_writer_of_the_thread(
+    store: &LogMemory,
 ) {
     let [filler, boss, outsider] = [
         "bot:contract-stocker",

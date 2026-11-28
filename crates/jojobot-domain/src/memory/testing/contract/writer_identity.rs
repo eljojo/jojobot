@@ -10,6 +10,7 @@
 use super::support::{capture, ensure, other_caller, state};
 use super::*;
 use crate::memory::capacity::RECORD_CAPACITY;
+use crate::memory::testing::LogMemory;
 use crate::memory::{Edge, EdgeShape, Override, THOUGHT_BODY_CAP};
 
 /// **A bot renamed twice still reads its own thought as its own.** The thought
@@ -17,7 +18,7 @@ use crate::memory::{Edge, EdgeShape, Override, THOUGHT_BODY_CAP};
 /// has been renamed again. Paired with another bot's claim on the same home, which
 /// still reads as another's, so a store that called every claim its own would not
 /// pass.
-pub async fn a_bot_renamed_twice_still_reads_its_own_thought_as_its_own<M: Memory>(store: &M) {
+pub async fn a_bot_renamed_twice_still_reads_its_own_thought_as_its_own(store: &LogMemory) {
     let first = EntityId("bot:contract-identity-first".into());
     let second = EntityId("bot:contract-identity-second".into());
     let third = EntityId("bot:contract-identity-third".into());
@@ -115,9 +116,7 @@ pub async fn a_bot_renamed_twice_still_reads_its_own_thought_as_its_own<M: Memor
 /// then the bot's manager's to set and not an outsider's. Paired with the manager's
 /// own write, which lands, and with the same write on a thread nobody filled, which
 /// any bot may make.
-pub async fn a_run_with_no_session_row_that_filled_a_thread_is_a_writer_of_it<M: Memory>(
-    store: &M,
-) {
+pub async fn a_run_with_no_session_row_that_filled_a_thread_is_a_writer_of_it(store: &LogMemory) {
     let thread = EntityId("thread:contract-identity-filled".into());
     let empty = EntityId("thread:contract-identity-empty".into());
     let filler = EntityId("bot:contract-identity-filler".into());
@@ -195,8 +194,8 @@ pub async fn a_run_with_no_session_row_that_filled_a_thread_is_a_writer_of_it<M:
 /// and the history of the claim has to follow it to the survivor the way every
 /// other pointer does. Paired with a claim another bot wrote, which keeps its
 /// own writer, so a store that named the survivor on every write would not pass.
-pub async fn a_bot_folded_into_another_reads_as_the_survivor_in_a_claims_history<M: Memory>(
-    store: &M,
+pub async fn a_bot_folded_into_another_reads_as_the_survivor_in_a_claims_history(
+    store: &LogMemory,
 ) {
     let folded = EntityId("bot:contract-identity-folded".into());
     let survivor = EntityId("bot:contract-identity-survivor".into());
@@ -259,8 +258,8 @@ pub async fn a_bot_folded_into_another_reads_as_the_survivor_in_a_claims_history
 /// that had it merged in earlier; both are ordinary claims there, and the cap does
 /// not apply. Paired with a thought the survivor itself wrote, which the same
 /// cap still refuses, so a store that exempted every thought would not pass.
-pub async fn a_nested_merge_keeps_a_foreign_thoughts_author_when_the_cap_is_judged<M: Memory>(
-    store: &M,
+pub async fn a_nested_merge_keeps_a_foreign_thoughts_author_when_the_cap_is_judged(
+    store: &LogMemory,
 ) {
     let author = EntityId("bot:contract-nested-author".into());
     let middle = EntityId("bot:contract-nested-middle".into());

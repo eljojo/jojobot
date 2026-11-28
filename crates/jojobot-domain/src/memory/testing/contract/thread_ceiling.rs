@@ -13,10 +13,11 @@
 
 use super::support::{capture, ensure, state, state_patch};
 use super::*;
+use crate::memory::testing::LogMemory;
 use crate::memory::{Edge, EdgeShape, THOUGHT_AGES_AFTER_RUNS, THOUGHT_CAPACITY};
 
 /// **The ceiling of a thread is set above the bots that write into it.**
-pub async fn a_threads_ceiling_is_set_only_above_the_bots_that_write_into_it<M: Memory>(store: &M) {
+pub async fn a_threads_ceiling_is_set_only_above_the_bots_that_write_into_it(store: &LogMemory) {
     the_key_is_set_only_above_the_bots_that_write_into_the_thread(
         store,
         THOUGHT_CAPACITY,
@@ -36,7 +37,7 @@ pub async fn a_threads_ceiling_is_set_only_above_the_bots_that_write_into_it<M: 
 /// **How long a thought may go untouched on a thread is set the same way**, for
 /// the same reason: the bots that write into the thread are the ones the ageing
 /// threshold is for, and a threshold they could move is none.
-pub async fn a_threads_ageing_is_set_only_above_the_bots_that_write_into_it<M: Memory>(store: &M) {
+pub async fn a_threads_ageing_is_set_only_above_the_bots_that_write_into_it(store: &LogMemory) {
     the_key_is_set_only_above_the_bots_that_write_into_the_thread(
         store,
         THOUGHT_AGES_AFTER_RUNS,
@@ -56,8 +57,8 @@ pub async fn a_threads_ageing_is_set_only_above_the_bots_that_write_into_it<M: M
 /// The one case both keys are held to, on the handles each names: the thread, a
 /// thread nobody writes into, the writer, its manager, the head above that, a
 /// bot on another chart and the head of that chart.
-async fn the_key_is_set_only_above_the_bots_that_write_into_the_thread<M: Memory>(
-    store: &M,
+async fn the_key_is_set_only_above_the_bots_that_write_into_the_thread(
+    store: &LogMemory,
     ceiling_key: &str,
     handles: [&str; 7],
 ) {
@@ -286,7 +287,7 @@ async fn the_key_is_set_only_above_the_bots_that_write_into_the_thread<M: Memory
 /// same edge, and a bot whose edge points at another thread, are not, and a thread
 /// nobody wrote into has none. Beside each other, or a store that named every bot
 /// would pass.
-pub async fn thought_writers_are_the_bots_whose_claims_point_at_the_thread<M: Memory>(store: &M) {
+pub async fn thought_writers_are_the_bots_whose_claims_point_at_the_thread(store: &LogMemory) {
     let thread = EntityId("thread:contract-writers-line".into());
     let other = EntityId("thread:contract-writers-other".into());
     let quiet = EntityId("thread:contract-writers-quiet".into());

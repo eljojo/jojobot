@@ -8,12 +8,13 @@
 use super::support::{capture, ensure, state};
 use super::*;
 use crate::memory::capacity::RECORD_CAPACITY;
+use crate::memory::testing::LogMemory;
 
 /// **The record a folded bot filed makes its survivor a writer of the thread.**
 /// Only a bot above a writer sets the thread's capacity, so a bot that is not
 /// above the survivor is refused and the survivor's manager is not. The refusal
 /// of the outsider is paired with the landing of the manager's write.
-pub async fn a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer<M: Memory>(store: &M) {
+pub async fn a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer(store: &LogMemory) {
     let thread = EntityId("thread:contract-folded-filled".into());
     let filler = EntityId("bot:contract-folded-filler".into());
     let heir = EntityId("bot:contract-folded-heir".into());
