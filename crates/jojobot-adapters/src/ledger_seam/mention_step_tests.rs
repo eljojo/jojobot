@@ -459,6 +459,10 @@ async fn a_forged_mark_is_refused_in_every_text_a_claim_carries() {
         .await
         .expect("the State reads");
     assert!(
+        listed.iter().any(|entity| entity.id == homer),
+        "the same listing holds the thing that was there before: {listed:?}"
+    );
+    assert!(
         listed.iter().all(|entity| entity.id != created),
         "the refused first claim created nothing: {listed:?}"
     );
