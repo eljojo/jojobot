@@ -315,3 +315,146 @@ async fn retained_fold_history_keeps_the_winner_and_each_sides_order() {
         );
     }
 }
+
+/// Judge PORT 243:159: imported own fields still reach the thing. A relation uses the
+/// newest held list, rather than every target any historical claim named.
+#[tokio::test]
+async fn a_relation_walk_reads_older_own_fields_by_what_the_thing_holds_over_the_log() {
+    use jojobot_domain::log::claims::import::{FactRow, FactWriteRow, FieldWriteRow, Rows};
+    use jojobot_domain::memory::graph;
+    use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
+
+    let world = a_world().await;
+    let holder = EntityId("thing:contract-walk-oak".into());
+    let dropped = EntityId("thing:contract-walk-elm".into());
+    let retained = EntityId("thing:contract-walk-fir".into());
+    let home = add_thing(&world, &holder, "Holder").await;
+    let elm = add_thing(&world, &dropped, "Dropped").await;
+    let fir = add_thing(&world, &retained, "Retained").await;
+    world
+        .writes
+        .declare_type(
+            DeclaredType::new(
+                "contract-walk-needs",
+                vec![Field::listing("needs", ValueType::Reference)],
+            ),
+            None,
+        )
+        .await
+        .expect("the relation is declared");
+
+    let mut rows = Rows::default();
+    for (ordinal, targets) in [(1, vec![elm, fir.clone()]), (2, vec![fir])] {
+        let label = format!("f{ordinal}");
+        let at = jiff::Timestamp::from_second(1_780_000_000 + ordinal as i64).expect("moment");
+        let claim = ClaimBody {
+            label: label.clone(),
+            home: home.clone(),
+            content: format!("legacy needs, write {ordinal}"),
+            details: None,
+            provenance: Provenance::Inference,
+            standing: Standing::Open,
+            status: FactStatus::Active,
+            recorded_at: day(),
+            happened_at: None,
+            happened_through: None,
+            stale_after: None,
+            edge: None,
+            derived_from: None,
+            refs: Vec::new(),
+            stands_for: Vec::new(),
+            receipt: None,
+            app: None,
+            inserted_at: Some(at),
+        };
+        rows.facts.push(FactRow {
+            home: home.clone(),
+            local: label.clone(),
+            head: claim.clone(),
+            writes: vec![FactWriteRow {
+                ordinal: 1,
+                claim,
+                run: None,
+                bot: None,
+                run_bot: None,
+                written_at: Some(at),
+            }],
+            event_kind: None,
+        });
+        rows.field_writes.push(FieldWriteRow {
+            entity: home.clone(),
+            key: KeyId("needs".into()),
+            ordinal,
+            class: WriteClass::Own,
+            write: FieldValue::Set(
+                targets
+                    .iter()
+                    .map(|target| jojobot_domain::memory::marked_stored_handle(&target.0))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+            fact_home: home.clone(),
+            fact_local: label,
+            fact_write_ordinal: Some(1),
+            written_at: Some(at),
+            targets,
+        });
+    }
+    let imported =
+        jojobot_domain::log::claims::import::import(&rows).expect("historical rows import");
+    world.submit_events(imported).await;
+
+    let reached = |subject: EntityId, direction| {
+        let reads = &world.reads;
+        async move {
+            let answer = graph::walk(
+                reads,
+                &[],
+                &graph::GraphQuery {
+                    select: graph::Selection {
+                        subject: Some(subject),
+                        ..Default::default()
+                    },
+                    include: graph::Include {
+                        facts: false,
+                        prose: false,
+                        stood_for: false,
+                        counted: false,
+                        status: None,
+                    },
+                    follow: Some(graph::Follow {
+                        along: graph::Along::Relation("needs".into()),
+                        direction: Some(direction),
+                        ..graph::Follow::hop()
+                    }),
+                    history: None,
+                    masked: Default::default(),
+                },
+            )
+            .await
+            .expect("the imported relation walks");
+            let mut ids: Vec<_> = answer.objects[0]
+                .connected
+                .iter()
+                .map(|object| object.entity.id.clone())
+                .collect();
+            ids.sort();
+            ids
+        }
+    };
+    assert_eq!(
+        reached(holder.clone(), graph::Direction::Out).await,
+        vec![EntityId("thing:contract-walk-fir".into())],
+        "outgoing: only the newest imported own-field target is held"
+    );
+    assert_eq!(
+        reached(retained, graph::Direction::In).await,
+        vec![EntityId("thing:contract-walk-oak".into())],
+        "incoming: the retained target reaches its holder"
+    );
+    assert_eq!(
+        reached(dropped, graph::Direction::In).await,
+        Vec::<EntityId>::new(),
+        "incoming: the target dropped by the newer imported own field reaches nobody"
+    );
+}
