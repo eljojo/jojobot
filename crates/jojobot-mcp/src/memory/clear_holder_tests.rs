@@ -191,10 +191,19 @@ async fn a_spec_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_l
         }));
     let refused = unreadable
         .update_fact(Parameters(cleared(&older, "desired")))
-        .await;
-    assert!(refused.is_err(), "a holder nobody can read is refused");
-    assert!(
-        faults.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        .await
+        .expect_err("the backing outage must refuse the write");
+    assert_eq!(
+        refused
+            .data
+            .as_ref()
+            .and_then(|data| data.get("refusal_code")),
+        Some(&serde_json::json!("Store")),
+        "the backing fault is a storage refusal: {refused:?}"
+    );
+    assert_eq!(
+        faults.load(std::sync::atomic::Ordering::SeqCst),
+        1,
         "the clear reached the backing fault"
     );
     assert_eq!(fields(&memory).await, before, "no write, no new number");
