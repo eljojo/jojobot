@@ -4,6 +4,165 @@ use crate::actor::Actor;
 use crate::log::Event;
 use crate::memory::{EntityId, FactAddress, FactId, FactStatus, Provenance};
 
+pub(super) fn version_snapshot(
+    kind: &str,
+    name: &str,
+    parent: Option<&str>,
+    merged_into: Option<&str>,
+) -> crate::memory::EntitySnapshot {
+    crate::memory::EntitySnapshot {
+        kind: kind.into(),
+        name: name.into(),
+        source: "fixture".into(),
+        crm: None,
+        parent: parent.map(|id| EntityId(id.into())),
+        boot: "on-demand".into(),
+        archived_reason: None,
+        archived_at: None,
+        merged_into: merged_into.map(|id| EntityId(id.into())),
+        aliases: Vec::new(),
+        prose: String::new(),
+    }
+}
+
+/// A later claim must not remove the folded object's merge version from the six own-row writes.
+/// Sabotage: omit the folded object's merge version.
+#[tokio::test]
+async fn a_live_merge_keeps_six_literal_versions_after_a_later_claim() {
+    use crate::memory::{EntityPatch, NewEntity, NewFact};
+    let (writes, reads, _) = crate::memory::testing::state_log::state_log();
+    for (id, name) in [
+        ("bot:beta", "Beta"),
+        ("person:homer", "Homer"),
+        ("person:bart", "Bart"),
+    ] {
+        writes
+            .add_entity(NewEntity::new(EntityId(id.into()), name, "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    writes
+        .add_entity(NewEntity {
+            parent: Some(EntityId("person:bart".into())),
+            ..NewEntity::new(EntityId("work:gamma".into()), "Gamma", "fixture")
+        })
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    for (id, name) in [
+        ("person:homer", "Homer alpha"),
+        ("person:bart", "Bart epsilon"),
+        ("person:homer", "Homer zeta"),
+    ] {
+        writes
+            .update_entity(
+                &EntityId(id.into()),
+                EntityPatch {
+                    name: Some(name.into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    let homer = EntityId("person:homer".into());
+    let bart = EntityId("person:bart".into());
+    writes
+        .capture(NewFact::about(
+            bart.clone(),
+            "before the merge",
+            jiff::civil::date(2026, 4, 1),
+        ))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let merged = writes
+        .merge(
+            &bart,
+            &homer,
+            Some("filed twice"),
+            jiff::civil::date(2026, 4, 2),
+            &EntityId("bot:beta".into()),
+            Some("merge-witness"),
+        )
+        .await
+        .unwrap();
+    let merge_stamp = merged
+        .record
+        .inserted_at
+        .expect("the merge account is stamped");
+    writes
+        .capture(NewFact::about(
+            homer.clone(),
+            "after the merge",
+            jiff::civil::date(2026, 4, 3),
+        ))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let versions = reads.entity_history(&homer).await.unwrap();
+    let actual: Vec<_> = versions
+        .iter()
+        .map(|version| {
+            (
+                version.ordinal,
+                version.thing.as_str(),
+                version.session.as_deref(),
+                version.snapshot.clone().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        vec![
+            (
+                1,
+                "person:homer",
+                None,
+                version_snapshot("person", "Homer", None, None)
+            ),
+            (
+                2,
+                "person:bart",
+                None,
+                version_snapshot("person", "Bart", None, None)
+            ),
+            (
+                3,
+                "person:homer",
+                None,
+                version_snapshot("person", "Homer alpha", None, None)
+            ),
+            (
+                4,
+                "person:bart",
+                None,
+                version_snapshot("person", "Bart epsilon", None, None)
+            ),
+            (
+                5,
+                "person:homer",
+                None,
+                version_snapshot("person", "Homer zeta", None, None)
+            ),
+            (
+                6,
+                "person:bart",
+                Some("merge-witness"),
+                version_snapshot("person", "Bart epsilon", None, Some("person:homer"))
+            ),
+        ]
+    );
+    assert_eq!(versions[5].written_at, Some(merge_stamp));
+}
+
 fn things() -> Vec<ClaimEvent> {
     ["work:alpha", "work:beta"]
         .into_iter()
