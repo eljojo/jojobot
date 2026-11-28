@@ -29,6 +29,8 @@ mod poll_gate_tests;
 pub mod post_message;
 pub mod private;
 pub mod quote;
+#[cfg(test)]
+mod quote_tests;
 pub mod read_mailbox;
 pub mod read_message;
 #[cfg(test)]

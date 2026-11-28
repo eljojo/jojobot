@@ -44,8 +44,15 @@ impl Jojobot {
     /// first address that cannot be quoted. A body with no address comes back as
     /// it was.
     pub(crate) async fn quotes_expanded(&self, body: &str) -> Result<String, MailboxError> {
-        // A State that cannot answer its kinds reads none, and no address is quoted.
-        let kinds = self.reads.kind_set().await.unwrap_or_default();
+        // **A State that cannot answer its kinds cannot say which words are citations**, so
+        // the post is refused for a retry: an empty answer would send the citation out
+        // unchecked and unexpanded and report that it landed.
+        let kinds = self.reads.kind_set().await.map_err(|err| {
+            MailboxError::Store(format!(
+                "the kinds could not be read, so the citations of this post could not be \
+                 checked: {err}"
+            ))
+        })?;
         let quoted = quoted_addresses(&kinds, body);
         if quoted.is_empty() {
             return Ok(body.to_string());

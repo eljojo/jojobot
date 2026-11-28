@@ -683,6 +683,7 @@ impl Reads {
     /// **The kinds declared, as the set a handle is judged against** (see
     /// [`State::kind_set`]).
     pub async fn kind_set(&self) -> Result<memory::kinds::KindSet, MemoryError> {
+        self.named("kind_set")?;
         self.at(|state| state.kind_set())
     }
 
