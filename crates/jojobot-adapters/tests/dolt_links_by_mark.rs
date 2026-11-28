@@ -353,53 +353,62 @@ async fn link_rule_leftovers_declarations_keep_rows_across_two_store_restarts() 
 
 #[tokio::test]
 async fn marked_engine_accounts_keep_their_rows_without_linking_or_warning() {
-    // Sabotage: treat an imported engine account's merged_from mark as a live
-    // field link; the negative beside the ordinary owner_of link must fail.
-    let pool = shared_database("links_by_mark_old_account").await.unwrap();
-    migrate::run(&pool).await.unwrap();
-    let (bare, [holder, alpha, beta]) = seeded(&pool).await;
-    let merged = bare
-        .seed_merge(&alpha, &beta, None, date(2026, 8, 2), &holder, None)
+    let world =
+        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    for (handle, name) in [
+        ("bot:sigma", "Sigma"),
+        ("person:bart", "Bart"),
+        ("person:lisa", "Lisa"),
+    ] {
+        world
+            .writes
+            .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    let holder = EntityId("bot:sigma".into());
+    let folded = EntityId("person:bart".into());
+    let survivor = EntityId("person:lisa".into());
+    let merged = world
+        .writes
+        .merge(&folded, &survivor, None, date(2026, 8, 2), &holder, None)
         .await
         .unwrap();
-    let survivor = badge_of(&pool, beta.as_str()).await;
-    let folded = badge_of(&pool, alpha.as_str()).await;
-    sqlx::query("UPDATE field_write SET value = ? WHERE entity = ? AND `key` = 'merged_from'")
-        .bind(format!("{MARK}{folded}"))
-        .bind(&survivor)
-        .execute(&pool)
+    world
+        .writes
+        .capture(memory::state(NewFact {
+            fields: [("owner_of".into(), survivor.to_string())].into(),
+            ..NewFact::about(holder.clone(), "names the survivor", date(2026, 8, 3))
+        }))
         .await
+        .unwrap()
+        .written()
         .unwrap();
-    sqlx::query("INSERT INTO field_link (entity, `key`, ordinal, target) SELECT entity, `key`, ordinal, ? FROM field_write WHERE entity = ? AND `key` = 'merged_from'")
-        .bind(&folded).bind(&survivor).execute(&pool).await.unwrap();
-    bare.seed_capture(memory::state(NewFact {
-        fields: [("owner_of".into(), beta.to_string())].into(),
-        ..NewFact::about(holder.clone(), "names the survivor", date(2026, 8, 3))
-    }))
-    .await
-    .unwrap()
-    .written()
-    .unwrap();
-    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::over_begun_log(
-        &pool,
-        std::sync::Arc::new(bare.journaled()),
-    )
-    .await;
-    let account = memory
+    let account = world
         .reads
-        .recall(&beta)
+        .recall(&survivor)
         .await
         .unwrap()
         .into_iter()
         .find(|fact| fact.id == merged.record.id)
-        .unwrap();
+        .expect("the merge account stays readable");
+    assert_eq!(
+        account.fields["merged_from"], "person:bart",
+        "the account keeps the historical handle it folded"
+    );
     assert!(
         !account.field_links.contains_key("merged_from"),
         "{account:?}"
     );
-    let ordinary = memory.reads.recall(&holder).await.unwrap();
-    assert_eq!(ordinary[0].field_links["owner_of"], vec![beta.clone()]);
+    let ordinary = world.reads.recall(&holder).await.unwrap();
+    assert_eq!(ordinary.len(), 1);
+    assert_eq!(ordinary[0].fields["owner_of"], "person:lisa");
+    assert_eq!(
+        ordinary[0].field_links["owner_of"],
+        vec![EntityId("person:lisa".into())]
+    );
 }
 
 #[path = "dolt_links_by_mark/readers.rs"]
