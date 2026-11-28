@@ -11,6 +11,9 @@
 //!   faithful) and against the real Dolt adapter (proving it conforms), so
 //!   the two can't drift.
 
+// The contract files take these through `use super::*`; a build that leaves the contract out
+// of its target leaves them unused.
+#[allow(unused_imports)]
 use super::{
     Archived, ClaimWrite, Edge, Entity, EntityId, EntityKind, EntityPatch, Fact, FactAddress,
     FactId, FactPatch, FactStatus, FieldWrite, FormerHandle, Guarded, MAX_KEY_CHARS, MERGED_FROM,
@@ -35,15 +38,11 @@ pub fn reads_of<M: Memory + ?Sized>(store: &M) -> crate::log::claims::Reads {
 }
 
 mod clock_handle;
-mod fake;
 mod merge_pause;
 mod port;
 pub use clock_handle::ClockHandle;
-pub use fake::InMemoryMemory;
 pub use merge_pause::MergePause;
 pub use port::{LogMemory, LogWorld};
-#[cfg(test)]
-mod fake_bare_names;
 #[cfg(test)]
 mod mention_state_reader_tests;
 #[cfg(test)]
