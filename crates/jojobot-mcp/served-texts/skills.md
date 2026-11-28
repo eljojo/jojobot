@@ -521,7 +521,10 @@ the handles of the work that must come first, separated by commas. Write it on
 the work that waits, never on the work it waits for: a read of a piece of work
 carries `needed_by`, the handles of the work whose `depends_on` names it, so
 what a piece unblocks is read from the piece itself. `needed_by` is computed
-and a write of it is refused. A work item
+and a write of it is refused. Setting `status` to `done` on work whose
+`depends_on` names work that is not finished is refused, and the refusal names
+each unmet need. Finish them first, or send the same write again with the
+`override_token` the refusal carries and an `override_reason`. A work item
 or a project at `done` is not owed, and its dates stay on it, so do not clear a
 date to quiet finished work.
 

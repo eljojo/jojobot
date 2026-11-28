@@ -607,7 +607,10 @@ the handles of the work that must come first, separated by commas. Write it on
 the work that waits, never on the work it waits for: a read of a piece of work
 carries `needed_by`, the handles of the work whose `depends_on` names it, so
 what a piece unblocks is read from the piece itself. `needed_by` is computed
-and a write of it is refused. A work item
+and a write of it is refused. Setting `status` to `done` on work whose
+`depends_on` names work that is not finished is refused, and the refusal names
+each unmet need. Finish them first, or send the same write again with the
+`override_token` the refusal carries and an `override_reason`. A work item
 or a project at `done` is not owed, and its dates stay on it, so do not clear a
 date to quiet finished work.
 
@@ -1583,6 +1586,22 @@ mod tests {
     fn the_standing_recipe_names_the_reverse_read_of_a_need() {
         let section = projects_section("Where a piece of work stands");
         for word in ["needed_by", "depends_on"] {
+            assert!(
+                section.contains(&format!("`{word}`")),
+                "the standing recipe does not name `{word}`: {section}"
+            );
+        }
+    }
+
+    /// **The standing recipe says a finish over a need that is not finished is refused,
+    /// and how the refusal is overridden.** A session that sets `done` on work whose
+    /// `depends_on` names unfinished work meets the refusal; the recipe names the two
+    /// words that send the same write again, so the refusal is not the first time it
+    /// hears of them.
+    #[test]
+    fn the_standing_recipe_teaches_the_done_refusal_and_its_override() {
+        let section = projects_section("Where a piece of work stands");
+        for word in ["override_token", "override_reason"] {
             assert!(
                 section.contains(&format!("`{word}`")),
                 "the standing recipe does not name `{word}`: {section}"

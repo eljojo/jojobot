@@ -84,6 +84,12 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
         ),
     ),
     (
+        "the-projects-skill-teaches-the-refusal-of-a-finish-over-an-unmet-need",
+        include_str!(
+            "../release-notes/deploy-9.3.5/the-projects-skill-teaches-the-refusal-of-a-finish-over-an-unmet-need.md"
+        ),
+    ),
+    (
         "a-need-is-written-on-the-work-that-waits-and-read-from-both-ends",
         include_str!(
             "../release-notes/deploy-9.3.5/a-need-is-written-on-the-work-that-waits-and-read-from-both-ends.md"
