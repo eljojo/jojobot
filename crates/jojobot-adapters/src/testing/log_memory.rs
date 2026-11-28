@@ -27,6 +27,173 @@ impl LogWorld for LogHarness {
 }
 
 #[cfg(test)]
+mod restored_fit_tests {
+    use super::*;
+    use jojobot_domain::memory::owned::Provisions;
+    use jojobot_domain::memory::{FactPatch, MemoryError, NewEntity, NewFact};
+
+    #[tokio::test]
+    async fn a_required_extension_of_the_shipped_trip_is_refused() {
+        use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
+
+        let shipped = jojobot_domain::memory::kinds::shipped_declarations();
+        let world = LogHarness::boot(&Provisions::default(), &shipped).await;
+        let before = world.reads.declared_types().await.unwrap();
+        let mut fields = jojobot_domain::memory::kinds::keys_of("trip");
+        fields.push(Field::required("cost", ValueType::Number));
+        let result = world
+            .writes
+            .declare_type(DeclaredType::new("trip", fields), None)
+            .await;
+        let Err(MemoryError::ShippedType { name, .. }) = result else {
+            panic!("the caller cannot extend the shipped declaration: {result:?}");
+        };
+        assert_eq!(name, "trip");
+        assert_eq!(world.reads.declared_types().await.unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn a_write_cannot_break_a_fit_that_already_exists() {
+        let shipped = jojobot_domain::memory::kinds::shipped_declarations();
+        let world = LogHarness::boot(&Provisions::default(), &shipped).await;
+        let whole = EntityId("trip:springfield-1999".into());
+        let partial = EntityId("trip:shelbyville-2001".into());
+        for id in [&whole, &partial] {
+            world
+                .writes
+                .add_entity(NewEntity::new(id.clone(), id.as_str(), "contract-fixture"))
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+        }
+        for (handle, name) in [
+            ("place:springfield", "Springfield"),
+            ("place:shelbyville", "Shelbyville"),
+        ] {
+            world
+                .writes
+                .add_entity(NewEntity::new(
+                    EntityId(handle.into()),
+                    name,
+                    "contract-fixture",
+                ))
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+        }
+        let fact = |home: &EntityId, key: &str, value: &str| {
+            let mut fact = NewFact::about(
+                home.clone(),
+                "the planned journey",
+                jiff::civil::date(2026, 4, 18),
+            );
+            fact.fields.insert(key.into(), value.into());
+            fact.sets.insert(key.into());
+            fact
+        };
+        let mut leaving = fact(&whole, "leaves_on", "2026-04-18");
+        for (key, value) in [
+            ("departs_from", "place:springfield"),
+            ("arrives_at", "place:shelbyville"),
+        ] {
+            leaving.fields.insert(key.into(), value.into());
+            leaving.sets.insert(key.into());
+        }
+        let departure = world
+            .writes
+            .capture(leaving)
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        world
+            .writes
+            .capture(fact(&whole, "returns_on", "2026-04-20"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let clear = || FactPatch {
+            clear_fields: vec!["leaves_on".into()],
+            ..Default::default()
+        };
+        let caller = EntityId("bot:gamma".into());
+        let refused = world
+            .writes
+            .update_fact(&departure.address(), clear(), &caller)
+            .await;
+        let Err(MemoryError::BreaksFit { name, keys }) = refused else {
+            panic!("a fitting trip must keep its departure: {refused:?}");
+        };
+        assert_eq!(name, "trip");
+        assert_eq!(keys, vec!["leaves_on".to_string()]);
+        assert_eq!(
+            world.reads.fields(&whole).await.unwrap()["leaves_on"],
+            "2026-04-18"
+        );
+
+        let half = world
+            .writes
+            .capture(fact(&partial, "leaves_on", "2026-04-18"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        world
+            .writes
+            .update_fact(&half.address(), clear(), &caller)
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        assert!(
+            !world
+                .reads
+                .fields(&partial)
+                .await
+                .unwrap()
+                .contains_key("leaves_on")
+        );
+        world
+            .writes
+            .update_fact(
+                &departure.address(),
+                FactPatch {
+                    fields: [("note".into(), "pack lightly".into())].into(),
+                    sets: ["note".into()].into(),
+                    ..Default::default()
+                },
+                &caller,
+            )
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let fields = world.reads.fields(&whole).await.unwrap();
+        assert_eq!(fields["note"], "pack lightly");
+        assert_eq!(fields["leaves_on"], "2026-04-18");
+        assert_eq!(fields["returns_on"], "2026-04-20");
+
+        world
+            .writes
+            .retract(
+                &departure.address(),
+                None,
+                jiff::civil::date(2026, 4, 19),
+                &caller,
+                None,
+            )
+            .await
+            .expect("a retraction may drop a required key");
+        let fields = world.reads.fields(&whole).await.unwrap();
+        assert!(!fields.contains_key("leaves_on"));
+        assert_eq!(fields["returns_on"], "2026-04-20");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use jojobot_domain::memory::owned::Provisions;
 
