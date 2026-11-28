@@ -16,6 +16,7 @@
 
 use super::support::{add, capture, computed, computed_patch, ensure};
 use super::*;
+use crate::memory::testing::LogMemory;
 
 /// A role object for one case, and the bot it is the child of. Each case has
 /// its own pair, so no case reads another's lease.
@@ -28,7 +29,7 @@ struct Seat {
     bot: EntityId,
 }
 
-async fn a_seat<M: Memory>(store: &M, bot: &str, role: &str) -> Seat {
+async fn a_seat(store: &LogMemory, bot: &str, role: &str) -> Seat {
     let bot = EntityId(bot.to_string());
     ensure(store, &bot).await;
     let role = EntityId(role.to_string());
@@ -79,8 +80,8 @@ fn old_role_fields(
 /// **A thing's folded fields, read the served way** — duplicated from
 /// `base::thing_fields` rather than reused: that function is private to a
 /// file this module does not edit, per the batch this shipped in.
-pub(super) async fn folded_fields_of<M: Memory>(
-    store: &M,
+pub(super) async fn folded_fields_of(
+    store: &LogMemory,
     id: &EntityId,
 ) -> std::collections::BTreeMap<String, String> {
     graph::walk(
@@ -118,7 +119,7 @@ pub(super) async fn folded_fields_of<M: Memory>(
 /// `update_fact` instead, because a claim record already exists by then;
 /// this is the one path those tests never touch, on the fake or the real
 /// store.
-pub async fn a_second_capture_racing_the_first_is_refused<M: Memory>(store: &M) {
+pub async fn a_second_capture_racing_the_first_is_refused(store: &LogMemory) {
     let seat = a_seat(
         store,
         "bot:contract-role-capture-race",
@@ -169,7 +170,7 @@ pub async fn a_second_capture_racing_the_first_is_refused<M: Memory>(store: &M) 
 /// claimant takes once a claim record already exists. Ported so the real
 /// store answers for it directly, not only through the MCP-level boot-door
 /// tests that already covered it for the fake.
-pub async fn a_rival_update_fact_claim_is_refused_while_the_lease_is_fresh<M: Memory>(store: &M) {
+pub async fn a_rival_update_fact_claim_is_refused_while_the_lease_is_fresh(store: &LogMemory) {
     let seat = a_seat(
         store,
         "bot:contract-role-update-race",
@@ -223,7 +224,7 @@ pub async fn a_rival_update_fact_claim_is_refused_while_the_lease_is_fresh<M: Me
 /// (`MemoryError::Conflict`, SQLSTATE `40001`) can catch the collision
 /// instead — a real, documented, non-error outcome that means "retry the
 /// same call", not a defect in the atomic check.
-pub async fn two_concurrent_captures_race_and_exactly_one_wins<M: Memory>(store: &M) {
+pub async fn two_concurrent_captures_race_and_exactly_one_wins(store: &LogMemory) {
     let seat = a_seat(
         store,
         "bot:contract-role-concurrent-race",
@@ -281,9 +282,7 @@ pub async fn two_concurrent_captures_race_and_exactly_one_wins<M: Memory>(store:
 /// timestamp — so a former holder's own write, arriving after a rival has
 /// legitimately taken over, is refused by [`crate::session::claim_role`]
 /// exactly as a stranger's would be, never a blind overwrite.
-pub async fn a_stale_holders_own_write_is_refused_once_a_rival_has_taken_over<M: Memory>(
-    store: &M,
-) {
+pub async fn a_stale_holders_own_write_is_refused_once_a_rival_has_taken_over(store: &LogMemory) {
     let seat = a_seat(
         store,
         "bot:contract-role-takeover-race",
@@ -363,7 +362,7 @@ pub async fn a_stale_holders_own_write_is_refused_once_a_rival_has_taken_over<M:
 /// **Both halves**, or a store that refused every renewal would pass: the same
 /// renewal lands while its sid holds the role, and a fresh claimant takes the
 /// role the instant after the release.
-pub async fn a_renewal_after_a_release_is_refused_and_the_role_stays_free<M: Memory>(store: &M) {
+pub async fn a_renewal_after_a_release_is_refused_and_the_role_stays_free(store: &LogMemory) {
     let seat = a_seat(
         store,
         "bot:contract-role-renew-after-release",
@@ -474,7 +473,7 @@ pub async fn a_renewal_after_a_release_is_refused_and_the_role_stays_free<M: Mem
 /// clears the holder and keeps the moment, so the old keys, which still name the
 /// holder the release ended, must not answer for a role object that carries a
 /// moment. The positive is the rival that takes the released role at once.
-pub async fn a_released_role_object_is_not_read_past_to_the_old_keys<M: Memory>(store: &M) {
+pub async fn a_released_role_object_is_not_read_past_to_the_old_keys(store: &LogMemory) {
     let seat = a_seat(
         store,
         "bot:contract-role-released-over-old",
@@ -547,7 +546,7 @@ pub async fn a_released_role_object_is_not_read_past_to_the_old_keys<M: Memory>(
 /// **Anything else written to a role object is not a lease question.** The agent
 /// key and a watcher's marks land while another session's lease is fresh, and
 /// they move neither the holder nor the moment.
-pub async fn a_role_objects_other_keys_land_without_moving_the_lease<M: Memory>(store: &M) {
+pub async fn a_role_objects_other_keys_land_without_moving_the_lease(store: &LogMemory) {
     let seat = a_seat(
         store,
         "bot:contract-role-other-keys",
@@ -603,7 +602,7 @@ pub async fn a_role_objects_other_keys_land_without_moving_the_lease<M: Memory>(
 /// the renewed moment is what a rival is refused against, so a claim made after
 /// the ORIGINAL moment would have lapsed is still refused, and one made after
 /// the renewed moment lapses is granted.
-pub async fn many_renewals_leave_the_lease_moment_at_one_write<M: Memory>(store: &M) {
+pub async fn many_renewals_leave_the_lease_moment_at_one_write(store: &LogMemory) {
     let seat = a_seat(
         store,
         "bot:contract-role-many-renewals",
@@ -719,7 +718,7 @@ pub async fn many_renewals_leave_the_lease_moment_at_one_write<M: Memory>(store:
 /// write keeps the moment the claim carried, and the lease a reader sees is the
 /// renewal's, kept off the history in the heartbeat home. A takeover after the
 /// renewed lease lapses appends a second write; the first stays as the claim made it.
-pub async fn a_renewal_leaves_the_claims_own_write_as_it_was<M: Memory>(store: &M) {
+pub async fn a_renewal_leaves_the_claims_own_write_as_it_was(store: &LogMemory) {
     let seat = a_seat(
         store,
         "bot:contract-role-claim-write",
@@ -815,7 +814,7 @@ pub async fn a_renewal_leaves_the_claims_own_write_as_it_was<M: Memory>(store: &
 /// older than the renewal that wrote it, and a reader asking how long a thing has
 /// gone untouched would count from the claim. The holder is not rewritten by a
 /// renewal and keeps the age it had.
-pub async fn a_renewals_moment_ages_as_the_renewal<M: Memory>(store: &M) {
+pub async fn a_renewals_moment_ages_as_the_renewal(store: &LogMemory) {
     let seat = a_seat(store, "bot:contract-role-restamp", "role:contract-restamp").await;
     let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
@@ -881,7 +880,7 @@ pub async fn a_renewals_moment_ages_as_the_renewal<M: Memory>(store: &M) {
 /// writes, and a claim, a release and a second claim leave the moment with three.
 /// Without this, a store that kept every key of a role object in the home would pass the
 /// case above.
-pub async fn only_a_renewals_moment_stays_off_the_claims_writes<M: Memory>(store: &M) {
+pub async fn only_a_renewals_moment_stays_off_the_claims_writes(store: &LogMemory) {
     let seat = a_seat(
         store,
         "bot:contract-role-only-renewals",
@@ -978,7 +977,7 @@ pub async fn only_a_renewals_moment_stays_off_the_claims_writes<M: Memory>(store
 /// **Paired with the plain renewal**, or a store that took every renewal the
 /// ordinary way would pass: after the two edits the lease moment holds the
 /// edits' writes, and the plain renewal that follows still adds none.
-pub async fn a_renewal_that_carries_more_than_the_lease_is_applied_whole<M: Memory>(store: &M) {
+pub async fn a_renewal_that_carries_more_than_the_lease_is_applied_whole(store: &LogMemory) {
     let seat = a_seat(
         store,
         "bot:contract-role-renew-whole",
@@ -1108,7 +1107,7 @@ pub async fn a_renewal_that_carries_more_than_the_lease_is_applied_whole<M: Memo
 /// reader of the thing looks would still answer the moment correctly and report
 /// the thing as last written when the moment was stamped, a beat before the
 /// renewal finished.
-pub async fn a_renewal_is_a_write_on_the_thing<M: Memory>(store: &M) {
+pub async fn a_renewal_is_a_write_on_the_thing(store: &LogMemory) {
     let seat = a_seat(store, "bot:contract-role-signal", "role:contract-signal").await;
     let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
@@ -1170,8 +1169,8 @@ pub trait LeaseHeartbeat {
 /// that follows keeps the moment in the home and writes no claim. A second
 /// renewal replaces the first. Paired with the claim, so a store that wrote the
 /// home on every write would fail.
-pub async fn a_renewal_writes_the_lease_to_its_heartbeat_home<M: Memory, H: LeaseHeartbeat>(
-    store: &M,
+pub async fn a_renewal_writes_the_lease_to_its_heartbeat_home<H: LeaseHeartbeat>(
+    store: &LogMemory,
     home: &H,
 ) {
     let seat = a_seat(
@@ -1228,10 +1227,9 @@ pub async fn a_renewal_writes_the_lease_to_its_heartbeat_home<M: Memory, H: Leas
 /// release empties the home, so the next claimant never meets the last one's
 /// moment; and a claim by that claimant leaves it empty until they renew.
 pub async fn the_heartbeat_home_follows_a_noted_renewal_a_release_and_a_new_claim<
-    M: Memory,
     H: LeaseHeartbeat,
 >(
-    store: &M,
+    store: &LogMemory,
     home: &H,
 ) {
     let seat = a_seat(
@@ -1400,10 +1398,9 @@ async fn engine_job<T>(write: impl std::future::Future<Output = T>) -> T {
 /// empties the home, so the next claimant never meets the last one's moment; and a
 /// claim by that claimant leaves it empty until they renew.
 pub async fn the_heartbeat_home_follows_a_plain_renewal_a_release_and_a_new_claim_and_refuses_a_noted_renewal<
-    M: Memory,
     H: LeaseHeartbeat,
 >(
-    store: &M,
+    store: &LogMemory,
     home: &H,
 ) {
     let seat = a_seat(
@@ -1548,11 +1545,8 @@ pub async fn the_heartbeat_home_follows_a_plain_renewal_a_release_and_a_new_clai
 /// the store refuses after the role's own checks; the home holds the moment it
 /// held before. Without this a store that changed the home first would move it
 /// on a write that never landed.
-pub async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was<
-    M: Memory,
-    H: LeaseHeartbeat,
->(
-    store: &M,
+pub async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was<H: LeaseHeartbeat>(
+    store: &LogMemory,
     home: &H,
 ) {
     let seat = a_seat(
@@ -1654,11 +1648,8 @@ pub async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was<
 /// home as it was.** A valid renewal rides with a companion claim naming a
 /// source that is nothing; the store refuses the act as one, so the home holds
 /// the moment it held before.
-pub async fn a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was<
-    M: Memory,
-    H: LeaseHeartbeat,
->(
-    store: &M,
+pub async fn a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was<H: LeaseHeartbeat>(
+    store: &LogMemory,
     home: &H,
 ) {
     let seat = a_seat(
@@ -1768,8 +1759,8 @@ async fn under_a_spent_id<T>(bot: &EntityId, act: impl std::future::Future<Outpu
 
 /// A role held by `delta` whose lease has been renewed, so its heartbeat home holds a
 /// moment: the seat and the moment of the renewal.
-async fn a_renewed_seat<M: Memory, H: LeaseHeartbeat>(
-    store: &M,
+async fn a_renewed_seat<H: LeaseHeartbeat>(
+    store: &LogMemory,
     home: &H,
     bot: &str,
     role: &str,
@@ -1823,10 +1814,9 @@ fn a_takeover(seat: &Seat, after: jiff::Timestamp) -> NewFact {
 /// it was.** The claim is a takeover of a lapsed lease: it would empty the home, and the
 /// spend that goes with it is refused, so the act is not written.
 pub async fn a_claimed_edit_refused_at_the_spend_leaves_the_heartbeat_home_as_it_was<
-    M: Memory,
     H: LeaseHeartbeat,
 >(
-    store: &M,
+    store: &LogMemory,
     home: &H,
 ) {
     let (seat, _, renewed_at) = a_renewed_seat(
@@ -1845,19 +1835,19 @@ pub async fn a_claimed_edit_refused_at_the_spend_leaves_the_heartbeat_home_as_it
         "a note beside the edit",
         date(2026, 7, 1),
     );
-    under_a_spent_id(
+    Box::pin(under_a_spent_id(
         &seat.bot,
         store.update_entity_with_claim(&seat.role, patch("First"), note),
-    )
+    ))
     .await
     .expect("the first act lands")
     .written()
     .expect("not blocked");
     let folded = folded_fields_of(store, &seat.role).await;
-    let refused = under_a_spent_id(
+    let refused = Box::pin(under_a_spent_id(
         &seat.bot,
         store.update_entity_with_claim(&seat.role, patch("Second"), a_takeover(&seat, renewed_at)),
-    )
+    ))
     .await
     .unwrap_err();
     assert!(matches!(refused, MemoryError::Conflict), "{refused:?}");
@@ -1872,10 +1862,9 @@ pub async fn a_claimed_edit_refused_at_the_spend_leaves_the_heartbeat_home_as_it
 /// **A retraction and a claim whose request id was already spent leave the heartbeat home
 /// as it was**, as the edit does.
 pub async fn a_claimed_retraction_refused_at_the_spend_leaves_the_heartbeat_home_as_it_was<
-    M: Memory,
     H: LeaseHeartbeat,
 >(
-    store: &M,
+    store: &LogMemory,
     home: &H,
 ) {
     let (seat, _, renewed_at) = a_renewed_seat(
@@ -1890,7 +1879,7 @@ pub async fn a_claimed_retraction_refused_at_the_spend_leaves_the_heartbeat_home
         NewFact::about(seat.role.clone(), "a note to retract", date(2026, 7, 1)),
     )
     .await;
-    under_a_spent_id(
+    Box::pin(under_a_spent_id(
         &seat.bot,
         store.update_entity_with_claim(
             &seat.role,
@@ -1904,13 +1893,13 @@ pub async fn a_claimed_retraction_refused_at_the_spend_leaves_the_heartbeat_home
                 date(2026, 7, 1),
             ),
         ),
-    )
+    ))
     .await
     .expect("the first act lands")
     .written()
     .expect("not blocked");
     let folded = folded_fields_of(store, &seat.role).await;
-    let refused = under_a_spent_id(
+    let refused = Box::pin(under_a_spent_id(
         &seat.bot,
         store.retract_with_claim(
             &note.address(),
@@ -1920,7 +1909,7 @@ pub async fn a_claimed_retraction_refused_at_the_spend_leaves_the_heartbeat_home
             None,
             a_takeover(&seat, renewed_at),
         ),
-    )
+    ))
     .await
     .unwrap_err();
     assert!(matches!(refused, MemoryError::Conflict), "{refused:?}");
@@ -1933,7 +1922,7 @@ pub async fn a_claimed_retraction_refused_at_the_spend_leaves_the_heartbeat_home
 }
 
 /// A role claimed at `at` by `delta`, and the address of its claim.
-async fn claimed_at<M: Memory>(store: &M, seat: &Seat, at: jiff::Timestamp) -> Fact {
+async fn claimed_at(store: &LogMemory, seat: &Seat, at: jiff::Timestamp) -> Fact {
     capture(
         store,
         computed(NewFact {
@@ -1946,7 +1935,7 @@ async fn claimed_at<M: Memory>(store: &M, seat: &Seat, at: jiff::Timestamp) -> F
 }
 
 /// A plain renewal of `claimed`, moving the moment to `at`.
-async fn renewed_at<M: Memory>(store: &M, seat: &Seat, claimed: &Fact, at: jiff::Timestamp) {
+async fn renewed_at(store: &LogMemory, seat: &Seat, claimed: &Fact, at: jiff::Timestamp) {
     let renewed = store
         .update_fact(
             &claimed.address(),
@@ -1969,7 +1958,7 @@ async fn renewed_at<M: Memory>(store: &M, seat: &Seat, claimed: &Fact, at: jiff:
 }
 
 /// Merge `folded` into `survivor`, as the caller of `seat` does.
-async fn merged<M: Memory>(store: &M, seat: &Seat, folded: &EntityId, survivor: &EntityId) {
+async fn merged(store: &LogMemory, seat: &Seat, folded: &EntityId, survivor: &EntityId) {
     store
         .merge(
             folded,
@@ -1988,7 +1977,7 @@ async fn merged<M: Memory>(store: &M, seat: &Seat, folded: &EntityId, survivor: 
 /// the folded role merged into the survivor: the newest write of the moment is the
 /// folded role's claim, so that is the lease. A store that served the survivor's
 /// renewal would let a rival take a live role early.
-pub async fn a_claim_folded_in_after_the_survivors_renewal_is_the_lease<M: Memory>(store: &M) {
+pub async fn a_claim_folded_in_after_the_survivors_renewal_is_the_lease(store: &LogMemory) {
     let alpha = a_seat(store, "bot:contract-fold-newer", "role:contract-fold-alpha").await;
     let beta = a_seat(store, "bot:contract-fold-newer", "role:contract-fold-beta").await;
     let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
@@ -2038,8 +2027,8 @@ pub async fn a_claim_folded_in_after_the_survivors_renewal_is_the_lease<M: Memor
 /// survivor's.** A renewed role is folded into a thing after another role's later
 /// claim was, so the later claim is on the survivor by a merge and not under its
 /// own key, and it is still the newer write of the moment.
-pub async fn a_claim_inherited_through_an_earlier_merge_is_not_hidden_by_a_renewal<M: Memory>(
-    store: &M,
+pub async fn a_claim_inherited_through_an_earlier_merge_is_not_hidden_by_a_renewal(
+    store: &LogMemory,
 ) {
     let alpha = a_seat(
         store,
@@ -2085,10 +2074,9 @@ pub async fn a_claim_inherited_through_an_earlier_merge_is_not_hidden_by_a_renew
 /// claim's moment before the release, and the release, which writes the moment, is
 /// the lease and leaves no row in the heartbeat home.
 pub async fn a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal<
-    M: Memory,
     H: LeaseHeartbeat,
 >(
-    store: &M,
+    store: &LogMemory,
     home: &H,
 ) {
     use crate::session::role_write::RoleWrite;
@@ -2158,11 +2146,8 @@ pub async fn a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal<
 /// folded role's renewal is the newest write of the moment and it is dropped; the
 /// survivor's is older than the claim it inherited and is not served, but its row is
 /// kept. A store that carried the newest renewal over would serve the folded role's.
-pub async fn a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles<
-    M: Memory,
-    H: LeaseHeartbeat,
->(
-    store: &M,
+pub async fn a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles<H: LeaseHeartbeat>(
+    store: &LogMemory,
     home: &H,
 ) {
     let alpha = a_seat(
@@ -2236,7 +2221,7 @@ pub async fn a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles<
     );
 }
 
-pub async fn run_all_role_claims<M: Memory>(store: &M) {
+pub async fn run_all_role_claims(store: &LogMemory) {
     a_claim_folded_in_after_the_survivors_renewal_is_the_lease(store).await;
     a_claim_inherited_through_an_earlier_merge_is_not_hidden_by_a_renewal(store).await;
     p1_claim_replaces_or_clears_its_agent(store).await;
@@ -2258,7 +2243,7 @@ pub async fn run_all_role_claims<M: Memory>(store: &M) {
 
 /// The store keeps the pointer in the same write as the holder, including a
 /// takeover and a claim that supplies no agent.
-pub async fn p1_claim_replaces_or_clears_its_agent<M: Memory>(store: &M) {
+pub async fn p1_claim_replaces_or_clears_its_agent(store: &LogMemory) {
     use crate::session::role_write::RoleWrite;
     let seat = a_seat(
         store,
@@ -2400,7 +2385,7 @@ pub async fn p1_claim_replaces_or_clears_its_agent<M: Memory>(store: &M) {
 }
 
 /// A legacy separate agent write must disappear with its holder.
-pub async fn p1_release_clears_its_agent<M: Memory>(store: &M) {
+pub async fn p1_release_clears_its_agent(store: &LogMemory) {
     use crate::session::role_write::RoleWrite;
     let seat = a_seat(
         store,
