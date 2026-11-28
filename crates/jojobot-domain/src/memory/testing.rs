@@ -35,7 +35,9 @@ pub fn reads_of<M: Memory + ?Sized>(store: &M) -> crate::log::claims::Reads {
 }
 
 mod fake;
+mod port;
 pub use fake::{ClockHandle, InMemoryMemory, MergePause};
+pub use port::{LogMemory, LogWorld};
 #[cfg(test)]
 mod fake_bare_names;
 #[cfg(test)]

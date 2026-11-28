@@ -29,8 +29,6 @@
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
-#[cfg(test)]
-use jojobot_domain::memory::Memory;
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery};
 use tantivy::schema::{FAST, Field, IndexRecordOption, STORED, STRING, Schema, Value};
 use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument, Term, doc};
