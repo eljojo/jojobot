@@ -161,22 +161,6 @@ impl World {
     }
 }
 
-/// **A point a case controls inside a merge**, between the moment the merge reads the
-/// claims State for the number it makes and the moment it writes the claim that
-/// carries it. The first merge to reach it says so and waits to be released; a later
-/// one passes. A case that wants to know whether a second merge can read the State
-/// while the first is between its read and its write holds the first here and looks
-/// at [`entries`](Self::entries).
-#[derive(Default)]
-pub struct MergePause {
-    /// Said once, by the first merge to reach the point.
-    pub entered: tokio::sync::Notify,
-    /// Wakes the merge held at the point.
-    pub release: tokio::sync::Notify,
-    /// How many merges have reached the point.
-    pub entries: std::sync::atomic::AtomicUsize,
-}
-
 #[derive(Default)]
 pub struct InMemoryMemory {
     /// **The point a case holds merges at**, if it set one: see [`MergePause`].
@@ -2466,31 +2450,6 @@ impl InMemoryMemory {
                 })
             })
             .collect()
-    }
-}
-
-/// A hand on the clock a fake store stamps with. See
-/// [`InMemoryMemory::clock_handle`].
-#[derive(Clone)]
-pub struct ClockHandle(std::sync::Arc<Mutex<crate::clock::Clock>>);
-
-impl ClockHandle {
-    /// **A hand on a clock no store holds yet**, standing on `day`. The writes of the log take
-    /// it with [`Writes::on_a_clock_that_moves`](crate::log::claims::Writes::on_a_clock_that_moves).
-    pub fn on(day: jiff::civil::Date) -> ClockHandle {
-        ClockHandle(std::sync::Arc::new(Mutex::new(
-            crate::clock::Clock::stating(day),
-        )))
-    }
-
-    /// The clock this hand moves, shared.
-    pub fn shared(&self) -> std::sync::Arc<Mutex<crate::clock::Clock>> {
-        self.0.clone()
-    }
-
-    /// From now on the store stamps on this day.
-    pub fn stating(&self, day: jiff::civil::Date) {
-        *self.0.lock().expect("fake mutex poisoned") = crate::clock::Clock::stating(day);
     }
 }
 
