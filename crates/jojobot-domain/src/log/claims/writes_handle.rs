@@ -1,7 +1,7 @@
 //! **The memory writes, through one handle.**
 //!
 //! A [`Writes`] is the twin of [`Reads`](super::Reads): a concrete, cheaply cloned
-//! handle that a caller names instead of the whole `Memory` port. Each write it offers
+//! handle that a caller names instead of the whole memory port. Each write it offers
 //! keeps the port's name, argument types and [`MemoryError`] result, so a caller
 //! changes its type and nothing else, and a write answers, stamps its receipt and maps
 //! its errors exactly as the port's does.
@@ -35,15 +35,12 @@ use crate::memory::mention::{self, roster::NameSource};
 use crate::memory::must::MustVerdict;
 use crate::memory::{
     self as memory, Archived, Entity, EntityId, EntityPatch, Fact, FactAddress, FactPatch, Guarded,
-    Memory, MemoryError, Merge, NewEntity, NewFact, Retraction, types,
+    MemoryError, Merge, NewEntity, NewFact, Retraction, types,
 };
 
 /// **A cheap handle on the memory writes.** Cloning it shares the one write path.
 #[derive(Clone)]
 pub struct Writes {
-    /// The `Memory` port a verb that has not moved behind the log port still goes to.
-    // TEMPORARY(9.3.5): each verb leaves this as its body moves into the handle.
-    submit: Option<Arc<dyn Memory>>,
     /// The log a moved verb decides over and commits to.
     log: Option<LogPath>,
 }
@@ -526,30 +523,13 @@ fn handle_of_revision(state: &State, events: &[ClaimEvent]) -> Option<EntityId> 
 }
 
 impl Writes {
-    /// The handle over the write path of `memory`: the stack the process serves
-    /// through, so a write through the handle is the write the port makes.
-    pub fn over(memory: Arc<dyn Memory>) -> Writes {
-        Writes {
-            submit: Some(memory),
-            log: None,
-        }
-    }
-
     /// **The handle over the log alone**: a verb that has moved behind the log port
     /// decides over its State and commits through it, and one that has not answers a
     /// store error naming it.
     pub fn over_log(port: Arc<dyn WritePort>, clock: Clock) -> Writes {
         Writes {
-            submit: None,
             log: Some(LogPath::new(port, clock)),
         }
-    }
-
-    /// This handle with the log a moved verb commits to. A verb that has not moved
-    /// still goes to the `Memory` port the handle was made over.
-    pub fn through(mut self, port: Arc<dyn WritePort>, clock: Clock) -> Writes {
-        self.log = Some(LogPath::new(port, clock));
-        self
     }
 
     /// **Stamp with a clock a case moves.** The handle reads the clock from `hand` at each
@@ -713,15 +693,6 @@ impl Writes {
             .expect("the writer ran the work it was given")
     }
 
-    fn memory(&self) -> Result<&Arc<dyn Memory>, MemoryError> {
-        self.submit.as_ref().ok_or_else(|| {
-            MemoryError::Store(
-                "this write has not moved behind the log port and the handle holds no Memory port"
-                    .into(),
-            )
-        })
-    }
-
     // ── entities ──────────────────────────────────────────────────────────
 
     /// **add_entity, entered through the writer's queue when the handle holds one**; the body is
@@ -745,7 +716,7 @@ impl Writes {
     /// appends nothing.
     async fn add_entity_in(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
         let Some(log) = &self.log else {
-            return self.memory()?.add_entity(new).await;
+            return Err(no_log());
         };
         let call = log.entered("add_entity").await?;
         let key = log.free_key()?;
@@ -807,7 +778,7 @@ impl Writes {
         first: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
         let Some(log) = &self.log else {
-            return self.memory()?.add_entity_with_first_claim(new, first).await;
+            return Err(no_log());
         };
         Box::pin(async move {
             memory::owned::refuse_overlay_keys(first.fields.keys())?;
@@ -923,7 +894,7 @@ impl Writes {
         patch: EntityPatch,
     ) -> Result<Guarded<Entity>, MemoryError> {
         let Some(log) = &self.log else {
-            return self.memory()?.update_entity(handle, patch).await;
+            return Err(no_log());
         };
         let call = log.entered("update_entity").await?;
         memory::validate_write_subject_in(&log.kinds()?, handle)?;
@@ -993,7 +964,7 @@ impl Writes {
     /// **An edit of a thing and a claim about it, decided over the claims State and
     /// committed as one append.** The claim is decided over the State the edit staged; a
     /// block of either writes neither. An edit of a record the build supplies is a claim
-    /// write of its own and goes to the `Memory` port.
+    /// write of its own, decided on the overlay.
     async fn update_entity_with_claim_in(
         &self,
         handle: &EntityId,
@@ -1001,10 +972,7 @@ impl Writes {
         claim: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
         let Some(log) = &self.log else {
-            return self
-                .memory()?
-                .update_entity_with_claim(handle, patch, claim)
-                .await;
+            return Err(no_log());
         };
         Box::pin(async move {
             memory::owned::refuse_overlay_keys(claim.fields.keys())?;
@@ -1158,10 +1126,7 @@ impl Writes {
         session: Option<&str>,
     ) -> Result<Guarded<Entity>, MemoryError> {
         let Some(log) = &self.log else {
-            return self
-                .memory()?
-                .rename_entity(from, to, parent, date, resemblance, session)
-                .await;
+            return Err(no_log());
         };
         let call = log.entered("rename_entity").await?;
         let request = RenameRequest {
@@ -1259,7 +1224,7 @@ impl Writes {
         session: Option<&str>,
     ) -> Result<Entity, MemoryError> {
         let Some(log) = &self.log else {
-            return self.memory()?.archive_entity(id, reason, session).await;
+            return Err(no_log());
         };
         let call = log.entered("archive_entity").await?;
         memory::validate_write_subject_in(&log.kinds()?, id)?;
@@ -1324,7 +1289,7 @@ impl Writes {
         session: Option<&str>,
     ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
         let Some(log) = &self.log else {
-            return self.memory()?.restore_entity(id, history, session).await;
+            return Err(no_log());
         };
         let call = log.entered("restore_entity").await?;
         let kinds = log.kinds()?;
@@ -1445,10 +1410,7 @@ impl Writes {
         session: Option<&str>,
     ) -> Result<Merge, MemoryError> {
         let Some(log) = &self.log else {
-            return self
-                .memory()?
-                .merge(folded, survivor, reason, date, caller, session)
-                .await;
+            return Err(no_log());
         };
         let call = log.entered("merge").await?;
         // The reason is text a reader meets: a mention in it is stored as a mark and one that
@@ -1587,8 +1549,7 @@ impl Writes {
     }
 
     /// **A page replaced, decided over the claims State and committed as one append
-    /// through the log port.** The first verb of the body move: it reaches no `Memory`
-    /// port when the handle holds a log.
+    /// through the log port.**
     async fn set_prose_in(
         &self,
         entity: &EntityId,
@@ -1596,7 +1557,7 @@ impl Writes {
         session: Option<&str>,
     ) -> Result<String, MemoryError> {
         let Some(log) = &self.log else {
-            return self.memory()?.set_prose(entity, prose, session).await;
+            return Err(no_log());
         };
         let call = log.entered("set_prose").await?;
         memory::validate_write_subject_in(&log.kinds()?, entity)?;
@@ -1744,7 +1705,7 @@ impl Writes {
         overlay_allowed: bool,
     ) -> Result<Guarded<Fact>, MemoryError> {
         let Some(log) = &self.log else {
-            return self.memory()?.capture(fact).await;
+            return Err(no_log());
         };
         // Boxed: the decision's future is large, and every caller of the verb holds it.
         Box::pin(async move {
@@ -1857,7 +1818,7 @@ impl Writes {
         continuation_of: std::collections::BTreeMap<usize, usize>,
     ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
         let Some(log) = &self.log else {
-            return self.memory()?.capture_many(facts, continuation_of).await;
+            return Err(no_log());
         };
         for fact in &facts {
             memory::owned::refuse_overlay_keys(fact.fields.keys())?;
@@ -1947,10 +1908,6 @@ impl Writes {
         Ok(Guarded::Written(written))
     }
 
-    pub async fn capture_companion(&self, claim: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-        self.memory()?.capture_companion(claim).await
-    }
-
     /// **update_fact, entered through the writer's queue when the handle holds one**; the body is
     /// [`Self::update_fact_in`].
     pub async fn update_fact(
@@ -1990,7 +1947,7 @@ impl Writes {
         caller: &EntityId,
     ) -> Result<Guarded<Fact>, MemoryError> {
         let Some(log) = &self.log else {
-            return self.memory()?.update_fact(address, patch, caller).await;
+            return Err(no_log());
         };
         memory::owned::refuse_overlay_keys_in_patch(&patch)?;
         // Boxed: the decision's future is large, and every caller of the verb holds it.
@@ -2130,10 +2087,7 @@ impl Writes {
         session: Option<&str>,
     ) -> Result<Retraction, MemoryError> {
         let Some(log) = &self.log else {
-            return self
-                .memory()?
-                .retract(address, reason, date, caller, session)
-                .await;
+            return Err(no_log());
         };
         match log
             .retract(address, reason, date, caller, session, None)
@@ -2198,10 +2152,7 @@ impl Writes {
         claim: NewFact,
     ) -> Result<Guarded<(Retraction, Fact)>, MemoryError> {
         let Some(log) = &self.log else {
-            return self
-                .memory()?
-                .retract_with_claim(address, reason, date, caller, session, claim)
-                .await;
+            return Err(no_log());
         };
         Ok(
             match log
@@ -2262,7 +2213,7 @@ impl Writes {
         event: crate::app::AppEvent,
     ) -> Result<crate::app::AppOutcome, MemoryError> {
         let Some(log) = &self.log else {
-            return self.memory()?.record_app_event(event).await;
+            return Err(no_log());
         };
         memory::owned::refuse_overlay_keys(event.first.fields.keys())?;
         if event.first.subject != event.entity.id {
@@ -2404,7 +2355,7 @@ impl Writes {
         by_session: Option<&str>,
     ) -> Result<types::DeclaredType, MemoryError> {
         let Some(log) = &self.log else {
-            return self.memory()?.declare_type(declared, by_session).await;
+            return Err(no_log());
         };
         let call = log.entered("declare_type").await?;
         let at = log.clock().now();
@@ -2431,4 +2382,9 @@ impl Writes {
         log.landed(&call, &events).await;
         Ok(declared)
     }
+}
+
+/// The answer of a verb on a handle that holds no log, which no constructor makes.
+fn no_log() -> MemoryError {
+    MemoryError::Store("this write handle holds no log".into())
 }

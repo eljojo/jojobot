@@ -83,7 +83,10 @@ impl LogMemory {
         &self,
         claim: m::NewFact,
     ) -> Result<m::Guarded<m::Fact>, MemoryError> {
-        self.writes.capture_companion(claim).await
+        let _ = claim;
+        Err(MemoryError::Store(
+            "the log path writes the claim of a supplied edit inside the edit".into(),
+        ))
     }
 
     pub async fn retract_with_claim(
@@ -427,7 +430,10 @@ impl m::Memory for LogMemory {
         &self,
         claim: m::NewFact,
     ) -> Result<m::Guarded<m::Fact>, MemoryError> {
-        self.writes.capture_companion(claim).await
+        let _ = claim;
+        Err(MemoryError::Store(
+            "the log path writes the claim of a supplied edit inside the edit".into(),
+        ))
     }
 
     async fn retract_with_claim(
