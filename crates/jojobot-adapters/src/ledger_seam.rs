@@ -82,6 +82,8 @@ mod kind_set_verbs_tests;
 #[cfg(test)]
 mod logstore_tests;
 #[cfg(test)]
+mod mention_contract_tests;
+#[cfg(test)]
 mod mention_step_tests;
 #[cfg(test)]
 mod second_claim_tests;
