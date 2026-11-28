@@ -1617,20 +1617,20 @@ pub async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was<H:
         EntityId("thing:contract-order-no-subject".to_string()),
         FactId("f1".to_string()),
     );
-    let refused_renewal = store
-        .update_fact(
-            &claimed.address(),
-            computed_patch(FactPatch {
-                fields: role_fields("delta", t0 + jiff::SignedDuration::from_mins(10)),
-                derived_from: Some(nothing.clone()),
-                role_move: move_of(crate::session::RoleMoveKind::Renew),
-                ..FactPatch::default()
-            }),
-            &seat.bot,
-        )
-        .await;
+    let refused_renewal = engine_job(store.update_fact(
+        &claimed.address(),
+        computed_patch(FactPatch {
+            fields: role_fields("delta", t0 + jiff::SignedDuration::from_mins(10)),
+            derived_from: Some(nothing.clone()),
+            role_move: move_of(crate::session::RoleMoveKind::Renew),
+            ..FactPatch::default()
+        }),
+        &seat.bot,
+    ))
+    .await;
     assert!(
-        refused_renewal.is_err(),
+        matches!(&refused_renewal, Err(MemoryError::UnknownEntity { attempted, .. })
+            if attempted == "thing:contract-order-no-subject"),
         "a renewal naming a source that is nothing is refused: {refused_renewal:?}"
     );
     assert_eq!(
@@ -1639,8 +1639,8 @@ pub async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was<H:
         "a refused renewal leaves the home as it was"
     );
 
-    let refused_release = store
-        .update_fact(
+    let refused_release = engine_job(
+        store.update_fact(
             &claimed.address(),
             computed_patch(FactPatch {
                 fields: [(
@@ -1655,10 +1655,12 @@ pub async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was<H:
                 ..FactPatch::default()
             }),
             &seat.bot,
-        )
-        .await;
+        ),
+    )
+    .await;
     assert!(
-        refused_release.is_err(),
+        matches!(&refused_release, Err(MemoryError::UnknownEntity { attempted, .. })
+            if attempted == "thing:contract-order-no-subject"),
         "a release naming a source that is nothing is refused: {refused_release:?}"
     );
     assert_eq!(
