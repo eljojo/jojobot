@@ -19,7 +19,7 @@ fn setting(key: &str, value: &str) -> BTreeMap<String, String> {
 /// claim does.** Paired in one case: a store that refused every edit naming
 /// `must_back` passes the second half alone, and one that ignored it passes the
 /// first alone.
-pub async fn a_rewrite_of_a_claim_a_newer_claim_displaced_is_refused<M: Memory>(store: &M) {
+pub async fn a_rewrite_of_a_claim_a_newer_claim_displaced_is_refused(store: &LogMemory) {
     let thing = EntityId("thing:contract-must-back-oak".into());
     super::support::ensure(store, &thing).await;
     let older = capture(
@@ -98,8 +98,8 @@ pub async fn a_rewrite_of_a_claim_a_newer_claim_displaced_is_refused<M: Memory>(
 /// revision.** A second claim sets the key; an edit naming `must_back` and no
 /// revision is refused with nothing written. Paired: on a thing whose only claim
 /// backs the key the same edit lands.
-pub async fn a_rewrite_naming_the_keys_it_must_back_is_refused_without_a_revision<M: Memory>(
-    store: &M,
+pub async fn a_rewrite_naming_the_keys_it_must_back_is_refused_without_a_revision(
+    store: &LogMemory,
 ) {
     let alone = EntityId("thing:contract-must-back-elm".into());
     let crowded = EntityId("thing:contract-must-back-fir".into());
