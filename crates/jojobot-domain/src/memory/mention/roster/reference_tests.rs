@@ -6,7 +6,7 @@ use super::*;
 /// store that answers no scoped read and of a text that names something missing, and
 /// the answer the scoped read is held to.
 pub async fn roster_for_whole(
-    memory: &dyn crate::memory::Memory,
+    memory: &crate::log::claims::Reads,
     texts: &[&str],
 ) -> Result<Roster, crate::memory::MemoryError> {
     let mut known = render_roster(memory).await?;
@@ -115,7 +115,7 @@ pub async fn roster_for_whole(
 /// write left as typed (a number nobody held) renders as unresolved only when the
 /// roster says its collection numbers, so a reader has to know that too.
 pub async fn render_roster(
-    memory: &dyn crate::memory::Memory,
+    memory: &crate::log::claims::Reads,
 ) -> Result<Vec<Entity>, crate::memory::MemoryError> {
     let mut known = memory.list_entities(None).await?;
     let numbering = memory

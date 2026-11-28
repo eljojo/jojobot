@@ -531,9 +531,8 @@ fn handle_at(kinds: &kinds::KindSet, text: &str, at: usize) -> Attempt {
 pub mod roster;
 use roster::mention_at;
 pub use roster::{
-    Offers, Roster, known_among, known_among_reads, known_among_with, known_wanted, roster_for,
-    roster_for_reads, roster_for_wanted, roster_for_with, served_names, wanted_by,
-    wanted_in_expression, wanted_names,
+    Offers, Roster, known_among_reads, known_among_with, roster_for_reads, roster_for_with,
+    served_names, wanted_by, wanted_in_expression, wanted_names,
 };
 #[cfg(any(test, feature = "testing"))]
 pub use roster::{render_roster, roster_for_whole};

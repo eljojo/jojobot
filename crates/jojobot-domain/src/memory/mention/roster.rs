@@ -40,35 +40,6 @@ pub trait NameSource: Sync {
 }
 
 #[async_trait::async_trait]
-impl<'a> NameSource for dyn crate::memory::Memory + 'a {
-    async fn names(
-        &self,
-        wanted: &crate::memory::Wanted,
-    ) -> Result<Option<crate::memory::Names>, crate::memory::MemoryError> {
-        crate::memory::Memory::names(self, wanted).await
-    }
-
-    async fn kind_set(&self) -> Result<crate::memory::kinds::KindSet, crate::memory::MemoryError> {
-        Ok(crate::memory::kinds::KindSet::new(
-            crate::memory::Memory::declared_kinds(self).await?,
-        ))
-    }
-
-    async fn declared_types(
-        &self,
-    ) -> Result<Vec<crate::memory::types::DeclaredType>, crate::memory::MemoryError> {
-        crate::memory::Memory::declared_types(self).await
-    }
-
-    async fn stored_chain(
-        &self,
-        address: &crate::memory::FactAddress,
-    ) -> Result<Vec<crate::memory::ClaimWrite>, crate::memory::MemoryError> {
-        crate::memory::Memory::claim_history(self, address).await
-    }
-}
-
-#[async_trait::async_trait]
 impl NameSource for crate::log::claims::Reads {
     async fn names(
         &self,
@@ -217,40 +188,7 @@ pub fn members_named(text: &str, known: &[Entity]) -> String {
     out
 }
 
-/// **The roster, with each numbered address the texts write answering to the
-/// member that holds the number.** The member is entered under the address, as
-/// the entity it is, so the one resolver that turns a handle into a badge links
-/// it with no second path (rule 498). A collection that numbers also enters
-/// under [`numbering_marker`], which is what lets a text read `/N` after it as an
-/// address: a number nobody holds then names nothing and the write is refused as
-/// any handle naming nothing is. After a collection that numbers nothing, `/N` is
-/// words and the mention ends at the slash.
-///
-/// **This is the one function that builds the roster a text-taking write
-/// resolves against**, for every store and every caller: the claim, the message,
-/// the run's focus and beats, a document's sections. A write that resolves or
-/// screens text over a plain list of entities finds no member for a numbered
-/// address, so none builds its own.
-pub async fn roster_for(
-    memory: &dyn crate::memory::Memory,
-    texts: &[&str],
-) -> Result<Roster, crate::memory::MemoryError> {
-    roster_for_wanted(memory, texts, crate::memory::Wanted::default()).await
-}
-
-/// **[`roster_for`], also asking for what `extra` names**, which is what a saved
-/// expression's field values hold beyond the texts: bare handles and marks.
-///
-/// One read of State names, including the suggestions a miss needs.
-pub async fn roster_for_wanted(
-    memory: &dyn crate::memory::Memory,
-    texts: &[&str],
-    extra: crate::memory::Wanted,
-) -> Result<Roster, crate::memory::MemoryError> {
-    roster_from(memory, texts, extra).await
-}
-
-/// **[`roster_for_wanted`] over any source of names**: the one read a write's roster is
+/// **The roster of a text, over any source of names**: the one read a write's roster is
 /// made by, whether it reads a store or the claims State.
 pub async fn roster_from<S: NameSource + ?Sized>(
     source: &S,
@@ -294,16 +232,7 @@ fn roster_of(
     })
 }
 
-/// **What these texts name, for a read**: the entities the stored marks they hold read
-/// as, and the entities their handles wear. No stored rows are read.
-pub async fn known_among(
-    memory: &dyn crate::memory::Memory,
-    texts: &[&str],
-) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    known_from(memory, texts).await
-}
-
-/// **[`known_among`] over any source of names.**
+/// **What these texts name, over any source of names.**
 pub async fn known_from<S: NameSource + ?Sized>(
     source: &S,
     texts: &[&str],
@@ -316,18 +245,7 @@ pub async fn known_from<S: NameSource + ?Sized>(
     known_of(source.names(&wanted).await?)
 }
 
-/// [`known_among`] for what is already gathered.
-pub async fn known_wanted(
-    memory: &dyn crate::memory::Memory,
-    wanted: crate::memory::Wanted,
-) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    if wanted.is_empty() {
-        return Ok(Vec::new());
-    }
-    known_of(memory.names(&wanted).await?)
-}
-
-/// **[`known_among`] over the claims State**, for a caller that reads through the handle.
+/// **What these texts name, over the claims State**, for a caller that reads through the handle.
 pub async fn known_among_reads(
     reads: &crate::log::claims::Reads,
     texts: &[&str],
@@ -363,7 +281,7 @@ pub fn wanted_names(names: &[&str]) -> crate::memory::Wanted {
     wanted
 }
 
-/// [`known_among`], and the entities these names read as.
+/// What these texts name, and the entities these names read as.
 pub async fn known_among_with<S: NameSource + ?Sized>(
     source: &S,
     texts: &[&str],

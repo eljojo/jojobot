@@ -242,9 +242,7 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
     numbered_under(&layer, &surviving_collection, &[(&folded_member, "1")]).await;
 
     // The texts: every kind of name, typed and as a stored mark.
-    let whole = render_roster(&provisioned.memory)
-        .await
-        .expect("the roster");
+    let whole = render_roster(&provisioned.reads).await.expect("the roster");
     let badge_of = |id: &EntityId| {
         whole
             .iter()
@@ -330,7 +328,7 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
         let scoped = roster_for(&provisioned.reads, &[text.as_str()])
             .await
             .expect("a scoped roster");
-        let reference = roster_for_whole(&provisioned.memory, &[text.as_str()])
+        let reference = roster_for_whole(&provisioned.reads, &[text.as_str()])
             .await
             .expect("the whole roster");
         assert_eq!(
@@ -368,7 +366,7 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
             "{text}"
         );
         let scoped = roster_for(&provisioned.reads, &[&text]).await.unwrap();
-        let reference = roster_for_whole(&provisioned.memory, &[&text])
+        let reference = roster_for_whole(&provisioned.reads, &[&text])
             .await
             .unwrap();
         assert_eq!(
@@ -393,7 +391,7 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
         let text = format!("@{address}");
         let expression = format!("ruled_by = {address}");
         let scoped = roster_for(&provisioned.reads, &[&text]).await.unwrap();
-        let reference = roster_for_whole(&provisioned.memory, &[&text])
+        let reference = roster_for_whole(&provisioned.reads, &[&text])
             .await
             .unwrap();
         let named =
@@ -421,7 +419,7 @@ async fn the_names_read_under_an_archived_collection_renders_as_the_whole_roster
         .await
         .unwrap();
     let text = format!("@{collection}/99");
-    let whole = render_roster(&provisioned.memory).await.unwrap();
+    let whole = render_roster(&provisioned.reads).await.unwrap();
     let scoped = known_among(&provisioned.reads, &[&text]).await.unwrap();
     assert_eq!(
         rendered(
@@ -470,9 +468,7 @@ async fn a_mark_followed_through_a_long_chain_of_merges_reaches_the_survivor() {
             .await
             .expect("merged");
     }
-    let whole = render_roster(&provisioned.memory)
-        .await
-        .expect("the roster");
+    let whole = render_roster(&provisioned.reads).await.expect("the roster");
     let badge = whole
         .iter()
         .find(|entity| entity.id == chain[0])
