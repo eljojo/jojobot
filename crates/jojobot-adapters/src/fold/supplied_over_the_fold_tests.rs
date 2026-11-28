@@ -894,7 +894,7 @@ async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
                 .keys_holding(key, &test, kind)
                 .await
                 .expect("who holds");
-            let read = holding_by_reading(&stack.memory, key, &test, kind)
+            let read = holding_by_reading(stack.memory.reads(), key, &test, kind)
                 .await
                 .expect("the full read");
             assert_eq!(forwarded, read, "{key} {test:?} {kind:?}");

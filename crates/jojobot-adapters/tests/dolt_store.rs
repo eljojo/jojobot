@@ -4660,7 +4660,7 @@ async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
             .keys_holding(ROLE_CLAIMED_AT, &test, None)
             .await
             .expect("who holds");
-        let read = holding_by_reading(&log_contract(&folded), ROLE_CLAIMED_AT, &test, None)
+        let read = holding_by_reading(log_contract(&folded).reads(), ROLE_CLAIMED_AT, &test, None)
             .await
             .expect("the full read");
         assert_eq!(asked, read, "{test:?}");

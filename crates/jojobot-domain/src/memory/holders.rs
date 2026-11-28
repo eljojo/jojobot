@@ -1,14 +1,10 @@
 //! **Who holds a key, and in what order** — the two questions a store answers
 //! about what things hold, without a caller reading every thing to find out.
 //!
-//! [`Memory::keys_holding`] asks which things hold a key such that one leaf's
-//! test passes. [`Memory::ordered_first_k`] asks for the head of the things
-//! holding a key, in the order an ordering of that key places them. A store that
-//! keeps its values by key answers each from what it keeps; **a store that does
-//! not answers by the full read** ([`holding_by_reading`], [`head_by_reading`]),
-//! which is the answer the others are held to. A caller never branches on which
-//! store it has, so a store-backed index can take over from the read later and no
-//! caller changes (rule 510).
+//! `keys_holding` asks which things hold a key such that one leaf's test passes.
+//! `ordered_first_k` asks for the head of the things holding a key, in the order an
+//! ordering of that key places them. The State answers each from what it keeps;
+//! **the full read** ([`holding_by_reading`]) is the answer the State is held to.
 //!
 //! **Both answer from the fold of the thing's fields**, the same bag a key filter
 //! and an ordering read, and through the same reading of a value
@@ -20,8 +16,8 @@
 use std::cmp::Ordering;
 
 use super::filter::{Direction, Filter, Orderable, Test};
-use super::types::ValueType;
-use super::{EntityId, EntityKind, Memory, MemoryError};
+use super::{EntityId, EntityKind, MemoryError};
+use crate::log::claims::Reads;
 
 /// **The head of an ordering.** The things holding a key whose value has a place
 /// in the order, nearest the front first, and whether more stand behind them.
@@ -37,16 +33,13 @@ pub struct OrderedHead {
     pub cut: bool,
 }
 
-/// **The ask of the full read for [`Memory::keys_holding`].**
-pub async fn holding_by_reading<M>(
-    store: &M,
+/// **The ask of the full read for `keys_holding`.**
+pub async fn holding_by_reading(
+    store: &Reads,
     key: &str,
     test: &Test,
     kind: Option<EntityKind>,
-) -> Result<Vec<EntityId>, MemoryError>
-where
-    M: Memory + ?Sized,
-{
+) -> Result<Vec<EntityId>, MemoryError> {
     let leaf = Filter::leaf(Some(key), test.clone());
     let mut held = Vec::new();
     for entity in store.list_entities(kind).await? {
@@ -56,41 +49,6 @@ where
     }
     held.sort();
     Ok(held)
-}
-
-/// **The ask of the full read for [`Memory::ordered_first_k`].**
-pub async fn head_by_reading<M>(
-    store: &M,
-    key: &str,
-    holds: ValueType,
-    direction: Direction,
-    kind: Option<EntityKind>,
-    among: Option<&[EntityId]>,
-    k: usize,
-) -> Result<OrderedHead, MemoryError>
-where
-    M: Memory + ?Sized,
-{
-    let key = key.trim();
-    let among: Option<std::collections::HashSet<&EntityId>> =
-        among.map(|among| among.iter().collect());
-    let mut placed: Vec<(Orderable, EntityId, String)> = Vec::new();
-    for entity in store.list_entities(kind).await? {
-        if !entity.browsable()
-            || among
-                .as_ref()
-                .is_some_and(|among| !among.contains(&entity.id))
-        {
-            continue;
-        }
-        let fields = store.fields(&entity.id).await?;
-        if let Some(held) = fields.get(key)
-            && let Some(read) = Orderable::read_to_order(holds, held)
-        {
-            placed.push((read, entity.id, held.clone()));
-        }
-    }
-    Ok(head_of(placed, direction, k))
 }
 
 /// **The head of these placed things**, nearest the front first and cut after the
