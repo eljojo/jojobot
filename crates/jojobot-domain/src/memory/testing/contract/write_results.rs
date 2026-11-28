@@ -2,8 +2,9 @@
 
 use super::support::{ensure, other_caller};
 use super::*;
+use crate::memory::testing::LogMemory;
 
-async fn world<M: Memory>(store: &M) -> [EntityId; 3] {
+async fn world(store: &LogMemory) -> [EntityId; 3] {
     let ids = ["thing:contract-links-holder", "person:alpha", "person:beta"]
         .map(|id| EntityId(id.into()));
     for id in &ids {
@@ -13,7 +14,7 @@ async fn world<M: Memory>(store: &M) -> [EntityId; 3] {
     ids
 }
 
-pub async fn capture_has_the_persisted_links<M: Memory>(store: &M) {
+pub async fn capture_has_the_persisted_links(store: &LogMemory) {
     let [holder, alpha, _] = world(store).await;
     let written = store
         .capture(state(NewFact {
@@ -39,7 +40,7 @@ pub async fn capture_has_the_persisted_links<M: Memory>(store: &M) {
     assert_eq!(written.fields, read.fields);
 }
 
-pub async fn edit_replaces_and_clears_the_persisted_links<M: Memory>(store: &M) {
+pub async fn edit_replaces_and_clears_the_persisted_links(store: &LogMemory) {
     let [holder, alpha, beta] = world(store).await;
     let first = store
         .capture(state(NewFact {
@@ -89,7 +90,7 @@ pub async fn edit_replaces_and_clears_the_persisted_links<M: Memory>(store: &M) 
 /// **A link to a target that has been renamed is answered under the handle the
 /// target wears now.** The result of the write and a later read agree, so the
 /// receipt of a write never shows the key the store holds for the target.
-pub async fn capture_naming_a_renamed_target_has_the_current_handle<M: Memory>(store: &M) {
+pub async fn capture_naming_a_renamed_target_has_the_current_handle(store: &LogMemory) {
     let [holder, alpha, _] = world(store).await;
     let now = EntityId("person:gamma".into());
     store
@@ -129,7 +130,7 @@ pub async fn capture_naming_a_renamed_target_has_the_current_handle<M: Memory>(s
 
 /// **One handle listed twice in a field is one link.** The result of the write
 /// and a later read carry the same single link.
-pub async fn capture_listing_a_handle_twice_has_one_link<M: Memory>(store: &M) {
+pub async fn capture_listing_a_handle_twice_has_one_link(store: &LogMemory) {
     let [holder, alpha, beta] = world(store).await;
     let written = store
         .capture(state(NewFact {

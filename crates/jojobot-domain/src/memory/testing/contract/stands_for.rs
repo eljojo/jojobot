@@ -1,5 +1,6 @@
 use super::support::{add, capture, edit, other_caller};
 use super::*;
+use crate::memory::testing::LogMemory;
 
 /// **A mark names claims, and each has to be there** — the same rule
 /// [`derived_from_must_name_a_fact_that_exists`] enforces, just plural: a
@@ -9,7 +10,7 @@ use super::*;
 /// Both halves, in one read: a mark naming what exists reads back off the
 /// record, and a mark naming what does not is refused with the addresses
 /// that do exist.
-pub async fn stands_for_must_name_facts_that_exist<M: Memory>(store: &M) {
+pub async fn stands_for_must_name_facts_that_exist(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-basic");
     let alpha = capture(
         store,
@@ -101,7 +102,7 @@ pub async fn stands_for_must_name_facts_that_exist<M: Memory>(store: &M) {
 /// refusal alone would pass on a build where nothing counts as a mark;
 /// testing the acceptance alone would pass on a build where an ordinary
 /// field IS one. Both, together, are what closes the gap.
-pub async fn an_ordinary_field_of_the_same_name_is_not_a_mark<M: Memory>(store: &M) {
+pub async fn an_ordinary_field_of_the_same_name_is_not_a_mark(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-decoy");
     let source = capture(
         store,
@@ -174,7 +175,7 @@ pub async fn an_ordinary_field_of_the_same_name_is_not_a_mark<M: Memory>(store: 
 /// let a session interrupted right after starting one read back as a mark
 /// with no sources, indistinguishable from a real, deliberate empty fold —
 /// which does not exist.
-pub async fn a_mark_standing_for_nothing_is_refused<M: Memory>(store: &M) {
+pub async fn a_mark_standing_for_nothing_is_refused(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-empty");
     let record = capture(
         store,
@@ -211,7 +212,7 @@ pub async fn a_mark_standing_for_nothing_is_refused<M: Memory>(store: &M) {
 /// **A record cannot be marked as standing for itself.** Naming its own
 /// address says nothing about any other claim, and would let a walk that
 /// ever followed the mark loop back on the record it started from.
-pub async fn a_record_cannot_stand_for_itself<M: Memory>(store: &M) {
+pub async fn a_record_cannot_stand_for_itself(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-self");
     let record = capture(
         store,
@@ -240,7 +241,7 @@ pub async fn a_record_cannot_stand_for_itself<M: Memory>(store: &M) {
 /// folded into another mark — checked from the naming side, which is the same
 /// property stated the other way: a shape may not name a source that is
 /// itself a shape.
-pub async fn a_shape_cannot_name_a_source_that_is_itself_a_shape<M: Memory>(store: &M) {
+pub async fn a_shape_cannot_name_a_source_that_is_itself_a_shape(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-stack");
     let leaf_one = capture(
         store,
@@ -303,7 +304,7 @@ pub async fn a_shape_cannot_name_a_source_that_is_itself_a_shape<M: Memory>(stor
 /// the record, and nothing is written. **Paired**: a fresh record marks the
 /// same third claim in the same read, and once the holding shape's mark is
 /// taken off the record can be marked.
-pub async fn a_record_that_is_a_source_cannot_be_marked_as_a_shape<M: Memory>(store: &M) {
+pub async fn a_record_that_is_a_source_cannot_be_marked_as_a_shape(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-reverse");
     let mut claims = Vec::new();
     for (n, words) in ["the holder", "the source", "the third", "the fresh one"]
@@ -414,7 +415,7 @@ pub async fn a_record_that_is_a_source_cannot_be_marked_as_a_shape<M: Memory>(st
 /// **A mark may not name the same source twice.** The count is the number of
 /// distinct sources, so a repeat would overstate it — the same property
 /// [`a_mark_standing_for_nothing_is_refused`] guards from the other side.
-pub async fn a_mark_cannot_repeat_the_same_source<M: Memory>(store: &M) {
+pub async fn a_mark_cannot_repeat_the_same_source(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-repeat");
     let record = capture(
         store,
@@ -446,7 +447,7 @@ pub async fn a_mark_cannot_repeat_the_same_source<M: Memory>(store: &M) {
 /// **`clear_stands_for` takes the mark off**, and cleared-before-set is the
 /// order every such pair on [`FactPatch`] uses: a caller naming both meant
 /// the mark it named.
-pub async fn clear_stands_for_takes_the_mark_off<M: Memory>(store: &M) {
+pub async fn clear_stands_for_takes_the_mark_off(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-clear");
     let record = capture(
         store,
@@ -513,7 +514,7 @@ pub async fn clear_stands_for_takes_the_mark_off<M: Memory>(store: &M) {
 /// then interrupted before a third call names `[a, b, c]` reads back exactly
 /// two sources, never three and never a merge of both attempts into
 /// something wider than either call named.
-pub async fn stands_for_replaces_rather_than_merges<M: Memory>(store: &M) {
+pub async fn stands_for_replaces_rather_than_merges(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-replace");
     let record = capture(
         store,
@@ -564,7 +565,7 @@ pub async fn stands_for_replaces_rather_than_merges<M: Memory>(store: &M) {
 /// for others changes nothing about them: no status flip, no move, no
 /// retraction — each stays its own row at its own address, independently
 /// walkable, exactly as the operator's ruling requires.
-pub async fn sources_stay_active_and_walkable_after_being_marked<M: Memory>(store: &M) {
+pub async fn sources_stay_active_and_walkable_after_being_marked(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-untouched");
     let shape = capture(
         store,
@@ -612,7 +613,7 @@ pub async fn sources_stay_active_and_walkable_after_being_marked<M: Memory>(stor
 /// twice leaves nothing of the first, and a read of the claim's writes shows each
 /// set as that write had it. **Paired in one read**: the current read shows only
 /// the newest, which is what keeps the writes from being a second copy of it.
-pub async fn a_claims_refs_and_marks_are_kept_at_each_write<M: Memory>(store: &M) {
+pub async fn a_claims_refs_and_marks_are_kept_at_each_write(store: &LogMemory) {
     let subject = EntityId::person("person:contract-kept-writes");
     let pointed = EntityId::person("person:contract-kept-pointed");
     add(
@@ -691,7 +692,7 @@ pub async fn a_claims_refs_and_marks_are_kept_at_each_write<M: Memory>(store: &M
 }
 
 /// Every spec above, in one call — see [`base::run_all`].
-pub async fn run_all_stands_for<M: Memory>(store: &M) {
+pub async fn run_all_stands_for(store: &LogMemory) {
     stands_for_must_name_facts_that_exist(store).await;
     an_ordinary_field_of_the_same_name_is_not_a_mark(store).await;
     a_mark_standing_for_nothing_is_refused(store).await;

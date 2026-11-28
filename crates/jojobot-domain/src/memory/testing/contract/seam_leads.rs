@@ -1,20 +1,19 @@
 //! **The seam between two sections is the one change to a testimony section's
-//! edges that another session may make**, proven against any [`Memory`] adapter.
+//! edges that another session may make**, proven against the [`LogMemory`] port.
 //! A lead of whitespace moves no word, so a put or a move may join a heading to
 //! the section before it. A lead that holds a character, or any other run of the
 //! edges, is a rewrite of what the section says.
 
 use super::support::{add, other_caller};
 use super::*;
+use crate::memory::testing::LogMemory;
 
 /// **Another session's patch to the lead of a testimony section.** The section is
 /// written by one session. Whitespace in its lead lands from another session and
 /// reads back; a letter in the lead, and a changed tail, are refused with nothing
 /// written.
-pub async fn another_sessions_blank_lead_on_a_testimony_section_lands_and_nothing_else_does<
-    M: Memory,
->(
-    store: &M,
+pub async fn another_sessions_blank_lead_on_a_testimony_section_lands_and_nothing_else_does(
+    store: &LogMemory,
 ) {
     let document = EntityId("document:homer".into());
     add(
