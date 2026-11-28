@@ -258,6 +258,7 @@ pub(super) fn numbered(collection: &EntityId, number: u64) -> EntityId {
 
 mod no_badge;
 mod numbered_misses;
+mod numbers_archives_parents;
 mod rename_everything;
 mod rename_follows;
 mod screens;
