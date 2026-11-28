@@ -14,9 +14,10 @@
 
 use super::support::ensure;
 use super::*;
+use crate::memory::testing::LogMemory;
 
 /// The handle a capture's refusal says missed, or a panic naming what came back.
-async fn missed<M: Memory>(store: &M, fact: NewFact) -> String {
+async fn missed(store: &LogMemory, fact: NewFact) -> String {
     match store.capture(fact).await {
         Ok(Guarded::Blocked { attempted, .. }) => attempted.to_string(),
         other => panic!("a capture naming nobody must be blocked, got {other:?}"),
@@ -29,8 +30,8 @@ pub const MALFORMED_SUBJECT: &str = "thing:contract-order-malformed-subject";
 /// The capture of a setting with no value on a subject nobody holds: the fault of
 /// the write and the missing subject, in one call. Each store's answer to it is
 /// pinned where the store is tested.
-pub async fn a_setting_with_no_value_on_a_missing_subject<M: Memory>(
-    store: &M,
+pub async fn a_setting_with_no_value_on_a_missing_subject(
+    store: &LogMemory,
 ) -> Result<Guarded<Fact>, MemoryError> {
     let fact = NewFact {
         sets: ["contract_order_setting".to_string()].into(),
@@ -48,7 +49,7 @@ pub async fn a_setting_with_no_value_on_a_missing_subject<M: Memory>(
 /// answer is the refusal of the write and not a request to create the subject.
 /// **The real store judges the subject first and answers `Blocked`**, so this case
 /// reddens against it until the admission moves, and only the fake runs it.
-pub async fn a_setting_with_no_value_is_refused_before_a_missing_subject<M: Memory>(store: &M) {
+pub async fn a_setting_with_no_value_is_refused_before_a_missing_subject(store: &LogMemory) {
     match a_setting_with_no_value_on_a_missing_subject(store).await {
         Err(MemoryError::InvalidFact(_)) => {}
         other => panic!("a malformed write is refused before the subject is judged, got {other:?}"),
@@ -57,7 +58,7 @@ pub async fn a_setting_with_no_value_is_refused_before_a_missing_subject<M: Memo
 
 /// **The subject is judged before the edge's object.** Both name nobody; the
 /// answer names the subject.
-pub async fn a_missing_subject_is_refused_before_a_missing_edge_object<M: Memory>(store: &M) {
+pub async fn a_missing_subject_is_refused_before_a_missing_edge_object(store: &LogMemory) {
     let fact = NewFact {
         edge: Some(Edge::new(
             EdgeShape::Location,
@@ -78,7 +79,7 @@ pub async fn a_missing_subject_is_refused_before_a_missing_edge_object<M: Memory
 
 /// **The edge's object is judged before the refs.** The subject exists; the
 /// edge's object and a ref both name nobody; the answer names the edge's object.
-pub async fn a_missing_edge_object_is_refused_before_a_missing_ref<M: Memory>(store: &M) {
+pub async fn a_missing_edge_object_is_refused_before_a_missing_ref(store: &LogMemory) {
     let subject = EntityId("thing:contract-order-edge-subject".into());
     ensure(store, &subject).await;
     let fact = NewFact {
@@ -103,8 +104,8 @@ pub const FIRST_REF: &str = "person:contract-order-first-ref";
 
 /// The handle the refusal of a capture says missed, when the capture names a ref
 /// and a reference field's value that nobody answers to. The subject exists.
-pub async fn the_name_missed_by_a_missing_ref_and_a_missing_reference_field<M: Memory>(
-    store: &M,
+pub async fn the_name_missed_by_a_missing_ref_and_a_missing_reference_field(
+    store: &LogMemory,
 ) -> String {
     store
         .declare_type(
@@ -135,7 +136,7 @@ pub async fn the_name_missed_by_a_missing_ref_and_a_missing_reference_field<M: M
 /// subject exists; a ref and a reference field both name nobody; the answer names
 /// the ref. **The fake judges the field first**, so this case reddens against it
 /// until the admission moves, and only the real store runs it.
-pub async fn a_missing_ref_is_refused_before_a_missing_reference_field<M: Memory>(store: &M) {
+pub async fn a_missing_ref_is_refused_before_a_missing_reference_field(store: &LogMemory) {
     assert_eq!(
         the_name_missed_by_a_missing_ref_and_a_missing_reference_field(store).await,
         FIRST_REF,
@@ -146,7 +147,7 @@ pub async fn a_missing_ref_is_refused_before_a_missing_reference_field<M: Memory
 /// **A thought over its body cap is refused before a full room is.** The room
 /// holds its one thought and the new thought is too long; the answer names the
 /// cap, so a caller that shortens the thought then meets the full room.
-pub async fn a_thought_over_its_cap_is_refused_before_a_full_room<M: Memory>(store: &M) {
+pub async fn a_thought_over_its_cap_is_refused_before_a_full_room(store: &LogMemory) {
     let owner = EntityId("thing:contract-order-room-owner".into());
     let first = EntityId("thing:contract-order-room-first".into());
     let second = EntityId("thing:contract-order-room-second".into());
@@ -184,7 +185,7 @@ pub async fn a_thought_over_its_cap_is_refused_before_a_full_room<M: Memory>(sto
 /// **A full room is refused before a full thread.** The thread holds its three
 /// live records, one of them a thought, and its room of one thought is full; a
 /// second thought breaks both limits. The answer names the room.
-pub async fn a_full_room_is_refused_before_a_full_thread<M: Memory>(store: &M) {
+pub async fn a_full_room_is_refused_before_a_full_thread(store: &LogMemory) {
     let thread = EntityId("thread:contract-order-ceiling".into());
     let first = EntityId("thing:contract-order-ceiling-first".into());
     let second = EntityId("thing:contract-order-ceiling-second".into());
@@ -221,7 +222,7 @@ pub async fn a_full_room_is_refused_before_a_full_thread<M: Memory>(store: &M) {
 /// the held role. **The home is known so that the fake's lowering of the citation
 /// holds beneath the check**: with the home missing, an order change would stop at
 /// that lowering and never reach the lease decision.
-pub async fn a_missing_source_is_refused_before_a_held_role<M: Memory>(store: &M) {
+pub async fn a_missing_source_is_refused_before_a_held_role(store: &LogMemory) {
     let bot = EntityId("bot:contract-order-lease-bot".into());
     let role = EntityId("role:contract-order-lease".into());
     let source = EntityId("thing:contract-order-no-source".into());
@@ -270,8 +271,8 @@ pub async fn a_missing_source_is_refused_before_a_held_role<M: Memory>(store: &M
 /// the thought written beside it; an edit that turns a plain record into a thought
 /// takes the seat the thought beside it then finds held. Each is judged over what
 /// the edit leaves, as two calls would be.
-pub async fn an_edit_and_the_thought_beside_it_are_judged_over_what_the_edit_leaves<M: Memory>(
-    store: &M,
+pub async fn an_edit_and_the_thought_beside_it_are_judged_over_what_the_edit_leaves(
+    store: &LogMemory,
 ) {
     let owner = EntityId("thing:contract-order-companion-owner".into());
     let first = EntityId("thing:contract-order-companion-first".into());
