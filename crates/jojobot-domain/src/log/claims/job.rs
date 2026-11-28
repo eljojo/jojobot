@@ -33,7 +33,7 @@ pub type FillDoor =
 pub type Measure = dyn Fn(&State, &NewFact, &CaptureRequest) -> Measures + Send + Sync;
 
 /// **What a bot's boot weighs with and without the claim**, rendered by today's
-/// boot render, which reads the box through the port. Called only for a write that
+/// boot render, which reads the box through the read handle. Called only for a write that
 /// stars a rule or sets a seat count ([`CaptureRequest::could_grow_the_boot_floor`]).
 /// It reaches no write. `None` is a boot that could not be read, and passes.
 ///
@@ -72,7 +72,7 @@ pub type SizeMeasure = dyn Fn(&State, &NewFact) -> Option<ClaimSize> + Send + Sy
 
 /// **What a bot's boot weighs with a claim and without it**, or `None` for a boot
 /// that cannot be read or a write that cannot grow it. Reads the box through the
-/// port and writes nothing.
+/// read handle and writes nothing.
 ///
 /// TEMPORARY(9.3.5): it retires when the boot renders from the State.
 pub type BootRender = dyn Fn(&NewFact) -> std::pin::Pin<Box<dyn Future<Output = Option<BootFloor>> + Send>>
