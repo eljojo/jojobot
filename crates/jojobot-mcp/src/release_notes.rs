@@ -132,6 +132,18 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
         ),
     ),
     (
+        "a-role-claim-is-judged-against-the-newest-heartbeat",
+        include_str!(
+            "../release-notes/deploy-9.3.5/a-role-claim-is-judged-against-the-newest-heartbeat.md"
+        ),
+    ),
+    (
+        "the-ledger-tables-are-dropped-only-over-the-rows-the-log-holds",
+        include_str!(
+            "../release-notes/deploy-9.3.5/the-ledger-tables-are-dropped-only-over-the-rows-the-log-holds.md"
+        ),
+    ),
+    (
         "a-role-claim-keeps-the-runs-boot-agent",
         include_str!("../release-notes/deploy-9.3.3.1/a-role-claim-keeps-the-runs-boot-agent.md"),
     ),
