@@ -590,50 +590,6 @@ index 04b9bec86..bfe7c7df6 100644
          edge: None,
          fields: [("seats".to_string(), "2".to_string())]
              .into_iter()
-diff --git a/crates/jojobot-domain/src/memory/testing/fake.rs b/crates/jojobot-domain/src/memory/testing/fake.rs
-index 88062d4ae..dd7d075bb 100644
---- a/crates/jojobot-domain/src/memory/testing/fake.rs
-+++ b/crates/jojobot-domain/src/memory/testing/fake.rs
-@@ -1125,6 +1125,7 @@ impl InMemoryMemory {
-             recorded_at: jiff::civil::date(2026, 8, 1),
-             happened_at: None,
-             happened_through: None,
-+            kiln_label: None,
-             edge: None,
-             fields: Default::default(),
-             refs: Vec::new(),
-@@ -1549,6 +1550,7 @@ impl InMemoryMemory {
-             recorded_at: jiff::civil::date(2026, 8, 1),
-             happened_at: None,
-             happened_through: None,
-+            kiln_label: None,
-             edge: None,
-             fields: Default::default(),
-             refs: Vec::new(),
-@@ -4109,6 +4111,7 @@ impl Memory for InMemoryMemory {
-             recorded_at: fact.recorded_at,
-             happened_at: fact.happened_at,
-             happened_through: fact.happened_through,
-+            kiln_label: fact.kiln_label,
-             edge,
-             fields: fact.fields,
-             refs,
-@@ -5615,6 +5618,7 @@ impl Memory for InMemoryMemory {
-             recorded_at: account.recorded_at,
-             happened_at: account.happened_at,
-             happened_through: account.happened_through,
-+            kiln_label: account.kiln_label,
-             edge: account.edge,
-             fields: account.fields,
-             refs: account.refs,
-@@ -5775,6 +5779,7 @@ impl Memory for InMemoryMemory {
-             recorded_at: account.recorded_at,
-             happened_at: account.happened_at,
-             happened_through: account.happened_through,
-+            kiln_label: account.kiln_label,
-             edge: account.edge,
-             fields: account.fields,
-             refs: account.refs,
 diff --git a/crates/jojobot-domain/src/memory/tests.rs b/crates/jojobot-domain/src/memory/tests.rs
 index 64cffe00a..1140bb756 100644
 --- a/crates/jojobot-domain/src/memory/tests.rs
