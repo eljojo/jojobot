@@ -692,11 +692,26 @@ async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
     let inside = world
         .job(async move { memory.list_entities(None).await })
         .await;
-    assert!(inside.is_ok(), "the State's kinds read the row: {inside:?}");
-    let outside = reads.list_entities(None).await;
-    assert!(
-        outside.is_ok(),
-        "a shipped kind reads outside a job too: {outside:?}"
+    let inside = inside.expect("the State's kinds read the row");
+    assert_eq!(
+        inside
+            .iter()
+            .map(|entity| (entity.id.0.as_str(), entity.name.as_str()))
+            .collect::<Vec<_>>(),
+        [("thing:alpha", "Alpha")],
+        "the State's kinds read the row"
+    );
+    let outside = reads
+        .list_entities(None)
+        .await
+        .expect("a shipped kind reads outside a job too");
+    assert_eq!(
+        outside
+            .iter()
+            .map(|entity| (entity.id.0.as_str(), entity.name.as_str()))
+            .collect::<Vec<_>>(),
+        [("thing:alpha", "Alpha")],
+        "a shipped kind reads outside a job too"
     );
     world.writer.drain().await;
     world.server.stop().await;
