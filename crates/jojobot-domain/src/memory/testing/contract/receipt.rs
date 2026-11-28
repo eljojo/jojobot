@@ -1,10 +1,11 @@
 use super::support::{capture, edit, other_caller};
 use super::*;
 use crate::memory::Receipt;
+use crate::memory::testing::port::LogMemory;
 
 /// An open inference about a fictional bike, the claim every case below
 /// promotes.
-async fn open_guess<M: Memory>(store: &M, handle: &str) -> Fact {
+async fn open_guess(store: &LogMemory, handle: &str) -> Fact {
     let guess = capture(
         store,
         NewFact::about(
@@ -20,7 +21,7 @@ async fn open_guess<M: Memory>(store: &M, handle: &str) -> Fact {
 }
 
 /// The claim a store holds under `id`, read back by recall.
-async fn read_back<M: Memory>(store: &M, subject: &EntityId, id: &FactId) -> Fact {
+async fn read_back(store: &LogMemory, subject: &EntityId, id: &FactId) -> Fact {
     store
         .recall(subject)
         .await
@@ -42,7 +43,7 @@ fn settle(receipt: Option<Receipt>) -> FactPatch {
 /// not the operator's flag.** The same claim, settled with a check, stands
 /// settled and is still an inference. Both halves in one read, so the refusal
 /// is about the missing receipt and not about a claim that cannot be settled.
-pub async fn settling_an_inference_needs_a_receipt<M: Memory>(store: &M) {
+pub async fn settling_an_inference_needs_a_receipt(store: &LogMemory) {
     let guess = open_guess(store, "thing:contract-receipt-check").await;
 
     // `confirmed_by_user` was the old key to this door. It is not a receipt.
@@ -101,7 +102,7 @@ pub async fn settling_an_inference_needs_a_receipt<M: Memory>(store: &M) {
 
 /// **The operator's own confirmation is the other shape**, with the day and
 /// the place. It settles an inference without making it testimony.
-pub async fn a_confirmed_receipt_settles_and_keeps_the_provenance<M: Memory>(store: &M) {
+pub async fn a_confirmed_receipt_settles_and_keeps_the_provenance(store: &LogMemory) {
     let guess = open_guess(store, "thing:contract-receipt-confirmed").await;
     let confirmed = Receipt::Confirmed {
         on: date(2026, 10, 12),
@@ -121,7 +122,7 @@ pub async fn a_confirmed_receipt_settles_and_keeps_the_provenance<M: Memory>(sto
 /// **A receipt that says nothing is no receipt.** A blank check and a blank
 /// place are refused and the claim stays open; the same two with their text
 /// settle it.
-pub async fn a_receipt_with_nothing_in_it_is_refused<M: Memory>(store: &M) {
+pub async fn a_receipt_with_nothing_in_it_is_refused(store: &LogMemory) {
     let guess = open_guess(store, "thing:contract-receipt-blank").await;
     for blank in [
         Receipt::Check("   ".into()),
@@ -166,7 +167,7 @@ pub async fn a_receipt_with_nothing_in_it_is_refused<M: Memory>(store: &M) {
 /// **Reopening takes the receipt off the claim and the writes keep it.** A
 /// claim that is open again is not promoted, so it reads back with none; the
 /// chain still says what settled it, and a later settling needs a new one.
-pub async fn reopening_takes_the_receipt_off_and_the_history_keeps_it<M: Memory>(store: &M) {
+pub async fn reopening_takes_the_receipt_off_and_the_history_keeps_it(store: &LogMemory) {
     let guess = open_guess(store, "thing:contract-receipt-reopen").await;
     let check = Receipt::Check("counted the locks".into());
     edit(store, &guess.address(), settle(Some(check.clone()))).await;
@@ -206,8 +207,8 @@ pub async fn reopening_takes_the_receipt_off_and_the_history_keeps_it<M: Memory>
 /// **An edit that says nothing about the receipt leaves it**, and a capture
 /// takes one without being refused for lacking one (rule 48: the gate is on a
 /// promotion, never on declaring a standing).
-pub async fn a_receipt_survives_edits_that_do_not_name_it_and_a_capture_may_carry_one<M: Memory>(
-    store: &M,
+pub async fn a_receipt_survives_edits_that_do_not_name_it_and_a_capture_may_carry_one(
+    store: &LogMemory,
 ) {
     let guess = open_guess(store, "thing:contract-receipt-kept").await;
     let check = Receipt::Check("counted the locks".into());
@@ -266,7 +267,7 @@ pub async fn a_receipt_survives_edits_that_do_not_name_it_and_a_capture_may_carr
 /// reopens a settled claim; neither changes the claim. The positive: a claim
 /// that is settled already takes a new receipt without naming standing, and the
 /// new one replaces the old.
-pub async fn a_receipt_goes_only_with_a_claim_that_stands_settled<M: Memory>(store: &M) {
+pub async fn a_receipt_goes_only_with_a_claim_that_stands_settled(store: &LogMemory) {
     let guess = open_guess(store, "thing:contract-receipt-unsettled").await;
     let check = Receipt::Check("counted the locks on thing:contract-receipt-unsettled".into());
 
@@ -339,7 +340,7 @@ pub async fn a_receipt_goes_only_with_a_claim_that_stands_settled<M: Memory>(sto
 /// nothing** — the rule an edit meets, asked of the standing the capture
 /// resolves to. Stated or defaulted makes no difference: an inference with no
 /// standing lands open, and so does one that says so.
-pub async fn a_capture_that_lands_open_is_refused_a_receipt<M: Memory>(store: &M) {
+pub async fn a_capture_that_lands_open_is_refused_a_receipt(store: &LogMemory) {
     let subject = EntityId("thing:contract-receipt-unsettled".into());
     super::support::ensure(store, &subject).await;
     for standing in [None, Some(Standing::Open)] {
@@ -387,8 +388,8 @@ pub async fn a_capture_that_lands_open_is_refused_a_receipt<M: Memory>(store: &M
 /// rewrites a settled inference and sends no provenance leaves it an inference
 /// and open again, the receipt off. A rewrite that brings its own receipt stays
 /// settled, on the new receipt.
-pub async fn a_settled_inference_reopens_when_another_session_rewrites_its_words<M: Memory>(
-    store: &M,
+pub async fn a_settled_inference_reopens_when_another_session_rewrites_its_words(
+    store: &LogMemory,
 ) {
     let subject = EntityId("thing:contract-receipt-reopen".to_string());
     let guess = capture(
@@ -644,7 +645,7 @@ pub async fn a_settled_inference_reopens_when_another_session_rewrites_its_words
 }
 
 /// Every spec above, in one call — see [`base::run_all`].
-pub async fn run_all_receipt<M: Memory>(store: &M) {
+pub async fn run_all_receipt(store: &LogMemory) {
     a_capture_that_lands_open_is_refused_a_receipt(store).await;
     settling_an_inference_needs_a_receipt(store).await;
     a_confirmed_receipt_settles_and_keeps_the_provenance(store).await;
