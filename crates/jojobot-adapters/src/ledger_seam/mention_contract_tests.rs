@@ -109,6 +109,60 @@ pub(super) fn raw(harness: &LogHarness, address: &FactAddress) -> Fact {
     })
 }
 
+/// **A claim planted as raw events, with its text exactly as given**: the way a claim that
+/// predates a rule, or a store an older build wrote, holds it. A write through the verbs
+/// resolves or refuses such text, so it cannot make this state.
+pub(super) async fn plant(
+    harness: &LogHarness,
+    subject: &EntityId,
+    content: &str,
+    details: &str,
+    day: jiff::civil::Date,
+) -> FactAddress {
+    use jojobot_domain::log::RecordId;
+    use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, import::live};
+    use jojobot_domain::memory::{FactStatus, Provenance, Standing};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static PLANTED: AtomicUsize = AtomicUsize::new(0);
+    let number = PLANTED.fetch_add(1, Ordering::SeqCst);
+    let home = harness
+        .read_claims(|state| state.resolve(subject.as_str()).cloned())
+        .unwrap_or_else(|| panic!("{subject} is held by the State"));
+    let label = format!("planted-{number}");
+    let claim = ClaimBody {
+        label: label.clone(),
+        home,
+        content: content.to_string(),
+        details: Some(details.to_string()),
+        provenance: Provenance::Inference,
+        standing: Standing::Open,
+        status: FactStatus::Active,
+        recorded_at: day,
+        happened_at: None,
+        happened_through: None,
+        stale_after: None,
+        edge: None,
+        derived_from: None,
+        refs: Vec::new(),
+        stands_for: Vec::new(),
+        receipt: None,
+        app: None,
+        inserted_at: None,
+    };
+    let at = jiff::Timestamp::from_second(1_790_000_000 + number as i64).unwrap();
+    harness
+        .submit_events(vec![live(
+            ClaimEvent::RecordCreated {
+                record: RecordId(format!("planted-record-{number}")),
+                claim,
+            },
+            at,
+            None,
+        )])
+        .await;
+    FactAddress::new(subject.clone(), jojobot_domain::memory::FactId(label))
+}
+
 /// How many claims a thing holds.
 pub(super) async fn raw_count(harness: &LogHarness, subject: &EntityId) -> usize {
     harness
@@ -202,8 +256,11 @@ pub(super) fn numbered(collection: &EntityId, number: u64) -> EntityId {
     EntityId(format!("{collection}/{number}"))
 }
 
+mod no_badge;
 mod numbered_misses;
 mod rename_everything;
 mod rename_follows;
+mod screens;
 mod stale_addresses;
 mod stored_and_served;
+mod text_edits;

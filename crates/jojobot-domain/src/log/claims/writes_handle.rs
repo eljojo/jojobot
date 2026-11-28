@@ -264,6 +264,11 @@ impl LogPath {
                 memory::owned::refuse_overlay_keys(claim.fields.keys())?;
             }
             let call = self.entered("retract").await?;
+            // **The reason is text a reader meets**, so a mention in it is resolved to the
+            // mark of what it names and one that names nothing is refused, as the words of a
+            // claim are, before anything is written.
+            let (reason, _) = Box::pin(mention::prepared_reason(self, reason, true)).await?;
+            let reason = reason.as_deref();
             // After the settle: a State the port withholds until it settles answers no read
             // before it.
             if let Some(claim) = &claim {
@@ -1446,6 +1451,9 @@ impl Writes {
                 .await;
         };
         let call = log.entered("merge").await?;
+        // The reason is text a reader meets: a mention in it is stored as a mark and one that
+        // names nothing is refused before anything is written, as a claim's words are.
+        let (reason, known) = Box::pin(mention::prepared_reason(log, reason, true)).await?;
         // The runs behind the duplicate's claims, so a thought another bot's run wrote
         // takes no seat in the survivor's room.
         let asked = log.read(|state| state.first_runs_on(folded.as_str()))?;
@@ -1456,7 +1464,7 @@ impl Writes {
         let request = MergeRequest {
             folded: folded.clone(),
             survivor: survivor.clone(),
-            reason: reason.map(str::to_string),
+            reason,
             day: date,
             caller: caller.clone(),
             runs,
@@ -1541,6 +1549,8 @@ impl Writes {
             .ok_or_else(|| {
                 MemoryError::Store("the merge committed and its survivor is not held".to_string())
             })?;
+        let mut record = record;
+        Box::pin(mention::rendered_fact_in(log, &mut record, &known)).await?;
         Ok(Merge {
             survivor: survived,
             folded: folded.clone(),
