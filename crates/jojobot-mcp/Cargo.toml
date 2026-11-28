@@ -39,7 +39,7 @@ sha2 = "0.10"
 
 [dev-dependencies]
 tokio = { workspace = true }
-# The fake behind the domain's `testing` feature backs the MCP verb tests, so
+# The log world behind the domain's `testing` feature backs the MCP verb tests, so
 # capture/recall are exercised through the handler with no network.
 jojobot-domain = { workspace = true, features = ["testing"] }
 # The release-notes pass is read by the operator through its log lines, so a

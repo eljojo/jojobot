@@ -9,9 +9,9 @@ rust-version.workspace = true
 # ubiquitous language and the invariants. Adapters depend on it, never the
 # reverse.
 [dependencies]
-# async-trait: the Memory port is I/O in its real adapter (the Dolt store),
-# so the port method is async. async-trait keeps it dyn-compatible (Arc<dyn
-# Memory>) — no wire types leak in; this is still pure vocabulary.
+# async-trait: a port is I/O in its real adapter (the Dolt store), so the
+# port method is async. async-trait keeps it dyn-compatible (Arc<dyn Mailboxes>
+# and its kin) — no wire types leak in; this is still pure vocabulary.
 async-trait = { workspace = true }
 # jojobot-forward: a port states its method list once, and a test double that
 # wraps a store names only the methods it changes. The forwarding of the rest is
@@ -36,12 +36,13 @@ thiserror = { workspace = true }
 # tokio: a request id travels from the dispatch to the commit that stores the
 # write in a task-local, which is scheduling machinery and does no I/O. The
 # shared contract's own race case also joins two real futures with
-# `tokio::join!`, which only the `testing` feature uses. The fake also orders its
-# merges with tokio's `Mutex` and `Notify`, so the `testing` feature turns on `sync`.
+# `tokio::join!`, which only the `testing` feature uses. The merge pause also orders
+# its merges with tokio's `Mutex` and `Notify`, so the `testing` feature turns on `sync`.
 tokio = { workspace = true }
 
-# The in-memory fake and the shared contract spec live behind this feature so
-# they compile for tests (here and in downstream crates) but NEVER ship in a
+# The log world of the tests (the write and read handles over one State), the in-memory
+# mail, session and request fakes and the shared contract spec live behind this feature
+# so they compile for tests (here and in downstream crates) but NEVER ship in a
 # production binary.
 [features]
 testing = ["dep:serde_json", "tokio/sync"]
@@ -54,7 +55,7 @@ tokio = { workspace = true, features = ["sync"] }
 # than grepping them, so a key inside a quoted payload is not read as a field.
 # Tests only — the domain itself still touches no wire format.
 serde_json = { workspace = true }
-# This crate's own integration suites use its fake, which the feature above
+# This crate's own integration suites use its test support, which the feature above
 # keeps out of a production build.
 jojobot-domain = { path = ".", features = ["testing"] }
 [lints]

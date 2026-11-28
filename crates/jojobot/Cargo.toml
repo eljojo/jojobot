@@ -89,13 +89,13 @@ jojobot-mcp = { workspace = true, features = ["testing"] }
 tower = { version = "0.5", features = ["util"] }
 # A case on the slow-call warning moves the clock instead of waiting a minute.
 tokio = { workspace = true, features = ["test-util"] }
-# The fake store behind the domain's `testing` feature: the end-to-end tests
-# need a store that actually holds a write, with no network.
+# The log world behind the domain's `testing` feature: the end-to-end tests
+# need a State that actually holds a write, with no network.
 jojobot-domain = { workspace = true, features = ["testing"] }
 # `free_port`, for a test that spins up its own real Dolt store to prove the
-# boot's seed-before-guard ordering against the real adapter, not a fake that
-# cannot reproduce the failure (the fake never re-parses a kind from a stored
-# row, so it is not hostile where the real store is).
+# boot's seed-before-guard ordering against the real adapter, not an in-memory log that
+# cannot reproduce the failure (it never re-parses a kind from a stored row, so it is
+# not hostile where the real store is).
 jojobot-adapters = { workspace = true, features = ["testing"] }
 # rmcp client, for the end-to-end ping test. native-tls keeps the test build off
 # aws-lc/cmake, matching the server's TLS choice (the test server is plain HTTP).

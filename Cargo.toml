@@ -55,8 +55,8 @@ schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# --- async traits: the Memory port is async (its real adapter does I/O) and
-# dyn-dispatched (Arc<dyn Memory>); async-trait keeps it object-safe ---
+# --- async traits: the mail, session, teaching and request ports are async (their
+# adapters do I/O) and dyn-dispatched; async-trait keeps them object-safe ---
 async-trait = "0.1"
 
 # --- time: civil/zoned split at the type level (the bare-Z bug becomes uncompilable) ---
