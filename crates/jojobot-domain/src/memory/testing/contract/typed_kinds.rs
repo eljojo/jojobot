@@ -2,6 +2,7 @@
 
 use super::support::{add, capture, state};
 use super::*;
+use crate::memory::testing::LogMemory;
 use std::collections::BTreeMap;
 
 struct World {
@@ -13,7 +14,7 @@ struct World {
     guest_number: EntityId,
 }
 
-async fn world<M: Memory>(store: &M) -> World {
+async fn world(store: &LogMemory) -> World {
     let (o, _) = super::typed_addresses::world(store).await;
     let id = |s: &str| EntityId(s.to_string());
     let w = World {
@@ -87,7 +88,7 @@ fn visit(w: &World, object: &EntityId) -> NewFact {
     })
 }
 
-async fn location<M: Memory>(store: &M, edit: bool, inverse: bool) {
+async fn location(store: &LogMemory, edit: bool, inverse: bool) {
     let w = world(store).await;
     let control = capture(store, visit(&w, &w.venue)).await;
     assert_eq!(control.edge.as_ref().unwrap().object, w.venue);
@@ -141,23 +142,23 @@ async fn location<M: Memory>(store: &M, edit: bool, inverse: bool) {
     }
 }
 
-pub async fn b5_numbered_location_capture<M: Memory>(store: &M) {
+pub async fn b5_numbered_location_capture(store: &LogMemory) {
     location(store, false, false).await;
 }
 
-pub async fn b5_numbered_location_capture_refuses_a_person<M: Memory>(store: &M) {
+pub async fn b5_numbered_location_capture_refuses_a_person(store: &LogMemory) {
     location(store, false, true).await;
 }
 
-pub async fn b5_numbered_location_edit<M: Memory>(store: &M) {
+pub async fn b5_numbered_location_edit(store: &LogMemory) {
     location(store, true, false).await;
 }
 
-pub async fn b5_numbered_location_edit_refuses_a_person<M: Memory>(store: &M) {
+pub async fn b5_numbered_location_edit_refuses_a_person(store: &LogMemory) {
     location(store, true, true).await;
 }
 
-pub async fn run_all_typed_kinds<M: Memory>(store: &M) {
+pub async fn run_all_typed_kinds(store: &LogMemory) {
     b5_numbered_location_capture(store).await;
     b5_numbered_location_capture_refuses_a_person(store).await;
     b5_numbered_location_edit(store).await;
@@ -165,7 +166,7 @@ pub async fn run_all_typed_kinds<M: Memory>(store: &M) {
     b5_numbered_rename(store).await;
 }
 
-pub async fn b5_numbered_rename<M: Memory>(store: &M) {
+pub async fn b5_numbered_rename(store: &LogMemory) {
     let w = world(store).await;
     let first = EntityId("person:contract-typed-renamed".into());
     let last = EntityId("person:contract-typed-renamed-again".into());

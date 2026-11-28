@@ -12,6 +12,7 @@
 use super::numbered::{numbered, ordinances};
 use super::support::state;
 use super::*;
+use crate::memory::testing::LogMemory;
 use std::collections::BTreeMap;
 
 /// **The collection every case here uses, built once on a store**: numbered 1, 2,
@@ -19,9 +20,7 @@ use std::collections::BTreeMap;
 /// the collection's own is needed. The handles are ones the roster already holds
 /// and the mention cases of the numbered contract use; they are free on a store
 /// that does not run those.
-pub(super) async fn world<M: Memory + ?Sized>(
-    store: &M,
-) -> (super::numbered::Ordinances, EntityId) {
+pub(super) async fn world(store: &LogMemory) -> (super::numbered::Ordinances, EntityId) {
     let handles = [
         "topic:contract-ordinances-mention",
         "decision:contract-ordinance-mention-curfew",
@@ -53,8 +52,8 @@ pub(super) async fn world<M: Memory + ?Sized>(
 
 /// What a claim's field reads back as, by the claim's words: the stored value,
 /// not the echo of what was sent.
-async fn held_field<M: Memory + ?Sized>(
-    store: &M,
+async fn held_field(
+    store: &LogMemory,
     about: &EntityId,
     content: &str,
     key: &str,
@@ -67,8 +66,8 @@ async fn held_field<M: Memory + ?Sized>(
 
 /// **An edge's object may be a member's address**, and the edge is stored at the
 /// member. The same address for a number nobody holds is blocked.
-pub async fn a_numbered_address_is_an_edge_object_and_the_member_is_what_is_stored<M: Memory>(
-    store: &M,
+pub async fn a_numbered_address_is_an_edge_object_and_the_member_is_what_is_stored(
+    store: &LogMemory,
 ) {
     let (o, author) = world(store).await;
     let edge = |object: EntityId| Edge {
@@ -110,7 +109,7 @@ pub async fn a_numbered_address_is_an_edge_object_and_the_member_is_what_is_stor
 }
 
 /// **A ref may be a member's address**, and the member is what is stored.
-pub async fn a_numbered_address_is_a_ref_and_the_member_is_what_is_stored<M: Memory>(store: &M) {
+pub async fn a_numbered_address_is_a_ref_and_the_member_is_what_is_stored(store: &LogMemory) {
     let (o, author) = world(store).await;
     let landed = store
         .capture(NewFact {
@@ -134,7 +133,7 @@ pub async fn a_numbered_address_is_a_ref_and_the_member_is_what_is_stored<M: Mem
 
 /// **A field whose value names a member by its address links the member**, under
 /// a key nobody declared and under a key declared to hold a reference.
-pub async fn a_numbered_address_in_a_field_links_the_member<M: Memory>(store: &M) {
+pub async fn a_numbered_address_in_a_field_links_the_member(store: &LogMemory) {
     let (o, author) = world(store).await;
     let parking_address = numbered(&o.collection, 2).to_string();
     let fields = |key: &str, value: &str| BTreeMap::from([(key.to_string(), value.to_string())]);
@@ -202,7 +201,7 @@ pub async fn a_numbered_address_in_a_field_links_the_member<M: Memory>(store: &M
 /// **A member's address selects the row an edit or an archive changes.** The
 /// edit lands on the member and answers the member; a number nobody holds is an
 /// unknown entity, as it is for a read.
-pub async fn a_numbered_address_edits_and_archives_the_member<M: Memory>(store: &M) {
+pub async fn a_numbered_address_edits_and_archives_the_member(store: &LogMemory) {
     let (o, _) = world(store).await;
     let edited = store
         .update_entity(
@@ -260,7 +259,7 @@ pub async fn a_numbered_address_edits_and_archives_the_member<M: Memory>(store: 
 /// **An edit of a claim may replace its edge or a handle-valued field with a
 /// member's address**, and the member is what is stored; a number nobody holds
 /// is blocked and leaves the claim as it was.
-pub async fn a_numbered_address_replaces_an_edge_and_a_field_by_an_edit<M: Memory>(store: &M) {
+pub async fn a_numbered_address_replaces_an_edge_and_a_field_by_an_edit(store: &LogMemory) {
     let (o, author) = world(store).await;
     let made = store
         .capture(NewFact {
@@ -342,7 +341,7 @@ pub async fn a_numbered_address_replaces_an_edge_and_a_field_by_an_edit<M: Memor
 }
 
 /// The claim the edit cases work on, as it reads now.
-async fn claim_now<M: Memory + ?Sized>(store: &M, author: &EntityId) -> Fact {
+async fn claim_now(store: &LogMemory, author: &EntityId) -> Fact {
     let read = store.recall(author).await.expect("the author reads");
     let claim = read.iter().find(|f| f.content == "will be re-pointed");
     claim.expect("the claim the case wrote").clone()
@@ -351,7 +350,7 @@ async fn claim_now<M: Memory + ?Sized>(store: &M, author: &EntityId) -> Fact {
 /// **A member's address is a parent**, for a thing created under it and for a
 /// thing moved under it, and the member is what is stored. The member cannot be
 /// its own parent through its address, and a number nobody holds is blocked.
-pub async fn a_numbered_address_is_a_parent_and_the_member_is_what_is_stored<M: Memory>(store: &M) {
+pub async fn a_numbered_address_is_a_parent_and_the_member_is_what_is_stored(store: &LogMemory) {
     let (o, _) = world(store).await;
     let child = EntityId("thing:contract-ordinance-typed-child".to_string());
     let created = store
@@ -433,7 +432,7 @@ pub async fn a_numbered_address_is_a_parent_and_the_member_is_what_is_stored<M: 
 /// the screen that lets siblings share a numbered series.** Two things in one
 /// series under one parent are siblings whichever way the parent is spelled; a
 /// third under another parent is not, and is refused as resembling them.
-pub async fn a_numbered_spelling_of_the_parent_keeps_siblings_siblings<M: Memory>(store: &M) {
+pub async fn a_numbered_spelling_of_the_parent_keeps_siblings_siblings(store: &LogMemory) {
     let (o, _) = world(store).await;
     let series = |n: u32| EntityId(format!("thing:contract-series-{n}"));
     let under = |n: u32, parent: EntityId| NewEntity {
@@ -467,7 +466,7 @@ pub async fn a_numbered_spelling_of_the_parent_keeps_siblings_siblings<M: Memory
 /// **What a member's address stored follows the member's rename**: the edge, the
 /// ref and the field written by the cases above name the member by its permanent
 /// id, so they read as the new handle. Run after them.
-pub async fn what_a_numbered_address_stored_follows_the_members_rename<M: Memory>(store: &M) {
+pub async fn what_a_numbered_address_stored_follows_the_members_rename(store: &LogMemory) {
     let (o, author) = world(store).await;
     let renamed = EntityId("decision:contract-ordinance-typed-moved".to_string());
     store
@@ -508,7 +507,7 @@ pub async fn what_a_numbered_address_stored_follows_the_members_rename<M: Memory
 
 /// Numbered references pass the same gate that refuses a lone unknown name
 /// and a former handle used as a whole target, on capture and edit alike.
-pub async fn a_numbered_reference_keeps_both_existence_gates<M: Memory>(store: &M) {
+pub async fn a_numbered_reference_keeps_both_existence_gates(store: &LogMemory) {
     let (o, author) = world(store).await;
     store
         .declare_type(
@@ -644,7 +643,7 @@ pub async fn a_numbered_reference_keeps_both_existence_gates<M: Memory>(store: &
 }
 
 /// Every spec above, in one call.
-pub async fn run_all_typed_addresses<M: Memory>(store: &M) {
+pub async fn run_all_typed_addresses(store: &LogMemory) {
     super::typed_kinds::run_all_typed_kinds(store).await;
     a_numbered_address_is_an_edge_object_and_the_member_is_what_is_stored(store).await;
     a_numbered_address_is_a_ref_and_the_member_is_what_is_stored(store).await;

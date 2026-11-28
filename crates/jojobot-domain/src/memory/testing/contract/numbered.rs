@@ -1,5 +1,6 @@
 use super::support::{add, capture, edit, other_caller, state, state_patch};
 use super::*;
+use crate::memory::testing::LogMemory;
 use std::collections::BTreeMap;
 
 /// **A numbered collection and its members**, built the same way for every
@@ -1405,7 +1406,7 @@ pub async fn a_number_taken_back_before_the_member_joined_was_never_issued_here<
 }
 
 /// Every spec above, in one call — see [`base::run_all`].
-pub async fn run_all_numbered<M: Memory>(store: &M) {
+pub async fn run_all_numbered(store: &LogMemory) {
     a_member_is_named_by_its_number_and_the_collection_says_the_next(store).await;
     a_number_is_held_by_one_member_and_a_bad_value_is_refused(store).await;
     the_whole_subtree_is_the_scope_and_a_thing_outside_is_not(store).await;
