@@ -11,6 +11,7 @@
 use super::support::{capture, ensure, other_caller, state};
 use super::*;
 use crate::memory::capacity::RECORD_CAPACITY;
+use crate::memory::testing::LogMemory;
 
 fn note(home: &EntityId, content: &str) -> NewFact {
     NewFact::about(home.clone(), content, date(2026, 10, 1))
@@ -28,7 +29,7 @@ fn refusal(result: Result<Guarded<Fact>, MemoryError>) -> MemoryError {
 /// records it would displace.** An archived record, a child's record and a thought
 /// pointing at the thread take no slot; a rewrite adds none; a record archived
 /// makes room; a borrow lands one over, once, and archiving back repays it.
-pub async fn a_thread_holds_three_live_records_and_refuses_a_fourth<M: Memory>(store: &M) {
+pub async fn a_thread_holds_three_live_records_and_refuses_a_fourth(store: &LogMemory) {
     let thread = EntityId("thread:contract-records-three".into());
     let child = EntityId("decision:contract-records-three-child".into());
     let bot = EntityId("bot:contract-records-three-bot".into());
@@ -185,7 +186,7 @@ pub async fn a_thread_holds_three_live_records_and_refuses_a_fourth<M: Memory>(s
 
 /// **A thread that sets its own number is bounded by that instead**, on a number
 /// below the default and on one above it.
-pub async fn a_threads_own_record_number_replaces_the_default<M: Memory>(store: &M) {
+pub async fn a_threads_own_record_number_replaces_the_default(store: &LogMemory) {
     let small = EntityId("thread:contract-records-two".into());
     let large = EntityId("thread:contract-records-five".into());
     for id in [&small, &large] {
@@ -231,7 +232,7 @@ pub async fn a_threads_own_record_number_replaces_the_default<M: Memory>(store: 
 /// **A merge cannot bring a thread over its ceiling**, whether the duplicate
 /// brings thoughts or not, and a refusal moves nothing. The same merge lands
 /// where the records fit.
-pub async fn a_merge_cannot_bring_a_thread_over_its_record_ceiling<M: Memory>(store: &M) {
+pub async fn a_merge_cannot_bring_a_thread_over_its_record_ceiling(store: &LogMemory) {
     let thread = EntityId("thread:contract-records-merge".into());
     let fits = EntityId("topic:contract-records-merge-fits".into());
     let too_many = EntityId("topic:contract-records-merge-too-many".into());
@@ -312,7 +313,7 @@ fn numbered(home: &EntityId, content: &str, number: &str) -> NewFact {
 /// folds to the survivor's number or the duplicate's, whichever was written
 /// last, so a merge that fits only one of them is refused, and a refusal moves
 /// nothing. The same merge lands where the duplicate's number is the higher.
-pub async fn a_merge_is_held_to_the_lower_of_the_two_record_numbers<M: Memory>(store: &M) {
+pub async fn a_merge_is_held_to_the_lower_of_the_two_record_numbers(store: &LogMemory) {
     let survivor = EntityId("thread:contract-records-lower".into());
     let low = EntityId("topic:contract-records-lower-low".into());
     let high = EntityId("topic:contract-records-lower-high".into());
@@ -382,7 +383,7 @@ pub async fn a_merge_is_held_to_the_lower_of_the_two_record_numbers<M: Memory>(s
 /// ceiling.** The account a merge writes on the survivor says what jojobot did
 /// and takes no slot, so the records that arrive are the only ones counted, and
 /// the reserve is not spent.
-pub async fn a_merge_at_the_ceiling_leaves_the_survivor_at_the_ceiling<M: Memory>(store: &M) {
+pub async fn a_merge_at_the_ceiling_leaves_the_survivor_at_the_ceiling(store: &LogMemory) {
     let survivor = EntityId("thread:contract-records-account".into());
     let duplicate = EntityId("topic:contract-records-account-from".into());
     for id in [&survivor, &duplicate] {
@@ -421,7 +422,7 @@ pub async fn a_merge_at_the_ceiling_leaves_the_survivor_at_the_ceiling<M: Memory
 
 /// **A retype cannot make a thing a thread that holds more than a thread
 /// allows**, and the same retype lands where the records fit.
-pub async fn a_retype_cannot_make_a_thread_past_its_record_ceiling<M: Memory>(store: &M) {
+pub async fn a_retype_cannot_make_a_thread_past_its_record_ceiling(store: &LogMemory) {
     let crowded = EntityId("topic:contract-records-crowded".into());
     let fitting = EntityId("topic:contract-records-fitting".into());
     for id in [&crowded, &fitting] {
@@ -487,7 +488,7 @@ pub async fn a_retype_cannot_make_a_thread_past_its_record_ceiling<M: Memory>(st
 /// thread's review mark lands on a thread that holds its three live records,
 /// the count still reads three, and a fourth ordinary record is still refused.
 /// Another record that merely carries the stamp key takes its slot as any does.
-pub async fn the_review_mark_takes_no_slot_under_the_record_ceiling<M: Memory>(store: &M) {
+pub async fn the_review_mark_takes_no_slot_under_the_record_ceiling(store: &LogMemory) {
     use crate::memory::review::{DEFRAGGED_AT, REVIEW_MARK};
     let thread = EntityId("thread:contract-records-reviewed".into());
     ensure(store, &thread).await;
@@ -532,7 +533,7 @@ pub async fn the_review_mark_takes_no_slot_under_the_record_ceiling<M: Memory>(s
 /// **A record jojobot wrote about an act of its own takes no slot.** A record
 /// labelled as the engine's lands on a thread that holds its three live records,
 /// the count still reads three, and a fourth ordinary record is still refused.
-pub async fn an_engine_record_takes_no_slot_under_the_record_ceiling<M: Memory>(store: &M) {
+pub async fn an_engine_record_takes_no_slot_under_the_record_ceiling(store: &LogMemory) {
     use crate::memory::capacity::ENGINE_RECORD;
     let thread = EntityId("thread:contract-records-engine".into());
     ensure(store, &thread).await;
@@ -560,7 +561,7 @@ pub async fn an_engine_record_takes_no_slot_under_the_record_ceiling<M: Memory>(
 }
 
 /// Every spec above, in one call — see [`base::run_all`].
-pub async fn run_all_record_capacity<M: Memory>(store: &M) {
+pub async fn run_all_record_capacity(store: &LogMemory) {
     a_thread_holds_three_live_records_and_refuses_a_fourth(store).await;
     a_threads_own_record_number_replaces_the_default(store).await;
     a_merge_cannot_bring_a_thread_over_its_record_ceiling(store).await;
