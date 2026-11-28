@@ -1758,15 +1758,6 @@ impl Writes {
             };
             let job = job::current().unwrap_or_else(|| log.jobless_for(&fact));
             let at = log.clock().now();
-            if let Some(home) = &log.lease_home {
-                super::lease_home::check_claim(
-                    home.as_ref(),
-                    &Lent(log.port.as_ref()),
-                    &fact.subject,
-                    &fact.fields,
-                )
-                .await?;
-            }
             let admitted = match admit_fact(&Lent(log.port.as_ref()), &fact, &job, at).await? {
                 Ok(admitted) => admitted,
                 Err(Declined::Blocked {
@@ -1780,6 +1771,17 @@ impl Writes {
                 }
                 Err(Declined::Refused(error)) => return Err(error),
             };
+            // Ordered admission owns the source and reference refusals. A newer
+            // heartbeat can still refuse this candidate before anything commits.
+            if let Some(home) = &log.lease_home {
+                super::lease_home::check_claim(
+                    home.as_ref(),
+                    &Lent(log.port.as_ref()),
+                    &fact.subject,
+                    &fact.fields,
+                )
+                .await?;
+            }
             // The id of the call is spent in the batch of the write, once the write is
             // decided: a refusal or a block before this point leaves the id unspent.
             let address = log.read(|state| {
@@ -1884,15 +1886,6 @@ impl Writes {
                     });
                 }
             };
-            if let Some(home) = &log.lease_home {
-                super::lease_home::check_claim(
-                    home.as_ref(),
-                    &working,
-                    &fact.subject,
-                    &fact.fields,
-                )
-                .await?;
-            }
             let admitted = match Box::pin(admit_fact(&working, &fact, &job, at)).await? {
                 Ok(admitted) => admitted,
                 Err(Declined::Blocked {
@@ -1906,6 +1899,15 @@ impl Writes {
                 }
                 Err(Declined::Refused(error)) => return Err(error),
             };
+            if let Some(home) = &log.lease_home {
+                super::lease_home::check_claim(
+                    home.as_ref(),
+                    &working,
+                    &fact.subject,
+                    &fact.fields,
+                )
+                .await?;
+            }
             for event in &admitted.events {
                 let _ = working.apply(event);
             }
@@ -1984,17 +1986,6 @@ impl Writes {
         // Boxed: the decision's future is large, and every caller of the verb holds it.
         Box::pin(async move {
             let call = log.entered("update_fact").await?;
-            if patch.role_move.is_none()
-                && let Some(home) = &log.lease_home
-            {
-                super::lease_home::check_claim(
-                    home.as_ref(),
-                    &Lent(log.port.as_ref()),
-                    &address.home,
-                    &patch.fields,
-                )
-                .await?;
-            }
             if let Some(home) = &log.lease_home
                 && let Some(renewed) =
                     renew_in_place(home.as_ref(), &Lent(log.port.as_ref()), address, &patch).await?
@@ -2024,6 +2015,9 @@ impl Writes {
                 (Some(run_bots), false) => run_bots(asked.into_iter().collect()).await?,
                 _ => Default::default(),
             };
+            let heartbeat_fields = (patch.role_move.is_none()
+                && memory::role_named_by(&address.home).is_some())
+            .then(|| patch.fields.clone());
             let request = patch_write::request_of(
                 address,
                 patch,
@@ -2045,6 +2039,15 @@ impl Writes {
                 }
                 Err(Declined::Refused(error)) => return Err(error),
             };
+            if let (Some(home), Some(fields)) = (&log.lease_home, &heartbeat_fields) {
+                super::lease_home::check_claim(
+                    home.as_ref(),
+                    &Lent(log.port.as_ref()),
+                    &address.home,
+                    fields,
+                )
+                .await?;
+            }
             if let Some(report) = &log.must_reporter {
                 report(patched.verdict);
             }
