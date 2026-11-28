@@ -1,4 +1,4 @@
-//! **A merge is an appended event, proven against any [`Memory`] adapter**
+//! **A merge is an appended event, proven over [`LogMemory`]**
 //! (card 2248). The fold writes one event naming the folded thing, the survivor,
 //! the moment and the run, and the map from each folded claim's old address to
 //! the address it has under the survivor. An address handed out before the
@@ -12,8 +12,8 @@ use super::*;
 /// One boy folded into another, with two claims on the folded one and one on
 /// the survivor, so both sides own an `f1`. Returns `(survivor, folded, [the
 /// folded claims])`.
-async fn fold_one_into_the_other<M: Memory>(
-    store: &M,
+async fn fold_one_into_the_other(
+    store: &LogMemory,
     survivor: &str,
     folded: &str,
     watcher: &str,
@@ -95,9 +95,7 @@ async fn fold_one_into_the_other<M: Memory>(
 
 /// **The merge reads back as an event with its session, and the map says where
 /// each claim went.**
-pub async fn a_merge_reads_back_as_an_event_with_its_session_and_the_claim_map<M: Memory>(
-    store: &M,
-) {
+pub async fn a_merge_reads_back_as_an_event_with_its_session_and_the_claim_map(store: &LogMemory) {
     let (survivor, folded, moved) = fold_one_into_the_other(
         store,
         "contract-merge-event-apu",
@@ -176,7 +174,7 @@ pub async fn a_merge_reads_back_as_an_event_with_its_session_and_the_claim_map<M
 /// **An address handed out before the merge still names its claim.** Read,
 /// edited and taken back through the old address, the claim answers at its new
 /// one; an address that never was a claim is still refused as before.
-pub async fn an_address_from_before_a_merge_still_names_its_claim<M: Memory>(store: &M) {
+pub async fn an_address_from_before_a_merge_still_names_its_claim(store: &LogMemory) {
     let (survivor, folded, moved) = fold_one_into_the_other(
         store,
         "contract-merge-address-ned",
@@ -335,8 +333,8 @@ pub async fn an_address_from_before_a_merge_still_names_its_claim<M: Memory>(sto
 /// address the first merge gave it names the same claim. Every store follows a
 /// chain of merges to the same end, which is what the one walk in
 /// [`crate::memory::claim_walk`] gives them.
-pub async fn an_address_from_before_a_chain_of_merges_names_its_claim_at_the_end<M: Memory>(
-    store: &M,
+pub async fn an_address_from_before_a_chain_of_merges_names_its_claim_at_the_end(
+    store: &LogMemory,
 ) {
     let (middle, first, moved) = fold_one_into_the_other(
         store,
@@ -429,7 +427,7 @@ pub async fn an_address_from_before_a_chain_of_merges_names_its_claim_at_the_end
 /// the last, an address from before any merge names it there, and its writes read
 /// at the address it is served at. No count of merges is a point past which a
 /// claim drops out of a read.
-pub async fn a_chain_of_sixty_five_merges_loses_no_claim<M: Memory>(store: &M) {
+pub async fn a_chain_of_sixty_five_merges_loses_no_claim(store: &LogMemory) {
     const THINGS: usize = 66;
     let mut chain = Vec::with_capacity(THINGS);
     // Two things whose slugs sit within two edits of each other are a near-miss
@@ -498,7 +496,7 @@ pub async fn a_chain_of_sixty_five_merges_loses_no_claim<M: Memory>(store: &M) {
 /// gave it, and the writes that record who made it stay where it was made. The
 /// refusal of another session is the pair: a rewrite that ignored the session
 /// would pass the first half alone.
-pub async fn merged_testimony_is_rewritten_only_by_the_session_that_made_it<M: Memory>(store: &M) {
+pub async fn merged_testimony_is_rewritten_only_by_the_session_that_made_it(store: &LogMemory) {
     let survivor = EntityId::person(format!("person:{}", "contract-merged-testimony-keeper"));
     let folded = EntityId::person(format!("person:{}", "contract-merged-testimony-mover"));
     for id in [&survivor, &folded] {
@@ -573,7 +571,7 @@ pub async fn merged_testimony_is_rewritten_only_by_the_session_that_made_it<M: M
 /// folded thing set `colour` and the survivor never did; after the merge the
 /// survivor holds it, and the trail of every key the thing ever had names it. The
 /// survivor's own key is the pair, so the trail is not simply everything.
-pub async fn a_key_only_the_folded_thing_wrote_has_a_trail_on_the_survivor<M: Memory>(store: &M) {
+pub async fn a_key_only_the_folded_thing_wrote_has_a_trail_on_the_survivor(store: &LogMemory) {
     let survivor = EntityId::person(format!("person:{}", "contract-folded-key-trail-keeper"));
     let folded = EntityId::person(format!("person:{}", "contract-folded-key-trail-mover"));
     for id in [&survivor, &folded] {
@@ -635,8 +633,8 @@ pub async fn a_key_only_the_folded_thing_wrote_has_a_trail_on_the_survivor<M: Me
 /// staged the claim by the means its store has for standing up damage, and
 /// `mapped` is a claim the event did list. The address still reads the stray
 /// claim, and the survivor still serves the mapped one, which is the pair.
-pub async fn a_claim_under_a_folded_key_that_no_event_lists_is_served_to_nobody<M: Memory>(
-    store: &M,
+pub async fn a_claim_under_a_folded_key_that_no_event_lists_is_served_to_nobody(
+    store: &LogMemory,
     survivor: &EntityId,
     folded: &EntityId,
     stray: &str,
