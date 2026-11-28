@@ -34,6 +34,8 @@ impl super::DoltMemory {
     /// **Give a badge to every row written without one**, for the cases that seed rows
     /// below the surface and then read them through the mail and session migrations.
     /// No boot calls it: a row a build wrote carries its badge. Returns how many it gave.
+    ///
+    /// TEMPORARY(9.3.6): the mail and session migration cases still seed rows; goes with @work:q-936-mail-as-events and @work:q-936-sessions-as-events.
     pub async fn badge_the_unbadged(&self) -> Result<usize, MemoryError> {
         let waiting: Vec<String> =
             sqlx::query_scalar("SELECT id FROM entity WHERE badge IS NULL ORDER BY id")
