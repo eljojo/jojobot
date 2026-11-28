@@ -355,9 +355,8 @@ async fn fill_served(served: &ServedState) {
 }
 
 /// **The search index's fill**: a full scan of the memory the fold serves. It reads
-/// the claims State, so it runs once the ledgers are open and, on a store whose import
-/// is owed, once the import has run: before that the State holds no claims and every
-/// document is read from the store one thing at a time.
+/// the claims State, so it runs once the ledgers are open: before that the State holds no
+/// claims and every document is read from the store one thing at a time.
 async fn fill_search(indexed: &IndexedMemory) {
     match timed("search-memory", indexed.rebuild_scanned()).await {
         Ok(scan) => {
@@ -374,9 +373,8 @@ async fn fill_search(indexed: &IndexedMemory) {
 }
 
 /// **The mail search index's fill**: one full read of the board. A mention in a message
-/// is rendered from the claims State, so it runs once the ledgers are open and, on a
-/// store whose import is owed, once the import has run: before that the State cannot
-/// answer and the read fails.
+/// is rendered from the claims State, so it runs once the ledgers are open: before that the
+/// State cannot answer and the read fails.
 ///
 /// A failed board read is not fatal, exactly as a failed doc scan is not: the store is
 /// the truth, the memory half is untouched, and `search` reports the gap in every
@@ -576,8 +574,9 @@ pub async fn boot_store_observed(
     // row repairs) therefore run only before the import, which takes in what they
     // wrote. **After it, one that is still owed is named at error level and not
     // run**, so a build that adds or renames one cannot pass the upgrade gate.
-    // Answered once, here, for this and for the journal switch further down.
-    let import_done = jojobot_adapters::claims_import::claims_import_done(
+    // Read once, here, for the refusal below only: a fresh store begins its log before
+    // anything fills, so every store takes the one path after it.
+    let log_holds_an_import = jojobot_adapters::claims_import::claims_import_done(
         &jojobot_adapters::writer::Writer::default(),
         store.pool(),
     )
@@ -590,7 +589,7 @@ pub async fn boot_store_observed(
     // **A store that holds memory rows and no claims import is refused.** Production
     // imported its memory at 9.3.3 and a fresh store holds no rows, so this is a store
     // no build of this line has served. Serving it would give a State with no history.
-    if !import_done
+    if !log_holds_an_import
         && jojobot_adapters::claims_import::memory_rows_held(store.pool())
             .await
             .map_err(|why| {
@@ -637,44 +636,63 @@ pub async fn boot_store_observed(
     );
     let indexed = assemble_index(&served)?;
     served.writer().set_boot_migrations(&applied);
-    // **The ledgers open before anything fills, when the import is done**: the State
-    // answers nothing until they are open, and a fill that ran first would read the
-    // store thing by thing for every document of the index. A store whose import is
-    // still owed has no State to open; its fill reads the store, once.
-    if import_done {
-        Box::pin(timed(
-            "open-ledgers",
-            served.writer().open_ledgers(store.pool()),
-        ))
-        .await
-        .map_err(|why| {
-            let line = format!("the ledgers could not be opened at startup: {why}");
+    // **A fresh store's claims log begins here**, before the ledgers open and before the
+    // entity-creating startup passes: it holds the supply identity of each supplied record
+    // and the event that ends an import. Entity creation is admitted over this State, so it
+    // cannot run before, and a store that has no State at the fill reads the store thing by
+    // thing for every document of the index. A log that already holds a claims event is
+    // never begun twice.
+    let began_a_log = match timed(
+        "claims-import",
+        Box::pin(jojobot_adapters::claims_import::begin_a_fresh_log(
+            &served.writer(),
+            store.pool(),
+            &supplied,
+            clock.now(),
+        )),
+    )
+    .await
+    {
+        Ok(jojobot_adapters::claims_import::Imported::Done { events, .. }) => {
+            tracing::info!(events, "imported today's claims into the event log");
+            true
+        }
+        Ok(jojobot_adapters::claims_import::Imported::AlreadyDone) => {
+            tracing::info!("claims import: already done");
+            false
+        }
+        // **A failed import stops the boot, whatever the error** (the import runs
+        // once and completes before the server answers and before any writer
+        // emits). A store that failed transiently heals on the restart, because
+        // nothing was appended and the import runs again; a data failure needs a
+        // fix and is loud. A boot that went on would serve a state with no history.
+        Err(why) => {
+            let line = claims_import_failure(&why);
             tracing::error!("{line}");
-            anyhow::anyhow!("{line}")
-        })?;
-    }
+            anyhow::bail!("{line}");
+        }
+    };
+    // **The ledgers open before anything fills**: the State answers nothing until they are
+    // open, and a fill that ran first would read the store thing by thing for every document
+    // of the index.
+    Box::pin(timed(
+        "open-ledgers",
+        served.writer().open_ledgers(store.pool()),
+    ))
+    .await
+    .map_err(|why| {
+        let line = format!("the ledgers could not be opened at startup: {why}");
+        tracing::error!("{line}");
+        anyhow::anyhow!("{line}")
+    })?;
     // **The kinds are declared in the log before any pass reads the State for them**: the
     // permanent-id pass parses the mentions of old mail against the kinds the State holds, and
-    // a log written before the State held kind objects holds none until this runs. A store
-    // whose import is owed declares them after its log begins, below.
-    if import_done {
-        declare_the_kinds(&served, &store, &held_kinds, &clock).await?;
-    }
-    // **A store whose import is owed fills the index after the import**, below.
-    if import_done {
-        fill_served(&served).await;
-        fill_search(&indexed).await;
-    } else {
-        fill_served(&served).await;
-    }
-    // **A boot write is bare only on a fresh store.** Once the log holds its first
-    // claims event the State exists, so the passes below write through a journaled
-    // store and every row they write has an event. A fresh store has no State until
-    // its log begins, so a refresh reads the store until then.
-    // `import_done` was answered before the store passes above.
-    if import_done {
-        bare_memory.start_journaling();
-    }
+    // a log written before the State held kind objects holds none until this runs.
+    declare_the_kinds(&served, &store, &held_kinds, &clock).await?;
+    fill_served(&served).await;
+    // **A boot write goes through a journaled store.** The log holds its first claims event
+    // by here, so the State exists, and every row the passes below write has an event.
+    bare_memory.start_journaling();
 
     // **The ports mail and sessions are served from.** Rows in the SQL store,
     // both over the one pool.
@@ -811,10 +829,7 @@ pub async fn boot_store_observed(
         ),
     }
     // Mail goes into the SAME index — one front door, one ranked list. The board is
-    // read once at boot, below or after the import (see `fill_mail_search`).
-    if import_done {
-        fill_mail_search(&wired.mail_index).await;
-    }
+    // read once at boot, after the supply reconcile (see `fill_mail_search`).
     let mailboxes: Arc<dyn Mailboxes> = wired.mailboxes;
     // **The retrieval port holds both halves, because an answer spans both.**
     // Each half refreshes itself from its own store before a search answers, so
@@ -823,84 +838,13 @@ pub async fn boot_store_observed(
     // the port is not on either of them.
     // **The third half: a bot's own runs.** Owner-scoped when a query asks, so
     // every bot's runs are indexed and each caller is served only its own.
-    if import_done {
-        fill_session_search(&wired.sessions_indexed).await;
-    }
     let search = wired.search;
 
-    // **A fresh store's claims log begins here**, before the entity-creating startup
-    // passes: it holds the supply identity of each supplied record and the event that
-    // ends an import. Entity creation is admitted over this State, so it cannot run
-    // before. A log that already holds a claims event is never begun twice.
-    match timed(
-        "claims-import",
-        Box::pin(jojobot_adapters::claims_import::begin_a_fresh_log(
-            &served.writer(),
-            store.pool(),
-            &supplied,
-            clock.now(),
-        )),
-    )
-    .await
-    {
-        Ok(jojobot_adapters::claims_import::Imported::Done { events, .. }) => {
-            tracing::info!(events, "imported today's claims into the event log");
-            // **Covered before anything serves**, so a stop with no orderly end does
-            // not leave the next boot to replay the import. The teaching import's
-            // snapshot is of a log that held no claims yet.
-            snapshots.after_import().await;
-        }
-        Ok(jojobot_adapters::claims_import::Imported::AlreadyDone) => {
-            tracing::info!("claims import: already done")
-        }
-        // **A failed import stops the boot, whatever the error** (the import runs
-        // once and completes before the server answers and before any writer
-        // emits). A store that failed transiently heals on the restart, because
-        // nothing was appended and the import runs again; a data failure needs a
-        // fix and is loud. A boot that went on would serve a state with no history.
-        Err(why) => {
-            let line = claims_import_failure(&why);
-            tracing::error!("{line}");
-            anyhow::bail!("{line}");
-        }
-    }
-
-    // **The renewals the heartbeat home holds go over the State the begun log filled**:
-    // a fresh store filled the fold before the State held any claim.
-    if !import_done && let Err(e) = served.load_leases().await {
-        tracing::warn!(
-            error = %e,
-            "the heartbeat home could not be read, so a read the State answers fails and a \
-             read not yet moved onto the State goes to the store, until a write through this \
-             process fills the fold again"
-        );
-    }
-
-    // **The ledgers are open before a pass writes through them.** A store whose import was
-    // done opened them above; a fresh store has begun its log now, and the passes below write
-    // over its State through the writer, which the mail rail may not have opened by here.
-    if !import_done {
-        served
-            .writer()
-            .open_ledgers(store.pool())
-            .await
-            .map_err(|why| {
-                let line = format!("the ledgers could not be opened after the import: {why}");
-                tracing::error!("{line}");
-                anyhow::anyhow!("{line}")
-            })?;
-    }
-
-    // A store whose import was done declared them before the permanent-id pass above.
-    if !import_done {
-        declare_the_kinds(&served, &store, &held_kinds, &clock).await?;
-    }
-
-    // **Startup writes use the State of the begun log and emit their own events.**
-    // Entity seeds now write through the journal, before the supply reconcile and
-    // the final search fill.
-    if !import_done {
-        bare_memory.start_journaling();
+    // **A log begun by this boot is covered before anything serves**, so a stop with no
+    // orderly end does not leave the next boot to replay the import. The teaching import's
+    // snapshot is of a log that held no claims yet.
+    if began_a_log {
+        snapshots.after_import().await;
     }
 
     // **The one handle the process writes memory through**: the verbs that have moved
@@ -949,14 +893,13 @@ pub async fn boot_store_observed(
         }
     }
 
-    // **The search index fills from the State now that the import has run.** The
-    // import opened the ledgers and the State holds every claim. Mail and the runs fill
-    // beside it, because a mention in either is rendered from that State.
-    if !import_done {
-        fill_search(&indexed).await;
-        fill_mail_search(&wired.mail_index).await;
-        fill_session_search(&wired.sessions_indexed).await;
-    }
+    // **The search index fills from the State once the reconcile above has bound what this
+    // build supplies**, so every supplied record is in it. The ledgers are open and the State
+    // holds every claim. Mail and the runs fill beside it, because a mention in either is
+    // rendered from that State.
+    fill_search(&indexed).await;
+    fill_mail_search(&wired.mail_index).await;
+    fill_session_search(&wired.sessions_indexed).await;
 
     Ok(Booted {
         served: bare_memory,
