@@ -1167,3 +1167,96 @@ async fn the_account_of_a_merge_names_the_survivor_in_the_receipt_and_in_a_later
         .expect("the survivor serves the account");
     assert_eq!(account.content, "same as @person:marge");
 }
+
+/// **A merge that landed answers its caller even when the State cannot be read after the
+/// commit.** The port stops lending the State once the batch is on the log. The merge is
+/// on the log, so the caller is told it landed: the survivor, the folded handle, the count
+/// of claims moved and the account. A retry would be refused as already merged, and a read
+/// after the outage shows the new world.
+#[tokio::test]
+async fn a_merge_that_landed_answers_when_the_state_cannot_be_read_after_the_commit() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::Event;
+    use jojobot_domain::log::claims::{ClaimEvent, ClaimsLender, State, WritePort};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// A port whose State is unreadable once a batch has landed through it.
+    struct BlindAfterTheCommit {
+        inner: Arc<dyn WritePort>,
+        landed: AtomicBool,
+    }
+    impl ClaimsLender for BlindAfterTheCommit {
+        fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
+            !self.landed.load(Ordering::SeqCst) && self.inner.lend(read)
+        }
+    }
+    #[async_trait::async_trait]
+    impl WritePort for BlindAfterTheCommit {
+        async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+            self.inner.settle().await
+        }
+        fn needs_the_writer(&self) -> bool {
+            self.inner.needs_the_writer()
+        }
+        async fn submit(
+            &self,
+            receipt: Option<(jojobot_domain::request::Reservation, String)>,
+            ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+            claims: Vec<Event<ClaimEvent>>,
+            at: jiff::Timestamp,
+        ) -> Result<(), jojobot_domain::memory::MemoryError> {
+            self.inner.submit(receipt, ledger, claims, at).await?;
+            self.landed.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+        fn app_attempt(
+            &self,
+            key: &jojobot_domain::request::events::AppKey,
+        ) -> Result<
+            Option<(String, jojobot_domain::app::AppReceipt)>,
+            jojobot_domain::memory::MemoryError,
+        > {
+            self.inner.app_attempt(key)
+        }
+    }
+
+    let (world, port) = world().await;
+    let (homer, marge) = (person("homer"), person("marge"));
+    add(&port, &homer, "Homer").await;
+    add(&port, &marge, "Marge").await;
+    say(&port, &homer, "plays the saxophone", 1, ("note", "n1")).await;
+    let blind = Writes::over_log(
+        Arc::new(BlindAfterTheCommit {
+            inner: world.port(),
+            landed: AtomicBool::new(false),
+        }),
+        Clock::Real,
+    )
+    .serialised_by(world.writer().serial());
+
+    let merged = blind
+        .merge(
+            &homer,
+            &marge,
+            Some("same as @person:homer"),
+            date(2026, 9, 3),
+            &person("sigma"),
+            None,
+        )
+        .await
+        .expect("a merge that is on the log answers its caller");
+    assert_eq!(merged.survivor.id, marge);
+    assert_eq!(merged.folded, homer);
+    assert_eq!(merged.rehomed, 1, "the one claim of the folded thing moved");
+
+    let served = port.reads.recall(&marge).await.expect("recall ok");
+    assert_eq!(
+        served
+            .iter()
+            .map(|fact| fact.content.as_str())
+            .collect::<Vec<_>>(),
+        ["plays the saxophone", "same as @person:marge"],
+        "the merge is on the log: the moved claim and the account"
+    );
+}

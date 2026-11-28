@@ -1490,6 +1490,22 @@ impl Writes {
             true => Some(log.read(|state| patch_write::storage_key_in(state, &plan.folded))?),
             false => None,
         };
+        // **The receipt is made before the append**, from a copy of the State with the merge
+        // applied, as a creation's is: a read that fails after the commit would answer an
+        // error for a merge that landed, and a retry would be refused as already merged.
+        let account = super::import::record_id(&plan.survivor, &plan.account.0);
+        let (mut survived, mut record) = {
+            let mut staged = log.read(Clone::clone)?;
+            for event in &events {
+                let _ = staged.apply(event);
+            }
+            let handle = staged.handle(&plan.survivor);
+            handle
+                .and_then(|handle| Some((staged.entity(&handle)?, staged.fact(&account)?)))
+                .ok_or_else(|| {
+                    MemoryError::Store("the merge's survivor and account are not held".to_string())
+                })?
+        };
         log.port
             .submit(receipt, Vec::new(), events.clone(), at)
             .await?;
@@ -1500,19 +1516,15 @@ impl Writes {
             let _ = home.clear(key).await;
         }
         log.landed(&call, &events).await;
-        let account = super::import::record_id(&plan.survivor, &plan.account.0);
-        let (survived, record) = log
-            .read(|state| {
-                let handle = state.handle(&plan.survivor)?;
-                let served = state.entity(&handle)?;
-                let record = state.fact(&account)?;
-                Some((served, record))
-            })?
-            .ok_or_else(|| {
-                MemoryError::Store("the merge committed and its survivor is not held".to_string())
-            })?;
-        let mut record = record;
-        Box::pin(mention::rendered_fact_after(log, &mut record)).await?;
+        // **Best effort from here**: the State as it stands after the commit refines the
+        // receipt when it answers, and the receipt staged above stands when it does not.
+        if let Ok(Some((served, held))) = log.read(|state| {
+            let handle = state.handle(&plan.survivor)?;
+            Some((state.entity(&handle)?, state.fact(&account)?))
+        }) {
+            (survived, record) = (served, held);
+        }
+        let _ = Box::pin(mention::rendered_fact_after(log, &mut record)).await;
         Ok(Merge {
             survivor: survived,
             folded: folded.clone(),
