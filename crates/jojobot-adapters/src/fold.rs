@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use async_trait::async_trait;
 
-use jojobot_domain::memory::{EntityId, Memory, MemoryError};
+use jojobot_domain::memory::{EntityId, MemoryError};
 #[cfg(test)]
 use jojobot_domain::memory::{
     Fact, FactAddress, search,
