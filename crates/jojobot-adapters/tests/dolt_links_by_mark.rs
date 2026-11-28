@@ -823,19 +823,20 @@ async fn the_record_and_the_fold_link_by_the_marks_and_not_by_the_words() {
             "{what}: only the marked item links, never the plain words"
         );
     }
-    for (what, pointing) in [
-        (
-            "the store",
-            reads.referring_to(&alpha).await.expect("answers"),
-        ),
-        (
-            "the fold",
-            folded.reads().referring_to(&alpha).await.expect("answers"),
-        ),
-    ] {
+    for (what, layer) in [("the store", reads.clone()), ("the fold", folded.reads())] {
+        let pointing = layer.referring_to(&alpha).await.expect("answers");
         assert!(
             pointing.is_empty(),
             "{what}: nothing points at alpha: {pointing:?}"
+        );
+        // The same read answers for the marked item: both claims that carry beta's mark
+        // point at it, so an empty answer for alpha is the rule and not a read that
+        // answers nothing.
+        let marked = layer.referring_to(&beta).await.expect("answers");
+        assert_eq!(
+            marked.len(),
+            2,
+            "{what}: the two claims that mark beta point at it: {marked:?}"
         );
     }
     readers::assert_log_links(reads.clone(), port.clone(), &holder, &alpha, &beta, false).await;
