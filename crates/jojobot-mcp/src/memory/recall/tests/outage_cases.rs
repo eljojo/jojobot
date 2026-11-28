@@ -718,3 +718,103 @@ async fn owned_work_moved_to_now_over_an_unreadable_instance_record_does_not_fil
     assert!(landed.get("reads_left").is_none(), "{landed}");
     assert_eq!(working_on().await.as_deref(), Some("work:delta"));
 }
+
+/// An edit of the claim at `address` that sets the status to `word`, through `jojobot`.
+async fn edited_status(jojobot: &Jojobot, address: &str, word: &str) -> serde_json::Value {
+    json_of(
+        &jojobot
+            .update_fact(Parameters(UpdateFactArgs {
+                sets: Some(std::collections::BTreeMap::from([(
+                    "status".to_string(),
+                    word.to_string(),
+                )])),
+                ..update_args(address)
+            }))
+            .await
+            .expect("update_fact call ok"),
+    )
+}
+
+/// An edit of the thing `work` that sets the status to `word`, through `jojobot`.
+async fn relabelled_status(jojobot: &Jojobot, work: &str, word: &str) -> serde_json::Value {
+    let args: UpdateEntityArgs = serde_json::from_value(serde_json::json!({
+        "handle": work,
+        "sets": {"status": word},
+        "sid": crate::harness::TEST_SID,
+    }))
+    .expect("the arguments of update_entity");
+    json_of(
+        &jojobot
+            .update_entity(Parameters(args))
+            .await
+            .expect("update_entity call ok"),
+    )
+}
+
+/// **An edit that finishes a thing over an unreadable instance record names the due day it left
+/// undone, on both edit verbs** (rule 130). The healthy edit of `shipped` takes the stored day off
+/// and carries no `reads_left`; the blind one lands, keeps the day, and names `due_on` read from
+/// `instance_fields`, as a capture of the same word does.
+/// Sabotage: record no entry for the due day when the instance record cannot be read.
+#[tokio::test]
+async fn an_edit_over_an_unreadable_instance_record_names_the_due_day_it_left() {
+    let (healthy, blind) = faulted_reads(&Served::plain(), |read, subject| match (read, subject) {
+        ("fields", "topic:instance") => Err(jojobot_domain::memory::MemoryError::Store(
+            "the instance cannot be read".into(),
+        )),
+        _ => Ok(()),
+    });
+    an_instance_mapping_shipped_and_doing(&healthy).await;
+    let due_on = serde_json::json!({"what": "due_on", "read": "instance_fields"});
+    let named = |receipt: &serde_json::Value| {
+        receipt["reads_left"]["not_worked_out"]
+            .as_array()
+            .is_some_and(|left| left.contains(&due_on))
+    };
+
+    // The edit of a claim.
+    for work in ["work:delta", "work:gamma"] {
+        work_with(&healthy, work, &[("decide_by", "2031-11-01")]).await;
+    }
+    let delta = set_status(&healthy, "work:delta", "next").await["address"]
+        .as_str()
+        .expect("the claim has an address")
+        .to_string();
+    let gamma = set_status(&healthy, "work:gamma", "next").await["address"]
+        .as_str()
+        .expect("the claim has an address")
+        .to_string();
+    let landed = edited_status(&healthy, &delta, "shipped").await;
+    assert!(landed.get("reads_left").is_none(), "{landed}");
+    assert!(fields_of(&healthy, "work:delta").await["due_on"].is_null());
+    let blind_landed = edited_status(&blind, &gamma, "shipped").await;
+    assert!(
+        blind_landed["address"].is_string(),
+        "the edit landed: {blind_landed}"
+    );
+    assert!(
+        named(&blind_landed),
+        "the due day left undone is named: {blind_landed}"
+    );
+    assert_eq!(
+        fields_of(&healthy, "work:gamma").await["due_on"],
+        "2031-11-01"
+    );
+
+    // The edit of a thing.
+    for work in ["work:omega", "work:kappa"] {
+        work_with(&healthy, work, &[("decide_by", "2031-11-01")]).await;
+    }
+    let landed = relabelled_status(&healthy, "work:omega", "shipped").await;
+    assert!(landed.get("reads_left").is_none(), "{landed}");
+    assert!(fields_of(&healthy, "work:omega").await["due_on"].is_null());
+    let blind_landed = relabelled_status(&blind, "work:kappa", "shipped").await;
+    assert!(
+        named(&blind_landed),
+        "the due day left undone is named: {blind_landed}"
+    );
+    assert_eq!(
+        fields_of(&healthy, "work:kappa").await["due_on"],
+        "2031-11-01"
+    );
+}
