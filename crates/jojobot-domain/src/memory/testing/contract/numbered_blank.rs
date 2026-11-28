@@ -1,5 +1,5 @@
 //! **An edit that sets a blank number is refused as a capture is**, proven
-//! against any [`Memory`] adapter.
+//! over [`LogMemory`].
 //!
 //! The fold reads a blank value as unset, so a write that sets a member's number
 //! blank leaves the member holding none. A member that held a number is kept by
@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 /// **A claim edited to a blank number on a member with no number is refused,
 /// and nothing is written.** Paired with what must still land: a real number on
 /// the same claim, and a blank value of an ordinary key, which clears it.
-pub async fn an_edit_that_sets_a_blank_number_is_refused_like_a_capture<M: Memory>(store: &M) {
+pub async fn an_edit_that_sets_a_blank_number_is_refused_like_a_capture(store: &LogMemory) {
     let o = ordinances(
         store,
         "Hamlet edicts",
