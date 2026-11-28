@@ -1,5 +1,6 @@
 use super::support::{add, capture, edit, other_caller, state};
 use super::*;
+use crate::memory::testing::LogMemory;
 
 // --- retrieval: the search verb ------------------------------------------
 //
@@ -28,7 +29,7 @@ fn fact_hits(hits: &[Hit]) -> Vec<&Fact> {
 /// **Read-back extends to the index.** A fact captured a moment ago is
 /// findable by the next search call, with no restart — otherwise "captured"
 /// means "written somewhere the assistant can't look".
-pub async fn search_finds_a_fact_captured_moments_ago<M: Memory, S: Search>(store: &M, search: &S) {
+pub async fn search_finds_a_fact_captured_moments_ago<S: Search>(store: &LogMemory, search: &S) {
     let subject = EntityId::person("person:contract-searchable");
     let captured = capture(
         store,
@@ -82,8 +83,8 @@ async fn existing_thing_is_found_by_its_own_word<S: Search>(
 /// half: nothing is written, because there is nothing to write — the
 /// fixture wiring the supplied record is the caller's, so the word
 /// searched for on that side must match what that fixture names it.
-pub async fn a_things_own_word_is_found_stored_and_supplied<M: Memory, SM: Search, SS: Search>(
-    stored: &M,
+pub async fn a_things_own_word_is_found_stored_and_supplied<SM: Search, SS: Search>(
+    stored: &LogMemory,
     stored_search: &SM,
     supplied_search: &SS,
 ) {
@@ -116,7 +117,7 @@ pub async fn a_things_own_word_is_found_stored_and_supplied<M: Memory, SM: Searc
 /// **The negative is paired here on purpose.** A record that made no
 /// promise about how long it stays good comes back with none, so this
 /// cannot pass on a build that fills the field in on the way through.
-pub async fn a_hit_carries_the_clocks_the_store_kept<M: Memory, S: Search>(store: &M, search: &S) {
+pub async fn a_hit_carries_the_clocks_the_store_kept<S: Search>(store: &LogMemory, search: &S) {
     let subject = EntityId::person("person:contract-nelson");
     let watched = capture(
         store,
@@ -164,8 +165,8 @@ pub async fn a_hit_carries_the_clocks_the_store_kept<M: Memory, S: Search>(store
     );
 }
 
-pub async fn search_fact_hits_carry_an_address_and_provenance<M: Memory, S: Search>(
-    store: &M,
+pub async fn search_fact_hits_carry_an_address_and_provenance<S: Search>(
+    store: &LogMemory,
     search: &S,
 ) {
     let subject = EntityId::person("person:contract-searchable");
@@ -208,8 +209,8 @@ pub async fn search_fact_hits_carry_an_address_and_provenance<M: Memory, S: Sear
 /// unfindable — not a coverage gap, not a relaxed-match miss, the corpus
 /// itself. With it, the SAME fact — same address, same current content —
 /// comes back, never a second thing standing in its own right.
-pub async fn a_term_from_a_superseded_wording_is_found_only_when_asked_for<M: Memory, S: Search>(
-    store: &M,
+pub async fn a_term_from_a_superseded_wording_is_found_only_when_asked_for<S: Search>(
+    store: &LogMemory,
     search: &S,
 ) {
     let subject = EntityId::person("person:contract-superseded-wording");
@@ -295,8 +296,8 @@ pub async fn a_term_from_a_superseded_wording_is_found_only_when_asked_for<M: Me
 /// Nothing is deleted, so the record has to stay findable by somebody who
 /// goes looking; a mark that hid a record from every possible read would
 /// be a delete with extra steps.
-pub async fn search_excludes_a_retracted_record_by_default<M: Memory, S: Search>(
-    store: &M,
+pub async fn search_excludes_a_retracted_record_by_default<S: Search>(
+    store: &LogMemory,
     search: &S,
 ) {
     let subject = EntityId::person("person:contract-retraction-hit");
@@ -359,11 +360,8 @@ pub async fn search_excludes_a_retracted_record_by_default<M: Memory, S: Search>
     );
 }
 
-pub async fn search_serves_superseded_below_the_standing_and_lists_only_it_on_request<
-    M: Memory,
-    S: Search,
->(
-    store: &M,
+pub async fn search_serves_superseded_below_the_standing_and_lists_only_it_on_request<S: Search>(
+    store: &LogMemory,
     search: &S,
 ) {
     let subject = EntityId::person("person:contract-search-superseded");
@@ -439,10 +437,7 @@ pub async fn search_serves_superseded_below_the_standing_and_lists_only_it_on_re
 /// "which people are in X". The filter walks the typed edges, so a fact that
 /// merely *mentions* X in its text is not an answer — that difference is the
 /// whole reason edges are written at capture instead of inferred later.
-pub async fn search_answers_ask_across_by_kind_and_edge<M: Memory, S: Search>(
-    store: &M,
-    search: &S,
-) {
+pub async fn search_answers_ask_across_by_kind_and_edge<S: Search>(store: &LogMemory, search: &S) {
     let far = EntityId("place:contract-faraway".into());
     let here = capture_at(store, "contract-away-one", &far, date(2026, 7, 1)).await;
     let there = capture_at(store, "contract-away-two", &far, date(2026, 7, 2)).await;
@@ -501,10 +496,7 @@ pub async fn search_answers_ask_across_by_kind_and_edge<M: Memory, S: Search>(
 
 /// An edge filter with **no shape** answers "what's connected to X" — every
 /// edge pointing at it, whatever its shape.
-pub async fn search_by_edge_object_alone_finds_any_shape<M: Memory, S: Search>(
-    store: &M,
-    search: &S,
-) {
+pub async fn search_by_edge_object_alone_finds_any_shape<S: Search>(store: &LogMemory, search: &S) {
     let fest = EntityId("event:contract-connected-fest".into());
     let attendee = capture(
         store,
@@ -580,7 +572,7 @@ pub async fn search_by_edge_object_alone_finds_any_shape<M: Memory, S: Search>(
 /// A query that names an entity outright puts **that entity first** — decided
 /// by the write guard's own matcher, so search and the guard can never
 /// disagree about what counts as the same thing.
-pub async fn search_pins_a_named_entity_first<M: Memory, S: Search>(store: &M, search: &S) {
+pub async fn search_pins_a_named_entity_first<S: Search>(store: &LogMemory, search: &S) {
     let handle = EntityId("org:contract-pinnable-guild".into());
     add(
         store,
@@ -613,8 +605,8 @@ pub async fn search_pins_a_named_entity_first<M: Memory, S: Search>(store: &M, s
 /// it**, so a fold that replaced the survivor's names cannot pass, and with the
 /// duplicate's word finding nothing before the fold, so the find after it is
 /// the fold's doing.
-pub async fn a_name_the_duplicate_wore_finds_the_survivor_after_a_fold<M: Memory, S: Search>(
-    store: &M,
+pub async fn a_name_the_duplicate_wore_finds_the_survivor_after_a_fold<S: Search>(
+    store: &LogMemory,
     search: &S,
 ) {
     let kept = EntityId("org:contract-search-fold-kept".into());
@@ -674,8 +666,8 @@ pub async fn a_name_the_duplicate_wore_finds_the_survivor_after_a_fold<M: Memory
 /// merge like every other address of the folded thing, and the survivor's read
 /// names them as folded in, apart from its aliases. **Paired** with the
 /// survivor's own alias, which is still its alias.
-pub async fn a_fold_moves_no_name_and_the_survivor_still_answers_to_them<M: Memory, S: Search>(
-    store: &M,
+pub async fn a_fold_moves_no_name_and_the_survivor_still_answers_to_them<S: Search>(
+    store: &LogMemory,
     search: &S,
 ) {
     let kept = EntityId(format!("org:{}", "contract-search-name-kept"));
@@ -751,11 +743,8 @@ pub async fn a_fold_moves_no_name_and_the_survivor_still_answers_to_them<M: Memo
 /// thing in the store and the index has to read it as the survivor's.
 /// **Paired**: before the fold the same hit names the folded parent, and a child
 /// of the survivor's own keeps its parent.
-pub async fn a_child_of_the_folded_parent_is_found_with_the_survivor_as_its_parent<
-    M: Memory,
-    S: Search,
->(
-    store: &M,
+pub async fn a_child_of_the_folded_parent_is_found_with_the_survivor_as_its_parent<S: Search>(
+    store: &LogMemory,
     search: &S,
 ) {
     let kept = EntityId(format!("project:{}", "contract-search-parent-kept"));
@@ -823,11 +812,8 @@ pub async fn a_child_of_the_folded_parent_is_found_with_the_survivor_as_its_pare
 /// longer does. **Paired**: the holder is found by the folded handle before the
 /// fold, so the absence after it is the fold's doing, and the survivor's own
 /// holder keeps its place, so a fold that dropped every holder cannot pass.
-pub async fn a_holder_of_the_folded_thing_is_found_by_the_survivor_after_a_fold<
-    M: Memory,
-    S: Search,
->(
-    store: &M,
+pub async fn a_holder_of_the_folded_thing_is_found_by_the_survivor_after_a_fold<S: Search>(
+    store: &LogMemory,
     search: &S,
 ) {
     let kept = EntityId("pet:contract-quokka-kept".into());
@@ -899,11 +885,8 @@ pub async fn a_holder_of_the_folded_thing_is_found_by_the_survivor_after_a_fold<
 /// that belongs to the survivor now. **Paired**: the word finds the claim under
 /// the folded thing before the fold, and the survivor's own claim keeps its hit
 /// after it, so a fold that dropped the claims or the survivor's own cannot pass.
-pub async fn a_claim_of_the_folded_thing_is_found_under_the_survivor_after_a_fold<
-    M: Memory,
-    S: Search,
->(
-    store: &M,
+pub async fn a_claim_of_the_folded_thing_is_found_under_the_survivor_after_a_fold<S: Search>(
+    store: &LogMemory,
     search: &S,
 ) {
     let kept = EntityId("thing:contract-search-claim-kept".into());
@@ -968,8 +951,8 @@ pub async fn a_claim_of_the_folded_thing_is_found_under_the_survivor_after_a_fol
 ///
 /// The name is the part that cannot be derived: a handle carries its kind in
 /// its grammar, but `person:contract-orient` says nothing about who that is.
-pub async fn search_fact_hits_name_their_subject_and_home<M: Memory, S: Search>(
-    store: &M,
+pub async fn search_fact_hits_name_their_subject_and_home<S: Search>(
+    store: &LogMemory,
     search: &S,
 ) {
     let subject = EntityId::person("person:contract-orienteer");
@@ -1028,7 +1011,7 @@ pub async fn search_fact_hits_name_their_subject_and_home<M: Memory, S: Search>(
 /// facts draw. Asking about someone and getting back only their name is the
 /// same bare answer as a fact with no subject: the surroundings are the part
 /// that makes the next question askable.
-pub async fn search_entity_hits_carry_their_edges<M: Memory, S: Search>(store: &M, search: &S) {
+pub async fn search_entity_hits_carry_their_edges<S: Search>(store: &LogMemory, search: &S) {
     let handle = EntityId("org:contract-orient-guild".into());
     let hall = EntityId("place:contract-orient-hall".into());
     add(
@@ -1065,7 +1048,7 @@ pub async fn search_entity_hits_carry_their_edges<M: Memory, S: Search>(store: &
 }
 
 /// Capture a fact placing `who` at `place`, and return it.
-async fn capture_at<M: Memory>(store: &M, who: &str, place: &EntityId, on: Date) -> Fact {
+async fn capture_at(store: &LogMemory, who: &str, place: &EntityId, on: Date) -> Fact {
     capture(
         store,
         NewFact {
@@ -1088,8 +1071,8 @@ async fn capture_at<M: Memory>(store: &M, who: &str, place: &EntityId, on: Date)
 /// Both matches come back in the one answer — complete and partial — and
 /// the partial names what it lacks. Complete-versus-partial is reported,
 /// never filtered.
-pub async fn search_finds_things_that_answer_a_type_structurally<M: Memory, S: Search>(
-    store: &M,
+pub async fn search_finds_things_that_answer_a_type_structurally<S: Search>(
+    store: &LogMemory,
     search: &S,
 ) {
     let declared = store
@@ -1220,8 +1203,8 @@ pub async fn search_finds_things_that_answer_a_type_structurally<M: Memory, S: S
 /// **The tolerant one is what a caller naming neither gets.** A thing
 /// arriving with its gaps named can neither hide nor overclaim; a thing
 /// missing from an answer looks exactly like a thing that is not there.
-pub async fn search_keeps_only_what_fits_when_the_caller_asks<M: Memory, S: Search>(
-    store: &M,
+pub async fn search_keeps_only_what_fits_when_the_caller_asks<S: Search>(
+    store: &LogMemory,
     search: &S,
 ) {
     // **Declared the way a caller declares one.** A key is optional unless
@@ -1343,8 +1326,8 @@ pub async fn search_keeps_only_what_fits_when_the_caller_asks<M: Memory, S: Sear
 /// The typed path is not a gate at read time either. A value that does not
 /// hold what the type declared comes back flagged, with what was declared
 /// and what is actually there, on a thing that is still found.
-pub async fn a_type_query_flags_a_bad_value_and_returns_the_record<M: Memory, S: Search>(
-    store: &M,
+pub async fn a_type_query_flags_a_bad_value_and_returns_the_record<S: Search>(
+    store: &LogMemory,
     search: &S,
 ) {
     let declared = store
@@ -1466,8 +1449,8 @@ macro_rules! retrieval_cases {
 /// caller asks to read only the few things that carry a key instead of every
 /// thing. It is asked of what each thing holds now, so a key the store has taken
 /// off a thing selects nothing, though a record still says it.
-pub async fn search_finds_the_things_holding_a_key_and_a_value<M: Memory, S: Search>(
-    store: &M,
+pub async fn search_finds_the_things_holding_a_key_and_a_value<S: Search>(
+    store: &LogMemory,
     search: &S,
 ) {
     let day = date(2026, 8, 1);
@@ -1597,8 +1580,8 @@ pub fn searchable_parts_cover_every_case(of: usize) {
 
 /// Run the whole contract, **including retrieval**, against a store that
 /// carries the search projection. The search half can't live in `run_all`:
-/// the bare Memory port has no read side for it.
-pub async fn run_all_searchable<M: Memory, S: Search>(store: &M, search: &S) {
+/// the LogMemory port holds no search index.
+pub async fn run_all_searchable<S: Search>(store: &LogMemory, search: &S) {
     run_part_searchable(store, search, 0, 1).await;
 }
 
@@ -1606,8 +1589,8 @@ pub async fn run_all_searchable<M: Memory, S: Search>(store: &M, search: &S) {
 /// the memory list and from the retrieval list alike. The answer is how many
 /// cases this call ran, so the parts' answers add up to
 /// [`searchable_case_count`].
-pub async fn run_part_searchable<M: Memory, S: Search>(
-    store: &M,
+pub async fn run_part_searchable<S: Search>(
+    store: &LogMemory,
     search: &S,
     part: usize,
     of: usize,
