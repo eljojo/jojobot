@@ -893,7 +893,7 @@ pub async fn only_a_renewals_moment_stays_off_the_claims_writes(store: &LogMemor
         "role:contract-only-renewals",
     )
     .await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = "2026-07-01T00:00:00Z".parse::<jiff::Timestamp>().unwrap();
     let claimed = capture(
         store,
         computed(NewFact {
@@ -923,6 +923,13 @@ pub async fn only_a_renewals_moment_stays_off_the_claims_writes(store: &LogMemor
         agent.len(),
         2,
         "a key that is not the lease moment appends: {agent:?}"
+    );
+    assert_eq!(
+        agent
+            .iter()
+            .map(|write| write.value.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("first-agent"), Some("second-agent")]
     );
 
     let move_of = |kind| {
@@ -970,6 +977,17 @@ pub async fn only_a_renewals_moment_stays_off_the_claims_writes(store: &LogMemor
         moment.len(),
         3,
         "a claim, a release and a second claim each append: {moment:?}"
+    );
+    assert_eq!(
+        moment
+            .iter()
+            .map(|write| write.value.as_deref())
+            .collect::<Vec<_>>(),
+        [
+            Some("2026-07-01T00:00:00Z"),
+            Some("1970-01-01T00:00:00Z"),
+            Some("2026-07-01T00:01:00Z")
+        ]
     );
 }
 

@@ -532,6 +532,23 @@ mod tests {
         .await;
     }
 
+    /// Agent changes and the three lease transitions append their complete histories.
+    /// Sabotage: serve only the newest write of a key.
+    #[tokio::test]
+    async fn only_a_renewals_moment_stays_off_the_claims_writes_over_the_log() {
+        use jojobot_domain::actor::Actor;
+        use jojobot_domain::log::claims::job;
+
+        let shipped = jojobot_domain::memory::kinds::shipped_declarations();
+        let world = LogHarness::boot(&Provisions::default(), &shipped).await;
+        let store = LogMemory::of(&world);
+        job::within(
+            job::test_job(&Actor::System("claim_role".into())),
+            jojobot_domain::memory::testing::contract::role_claims::only_a_renewals_moment_stays_off_the_claims_writes(&store),
+        )
+        .await;
+    }
+
     /// The role-claim family writes a role's `holder` and `claimed_at` straight through the
     /// port's `update_fact`, as the claim path does over a store. On the log path the same call
     /// is the caller-facing write, which guards those two keys, so the first claim is refused
