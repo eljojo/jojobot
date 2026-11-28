@@ -77,19 +77,6 @@ pub fn retired_handles() -> Vec<jojobot_domain::memory::EntityId> {
     Vec::new()
 }
 
-/// TEMPORARY(9.3.5) `q-933-delete-w13-w16`: it goes with W15, the boot's
-/// adoption pass: while W15 lives a build must retire no supplied handle, because
-/// W15 would give the handle a row of its own key beside the identity the log
-/// already holds for it. Delete W15 before this build retires a supplied handle.
-#[cfg(test)]
-#[test]
-fn no_supplied_handle_is_retired_while_the_adoption_pass_lives() {
-    assert!(
-        retired_handles().is_empty(),
-        "delete W15 before this build retires a supplied handle"
-    );
-}
-
 mod held;
 pub mod seed;
 mod seen;
@@ -190,8 +177,6 @@ pub struct Jojobot {
     /// **The writes of memory, through one handle.** A write verb asks this and not the
     /// port. [`Jojobot::carrying`] holds the handle over the port, which is every case's write
     /// path; the binary hands in the one it built, through [`Jojobot::with_writes`].
-    // TEMPORARY(9.3.5): read when the write verbs move onto the handle (step 5b).
-    #[allow(dead_code)]
     writes: jojobot_domain::log::claims::Writes,
     /// The retrieval port — the search projection over the same store. Injected
     /// separately because it is a different port, not a second store: in
