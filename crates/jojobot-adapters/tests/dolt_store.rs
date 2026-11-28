@@ -3383,6 +3383,25 @@ async fn what_sits_under_a_supplied_record_answers_over_the_real_store() {
     );
 }
 
+/// **A list entry draws the edge of the one thing it names, against the real store.** The
+/// mention cases of the old contract run over the log in the adapters; these four are the
+/// ones about a list's entry, and they run here over the writer the real store holds.
+#[tokio::test]
+async fn the_dolt_store_draws_the_edge_of_a_list_entry_that_names_one_thing() {
+    let pool = shared_database("mentions")
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+
+    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let memory = log_contract(&opened);
+    memory::a_list_entry_naming_one_thing_draws_a_connection_edge(&memory).await;
+    memory::a_list_entry_naming_two_things_draws_no_edge(&memory).await;
+    memory::a_list_entry_with_an_object_keeps_it(&memory).await;
+    memory::a_claim_that_is_not_a_list_entry_draws_no_edge_from_its_words(&memory).await;
+}
+
 /// TEMPORARY(9.3.5) kept witness: W: Stored/Supplied guard mount (Dolt).
 /// **…and the supplied-record guard specs**, over a real store wired with
 /// the same shipped view [`memory::SUPPLIED_VIEW_FOR_THE_GUARD_SPECS`]

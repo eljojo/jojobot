@@ -2398,8 +2398,8 @@ struct Ctx<'a> {
     ///
     /// **Needs facts already RENDERED** — a stored mention is a badge, not a
     /// handle, until something turns it back into one. `Ctx::of` is handed
-    /// whatever `DocScan`s its caller fetched; over a bare `Memory` port
-    /// (no `mention::Mentioning` decorator in front of it) a fact's content
+    /// whatever `DocScan`s its caller fetched; over a store whose claims were not
+    /// given the mention step a fact's content
     /// still carries the badge, `mention::named` finds nothing to resolve,
     /// and this map answers empty for a mention that is genuinely there.
     /// Production wires `Mentioning` in front of every store (`jojobot/src/

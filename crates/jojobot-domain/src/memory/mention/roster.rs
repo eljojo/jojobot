@@ -141,17 +141,6 @@ pub fn expression_member_mentions(text: &str) -> Vec<String> {
         .collect()
 }
 
-impl super::Mentioning {
-    pub(super) async fn bind_where(
-        &self,
-        fields: &mut std::collections::BTreeMap<String, String>,
-        known: &[Entity],
-        owner: &EntityId,
-    ) -> Result<(), crate::memory::MemoryError> {
-        bind_where_in(&*self.beneath, fields, known, owner).await
-    }
-}
-
 /// **[`bind_expression_fields`](super::bind_expression_fields) over a roster
 /// that holds the member addresses the expressions name**, so a saved `where`
 /// binds a member by its number as it binds a thing by its handle.
@@ -636,33 +625,6 @@ pub(super) fn resolved_reason(
         .map(|reason| super::resolved(&known.kinds, reason, known))
         .transpose()
         .map_err(super::unloaded)
-}
-
-impl super::Mentioning {
-    /// **Render the reason an archived thing was archived for**, which is free
-    /// text a caller wrote and so carries mentions like any other. Reads the
-    /// roster only when a reason holds the stored mark.
-    pub(super) async fn render_reasons(
-        &self,
-        entities: &mut [Entity],
-    ) -> Result<(), crate::memory::MemoryError> {
-        let marked = |e: &Entity| {
-            e.archived
-                .as_ref()
-                .is_some_and(|a| a.reason.contains(super::MARK))
-        };
-        if entities.iter().any(marked) {
-            let reasons: Vec<&str> = entities
-                .iter()
-                .filter_map(|e| e.archived.as_ref().map(|a| a.reason.as_str()))
-                .collect();
-            let known = self.known_among(&reasons).await?;
-            for entity in entities.iter_mut() {
-                super::render_archive_reason(&known.kinds, entity, &known);
-            }
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]

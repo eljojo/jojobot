@@ -862,10 +862,10 @@ pub struct FactPatch {
     /// New nuance / why / merge notes.
     pub details: Option<String>,
     /// **A find and replace over the text a reader is served**, made instead of
-    /// sending that text back whole. [`mention::Mentioning`] is the one layer
+    /// sending that text back whole. The mention step of the write handle is the one place
     /// that holds both spellings of a mention, so it applies this edit to the
     /// stored text and no other layer does: it clears the field before the
-    /// patch goes to the store below. It cannot be sent beside the text it
+    /// patch is decided. It cannot be sent beside the text it
     /// changes.
     pub text_edit: Option<text_edit::TextEdit>,
     /// New lifecycle state. A refutation is **not** one of these: rewrite
