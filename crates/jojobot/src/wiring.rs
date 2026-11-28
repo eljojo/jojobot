@@ -1613,7 +1613,7 @@ mod tests {
     /// `shipped`) and the build's own keys, read by `type_field_rows_by_key` and merged. The
     /// caller's key stays after the build's keys; the retired key is gone.
     #[tokio::test]
-    async fn the_stored_rows_of_a_shipped_kind_keep_the_callers_key_and_drop_a_retired_one() {
+    async fn reconcile_kind_rows_keep_the_callers_key_and_drop_a_retired_one() {
         use jojobot_domain::memory::types::Origin;
         let pool = jojobot_adapters::testing::shared_database("reconcilekindrows")
             .await
@@ -1639,7 +1639,7 @@ mod tests {
     /// told from one the software shipped and is dropped with the retired key. The case
     /// states the verdict as it stands.
     #[tokio::test]
-    async fn a_kind_rewritten_whole_by_an_older_release_loses_the_callers_key() {
+    async fn reconcile_kind_rows_rewritten_whole_lose_the_callers_key() {
         use jojobot_domain::memory::types::Origin;
         let pool = jojobot_adapters::testing::shared_database("reconcilekindwhole")
             .await
