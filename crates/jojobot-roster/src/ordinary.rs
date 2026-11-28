@@ -14,6 +14,8 @@
 /// convenient.** A handle of that kind that names somebody belongs on
 /// [`crate::ROSTER`], where the bar shows it, or nowhere.
 pub const ORDINARY: &[&str] = &[
+    "org:contract-fitting-thing",
+    "org:contract-loose-record",
     // The things the upgrade gate's old-shape cases make and plant (the fixture
     // names a store the deployed build filled); they name nobody.
     "bot:gate-heir",
