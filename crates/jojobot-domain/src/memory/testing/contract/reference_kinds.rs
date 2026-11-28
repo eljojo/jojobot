@@ -5,6 +5,7 @@
 
 use super::support::{capture, ensure};
 use super::*;
+use crate::memory::testing::LogMemory;
 use std::collections::BTreeMap;
 
 /// A work item's claim that sets one key to one handle.
@@ -20,7 +21,7 @@ fn sets_key(work: &EntityId, key: &str, value: &str) -> NewFact {
 /// that takes it; a bot and a person land.** One case, several writes: a store
 /// that refused every handle passes the first alone, and one that took every
 /// handle passes the others alone.
-pub async fn waiting_on_naming_work_is_refused_toward_depends_on<M: Memory>(store: &M) {
+pub async fn waiting_on_naming_work_is_refused_toward_depends_on(store: &LogMemory) {
     let waiter = EntityId("work:q-1001".into());
     let other = EntityId("work:q-boot-composes-now".into());
     let bot = EntityId("bot:sigma".into());
@@ -87,8 +88,8 @@ pub async fn waiting_on_naming_work_is_refused_toward_depends_on<M: Memory>(stor
 /// still reads back as that kind alone.** The one-kind declaration is the shape
 /// every store held before a key could name several, so it has to read back
 /// unchanged.
-pub async fn a_reference_naming_two_kinds_keeps_both_and_one_kind_keeps_its_spelling<M: Memory>(
-    store: &M,
+pub async fn a_reference_naming_two_kinds_keeps_both_and_one_kind_keeps_its_spelling(
+    store: &LogMemory,
 ) {
     store
         .declare_type(
