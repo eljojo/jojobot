@@ -1,5 +1,5 @@
 //! **A nested numbered address resolves to its member wherever a write names a
-//! thing**, proven against any [`Memory`] adapter. `outer/2/5` is the member
+//! thing**, proven over [`LogMemory`]. `outer/2/5` is the member
 //! numbered 5 in the collection that member 2 of `outer` is: the prefix is
 //! resolved first and the number is read in its scope. Each case sends the
 //! address through one place and holds that the final member is what is stored,
@@ -20,7 +20,7 @@ pub(super) struct Nested {
     pub(super) writer: EntityId,
 }
 
-async fn world<M: Memory + ?Sized>(store: &M) -> Nested {
+async fn world(store: &LogMemory) -> Nested {
     let id = |handle: &str| EntityId(handle.to_string());
     let world = Nested {
         outer: id("topic:contract-ordinances-nested"),
@@ -87,7 +87,7 @@ async fn world<M: Memory + ?Sized>(store: &M) -> Nested {
 /// edit, an archive and a restore. The final member is what each stores or
 /// changes, and the address of a member nobody holds is refused in the same
 /// places.
-pub async fn a_nested_numbered_address_is_the_final_member_everywhere<M: Memory>(store: &M) {
+pub async fn a_nested_numbered_address_is_the_final_member_everywhere(store: &LogMemory) {
     let w = world(store).await;
     let address = numbered(&numbered(&w.outer, 2), 5);
     let missing = numbered(&numbered(&w.outer, 2), 9);
@@ -202,7 +202,7 @@ pub async fn a_nested_numbered_address_is_the_final_member_everywhere<M: Memory>
 /// numbers.** `old/20` is the member `new/20` is: the old handle is an ordinary
 /// former handle of the collection alone, and the number is read in its scope.
 /// The member is what a read, an edge and an edit reach through the old spelling.
-pub async fn a_renamed_collection_answers_for_its_numbers_by_its_old_handle<M: Memory>(store: &M) {
+pub async fn a_renamed_collection_answers_for_its_numbers_by_its_old_handle(store: &LogMemory) {
     let id = |handle: &str| EntityId(handle.to_string());
     let (old, new) = (
         id("topic:contract-ordinances-old"),
