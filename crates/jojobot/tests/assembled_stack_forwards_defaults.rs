@@ -8,11 +8,17 @@
 //! refuses a second call.**
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use jiff::civil::date;
+use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
+use jojobot_adapters::dolt::sessions::DoltSessions;
+use jojobot_adapters::owners::MemoryOwners;
+use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, EntityPatch, FactPatch, FactStatus, NewEntity, NewFact};
+use jojobot_domain::session::history::WriteStamp;
 use jojobot_domain::session::{NewEntry, NewSession, Sid};
 
 fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -22,8 +28,9 @@ fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Judge PORT 243:224 (N11): the surviving assembled summary, history and companion reads.
 #[tokio::test]
-async fn a_booted_store_serves_what_the_build_supplies() {
+async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements() {
     let path = jojobot_adapters::testing::scratch_path("jojobot-assembled-forwards");
     std::fs::create_dir_all(&path).expect("a scratch directory");
     let scratch = Scratch(path.clone());
@@ -176,10 +183,10 @@ async fn a_booted_store_serves_what_the_build_supplies() {
         );
         let busy_summary = mine.iter().find(|s| s.id == busy.id).expect("listed");
         assert_eq!(busy_summary.entry_count, 1, "{busy_summary:?}");
-        assert!(
-            busy_summary.focus.contains(piano.as_str()),
-            "a mention in a focus reads as the handle, not a stored id: {busy_summary:?}"
-        );
+        assert_eq!(busy_summary.focus, "tuning @thing:piano");
+        let quiet_summary = mine.iter().find(|s| s.id == quiet.id).expect("listed");
+        assert_eq!(quiet_summary.entry_count, 0);
+        assert_eq!(quiet_summary.focus, "nothing journalled");
     }
     let everyone = booted
         .sessions
@@ -216,6 +223,95 @@ async fn a_booted_store_serves_what_the_build_supplies() {
             .expect("the signal answers")
             .is_some(),
         "the store offers a cheap change signal"
+    );
+
+    // A filled image can hide a fallback to full runs below it. Keep a second production
+    // assembly unfilled so the real store's full-read counter observes every session route.
+    let claims = ServedState::new(
+        booted.writer.clone(),
+        Arc::new(booted.served.heartbeat_home()),
+    );
+    let stamp = WriteStamp::new();
+    let counted =
+        Arc::new(DoltSessions::open(booted.store.pool().clone()).stamped_by(stamp.clone()));
+    let owners = Arc::new(MemoryOwners::new(booted.reads.clone()));
+    let observed = jojobot::wiring::assemble_ports(
+        jojobot::wiring::assemble_index(&claims).expect("the production index opens"),
+        Arc::new(booted.reads.clone()),
+        Arc::new(DoltMailboxes::open(booted.store.pool().clone(), owners)),
+        counted.clone(),
+        stamp,
+        Clock::Real,
+    );
+    let before = counted.full_reads();
+    for asked_as in [&gamma, &delta] {
+        let summaries = observed
+            .sessions
+            .summaries_of(asked_as)
+            .await
+            .expect("summaries");
+        assert_eq!(
+            summaries
+                .iter()
+                .map(|run| run.id.clone())
+                .collect::<Vec<_>>(),
+            vec![quiet.id.clone(), busy.id.clone()],
+        );
+        assert!(summaries.iter().all(|run| run.bot == delta));
+        let run = summaries
+            .iter()
+            .find(|run| run.id == busy.id)
+            .expect("the busy run");
+        assert_eq!(
+            (run.entry_count, run.focus.as_str()),
+            (1, "tuning @thing:piano")
+        );
+    }
+    let summaries = observed
+        .sessions
+        .all_summaries()
+        .await
+        .expect("all summaries");
+    assert_eq!(summaries.len(), 2);
+    assert!(summaries.iter().all(|run| run.bot == delta));
+    let one = observed
+        .sessions
+        .summary_of(&busy.id)
+        .await
+        .expect("one summary")
+        .expect("the run");
+    assert_eq!(
+        (one.bot, one.entry_count, one.focus.as_str()),
+        (delta.clone(), 1, "tuning @thing:piano")
+    );
+    assert_eq!(
+        observed.sessions.run_counts().await.expect("counts"),
+        [(delta.clone(), 2)].into_iter().collect()
+    );
+    assert!(
+        observed
+            .sessions
+            .write_summary()
+            .await
+            .expect("signal")
+            .is_some()
+    );
+    assert_eq!(
+        counted.full_reads(),
+        before,
+        "no assembled summary, count or change signal may read a full run"
+    );
+
+    let full = observed
+        .sessions
+        .sessions_of(&delta)
+        .await
+        .expect("full runs");
+    assert_eq!(full.len(), 2);
+    assert_eq!(
+        counted.full_reads(),
+        before + 2,
+        "the full-run control reads both runs and proves the counter is live"
     );
 
     // ── the claim histories and the kept pages: a mention reads as the handle it answers to
@@ -256,6 +352,20 @@ async fn a_booted_store_serves_what_the_build_supplies() {
         Some(1),
         "a claim with one write has an entry with one element: {chains:?}"
     );
+    booted
+        .writes
+        .update_fact(
+            &derived.address(),
+            FactPatch {
+                content: Some("delta rinsed @thing:kettle".into()),
+                ..Default::default()
+            },
+            &delta,
+        )
+        .await
+        .expect("the second wording lands")
+        .written()
+        .expect("not blocked");
     let teapot = EntityId("thing:teapot".into());
     booted
         .writes
@@ -277,9 +387,14 @@ async fn a_booted_store_serves_what_the_build_supplies() {
         .await
         .expect("claim_histories answers");
     let content = &chains[&derived.id][0].content;
-    assert!(
-        content.contains(teapot.as_str()) && !content.contains("kettle"),
-        "a mention reads as the handle the thing answers to now: {content:?}"
+    assert_eq!(content, "delta boiled @thing:teapot");
+    assert_eq!(
+        chains[&derived.id]
+            .iter()
+            .map(|fact| fact.content.as_str())
+            .collect::<Vec<_>>(),
+        vec!["delta boiled @thing:teapot", "delta rinsed @thing:teapot"],
+        "both kept wordings render the current handle"
     );
     let single = booted
         .reads
@@ -287,8 +402,12 @@ async fn a_booted_store_serves_what_the_build_supplies() {
         .await
         .expect("claim_history answers");
     assert_eq!(
-        single[0].content, *content,
-        "the batched read renders exactly what the single read does"
+        single
+            .iter()
+            .map(|fact| fact.content.as_str())
+            .collect::<Vec<_>>(),
+        vec!["delta boiled @thing:teapot", "delta rinsed @thing:teapot"],
+        "the single history has the same independently specified wordings"
     );
     booted
         .writes
@@ -315,10 +434,7 @@ async fn a_booted_store_serves_what_the_build_supplies() {
         .as_ref()
         .expect("the version kept its row")
         .prose;
-    assert!(
-        page.contains("@bot:delta") && !page.contains("@#"),
-        "a mention in a kept page reads as the handle, never as the stored mark: {page:?}"
-    );
+    assert_eq!(page, "tuned by @bot:delta");
 
     // ── a merge, and the companion of a retraction: the writes the server serves with ──
     let alpha = created("person:alpha", "Alpha").await;
@@ -425,6 +541,100 @@ async fn a_booted_store_serves_what_the_build_supplies() {
             .map(String::as_str),
         Some("second"),
         "the served reads read the pair as one act: {beside:?}"
+    );
+
+    assert_eq!(taken_back.retracted.status, FactStatus::Archived);
+    assert_eq!(beside.content, "the note, said again");
+    let pair = booted.reads.recall(&piano).await.expect("the pair reads");
+    assert!(
+        pair.iter()
+            .any(|claim| claim.id == withdrawn.id && claim.status == FactStatus::Archived)
+    );
+    assert!(pair.iter().any(|claim| claim.id == beside.id
+        && claim.status == FactStatus::Active
+        && claim.content == "the note, said again"));
+
+    // The other surviving companion verbs return and serve both halves through the booted ports.
+    let cart = EntityId("thing:handcart".into());
+    let (made, first) = booted
+        .writes
+        .add_entity_with_first_claim(
+            NewEntity::new(cart.clone(), "Handcart", "assembled-stack"),
+            NewFact {
+                fields: fields(&[("pair_note", "empty")]),
+                sets: fields(&[("pair_note", "empty")]).into_keys().collect(),
+                ..NewFact::about(cart.clone(), "the handcart starts empty", date(2026, 10, 3))
+            },
+        )
+        .await
+        .expect("creation and its claim land")
+        .written()
+        .expect("not blocked");
+    assert_eq!(made.id, cart);
+    assert_eq!(first.content, "the handcart starts empty");
+    assert_eq!(
+        booted
+            .reads
+            .fields(&cart)
+            .await
+            .expect("the first key reads")["pair_note"],
+        "empty"
+    );
+    let (changed, next) = booted
+        .writes
+        .update_entity_with_claim(
+            &cart,
+            EntityPatch {
+                name: Some("Loaded handcart".into()),
+                ..Default::default()
+            },
+            NewFact {
+                fields: fields(&[("pair_note", "loaded")]),
+                sets: fields(&[("pair_note", "loaded")]).into_keys().collect(),
+                ..NewFact::about(cart.clone(), "the handcart is loaded", date(2026, 10, 4))
+            },
+        )
+        .await
+        .expect("the edit and its claim land")
+        .written()
+        .expect("not blocked");
+    assert_eq!(changed.name, "Loaded handcart");
+    assert_eq!(next.content, "the handcart is loaded");
+    let listed = booted
+        .reads
+        .list_entities(None)
+        .await
+        .expect("the edited thing reads");
+    assert_eq!(
+        listed
+            .iter()
+            .find(|entity| entity.id == cart)
+            .expect("the cart")
+            .name,
+        "Loaded handcart"
+    );
+    assert_eq!(
+        booted
+            .reads
+            .fields(&cart)
+            .await
+            .expect("the second key reads")["pair_note"],
+        "loaded"
+    );
+    let claims = booted
+        .reads
+        .recall(&cart)
+        .await
+        .expect("both companions read");
+    assert!(
+        claims
+            .iter()
+            .any(|claim| claim.id == first.id && claim.content == "the handcart starts empty")
+    );
+    assert!(
+        claims
+            .iter()
+            .any(|claim| claim.id == next.id && claim.content == "the handcart is loaded")
     );
 
     let mut store = booted.store;
