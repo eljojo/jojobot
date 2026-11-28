@@ -15,11 +15,7 @@ pub(super) struct Ordinances {
     pub(super) leaves: EntityId,
 }
 
-pub(super) async fn ordinances<M: Memory + ?Sized>(
-    store: &M,
-    name: &str,
-    handles: [&str; 5],
-) -> Ordinances {
+pub(super) async fn ordinances(store: &LogMemory, name: &str, handles: [&str; 5]) -> Ordinances {
     let [collection, curfew, parking, leaves, fireworks] = handles.map(|h| EntityId(h.to_string()));
     add(
         store,
@@ -85,9 +81,7 @@ pub(super) fn numbered(collection: &EntityId, number: u64) -> EntityId {
 /// `<collection>/<N>` reads the member holding N, an archived member's number
 /// still resolves, and the next number is the largest held plus one, archived
 /// members included.
-pub async fn a_member_is_named_by_its_number_and_the_collection_says_the_next<M: Memory>(
-    store: &M,
-) {
+pub async fn a_member_is_named_by_its_number_and_the_collection_says_the_next(store: &LogMemory) {
     let o = ordinances(
         store,
         "Town ordinances",
@@ -154,7 +148,7 @@ pub async fn a_member_is_named_by_its_number_and_the_collection_says_the_next<M:
 /// **A number is held by one member, archived or not**, and a bad value is
 /// refused beside the good one. The refusal names the holder and the next free
 /// number; sending the next free number lands.
-pub async fn a_number_is_held_by_one_member_and_a_bad_value_is_refused<M: Memory>(store: &M) {
+pub async fn a_number_is_held_by_one_member_and_a_bad_value_is_refused(store: &LogMemory) {
     let o = ordinances(
         store,
         "Village bylaws",
@@ -319,7 +313,7 @@ pub async fn a_number_is_held_by_one_member_and_a_bad_value_is_refused<M: Memory
 /// hold leaves a next that is the largest, read and named without a panic or a
 /// wrap. **Paired**: a smaller number lands beside it, and the refusal of a number
 /// held names the next one.
-pub async fn the_highest_number_a_member_can_hold_still_leaves_a_next<M: Memory>(store: &M) {
+pub async fn the_highest_number_a_member_can_hold_still_leaves_a_next(store: &LogMemory) {
     let collection = EntityId("topic:contract-ordinances-ceiling".into());
     let first = EntityId("decision:contract-ordinance-ceiling-first".into());
     let second = EntityId("decision:contract-ordinance-ceiling-second".into());
@@ -391,7 +385,7 @@ pub async fn the_highest_number_a_member_can_hold_still_leaves_a_next<M: Memory>
 /// **The whole subtree is the scope, and nothing outside it is.** A grandchild
 /// under a numbered member holds a number the collection knows; a thing outside
 /// the collection may hold any number.
-pub async fn the_whole_subtree_is_the_scope_and_a_thing_outside_is_not<M: Memory>(store: &M) {
+pub async fn the_whole_subtree_is_the_scope_and_a_thing_outside_is_not(store: &LogMemory) {
     let o = ordinances(
         store,
         "County statutes",
@@ -492,7 +486,7 @@ pub async fn the_whole_subtree_is_the_scope_and_a_thing_outside_is_not<M: Memory
 }
 
 /// **A number nobody holds is an unknown handle with the numbers that exist.**
-pub async fn a_number_nobody_holds_is_unknown_and_offers_the_numbers_held<M: Memory>(store: &M) {
+pub async fn a_number_nobody_holds_is_unknown_and_offers_the_numbers_held(store: &LogMemory) {
     let o = ordinances(
         store,
         "Borough codes",
@@ -523,7 +517,7 @@ pub async fn a_number_nobody_holds_is_unknown_and_offers_the_numbers_held<M: Mem
 /// **A numbered handle is never given to a thing.** It names the member that
 /// holds the number, so a thing made or renamed to one would be found before
 /// the member. Refused for both, and the member still answers beside it.
-pub async fn a_numbered_handle_is_never_given_to_a_new_thing<M: Memory>(store: &M) {
+pub async fn a_numbered_handle_is_never_given_to_a_new_thing(store: &LogMemory) {
     let o = ordinances(
         store,
         "Council rulings",
@@ -570,8 +564,8 @@ pub async fn a_numbered_handle_is_never_given_to_a_new_thing<M: Memory>(store: &
 }
 
 /// A member under `parent`, holding `number` under the key when it is given.
-async fn member_of<M: Memory>(
-    store: &M,
+async fn member_of(
+    store: &LogMemory,
     parent: &EntityId,
     handle: &str,
     number: Option<&str>,
@@ -605,7 +599,7 @@ async fn member_of<M: Memory>(
 }
 
 /// A collection that does not number yet, with a claim to write `numbers_by` on.
-async fn plain_collection<M: Memory>(store: &M, handle: &str) -> (EntityId, FactAddress) {
+async fn plain_collection(store: &LogMemory, handle: &str) -> (EntityId, FactAddress) {
     let id = EntityId(handle.to_string());
     add(
         store,
@@ -638,8 +632,8 @@ fn numbers_by(key: &str) -> BTreeMap<String, String> {
 /// takes the key and is held to it afterwards. Changing `numbers_by` to another
 /// key frees the numbers held under the old one, so it is refused while a member
 /// holds one.
-pub async fn a_collection_is_founded_only_over_members_that_already_keep_its_promise<M: Memory>(
-    store: &M,
+pub async fn a_collection_is_founded_only_over_members_that_already_keep_its_promise(
+    store: &LogMemory,
 ) {
     // **First write of `numbers_by` in the store**, so a store that numbers
     // nothing yet is asked too.
@@ -928,7 +922,7 @@ pub async fn a_collection_is_founded_only_over_members_that_already_keep_its_pro
 /// collection still says the number after it as next; another member asking for
 /// the retracted number is refused as retired and the refusal writes nothing; a
 /// number nobody was issued still lands, and the next number moves past it.
-pub async fn a_retracted_members_number_is_never_issued_again<M: Memory>(store: &M) {
+pub async fn a_retracted_members_number_is_never_issued_again(store: &LogMemory) {
     let o = ordinances(
         store,
         "Retired bylaws",
@@ -941,7 +935,7 @@ pub async fn a_retracted_members_number_is_never_issued_again<M: Memory>(store: 
         ],
     )
     .await;
-    async fn next_of<M: Memory>(store: &M, collection: &EntityId) -> u64 {
+    async fn next_of(store: &LogMemory, collection: &EntityId) -> u64 {
         crate::memory::testing::reads_of(store)
             .numbering_of(collection)
             .await
@@ -1030,7 +1024,7 @@ pub async fn a_retracted_members_number_is_never_issued_again<M: Memory>(store: 
 /// retracted holds no number, so a merge folding it away is not refused by the
 /// guards for a held number; the number its claim carried is still issued when
 /// the survivor is a sibling in the collection.
-pub async fn a_merge_keeps_the_numbers_a_collection_issued<M: Memory>(store: &M) {
+pub async fn a_merge_keeps_the_numbers_a_collection_issued(store: &LogMemory) {
     let o = ordinances(
         store,
         "Merged bylaws",
@@ -1126,7 +1120,7 @@ pub async fn a_merge_keeps_the_numbers_a_collection_issued<M: Memory>(store: &M)
 /// the collection still says the number after it as next, and a member asking for
 /// the retracted number is refused. Archiving the member, which keeps it in the
 /// collection, is the way out that is served.
-pub async fn a_member_that_leaves_takes_no_issued_number_with_it<M: Memory>(store: &M) {
+pub async fn a_member_that_leaves_takes_no_issued_number_with_it(store: &LogMemory) {
     let o = ordinances(
         store,
         "Departures register",
@@ -1241,7 +1235,7 @@ pub async fn a_member_that_leaves_takes_no_issued_number_with_it<M: Memory>(stor
 /// of a thing that numbers nothing is given a number and the claim is retracted;
 /// the thing then numbers its members by that key. The collection issued nothing,
 /// so the next number is 1 and the number the child once held is free.
-pub async fn a_number_given_before_the_collection_numbered_was_never_issued<M: Memory>(store: &M) {
+pub async fn a_number_given_before_the_collection_numbered_was_never_issued(store: &LogMemory) {
     let [topic, child, member] = ["topic:contract-ordinances-early", "child", "member"].map(|h| {
         EntityId(if h.starts_with("topic:") {
             h.to_string()
@@ -1312,9 +1306,7 @@ pub async fn a_number_given_before_the_collection_numbered_was_never_issued<M: M
 /// is retracted; the thing then joins the collection holding no number. The
 /// collection issued nothing, so its next number stays 1 and the number the
 /// outsider once held is free for a member.
-pub async fn a_number_taken_back_before_the_member_joined_was_never_issued_here<M: Memory>(
-    store: &M,
-) {
+pub async fn a_number_taken_back_before_the_member_joined_was_never_issued_here(store: &LogMemory) {
     let [topic, outsider, member] =
         ["topic:contract-ordinances-joined", "outsider", "member"].map(|h| {
             EntityId(if h.starts_with("topic:") {
