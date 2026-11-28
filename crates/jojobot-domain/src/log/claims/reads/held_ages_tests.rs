@@ -442,3 +442,111 @@ fn a_merge_puts_a_reviewed_survivor_back_in_the_queue_and_moves_its_held_version
     );
     assert_eq!(kept.newest, Some(at(5)));
 }
+
+/// A later survivor claim changes neither the moved child's history nor its merge age.
+/// Sabotage: attribute the moved child's age to the folded parent.
+#[tokio::test]
+async fn a_live_merge_keeps_the_moved_childs_literal_versions_and_ages() {
+    use super::histories_tests::version_snapshot;
+    use crate::memory::{EntityId, FieldAges, NewEntity, NewFact};
+
+    let (writes, reads, _) = crate::memory::testing::state_log::state_log();
+    for (id, name) in [
+        ("bot:beta", "Beta"),
+        ("person:homer", "Homer"),
+        ("person:bart", "Bart"),
+    ] {
+        writes
+            .add_entity(NewEntity::new(EntityId(id.into()), name, "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    let homer = EntityId("person:homer".into());
+    let bart = EntityId("person:bart".into());
+    let child = EntityId("work:gamma".into());
+    writes
+        .add_entity(NewEntity {
+            parent: Some(bart.clone()),
+            ..NewEntity::new(child.clone(), "Gamma", "fixture")
+        })
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    writes
+        .capture(NewFact::about(
+            bart.clone(),
+            "before the merge",
+            jiff::civil::date(2026, 4, 1),
+        ))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let before = reads.field_ages(&child).await.unwrap();
+    assert!(before.keys.is_empty());
+    let merged = writes
+        .merge(
+            &bart,
+            &homer,
+            Some("filed twice"),
+            jiff::civil::date(2026, 4, 2),
+            &EntityId("bot:beta".into()),
+            Some("merge-witness"),
+        )
+        .await
+        .unwrap();
+    let merge_stamp = merged.record.inserted_at.expect("the merge is stamped");
+    writes
+        .capture(NewFact::about(
+            homer.clone(),
+            "after the merge",
+            jiff::civil::date(2026, 4, 3),
+        ))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let versions = reads.entity_history(&child).await.unwrap();
+    let actual: Vec<_> = versions
+        .iter()
+        .map(|version| {
+            (
+                version.ordinal,
+                version.thing.as_str(),
+                version.session.as_deref(),
+                version.snapshot.clone().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        vec![
+            (
+                1,
+                "work:gamma",
+                None,
+                version_snapshot("work", "Gamma", Some("person:bart"), None)
+            ),
+            (
+                2,
+                "work:gamma",
+                Some("merge-witness"),
+                version_snapshot("work", "Gamma", Some("person:homer"), None)
+            ),
+        ]
+    );
+    assert_eq!(versions[0].written_at, before.newest);
+    assert_eq!(versions[1].written_at, Some(merge_stamp));
+    assert!(before.newest.unwrap() < merge_stamp);
+    assert_eq!(
+        reads.field_ages(&child).await.unwrap(),
+        FieldAges {
+            newest: Some(merge_stamp),
+            keys: Default::default(),
+        }
+    );
+    assert_eq!(reads.children(&homer).await.unwrap(), vec![child]);
+}
