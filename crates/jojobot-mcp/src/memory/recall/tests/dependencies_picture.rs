@@ -418,3 +418,93 @@ async fn unblocking_costs_state_reads_by_dependants_and_not_by_corpus() {
         "the status words, the root and who needs it, then each dependant and who needs it"
     );
 }
+
+/// **A loop in the work is named in the answer, and a node under two parents is not a loop.**
+/// Kappa needs sigma and tau; sigma and omega need each other; sigma and tau both need phi. Phi
+/// is under two parents and in no cycle; sigma and omega are the one cycle, named by handle in
+/// sorted order, and each node is listed once. The verbs refuse to close a loop, so the second
+/// need of the pair is staged past the guard, as a store an older build wrote holds it.
+/// Sabotage: report no cycles when the picture is rendered.
+#[tokio::test]
+async fn a_loop_in_the_work_is_named_and_a_shared_node_is_not_one() {
+    let world = crate::harness::Served::of(crate::harness::served(&crate::provisions()));
+    let jojobot = crate::harness::handler_on(&world);
+    for (handle, needs) in [
+        ("work:phi", None),
+        ("work:omega", None),
+        ("work:sigma", Some("work:phi, work:omega")),
+        ("work:tau", Some("work:phi")),
+        ("work:kappa", Some("work:sigma, work:tau")),
+    ] {
+        let mut sets = vec![("status", "next")];
+        if let Some(needs) = needs {
+            sets.push(("depends_on", needs));
+        }
+        work_with(&jojobot, handle, &sets).await;
+    }
+    world.fields_past_the_guard("work:omega", &[("depends_on", "work:sigma")]);
+
+    let body = ready_view(&jojobot, Some("work:kappa")).await;
+    assert_eq!(
+        body["dependencies"]["cycles"],
+        serde_json::json!([["work:omega", "work:sigma"]]),
+        "{body}"
+    );
+    let mut listed = nodes_of(&body);
+    listed.sort();
+    assert_eq!(
+        listed,
+        [
+            "work:kappa",
+            "work:omega",
+            "work:phi",
+            "work:sigma",
+            "work:tau"
+        ],
+        "each node of the loop is listed once: {body}"
+    );
+}
+
+/// **A dependency taken off with `sets_remove` is not in the picture.** Sigma needs phi and
+/// omega; omega is taken off its list. The picture no longer lists omega, sigma needs phi alone,
+/// and the unmet leaves are phi alone.
+/// Sabotage: make `sets_remove` take nothing off the list.
+#[tokio::test]
+async fn a_dependency_taken_off_is_not_in_the_picture() {
+    let jojobot = crate::harness::handler_shipped();
+    the_release(&jojobot, "next").await;
+    let before = ready_view(&jojobot, Some("work:theta")).await;
+    assert!(
+        nodes_of(&before).contains(&"work:omega".to_string()),
+        "the control: omega is in the picture before it is taken off: {before}"
+    );
+
+    capture_ok(
+        &jojobot,
+        CaptureArgs {
+            sets_remove: Some(std::collections::BTreeMap::from([(
+                "depends_on".to_string(),
+                "work:omega".to_string(),
+            )])),
+            ..capture_args("work:sigma", "no longer needs omega")
+        },
+    )
+    .await;
+
+    let after = ready_view(&jojobot, Some("work:theta")).await;
+    assert_eq!(
+        nodes_of(&after),
+        ["work:theta", "work:sigma", "work:tau", "work:phi"],
+        "{after}"
+    );
+    assert_eq!(
+        node(&after, "work:sigma")["needs"],
+        serde_json::json!(["work:phi"]),
+        "{after}"
+    );
+    assert_eq!(
+        after["dependencies"]["leaves"],
+        serde_json::json!(["work:phi"]),
+        "{after}"
+    );
+}
