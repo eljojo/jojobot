@@ -829,17 +829,54 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
          WHERE f.entity = field_write.entity AND f.id = field_write.fact_id \
          AND f.content LIKE 'Load % sits on shelf%')";
 
+    // **A dimension the recorder left no row of is not scaled and not checked.** The last
+    // deployed build keeps entities and claims in the log, so their tables hold nothing
+    // to copy; what it still writes as rows (messages, sessions, the counters) is scaled
+    // and checked as before.
+    let seeded = |what: &'static str| {
+        let table = match what {
+            "entities" => "entity",
+            "messages" => "message",
+            "claims" => "fact",
+            "fact writes" => "fact_write",
+            "field writes" => "field_write",
+            "tool calls" => "tool_call_count",
+            _ => "run_call_count",
+        };
+        async move { count_of(pool, &format!("(SELECT COUNT(*) FROM {table})")).await > 0 }
+    };
+    let mut unseeded = Vec::new();
+    for what in [
+        "entities",
+        "messages",
+        "claims",
+        "fact writes",
+        "field writes",
+        "tool calls",
+        "run calls",
+    ] {
+        if !seeded(what).await {
+            unseeded.push(what);
+        }
+    }
+
     // **Messages**: copied whole, with their events, in the ordinal order the
     // original gave, after the last one.
-    let length = count_of(pool, "(SELECT MAX(CHAR_LENGTH(id)) FROM message)").await;
-    let held = count_of(
-        pool,
-        &format!("(SELECT COUNT(*) FROM message WHERE CHAR_LENGTH(id) = {length})"),
-    )
-    .await;
-    let message_rounds =
-        (target.messages - count_of(pool, "(SELECT COUNT(*) FROM message)").await + held - 1)
-            / held;
+    let length = if unseeded.contains(&"messages") {
+        0
+    } else {
+        count_of(pool, "(SELECT MAX(CHAR_LENGTH(id)) FROM message)").await
+    };
+    let message_rounds = if unseeded.contains(&"messages") {
+        0
+    } else {
+        let held = count_of(
+            pool,
+            &format!("(SELECT COUNT(*) FROM message WHERE CHAR_LENGTH(id) = {length})"),
+        )
+        .await;
+        (target.messages - count_of(pool, "(SELECT COUNT(*) FROM message)").await + held - 1) / held
+    };
     for round in 1..=message_rounds {
         let by = round * 1_000_000;
         copy_rows(
@@ -962,7 +999,6 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
     .await;
     let run_calls = count_of(pool, "(SELECT COALESCE(SUM(calls), 0) FROM run_call_count)").await;
     // A tenth under the instance's count is a store that was not scaled.
-    let rows_stopped = claims == 0;
     for (what, have, want) in [
         ("entities", things, target.things),
         ("messages", messages, target.messages),
@@ -972,7 +1008,7 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
         ("tool calls", tool_calls, target.tool_calls),
         ("run calls", run_calls, target.run_calls),
     ] {
-        if rows_stopped && matches!(what, "claims" | "fact writes" | "field writes") {
+        if unseeded.contains(&what) {
             continue;
         }
         assert!(
@@ -1153,6 +1189,22 @@ async fn the_pre_import_log_holds_the_events_and_batches_it_is_asked_for() {
     let sizes: Vec<usize> = held.iter().map(|batch| batch.members().len()).collect();
     store.stop().await;
     assert_eq!(sizes, vec![3, 2, 2]);
+}
+
+/// **How many objects the claims events of `batches` create**, which is how many things the
+/// log holds: a store whose build writes no entity row records them only there.
+fn things_in_the_log(batches: &[SealedBatch]) -> i64 {
+    use jojobot_domain::log::claims::ClaimEvent;
+
+    batches
+        .iter()
+        .flat_map(|batch| batch.members())
+        .filter_map(|member| {
+            jojobot_adapters::claims_log::codec::decode_own(member)
+                .expect("the claims event decodes")
+        })
+        .filter(|event| matches!(event.payload, ClaimEvent::ObjectCreated { .. }))
+        .count() as i64
 }
 
 fn claims_counts(batches: &[SealedBatch]) -> (usize, usize) {
@@ -1696,8 +1748,15 @@ async fn prepare(state: &Scratch, plan: Plan, events: u64) -> Size {
             .expect("a count")
         }
     };
+    // **The things are the objects the log holds**: the last deployed build writes no
+    // entity row, so the table holds none and the log is where a thing is recorded.
+    let things = things_in_the_log(
+        &log.read_from(Position(0), 1_000_000)
+            .await
+            .expect("the log reads"),
+    );
     let size = Size {
-        things: count("entity").await,
+        things,
         messages: count("message").await,
         events: head.0,
     };
