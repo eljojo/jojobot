@@ -518,10 +518,9 @@ impl Reads {
     ) -> Result<Vec<EntityId>, MemoryError> {
         self.leased_values(kind, None).await?;
         self.at(|state| {
-            if !state.declined_among(kind).is_empty() {
-                return Err(MemoryError::StateDeclines(
-                    "a thing in the key selection".into(),
-                ));
+            let damaged = state.declined_among(kind);
+            if !damaged.is_empty() {
+                return Err(damage_among(damaged));
             }
             Ok(state.keys_holding(key, test, kind))
         })?
@@ -1251,10 +1250,7 @@ fn served_object(state: &State, object: &ObjectId, entity: &EntityId) -> Result<
     if !state.reads_from_the_store(object) {
         return Ok(());
     }
-    match merge_damage(state, object) {
-        Some(damage) => Err(damage),
-        None => Err(declined(entity)),
-    }
+    Err(merge_damage(state, object).unwrap_or_else(|| damage_among(vec![entity.clone()])))
 }
 
 /// **The damage a merge loop made of the chain a thing is on**, naming the things in the
@@ -1273,6 +1269,22 @@ fn merge_damage(state: &State, object: &ObjectId) -> Option<MemoryError> {
         what: format!("merge events lead back to where they began, among {among}"),
         things: named,
     })
+}
+
+/// **Damage named by the things it was found on**, for a read that met a merge loop on things
+/// it was not asked about one by one: a key filter over a kind that holds them.
+fn damage_among(mut things: Vec<EntityId>) -> MemoryError {
+    things.sort();
+    things.dedup();
+    let among = things
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    MemoryError::StoredDamage {
+        what: format!("merge events lead back to where they began, among {among}"),
+        things,
+    }
 }
 
 fn declined(entity: &EntityId) -> MemoryError {
