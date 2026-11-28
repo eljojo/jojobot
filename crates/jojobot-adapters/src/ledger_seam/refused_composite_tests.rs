@@ -192,6 +192,74 @@ async fn a_creation_refused_at_a_companion_record_leaves_the_log_as_it_was() {
     assert_eq!(world.reads.recall(&milhouse).await.unwrap().len(), 2);
 }
 
+/// **A creation whose companion record is refused at admission, after its first claim was
+/// admitted, takes the first claim back too.** The companion names the new work as its own
+/// need, which closes a loop, and the decider refuses it only once the creation and the first
+/// claim are staged. Nothing of the act is left: no batch in the log, no listed thing, no claim
+/// to recall and no key to read. **Paired**: the same creation with a companion that names no
+/// loop lands, and both claims and the key are read back.
+#[tokio::test]
+async fn a_creation_refused_at_admission_of_its_companion_takes_the_first_claim_back_too() {
+    let world = a_world().await;
+    thing(&world, "work:sigma", "Sigma").await;
+    let before = shown(&world).await;
+    let phi = EntityId("work:phi".to_string());
+    let companion_needing = |need: &str| {
+        let mut companion = first_claim_about(&phi, "waits on its own need");
+        companion.sets.insert("depends_on".to_string());
+        companion
+            .fields
+            .insert("depends_on".to_string(), need.to_string());
+        companion
+    };
+    let with_companion = |need: &str| NewFact {
+        also_written: vec![companion_needing(need)],
+        ..first_claim_about(&phi, "a piece of work")
+    };
+    let refused = world
+        .writes
+        .add_entity_with_first_claim(
+            NewEntity::new(phi.clone(), "Phi", "fixture"),
+            with_companion("work:phi"),
+        )
+        .await
+        .expect_err("a companion that needs its own thing is refused");
+    assert!(
+        refused.to_string().contains("work:phi"),
+        "the refusal names the thing: {refused:?}"
+    );
+    assert_eq!(shown(&world).await, before, "no batch of the act stays");
+    assert!(
+        world.reads.recall(&phi).await.is_err(),
+        "no claim of the refused creation can be recalled"
+    );
+    assert!(
+        world.reads.fields(&phi).await.is_err(),
+        "no key of the refused creation can be read"
+    );
+
+    world
+        .writes
+        .add_entity_with_first_claim(
+            NewEntity::new(phi.clone(), "Phi", "fixture"),
+            with_companion("work:sigma"),
+        )
+        .await
+        .expect("a companion that names no loop is admitted")
+        .written()
+        .expect("not blocked");
+    let claims = world.reads.recall(&phi).await.expect("recall reads");
+    assert_eq!(
+        claims.len(),
+        2,
+        "the first claim and its companion: {claims:?}"
+    );
+    assert_eq!(
+        world.reads.fields(&phi).await.expect("fields read")["depends_on"],
+        "work:sigma"
+    );
+}
+
 /// `act` under a request of `bot` with the id `id`, as a call of a served verb is.
 async fn under<T>(
     bot: &EntityId,
