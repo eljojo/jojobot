@@ -832,16 +832,6 @@ impl DoltMemory {
         self.assemble(tx, &rows).await
     }
 
-    #[cfg(test)]
-    /// **The bot each of these runs belongs to**, read off the session rows. A run
-    /// no row answers to is absent. TEMPORARY(9.3.7), as the read above.
-    async fn bots_of_the_runs(
-        &self,
-        asked: std::collections::BTreeSet<jojobot_domain::log::RunId>,
-    ) -> Result<std::collections::BTreeMap<jojobot_domain::log::RunId, EntityId>, MemoryError> {
-        bots_of_the_runs_in(&self.pool, asked).await
-    }
-
     /// **The run lookup a handle over the log holds** (`Writes::with_run_bots`): the bot
     /// each run belongs to, read off the session rows as [`bots_of_the_runs`] reads
     /// them, where a sid that two runs share answers the active run, else the latest.

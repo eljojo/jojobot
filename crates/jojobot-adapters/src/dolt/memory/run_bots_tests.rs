@@ -86,3 +86,63 @@ async fn the_run_lookup_answers_the_bot_of_the_active_run_and_nobody_for_an_unkn
         "no run asked, nothing read"
     );
 }
+
+/// **A sid that two runs share, with no active run, answers the one that started
+/// last**, whatever order the rows were written in, and the lowest id when both
+/// started together.
+#[tokio::test]
+async fn a_shared_sid_with_no_active_run_answers_the_latest_to_start() {
+    let (memory, pool) = open("runbotslatest").await;
+    // The later start is written first, so the answer is not the first or the last row.
+    run(
+        &pool,
+        "s2",
+        "ijkl",
+        "bot:marge",
+        "wrapped",
+        "2026-11-25T02:00:00Z",
+    )
+    .await;
+    run(
+        &pool,
+        "s1",
+        "ijkl",
+        "bot:homer",
+        "wrapped",
+        "2026-11-25T01:00:00Z",
+    )
+    .await;
+    // Two runs that started together: the lowest id answers.
+    run(
+        &pool,
+        "t2",
+        "mnop",
+        "bot:lisa",
+        "wrapped",
+        "2026-11-25T03:00:00Z",
+    )
+    .await;
+    run(
+        &pool,
+        "t1",
+        "mnop",
+        "bot:bart",
+        "wrapped",
+        "2026-11-25T03:00:00Z",
+    )
+    .await;
+
+    let bots = memory.run_bots()(vec![RunId("ijkl".into()), RunId("mnop".into())])
+        .await
+        .expect("the lookup answers");
+    assert_eq!(
+        bots.get(&RunId("ijkl".into())),
+        Some(&EntityId("bot:marge".into())),
+        "the latest to start answers"
+    );
+    assert_eq!(
+        bots.get(&RunId("mnop".into())),
+        Some(&EntityId("bot:bart".into())),
+        "the lowest id answers a tie"
+    );
+}
