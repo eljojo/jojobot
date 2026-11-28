@@ -1,5 +1,5 @@
 //! **No write path skips a guard a collection's numbers depend on** (card 2395),
-//! proven against any [`Memory`] adapter.
+//! proven over [`LogMemory`].
 //!
 //! A number in a numbered collection names one member for ever. Three guards
 //! keep that true: **one holder** (no two members hold a number), **keeps its
@@ -116,8 +116,8 @@ fn member(collection: &EntityId, id: &EntityId, name: &str) -> NewEntity {
     }
 }
 
-async fn claim_about<M: Memory>(
-    store: &M,
+async fn claim_about(
+    store: &LogMemory,
     about: &EntityId,
     words: &str,
     fields: &[(&str, &str)],
@@ -135,7 +135,7 @@ async fn claim_about<M: Memory>(
     .await
 }
 
-async fn the_world<M: Memory>(store: &M) -> World {
+async fn the_world(store: &LogMemory) -> World {
     // The promise kind's required day is a key the store holds once the kinds
     // are seeded, which a store's boot does and this case may not assume.
     let o = ordinances(
@@ -258,7 +258,7 @@ async fn the_world<M: Memory>(store: &M) -> World {
 /// **What the world holds**, as a string two reads can be compared by: the
 /// numbering, the fields of every member the table touches and where the
 /// moved things sit.
-async fn held<M: Memory>(store: &M, w: &World) -> String {
+async fn held(store: &LogMemory, w: &World) -> String {
     let mut out = format!(
         "{:?}",
         crate::memory::testing::reads_of(store)
@@ -301,7 +301,7 @@ async fn held<M: Memory>(store: &M, w: &World) -> String {
     out
 }
 
-async fn next_number<M: Memory>(store: &M, collection: &EntityId) -> u64 {
+async fn next_number(store: &LogMemory, collection: &EntityId) -> u64 {
     crate::memory::testing::reads_of(store)
         .numbering_of(collection)
         .await
@@ -328,8 +328,8 @@ fn refused_key(result: Result<(), MemoryError>, key: &str) -> Cell {
     }
 }
 
-async fn merge<M: Memory>(
-    store: &M,
+async fn merge(
+    store: &LogMemory,
     folded: &EntityId,
     survivor: &EntityId,
 ) -> Result<(), MemoryError> {
@@ -347,8 +347,8 @@ async fn merge<M: Memory>(
     )
 }
 
-async fn reparent<M: Memory>(
-    store: &M,
+async fn reparent(
+    store: &LogMemory,
     thing: &EntityId,
     parent: &EntityId,
 ) -> Result<(), MemoryError> {
@@ -366,7 +366,7 @@ async fn reparent<M: Memory>(
     )
 }
 
-async fn retract<M: Memory>(store: &M, address: &FactAddress) -> Result<(), MemoryError> {
+async fn retract(store: &LogMemory, address: &FactAddress) -> Result<(), MemoryError> {
     landed(
         store
             .retract(
@@ -380,8 +380,8 @@ async fn retract<M: Memory>(store: &M, address: &FactAddress) -> Result<(), Memo
     )
 }
 
-async fn update<M: Memory>(
-    store: &M,
+async fn update(
+    store: &LogMemory,
     address: &FactAddress,
     patch: FactPatch,
 ) -> Result<(), MemoryError> {
@@ -389,7 +389,7 @@ async fn update<M: Memory>(
 }
 
 /// **One cell of the table.** No wildcard: a pair left out does not compile.
-async fn attempt<M: Memory>(store: &M, w: &World, path: Path, guard: Guard) -> Cell {
+async fn attempt(store: &LogMemory, w: &World, path: Path, guard: Guard) -> Cell {
     match (path, guard) {
         (Path::Capture, Guard::OneHolder) => refused(
             landed(
@@ -578,8 +578,8 @@ fn is_the_refusal_of(guard: Guard, error: &MemoryError) -> bool {
 /// refusal says why, so a path that quietly skips a guard cannot hide as one.
 /// **Paired** by [`a_write_that_keeps_every_number_with_one_holder_still_lands`]:
 /// the refusals are about the numbers, not about merging, moving or retracting.
-pub async fn no_write_path_skips_a_numbering_guard_except_a_retraction_by_design<M: Memory>(
-    store: &M,
+pub async fn no_write_path_skips_a_numbering_guard_except_a_retraction_by_design(
+    store: &LogMemory,
 ) {
     let w = the_world(store).await;
     let mut served_on_purpose = Vec::new();
@@ -702,7 +702,7 @@ pub async fn no_write_path_skips_a_numbering_guard_except_a_retraction_by_design
 /// the collection holds is refused, naming its holder, and the number the child
 /// holds cannot be freed. **Paired**: the child's own number and a write that
 /// sets none still land, so the refusals are about the numbers.
-pub async fn a_folded_things_child_is_held_to_the_survivors_numbers<M: Memory>(store: &M) {
+pub async fn a_folded_things_child_is_held_to_the_survivors_numbers(store: &LogMemory) {
     let o = ordinances(
         store,
         "Folding collection",
@@ -783,7 +783,7 @@ pub async fn a_folded_things_child_is_held_to_the_survivors_numbers<M: Memory>(s
 /// survivor serves the number), moving a thing with a free number into the
 /// collection, moving a member within it, and retracting a claim that does not
 /// set the number.
-pub async fn a_write_that_keeps_every_number_with_one_holder_still_lands<M: Memory>(store: &M) {
+pub async fn a_write_that_keeps_every_number_with_one_holder_still_lands(store: &LogMemory) {
     let o = ordinances(
         store,
         "Landings collection",
@@ -890,7 +890,7 @@ pub async fn a_write_that_keeps_every_number_with_one_holder_still_lands<M: Memo
 /// second entry holds. The declaration is refused for the number two members
 /// would share, and nothing is declared or changed. **Paired**: a counter on a
 /// key the collection does not number by is declared.
-pub async fn declaring_the_numbering_key_a_counter_is_held_to_the_numbers<M: Memory>(store: &M) {
+pub async fn declaring_the_numbering_key_a_counter_is_held_to_the_numbers(store: &LogMemory) {
     use crate::memory::types::{DeclaredType, Field};
     let book = EntityId("topic:contract-tally-book".into());
     let first = EntityId("decision:contract-entry-first".into());
@@ -966,8 +966,8 @@ pub async fn declaring_the_numbering_key_a_counter_is_held_to_the_numbers<M: Mem
 /// and then 0 and holds 2: without the counter both hold 0. The redeclaration is refused for the number
 /// two members would share, and the type still sums. **Paired**: a collection
 /// whose newest writes and totals agree lets the same redeclaration land.
-pub async fn redeclaring_the_numbering_key_without_its_counter_is_held_to_the_numbers<M: Memory>(
-    store: &M,
+pub async fn redeclaring_the_numbering_key_without_its_counter_is_held_to_the_numbers(
+    store: &LogMemory,
 ) {
     use crate::memory::types::{DeclaredType, Field};
     let summed = |declared: &[DeclaredType], name: &str, key: &str| {
