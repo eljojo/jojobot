@@ -1807,7 +1807,9 @@ Why the two are one thing, in one line. Optional — worth giving: this is
 the one call that destroys structure, and an account of why is what
 makes it readable a year later. Left out, the claim says plainly that
 no reason was given rather than inventing one. The dated claim of the
-merge names the handle that went and this reason.
+merge names the handle that went and this reason. A mention in it is
+stored as the mark of what it names, and a name that resolves to
+nothing refuses the call.
 ```
 
 #### `merge_entities` — argument `/inputSchema.recorded_at`
@@ -3768,7 +3770,9 @@ or a search hit returned it.
 Why it is being taken back, in one line. Optional — worth giving: a
 claim marked taken-back with no account of why is hard for a later
 reader to tell from damage. Left out, the retraction says plainly that
-no reason was given rather than inventing one.
+no reason was given rather than inventing one. A mention in it is stored
+as the mark of what it names, and a name that resolves to nothing
+refuses the call.
 ```
 
 #### `retract` — argument `/inputSchema.recorded_at`

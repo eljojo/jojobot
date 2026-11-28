@@ -43,7 +43,9 @@ pub struct MergeArgs {
     /// the one call that destroys structure, and an account of why is what
     /// makes it readable a year later. Left out, the claim says plainly that
     /// no reason was given rather than inventing one. The dated claim of the
-    /// merge names the handle that went and this reason.
+    /// merge names the handle that went and this reason. A mention in it is
+    /// stored as the mark of what it names, and a name that resolves to
+    /// nothing refuses the call.
     #[serde(default)]
     pub(crate) reason: Option<String>,
     /// **The day this merge was made**, `YYYY-MM-DD`. Defaults to the

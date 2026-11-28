@@ -15,7 +15,9 @@ pub struct RetractArgs {
     /// Why it is being taken back, in one line. Optional — worth giving: a
     /// claim marked taken-back with no account of why is hard for a later
     /// reader to tell from damage. Left out, the retraction says plainly that
-    /// no reason was given rather than inventing one.
+    /// no reason was given rather than inventing one. A mention in it is stored
+    /// as the mark of what it names, and a name that resolves to nothing
+    /// refuses the call.
     #[serde(default)]
     pub(crate) reason: Option<String>,
     /// **The day the claim was taken back**, `YYYY-MM-DD`. Defaults to the day
