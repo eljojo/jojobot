@@ -2,10 +2,11 @@
 
 use super::support::{capture, ensure};
 use super::*;
+use crate::memory::testing::LogMemory;
 
 const BOT: &str = "bot:smithers";
 
-pub async fn rules_index_records<M: Memory + ?Sized>(store: &M) -> Vec<Fact> {
+pub async fn rules_index_records(store: &LogMemory) -> Vec<Fact> {
     let bot = EntityId(BOT.into());
     ensure(store, &EntityId("work:delta".into())).await;
     let mut written = Vec::new();
@@ -53,7 +54,7 @@ pub async fn rules_index_records<M: Memory + ?Sized>(store: &M) -> Vec<Fact> {
         .collect()
 }
 
-pub async fn rules_index_counts_only_rules<M: Memory>(store: &M) {
+pub async fn rules_index_counts_only_rules(store: &LogMemory) {
     let records = rules_index_records(store).await;
     assert_eq!(records.len(), 5, "all fixture records reached the store");
     let rules = crate::memory::rules_in_force(&records);
@@ -64,7 +65,7 @@ pub async fn rules_index_counts_only_rules<M: Memory>(store: &M) {
     assert_eq!(seats.starred, 1);
 }
 
-pub async fn rules_index_preserves_authored_settings<M: Memory>(store: &M) {
+pub async fn rules_index_preserves_authored_settings(store: &LogMemory) {
     use crate::memory::review::{SETTINGS_RECORD, is_rule};
     let records = rules_index_records(store).await;
     let settings = records

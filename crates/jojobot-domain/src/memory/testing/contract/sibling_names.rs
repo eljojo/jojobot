@@ -4,6 +4,7 @@
 
 use super::support::add;
 use super::*;
+use crate::memory::testing::LogMemory;
 
 /// **A numbered handle under one parent says which one it is**, so a follow-up
 /// card filed beside an earlier one is not refused for its name. Two cards on
@@ -12,7 +13,7 @@ use super::*;
 /// handles are numbered apart. **Paired with what is still screened**: the same
 /// title under another parent, a sibling whose handle is no numbered entry, and
 /// an exact handle, which no token clears.
-pub async fn numbered_siblings_are_not_refused_for_their_names<M: Memory>(store: &M) {
+pub async fn numbered_siblings_are_not_refused_for_their_names(store: &LogMemory) {
     let queue = EntityId("topic:contract-card-queue".into());
     let elsewhere = EntityId("topic:contract-card-shelf".into());
     for (id, name) in [
@@ -168,7 +169,7 @@ pub async fn numbered_siblings_are_not_refused_for_their_names<M: Memory>(store:
     numbered_siblings_with_a_suffix(store).await;
 }
 
-async fn numbered_siblings_with_a_suffix<M: Memory>(store: &M) {
+async fn numbered_siblings_with_a_suffix(store: &LogMemory) {
     let parent = EntityId("topic:contract-checklist-series".into());
     add(
         store,
@@ -222,7 +223,7 @@ async fn numbered_siblings_with_a_suffix<M: Memory>(store: &M) {
     }
 }
 
-async fn numbered_siblings_with_added_parts<M: Memory>(store: &M) {
+async fn numbered_siblings_with_added_parts(store: &LogMemory) {
     let parent = EntityId("topic:contract-version-series".into());
     add(
         store,
@@ -248,7 +249,7 @@ async fn numbered_siblings_with_added_parts<M: Memory>(store: &M) {
     }
 }
 
-async fn numbered_siblings_when_relabelled<M: Memory>(store: &M) {
+async fn numbered_siblings_when_relabelled(store: &LogMemory) {
     let parent = EntityId("topic:contract-relabel-queue".into());
     let elsewhere = EntityId("topic:contract-relabel-shelf".into());
     for (id, name) in [(&parent, "Labelled items"), (&elsewhere, "Elsewhere names")] {
