@@ -38,7 +38,7 @@ use crate::writer::Writer;
 /// rewrites every key it carries.
 #[derive(Default)]
 pub struct MapLeaseHome {
-    rows: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+    rows: std::sync::Mutex<std::collections::BTreeMap<String, (String, jiff::Timestamp)>>,
     renewals: std::sync::atomic::AtomicUsize,
 }
 
@@ -49,7 +49,7 @@ impl MapLeaseHome {
             .lock()
             .expect("the rows")
             .get(role.as_str())
-            .cloned()
+            .map(|(moment, _)| moment.clone())
     }
 
     /// **How many renewals that append nothing the home has kept**: the renewals a poll
@@ -61,16 +61,29 @@ impl MapLeaseHome {
 
 #[async_trait::async_trait]
 impl jojobot_domain::log::claims::lease_home::LeaseHome for MapLeaseHome {
+    async fn renewal(
+        &self,
+        role: &jojobot_domain::memory::EntityId,
+    ) -> Result<Option<(String, jiff::Timestamp)>, jojobot_domain::memory::MemoryError> {
+        Ok(self
+            .rows
+            .lock()
+            .expect("the rows")
+            .get(role.as_str())
+            .cloned())
+    }
+
     async fn keep(
         &self,
         role: &jojobot_domain::memory::EntityId,
         moment: &str,
     ) -> Result<jiff::Timestamp, jojobot_domain::memory::MemoryError> {
+        let kept_at = jiff::Timestamp::now();
         self.rows
             .lock()
             .expect("the rows")
-            .insert(role.to_string(), moment.to_string());
-        Ok(jiff::Timestamp::now())
+            .insert(role.to_string(), (moment.to_string(), kept_at));
+        Ok(kept_at)
     }
 
     async fn keep_in_place(

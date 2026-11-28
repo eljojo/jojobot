@@ -38,6 +38,9 @@ use crate::session::{ROLE_CLAIMED_AT, RoleMoveKind, role_state};
 /// implements it over a map, with faults.
 #[async_trait]
 pub trait LeaseHome: Send + Sync {
+    /// The renewal currently kept for this role, with the moment the row was kept.
+    async fn renewal(&self, role: &EntityId) -> Result<Option<(String, Timestamp)>, MemoryError>;
+
     /// Keep `moment` as the renewal of the role filed under `role`, replacing the row.
     /// Answers the instant the row was kept, which the State's overlay is noted with.
     async fn keep(&self, role: &EntityId, moment: &str) -> Result<Timestamp, MemoryError>;
@@ -55,6 +58,46 @@ pub trait LeaseHome: Send + Sync {
 
     /// Clear the row of the role, so it never holds a previous claimant's moment.
     async fn clear(&self, role: &EntityId) -> Result<(), MemoryError>;
+}
+
+/// A claim must see a renewal the State has not learned yet. Judge the newer
+/// heartbeat against the key's write age without changing the served State.
+pub async fn check_claim(
+    home: &dyn LeaseHome,
+    view: &impl StateView,
+    subject: &EntityId,
+    fields: &std::collections::BTreeMap<String, String>,
+) -> Result<(), MemoryError> {
+    let Some(role) = role_named_by(subject) else {
+        return Ok(());
+    };
+    if crate::session::role_claim_in(fields).is_none() {
+        return Ok(());
+    }
+    let held = view.view(|state| {
+        let object = state.resolve(subject.as_str())?;
+        let declared = state.declared_types_shared();
+        Some((
+            storage_key_in(state, object),
+            state.fields(object, &declared),
+            state.held_since(object, &declared),
+        ))
+    })?;
+    let Some((key, held, ages)) = held else {
+        return Ok(());
+    };
+    let renewal = home.renewal(&key).await?;
+    let held = crate::session::with_the_renewal_laid_over(
+        held,
+        &ages,
+        renewal
+            .as_ref()
+            .map(|(moment, kept)| (moment.as_str(), *kept)),
+    );
+    match refuses_role_write(&role, None, fields, &role_state(Some(&held))) {
+        Some(refused) => Err(refused),
+        None => Ok(()),
+    }
 }
 
 /// **The moment a renewal of a role's lease carries**, for an edit that is one.

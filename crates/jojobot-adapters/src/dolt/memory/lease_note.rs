@@ -108,6 +108,23 @@ impl crate::served_state::LeaseSource for HeartbeatHome {
 
 #[async_trait::async_trait]
 impl jojobot_domain::log::claims::lease_home::LeaseHome for HeartbeatHome {
+    async fn renewal(
+        &self,
+        role: &EntityId,
+    ) -> Result<Option<(String, jiff::Timestamp)>, MemoryError> {
+        let mut tx = self.pool.begin().await.map_err(store)?;
+        let row: Option<(String, String)> =
+            sqlx::query_as("SELECT moment, written_at FROM role_lease_heartbeat WHERE role = ?")
+                .bind(role.as_str())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(store)?;
+        commit_native(tx).await.map_err(store)?;
+        Ok(row.and_then(|(moment, kept)| {
+            parse_stamp(Some(kept), role.as_str()).map(|kept| (moment, kept))
+        }))
+    }
+
     async fn keep(&self, role: &EntityId, moment: &str) -> Result<jiff::Timestamp, MemoryError> {
         let kept = async {
             let mut tx = self.pool.begin().await.map_err(store)?;

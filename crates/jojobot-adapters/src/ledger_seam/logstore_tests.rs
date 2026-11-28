@@ -1450,6 +1450,18 @@ impl HomeDouble {
 
 #[async_trait::async_trait]
 impl jojobot_domain::log::claims::lease_home::LeaseHome for HomeDouble {
+    async fn renewal(
+        &self,
+        role: &EntityId,
+    ) -> Result<Option<(String, jiff::Timestamp)>, MemoryError> {
+        Ok(self
+            .rows
+            .lock()
+            .expect("the rows")
+            .get(role.as_str())
+            .cloned())
+    }
+
     async fn keep(&self, role: &EntityId, moment: &str) -> Result<jiff::Timestamp, MemoryError> {
         self.told
             .lock()

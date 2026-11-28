@@ -1758,6 +1758,15 @@ impl Writes {
             };
             let job = job::current().unwrap_or_else(|| log.jobless_for(&fact));
             let at = log.clock().now();
+            if let Some(home) = &log.lease_home {
+                super::lease_home::check_claim(
+                    home.as_ref(),
+                    &Lent(log.port.as_ref()),
+                    &fact.subject,
+                    &fact.fields,
+                )
+                .await?;
+            }
             let admitted = match admit_fact(&Lent(log.port.as_ref()), &fact, &job, at).await? {
                 Ok(admitted) => admitted,
                 Err(Declined::Blocked {
@@ -1875,6 +1884,15 @@ impl Writes {
                     });
                 }
             };
+            if let Some(home) = &log.lease_home {
+                super::lease_home::check_claim(
+                    home.as_ref(),
+                    &working,
+                    &fact.subject,
+                    &fact.fields,
+                )
+                .await?;
+            }
             let admitted = match Box::pin(admit_fact(&working, &fact, &job, at)).await? {
                 Ok(admitted) => admitted,
                 Err(Declined::Blocked {
@@ -1966,6 +1984,17 @@ impl Writes {
         // Boxed: the decision's future is large, and every caller of the verb holds it.
         Box::pin(async move {
             let call = log.entered("update_fact").await?;
+            if patch.role_move.is_none()
+                && let Some(home) = &log.lease_home
+            {
+                super::lease_home::check_claim(
+                    home.as_ref(),
+                    &Lent(log.port.as_ref()),
+                    &address.home,
+                    &patch.fields,
+                )
+                .await?;
+            }
             if let Some(home) = &log.lease_home
                 && let Some(renewed) =
                     renew_in_place(home.as_ref(), &Lent(log.port.as_ref()), address, &patch).await?

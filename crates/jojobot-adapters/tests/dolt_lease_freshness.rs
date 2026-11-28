@@ -1,8 +1,6 @@
 //! **A write judges a role's lease by the renewals the heartbeat home holds.** A
-//! renewal is no event (rule 743): the State learns of it from the fold's read of the
-//! home. When that read fails, the State still serves the moment of the claim until a
-//! fill reads the home again. A rival's claim decided in that gap would take the role
-//! from a holder whose renewal is on the home.
+//! renewal is no event (rule 743): State can still hold the moment of the claim.
+//! Admission must check the newer renewal on the home before a rival can take it.
 
 use std::sync::Arc;
 
@@ -10,6 +8,7 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{booted, shared_database};
+use jojobot_domain::log::claims::lease_home::LeaseHome;
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact};
 use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
@@ -22,7 +21,7 @@ fn fields_at(holder: &str, at: jiff::Timestamp) -> std::collections::BTreeMap<St
 }
 
 /// **A rival's claim is refused while the holder's renewal is on the home**, though
-/// the read that would have told the State of it failed. The claim was made an hour
+/// the State was never told of it. The claim was made an hour
 /// ago, longer than a lease lasts; the renewal is a few minutes old.
 #[tokio::test]
 async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() {
@@ -58,7 +57,7 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
     let now = jiff::Timestamp::now();
     let claimed = now - jiff::SignedDuration::from_mins(60);
     let renewed_at = now - jiff::SignedDuration::from_mins(5);
-    let claim = writes
+    writes
         .capture(NewFact {
             fields: fields_at("delta", claimed),
             derived: fields_at("delta", claimed).into_keys().collect(),
@@ -69,20 +68,35 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         .written()
         .expect("not blocked");
 
-    // The renewal lands on the home and the State is told of it by the write itself.
-    let renewed = writes
-        .update_fact(
-            &claim.address(),
-            RoleWrite::Renew {
-                claimant: "delta",
-                at: renewed_at,
-            }
-            .patch("lease-stamp"),
-            &bot,
-        )
+    let (key, claimed_in_state) = memory
+        .reads
+        .at(|state| {
+            let object = state.resolve(role.as_str()).expect("the role is held");
+            (
+                jojobot_domain::log::claims::patch_write::storage_key_in(state, object),
+                state.fields(object, &state.declared_types_shared())[ROLE_CLAIMED_AT].clone(),
+            )
+        })
+        .expect("the State reads");
+    assert_eq!(claimed_in_state, claimed.to_string());
+    memory
+        .store
+        .heartbeat_home()
+        .keep(&key, &renewed_at.to_string())
         .await
-        .expect("the renewal lands");
-    assert!(renewed.written().is_some(), "the renewal was blocked");
+        .expect("the heartbeat home keeps the renewal");
+    let still_claimed = memory
+        .reads
+        .at(|state| {
+            let object = state.resolve(role.as_str()).expect("the role is held");
+            state.fields(object, &state.declared_types_shared())[ROLE_CLAIMED_AT].clone()
+        })
+        .expect("the State reads without loading the home");
+    assert_eq!(
+        still_claimed,
+        claimed.to_string(),
+        "the State was not told of the renewal"
+    );
 
     let rival = writes
         .capture(NewFact {
@@ -95,6 +109,27 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         matches!(rival, Err(MemoryError::RoleTaken { .. })),
         "the rival took a role whose holder renewed minutes ago: {rival:?}"
     );
+    memory
+        .store
+        .heartbeat_home()
+        .keep(&key, &claimed.to_string())
+        .await
+        .expect("the home now holds an expired renewal");
+    let taken = writes
+        .capture(NewFact {
+            fields: fields_at("gamma", now),
+            derived: fields_at("gamma", now).into_keys().collect(),
+            ..NewFact::about(
+                role.clone(),
+                "gamma takes the expired role",
+                date(2026, 9, 1),
+            )
+        })
+        .await
+        .expect("the expired lease can be taken")
+        .written()
+        .expect("the claim is not blocked");
+    assert_eq!(taken.fields[ROLE_HOLDER], "gamma");
 }
 
 /// **A role whose lease is live at a restart keeps it with no heartbeat row.** The
