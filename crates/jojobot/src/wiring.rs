@@ -1549,6 +1549,112 @@ mod tests {
         );
     }
 
+    /// **A shipped kind's rows, as an older release left them, plant into a real store.** The
+    /// build's own keys and a key it retired carry the origin `shipped`, and a caller's key
+    /// carries `declared`; `later` is one more key with the origin the case names.
+    async fn plant_a_shipped_kind(
+        pool: &sqlx::MySqlPool,
+        token: &str,
+        retired: &str,
+        later: (&str, jojobot_domain::memory::types::Origin),
+    ) {
+        use jojobot_domain::memory::types::Origin;
+        sqlx::query("REPLACE INTO kind (token, origin) VALUES (?, 'shipped')")
+            .bind(token)
+            .execute(pool)
+            .await
+            .expect("the kind row");
+        let own = jojobot_domain::memory::kinds::shipped_declarations()
+            .into_iter()
+            .find(|declaration| declaration.name == token)
+            .expect("the build ships the kind");
+        let mut rows: Vec<(String, Origin)> = own
+            .fields
+            .iter()
+            .map(|field| (field.key.clone(), Origin::Shipped))
+            .collect();
+        rows.push((retired.to_string(), Origin::Shipped));
+        rows.push((later.0.to_string(), later.1));
+        for (ordinal, (key, origin)) in rows.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO type_field (type_name, key_name, ordinal, holds, folds, origin, owner, required, one_of)
+                 VALUES (?, ?, ?, 'text', 'last', ?, 'kind', 0, NULL)",
+            )
+            .bind(token)
+            .bind(key)
+            .bind(ordinal as i64 + 1)
+            .bind(origin.as_token())
+            .execute(pool)
+            .await
+            .expect("a key row of the kind");
+        }
+    }
+
+    /// The keys of the declaration `merged_with_the_callers_keys` puts in force for `token`
+    /// over what the store holds, and the keys the build ships for it.
+    async fn in_force_for(pool: &sqlx::MySqlPool, token: &str) -> (Vec<String>, Vec<String>) {
+        let held = jojobot_adapters::dolt::memory::type_field_rows_by_key(pool)
+            .await
+            .expect("the rows read");
+        let shipped = shipped_declarations();
+        let keys_of = |declarations: &[jojobot_domain::memory::types::DeclaredType]| {
+            declarations
+                .iter()
+                .find(|declaration| declaration.name == token)
+                .map(|declaration| declaration.fields.iter().map(|f| f.key.clone()).collect())
+                .unwrap_or_default()
+        };
+        let merged = merged_with_the_callers_keys(&shipped, held);
+        (keys_of(&merged), keys_of(&shipped))
+    }
+
+    /// **From the rows of a store to the declaration in force**: a kind the build ships,
+    /// rows with a caller's key (origin `declared`), a key the build retired (origin
+    /// `shipped`) and the build's own keys, read by `type_field_rows_by_key` and merged. The
+    /// caller's key stays after the build's keys; the retired key is gone.
+    #[tokio::test]
+    async fn the_stored_rows_of_a_shipped_kind_keep_the_callers_key_and_drop_a_retired_one() {
+        use jojobot_domain::memory::types::Origin;
+        let pool = jojobot_adapters::testing::shared_database("reconcilekindrows")
+            .await
+            .expect("a database of its own");
+        jojobot_adapters::dolt::migrate::run(&pool)
+            .await
+            .expect("the schema");
+        // `role` is a kind of the build's; its stored rows are the build's keys, a retired one
+        // and one a caller added.
+        plant_a_shipped_kind(&pool, "role", "retired_key", ("laps", Origin::Declared)).await;
+        let (in_force, shipped) = in_force_for(&pool, "role").await;
+        let mut expected = shipped.clone();
+        expected.push("laps".to_string());
+        assert_eq!(in_force, expected, "the build's keys, then the caller's");
+        assert!(
+            !in_force.iter().any(|key| key == "retired_key"),
+            "a key the build retired is not carried: {in_force:?}"
+        );
+    }
+
+    /// **A kind an older release rewrote whole is read as it says**: every row, the
+    /// caller's key included, carries the origin `shipped`, so the key a caller added is not
+    /// told from one the software shipped and is dropped with the retired key. The case
+    /// states the verdict as it stands.
+    #[tokio::test]
+    async fn a_kind_rewritten_whole_by_an_older_release_loses_the_callers_key() {
+        use jojobot_domain::memory::types::Origin;
+        let pool = jojobot_adapters::testing::shared_database("reconcilekindwhole")
+            .await
+            .expect("a database of its own");
+        jojobot_adapters::dolt::migrate::run(&pool)
+            .await
+            .expect("the schema");
+        plant_a_shipped_kind(&pool, "role", "retired_key", ("laps", Origin::Shipped)).await;
+        let (in_force, shipped) = in_force_for(&pool, "role").await;
+        assert_eq!(
+            in_force, shipped,
+            "the build's keys alone: a caller's key whose row says shipped is dropped"
+        );
+    }
+
     /// **The server's door refuses a store with the journal off and admits one with
     /// it on**, and the flag a clone turns on is the one the door reads.
     #[tokio::test]
