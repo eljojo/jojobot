@@ -549,18 +549,21 @@ mod tests {
         .await;
     }
 
-    /// The role-claim family writes a role's `holder` and `claimed_at` straight through the
-    /// port's `update_fact`, as the claim path does over a store. On the log path the same call
-    /// is the caller-facing write, which guards those two keys, so the first claim is refused
-    /// with `RoleFieldGuarded`. The cases after it have not run over the log.
+    /// The role engine writes its bindings; each write still enters the writer separately,
+    /// including the two captures the contract races. The lease checks apply to the engine.
+    /// Sabotage: set the claim's lease freshness window to zero.
     #[tokio::test]
-    #[ignore = "the family claims a role through update_fact, which the log path's write handle guards; the claim path's own door is not a Memory verb"]
     async fn role_claims_hold_over_the_log() {
+        use jojobot_domain::actor::Actor;
+        use jojobot_domain::log::claims::job;
+
         let shipped = jojobot_domain::memory::kinds::shipped_declarations();
         let world = LogHarness::boot(&Provisions::default(), &shipped).await;
-        jojobot_domain::memory::testing::contract::role_claims::run_all_role_claims(
-            &LogMemory::of(&world),
-        )
+        let store = LogMemory::of(&world);
+        Box::pin(job::within(
+            job::test_job(&Actor::System("claim_role".into())),
+            jojobot_domain::memory::testing::contract::role_claims::run_all_role_claims(&store),
+        ))
         .await;
     }
 
