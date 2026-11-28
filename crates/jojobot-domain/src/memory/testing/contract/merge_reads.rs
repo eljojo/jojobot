@@ -23,8 +23,8 @@ fn bot(slug: &str) -> EntityId {
 /// merge names the folded claim's old address; one made after names the address
 /// the survivor serves it at. Both are built on the same claim.
 /// **Paired**: a claim built on the survivor's own claim is not among them.
-pub async fn what_was_built_on_a_folded_claim_is_found_from_every_address_it_has_had<M: Memory>(
-    store: &M,
+pub async fn what_was_built_on_a_folded_claim_is_found_from_every_address_it_has_had(
+    store: &LogMemory,
 ) {
     let survivor = person("contract-built-on-fold-keeper");
     let folded = person("contract-built-on-fold-mover");
@@ -128,7 +128,7 @@ pub async fn what_was_built_on_a_folded_claim_is_found_from_every_address_it_has
 /// reads as the survivor, and the survivor is licensed to move the bot as the
 /// manager it is: the chart is judged against the thing the folded manager
 /// became. **Paired** with a stranger, who is refused the same write.
-pub async fn a_bot_that_reported_to_a_folded_bot_reports_to_the_survivor<M: Memory>(store: &M) {
+pub async fn a_bot_that_reported_to_a_folded_bot_reports_to_the_survivor(store: &LogMemory) {
     let folded = bot("contract-fold-manager-vanishing");
     let survivor = bot("contract-fold-manager-surviving");
     let report = bot("contract-fold-manager-reporting");
@@ -200,7 +200,7 @@ pub async fn a_bot_that_reported_to_a_folded_bot_reports_to_the_survivor<M: Memo
 /// times still reports to the last survivor, and that survivor is licensed to
 /// move it. Standing outside the contract's list because a real store takes a
 /// minute to make that many merges.
-pub async fn a_manager_folded_through_a_long_chain_is_the_bot_it_became<M: Memory>(store: &M) {
+pub async fn a_manager_folded_through_a_long_chain_is_the_bot_it_became(store: &LogMemory) {
     const MANAGERS: usize = 34;
     let mut chain = Vec::with_capacity(MANAGERS);
     // Slugs within two edits of each other are a near-miss the guard blocks, so
@@ -283,7 +283,7 @@ pub async fn a_manager_folded_through_a_long_chain_is_the_bot_it_became<M: Memor
 /// archive each serve the survivor, and each lists the same `folded_names` a
 /// listing of the roster lists, in the same order. **Paired** with a thing nobody
 /// merged into, whose receipt names nothing.
-pub async fn a_receipt_of_a_survivor_names_the_folded_names_the_roster_shows<M: Memory>(store: &M) {
+pub async fn a_receipt_of_a_survivor_names_the_folded_names_the_roster_shows(store: &LogMemory) {
     let kept = EntityId(format!("org:{}", "contract-receipt-names-kept"));
     let spare = EntityId(format!("org:{}", "contract-receipt-names-spare"));
     let alone = EntityId(format!("org:{}", "contract-receipt-names-alone"));
@@ -392,7 +392,7 @@ pub async fn a_receipt_of_a_survivor_names_the_folded_names_the_roster_shows<M: 
 /// order they were folded in and whatever order the store lists its rows in. The
 /// thing folded first sorts last here, so a store that followed the order of the
 /// merges, or of its rows, would read the other way.
-pub async fn the_folded_names_of_a_survivor_come_in_the_order_of_the_handles<M: Memory>(store: &M) {
+pub async fn the_folded_names_of_a_survivor_come_in_the_order_of_the_handles(store: &LogMemory) {
     let kept = EntityId(format!("org:{}", "contract-folded-order-kept"));
     let zeta = EntityId(format!("org:{}", "contract-folded-order-zzyxwv"));
     let alpha = EntityId(format!("org:{}", "contract-folded-order-aaqrst"));
