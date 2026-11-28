@@ -2,7 +2,7 @@
 //!
 //! Gated behind `feature = "testing"` (and `cfg(test)` in this crate), so it is
 //! present for tests here and in downstream crates but absent from every
-//! production binaries. It holds:
+//! production binary. It holds:
 //!
 //! * [`LogMemory`] — the port over a log world: every write goes through the write
 //!   handle and every read through the reads handle, the path the served process runs.
