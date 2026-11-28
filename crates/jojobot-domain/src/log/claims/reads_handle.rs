@@ -1286,9 +1286,12 @@ fn damage_among(mut things: Vec<EntityId>) -> MemoryError {
 }
 
 fn contradicted(entity: &EntityId) -> MemoryError {
-    MemoryError::Store(format!(
-        "the claims State found {entity} and could not place it: the State contradicts itself"
-    ))
+    MemoryError::StoredDamage {
+        what: format!(
+            "the claims State found {entity} and could not place it: the State contradicts itself"
+        ),
+        things: vec![entity.clone()],
+    }
 }
 
 /// **A read of an existing thing decodes its handle**, so a thing stored under a kind
