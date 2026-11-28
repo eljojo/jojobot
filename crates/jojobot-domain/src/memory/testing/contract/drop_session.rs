@@ -14,7 +14,7 @@ use crate::memory::{Edge, EdgeShape, THOUGHT_CAPACITY};
 /// named it.** Paired with the thought's first write, which names the run that
 /// wrote the thought, so a store that stamped every write of the thought with
 /// the dropping run would not pass.
-pub async fn a_dropped_thought_is_archived_by_the_session_that_captured<M: Memory>(store: &M) {
+pub async fn a_dropped_thought_is_archived_by_the_session_that_captured(store: &LogMemory) {
     let bot = EntityId("bot:contract-drop-session".into());
     let object = EntityId("thing:contract-drop-session-object".into());
     ensure(store, &bot).await;

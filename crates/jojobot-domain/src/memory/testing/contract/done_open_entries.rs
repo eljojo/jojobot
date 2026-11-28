@@ -17,8 +17,8 @@ fn status(thing: &EntityId, word: &str) -> NewFact {
 }
 
 /// A work item with a list hung on it. `tick` is the list's setting.
-async fn a_work_item_with_a_list<M: Memory>(
-    store: &M,
+async fn a_work_item_with_a_list(
+    store: &LogMemory,
     slug: &str,
     tick: &str,
 ) -> (EntityId, EntityId) {
@@ -26,8 +26,8 @@ async fn a_work_item_with_a_list<M: Memory>(
 }
 
 /// `thing` with a list hung on it. `tick` is the list's setting.
-async fn a_thing_with_a_list<M: Memory>(
-    store: &M,
+async fn a_thing_with_a_list(
+    store: &LogMemory,
     work: EntityId,
     slug: &str,
     tick: &str,
@@ -60,7 +60,7 @@ async fn a_thing_with_a_list<M: Memory>(
 }
 
 /// A work item with no list.
-async fn a_bare_work_item<M: Memory>(store: &M, slug: &str) -> EntityId {
+async fn a_bare_work_item(store: &LogMemory, slug: &str) -> EntityId {
     let work = EntityId(format!("work:{slug}"));
     add(
         store,
@@ -71,7 +71,7 @@ async fn a_bare_work_item<M: Memory>(store: &M, slug: &str) -> EntityId {
 }
 
 /// An entry written the way `capture` writes one: the claim carries an order key.
-async fn an_entry<M: Memory>(store: &M, list: &EntityId, words: &str, order: &str) -> Fact {
+async fn an_entry(store: &LogMemory, list: &EntityId, words: &str, order: &str) -> Fact {
     capture(
         store,
         NewFact {
@@ -84,7 +84,7 @@ async fn an_entry<M: Memory>(store: &M, list: &EntityId, words: &str, order: &st
     .await
 }
 
-async fn a_tick<M: Memory>(store: &M, list: &EntityId, entry: &Fact, act: &str) {
+async fn a_tick(store: &LogMemory, list: &EntityId, entry: &Fact, act: &str) {
     capture(
         store,
         NewFact {
@@ -112,7 +112,7 @@ fn refusal_text(refused: MemoryError) -> String {
 /// **Done is refused while an entry is open and names each open entry; the same
 /// write lands once every entry is ticked done or dropped.** The refused write
 /// leaves the status as it was.
-pub async fn done_is_refused_while_a_checklist_has_an_open_entry<M: Memory>(store: &M) {
+pub async fn done_is_refused_while_a_checklist_has_an_open_entry(store: &LogMemory) {
     let (work, list) = a_work_item_with_a_list(store, "contract-done-gate", "sink").await;
     capture(store, status(&work, "now")).await;
     let first = an_entry(store, &list, "first step", "m").await;
@@ -157,7 +157,7 @@ pub async fn done_is_refused_while_a_checklist_has_an_open_entry<M: Memory>(stor
 
 /// **A queue's open entries count; a rotation's never do.** A rotation never
 /// completes, so its entries are open for good.
-pub async fn a_queue_blocks_done_and_a_rotation_never_does<M: Memory>(store: &M) {
+pub async fn a_queue_blocks_done_and_a_rotation_never_does(store: &LogMemory) {
     let (queued, queue) = a_work_item_with_a_list(store, "contract-done-queue", "leave").await;
     let entry = an_entry(store, &queue, "waiting step", "m").await;
     let message = refusal_text(
@@ -181,7 +181,7 @@ pub async fn a_queue_blocks_done_and_a_rotation_never_does<M: Memory>(store: &M)
 /// **The edit of a claim that sets the status is held to the same rule**, and
 /// only the transition to done is checked: a list added after done changes
 /// nothing, and leaving done is free.
-pub async fn an_edit_to_done_is_refused_and_only_the_transition_is_checked<M: Memory>(store: &M) {
+pub async fn an_edit_to_done_is_refused_and_only_the_transition_is_checked(store: &LogMemory) {
     let (work, list) = a_work_item_with_a_list(store, "contract-done-edit", "sink").await;
     let claim = capture(store, status(&work, "now")).await;
     let entry = an_entry(store, &list, "open step", "m").await;
@@ -230,7 +230,7 @@ pub async fn an_edit_to_done_is_refused_and_only_the_transition_is_checked<M: Me
 
 /// **A project is held to the gate like a work item**: refused done while an
 /// entry is open, naming it, and done once the entry is ticked.
-pub async fn a_project_is_refused_done_like_a_work_item<M: Memory>(store: &M) {
+pub async fn a_project_is_refused_done_like_a_work_item(store: &LogMemory) {
     let slug = "contract-done-project";
     let (project, list) =
         a_thing_with_a_list(store, EntityId(format!("project:{slug}")), slug, "sink").await;
@@ -264,7 +264,7 @@ pub async fn a_project_is_refused_done_like_a_work_item<M: Memory>(store: &M) {
 /// thing**, so their open entries do not block done. Beside each, the same thing
 /// with a live open list is refused, so the pass is the list leaving and not the
 /// gate being off.
-pub async fn a_list_archived_or_folded_away_does_not_block_done<M: Memory>(store: &M) {
+pub async fn a_list_archived_or_folded_away_does_not_block_done(store: &LogMemory) {
     let (kept, kept_list) = a_work_item_with_a_list(store, "contract-done-live", "sink").await;
     let live = an_entry(store, &kept_list, "live step", "m").await;
     let message = refusal_text(
@@ -337,7 +337,7 @@ pub async fn a_list_archived_or_folded_away_does_not_block_done<M: Memory>(store
 /// under it, refuses the merge and names the entry, and nothing of the fold lands.
 /// **Paired**: once every entry is ticked the same merge lands and the survivor
 /// serves done.
-pub async fn a_merge_that_would_finish_work_with_an_open_entry_is_refused<M: Memory>(store: &M) {
+pub async fn a_merge_that_would_finish_work_with_an_open_entry_is_refused(store: &LogMemory) {
     // The survivor's own list holds the open entry.
     let (keep, keep_list) =
         a_work_item_with_a_list(store, "contract-merge-gate-keep", "sink").await;

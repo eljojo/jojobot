@@ -28,13 +28,13 @@ fn staged(value: &str) -> BTreeMap<String, String> {
 /// beta to set a new value, then an app sets it on a claim of its own. The
 /// middle write is the one a join on the claim alone gets wrong: it would name
 /// alpha, the run of the claim's first write.
-pub async fn a_keys_history_names_the_writer_and_run_of_each_write<M: Memory>(store: &M) {
+pub async fn a_keys_history_names_the_writer_and_run_of_each_write(store: &LogMemory) {
     key_history(store).await;
 }
 
 /// The same history with real session rows resolving the edit's writer.
-pub async fn a_keys_history_names_the_writer_and_run_with_sessions<M: Memory>(
-    store: &M,
+pub async fn a_keys_history_names_the_writer_and_run_with_sessions(
+    store: &LogMemory,
     sessions: &impl Sessions,
 ) {
     let bot = EntityId("bot:contract-key-writer".into());
@@ -57,7 +57,7 @@ pub async fn a_keys_history_names_the_writer_and_run_with_sessions<M: Memory>(
     key_history(store).await;
 }
 
-async fn key_history<M: Memory>(store: &M) {
+async fn key_history(store: &LogMemory) {
     let thing = EntityId("thing:contract-stage-edict".into());
     let bot = EntityId("bot:contract-key-writer".into());
     ensure(store, &thing).await;

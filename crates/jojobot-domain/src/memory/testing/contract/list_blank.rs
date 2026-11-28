@@ -16,7 +16,7 @@ fn both(guests: &str, venue: &str) -> BTreeMap<String, String> {
 /// same blank written to a single-valued key takes the key off.** Paired in one
 /// case: a store that dropped every blank passes the second half alone, and one
 /// that kept every blank passes the first alone.
-pub async fn a_blank_keeps_a_list_key_and_takes_a_single_valued_key_off<M: Memory>(store: &M) {
+pub async fn a_blank_keeps_a_list_key_and_takes_a_single_valued_key_off(store: &LogMemory) {
     store
         .declare_type(
             DeclaredType::new(

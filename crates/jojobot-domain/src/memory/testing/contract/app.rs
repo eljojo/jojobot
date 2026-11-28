@@ -10,7 +10,7 @@ fn stamp(app: &str) -> AppStamp {
     }
 }
 
-async fn read_back<M: Memory>(store: &M, subject: &EntityId, id: &FactId) -> Fact {
+async fn read_back(store: &LogMemory, subject: &EntityId, id: &FactId) -> Fact {
     store
         .recall(subject)
         .await
@@ -23,7 +23,7 @@ async fn read_back<M: Memory>(store: &M, subject: &EntityId, id: &FactId) -> Fac
 /// **The mark an app's write carries is kept with the claim, on every read of
 /// it and on every write of it, through an archive.** A claim a bot wrote and
 /// that names the app in `read_from` carries no mark.
-pub async fn an_app_mark_is_kept_and_a_bot_naming_the_app_has_none<M: Memory>(store: &M) {
+pub async fn an_app_mark_is_kept_and_a_bot_naming_the_app_has_none(store: &LogMemory) {
     let subject = EntityId("thing:contract-app-mark".into());
     let mut marked = NewFact::about(
         subject.clone(),
@@ -90,7 +90,7 @@ pub async fn an_app_mark_is_kept_and_a_bot_naming_the_app_has_none<M: Memory>(st
 
 /// **Nobody rewrites an app's claim in place**, its words or its fields; the
 /// refusal names the route, and a patch that archives it lands.
-pub async fn an_app_claim_is_not_rewritten_in_place<M: Memory>(store: &M) {
+pub async fn an_app_claim_is_not_rewritten_in_place(store: &LogMemory) {
     let subject = EntityId("thing:contract-app-rewrite".into());
     let mut marked = NewFact::about(
         subject.clone(),
@@ -135,7 +135,7 @@ pub async fn an_app_claim_is_not_rewritten_in_place<M: Memory>(store: &M) {
 
 /// **A folded value names the app that recorded it** in its backing, and a
 /// value a bot wrote beside it does not.
-pub async fn a_folded_values_backing_tells_the_app_from_a_bot<M: Memory>(store: &M) {
+pub async fn a_folded_values_backing_tells_the_app_from_a_bot(store: &LogMemory) {
     let subject = EntityId("thing:contract-app-backing".into());
     let mut by_app = NewFact::about(
         subject.clone(),
@@ -200,7 +200,7 @@ fn authorized(attempt: &str, commit: &str, host: &str) -> AuthorizedWrite {
     .expect("inside the grant")
 }
 
-async fn events_under<M: Memory>(store: &M, thread: &EntityId) -> Vec<Entity> {
+async fn events_under(store: &LogMemory, thread: &EntityId) -> Vec<Entity> {
     store
         .list_entities(Some(EntityKind::EVENT))
         .await
@@ -216,7 +216,7 @@ async fn events_under<M: Memory>(store: &M, thread: &EntityId) -> Vec<Entity> {
 /// writes nothing; the same attempt with another body is a conflict and writes
 /// nothing; and a second attempt for the same commit and host is a second
 /// event.
-pub async fn an_app_event_lands_once_and_a_retry_writes_nothing<M: Memory>(store: &M) {
+pub async fn an_app_event_lands_once_and_a_retry_writes_nothing(store: &LogMemory) {
     let thread = EntityId("thread:contract-deploys".into());
     ensure(store, &thread).await;
     let today = date(2026, 10, 18);
@@ -307,7 +307,7 @@ pub async fn an_app_event_lands_once_and_a_retry_writes_nothing<M: Memory>(store
 }
 
 /// Every spec above, in one call — see [`base::run_all`].
-pub async fn run_all_app<M: Memory>(store: &M) {
+pub async fn run_all_app(store: &LogMemory) {
     an_app_mark_is_kept_and_a_bot_naming_the_app_has_none(store).await;
     an_app_claim_is_not_rewritten_in_place(store).await;
     a_folded_values_backing_tells_the_app_from_a_bot(store).await;

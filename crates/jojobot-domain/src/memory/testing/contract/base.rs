@@ -19352,14 +19352,14 @@ pub fn part_bounds(total: usize, part: usize, of: usize) -> (usize, usize) {
 }
 
 /// The whole contract on one store.
-pub async fn run_all<M: Memory>(store: &M) {
+pub async fn run_all(store: &LogMemory) {
     run_part(store, 0, 1).await;
 }
 
 /// **One part of the contract: `part` of `of`.** Run every part in `0..of` and
 /// each case runs exactly once. The answer is how many cases this call ran, so
 /// the parts' answers add up to [`case_count`].
-pub async fn run_part<M: Memory>(store: &M, part: usize, of: usize) -> usize {
+pub async fn run_part(store: &LogMemory, part: usize, of: usize) -> usize {
     let total = case_count();
     let (from, to) = part_bounds(total, part, of);
     let mut position = 0usize;

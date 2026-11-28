@@ -1580,7 +1580,7 @@ pub fn searchable_parts_cover_every_case(of: usize) {
 
 /// Run the whole contract, **including retrieval**, against a store that
 /// carries the search projection. The search half can't live in `run_all`:
-/// the LogMemory port holds no search index.
+/// the bare Memory port has no read side for it.
 pub async fn run_all_searchable<S: Search>(store: &LogMemory, search: &S) {
     run_part_searchable(store, search, 0, 1).await;
 }

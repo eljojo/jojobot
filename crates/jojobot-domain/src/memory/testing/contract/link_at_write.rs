@@ -15,7 +15,7 @@ fn value(target: &EntityId) -> String {
     format!("kitchen, {target}")
 }
 
-async fn world<M: Memory>(store: &M) -> (EntityId, EntityId) {
+async fn world(store: &LogMemory) -> (EntityId, EntityId) {
     let target = EntityId("event:contract-listed-first".into());
     let holder = EntityId("person:contract-listed-bystander".into());
     ensure(store, &target).await;
@@ -23,8 +23,8 @@ async fn world<M: Memory>(store: &M) -> (EntityId, EntityId) {
     (target, holder)
 }
 
-async fn written<M: Memory>(
-    store: &M,
+async fn written(
+    store: &LogMemory,
     holder: &EntityId,
     key: &str,
     said: &str,
@@ -42,7 +42,7 @@ async fn written<M: Memory>(
     .to_string()
 }
 
-async fn names<M: Memory>(store: &M, target: &EntityId, claim: &str) -> bool {
+async fn names(store: &LogMemory, target: &EntityId, claim: &str) -> bool {
     store
         .referring_to(target)
         .await
@@ -55,10 +55,8 @@ async fn names<M: Memory>(store: &M, target: &EntityId, claim: &str) -> bool {
 /// no type declares, the claim is found from the handle, and the value reads
 /// back as it was written. A type declared for the key afterwards changes
 /// neither the answer nor the value.
-pub async fn a_handle_in_a_mixed_list_links_at_the_write_and_a_later_type_changes_nothing<
-    M: Memory,
->(
-    store: &M,
+pub async fn a_handle_in_a_mixed_list_links_at_the_write_and_a_later_type_changes_nothing(
+    store: &LogMemory,
 ) {
     let (target, holder) = world(store).await;
     let claim = written(store, &holder, KEY, "worded loosely", value(&target)).await;
@@ -90,7 +88,7 @@ pub async fn a_handle_in_a_mixed_list_links_at_the_write_and_a_later_type_change
 
 /// **A renamed target is followed by a link in a mixed list**, and the loose item
 /// stays where it was: the mark stored the permanent id, not the spelling.
-pub async fn a_link_in_a_mixed_list_follows_a_rename_of_its_target<M: Memory>(store: &M) {
+pub async fn a_link_in_a_mixed_list_follows_a_rename_of_its_target(store: &LogMemory) {
     let (_, holder) = world(store).await;
     let target = EntityId("thing:contract-moved-fifth".into());
     let renamed = EntityId("thing:contract-moved-fourth".into());
@@ -128,7 +126,7 @@ pub async fn a_link_in_a_mixed_list_follows_a_rename_of_its_target<M: Memory>(st
     );
 }
 
-async fn badge_of<M: Memory>(store: &M, id: &EntityId) -> String {
+async fn badge_of(store: &LogMemory, id: &EntityId) -> String {
     store
         .list_entities(None)
         .await
@@ -142,7 +140,7 @@ async fn badge_of<M: Memory>(store: &M, id: &EntityId) -> String {
 /// **An edit decides links the way a capture does.** A list edited to name two
 /// things links both, in the order written; a handle among words that names
 /// nothing refuses the whole edit and changes nothing.
-pub async fn an_edit_decides_links_at_the_write_as_a_capture_does<M: Memory>(store: &M) {
+pub async fn an_edit_decides_links_at_the_write_as_a_capture_does(store: &LogMemory) {
     let (first, holder) = world(store).await;
     let second = EntityId("thing:contract-moved-second".into());
     let nobody = "thing:contract-moved-third";
@@ -259,7 +257,7 @@ pub async fn an_edit_decides_links_at_the_write_as_a_capture_does<M: Memory>(sto
 /// **A merge names a thing once in a mixed list.** The folded thing and the
 /// survivor were both listed; after the merge the list names the survivor once
 /// and keeps the word.
-pub async fn a_merge_names_the_survivor_once_in_a_mixed_list<M: Memory>(store: &M) {
+pub async fn a_merge_names_the_survivor_once_in_a_mixed_list(store: &LogMemory) {
     let (_, holder) = world(store).await;
     let folded = EntityId("thing:contract-moved-first".into());
     let survivor = EntityId("thing:contract-moved-second".into());
@@ -297,7 +295,7 @@ pub async fn a_merge_names_the_survivor_once_in_a_mixed_list<M: Memory>(store: &
 }
 
 /// Reusing a spelling leaves both versions of a mixed value with their identity.
-pub async fn mixed_rename_reuse_and_merge_preserve_the_history<M: Memory>(store: &M) {
+pub async fn mixed_rename_reuse_and_merge_preserve_the_history(store: &LogMemory) {
     const KEY: &str = "contract_link_history";
     let (_, holder) = world(store).await;
     let old = EntityId("work:omicron".into());
@@ -442,7 +440,7 @@ pub async fn mixed_rename_reuse_and_merge_preserve_the_history<M: Memory>(store:
 /// **An id is a link only under a key declared a reference.** Written under a key
 /// nobody declared, the badge of a real thing is a word. Under a declared
 /// reference key it is marked at the write and names the thing.
-pub async fn a_bare_id_links_only_under_a_declared_reference_key<M: Memory>(store: &M) {
+pub async fn a_bare_id_links_only_under_a_declared_reference_key(store: &LogMemory) {
     let (target, holder) = world(store).await;
     let badge = badge_of(store, &target).await;
     let word = written(
@@ -596,7 +594,7 @@ pub async fn a_bare_id_links_only_under_a_declared_reference_key<M: Memory>(stor
 /// **A caller cannot send the mark.** The mark is how a store says an item was
 /// decided to be a link, so a value that arrives wearing one is refused, on a
 /// capture and on an edit; it would otherwise link to an id nobody checked.
-pub async fn a_caller_cannot_send_the_mark<M: Memory>(store: &M) {
+pub async fn a_caller_cannot_send_the_mark(store: &LogMemory) {
     let (first, holder) = world(store).await;
     let badge = badge_of(store, &first).await;
     let forged = format!("kitchen, {}", crate::memory::marked_stored_handle(&badge));
@@ -643,7 +641,7 @@ pub async fn a_caller_cannot_send_the_mark<M: Memory>(store: &M) {
 }
 
 /// A declaration describes the value without revising the links already stored.
-pub async fn a_declaration_replacement_and_key_removal_change_no_link<M: Memory>(store: &M) {
+pub async fn a_declaration_replacement_and_key_removal_change_no_link(store: &LogMemory) {
     let (first, holder) = world(store).await;
     let second = EntityId("thing:contract-moved-second".into());
     let other_holder = EntityId("thing:contract-links-holder".into());
@@ -737,7 +735,7 @@ pub async fn a_declaration_replacement_and_key_removal_change_no_link<M: Memory>
 }
 
 /// Every spec above, in one call — see [`base::run_all`].
-pub async fn run_all_link_at_write<M: Memory>(store: &M) {
+pub async fn run_all_link_at_write(store: &LogMemory) {
     super::typed_kinds::run_all_typed_kinds(store).await;
     super::typed_addresses::a_numbered_reference_keeps_both_existence_gates(store).await;
     a_handle_in_a_mixed_list_links_at_the_write_and_a_later_type_changes_nothing(store).await;

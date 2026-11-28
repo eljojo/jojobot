@@ -10,7 +10,7 @@ use super::*;
 /// kind does not require goes through and clears it.** Paired in one case: a
 /// store that refused every blank passes the first half alone, and one that let
 /// the day go passes the second alone.
-pub async fn a_blank_day_on_a_promise_is_refused_like_a_clear<M: Memory>(store: &M) {
+pub async fn a_blank_day_on_a_promise_is_refused_like_a_clear(store: &LogMemory) {
     let owner = EntityId("thing:contract-kettle".into());
     ensure(store, &owner).await;
     let promise = EntityId("promise:contract-borrowed-wrench".into());

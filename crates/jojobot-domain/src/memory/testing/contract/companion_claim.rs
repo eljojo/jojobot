@@ -26,8 +26,8 @@ fn settings_claim() -> NewFact {
 /// and the entity list holds no row for the handle. The job is what makes the
 /// case about the route: with none, a public capture takes the same tail and
 /// would pass every assertion here.
-pub async fn a_companion_claim_for_a_supplied_record_is_written_and_no_row_appears<M: Memory>(
-    store: &M,
+pub async fn a_companion_claim_for_a_supplied_record_is_written_and_no_row_appears(
+    store: &LogMemory,
 ) {
     let shipped = EntityId(SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into());
     let written = crate::log::claims::job::within(
@@ -64,7 +64,7 @@ pub async fn a_companion_claim_for_a_supplied_record_is_written_and_no_row_appea
 /// other half of the pair: the companion entry is the one route that writes that
 /// label, and the capture a caller reaches is not. It needs a store whose public
 /// capture reaches the claims decider.
-pub async fn a_public_capture_of_the_engine_label_is_refused_in_a_verbs_job<M: Memory>(store: &M) {
+pub async fn a_public_capture_of_the_engine_label_is_refused_in_a_verbs_job(store: &LogMemory) {
     let refused = crate::log::claims::job::within(
         crate::log::claims::job::test_job(&crate::actor::Actor::Operator),
         store.capture(settings_claim()),

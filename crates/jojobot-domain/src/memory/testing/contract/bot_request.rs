@@ -14,7 +14,7 @@ use crate::memory::MayWrite;
 use crate::memory::bot_request::{DESIRED, OBSERVED_STATE, TARGET_BOT};
 
 /// **The edit judges a request by its target's chain.**
-pub async fn a_bot_requests_spec_is_judged_by_the_chain_above_its_target<M: Memory>(store: &M) {
+pub async fn a_bot_requests_spec_is_judged_by_the_chain_above_its_target(store: &LogMemory) {
     let request = EntityId("bot-request:contract-request-ask".into());
     let plain = EntityId("topic:contract-request-plain".into());
     let manager = EntityId("bot:contract-request-manager".into());
@@ -161,7 +161,7 @@ pub async fn a_bot_requests_spec_is_judged_by_the_chain_above_its_target<M: Memo
 /// survivor of a merge is no request, so the keys of the spec would land
 /// unjudged; the merge is refused for every caller, the manager included.
 /// **Paired**: two ordinary records fold with the same words.
-pub async fn a_bot_request_is_not_folded_into_another_thing<M: Memory>(store: &M) {
+pub async fn a_bot_request_is_not_folded_into_another_thing(store: &LogMemory) {
     let request = EntityId("bot-request:contract-swallow-ask".into());
     let survivor = EntityId("topic:contract-swallow-survivor".into());
     let note = EntityId("topic:contract-swallow-note".into());
@@ -233,7 +233,7 @@ pub async fn a_bot_request_is_not_folded_into_another_thing<M: Memory>(store: &M
 /// manager the request already holds.** A request that holds a `reports_to` and
 /// no target takes its target in a later edit; the bot above the held manager is
 /// not above the target, so it does not write it. The target's own manager does.
-pub async fn a_first_target_is_judged_by_the_target_and_not_a_held_manager<M: Memory>(store: &M) {
+pub async fn a_first_target_is_judged_by_the_target_and_not_a_held_manager(store: &LogMemory) {
     let request = EntityId("bot-request:contract-bobbin-ask".into());
     let held_boss = EntityId("bot:contract-bobbin-boss".into());
     let held = EntityId("bot:contract-bobbin-held".into());
@@ -316,7 +316,7 @@ pub async fn a_first_target_is_judged_by_the_target_and_not_a_held_manager<M: Me
 /// carries its number.** The retraction resolves the address as the plain
 /// retraction does, and the companion claim names the same request by the
 /// spelling the caller typed; both land, and the fold names the new spec.
-pub async fn a_retraction_under_a_former_handle_carries_its_generation_claim<M: Memory>(store: &M) {
+pub async fn a_retraction_under_a_former_handle_carries_its_generation_claim(store: &LogMemory) {
     use crate::memory::bot_request::GENERATION;
     let request = EntityId("bot-request:contract-former-ask".into());
     let renamed = EntityId("bot-request:contract-former-now".into());
@@ -419,7 +419,7 @@ pub async fn a_retraction_under_a_former_handle_carries_its_generation_claim<M: 
 /// highest ever written and no number names two specs. Spec A is written with 1,
 /// spec B with 2, B's claim is retracted, and spec C must come out as 3: the fold
 /// reads 1 again, and a number taken from it would repeat 2.
-pub async fn a_retracted_generation_is_still_the_highest_ever_written<M: Memory>(store: &M) {
+pub async fn a_retracted_generation_is_still_the_highest_ever_written(store: &LogMemory) {
     use crate::memory::bot_request::{
         GENERATION, highest_generation_ever, next_generation, spec_after, spec_of,
     };
@@ -523,7 +523,7 @@ pub async fn a_retracted_generation_is_still_the_highest_ever_written<M: Memory>
 /// same sequence as a retraction: taking the second claim off by an archive
 /// changes the folded spec, so the claim written beside the edit names it 4. A
 /// companion claim a guard refuses takes the archive back with it.
-pub async fn an_archive_and_its_generation_claim_land_as_one_act<M: Memory>(store: &M) {
+pub async fn an_archive_and_its_generation_claim_land_as_one_act(store: &LogMemory) {
     use crate::memory::bot_request::{GENERATION, MODEL};
     let request = EntityId("bot-request:contract-archive-ask".into());
     let manager = EntityId("bot:contract-archive-manager".into());
@@ -630,7 +630,7 @@ pub async fn an_archive_and_its_generation_claim_land_as_one_act<M: Memory>(stor
 /// that holds a `model` is merged into a request that never wrote one, so the merge
 /// changes the folded spec whichever side wrote last, and the request reads 2 once
 /// it lands. The store works the number out itself: the caller sends none.
-pub async fn a_merge_into_a_request_carries_its_generation<M: Memory>(store: &M) {
+pub async fn a_merge_into_a_request_carries_its_generation(store: &LogMemory) {
     use crate::memory::bot_request::{GENERATION, MODEL};
     let request = EntityId("bot-request:contract-fusion-ask".into());
     let note = EntityId("topic:contract-fusion-note".into());
@@ -745,8 +745,8 @@ pub async fn a_merge_into_a_request_carries_its_generation<M: Memory>(store: &M)
 /// **A request that holds a spec, and two notes that each hold a model it does not.**
 /// Merging either note into the request changes its folded spec. Answers the request,
 /// the two notes and the manager of the request's target, who may write it.
-pub async fn a_request_and_two_notes_that_each_change_its_spec<M: Memory>(
-    store: &M,
+pub async fn a_request_and_two_notes_that_each_change_its_spec(
+    store: &LogMemory,
 ) -> (EntityId, EntityId, EntityId, EntityId) {
     use crate::memory::bot_request::{GENERATION, MODEL};
     let request = EntityId("bot-request:contract-race-ask".into());
@@ -814,7 +814,7 @@ pub async fn a_request_and_two_notes_that_each_change_its_spec<M: Memory>(
 /// (3); taking the second back changes the folded spec, so the claim written
 /// beside the retraction names it 4. A companion claim a guard refuses takes the
 /// retraction back with it, so a withdrawal is never stored without its number.
-pub async fn a_retraction_and_its_generation_claim_land_as_one_act<M: Memory>(store: &M) {
+pub async fn a_retraction_and_its_generation_claim_land_as_one_act(store: &LogMemory) {
     use crate::memory::bot_request::{GENERATION, MODEL};
     let request = EntityId("bot-request:contract-pair-ask".into());
     let manager = EntityId("bot:contract-pair-manager".into());
@@ -933,7 +933,7 @@ pub async fn a_retraction_and_its_generation_claim_land_as_one_act<M: Memory>(st
 /// Both ways of taking a claim off are refused for every caller, and the fold
 /// stays where it was. The positive is beside it: a claim that holds a spec key
 /// as well as the number is still the manager's to retract.
-pub async fn a_claim_that_sets_only_the_generation_is_not_taken_back<M: Memory>(store: &M) {
+pub async fn a_claim_that_sets_only_the_generation_is_not_taken_back(store: &LogMemory) {
     use crate::memory::bot_request::{GENERATION, MODEL};
     let request = EntityId("bot-request:contract-hole-ask".into());
     let manager = EntityId("bot:contract-hole-manager".into());
@@ -1058,7 +1058,7 @@ pub async fn a_claim_that_sets_only_the_generation_is_not_taken_back<M: Memory>(
 /// older ceiling key alike, and nothing moves. The merge lands once the claim
 /// that set the key is archived. **Paired**: the same survivor takes a duplicate
 /// that never wrote a guarded key.
-pub async fn a_merge_judges_a_guarded_key_its_duplicate_set_and_cleared<M: Memory>(store: &M) {
+pub async fn a_merge_judges_a_guarded_key_its_duplicate_set_and_cleared(store: &LogMemory) {
     use crate::memory::THOUGHT_CAPACITY;
     let request = EntityId("bot-request:contract-cleared-ask".into());
     let manager = EntityId("bot:contract-cleared-manager".into());

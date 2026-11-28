@@ -10,7 +10,7 @@ use super::*;
 /// all the same.** Paired in one case: a guard that refused every unlisted status
 /// passes the second half alone, and one that skipped the check for any list
 /// passes the first alone. Rule 751 keeps the key, holding an empty list.
-pub async fn an_empty_columns_list_is_the_default_and_a_short_one_is_refused<M: Memory>(store: &M) {
+pub async fn an_empty_columns_list_is_the_default_and_a_short_one_is_refused(store: &LogMemory) {
     // **The shipped kinds declare their keys first**, as a started server has: the
     // project kind is what makes `columns` a list, and so a blank in it a value.
     let board = EntityId("project:contract-columns-empty".into());

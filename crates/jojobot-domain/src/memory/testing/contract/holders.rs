@@ -20,7 +20,7 @@ fn handles(kind: &str, slugs: &[&str]) -> Vec<EntityId> {
 }
 
 /// One thing holding these keys, folded onto it by a single claim.
-async fn holding<M: Memory>(store: &M, id: &EntityId, held: &[(&str, &str)]) {
+async fn holding(store: &LogMemory, id: &EntityId, held: &[(&str, &str)]) {
     add(
         store,
         NewEntity::new(id.clone(), id.slug(), "contract-fixture"),
@@ -45,7 +45,7 @@ async fn holding<M: Memory>(store: &M, id: &EntityId, held: &[(&str, &str)]) {
 /// written is the handle the key holds, wherever the holder sits. A decision that
 /// replaces another is found this way, whichever topic it is filed under, and an
 /// archived one is left out. A handle nothing names is answered with nothing.
-pub async fn keys_holding_finds_the_decisions_that_name_a_handle<M: Memory>(store: &M) {
+pub async fn keys_holding_finds_the_decisions_that_name_a_handle(store: &LogMemory) {
     let old = EntityId("decision:contract-holders-old".into());
     let nobody = EntityId("decision:contract-holders-nobody".into());
     let beside = EntityId("decision:contract-holders-beside".into());
@@ -122,7 +122,7 @@ pub async fn keys_holding_finds_the_decisions_that_name_a_handle<M: Memory>(stor
 }
 
 /// What a read of the decision `id` says replaced it, through the walk.
-async fn replaced_by<M: Memory>(store: &M, id: EntityId) -> Option<graph::ReplacedBy> {
+async fn replaced_by(store: &LogMemory, id: EntityId) -> Option<graph::ReplacedBy> {
     graph::walk(
         &crate::memory::testing::reads_of(store),
         &[],
@@ -173,8 +173,8 @@ fn step_word(n: usize) -> String {
 /// Decisions written in `order`, each naming the one it replaces, and then the
 /// ones in `retired` archived. A pointer at nothing is refused, so every
 /// decision exists before any names another.
-async fn decisions<M: Memory>(
-    store: &M,
+async fn decisions(
+    store: &LogMemory,
     order: &[(&EntityId, Option<&EntityId>)],
     retired: &[&EntityId],
 ) {
@@ -217,7 +217,7 @@ async fn decisions<M: Memory>(
 /// the standing one alone. A loop of two retired decisions that name each other
 /// ends without a standing end. Read through the walk, so a store that cannot
 /// give a retired decision's keys to it is held to the answer.
-pub async fn a_retired_chain_of_decisions_reads_on_to_the_one_that_stands<M: Memory>(store: &M) {
+pub async fn a_retired_chain_of_decisions_reads_on_to_the_one_that_stands(store: &LogMemory) {
     let first = EntityId("decision:contract-lineage-ember".into());
     let second = EntityId("decision:contract-lineage-flint".into());
     let third = EntityId("decision:contract-lineage-gale".into());
@@ -295,7 +295,7 @@ pub async fn a_retired_chain_of_decisions_reads_on_to_the_one_that_stands<M: Mem
 /// lower handle is. The pairs are written higher handle first in one case and
 /// lower first in the next, so a store that answered by the order it was
 /// written in is held to the handle.
-pub async fn two_replacers_are_chosen_by_standing_then_by_handle<M: Memory>(store: &M) {
+pub async fn two_replacers_are_chosen_by_standing_then_by_handle(store: &LogMemory) {
     let id = |slug: &str| EntityId(format!("decision:contract-tie-{slug}"));
     // Two that stand: the lower handle, though it was written second.
     let (sorrel, spruce, aspen) = (id("sorrel"), id("spruce"), id("aspen"));
@@ -376,7 +376,7 @@ pub async fn two_replacers_are_chosen_by_standing_then_by_handle<M: Memory>(stor
 /// The last decision stands. With the oldest read, a chain whose standing end is
 /// 32 steps on is followed to it, and one a step
 /// longer ends with nothing standing named but still names the direct replacer.
-pub async fn a_chain_of_replacements_is_followed_to_its_bound_and_no_further<M: Memory>(store: &M) {
+pub async fn a_chain_of_replacements_is_followed_to_its_bound_and_no_further(store: &LogMemory) {
     // The value, not the constant: a bound asserted through itself moves with it.
     let bound = 32;
     for (steps, followed) in [(bound, true), (bound + 1, false)] {
@@ -412,7 +412,7 @@ pub async fn a_chain_of_replacements_is_followed_to_its_bound_and_no_further<M: 
 /// the filter reads a value.** A list holds whole items; an ordering reads a
 /// value as the type asked and a value that is not one does not match; a
 /// negation asks that the key is held; an archived thing is left out.
-pub async fn keys_holding_answers_each_leaf_as_a_filter_reads_it<M: Memory>(store: &M) {
+pub async fn keys_holding_answers_each_leaf_as_a_filter_reads_it(store: &LogMemory) {
     let ids = |slugs: &[&str]| handles("thing", slugs);
     let a = EntityId("thing:contract-holders-oak".into());
     let b = EntityId("thing:contract-holders-elm".into());
@@ -603,7 +603,7 @@ pub async fn keys_holding_answers_each_leaf_as_a_filter_reads_it<M: Memory>(stor
 /// that is no value of the type has no place, a tie is never cut, the direction
 /// turns it round, `among` limits who is placed, and the head says whether
 /// anything stands behind it.
-pub async fn ordered_first_k_places_things_by_value_and_never_cuts_a_tie<M: Memory>(store: &M) {
+pub async fn ordered_first_k_places_things_by_value_and_never_cuts_a_tie(store: &LogMemory) {
     let slugs = [
         ("contract-ordered-walnut", "5"),
         ("contract-ordered-spruce", "1"),
@@ -636,8 +636,8 @@ pub async fn ordered_first_k_places_things_by_value_and_never_cuts_a_tie<M: Memo
         .await
         .expect("archive_entity should succeed");
 
-    async fn ask<M: Memory>(
-        store: &M,
+    async fn ask(
+        store: &LogMemory,
         direction: Direction,
         among: Option<&[EntityId]>,
         k: usize,

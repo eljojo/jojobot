@@ -15,10 +15,8 @@ fn mood(value: &str) -> BTreeMap<String, String> {
 /// case, both halves: a store that refused or took every clear passes one half
 /// alone. The older claim still holds the key on its own record, and a newer
 /// claim holds the value the thing reads.
-pub async fn a_clear_on_an_older_claim_leaves_the_value_and_one_on_the_backing_claim_takes_the_key_off<
-    M: Memory,
->(
-    store: &M,
+pub async fn a_clear_on_an_older_claim_leaves_the_value_and_one_on_the_backing_claim_takes_the_key_off(
+    store: &LogMemory,
 ) {
     let thing = EntityId("thing:contract-clear-older".into());
     ensure(store, &thing).await;

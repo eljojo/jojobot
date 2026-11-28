@@ -14,7 +14,7 @@ use super::*;
 /// writes its own manager and it lands. A thing with no reports is still adopted
 /// by the assistant. Paired, or a store that refused every adoption would
 /// pass the first half.
-pub async fn the_head_of_a_chart_places_itself<M: Memory>(store: &M) {
+pub async fn the_head_of_a_chart_places_itself(store: &LogMemory) {
     let omega = EntityId("bot:contract-head-omega".into());
     let alpha = EntityId("bot:contract-head-alpha".into());
     let beta = EntityId("bot:contract-head-beta".into());
